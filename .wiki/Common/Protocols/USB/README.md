@@ -18,7 +18,8 @@ Status: the core, the descriptor builders, WebUSB, the built-in classes (vendor 
 | In | Out |
 |----|-----|
 | Full-speed device on the STM32G4 `fsdev` controller, see [USBDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.md) | Host role |
-| Control pipe, standard requests, SET_ADDRESS, one configuration with interface alternate settings | High speed. All current ports are full speed, with no external PHY |
+| Control pipe, standard requests, SET_ADDRESS, one configuration with interface alternate settings | - |
+| High-speed descriptors: the high-speed configuration, the other-speed configurations and the device qualifier, with `HighSpeed()` and a port with a high-speed PHY | Isochronous endpoints at high speed (refused by the builder for now) |
 | Class and vendor requests, routed to the function that owns the interface or endpoint | USB Audio 2.0, and a speaker with a feedback endpoint (the USB Audio 1.0 speaker is adaptive, see [Class/Audio](Class/Audio/README.md)) |
 | USB Audio 1.0: a microphone and a speaker on isochronous endpoints, with mute, volume and sampling rates, see [Class/Audio](Class/Audio/README.md) | - |
 | Descriptor builders that run at compile time and check their input | USB Power Delivery, Link Power Management, battery charging detection |
@@ -60,7 +61,7 @@ A device built with this stack is written to work with any standard host; only t
 | Descriptor builders: fluent (`Descriptor/Builder/`) and positional (`Descriptor/*.h`) | `Common/Protocols/USB/Descriptor/` | [Descriptor](Descriptor/README.md) |
 | Microsoft OS 2.0 (optional) | `Common/Protocols/USB/Descriptor/MsOs20/*.h` | [Descriptor/MsOs20](Descriptor/MsOs20/README.md) |
 | Vendor bulk function | `Common/Protocols/USB/Class/Vendor/*.h` | [Class/Vendor](Class/Vendor/README.md) |
-| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/USB/Class/Common/*.h` | [Class/CDC](Class/CDC/README.md) and [Class/Vendor](Class/Vendor/README.md). No page of its own |
+| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/USB/Class/Common/*.h` | [Class/Common](Class/Common/README.md) (packet size per speed), with [Class/CDC](Class/CDC/README.md) and [Class/Vendor](Class/Vendor/README.md) |
 | CDC-ACM serial port | `Common/Protocols/USB/Class/CDC/*.h` | [Class/CDC](Class/CDC/README.md) |
 | CDC-NCM network adapter and NTB-16 codec | `Common/Protocols/USB/Class/CDC/NcmFunction.h`, `NcmNtb16.h`, `USBCdcNcmBuilder.h` | [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md) |
 | HID: report descriptors, keyboard, mouse, raw reports | `Common/Protocols/USB/Class/HID/*.h` | [Class/HID](Class/HID/README.md) |
@@ -225,11 +226,11 @@ System::CriticalSection(false);
 
 | Item | Limit |
 |------|-------|
-| Speed | Full speed only |
+| Speed | Full speed. High speed only on a port with a high-speed PHY, with `Parameters::highSpeed` and a chain that calls `HighSpeed()`, and with no isochronous endpoint |
 | Configurations | One. `bNumConfigurations` must be 1 |
 | Endpoint numbers | `Parameters::endpointCount` (default 4). At most 8 on the G4 port, endpoint 0 included |
 | Packet memory (G4) | 1024 bytes, shared by all endpoints. Endpoint 0 takes 128 bytes, and the buffer table 8 bytes for each endpoint number up to the highest in the descriptors (64 bytes when none is set) |
-| Bulk packet size | 8, 16, 32 or 64 bytes. The vendor function uses 64 |
+| Bulk packet size | 8, 16, 32 or 64 bytes at full speed, 512 at high speed. The vendor function follows the speed; the stream and CDC-ACM functions run at full speed only |
 | Interrupt packet size | 1 to 64 bytes |
 | Isochronous packet size | 1 to 1023 bytes, one packet per frame, `bInterval` 1. On the G4 two packet buffers of the rounded size per endpoint (see the [G4 port](../../../Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.md#packet-memory-cost)), so only a small one fits beside the others |
 | Control packet size | 64 bytes (`bMaxPacketSize0`) |

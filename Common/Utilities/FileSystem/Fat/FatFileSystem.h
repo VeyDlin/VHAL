@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 
 // The FAT12, FAT16 and FAT32 module of the file system contract, from Microsoft's FAT32 File System Specification, version
@@ -30,7 +31,13 @@
 //
 // A mount reads the BPB, requires the FAT probe to name FAT12/16/32, and checks the layout. A read-only option or a medium that
 // reports readOnly makes every write call return readOnly. A removed medium makes every call return notReady.
-template<uint32 SectorBytes = 512, uint32 MaxOpenFiles = 4, uint32 MaxOpenDirectories = 2, uint32 MaxPathBytes = 128, uint32 MaxNameBytes = 256, bool Writable = true>
+//
+// CacheFatSector keeps one FAT sector of the first FAT copy in a buffer of its own, with its sector index. Following a cluster
+// chain reads the FAT once per cluster, and one FAT sector holds 128 FAT32 entries or 256 FAT16 entries, so the cache turns
+// most of those reads into copies from RAM. It costs SectorBytes of RAM and an index. It is never the sector buffer, so no
+// other code path can leave stale bytes in it: every write of the cached sector updates it or drops it, and mount and unmount
+// drop it. The second FAT copy is never read from the cache. Off, the module has no cache and no cache code.
+template<uint32 SectorBytes = 512, uint32 MaxOpenFiles = 4, uint32 MaxOpenDirectories = 2, uint32 MaxPathBytes = 128, uint32 MaxNameBytes = 256, bool Writable = true, bool CacheFatSector = false>
 class FatFileSystem : public IFileSystem {
 	static_assert(SectorBytes >= 512 && (SectorBytes & (SectorBytes - 1)) == 0, "FatFileSystem: SectorBytes is a power of two of at least 512 bytes");
 	static_assert(MaxOpenFiles > 0 && MaxOpenFiles <= 0xFFFF, "FatFileSystem: the open file table holds 1 to 65535 files");
@@ -101,6 +108,19 @@ private:
 	};
 
 
+	// The FAT sector cache when CacheFatSector is on: a copy of one sector of the first FAT copy, and the sector's index.
+	struct FatSectorCacheState {
+		std::array<uint8, SectorBytes> bytes{};
+		uint32 sectorIndex = 0;
+		bool valid = false;
+	};
+
+
+	// The cache when CacheFatSector is off: an empty type, so the module carries no cache.
+	struct NoFatSectorCache {
+	};
+
+
 	IBlockDevice* device = nullptr;
 	FatInternal::Layout layout;
 	uint32 deviceBlockSize = 0;
@@ -120,6 +140,7 @@ private:
 	uint32 entrySetSector = 0;
 	uint32 entrySetOffset = 0;
 	uint32 entrySetCount = 0;
+	[[no_unique_address]] std::conditional_t<CacheFatSector, FatSectorCacheState, NoFatSectorCache> fatSectorCache{};
 
 
 public:
@@ -128,6 +149,8 @@ public:
 			return ResultStatus::deviceOrResourceBusy;
 		}
 
+		// The medium may be a different one than before, so the cached FAT sector is dropped before anything is read.
+		InvalidateFatSector();
 		ResultStatus status = volume.IsPresent();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -224,6 +247,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		InvalidateFatSector();
 		files = {};
 		directories = {};
 		mounted = false;
@@ -937,6 +961,11 @@ private:
 	// A volume sector. The sector number is bounded against the volume, and the total sector count against the device's
 	// blocks, so the block shift fits 32 bits.
 	ResultStatus ReadSector(uint32 sectorIndex) {
+		return ReadSectorInto(sectorIndex, std::span<uint8>(sector.data(), layout.bytesPerSector));
+	}
+
+
+	ResultStatus ReadSectorInto(uint32 sectorIndex, std::span<uint8> bytes) {
 		if (sectorIndex >= layout.totalSectors) {
 			return ResultStatus::invalidData;
 		}
@@ -946,7 +975,7 @@ private:
 			return ResultStatus::outOfRange;
 		}
 
-		return device->Read(block, std::span<uint8>(sector.data(), layout.bytesPerSector));
+		return device->Read(block, bytes);
 	}
 
 
@@ -960,7 +989,71 @@ private:
 			return ResultStatus::outOfRange;
 		}
 
+		// Every write of the cached sector drops the copy before the device write, so a write that fails part way cannot
+		// leave the copy behind the medium. Only the FAT write path stores the sector again, after its write succeeded.
+		if constexpr (CacheFatSector) {
+			if (fatSectorCache.sectorIndex == sectorIndex) {
+				fatSectorCache.valid = false;
+			}
+		}
+
 		return device->Write(block, std::span<const uint8>(sector.data(), layout.bytesPerSector));
+	}
+
+
+	// Drops the cached FAT sector. Mount and unmount call it; a write of the cached sector drops it through WriteSector.
+	void InvalidateFatSector() {
+		if constexpr (CacheFatSector) {
+			fatSectorCache.valid = false;
+		}
+	}
+
+
+	// Makes the cache hold the first FAT copy's sector. A hit does nothing; a miss reads the device into the cache's own
+	// buffer, so the shared sector buffer is left as it was. A failed read leaves the cache invalid.
+	ResultStatus LoadFatSector(uint32 sectorIndex) {
+		if (fatSectorCache.valid && fatSectorCache.sectorIndex == sectorIndex) {
+			return ResultStatus::ok;
+		}
+
+		fatSectorCache.valid = false;
+		ResultStatus status = ReadSectorInto(sectorIndex, std::span<uint8>(fatSectorCache.bytes.data(), layout.bytesPerSector));
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		fatSectorCache.sectorIndex = sectorIndex;
+		fatSectorCache.valid = true;
+		return ResultStatus::ok;
+	}
+
+
+	// Keeps a copy of the FAT sector that was just written, which is what the shared sector buffer holds.
+	void StoreFatSector(uint32 sectorIndex) {
+		if constexpr (CacheFatSector) {
+			std::copy_n(sector.begin(), layout.bytesPerSector, fatSectorCache.bytes.begin());
+			fatSectorCache.sectorIndex = sectorIndex;
+			fatSectorCache.valid = true;
+		}
+	}
+
+
+	// The sector a FAT read takes its bytes from: the cache when the option is on, else the shared sector buffer.
+	ResultStatus ReadFatSector(uint32 sectorIndex) {
+		if constexpr (CacheFatSector) {
+			return LoadFatSector(sectorIndex);
+		} else {
+			return ReadSector(sectorIndex);
+		}
+	}
+
+
+	std::array<uint8, SectorBytes>& FatReadBuffer() {
+		if constexpr (CacheFatSector) {
+			return fatSectorCache.bytes;
+		} else {
+			return sector;
+		}
 	}
 
 
@@ -990,12 +1083,12 @@ private:
 			}
 
 			std::size_t chunk = std::min<std::size_t>(out.size() - done, layout.bytesPerSector - inSector);
-			ResultStatus status = ReadSector(layout.reservedSectors + sectorInFat);
+			ResultStatus status = ReadFatSector(layout.reservedSectors + sectorInFat);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			std::copy_n(sector.begin() + static_cast<std::ptrdiff_t>(inSector), chunk, out.begin() + static_cast<std::ptrdiff_t>(done));
+			std::copy_n(FatReadBuffer().begin() + static_cast<std::ptrdiff_t>(inSector), chunk, out.begin() + static_cast<std::ptrdiff_t>(done));
 			done += static_cast<uint32>(chunk);
 			sectorInFat++;
 			inSector = 0;
@@ -1011,24 +1104,34 @@ private:
 		uint32 done = 0;
 		while (done < data.size()) {
 			if (sectorInFat >= layout.fatSectors) {
+				InvalidateFatSector();
 				return ResultStatus::invalidData;
 			}
 
 			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.bytesPerSector - inSector);
 			ResultStatus status = ReadSector(layout.reservedSectors + sectorInFat);
 			if (status != ResultStatus::ok) {
+				InvalidateFatSector();
 				return status;
 			}
 
 			std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(done), chunk, sector.begin() + static_cast<std::ptrdiff_t>(inSector));
 			status = WriteSector(layout.reservedSectors + sectorInFat);
 			if (status != ResultStatus::ok) {
+				InvalidateFatSector();
 				return status;
+			}
+
+			// The first copy's sector now holds the new bytes, so the cache takes them. The mirror writes below are other
+			// sectors, which the cache never holds.
+			if constexpr (CacheFatSector) {
+				StoreFatSector(layout.reservedSectors + sectorInFat);
 			}
 
 			for (uint32 copy = 1; copy < layout.fatCount; copy++) {
 				status = WriteSector(layout.reservedSectors + copy * layout.fatSectors + sectorInFat);
 				if (status != ResultStatus::ok) {
+					InvalidateFatSector();
 					return status;
 				}
 			}

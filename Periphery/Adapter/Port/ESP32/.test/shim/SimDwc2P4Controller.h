@@ -71,6 +71,8 @@ struct SimDwc2P4Register {
 	static constexpr uint32 Int = 0x08;
 	static constexpr uint32 Tsiz = 0x10;
 	static constexpr uint32 Txfsts = 0x18;
+	// DIEPDMA or DOEPDMA of the endpoint block (ST's USB_OTG_INEndpointTypeDef, stm32f4xx.h).
+	static constexpr uint32 Dma = 0x14;
 };
 
 
@@ -136,6 +138,8 @@ struct SimDwc2P4Bit {
 	static constexpr uint32 IntInepne = 1U << 6;
 	static constexpr uint32 IntB2bstup = 1U << 6;
 	static constexpr uint32 IntTxfe = 1U << 7;
+	// DOEPINT.OTEPSPR, the status phase of a control transfer (bit 5).
+	static constexpr uint32 IntOtepspr = 1U << 5;
 	static constexpr uint32 TsizXfrsizMask = 0x7FFFFU;
 	static constexpr uint32 TsizPktcntShift = 19;
 	static constexpr uint32 TsizPktcntMask = 0x3FFU;
@@ -153,6 +157,32 @@ struct SimDwc2P4Pktsts {
 	static constexpr uint32 OutComplete = 0x3;
 	static constexpr uint32 SetupComplete = 0x4;
 	static constexpr uint32 SetupData = 0x6;
+};
+
+
+// A cache sync or an arm, in the order the port made it. The buffer DMA family records its write-backs and invalidations here, and the core
+// records the arm of an endpoint when EPENA is set, so a test can check that the write-back came before the arm.
+enum class SimDwc2P4CacheEventKind : uint8 {
+	WriteBack,
+	Invalidate,
+	ArmIn,
+	ArmOut
+};
+
+
+struct SimDwc2P4CacheEvent {
+	SimDwc2P4CacheEventKind kind = SimDwc2P4CacheEventKind::WriteBack;
+	uintptr_t pointer = 0;
+	uint32 size = 0;
+	uint32 endpoint = 0;
+};
+
+
+// A host buffer and the handle the core is given for it. The core's DMA address register is 32 bits, and a host pointer is not, so each
+// buffer gets a handle that the model translates back (the same handle covers the buffer's bytes up to DmaHandleStride).
+struct SimDwc2P4Mapping {
+	const uint8* pointer = nullptr;
+	uint32 handle = 0;
 };
 
 
@@ -182,6 +212,11 @@ public:
 	static constexpr uint32 RemoteWakeupMinMs = 1;
 	static constexpr uint32 RemoteWakeupMaxMs = 15;
 	static constexpr uint32 RemoteWakeupEarlyMs = 5;
+	// Buffer DMA: the handles of the mapped buffers start at DmaHandleBase, one DmaHandleStride apart, so a handle plus an offset stays in its
+	// buffer's range (a span is at most the 512 KB of an armed transfer, so the stride holds it). The cache line is the P4's (64 bytes).
+	static constexpr uint32 DmaHandleBase = 0x20000000;
+	static constexpr uint32 DmaHandleStride = 0x00100000;
+	static constexpr uintptr_t SimCacheLineBytes = 64;
 
 
 	// Number of rule violations the port made since Reset(), and the first of them.
@@ -210,6 +245,9 @@ public:
 	// The soft connects (DCTL.SFTDISCON cleared) since Reset(), and the GOTGCTL value at the last one.
 	uint32 softConnectCount = 0;
 	uint32 gotgctlAtSoftConnect = 0;
+	// Buffer DMA: the handle of each host buffer the port mapped for the core (HandleOf()), and the cache events in their order (see above).
+	std::vector<SimDwc2P4Mapping> dmaMappings;
+	std::vector<SimDwc2P4CacheEvent> cacheEvents;
 
 
 	static SimDwc2P4Controller& Current() {
@@ -226,6 +264,8 @@ public:
 		reservedWriteCount = 0;
 		softConnectCount = 0;
 		gotgctlAtSoftConnect = 0;
+		dmaMappings.clear();
+		cacheEvents.clear();
 		ahbIdleStuck = false;
 		resetPending = false;
 		resetPolls = 0;
@@ -385,10 +425,13 @@ public:
 
 		gonakEffective = true;
 		registers[SimDwc2P4Register::Gintsts / 4] |= SimDwc2P4Bit::GintstsGonakeff;
-		// RM0383, GRXSTSP: the core pushes a "global OUT NAK" status (PKTSTS 0001) when the NAK takes effect. The port pops it.
-		SimDwc2P4RxEntry status;
-		status.pktsts = SimDwc2P4Pktsts::GlobalOutNak;
-		PushRx(status);
+		// RM0383, GRXSTSP: the core pushes a "global OUT NAK" status (PKTSTS 0001) when the NAK takes effect. The port pops it. In buffer DMA
+		// the receive FIFO is not used, so no entry is made.
+		if (!DmaEnabled()) {
+			SimDwc2P4RxEntry status;
+			status.pktsts = SimDwc2P4Pktsts::GlobalOutNak;
+			PushRx(status);
+		}
 	}
 
 
@@ -405,13 +448,16 @@ public:
 	}
 
 
-	void HostBusReset() {
+	// A bus reset of the host: USBRST, then the enumeration at the speed the host negotiates (ENUMDNE with DSTS.ENUMSPD). Both flags are
+	// set at once, so an interrupt that serves them reports the speed to the port, as the bus does. The default is full speed on the HS PHY.
+	void HostBusReset(uint32 enumeratedSpeed = 1) {
 		matchedAddress = 0;
 		hostAddress = 0;
 		registers[SimDwc2P4Register::Dcfg / 4] &= ~SimDwc2P4Bit::DcfgDad;
 		registers[SimDwc2P4Register::Gintsts / 4] |= SimDwc2P4Bit::GintstsUsbrst;
 		suspended = false;
 		rwusigActive = false;
+		HostEnumerationDone(enumeratedSpeed);
 	}
 
 
@@ -481,14 +527,22 @@ public:
 		else {
 			tsiz = (tsiz & ~(SimDwc2P4Bit::TsizStupcntMask << SimDwc2P4Bit::TsizStupcntShift)) | ((stupcnt - 1) << SimDwc2P4Bit::TsizStupcntShift);
 		}
-		SimDwc2P4RxEntry data;
-		data.pktsts = SimDwc2P4Pktsts::SetupData;
-		data.byteCount = 8;
-		data.data.assign(setup.begin(), setup.end());
-		PushRx(data);
-		SimDwc2P4RxEntry done;
-		done.pktsts = SimDwc2P4Pktsts::SetupComplete;
-		PushRx(done);
+		if (DmaEnabled()) {
+			// Buffer DMA: the packet goes to the setup area, and the core clears EPENA of control OUT 0 at the setup completion (RM0090,
+			// "SETUP transactions", step 5), as it does for the FIFO entry.
+			WriteDmaSetup(setup);
+			registers[(SimDwc2P4Register::OutBase + SimDwc2P4Register::Ctl) / 4] &= ~SimDwc2P4Bit::EpEpena;
+		}
+		else {
+			SimDwc2P4RxEntry data;
+			data.pktsts = SimDwc2P4Pktsts::SetupData;
+			data.byteCount = 8;
+			data.data.assign(setup.begin(), setup.end());
+			PushRx(data);
+			SimDwc2P4RxEntry done;
+			done.pktsts = SimDwc2P4Pktsts::SetupComplete;
+			PushRx(done);
+		}
 		// RM0090 (Rev 22), "Internal data flow": "The core internally sets the IN NAK and OUT NAK bits for the control IN/OUT endpoints
 		// on which the SETUP packet was received." Both directions of endpoint 0 hold NAK until the port arms a transfer (CNAK).
 		registers[(SimDwc2P4Register::OutBase + SimDwc2P4Register::Ctl) / 4] |= SimDwc2P4Bit::EpNaksts;
@@ -538,17 +592,24 @@ public:
 
 		const uint32 maxPacket = MaxPacketOf(control, endpoint);
 		const uint32 length = xfrsiz < maxPacket ? xfrsiz : maxPacket;
-		const uint32 words = (length + 3) / 4;
-		std::deque<uint32>& fifo = txWords[endpoint];
-		if (fifo.size() < words) {
-			Fail("an IN token read the TX FIFO short of the packet");
-			return SimDwc2P4Handshake::Nak;
+		if (DmaEnabled()) {
+			if (!ReadDmaPacket(endpoint, length)) {
+				return SimDwc2P4Handshake::Nak;
+			}
 		}
-		for (uint32 i = 0; i < length; i++) {
-			const uint32 word = fifo[i / 4];
-			hostReceived[endpoint].push_back(static_cast<uint8>(word >> (8 * (i % 4))));
+		else {
+			const uint32 words = (length + 3) / 4;
+			std::deque<uint32>& fifo = txWords[endpoint];
+			if (fifo.size() < words) {
+				Fail("an IN token read the TX FIFO short of the packet");
+				return SimDwc2P4Handshake::Nak;
+			}
+			for (uint32 i = 0; i < length; i++) {
+				const uint32 word = fifo[i / 4];
+				hostReceived[endpoint].push_back(static_cast<uint8>(word >> (8 * (i % 4))));
+			}
+			fifo.erase(fifo.begin(), fifo.begin() + words);
 		}
-		fifo.erase(fifo.begin(), fifo.begin() + words);
 		xfrsiz -= length;
 		packets--;
 		tsiz = xfrsiz | (packets << SimDwc2P4Bit::TsizPktcntShift);
@@ -565,7 +626,7 @@ public:
 				matchedAddress = (registers[SimDwc2P4Register::Dcfg / 4] & SimDwc2P4Bit::DcfgDad) >> 4;
 			}
 		}
-		else if (fifo.size() * 4 < xfrsiz) {
+		else if (!DmaEnabled() && txWords[endpoint].size() * 4 < xfrsiz) {
 			registers[(SimDwc2P4Register::InBase + endpoint * SimDwc2P4Register::EndpointStride + SimDwc2P4Register::Int) / 4] |= SimDwc2P4Bit::IntTxfe;
 		}
 		return SimDwc2P4Handshake::Ack;
@@ -604,27 +665,49 @@ public:
 			Fail("an OUT packet is longer than the endpoint's maximum packet size");
 			return SimDwc2P4Handshake::Nak;
 		}
-		if (RxWordsUsed() + 1 + (data.size() + 3) / 4 > RxFifoWords()) {
-			Fail("the receive FIFO overflowed");
-			return SimDwc2P4Handshake::Nak;
+		if (DmaEnabled()) {
+			if (!WriteDmaPacket(endpoint, data)) {
+				return SimDwc2P4Handshake::Nak;
+			}
 		}
-		SimDwc2P4RxEntry packet;
-		packet.pktsts = SimDwc2P4Pktsts::OutData;
-		packet.endpoint = endpoint;
-		packet.byteCount = static_cast<uint32>(data.size());
-		packet.data.assign(data.begin(), data.end());
-		PushRx(packet);
+		else {
+			if (RxWordsUsed() + 1 + (data.size() + 3) / 4 > RxFifoWords()) {
+				Fail("the receive FIFO overflowed");
+				return SimDwc2P4Handshake::Nak;
+			}
+			SimDwc2P4RxEntry packet;
+			packet.pktsts = SimDwc2P4Pktsts::OutData;
+			packet.endpoint = endpoint;
+			packet.byteCount = static_cast<uint32>(data.size());
+			packet.data.assign(data.begin(), data.end());
+			PushRx(packet);
+		}
 		const uint32 length = static_cast<uint32>(data.size());
 		xfrsiz = xfrsiz > length ? xfrsiz - length : 0;
 		packets--;
-		tsiz = xfrsiz | (packets << SimDwc2P4Bit::TsizPktcntShift);
+		// The SETUP count (STUPCNT) of a control OUT 0 arm stays with the arm, as the board showed: this packet rewrites the transfer size and
+		// the packet count only.
+		const uint32 stupBits = tsiz & (SimDwc2P4Bit::TsizStupcntMask << SimDwc2P4Bit::TsizStupcntShift);
+		tsiz = stupBits | xfrsiz | (packets << SimDwc2P4Bit::TsizPktcntShift);
 		outToggle[endpoint] ^= 1;
 		if (packets == 0 || length < maxPacket) {
-			SimDwc2P4RxEntry done;
-			done.pktsts = SimDwc2P4Pktsts::OutComplete;
-			done.endpoint = endpoint;
-			PushRx(done);
-			control &= ~SimDwc2P4Bit::EpEpena;
+			// Buffer DMA: an empty packet on control OUT 0 is the status phase of a control transfer, and the core marks it OTEPSPR (the port
+			// clears it). The status packet of a control read lands on the enabled SETUP arm (STUPCNT is still set), and the core leaves that
+			// arm enabled: the board showed EPENA still set after the status packet (DOEPCTL0 0x80028000 with XFRC set).
+			const bool statusOnSetupArm = endpoint == 0 && length == 0 && DmaEnabled() && stupBits != 0;
+			if (endpoint == 0 && length == 0 && DmaEnabled()) {
+				registers[(SimDwc2P4Register::OutBase + SimDwc2P4Register::Int) / 4] |= SimDwc2P4Bit::IntOtepspr;
+			}
+
+			if (!DmaEnabled()) {
+				SimDwc2P4RxEntry done;
+				done.pktsts = SimDwc2P4Pktsts::OutComplete;
+				done.endpoint = endpoint;
+				PushRx(done);
+			}
+			if (!statusOnSetupArm) {
+				control &= ~SimDwc2P4Bit::EpEpena;
+			}
 			registers[(SimDwc2P4Register::OutBase + endpoint * SimDwc2P4Register::EndpointStride + SimDwc2P4Register::Int) / 4] |= SimDwc2P4Bit::IntXfrc;
 		}
 		return SimDwc2P4Handshake::Ack;
@@ -638,6 +721,118 @@ public:
 		}
 
 		return (registers[SimDwc2P4Register::Gahbcfg / 4] & SimDwc2P4Bit::GahbcfgGint) != 0 && (GintstsValue() & registers[SimDwc2P4Register::Gintmsk / 4]) != 0;
+	}
+
+
+	// Buffer DMA. The core runs in buffer DMA when GAHBCFG.DMAEN is set. Its packets are then moved to and from the buffers at the endpoint's
+	// DMA address, not through the FIFOs, so no receive FIFO entry is made for them.
+	bool DmaEnabled() const {
+		return (registers[SimDwc2P4Register::Gahbcfg / 4] & SimDwc2P4Bit::GahbcfgDmaen) != 0;
+	}
+
+
+	// The handle of a host buffer, given to the core. The first call for a buffer maps it; later calls give the same handle.
+	uint32 HandleOf(const void* pointer) {
+		const uint8* bytes = static_cast<const uint8*>(pointer);
+		for (const SimDwc2P4Mapping& mapping : dmaMappings) {
+			if (mapping.pointer == bytes) {
+				return mapping.handle;
+			}
+		}
+
+		const uint32 handle = DmaHandleBase + static_cast<uint32>(dmaMappings.size()) * DmaHandleStride;
+		dmaMappings.push_back(SimDwc2P4Mapping{ bytes, handle });
+		return handle;
+	}
+
+
+	// The host bytes at a DMA address, or null when no mapping holds it. It does not fail: the arm log uses it.
+	const uint8* Lookup(uint32 address) const {
+		for (const SimDwc2P4Mapping& mapping : dmaMappings) {
+			if (address >= mapping.handle && address - mapping.handle < DmaHandleStride) {
+				return mapping.pointer + (address - mapping.handle);
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	// The host bytes for a count of bytes at a DMA address. An address that is not four-byte aligned, or names no buffer, is a rule violation.
+	uint8* CheckedHost(uint32 address) {
+		if ((address & 3U) != 0) {
+			Fail("a buffer DMA address is not four-byte aligned");
+			return nullptr;
+		}
+
+		const uint8* host = Lookup(address);
+		if (host == nullptr) {
+			Fail("a buffer DMA address names no mapped buffer");
+			return nullptr;
+		}
+
+		return const_cast<uint8*>(host);
+	}
+
+
+	// Buffer DMA, an IN packet: the core reads length bytes at DIEPDMA and advances the address past them.
+	bool ReadDmaPacket(uint32 endpoint, uint32 length) {
+		if (length == 0) {
+			return true;
+		}
+
+		uint32& address = registers[(SimDwc2P4Register::InBase + endpoint * SimDwc2P4Register::EndpointStride + SimDwc2P4Register::Dma) / 4];
+		const uint8* host = CheckedHost(address);
+		if (host == nullptr) {
+			return false;
+		}
+
+		hostReceived[endpoint].insert(hostReceived[endpoint].end(), host, host + length);
+		address += length;
+		return true;
+	}
+
+
+	// Buffer DMA, an OUT packet: the core writes the data at DOEPDMA and advances the address past it.
+	bool WriteDmaPacket(uint32 endpoint, std::span<const uint8> data) {
+		if (data.empty()) {
+			return true;
+		}
+
+		uint32& address = registers[(SimDwc2P4Register::OutBase + endpoint * SimDwc2P4Register::EndpointStride + SimDwc2P4Register::Dma) / 4];
+		uint8* host = CheckedHost(address);
+		if (host == nullptr) {
+			return false;
+		}
+
+		std::memcpy(host, data.data(), data.size());
+		address += static_cast<uint32>(data.size());
+		return true;
+	}
+
+
+	// Buffer DMA, a SETUP packet: the core writes the eight bytes at the endpoint 0 OUT DMA address, the current one, and advances the address
+	// by 8, so a back-to-back packet goes to the next slot (the board showed this on the P4: the DOEPDMA0 of the second SETUP was 8 past
+	// the first, and it moved when the port parked the register).
+	void WriteDmaSetup(std::span<const uint8, 8> setup) {
+		uint32& dma = registers[(SimDwc2P4Register::OutBase + SimDwc2P4Register::Dma) / 4];
+		uint8* host = CheckedHost(dma);
+		if (host != nullptr) {
+			std::memcpy(host, setup.data(), setup.size());
+		}
+
+		dma += setup.size();
+	}
+
+
+	// Records a cache sync of the buffer family. An invalidation of a range that is not cache-line aligned is a rule violation of the port.
+	void RecordCacheEvent(SimDwc2P4CacheEventKind kind, const void* pointer, std::size_t size) {
+		const uintptr_t address = reinterpret_cast<uintptr_t>(pointer);
+		if (kind == SimDwc2P4CacheEventKind::Invalidate && ((address % SimCacheLineBytes) != 0 || (size % SimCacheLineBytes) != 0)) {
+			Fail("CacheInvalidate was given a range that is not cache-line aligned");
+		}
+
+		cacheEvents.push_back(SimDwc2P4CacheEvent{ kind, address, static_cast<uint32>(size), 0 });
 	}
 
 
@@ -1039,6 +1234,15 @@ private:
 		const uint32 plain = value & (SimDwc2P4Bit::EpStableMask & ~(SimDwc2P4Bit::EpEpdis | SimDwc2P4Bit::EpEpena));
 		if (!isOut && (old & SimDwc2P4Bit::EpEpena) == 0 && (value & SimDwc2P4Bit::EpEpena) != 0) {
 			inZlpArm[endpoint] = (registers[(offset + SimDwc2P4Register::Tsiz - SimDwc2P4Register::Ctl) / 4] & SimDwc2P4Bit::TsizXfrsizMask) == 0;
+		}
+
+		// The arm of an endpoint is logged with its DMA buffer and transfer size, for the cache-order checks of the buffer DMA tests.
+		if ((old & SimDwc2P4Bit::EpEpena) == 0 && (value & SimDwc2P4Bit::EpEpena) != 0) {
+			const uint32 base = isOut ? SimDwc2P4Register::OutBase : SimDwc2P4Register::InBase;
+			const uint32 dmaAddress = registers[(base + endpoint * SimDwc2P4Register::EndpointStride + SimDwc2P4Register::Dma) / 4];
+			const uint32 xfrsiz = registers[(base + endpoint * SimDwc2P4Register::EndpointStride + SimDwc2P4Register::Tsiz) / 4] & SimDwc2P4Bit::TsizXfrsizMask;
+			const SimDwc2P4CacheEventKind kind = isOut ? SimDwc2P4CacheEventKind::ArmOut : SimDwc2P4CacheEventKind::ArmIn;
+			cacheEvents.push_back(SimDwc2P4CacheEvent{ kind, reinterpret_cast<uintptr_t>(Lookup(dmaAddress)), xfrsiz, endpoint });
 		}
 		stored = plain | enabled | pending | (stored & SimDwc2P4Bit::EpNaksts);
 	}

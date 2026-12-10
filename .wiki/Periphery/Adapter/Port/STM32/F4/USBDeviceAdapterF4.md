@@ -47,7 +47,7 @@ extern "C" void SysTick_Handler(void) {
 
 ## Initialization
 
-`SetParameters()` runs the core reset (`GRSTCTL.CSRST`, then `AHBIDL`), forces the device mode (`GUSBCFG.FDMOD`) and waits 25 ms for it to take effect, sets the receive FIFO and the endpoint 0 IN block, and holds the device disconnected (`DCTL.SDIS`). `Connect()` clears the soft disconnect.
+`SetParameters()` returns `notSupported` for `highSpeed`, before it stores or applies anything. The OTG FS core has no high-speed PHY, so the port is full speed only. Otherwise `SetParameters()` runs the core reset (`GRSTCTL.CSRST`, then `AHBIDL`), forces the device mode (`GUSBCFG.FDMOD`) and waits 25 ms for it to take effect, sets the receive FIFO and the endpoint 0 IN block, and holds the device disconnected (`DCTL.SDIS`). `Connect()` clears the soft disconnect.
 
 Every wait is bounded by time, not by a count of reads. The bounds are measured on the 1 ms tick, so the tick must be running during `SetParameters()`.
 

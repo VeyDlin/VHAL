@@ -8,6 +8,7 @@
 #include "nimble/ble.h"
 #include "nimble/hci_common.h"
 #include <cstdint>
+#include <vector>
 
 
 #define BLE_GAP_EVENT_CONNECT 0
@@ -126,6 +127,34 @@ inline int ble_gap_adv_set_fields(const struct ble_hs_adv_fields *rsp_fields) {
 inline int ble_gap_adv_rsp_set_fields(const struct ble_hs_adv_fields *rsp_fields) {
 	(void)rsp_fields;
 	EspStubLog("ble_gap_adv_rsp_set_fields");
+	return 0;
+}
+
+
+// The advertising data and the scan response that the controller holds. Each call replaces the bytes of its own.
+inline std::vector<uint8_t> bleStubAdvertisingData;
+inline std::vector<uint8_t> bleStubScanResponseData;
+
+
+// Raw data is copied as given. Like NimBLE, a NULL buffer with a length, or a length above the 31 bytes of the legacy PDU, is refused.
+inline int ble_gap_adv_set_data(const uint8_t *data, int data_len) {
+	EspStubLog("ble_gap_adv_set_data");
+	if ((data == nullptr && data_len != 0) || data_len > BLE_HCI_MAX_ADV_DATA_LEN) {
+		return BLE_ERR_INV_HCI_CMD_PARMS;
+	}
+
+	bleStubAdvertisingData.assign(data, data + data_len);
+	return 0;
+}
+
+
+inline int ble_gap_adv_rsp_set_data(const uint8_t *data, int data_len) {
+	EspStubLog("ble_gap_adv_rsp_set_data");
+	if ((data == nullptr && data_len != 0) || data_len > BLE_HCI_MAX_SCAN_RSP_DATA_LEN) {
+		return BLE_HS_EINVAL;
+	}
+
+	bleStubScanResponseData.assign(data, data + data_len);
 	return 0;
 }
 

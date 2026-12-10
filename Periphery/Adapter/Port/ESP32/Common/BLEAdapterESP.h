@@ -4,6 +4,7 @@
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstring>
+#include <iterator>
 
 
 using ABLE = class BLEAdapterESP;
@@ -13,8 +14,8 @@ using ABLE = class BLEAdapterESP;
 // The radio is one, so the application holds one instance. The NimBLE callbacks that carry no user argument (reset and
 // sync) reach the adapter through instance.
 //
-// The NimBLE tables point at the Service and Characteristic objects of the application, so those objects must outlive
-// the radio. The tables are built once, before the host starts.
+// The NimBLE tables point at the Service, Characteristic and Descriptor objects of the application, so those objects must
+// outlive the radio. The tables are built once, before the host starts.
 //
 // Deinitialization() is the way to stop the radio. It stops the NimBLE host, waits for the host task to leave, and
 // deinitializes the host and the controller. Stop() is not supported. A restart after Deinitialization() follows the ESP-IDF
@@ -24,6 +25,7 @@ class BLEAdapterESP : public BLEAdapter {
 public:
 	static constexpr uint8 maxServices = 8;
 	static constexpr uint8 maxCharacteristics = 32;
+	static constexpr uint8 maxDescriptors = 32;
 	static constexpr uint8 maxAdvertisedUuids = 8;
 	static constexpr uint8 maxSubscriptions = 16;
 	static constexpr uint16 minIntervalMs = 20;
@@ -31,14 +33,30 @@ public:
 
 
 protected:
+	// Each array holds its real entries and the NimBLE terminators. A service ends its characteristics with one zero entry, and a
+	// characteristic ends its descriptors with one, so the characteristic terminators are at most maxServices and the descriptor
+	// terminators at most maxCharacteristics. The uuids hold one entry per real service, characteristic and descriptor.
 	ble_gatt_svc_def serviceDefs[maxServices + 1] = {};
 	ble_gatt_chr_def characteristicDefs[maxCharacteristics + maxServices] = {};
-	ble_uuid_any_t uuids[maxServices + maxCharacteristics] = {};
+	ble_gatt_dsc_def descriptorDefs[maxDescriptors + maxCharacteristics] = {};
+	ble_uuid_any_t uuids[maxServices + maxCharacteristics + maxDescriptors] = {};
 	uint8 ownAddressType = BLE_OWN_ADDR_PUBLIC;
 	Callback::Function<void(const ScanResult& result)> scanCallback;
 
 
 private:
+	// The fill position of the GATT tables. The real counts are what the limits are checked against. The slots are the array
+	// positions, which move on past the terminators too.
+	struct TableCounts {
+		uint8 services = 0;
+		uint8 characteristics = 0;
+		uint8 characteristicSlots = 0;
+		uint8 descriptors = 0;
+		uint8 descriptorSlots = 0;
+		uint8 uuids = 0;
+	};
+
+
 	// One peer's subscription to one value handle. Only subscriptions with notify or indicate set are kept.
 	struct Subscription {
 		ConnectionHandle connection;
@@ -123,77 +141,15 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (config.serviceUuidCount > maxAdvertisedUuids) {
-			return ResultStatus::outOfRange;
-		}
-
-		if (config.serviceUuidCount > 0 && config.serviceUuids == nullptr) {
+		// The legacy PDU has room for 31 bytes of advertising data and 31 bytes of scan response data. Checked before the stack
+		// is touched, so a refused start leaves the previous data in place.
+		if (config.advertisingData.size() > maxLegacyDataSize || config.scanResponseData.size() > maxLegacyDataSize) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (config.manufacturerDataSize > 0 && config.manufacturerData == nullptr) {
-			return ResultStatus::invalidParameter;
-		}
-
-		// NimBLE copies the fields into its own buffer, so these arrays only need to live through the calls below.
-		ble_uuid16_t uuids16[maxAdvertisedUuids] = {};
-		ble_uuid128_t uuids128[maxAdvertisedUuids] = {};
-		ble_hs_adv_fields fields = {};
-		fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-
-		for (uint8 i = 0; i < config.serviceUuidCount; i++) {
-			const Uuid& uuid = config.serviceUuids[i];
-			if (uuid.size == 2) {
-				uuids16[fields.num_uuids16] = ToNimble16(uuid);
-				fields.num_uuids16++;
-			} else if (uuid.size == Uuid::maxSize) {
-				uuids128[fields.num_uuids128] = ToNimble128(uuid);
-				fields.num_uuids128++;
-			} else {
-				return ResultStatus::invalidParameter;
-			}
-		}
-
-		fields.uuids16 = uuids16;
-		fields.uuids16_is_complete = 1;
-		fields.uuids128 = uuids128;
-		fields.uuids128_is_complete = 1;
-		fields.mfg_data = config.manufacturerData;
-		fields.mfg_data_len = config.manufacturerDataSize;
-
-		// The name goes into the advertisement when it fits, otherwise into the scan response.
-		bool nameRequested = config.includeName && parameters.deviceName != nullptr;
-		size_t nameLength = nameRequested ? std::strlen(parameters.deviceName) : 0;
-		if (nameLength > 0xFF) {
-			return ResultStatus::invalidParameter;
-		}
-
-		uint8 nameSize = static_cast<uint8>(nameLength);
-		if (nameRequested) {
-			fields.name = reinterpret_cast<const uint8 *>(parameters.deviceName);
-			fields.name_len = nameSize;
-			fields.name_is_complete = 1;
-		}
-
-		ble_hs_adv_fields response = {};
-		int rc = ble_gap_adv_set_fields(&fields);
-		if (rc == BLE_HS_EMSGSIZE && nameRequested) {
-			fields.name = nullptr;
-			fields.name_len = 0;
-			fields.name_is_complete = 0;
-			rc = ble_gap_adv_set_fields(&fields);
-
-			response.name = reinterpret_cast<const uint8 *>(parameters.deviceName);
-			response.name_len = nameSize;
-			response.name_is_complete = 1;
-		}
-
-		if (rc == 0) {
-			rc = ble_gap_adv_rsp_set_fields(&response);
-		}
-
-		if (rc != 0) {
-			return MapError(rc);
+		ResultStatus status = config.advertisingData.empty() ? SetAdvertisingFields(config) : SetRawAdvertisingData(config);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
 		ble_gap_adv_params params = {};
@@ -202,7 +158,7 @@ public:
 		params.itvl_min = MsToUnits(config.intervalMinMs);
 		params.itvl_max = MsToUnits(config.intervalMaxMs);
 
-		rc = ble_gap_adv_start(ownAddressType, nullptr, Duration(config.durationMs), &params, OnGapEvent, this);
+		int rc = ble_gap_adv_start(ownAddressType, nullptr, Duration(config.durationMs), &params, OnGapEvent, this);
 		return MapError(rc);
 	}
 
@@ -474,6 +430,101 @@ protected:
 
 
 private:
+	// Builds the advertising fields from the config and sends them. The name goes into the scan response when it does not fit into
+	// the advertisement. A raw scan response replaces the one that is built here.
+	ResultStatus SetAdvertisingFields(const AdvertisingConfig& config) {
+		if (config.serviceUuidCount > maxAdvertisedUuids) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (config.serviceUuidCount > 0 && config.serviceUuids == nullptr) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (config.manufacturerDataSize > 0 && config.manufacturerData == nullptr) {
+			return ResultStatus::invalidParameter;
+		}
+
+		// NimBLE copies the fields into its own buffer, so these arrays only need to live through the calls below.
+		ble_uuid16_t uuids16[maxAdvertisedUuids] = {};
+		ble_uuid128_t uuids128[maxAdvertisedUuids] = {};
+		ble_hs_adv_fields fields = {};
+		fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+
+		for (uint8 i = 0; i < config.serviceUuidCount; i++) {
+			const Uuid& uuid = config.serviceUuids[i];
+			if (uuid.size == 2) {
+				uuids16[fields.num_uuids16] = ToNimble16(uuid);
+				fields.num_uuids16++;
+			} else if (uuid.size == Uuid::maxSize) {
+				uuids128[fields.num_uuids128] = ToNimble128(uuid);
+				fields.num_uuids128++;
+			} else {
+				return ResultStatus::invalidParameter;
+			}
+		}
+
+		fields.uuids16 = uuids16;
+		fields.uuids16_is_complete = 1;
+		fields.uuids128 = uuids128;
+		fields.uuids128_is_complete = 1;
+		fields.mfg_data = config.manufacturerData;
+		fields.mfg_data_len = config.manufacturerDataSize;
+
+		// The name goes into the advertisement when it fits, otherwise into the scan response.
+		bool nameRequested = config.includeName && parameters.deviceName != nullptr;
+		size_t nameLength = nameRequested ? std::strlen(parameters.deviceName) : 0;
+		if (nameLength > 0xFF) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint8 nameSize = static_cast<uint8>(nameLength);
+		if (nameRequested) {
+			fields.name = reinterpret_cast<const uint8 *>(parameters.deviceName);
+			fields.name_len = nameSize;
+			fields.name_is_complete = 1;
+		}
+
+		ble_hs_adv_fields response = {};
+		int rc = ble_gap_adv_set_fields(&fields);
+		if (rc == BLE_HS_EMSGSIZE && nameRequested) {
+			fields.name = nullptr;
+			fields.name_len = 0;
+			fields.name_is_complete = 0;
+			rc = ble_gap_adv_set_fields(&fields);
+
+			response.name = reinterpret_cast<const uint8 *>(parameters.deviceName);
+			response.name_len = nameSize;
+			response.name_is_complete = 1;
+		}
+
+		if (rc == 0) {
+			rc = config.scanResponseData.empty() ? ble_gap_adv_rsp_set_fields(&response) : SetScanResponseData(config.scanResponseData);
+		}
+
+		return MapError(rc);
+	}
+
+
+	// The raw advertising data is sent as given. The scan response is always set, even when empty, so a response that an earlier
+	// start left is cleared and no scan response goes out (ble_gap_adv_rsp_set_data() takes a NULL buffer with length 0,
+	// ble_gap.c:4024-4031).
+	ResultStatus SetRawAdvertisingData(const AdvertisingConfig& config) {
+		int rc = ble_gap_adv_set_data(config.advertisingData.data(), static_cast<int>(config.advertisingData.size()));
+		if (rc == 0) {
+			rc = SetScanResponseData(config.scanResponseData);
+		}
+
+		return MapError(rc);
+	}
+
+
+	// The scan response bytes, as given. ble_gap.h:2217 and ble_gap.h:2228 take the data and its length.
+	static int SetScanResponseData(std::span<const uint8> data) {
+		return ble_gap_adv_rsp_set_data(data.data(), static_cast<int>(data.size()));
+	}
+
+
 	// Configures the host, registers the GATT table, starts the host task and waits for the host to sync. Each failing step
 	// returns its status, and Initialization() releases the stack.
 	ResultStatus StartHost() {
@@ -589,42 +640,63 @@ private:
 	}
 
 
-	// Fills the NimBLE tables from the registered services. Each service's characteristics end with a zero entry,
-	// which is the NimBLE terminator; the array sizes leave room for every terminator.
+	// Fills the NimBLE tables from the registered services. Each service's characteristics end with a zero entry, and so does each
+	// characteristic's descriptor list; those are the NimBLE terminators.
+	//
+	// The limits are checked against the real counts, never against the slots, because a terminator moves a slot without adding an
+	// entry. Every array is large enough, terminators included, by this argument:
+	//   - real services are below maxServices, so serviceDefs (maxServices + 1) holds them and the terminator of the table;
+	//   - real characteristics are below maxCharacteristics, and one terminator follows each service, so the characteristic slots
+	//     stay below maxCharacteristics + maxServices, the size of characteristicDefs;
+	//   - real descriptors are below maxDescriptors, and one terminator follows each characteristic that has descriptors, so there
+	//     are at most maxCharacteristics of them, and the descriptor slots stay below maxDescriptors + maxCharacteristics;
+	//   - the uuids take one entry per real service, characteristic and descriptor, below maxServices + maxCharacteristics +
+	//     maxDescriptors.
+	// Each write comes after its check, so no write reaches past its array.
 	ResultStatus BuildGattTable() {
-		uint8 serviceCount = 0;
-		uint8 characteristicCount = 0;
-		uint8 uuidCount = 0;
+		// The sizes the argument above relies on. The class is complete here, so the arrays can be measured.
+		static_assert(std::size(serviceDefs) >= maxServices + 1, "serviceDefs holds the services and the terminator");
+		static_assert(std::size(characteristicDefs) >= maxCharacteristics + maxServices, "characteristicDefs holds the characteristics and their terminators");
+		static_assert(std::size(descriptorDefs) >= maxDescriptors + maxCharacteristics, "descriptorDefs holds the descriptors and their terminators");
+		static_assert(std::size(uuids) >= maxServices + maxCharacteristics + maxDescriptors, "uuids holds one entry per real service, characteristic and descriptor");
+
+		TableCounts counts;
 
 		for (Service *service = services; service != nullptr; service = service->next) {
-			if (serviceCount == maxServices) {
+			if (counts.services >= maxServices) {
 				return ResultStatus::outOfRange;
 			}
 
-			ResultStatus status = StoreUuid(service->uuid, uuids[uuidCount]);
+			ResultStatus status = StoreUuid(service->uuid, uuids[counts.uuids]);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			ble_gatt_svc_def& definition = serviceDefs[serviceCount];
+			ble_gatt_svc_def& definition = serviceDefs[counts.services];
 			definition.type = BLE_GATT_SVC_TYPE_PRIMARY;
-			definition.uuid = &uuids[uuidCount].u;
+			definition.uuid = &uuids[counts.uuids].u;
 			definition.includes = nullptr;
-			definition.characteristics = &characteristicDefs[characteristicCount];
-			uuidCount++;
+			definition.characteristics = &characteristicDefs[counts.characteristicSlots];
+			counts.uuids++;
 
 			for (Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
-				if (characteristicCount == maxCharacteristics) {
+				if (counts.characteristics >= maxCharacteristics) {
 					return ResultStatus::outOfRange;
 				}
 
-				status = StoreUuid(characteristic->uuid, uuids[uuidCount]);
+				// A read-only value has no storage that a remote write could land in, so the write flags are refused here rather than
+				// given to NimBLE, which would then write into nothing.
+				if (characteristic->IsConstant() && (characteristic->properties.write || characteristic->properties.writeWithoutResponse)) {
+					return ResultStatus::invalidParameter;
+				}
+
+				status = StoreUuid(characteristic->uuid, uuids[counts.uuids]);
 				if (status != ResultStatus::ok) {
 					return status;
 				}
 
-				ble_gatt_chr_def& chr = characteristicDefs[characteristicCount];
-				chr.uuid = &uuids[uuidCount].u;
+				ble_gatt_chr_def& chr = characteristicDefs[counts.characteristicSlots];
+				chr.uuid = &uuids[counts.uuids].u;
 				chr.access_cb = OnGattAccess;
 				chr.arg = characteristic;
 				chr.flags = CastFlags(*characteristic);
@@ -632,31 +704,99 @@ private:
 				chr.val_handle = &characteristic->valueHandle;
 				chr.descriptors = nullptr;
 				chr.cpfd = nullptr;
-				uuidCount++;
-				characteristicCount++;
+				counts.uuids++;
+
+				status = BuildDescriptors(*characteristic, chr, counts);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				counts.characteristics++;
+				counts.characteristicSlots++;
 			}
 
-			characteristicDefs[characteristicCount] = ble_gatt_chr_def{};
-			characteristicCount++;
-			serviceCount++;
+			characteristicDefs[counts.characteristicSlots] = ble_gatt_chr_def{};
+			counts.characteristicSlots++;
+			counts.services++;
 		}
 
-		serviceDefs[serviceCount] = ble_gatt_svc_def{};
+		serviceDefs[counts.services] = ble_gatt_svc_def{};
 		return ResultStatus::ok;
 	}
 
 
-	// Called in the NimBLE host task.
+	// Fills the descriptor list of one characteristic, which ends with a zero entry (ble_gatts.c:1241 walks it up to that entry).
+	// A characteristic without descriptors keeps the NULL pointer. The stack owns 0x2902: notify and indicate add it themselves, so
+	// a second one is refused here, and the access callback is required for each entry (ble_gatts.c:741-754).
+	ResultStatus BuildDescriptors(Characteristic& characteristic, ble_gatt_chr_def& chr, TableCounts& counts) {
+		if (characteristic.descriptors == nullptr) {
+			return ResultStatus::ok;
+		}
+
+		chr.descriptors = &descriptorDefs[counts.descriptorSlots];
+		for (Descriptor *descriptor = characteristic.descriptors; descriptor != nullptr; descriptor = descriptor->next) {
+			if (counts.descriptors >= maxDescriptors) {
+				return ResultStatus::outOfRange;
+			}
+
+			if (descriptor->uuid == Uuid(clientCharacteristicConfigurationUuid)) {
+				return ResultStatus::invalidParameter;
+			}
+
+			// The same reason as for the characteristic write flags: a read-only value has no storage for a write.
+			if (descriptor->IsConstant() && descriptor->permissions.write) {
+				return ResultStatus::invalidParameter;
+			}
+
+			ResultStatus status = StoreUuid(descriptor->uuid, uuids[counts.uuids]);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			ble_gatt_dsc_def& definition = descriptorDefs[counts.descriptorSlots];
+			definition.uuid = &uuids[counts.uuids].u;
+			definition.att_flags = CastAttFlags(*descriptor);
+			definition.min_key_size = 0;
+			definition.access_cb = OnGattAccess;
+			definition.arg = descriptor;
+			counts.uuids++;
+			counts.descriptors++;
+			counts.descriptorSlots++;
+		}
+
+		// The zero entry ends the list. Its slot is below maxDescriptors + maxCharacteristics: at most maxCharacteristics characteristics
+		// have a list, and the slots hold the real descriptors plus one terminator per list before this one.
+		descriptorDefs[counts.descriptorSlots] = ble_gatt_dsc_def{};
+		counts.descriptorSlots++;
+		return ResultStatus::ok;
+	}
+
+
+	// Called in the NimBLE host task. The argument is the Characteristic of a characteristic operation, and the Descriptor of a
+	// descriptor operation: the operation says which one (ble_gatt.h:111-120).
 	static int OnGattAccess(uint16 connection, uint16 attribute, ble_gatt_access_ctxt *context, void *argument) {
 		(void)attribute;
-		Characteristic *characteristic = static_cast<Characteristic *>(argument);
 
 		switch (context->op) {
-			case BLE_GATT_ACCESS_OP_READ_CHR:
-				return HandleRead(connection, characteristic, context->om);
+			case BLE_GATT_ACCESS_OP_READ_CHR: {
+				Characteristic *characteristic = static_cast<Characteristic *>(argument);
+				return HandleRead(connection, *characteristic, characteristic->onRead, context->om);
+			}
 
-			case BLE_GATT_ACCESS_OP_WRITE_CHR:
-				return HandleWrite(connection, characteristic, context->om);
+			case BLE_GATT_ACCESS_OP_WRITE_CHR: {
+				Characteristic *characteristic = static_cast<Characteristic *>(argument);
+				return HandleWrite(connection, *characteristic, characteristic->onWrite, context->om);
+			}
+
+			case BLE_GATT_ACCESS_OP_READ_DSC: {
+				Descriptor *descriptor = static_cast<Descriptor *>(argument);
+				return HandleRead(connection, *descriptor, descriptor->onRead, context->om);
+			}
+
+			case BLE_GATT_ACCESS_OP_WRITE_DSC: {
+				Descriptor *descriptor = static_cast<Descriptor *>(argument);
+				return HandleWrite(connection, *descriptor, descriptor->onWrite, context->om);
+			}
 
 			default:
 				return BLE_ATT_ERR_UNLIKELY;
@@ -664,12 +804,13 @@ private:
 	}
 
 
-	static int HandleRead(ConnectionHandle connection, Characteristic *characteristic, struct os_mbuf *data) {
-		if (characteristic->onRead != nullptr) {
-			characteristic->onRead(connection);
+	// Serves a read of a characteristic or a descriptor. The callback runs first, so it can refresh the value.
+	static int HandleRead(ConnectionHandle connection, AttributeValue& value, Callback::Function<void(ConnectionHandle connection)>& onRead, struct os_mbuf *data) {
+		if (onRead != nullptr) {
+			onRead(connection);
 		}
 
-		if (os_mbuf_append(data, characteristic->GetValue(), characteristic->GetLength()) != 0) {
+		if (os_mbuf_append(data, value.GetValue(), value.GetLength()) != 0) {
 			return BLE_ATT_ERR_INSUFFICIENT_RES;
 		}
 
@@ -677,19 +818,20 @@ private:
 	}
 
 
-	static int HandleWrite(ConnectionHandle connection, Characteristic *characteristic, struct os_mbuf *data) {
-		if (OS_MBUF_PKTLEN(data) > characteristic->GetCapacity()) {
+	// Stores a remote write of a characteristic or a descriptor in its storage, then runs the callback.
+	static int HandleWrite(ConnectionHandle connection, AttributeValue& value, Callback::Function<void(ConnectionHandle connection)>& onWrite, struct os_mbuf *data) {
+		if (OS_MBUF_PKTLEN(data) > value.GetCapacity()) {
 			return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
 		}
 
 		uint16 length = 0;
-		if (ble_hs_mbuf_to_flat(data, characteristic->GetStorage(), characteristic->GetCapacity(), &length) != 0) {
+		if (ble_hs_mbuf_to_flat(data, value.GetStorage(), value.GetCapacity(), &length) != 0) {
 			return BLE_ATT_ERR_UNLIKELY;
 		}
 
-		characteristic->SetLength(length);
-		if (characteristic->onWrite != nullptr) {
-			characteristic->onWrite(connection);
+		value.SetLength(length);
+		if (onWrite != nullptr) {
+			onWrite(connection);
 		}
 
 		return 0;
@@ -1048,6 +1190,39 @@ private:
 
 
 	static ble_gatt_chr_flags SecurityFlags(Security security, ble_gatt_chr_flags encrypted, ble_gatt_chr_flags authenticated) {
+		switch (security) {
+			case Security::Encrypted:
+				return encrypted;
+
+			case Security::Authenticated:
+				return authenticated;
+
+			default:
+				return 0;
+		}
+	}
+
+
+	// The ATT permissions of a descriptor, which NimBLE checks at ble_gatts.c:757-790 (ble_att_svr_register). The bits are the
+	// ble_att.h ones at 227-245, and the security levels are the same as those of CastFlags().
+	static uint8 CastAttFlags(const Descriptor& descriptor) {
+		uint8 flags = 0;
+
+		if (descriptor.permissions.read) {
+			flags |= BLE_ATT_F_READ;
+			flags |= DescriptorSecurityFlags(descriptor.readSecurity, BLE_ATT_F_READ_ENC, BLE_ATT_F_READ_AUTHEN);
+		}
+
+		if (descriptor.permissions.write) {
+			flags |= BLE_ATT_F_WRITE;
+			flags |= DescriptorSecurityFlags(descriptor.writeSecurity, BLE_ATT_F_WRITE_ENC, BLE_ATT_F_WRITE_AUTHEN);
+		}
+
+		return flags;
+	}
+
+
+	static uint8 DescriptorSecurityFlags(Security security, uint8 encrypted, uint8 authenticated) {
 		switch (security) {
 			case Security::Encrypted:
 				return encrypted;

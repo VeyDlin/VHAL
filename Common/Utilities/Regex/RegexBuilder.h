@@ -2,6 +2,7 @@
 #include "RegexError.h"
 #include "RegexProgram.h"
 #include <Utilities/DataTypes.h>
+#include <Utilities/TextNumber/Digits.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -115,24 +116,6 @@ struct RegexSummary {
 
 constexpr bool RegexIsDigit(char value) {
 	return value >= '0' && value <= '9';
-}
-
-
-constexpr bool RegexIsHex(char value) {
-	return RegexIsDigit(value) || (value >= 'a' && value <= 'f') || (value >= 'A' && value <= 'F');
-}
-
-
-constexpr uint8 RegexHexValue(char value) {
-	if (RegexIsDigit(value)) {
-		return static_cast<uint8>(value - '0');
-	}
-
-	if (value >= 'a' && value <= 'f') {
-		return static_cast<uint8>(value - 'a' + 10);
-	}
-
-	return static_cast<uint8>(value - 'A' + 10);
 }
 
 
@@ -732,8 +715,10 @@ private:
 		} else if (letter == 'r') {
 			value = 13;
 		} else if (letter == 'x') {
-			if (position + 1 < pattern.size() && RegexIsHex(pattern[position]) && RegexIsHex(pattern[position + 1])) {
-				value = static_cast<uint8>(RegexHexValue(pattern[position]) * 16 + RegexHexValue(pattern[position + 1]));
+			int high = position + 1 < pattern.size() ? DigitValue(pattern[position], 16) : -1;
+			int low = high >= 0 ? DigitValue(pattern[position + 1], 16) : -1;
+			if (high >= 0 && low >= 0) {
+				value = static_cast<uint8>(high * 16 + low);
 				position += 2;
 			} else {
 				Fail(RegexErrorCode::hexEscape, start);

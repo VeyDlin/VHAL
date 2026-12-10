@@ -2,6 +2,7 @@
 #include <Utilities/Checksum/CRC/CrcParameters.h>
 #include <Utilities/Checksum/CRC/Engine/CrcBitwise.h>
 #include <Utilities/Checksum/CRC/Engine/CrcNibble.h>
+#include <Utilities/Checksum/CRC/Engine/CrcSlicing.h>
 #include <Utilities/Checksum/CRC/Engine/CrcTable.h>
 #include <Utilities/DataTypes.h>
 #include <array>
@@ -25,6 +26,7 @@ using Checksum::Crc;
 using Checksum::CrcBitwise;
 using Checksum::CrcNibble;
 using Checksum::CrcParameters;
+using Checksum::CrcSlicing;
 using Checksum::CrcTable;
 
 
@@ -216,6 +218,10 @@ void CheckCase(uint32 seed, int line) {
 	if constexpr (CrcTable::Supports<Parameters>()) {
 		CheckEngine<Crc<Parameters, CrcTable>>(Parameters, random, line);
 	}
+
+	if constexpr (CrcSlicing::Supports<Parameters>()) {
+		CheckEngine<Crc<Parameters, CrcSlicing>>(Parameters, random, line);
+	}
 }
 
 
@@ -241,6 +247,14 @@ static_assert(std::is_same_v<Crc<Make(64, 0x42F0E1EBA9EA3693, 0, 0, false, false
 static_assert(!CrcTable::Supports<Make(4, 0x3, 0, 0, false, false)>());
 static_assert(CrcNibble::Supports<Make(4, 0x3, 0, 0, false, false)>());
 static_assert(CrcBitwise::Supports<Make(1, 0x1, 0, 0, false, false)>());
+static_assert(CrcSlicing::Supports<CrcA>());
+static_assert(!CrcSlicing::Supports<Make(16, 0x1021, 0, 0, false, false)>());
+static_assert(!CrcSlicing::Supports<Make(16, 0x1021, 0, 0, true, false)>());
+static_assert(!CrcSlicing::Supports<Make(40, 0x0004820009, 0, 0, true, true)>());
+static_assert(Crc<CrcA, CrcSlicing>::Calculate(CompileText) == 0xBF05);
+static_assert(Crc<Riello, CrcSlicing>::Calculate(CompileText) == 0x63D0);
+static_assert(Crc<Modbus, CrcSlicing>::Calculate(CompileText) == 0x4B37);
+static_assert(Crc<Make(32, 0x04C11DB7, 0xFFFFFFFF, 0xFFFFFFFF, true, true), CrcSlicing>::Calculate(CompileText) == 0xCBF43926);
 
 
 // A parts test at compile time: two parts with an empty one between them.

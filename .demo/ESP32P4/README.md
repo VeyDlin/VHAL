@@ -2,13 +2,14 @@
 
 This demo runs the VUB transfers over the vendor bulk interface of an ESP32-P4 (WinUSB), with a microSD card behind them. `Upload` writes
 the bytes the PC sends into the card from byte 0. `Download` reads the same range back to the PC. The card is a test card: the first N
-bytes of it are overwritten by an upload of N bytes.
+bytes of it are overwritten by an upload of N bytes. With the default option `CONFIG_VHAL_DEMO_RAW_PSRAM`, the raw transfers use a PSRAM
+buffer and do not touch the card; see [The raw transfers](#the-raw-transfers).
 
 The demo is a sibling of `.demo/STM32F4` (`VubPsramF411`, the same transfers over a PSRAM) and uses the same VUB stack, with the
 requests layer directly over a two-byte length prefix, with no delivery layer. The parts are 2048 bytes (payloads of 2056), and the vendor
 function has 4 KB rings, as the F411 demo has.
 
-The card is not read or written one part at a time. A download's source is a `VUB::ReadAheadSource` over the card, and a file `get` reads
+With the option off, the card is not read or written one part at a time. A download's source is a `VUB::ReadAheadSource` over the card, and a file `get` reads
 through one too; an upload's sink is a `VUB::WriteBehindSink` over the card. Each one stages the parts in a 64 KB buffer of internal memory,
 aligned to the 64-byte cache line (`TransferStageBytes`, `CacheLineBytes` in `Application/DemoVubSd/DemoVubSd.cpp`). The SDMMC adapter
 moves a buffer that is DMA-capable and aligned without its one-block bounce buffer, so the card sees one read or write of up to 64 KB where
@@ -32,7 +33,16 @@ idf.py build
 ```
 
 The target comes from `sdkconfig.defaults` (`CONFIG_IDF_TARGET="esp32p4"`). `sdkconfig.defaults` also selects the USB Serial/JTAG console, a
-1000 Hz FreeRTOS tick, no exceptions and no RTTI, and a 16 MB flash.
+1000 Hz FreeRTOS tick, no exceptions and no RTTI, and a 16 MB flash. It also turns the PSRAM on (`CONFIG_SPIRAM`) and keeps `malloc` in
+internal memory (`CONFIG_SPIRAM_USE_CAPS_ALLOC`).
+
+ESP-IDF reads `sdkconfig.defaults` only when it creates `sdkconfig`. A build tree made before a change to the defaults keeps its old
+`sdkconfig`, so delete that file (it is generated and not in git) after pulling a change to `sdkconfig.defaults`. Without that, an old tree
+builds without the PSRAM, and the console does not print the `raw psram buffer` line at start.
+
+The USB adapter is `AUSBBufferDma` (`BSP/BSP.h`): the OTG core moves the packets by buffer DMA, and the CPU does not copy them through the
+FIFOs. That family needs the ESP-IDF component `esp_mm` in `REQUIRES` (`main/CMakeLists.txt`). The bulk channel's stages are aligned to the
+64-byte cache line, so the adapter hands them to the core without copying them.
 
 Inside the VHAL repository the demo uses the enclosing checkout. Elsewhere, pass the checkout: `idf.py -D VHAL_DIR=/path/to/VHAL build`.
 
@@ -51,9 +61,33 @@ idf.py -p PORT flash
 | Connector | Speed | What it carries |
 |-----------|-------|-----------------|
 | FS Type-C | full speed | The console (ESP-IDF's USB Serial/JTAG) and flashing. The demo prints its status here with `printf` |
-| HS Type-C | full speed | The vendor bulk interface that carries the VUB transfers. The OTG HS core runs at full speed; high speed is a later change |
+| HS Type-C | high speed (480 Mbit/s) on a high-speed host, full speed (12 Mbit/s) on a full-speed host or hub | The vendor bulk interface that carries the VUB transfers. The device enumerates at the fastest speed the host and the hub allow |
 
 The board has no USB-UART bridge, so the FS Type-C is the only console and the only way to flash.
+
+
+## The raw transfers
+
+The raw `upload` and `download` have two homes, chosen by `CONFIG_VHAL_DEMO_RAW_PSRAM`. The option is set in menuconfig as "Raw upload and
+download use a PSRAM buffer", it needs `SPIRAM`, and it is on by default:
+
+| Transfer | With the option | Without the option |
+|----------|-----------------|--------------------|
+| raw `upload` | the PSRAM buffer | the card, through a write-behind wrapper |
+| raw `download` | the PSRAM buffer | the card, through a read-ahead wrapper |
+| `list` and `get` | the card | the card |
+
+With the option, `Run()` allocates the buffer with `heap_caps_malloc(MALLOC_CAP_SPIRAM)` before it probes the card. Its size is 16 MiB, the
+largest transfer the PC tool sends, or the largest free PSRAM block when that is smaller; the console prints the size. A failed allocation
+refuses the raw transfers, as the card does while it is not ready. An upload leaves the card alone, so the volume stays mounted and is not
+released.
+
+The PSRAM is mapped through the cache, so the buffer is plain memory: the layer reads and writes it through a `MappedMemory` over the span
+(`Common/Drivers/Memory/RandomAccess/MappedMemory.h`), with no driver. `sdkconfig.defaults` sets `CONFIG_SPIRAM=y` and
+`CONFIG_SPIRAM_USE_CAPS_ALLOC=y`, so an ordinary `malloc` stays in internal memory and only the explicit request takes the PSRAM.
+
+The buffer is not the card. A reset loses it, so a download after a reset returns whatever the buffer then holds. `list` and `get` always
+read the card.
 
 
 ## The microSD card
@@ -72,6 +106,11 @@ timed out on its first ACMD41 after every reset.
 
 The card is probed once at start. The console prints the init status, the card's capacity in blocks, and the USB start status. A card that
 does not answer shows as a non-zero status, and the transfers are refused until a restart.
+
+The card is read through a read-ahead wrapper, `PrefetchBlockDevice` from `Common/Drivers/Memory/BlockDevice`. After a read of at least 32 KB,
+the wrapper asks a prefetch thread to read the next range of the same length, up to a 64 KB window, while the transfer sends the data it
+has. The window is a 64-byte aligned array in `Storage/SdStorage.cpp`, and both the raw byte view and the FAT volume read through it. A write
+that overlaps the window drops it, so the next read sees the new bytes.
 
 The console is the chip's USB Serial/JTAG, and what the chip prints while no program on the PC has the port open is lost. To see the start
 lines, open the port first and reset the chip from it, as `idf.py -p <port> monitor` does.
@@ -131,7 +170,7 @@ the upload answers `busy`, and the next one mounts the new image.
 | Vendor ID | `1209` (pid.codes test value) |
 | Product ID | `000A` |
 | Interface | 0, vendor bulk with WinUSB (MS OS 2.0 descriptor) |
-| Endpoints | bulk IN `0x81`, bulk OUT `0x01`, 64-byte packets at full speed |
+| Endpoints | bulk IN `0x81`, bulk OUT `0x01`, 512-byte packets at high speed, 64-byte packets at full speed |
 | Interface GUID | `{AEFEB9A2-CB91-431F-8803-0EA1A0338E83}` |
 | Serial number | the chip's base MAC address, as hex text |
 
@@ -151,9 +190,10 @@ The upload writes the N bytes from offset 0 of the card. The download reads the 
 pattern, so the download is the check of both. Each run prints one summary line with the result (PASS or FAIL). Add `--loss 3` to either
 run to drop every third outgoing frame on the PC side, so the resends are exercised too.
 
-The card's first N bytes are overwritten by the upload. Use a card whose data may be lost.
+With the option off, the card's first N bytes are overwritten by the upload. Use a card whose data may be lost. With the option on, the upload
+goes to the PSRAM buffer and the card keeps its data.
 
-The card is written in the loop that serves the link. While the card is busy with a write, the loop waits, and nothing on the link is
+With the option off, the card is written in the loop that serves the link. While the card is busy with a write, the loop waits, and nothing on the link is
 answered. The longest such wait measured was 95 ms in a 4 MB upload. Some uploads end with `final=12` (a timeout) after all their parts
 were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled yet (#147). The measured runs are in the board-check wiki
 (`.wiki/Common/Protocols/VUB/.tool/board/README.md`, Results).
@@ -167,7 +207,8 @@ were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled ye
 ├── sdkconfig.defaults
 ├── main.cpp                       ← entry point (app_main)
 ├── main/
-│   └── CMakeLists.txt             ← ESP-IDF component: sources and include paths
+│   ├── CMakeLists.txt             ← ESP-IDF component: sources and include paths
+│   └── Kconfig.projbuild          ← the VHAL_DEMO_RAW_PSRAM option
 ├── BSP/
 │   ├── BSP.h / BSP.cpp            ← the USB adapter and the system tick
 │   └── VHALConfig.h               ← VHAL configuration (no VHAL console)
@@ -180,5 +221,11 @@ were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled ye
         └── Storage/SdStorage.h / .cpp   ← the card, its power and its byte view
 ```
 
-The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then yields with `vTaskDelay(1)`. At
-`CONFIG_FREERTOS_HZ=1000` that is 1 ms, so the idle task runs and the task watchdog is fed.
+The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then sleeps 1 ms with `OS::RTOS::Sleep()`.
+The demo always runs under the RTOS (`VHAL_RTOS_FREERTOS` in `BSP/VHALConfig.h`), so it uses the RTOS sleep, and the idle task
+runs and the task watchdog is fed.
+
+The sleep is skipped while the demo is busy, so a high-speed transfer is not capped at one pass per millisecond. The demo is busy while a
+download or an upload is open, or while a file get runs. While busy, the loop runs its passes back to back and still sleeps 1 ms at least
+every 100 ms (`BusySleepIntervalMilliseconds`, timed with `System::GetMs()`), so the idle task runs and the watchdog is fed. When the demo
+is not busy, it sleeps 1 ms on every pass.

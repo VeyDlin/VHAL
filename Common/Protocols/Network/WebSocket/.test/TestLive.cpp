@@ -1,6 +1,6 @@
-// Integration tests of the WebSocket client against a real server (ws_server.py, the websockets library), over POSIX sockets.
-// The test starts the server itself and ends it when it finishes. It prints VHAL_SKIP: and exits 0 when Python 3, the websockets
-// package or the POSIX socket headers are missing.
+// Integration tests of the WebSocket client against a real server (ws_server.py, the websockets library), over TCP.
+// The test starts the server itself and ends it when it finishes. It prints VHAL_SKIP: and exits 0 when Python 3 or the
+// websockets package is missing. The socket is the host port, which runs on Winsock2 and on the POSIX sockets.
 #include <LoopbackServer.h>
 #include <Utilities/Memory/IAllocator.h>
 #include <VhalCheck.h>
@@ -17,19 +17,14 @@
 #include <vector>
 
 
-#if __has_include(<sys/socket.h>) && __has_include(<netdb.h>)
-#define VHAL_TEST_POSIX_SOCKETS 1
-#include "PosixSocketAdapter.h"
-#endif
+#include <Adapter/Port/Host/SocketAdapterHost.h>
 
-
-#if defined(VHAL_TEST_POSIX_SOCKETS)
 
 static uint16 gPort = 0;
 
 
 struct LiveClient {
-	PosixSocketAdapter socket;
+	SocketAdapterHost socket;
 	Memory::Heap<Memory::IncrementalDefrag<8>> heap;
 	Memory::AllocatorOf<Memory::Heap<Memory::IncrementalDefrag<8>>> memory;
 	WebSocketClient client;
@@ -430,13 +425,3 @@ int main() {
 }
 
 
-#else
-
-
-int main() {
-	std::printf("VHAL_SKIP: the POSIX socket headers are not available on this platform\n");
-	return 0;
-}
-
-
-#endif

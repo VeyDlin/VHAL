@@ -10,6 +10,8 @@ Header: `#include <Adapter/BLEAdapter.h>`
 
 All BLE types are nested in the class (`BLEAdapter::Uuid`, `BLEAdapter::Service`, `BLEAdapter::Characteristic`, and so on). A driver's types cannot clash with those of another driver, and each type is reached through the adapter it belongs to.
 
+The members of each class are in the project's order: public data, protected data, private data, public methods, protected methods, then private methods. The order changes nothing for users. `AttributeValue`, the base of `Characteristic` and `Descriptor`, holds the value storage and is not used directly.
+
 ## GATT Table Lifecycle
 
 The GATT table is declared before the radio starts and is fixed after that:
@@ -103,7 +105,7 @@ Access requirement of a characteristic. `readSecurity` applies when `properties.
 ### Characteristic
 
 ```cpp
-class Characteristic {
+class Characteristic : public AttributeValue {
 public:
     Uuid uuid;
     Properties properties;
@@ -114,10 +116,17 @@ public:
     Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
 
     Characteristic(Uuid uuid, Properties properties, uint8 *buffer, uint16 capacity);
+    Characteristic(Uuid uuid, Properties properties, const uint8 *value, uint16 size);
+
+    void AddDescriptor(Descriptor& descriptor);
 };
 ```
 
 The value is stored in the caller's buffer. The buffer must outlive the characteristic.
+
+The second constructor makes a constant value: read-only bytes, such as a `const` array in flash. The characteristic has no writable storage. A table that gives it the `write` or `writeWithoutResponse` property is refused by `SetParameters()` with `invalidParameter`. `SetValue()` and `Set()` return `notSupported`, and `GetStorage()` returns `nullptr`. `GetValue()` and `GetLength()` work as usual and read the flash bytes.
+
+`AddDescriptor()` appends a descriptor to the characteristic. Adding the same descriptor again does nothing. See [Descriptor](#descriptor).
 
 | Field | Description |
 |-------|-------------|
@@ -135,8 +144,9 @@ The value is stored in the caller's buffer. The buffer must outlive the characte
 | `GetLength()` | `uint16` | Length of the stored value |
 | `GetCapacity()` | `uint16` | Size of the buffer |
 | `Get<T>()` | `Result<T>` | The stored value as `T`. `invalidData` when the stored length is not `sizeof(T)` |
+| `IsConstant()` | `bool` | `true` for a constant value |
 
-The port also uses `GetStorage()`, `SetLength()`, `valueHandle` and `next`. Applications do not call them.
+The port also uses `GetStorage()`, `SetLength()`, `valueHandle`, `next` and `descriptors`. Applications do not call them.
 
 ### CharacteristicStatic
 
@@ -152,6 +162,43 @@ Same as `Characteristic`, but the buffer of `Capacity` bytes is part of the obje
 
 ```cpp
 static BLEAdapter::CharacteristicStatic<4> level(BLEAdapter::Uuid(0x2A6F), { .read = true, .notify = true });
+```
+
+### Descriptor
+
+```cpp
+class Descriptor : public AttributeValue {
+public:
+    struct Permissions {
+        bool read = false;
+        bool write = false;
+    };
+
+    Uuid uuid;
+    Permissions permissions;
+    Security readSecurity = Security::Open;
+    Security writeSecurity = Security::Open;
+    Callback::Function<void(ConnectionHandle connection)> onRead;
+    Callback::Function<void(ConnectionHandle connection)> onWrite;
+
+    Descriptor(Uuid uuid, Permissions permissions, uint8 *buffer, uint16 capacity);
+    Descriptor(Uuid uuid, Permissions permissions, const uint8 *bytes, uint16 size);
+};
+```
+
+A descriptor of a characteristic, such as the user description (`0x2901`) or the presentation format (`0x2904`). It has the same value storage as `Characteristic`, and the same methods: `SetValue()`, `Set()`, `GetValue()`, `GetLength()`, `GetCapacity()`, `Get<T>()` and `IsConstant()`. `readSecurity` applies when `permissions.read` is set, and `writeSecurity` applies when `permissions.write` is set. `onRead` runs before the value is sent, and `onWrite` runs after a remote write is stored. Both run in the host task.
+
+Attach the descriptor with `Characteristic::AddDescriptor()`. The descriptor must outlive the radio, like the characteristic.
+
+The stack owns the Client Characteristic Configuration descriptor (`0x2902`): notify and indicate add it themselves. A table that holds it is refused by `SetParameters()` with `invalidParameter`.
+
+The second constructor makes a constant descriptor, with the same rules as a constant characteristic. A constant descriptor with `permissions.write` is refused by `SetParameters()` with `invalidParameter`.
+
+```cpp
+static uint8 userDescription[16];
+static BLEAdapter::Descriptor description(BLEAdapter::Uuid(0x2901), { .read = true, .write = true }, userDescription, sizeof(userDescription));
+
+level.AddDescriptor(description);
 ```
 
 ### Service
@@ -207,6 +254,8 @@ struct AdvertisingConfig {
     uint8 serviceUuidCount = 0;
     const uint8 *manufacturerData = nullptr;
     uint8 manufacturerDataSize = 0;
+    std::span<const uint8> advertisingData;
+    std::span<const uint8> scanResponseData;
 };
 ```
 
@@ -221,6 +270,17 @@ struct AdvertisingConfig {
 | `serviceUuidCount` | `0` | Number of entries in `serviceUuids`. Limit: `maxAdvertisedUuids` |
 | `manufacturerData` | `nullptr` | Manufacturer-specific data. Only needed during the call |
 | `manufacturerDataSize` | `0` | Length of `manufacturerData` |
+| `advertisingData` | empty | Raw advertising data, sent as given. At most 31 bytes. When it is not empty, `includeName`, `serviceUuids` and `manufacturerData` are ignored, because the caller has built the whole structure |
+| `scanResponseData` | empty | Raw scan response data, sent as given. At most 31 bytes. Empty sends no scan response. When it is not empty, it replaces the response that the port builds from the name |
+
+The raw fields are for an application that builds its own advertising structures, such as a beacon frame. Without them, the port builds the fields from the other members as before:
+
+```cpp
+const uint8 advertisement[] = { 0x02, 0x01, 0x06, 0x03, 0x03, 0x0F, 0x18 };
+BLEAdapter::AdvertisingConfig config;
+config.advertisingData = advertisement;
+ble.StartAdvertising(config);
+```
 
 ### ScanConfig
 
@@ -370,7 +430,7 @@ A step that fails after `nimble_port_init()` releases the stack again, with the 
 4. `nimble_port_deinit()` deinitializes the NimBLE host and the controller. A failure returns `error`.
 5. The subscriptions, the scan callback and the host sync flag are cleared. The state becomes `deinitialized`, and `afterPeripheryDeinitialization` runs.
 
-After a successful call, every operation that returns a status returns `noInit` until the next successful `SetParameters()`. `AddService()` returns `noInit` as well. `Stop()` keeps returning `notSupported`.
+After a successful call, every operation that returns a status returns `noInit` until the next successful `SetParameters()`, except `AddService()`. It only changes the table in memory, so it works after `Deinitialization()` and returns `busy` only while the radio is started. A service added then is served by the next start. `Stop()` keeps returning `notSupported`.
 
 The stop and the wait come before the deinitialization, because `nimble_port_stop()` waits for the host task to service the stop event, and the controller must not go down under a host task that is still running. The ESP-IDF memory-release example calls `nimble_port_deinit()` right after `nimble_port_stop()` without waiting for the task. This port adds the wait.
 
@@ -406,7 +466,9 @@ The compile-only check's `sdkconfig.defaults` also sets the controller to BLE on
 |-------|-------|-------------|
 | `maxServices` | `8` | `SetParameters()`, `outOfRange` |
 | `maxCharacteristics` | `32`, all services together | `SetParameters()`, `outOfRange` |
+| `maxDescriptors` | `32`, all characteristics together | `SetParameters()`, `outOfRange` |
 | `maxAdvertisedUuids` | `8` | `StartAdvertising()`, `outOfRange` |
+| Raw advertising data | `31` bytes each for `advertisingData` and `scanResponseData` | `StartAdvertising()`, `invalidParameter` |
 | Advertising interval | `minIntervalMs` `20` to `maxIntervalMs` `10240`, and `intervalMinMs` not above `intervalMaxMs` | `StartAdvertising()`, `invalidParameter` |
 | Scan interval | Not above `10240` ms | `StartScan()`, `invalidParameter` |
 | Scan window | Not `0`, and not above the interval | `StartScan()`, `invalidParameter` |
@@ -416,7 +478,7 @@ The compile-only check's `sdkconfig.defaults` also sets the controller to BLE on
 | Subscriptions | `maxSubscriptions` `16`, one per connection and value handle | Not reported: a subscription beyond the table is not reached by `Notify()`, see [Behaviour](#behaviour) |
 | Notification value | `512` bytes, `BLE_ATT_ATTR_MAX_LEN` | `Notify()`, `outOfRange` |
 
-The static limits are `BLEAdapterESP::maxServices`, `maxCharacteristics`, `maxAdvertisedUuids`, `maxSubscriptions`, `minIntervalMs` and `maxIntervalMs`.
+The static limits are `BLEAdapterESP::maxServices`, `maxCharacteristics`, `maxDescriptors`, `maxAdvertisedUuids`, `maxSubscriptions`, `minIntervalMs` and `maxIntervalMs`. The legacy size of the raw data is `BLEAdapter::maxLegacyDataSize`, `31`.
 
 ### Value Ranges
 
@@ -445,13 +507,13 @@ Some calls return the NimBLE result through this mapping:
 |--------|--------|------|
 | `SetParameters()` | Hook status | `beforePeripheryInitialization` returns a non-`ok` status |
 | | `busy` | The radio is already started |
-| | `outOfRange` | More than 8 services, or more than 32 characteristics |
-| | `invalidParameter` | A UUID is neither 2 nor 16 bytes, or NimBLE rejects a call through the mapping |
+| | `outOfRange` | More than 8 services, more than 32 characteristics, or more than 32 descriptors |
+| | `invalidParameter` | A UUID is neither 2 nor 16 bytes, or NimBLE rejects a call through the mapping. A table with a `0x2902` descriptor, a constant characteristic or descriptor with a write property or permission, is refused before the radio starts |
 | | `timeout` | The host did not sync within 5000 ms |
 | | `error` | `nimble_port_init()` failed, or NimBLE returned an unmapped error |
 | `AddService()` | `busy` | The radio is started. UUIDs are not checked here, but in `SetParameters()` |
 | `StartAdvertising()` | `noInit` | The radio is not started |
-| | `invalidParameter` | Interval outside 20 to 10240 ms, or minimum above maximum. A UUID is neither 2 nor 16 bytes. `serviceUuids` is `nullptr` with a count above `0`. `manufacturerData` is `nullptr` with a size above `0`. The device name is longer than 255 bytes and is advertised |
+| | `invalidParameter` | Interval outside 20 to 10240 ms, or minimum above maximum. A UUID is neither 2 nor 16 bytes. `serviceUuids` is `nullptr` with a count above `0`. `manufacturerData` is `nullptr` with a size above `0`. The device name is longer than 255 bytes and is advertised. `advertisingData` or `scanResponseData` is longer than 31 bytes, checked before the controller is changed |
 | | `outOfRange` | `serviceUuidCount` is above 8 |
 | | `busy` | NimBLE returns `EALREADY` or `EBUSY` |
 | `StopAdvertising()` | `noInit` | The radio is not started |
@@ -489,7 +551,10 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 
 - `Stop()` is not supported. `Deinitialization()` stops the radio, see [Deinitialization](#deinitialization). The restart path follows the ESP-IDF sequence and is not yet checked on hardware (#121).
 - After a failed start, the stack is released, and `SetParameters()` can be called again.
-- The NimBLE tables point at the application's `Service` and `Characteristic` objects. They are built once, before the host starts, so those objects must outlive the radio.
+- The NimBLE tables point at the application's `Service`, `Characteristic` and `Descriptor` objects. They are built once, before the host starts, so those objects must outlive the radio.
+- Descriptors are served by the same access callback as characteristic values. The stack checks the `read` and `write` permissions of a descriptor, and the security levels apply as for a characteristic.
+- A constant value is read from flash on every read. It has no storage, so a remote write cannot reach it: the port refuses the write properties when it builds the table.
+- Raw advertising data is sent as given. An empty `scanResponseData` clears the scan response, so no response goes out.
 - All callbacks run in the NimBLE host task. `onEvent`, `onPasskeyDisplay`, the characteristic callbacks and the scan callback are called from there.
 - `SetParameters()` on a started radio returns `busy` and changes nothing: `GetParameters()` keeps reporting the parameters the radio uses, and `beforePeripheryInitialization` does not run.
 - A device name that does not fit the advertisement is sent in the scan response. The advertisement carries the flags for general discovery, with BR/EDR not supported.

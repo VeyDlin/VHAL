@@ -1614,6 +1614,23 @@ void TestDisconnectAbandonsTransfersInFlightWithoutEvents() {
 }
 
 
+// The OTG FS core has no high-speed PHY: highSpeed is refused with notSupported before anything is stored or applied, so the parameters
+// keep their default and the port is not connected, and the default parameters still initialize it.
+void TestHighSpeedIsNotSupported() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	USBDeviceAdapter::Parameters parameters;
+	parameters.highSpeed = true;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::notSupported);
+	EXPECT(!adapter.GetParameters().highSpeed);
+	EXPECT(!adapter.IsConnected());
+	EXPECT_EQ(sim.errorCount, 0);
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = VhalCheck::failCount;
 	testCase();
@@ -1632,6 +1649,7 @@ void RunCase(void (*testCase)(), const char* name) {
 
 
 int main() {
+	RunCase(TestHighSpeedIsNotSupported, "TestHighSpeedIsNotSupported");
 	RunCase(TestInitializationSequence, "TestInitializationSequence");
 	RunCase(TestClockOffIsNotReady, "TestClockOffIsNotReady");
 	RunCase(TestAhbIdleStuckIsNotReady, "TestAhbIdleStuckIsNotReady");

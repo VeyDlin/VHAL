@@ -64,3 +64,20 @@ struct Ipv4Address {
 		return bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0;
 	}
 };
+
+
+
+// The address and port of a peer: the server a client connected to, the client of an accepted connection, or the sender
+// of a datagram.
+struct Endpoint {
+	Ipv4Address address;
+	uint16 port = 0;
+
+	constexpr bool operator==(const Endpoint& other) const noexcept {
+		return address == other.address && port == other.port;
+	}
+
+	constexpr bool operator!=(const Endpoint& other) const noexcept {
+		return !(*this == other);
+	}
+};

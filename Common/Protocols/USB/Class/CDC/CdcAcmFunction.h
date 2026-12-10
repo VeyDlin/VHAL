@@ -30,8 +30,18 @@
 // context, when the host's request arrives, so they must be short. They are set before the device starts, as the stream bench does.
 //
 // TxBufferSize and RxBufferSize are the ring sizes in bytes (see BufferedBulkChannel). PacketsPerTransfer is the length of each
-// bulk IN transfer buffer in packets. Each bulk OUT transfer is one packet, so a host write of any length reaches Read() whole.
-template<uint16 TxBufferSize, uint16 RxBufferSize, uint8 PacketsPerTransfer = 8>
+// bulk IN transfer buffer in units of 64 bytes. Each bulk OUT transfer is one full-speed packet (64 bytes), so a host write of any
+// length reaches Read() whole. RingCopyBytes is the copy size of one ring call, a full-speed packet by default (see BufferedBulkChannel).
+// StageAlignment is the alignment of the bulk IN stages, 1 by default (see BufferedBulkChannel).
+//
+// At high speed the session is refused with notSupported. The OUT buffer is 64 bytes, and it cannot take a 512-byte packet. The
+// function keeps its RAM rather than grow the OUT buffer to 512 bytes, so a CDC-ACM port runs at full speed only.
+template<
+	uint16 TxBufferSize,
+	uint16 RxBufferSize,
+	uint8 PacketsPerTransfer = 8,
+	uint16 RingCopyBytes = BulkEndpointEngine::FullSpeedPacketSize,
+	uint16 StageAlignment = 1>
 class CdcAcmFunction : public USBFunction, private BulkEndpointEngine {
 public:
 	// SET_LINE_CODING: the coding the host asked for, after it is stored.
@@ -43,7 +53,7 @@ public:
 
 
 private:
-	BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer> channel;
+	BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer, 1, RingCopyBytes, StageAlignment> channel;
 	LineCodingDelegate lineCodingHandler;
 	ControlLineDelegate controlLineHandler;
 	BreakDelegate breakHandler;

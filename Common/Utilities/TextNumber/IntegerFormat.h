@@ -1,4 +1,5 @@
 #pragma once
+#include "Digits.h"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -35,7 +36,6 @@ constexpr size_t FormatInteger(std::span<char> output, T value, NumberBase base 
 		}
 	}
 
-	constexpr char digits[] = "0123456789ABCDEF";
 	char reversed[66] = {};
 	size_t reversedCount = 0;
 	char text[66] = {};
@@ -49,7 +49,7 @@ constexpr size_t FormatInteger(std::span<char> output, T value, NumberBase base 
 	} else {
 		uint64_t radix = static_cast<uint64_t>(base);
 		do {
-			reversed[reversedCount++] = digits[magnitude % radix];
+			reversed[reversedCount++] = DigitCharacter(static_cast<uint8_t>(magnitude % radix), true);
 			magnitude /= radix;
 		} while (magnitude > 0);
 

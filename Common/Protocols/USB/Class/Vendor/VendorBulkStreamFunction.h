@@ -33,15 +33,19 @@
 // them. The host then sees a gap in the producer's sequence after ClearStall. A producer that needs an unbroken sequence
 // must resynchronise itself after a halt; the function does not replay the bytes.
 //
-// PacketsPerTransfer is the length of each transfer buffer in packets. IN has InStageCount such buffers, so the RAM for IN is
-// InStageCount * PacketsPerTransfer * 64 bytes. OUT is one packet (64 bytes), whatever PacketsPerTransfer is.
+// PacketsPerTransfer is the length of each transfer buffer in units of 64 bytes (not packets). IN has InStageCount such buffers, so the
+// RAM for IN is InStageCount * PacketsPerTransfer * 64 bytes. OUT is one 64-byte packet, whatever PacketsPerTransfer is.
+//
+// At high speed the session is refused with notSupported. The OUT buffer is one full-speed packet, 64 bytes, and it cannot take a
+// 512-byte high-speed packet. Growing it to 512 bytes would add 448 bytes of RAM that the stream's callers do not otherwise pay for,
+// so the function keeps its RAM and does not run at high speed.
 template<uint8 PacketsPerTransfer = 8>
 class VendorBulkStreamFunction : public VendorBulkFunctionBase {
 	static_assert(PacketsPerTransfer > 0, "A transfer buffer holds at least one packet");
 
 
 public:
-	// Fills packets with bytes and returns how many, at most packets.size(). A count that is not a multiple of PacketSize ends
+	// Fills packets with bytes and returns how many, at most packets.size(). A count that is not a multiple of the packet size ends
 	// the host's IN transfer with a short packet, so only the last packet of a stream may be short. A whole number of packets
 	// gets no zero-length packet: the host reads the length it asked for (the bench protocol), and a zero-length packet would end
 	// that read early. The stage just completes, and the next stage goes out when the producer has bytes for it. A producer
@@ -55,15 +59,16 @@ public:
 	using Consumer = Callback::Delegate<void(std::span<const uint8> packets)>;
 
 
-	static constexpr size_t TransferSize = static_cast<size_t>(PacketsPerTransfer) * PacketSize;
+	static constexpr size_t TransferSize = static_cast<size_t>(PacketsPerTransfer) * FullSpeedPacketSize;
 
 
 private:
 	Producer producer;
 	Consumer consumer;
 	std::array<std::array<uint8, TransferSize>, InStageCount> inBuffers{};
-	// One packet: an OUT transfer is one packet, so the consumer gets each packet as it arrives.
-	std::array<uint8, PacketSize> outBuffer{};
+	// One full-speed packet: an OUT transfer is one packet, so the consumer gets each packet as it arrives. It is the reason the
+	// session is refused at high speed (see the class comment), so the size is the full-speed one.
+	std::array<uint8, FullSpeedPacketSize> outBuffer{};
 
 
 public:

@@ -4,6 +4,7 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Memory/IAllocator.h>
 #include <Utilities/Callback/Ref.h>
+#include <Utilities/TextNumber/Digits.h>
 #include "HttpByteBuffer.h"
 #include <algorithm>
 #include <cstddef>
@@ -1111,14 +1112,15 @@ private:
 	// Chunk extensions are skipped without being read.
 	ResultStatus ConsumeChunkFraming(uint8 byte) {
 		switch (chunkState) {
-			case ChunkState::Size:
-				if (IsHexDigit(byte)) {
-					uint64 digit = HexValue(byte);
-					if (chunkSize > (MaxUint64 - digit) / 16) {
+			case ChunkState::Size: {
+				int digit = DigitValue(static_cast<char>(byte), 16);
+				if (digit >= 0) {
+					uint64 digitValue = static_cast<uint64>(digit);
+					if (chunkSize > (MaxUint64 - digitValue) / 16) {
 						return ResultStatus::invalidData;
 					}
 
-					chunkSize = chunkSize * 16 + digit;
+					chunkSize = chunkSize * 16 + digitValue;
 					chunkDigits++;
 					return ResultStatus::ok;
 				}
@@ -1133,6 +1135,7 @@ private:
 				}
 
 				return ResultStatus::invalidData;
+			}
 			case ChunkState::Extension:
 				if (byte == '\n') {
 					return EndChunkSizeLine();
@@ -1205,20 +1208,4 @@ private:
 	}
 
 
-	static bool IsHexDigit(uint8 byte) {
-		return IsDigit(static_cast<char>(byte)) || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F');
-	}
-
-
-	static uint64 HexValue(uint8 byte) {
-		if (IsDigit(static_cast<char>(byte))) {
-			return static_cast<uint64>(byte - '0');
-		}
-
-		if (byte >= 'a' && byte <= 'f') {
-			return static_cast<uint64>(byte - 'a' + 10);
-		}
-
-		return static_cast<uint64>(byte - 'A' + 10);
-	}
 };

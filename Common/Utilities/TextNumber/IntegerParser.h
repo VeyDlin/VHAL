@@ -1,4 +1,5 @@
 #pragma once
+#include "Digits.h"
 #include "NumberError.h"
 #include <cstddef>
 #include <cstdint>
@@ -209,24 +210,6 @@ private:
 
 	constexpr uint8_t CurrentBase() const {
 		return prefixBase != 0 ? prefixBase : 10;
-	}
-
-
-	static constexpr int DigitValue(char character, uint8_t base) {
-		if (character >= '0' && character <= '9') {
-			int digit = character - '0';
-			return digit < base ? digit : -1;
-		}
-
-		if (base == 16 && character >= 'a' && character <= 'f') {
-			return character - 'a' + 10;
-		}
-
-		if (base == 16 && character >= 'A' && character <= 'F') {
-			return character - 'A' + 10;
-		}
-
-		return -1;
 	}
 
 

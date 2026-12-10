@@ -9,6 +9,40 @@
 using ASOCKET = class SocketAdapterESP;
 
 
+// True once esp_netif_init() has started the TCP/IP stack. Any lwIP call made before that fails an assert and resets the
+// chip, so every socket port checks this first. esp_netif_deinit() is documented to return ESP_ERR_NOT_SUPPORTED once the
+// stack is initialised and ESP_ERR_INVALID_STATE before that. Deinitialisation is not implemented, so the call changes
+// nothing. If it is ever implemented, this probe has to be replaced. Checked against ESP-IDF 5.5.
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+	#warning "VHAL: LwipStackStarted() probes esp_netif_deinit(); check that it still has no side effects"
+#endif
+inline bool LwipStackStarted() {
+	return esp_netif_deinit() == ESP_ERR_NOT_SUPPORTED;
+}
+
+
+// sin_addr is in network byte order, so its bytes in memory are the octets as written, as in Resolve().
+inline Endpoint LwipEndpointOf(const sockaddr_in& address) {
+	Endpoint endpoint;
+	std::memcpy(endpoint.address.bytes, &address.sin_addr, Ipv4Address::size);
+	endpoint.port = ntohs(address.sin_port);
+	return endpoint;
+}
+
+
+inline sockaddr_in LwipAddressOf(const Endpoint& endpoint) {
+	sockaddr_in address = {};
+	address.sin_family = AF_INET;
+	address.sin_port = htons(endpoint.port);
+	std::memcpy(&address.sin_addr, endpoint.address.bytes, Ipv4Address::size);
+	return address;
+}
+
+
+template <uint8 MaxConnections>
+class SocketListenerAdapterESP;
+
+
 // TCP, UDP and TLS client sockets on the ESP-IDF lwIP stack and esp-tls. The link underneath is whatever network
 // interface is up; the adapter does not bring it up.
 //
@@ -20,9 +54,15 @@ class SocketAdapterESP : public SocketAdapter {
 protected:
 	int socketHandle = -1;
 	esp_tls_t *tls = nullptr;
+	// Set for a connection that a SocketListenerAdapterESP accepted. It is already open, so Open() refuses it.
+	bool accepted = false;
 
 
 public:
+	template <uint8 MaxConnections>
+	friend class SocketListenerAdapterESP;
+
+
 	SocketAdapterESP() = default;
 
 	SocketAdapterESP(const SocketAdapterESP&) = delete;
@@ -43,7 +83,12 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if (!IsStackStarted()) {
+		// Checked before Close(), which would otherwise close the accepted connection this adapter holds.
+		if (accepted) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!LwipStackStarted()) {
 			return ResultStatus::noInit;
 		}
 
@@ -111,7 +156,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if (!IsStackStarted()) {
+		if (!LwipStackStarted()) {
 			return ResultStatus::noInit;
 		}
 
@@ -135,6 +180,27 @@ public:
 		lwip_freeaddrinfo(info);
 
 		return result;
+	}
+
+
+	// lwip_getpeername() reads the socket under a TLS connection too, through Descriptor().
+	Result<Endpoint> GetPeer() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		int socketDescriptor = Descriptor();
+		if (socketDescriptor < 0) {
+			return ResultStatus::noConnection;
+		}
+
+		sockaddr_in peer = {};
+		socklen_t length = sizeof(peer);
+		if (lwip_getpeername(socketDescriptor, reinterpret_cast<sockaddr *>(&peer), &length) != 0) {
+			return ResultStatus::noConnection;
+		}
+
+		return LwipEndpointOf(peer);
 	}
 
 
@@ -240,24 +306,29 @@ protected:
 
 
 private:
-	// Any lwIP call made before esp_netif_init() starts the TCP/IP task fails an assert and resets the chip.
-	// esp_netif_deinit() is documented to return ESP_ERR_NOT_SUPPORTED once the stack is initialised and
-	// ESP_ERR_INVALID_STATE before that. Deinitialisation is not implemented, so the call changes nothing.
-	// If it is ever implemented, this probe has to be replaced. Checked against ESP-IDF 5.5.
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-	#warning "VHAL: SocketAdapterESP::IsStackStarted() probes esp_netif_deinit(); check that it still has no side effects"
-#endif
-	static bool IsStackStarted() {
-		return esp_netif_deinit() == ESP_ERR_NOT_SUPPORTED;
-	}
-
-
 	static timeval MakeTimeval(uint32 milliseconds) {
 		timeval value = {};
 		Ticks::Split split = Ticks::SplitMs(milliseconds);
 		value.tv_sec = static_cast<time_t>(split.seconds);
 		value.tv_usec = static_cast<suseconds_t>(split.microseconds);
 		return value;
+	}
+
+
+	// Takes over the descriptor of a connection that a listener accepted. The connection is open and initialized; the
+	// socket is switched to blocking, because the listener's non-blocking flag can pass to the accepted socket.
+	void Adopt(int descriptor) {
+		Close();
+		socketHandle = descriptor;
+		accepted = true;
+		peripheryState = PeripheryState::initialized;
+
+		int flags = lwip_fcntl(descriptor, F_GETFL, 0);
+		if (flags >= 0) {
+			lwip_fcntl(descriptor, F_SETFL, flags & ~O_NONBLOCK);
+		}
+
+		SetTimeouts(descriptor);
 	}
 
 

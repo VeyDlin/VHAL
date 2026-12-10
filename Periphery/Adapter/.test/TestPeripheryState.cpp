@@ -5,7 +5,9 @@
 #include <Adapter/FLASHAdapter.h>
 #include <Adapter/I2CAdapter.h>
 #include <Adapter/RNGAdapter.h>
+#include <Adapter/DatagramAdapter.h>
 #include <Adapter/SocketAdapter.h>
+#include <Adapter/SocketListenerAdapter.h>
 #include <Adapter/SPIAdapter.h>
 #include <Adapter/TIMAdapter.h>
 #include <Adapter/UARTAdapter.h>
@@ -16,7 +18,8 @@
 // Host tests of the deinitialized state of the contracts that have wrappers. Each contract's fake is a PortLike: its
 // Deinitialization() runs the hooks and sets the state the way a port does, and its Initialization() fails while
 // gFailInitialization is set. CheckLifecycle() runs the same steps for every contract: a fresh adapter behaves as before,
-// a failing SetParameters() keeps the state, Deinitialization() makes every wrapper return noInit, and a successful
+// a failing SetParameters() keeps the state, Deinitialization() makes the probe return its deinitialized status (noInit,
+// or ok for the BLE AddService(), which only changes the table in memory), and a successful
 // SetParameters() brings the wrappers back.
 
 
@@ -73,9 +76,10 @@ public:
 };
 
 
-// Runs the lifecycle for one contract. probeStatus is what the probe returns while the port works.
+// Runs the lifecycle for one contract. probeStatus is what the probe returns while the port works, and deinitializedStatus is
+// what it returns after Deinitialization(). A contract that is configured in memory after Deinitialization() passes ok there.
 template<typename AdapterType, typename SetParametersFunction, typename ProbeFunction>
-void CheckLifecycle(const char* contract, AdapterType& adapter, ResultStatus probeStatus, SetParametersFunction setParameters, ProbeFunction probe) {
+void CheckLifecycle(const char* contract, AdapterType& adapter, ResultStatus probeStatus, SetParametersFunction setParameters, ProbeFunction probe, ResultStatus deinitializedStatus = ResultStatus::noInit) {
 	// A fresh adapter behaves as before: no refusal, and the state stays notInitialized.
 	ExpectState(contract, adapter.State(), PeripheryState::notInitialized, __LINE__);
 	ExpectStatus(contract, probe(), probeStatus, __LINE__);
@@ -91,17 +95,17 @@ void CheckLifecycle(const char* contract, AdapterType& adapter, ResultStatus pro
 	ExpectState(contract, adapter.State(), PeripheryState::initialized, __LINE__);
 	ExpectStatus(contract, probe(), probeStatus, __LINE__);
 
-	// Deinitialization() runs the port's part and sets the state; every wrapper then returns noInit.
+	// Deinitialization() runs the port's part and sets the state; the probe then returns deinitializedStatus.
 	ExpectStatus(contract, adapter.Deinitialization(), ResultStatus::ok, __LINE__);
 	ExpectState(contract, adapter.State(), PeripheryState::deinitialized, __LINE__);
-	ExpectStatus(contract, probe(), ResultStatus::noInit, __LINE__);
+	ExpectStatus(contract, probe(), deinitializedStatus, __LINE__);
 
-	// A failing SetParameters() on a deinitialized adapter keeps the refusal.
+	// A failing SetParameters() on a deinitialized adapter keeps the state.
 	gFailInitialization = true;
 	ExpectStatus(contract, setParameters(), ResultStatus::busy, __LINE__);
 	gFailInitialization = false;
 	ExpectState(contract, adapter.State(), PeripheryState::deinitialized, __LINE__);
-	ExpectStatus(contract, probe(), ResultStatus::noInit, __LINE__);
+	ExpectStatus(contract, probe(), deinitializedStatus, __LINE__);
 
 	// SetParameters() brings the wrappers back.
 	ExpectStatus(contract, setParameters(), ResultStatus::ok, __LINE__);
@@ -170,6 +174,92 @@ protected:
 
 	Result<uint32> ReadByteArray(uint8*, uint32 size) override {
 		return size;
+	}
+};
+
+
+// The contract's operations are virtual, so the wrapper checks the state itself, as a port does.
+class FakeListener : public PortLike<SocketListenerAdapter> {
+public:
+	Result<SocketAdapter *> Accept() override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::timeout;
+	}
+
+	Result<uint16> GetLocalPort() override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return static_cast<uint16>(7);
+	}
+
+	ResultStatus Close() override {
+		return ResultStatus::ok;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		return gFailInitialization ? ResultStatus::busy : ResultStatus::ok;
+	}
+};
+
+
+// The contract's operations are virtual, so the wrapper checks the state itself, as a port does.
+class FakeDatagram : public PortLike<DatagramAdapter> {
+public:
+	ResultStatus SendTo(const Endpoint&, std::span<const uint8>) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::ok;
+	}
+
+	Result<Datagram> ReceiveFrom(std::span<uint8>) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::timeout;
+	}
+
+	ResultStatus JoinMulticast(Ipv4Address) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::ok;
+	}
+
+	ResultStatus LeaveMulticast(Ipv4Address) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::ok;
+	}
+
+	Result<uint16> GetLocalPort() override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return static_cast<uint16>(7);
+	}
+
+	ResultStatus Close() override {
+		return ResultStatus::ok;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		return gFailInitialization ? ResultStatus::busy : ResultStatus::ok;
 	}
 };
 
@@ -599,10 +689,6 @@ protected:
 };
 
 
-// The service is kept by the adapter after AddService(), so it must outlive every call.
-BLEAdapter::Service gBleService{ BLEAdapter::Uuid() };
-
-
 void TestUartLifecycle() {
 	FakeUart adapter;
 	FakeUart::Parameters parameters;
@@ -619,6 +705,27 @@ void TestSocketLifecycle() {
 	CheckLifecycle("SocketAdapter", adapter, ResultStatus::ok,
 		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
 		[&]() -> ResultStatus { return adapter.WriteString("x"); }
+	);
+}
+
+
+void TestListenerLifecycle() {
+	FakeListener adapter;
+	FakeListener::Parameters parameters;
+	CheckLifecycle("SocketListenerAdapter", adapter, ResultStatus::ok,
+		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
+		[&]() -> ResultStatus { return StatusOf(adapter.GetLocalPort()); }
+	);
+}
+
+
+void TestDatagramLifecycle() {
+	FakeDatagram adapter;
+	FakeDatagram::Parameters parameters;
+	Endpoint destination;
+	CheckLifecycle("DatagramAdapter", adapter, ResultStatus::ok,
+		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
+		[&]() -> ResultStatus { return adapter.SendTo(destination, std::span<const uint8>()); }
 	);
 }
 
@@ -703,12 +810,17 @@ void TestAdcLifecycle() {
 }
 
 
+// The service is kept by the adapter after AddService(), so it must outlive every call.
+BLEAdapter::Service gBleService{ BLEAdapter::Uuid() };
+
+
 void TestBleLifecycle() {
 	FakeBle adapter;
 	FakeBle::Parameters parameters;
 	CheckLifecycle("BLEAdapter", adapter, ResultStatus::ok,
 		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
-		[&]() -> ResultStatus { return adapter.AddService(gBleService); }
+		[&]() -> ResultStatus { return adapter.AddService(gBleService); },
+		ResultStatus::ok
 	);
 }
 
@@ -730,6 +842,8 @@ void TestWifiLifecycle() {
 int main() {
 	TestUartLifecycle();
 	TestSocketLifecycle();
+	TestListenerLifecycle();
+	TestDatagramLifecycle();
 	TestRngLifecycle();
 	TestDmaLifecycle();
 	TestI2cLifecycle();

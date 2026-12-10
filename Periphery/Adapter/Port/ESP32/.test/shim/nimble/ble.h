@@ -20,5 +20,6 @@ typedef struct ble_addr {
 
 
 enum {
+	BLE_ERR_INV_HCI_CMD_PARMS = 0x12,
 	BLE_ERR_REM_USER_CONN_TERM = 0x13,
 };

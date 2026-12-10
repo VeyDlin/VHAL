@@ -23,6 +23,10 @@ public:
 	// is set, so it is 64 bytes by default. The endpoints the core opens are placed above those, block by block, as the port places them (FindBlock()).
 	static constexpr uint16 FullSpeedMaxPacketSize = 64;
 	static constexpr uint16 MaxIsochronousPacketSize = 1023;
+	// With parameters.highSpeed the port also takes the high-speed sizes: bulk 512 after a High reset (USB 2.0 section 5.8.3), and interrupt
+	// and isochronous packets up to 1024 (sections 5.7.3 and 5.6.4).
+	static constexpr uint16 HighSpeedBulkPacketSize = 512;
+	static constexpr uint16 HighSpeedPeriodicPacketSize = 1024;
 
 
 	// The last completed endpoint 0 transfer, as the core received it.
@@ -74,6 +78,8 @@ private:
 	uint8 highestEndpointNumber = HardwareEndpointCount - 1;
 	bool initialized = false;
 	bool connected = false;
+	// The speed of the last injected bus reset. A bulk 512 packet is accepted only when it is High.
+	USBSpeed busSpeed = USBSpeed::Full;
 	bool suspended = false;
 	// Set by RemoteWakeup() until FinishResume() ends the signalling and raises onResume.
 	bool resumeSignalling = false;
@@ -98,6 +104,7 @@ public:
 		hasPendingAddress = false;
 		suspended = false;
 		resumeSignalling = false;
+		busSpeed = speed;
 		OpenControlSlot(USBEndpoint::ControlOut);
 		OpenControlSlot(USBEndpoint::ControlIn);
 		CallBusReset(speed);
@@ -538,7 +545,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (config.type == USBEndpointType::Isochronous && (config.maxPacketSize == 0 || config.maxPacketSize > MaxIsochronousPacketSize)) {
+		if (config.type == USBEndpointType::Isochronous && (config.maxPacketSize == 0 || config.maxPacketSize > MaxIsochronousPacketLimit())) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -546,7 +553,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (config.type == USBEndpointType::Interrupt && (config.maxPacketSize == 0 || config.maxPacketSize > FullSpeedMaxPacketSize)) {
+		if (config.type == USBEndpointType::Interrupt && (config.maxPacketSize == 0 || config.maxPacketSize > MaxInterruptPacketLimit())) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -815,8 +822,25 @@ private:
 	}
 
 
-	static bool IsBulkPacketSize(uint16 size) {
+	// Bulk sizes: 8 to 64 at any speed, and 512 only after a High reset on a port with parameters.highSpeed.
+	bool IsBulkPacketSize(uint16 size) const {
+		if (size == HighSpeedBulkPacketSize) {
+			return parameters.highSpeed && busSpeed == USBSpeed::High;
+		}
+
 		return size == 8 || size == 16 || size == 32 || size == FullSpeedMaxPacketSize;
+	}
+
+
+	// Largest interrupt packet: 64 at full speed, 1024 with parameters.highSpeed.
+	uint16 MaxInterruptPacketLimit() const {
+		return parameters.highSpeed ? HighSpeedPeriodicPacketSize : FullSpeedMaxPacketSize;
+	}
+
+
+	// Largest isochronous packet: 1023 at full speed, 1024 with parameters.highSpeed.
+	uint16 MaxIsochronousPacketLimit() const {
+		return parameters.highSpeed ? HighSpeedPeriodicPacketSize : MaxIsochronousPacketSize;
 	}
 
 

@@ -1,5 +1,6 @@
 #pragma once
 #include <Protocols/VUB/Bytes.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
@@ -335,8 +336,10 @@ namespace RequestWire {
 			out[PartHeader + byte] = static_cast<uint8>(part.index >> (8u * byte));
 		}
 
-		for (std::size_t index = 0; index < bytes.size(); index++) {
-			out[headerBytes + index] = bytes[index];
+		// The sender reads the part into out at the place the part takes, so the bytes are already there and need no copy. CopyBytes needs
+		// two distinct ranges, so the copy runs only when the bytes come from elsewhere.
+		if (bytes.data() != out.data() + headerBytes) {
+			CopyBytes(out.data() + headerBytes, bytes.data(), bytes.size());
 		}
 
 		return length;

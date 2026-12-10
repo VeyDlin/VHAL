@@ -1,11 +1,14 @@
 #include <DemoVubSd/Storage/SdStorage.h>
 #include <Adapter/Port/ESP32/Common/SDMMCAdapterESP.h>
 #include <Drivers/Memory/BlockDevice/BlockDeviceMemory.h>
+#include <Drivers/Memory/BlockDevice/PrefetchBlockDevice.h>
+#include <OS/Event.h>
+#include <array>
 #include <sd_pwr_ctrl_by_on_chip_ldo.h>
 #include <soc/sdmmc_pins.h>
 #include <esp_err.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
+#include <VHAL.h>
+#include <chrono>
 
 
 namespace DemoVubSd {
@@ -23,16 +26,90 @@ namespace DemoVubSd {
 		// there until its supply goes off, and then answers no SD-mode command. Measured on 2026-12-09: such a card timed out on its first
 		// ACMD41 after resets, with the supply raised early and with the internal pull-ups, and answered after the supply was off for this long.
 		constexpr uint32 CardPowerOffMs = 1000;
+		// The read-ahead window: 64 KB, which is 128 blocks. A read of at least 64 blocks (32 KB) starts the range after it, so the window
+		// holds the next 32 KB or 64 KB of the transfer. The window is aligned to 64 bytes, the cache line the card's DMA reads, so the card
+		// does not read through a bounce buffer.
+		constexpr uint32 PrefetchWindowBytes = 65536;
+		constexpr uint32 PrefetchMinimumBlocks = 64;
+		// The prefetch thread's stack is the main task's, because the SD driver's calls run on a task of this size. The priority is above the
+		// main task's, so the job starts as soon as Start() signals it and does not wait for the main task to block.
+		constexpr std::size_t PrefetchStackBytes = 8192;
+		constexpr OS::tEventBits PrefetchStartBit = 1U;
+		constexpr OS::tEventBits PrefetchDoneBit = 2U;
+		// A timeout of the event is not completion. The waits go on until their bit is set, so the wait can be as long as the card needs.
+		constexpr std::chrono::milliseconds PrefetchEventSlice = std::chrono::milliseconds(1000);
+
+
+		// The thread that runs the prefetch job. Start() hands over the job and signals the thread. Wait() blocks until the job has
+		// returned, and it returns at once when no job is outstanding. The caller and the thread never run the job's card read together:
+		// the caller waits before it uses the card.
+		class PrefetchRunner : public OS::ThreadStatic<PrefetchStackBytes> {
+		private:
+			OS::Event startEvent;
+			OS::Event doneEvent;
+			PrefetchJob job;
+			bool jobOutstanding = false;
+
+
+		public:
+			PrefetchRunner() : startEvent(PrefetchEventSlice, PrefetchStartBit), doneEvent(PrefetchEventSlice, PrefetchDoneBit) {
+			}
+
+
+			void Execute() override {
+				while (true) {
+					while ((startEvent.Wait(OS::EventMode::waitAnyBits, PrefetchStartBit) & PrefetchStartBit) == 0) {
+						// A timeout returns with no start bit, so the wait goes on.
+					}
+
+					job.function(job.context);
+					doneEvent.Signal();
+				}
+			}
+
+
+			void Start(PrefetchJob next) {
+				job = next;
+				jobOutstanding = true;
+				startEvent.Signal();
+			}
+
+
+			void Wait() {
+				if (!jobOutstanding) {
+					return;
+				}
+
+				while ((doneEvent.Wait(OS::EventMode::waitAnyBits, PrefetchDoneBit) & PrefetchDoneBit) == 0) {
+					// A timeout returns with no done bit, so the wait goes on.
+				}
+
+				jobOutstanding = false;
+			}
+		};
 
 
 		ASDMMC card;
-		BlockDeviceMemory<CardBlockBytes> storage(card);
+		PrefetchRunner prefetchRunner;
+		alignas(64) std::array<uint8, PrefetchWindowBytes> prefetchWindow{};
+		// Measured on the demo's board, 2026-12-10: an 8 MB transfer took about 1.5 s, and about 0.84 s of it was the task blocked in the card
+		// reads of 64 KB, about 6.5 ms each. The task sent nothing during a read. The prefetch reads the next 64 KB while the task sends the
+		// current one, so the card time and the send time overlap.
+		PrefetchBlockDevice<PrefetchWindowBytes, PrefetchRunner> prefetch(card, prefetchRunner, prefetchWindow, PrefetchMinimumBlocks);
+		BlockDeviceMemory<CardBlockBytes> storage(prefetch);
 		sd_pwr_ctrl_handle_t cardPower = nullptr;
 		ResultStatus initializationStatus = ResultStatus::notReady;
+		bool prefetchThreadStarted = false;
 	}
 
 
 	ResultStatus InitializeStorage() {
+		// The prefetch thread is made once, before the card is used. A second call reuses it.
+		if (!prefetchThreadStarted) {
+			OS::RTOS::CreateThread(prefetchRunner, OS::ThreadPriority::aboveNormal, "prefetch");
+			prefetchThreadStarted = true;
+		}
+
 		// The power driver is made once. A second call reuses it, because the LDO channel admits one reference.
 		if (cardPower == nullptr) {
 			sd_pwr_ctrl_ldo_config_t ldoConfig = { .ldo_chan_id = CardPowerLdoChannel };
@@ -46,7 +123,7 @@ namespace DemoVubSd {
 				return initializationStatus;
 			}
 
-			vTaskDelay(pdMS_TO_TICKS(CardPowerOffMs));
+			OS::RTOS::Sleep(std::chrono::milliseconds(CardPowerOffMs));
 			if (sd_pwr_ctrl_new_on_chip_ldo(&ldoConfig, &cardPower) != ESP_OK) {
 				cardPower = nullptr;
 				initializationStatus = ResultStatus::notReady;
@@ -74,6 +151,10 @@ namespace DemoVubSd {
 
 		initializationStatus = card.SetParameters(parameters);
 		if (initializationStatus == ResultStatus::ok) {
+			initializationStatus = prefetch.Init();
+		}
+
+		if (initializationStatus == ResultStatus::ok) {
 			initializationStatus = storage.Init();
 		}
 
@@ -97,6 +178,6 @@ namespace DemoVubSd {
 
 
 	IBlockDevice& GetBlockDevice() {
-		return card;
+		return prefetch;
 	}
 }

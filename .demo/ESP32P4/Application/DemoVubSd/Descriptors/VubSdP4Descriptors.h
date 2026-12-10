@@ -14,6 +14,10 @@
 // The OTG HS core has 8 endpoints, numbers 0 to 7 (USBDwc2P4Limits.h, EndpointCount), so the limit of the highest endpoint number is 7.
 //
 // The string indexes are: manufacturer 1, product 2, the serial number 3 (filled in at run time) and the function name 4.
+//
+// HighSpeed() adds the high-speed forms: the configuration with 512-byte bulk endpoints, the other-speed form and the device qualifier. The
+// port answers with them when the host enumerates the device at high speed, and with the full-speed forms otherwise, so the same device works
+// on a full-speed hub.
 using VubSdP4Usb = USBDescriptors<+[] {
 	return USBDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
@@ -24,6 +28,7 @@ using VubSdP4Usb = USBDescriptors<+[] {
 		.SerialNumberAtRuntime()
 		.MsOs20VendorCode(DemoProducts::P4StorageMsOs20VendorCode)
 		.EndpointNumberLimit(7)
+		.HighSpeed()
 		.Configuration(USBConfigurationBuilder()
 			.MaxPowerMilliamps(100)
 			.Function(USBVendorBuilder()
@@ -56,6 +61,22 @@ static_assert(
 	"the vendor bulk OUT endpoint is DemoProducts::P4StorageVendorBulkOutAddress"
 );
 static_assert(USBDescriptorRead16(VubSdP4Usb::Configuration, 29) == 64, "the vendor bulk OUT packet size is 64");
+
+// The high-speed configuration has the same layout as the full-speed one, with 512-byte bulk endpoints at the same offsets. The device
+// qualifier is 10 bytes, and its descriptor type is 6 (USB 2.0 section 9.6.2).
+static_assert(USBDescriptorRead16(VubSdP4Usb::HighSpeedConfiguration, 2) == 32, "the high-speed configuration is 32 bytes");
+static_assert(
+	VubSdP4Usb::HighSpeedConfiguration[20] == DemoProducts::P4StorageVendorBulkInAddress,
+	"the high-speed vendor bulk IN endpoint is DemoProducts::P4StorageVendorBulkInAddress"
+);
+static_assert(USBDescriptorRead16(VubSdP4Usb::HighSpeedConfiguration, 22) == 512, "the high-speed vendor bulk IN packet size is 512");
+static_assert(
+	VubSdP4Usb::HighSpeedConfiguration[27] == DemoProducts::P4StorageVendorBulkOutAddress,
+	"the high-speed vendor bulk OUT endpoint is DemoProducts::P4StorageVendorBulkOutAddress"
+);
+static_assert(USBDescriptorRead16(VubSdP4Usb::HighSpeedConfiguration, 29) == 512, "the high-speed vendor bulk OUT packet size is 512");
+static_assert(VubSdP4Usb::DeviceQualifier.size() == USBDeviceQualifierBytes, "the device qualifier is built with HighSpeed()");
+static_assert(VubSdP4Usb::DeviceQualifier[1] == 6, "the device qualifier has descriptor type 6");
 
 // The MS OS 2.0 vendor code is in the BOS, at 5 + 20 + 6 = 31, as in the F4 demo. The vendor interface's WinUSB binding is the one request
 // of the set, answered with wIndex 7.

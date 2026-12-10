@@ -81,7 +81,7 @@ struct RequestsOptions {
 	uint32 stallAsks = 8;
 	// The CRC-32 of the whole data of each transfer (Checksum::Crc32IsoHdlc). With it off, no CRC code is linked and no packet carries a CRC.
 	bool transferCrc = false;
-	// The engine of that CRC: bitwise (the default), nibble or table. It is set by the step TransferCrcEngine, which needs TransferCrc before it.
+	// The engine of that CRC: bitwise (the default), nibble, table or slicing. It is set by the step TransferCrcEngine, which needs TransferCrc before it.
 	CrcEngine transferCrcEngine = CrcEngine::bitwise;
 };
 
@@ -523,7 +523,7 @@ public:
 			}
 
 
-			// The engine of the transfer CRC-32: bitwise (the default), nibble or table. The engine chooses how the CRC is computed, not whether
+			// The engine of the transfer CRC-32: bitwise (the default), nibble, table or slicing. The engine chooses how the CRC is computed, not whether
 			// it is, so the step needs TransferCrc() before it in the chain: without it the step is refused. The wire is the same for every engine.
 			constexpr Step TransferCrcEngine(CrcEngine engine) const {
 				Require<"VUB: TransferCrcEngine needs TransferCrc before it in the chain: the CRC of the transfers is off">(this->LastOptions().transferCrc);

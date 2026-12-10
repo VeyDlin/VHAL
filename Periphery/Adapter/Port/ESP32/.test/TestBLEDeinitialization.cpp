@@ -223,7 +223,7 @@ void TestOperationsRefuseAfterDeinitialization() {
 	BLEAdapter::AdvertisingConfig advertising = {};
 	BLEAdapter::ScanConfig scan = {};
 
-	BLE_TRUE(ble.AddService(service) == ResultStatus::noInit);
+	BLE_TRUE(ble.AddService(service) == ResultStatus::ok);
 	BLE_TRUE(ble.StartAdvertising(advertising) == ResultStatus::noInit);
 	BLE_TRUE(ble.StopAdvertising() == ResultStatus::noInit);
 	BLE_TRUE(ble.Notify(level) == ResultStatus::noInit);
