@@ -111,31 +111,35 @@ becomes an interrupt on its falling edge, and the handler runs on each edge.
   the chip (the advertising UUID restart) keeps the mode. A null handler keeps RDYN a plain input that `Process()` polls.
 - The board supplies the pin's `interruptPeripheryInitialization`, which enables the vector. The vector calls the pin's `IrqHandler()`,
   and that calls the callback the adapter set.
-- The handler runs in the interrupt, so it must only wake a task: signal an event and return. Do not call `Process()` from it.
+- The handler runs in the interrupt, so it must only wake a task: call the task's `Signal()` and return. Do not call `Process()` from it.
 - `Process()` reads the line level as before. If the line is still low at its end (the chip has more events than one call moves),
   `Process()` calls the handler again, because an event that is already there has no edge.
 - A command that `Notify()` or `StartAdvertising()` queues is sent by the next `Process()`, and no edge wakes the task for it. The
   task calls `Process()` on its fallback timeout as well as on the wake-up.
 
 ```cpp
-OS::Event readyEvent(1000ms, OS::Event::defaultMask);
+class BleTask : public OS::ThreadStatic<512> {
+public:
+	void Execute() override {
+		while (true) {
+			adapter.Process();
+
+			// Wakes on the chip's edge, or at the fallback timeout of one second.
+			WaitForSignal(1000ms);
+		}
+	}
+};
+
+BleTask bleTask;
 
 // Runs in the interrupt of the ready pin: it only wakes the task.
 void OnReady() {
-	readyEvent.Signal();
+	bleTask.Signal();
 }
 
 void StartBle() {
 	adapter.SetReadyInterrupt(OnReady);
 	adapter.SetParameters(parameters);
-}
-
-// The task: it runs Process() when the chip wakes it, and at the fallback timeout of one second.
-void BleTask() {
-	while (true) {
-		readyEvent.Wait();
-		adapter.Process();
-	}
 }
 ```
 
