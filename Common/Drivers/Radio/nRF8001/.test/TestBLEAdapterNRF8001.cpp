@@ -10,7 +10,8 @@
 //
 // Host tests of the adapter over the simulated chip: the start and its timeout, the advertising commands and their bytes, the
 // link events and addresses, subscription and notification with the data credits, writes from the link, the value pushed for a
-// read, the bond saved at a disconnect and written back at the next start, the transmit power levels, and the refusals.
+// read, the bond saved at a disconnect and written back at the next start, the transmit power levels, the refusals, and the ready
+// line's interrupt: its mode at the start and the restart, the handler the edge calls, and Process() with the line low.
 
 
 namespace {
@@ -861,6 +862,198 @@ void TestAcknowledgementSurvivesFullQueue() {
 } // namespace
 
 
+// Without a handler the ready line is an input with a pull-up, and no interrupt callback is set.
+void TestReadyLineIsInputWithoutHandler() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+	ADAPTER_EQ(static_cast<int>(chip.readyPin.configured.mode), static_cast<int>(AGPIO::Mode::Input));
+	ADAPTER_EQ(static_cast<int>(chip.readyPin.configured.pull), static_cast<int>(AGPIO::Pull::Up));
+	ADAPTER_EQ(chip.readyPin.onInterrupt == nullptr, true);
+}
+
+
+// With a handler set before the start, the ready line is an interrupt on its falling edge, and the pin's callback calls the handler.
+void TestReadyLineInterruptCallsHandler() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	int wakeCount = 0;
+	adapter.SetReadyInterrupt([&wakeCount]() {
+		wakeCount++;
+	});
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+	ADAPTER_EQ(static_cast<int>(chip.readyPin.configured.mode), static_cast<int>(AGPIO::Mode::InterruptFalling));
+	ADAPTER_EQ(static_cast<int>(chip.readyPin.configured.pull), static_cast<int>(AGPIO::Pull::Up));
+	ADAPTER_EQ(chip.readyPin.onInterrupt != nullptr, true);
+
+	// Start queues the setup commands, and each one lowers REQN, so the chip raises a ready edge for each: the handler has run
+	// during the start already. The count is reset so that the one interrupt below is what the test counts.
+	wakeCount = 0;
+	chip.readyPin.RaiseInterrupt();
+	ADAPTER_EQ(wakeCount, 1);
+}
+
+
+// The restart that StartAdvertising() makes for a service UUID starts the chip again, and the interrupt mode stays.
+void TestReadyLineInterruptKeptAcrossRestart() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapter::Service custom(BLEAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.AddService(custom);
+
+	int wakeCount = 0;
+	adapter.SetReadyInterrupt([&wakeCount]() {
+		wakeCount++;
+	});
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	BLEAdapter::Uuid customUuid = custom.uuid;
+	BLEAdapter::AdvertisingConfig config;
+	config.serviceUuids = &customUuid;
+	config.serviceUuidCount = 1;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	ADAPTER_EQ(static_cast<int>(chip.readyPin.configured.mode), static_cast<int>(AGPIO::Mode::InterruptFalling));
+	ADAPTER_EQ(static_cast<int>(chip.readyPin.configured.pull), static_cast<int>(AGPIO::Pull::Up));
+
+	wakeCount = 0;
+	chip.readyPin.RaiseInterrupt();
+	ADAPTER_EQ(wakeCount, 1);
+}
+
+
+// An event that Process() leaves for the next call has no edge, so Process() calls the handler while the line is low. When the
+// line is high after Process(), the handler is not called.
+void TestProcessSignalsWhileReadyLow() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	int wakeCount = 0;
+	adapter.SetReadyInterrupt([&wakeCount]() {
+		wakeCount++;
+	});
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	// One more event than one Process() moves (eventsPerProcess): the line stays low after the first call.
+	for (uint8 index = 0; index < BLEAdapterNRF8001::eventsPerProcess + 2; index++) {
+		chip.GiveCredit(0);
+	}
+
+	wakeCount = 0;
+	adapter.Process();
+	ADAPTER_EQ(chip.readyPin.GetState(), false);
+	ADAPTER_EQ(wakeCount, 1);
+
+	wakeCount = 0;
+	adapter.Process();
+	ADAPTER_EQ(chip.readyPin.GetState(), true);
+	ADAPTER_EQ(wakeCount, 0);
+}
+
+
+// The task of the application with the ready interrupt: each wake-up calls Process(). The handler runs again from Process() while
+// the line is low, so the task keeps calling Process() until the chip has nothing left. The bound keeps a broken handler from
+// looping the test.
+void ServeWakeUps(BLEAdapterNRF8001 &adapter, int &wakeCount) {
+	for (int round = 0; round < 16 && wakeCount > 0; round++) {
+		wakeCount--;
+		adapter.Process();
+	}
+}
+
+
+// The start, the advertising, a connection, a notification and a write, with the chip raising its edges and the task woken by the
+// handler. A command queued by Notify() is sent by the next Process(), which the application calls on its fallback timeout.
+void TestReadyInterruptEndToEnd() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	int wakeCount = 0;
+	adapter.SetReadyInterrupt([&wakeCount]() {
+		wakeCount++;
+	});
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+
+	int writes = 0;
+	table.write.onWrite = [&writes](BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		writes++;
+	};
+
+	BLEAdapter::AdvertisingConfig config;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	adapter.Process();
+	ServeWakeUps(adapter, wakeCount);
+	ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 0x05, 0x0F, 0x00, 0x00, 0xA0, 0x00 }));
+
+	chip.Connect(wireAddress);
+	chip.readyPin.RaiseInterrupt();
+	ServeWakeUps(adapter, wakeCount);
+	ADAPTER_EQ(adapter.GetPeerAddress(0).IsOk(), true);
+
+	chip.SetPipeOpen(4, true);
+	chip.readyPin.RaiseInterrupt();
+	ServeWakeUps(adapter, wakeCount);
+
+	const uint8 value[3] = { 1, 2, 3 };
+	table.notify.SetValue(value, 3);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	adapter.Process();
+	ServeWakeUps(adapter, wakeCount);
+	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 4, 1, 2, 3 }));
+
+	chip.ReceiveWrite(5, std::vector<uint8>{ 0x12, 0x34 });
+	chip.readyPin.RaiseInterrupt();
+	ServeWakeUps(adapter, wakeCount);
+	ADAPTER_EQ(writes, 1);
+	ADAPTER_EQ(table.write.GetLength(), 2);
+}
+
+
+// A queued send lowers REQN at once: the chip answers by lowering RDYN, and the handler wakes the task before any Process() call.
+void TestQueuedSendWakesTaskWithoutProcess() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	int wakeCount = 0;
+	adapter.SetReadyInterrupt([&wakeCount]() {
+		wakeCount++;
+	});
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+
+	chip.Connect(wireAddress);
+	chip.readyPin.RaiseInterrupt();
+	ServeWakeUps(adapter, wakeCount);
+	chip.SetPipeOpen(4, true);
+	chip.readyPin.RaiseInterrupt();
+	ServeWakeUps(adapter, wakeCount);
+
+	const uint8 value[3] = { 1, 2, 3 };
+	table.notify.SetValue(value, 3);
+	wakeCount = 0;
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	ADAPTER_EQ(chip.IsRequestLow(), true);
+	ADAPTER_EQ(wakeCount, 1);
+	ADAPTER_EQ(chip.sentPackets.size(), 0);
+
+	ServeWakeUps(adapter, wakeCount);
+	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 4, 1, 2, 3 }));
+}
+
+
 int main() {
 	TestStartSendsSetupAndReachesStandby();
 	TestSilentChipTimesOut();
@@ -890,6 +1083,12 @@ int main() {
 	TestWriteWithoutResponseIsNotAcknowledged();
 	TestOversizedWriteIsAcknowledged();
 	TestAcknowledgementSurvivesFullQueue();
+	TestReadyLineIsInputWithoutHandler();
+	TestReadyLineInterruptCallsHandler();
+	TestReadyLineInterruptKeptAcrossRestart();
+	TestProcessSignalsWhileReadyLow();
+	TestReadyInterruptEndToEnd();
+	TestQueuedSendWakesTaskWithoutProcess();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBLEAdapterNRF8001: %d failure(s)\n", failureCount);
