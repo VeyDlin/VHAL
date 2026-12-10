@@ -28,10 +28,16 @@ public:
 
 	FakePin(FakeNrf8001 &chipRef, Role pinRole);
 
+	// The parameters of the last SetParameters(), so the tests can see the mode the driver configured.
+	Parameters configured;
+
 	ResultStatus SetParameters(Parameters parameters) override;
 	void Set() override;
 	void Reset() override;
 	bool GetState() override;
+
+	// The edge of the pin, as the port's IrqHandler() gives it: the callback runs only in an interrupt mode.
+	void RaiseInterrupt();
 
 private:
 	FakeNrf8001 &chip;
@@ -424,8 +430,15 @@ inline FakePin::FakePin(FakeNrf8001 &chipRef, Role pinRole) : chip(chipRef), rol
 
 
 inline ResultStatus FakePin::SetParameters(Parameters parameters) {
-	(void)parameters;
+	configured = parameters;
 	return ResultStatus::ok;
+}
+
+
+inline void FakePin::RaiseInterrupt() {
+	if (configured.mode == Mode::InterruptFalling && onInterrupt != nullptr) {
+		onInterrupt(GetState());
+	}
 }
 
 
