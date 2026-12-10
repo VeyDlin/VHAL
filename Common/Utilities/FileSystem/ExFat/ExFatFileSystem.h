@@ -684,39 +684,6 @@ private:
 	}
 
 
-		// The FAT chain of a file holds exactly the clusters its data length needs, and the last of them is followed by the end of the
-	// chain (section 4.1). A loop, a bad cluster, or a chain that ends early or runs on is invalidData.
-	ResultStatus ChainMatchesLength(uint32 firstCluster, uint64 dataLength) {
-		uint64 needed = AllocationClusters(dataLength);
-		uint32 cluster = firstCluster;
-		for (uint64 index = 1; index < needed; index++) {
-			uint32 next = 0;
-			ResultStatus status = FatNext(cluster, next);
-			if (status == ResultStatus::notFound) {
-				return ResultStatus::invalidData;
-			}
-
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-
-			cluster = next;
-		}
-
-		uint32 next = 0;
-		ResultStatus status = FatNext(cluster, next);
-		if (status == ResultStatus::notFound) {
-			return ResultStatus::ok;
-		}
-
-		if (status == ResultStatus::ok) {
-			return ResultStatus::invalidData;
-		}
-
-		return status;
-	}
-
-
 	// The root directory's chain must end (section 4.1). The walk is bounded by the cluster count, so a loop is invalidData.
 	ResultStatus CheckRootChain() {
 		uint32 cluster = rootFirstCluster;
@@ -1074,16 +1041,6 @@ private:
 		}
 
 		set = EntrySet{};
-		if (firstCluster != 0 && !noFatChain) {
-			ResultStatus chain = ChainMatchesLength(firstCluster, dataLength);
-			if (chain == ResultStatus::invalidData) {
-				return ResultStatus::ok;
-			}
-
-			if (chain != ResultStatus::ok) {
-				return chain;
-			}
-		}
 
 		set.kind = SetKind::file;
 		set.attributes = attributes;
