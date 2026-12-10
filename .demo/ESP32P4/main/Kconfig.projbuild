@@ -1,0 +1,7 @@
+config VHAL_DEMO_RAW_PSRAM
+	bool "Raw upload and download use a PSRAM buffer"
+	depends on SPIRAM
+	default y
+	help
+		The raw upload and download move their bytes through a PSRAM buffer, not the microSD card, so their rate is the USB's.
+		The file list and get stay on the card. Without this option the raw transfers read and write the card.
