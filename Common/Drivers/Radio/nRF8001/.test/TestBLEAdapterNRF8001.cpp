@@ -98,6 +98,31 @@ struct Table {
 };
 
 
+// One read characteristic more than the command queue holds, one byte each, values 40h, 41h, ... The characteristics are reserved
+// before they are added, so the addresses the service keeps do not move.
+struct ReadTable {
+	static constexpr uint8 readCount = AciTransport::queueDepth + 1;
+	uint8 values[readCount] = {};
+	std::vector<BLEAdapter::Characteristic> characteristics;
+	BLEAdapter::Service service;
+
+
+	ReadTable()
+		: service(BLEAdapter::Uuid(0x180F)) {
+		characteristics.reserve(readCount);
+		for (uint8 index = 0; index < readCount; index++) {
+			values[index] = static_cast<uint8>(0x40 + index);
+			characteristics.emplace_back(BLEAdapter::Uuid(static_cast<uint16>(0x2B00 + index)), Only(true, false, false), &values[index], 1);
+			characteristics[index].SetValue(&values[index], 1);
+		}
+
+		for (uint8 index = 0; index < readCount; index++) {
+			service.AddCharacteristic(characteristics[index]);
+		}
+	}
+};
+
+
 // The peer and the chip's own address, least significant byte first. Printed, both are 11:22:33:44:55:66.
 const uint8 wireAddress[6] = { 0x66, 0x55, 0x44, 0x33, 0x22, 0x11 };
 
@@ -323,6 +348,40 @@ void TestReadValuePushedAtAdvertising() {
 
 	// Set local data of the read pipe (6): pipe then value.
 	ADAPTER_FRAME(chip.setLocalData.back(), (std::vector<uint8>{ 6, 0x5A }));
+}
+
+
+// More read values than the queue holds: StartAdvertising() drains the queue while it pushes them, so the chip gets one set-local-data
+// per read pipe, in order, and then the connect command. The first read pipe is 4: the stack has pipes 1 to 3 (AciSetup.h, AssignPipes).
+void TestMoreReadValuesThanQueueDepth() {
+	FakeNrf8001 chip;
+	ReadTable table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+	chip.setLocalData.clear();
+	chip.commandFrames.clear();
+
+	BLEAdapter::AdvertisingConfig config;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	Pump(adapter, 64);
+
+	ADAPTER_EQ(chip.setLocalData.size(), ReadTable::readCount);
+	if (chip.setLocalData.size() == ReadTable::readCount) {
+		for (uint8 index = 0; index < ReadTable::readCount; index++) {
+			ADAPTER_FRAME(chip.setLocalData[index], (std::vector<uint8>{ static_cast<uint8>(4 + index), static_cast<uint8>(0x40 + index) }));
+		}
+	}
+
+	// The set-local-data commands (opcode 0Dh) come first, then the connect command with 100 ms, as in TestConnectableAdvertisingUsesConnect.
+	ADAPTER_EQ(chip.commandFrames.size(), ReadTable::readCount + 1);
+	if (chip.commandFrames.size() == ReadTable::readCount + 1) {
+		for (uint8 index = 0; index < ReadTable::readCount; index++) {
+			ADAPTER_EQ(chip.commandFrames[index][1], 0x0D);
+		}
+
+		ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 0x05, 0x0F, 0x00, 0x00, 0xA0, 0x00 }));
+	}
 }
 
 
@@ -647,6 +706,7 @@ int main() {
 	TestDataCreditRunsOut();
 	TestWriteFromLink();
 	TestReadValuePushedAtAdvertising();
+	TestMoreReadValuesThanQueueDepth();
 	TestBondSavedAtDisconnectAndRestoredAtStart();
 	TestTxPowerLevels();
 	TestUnsupportedFeaturesAreRefused();
