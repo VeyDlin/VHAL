@@ -69,9 +69,14 @@ void GiveStreams(SPIAdapterF4 &adapter) {
 
 
 // A window header of five bytes followed by 0xFF for the data, and the bytes the model clocks in.
+// The vector is built at its full size: GCC 16.2 reports a false -Warray-bounds in the fill that resize() inlines after a
+// five-element initializer list.
 std::vector<uint8> WindowTransmit(std::size_t dataBytes) {
-	std::vector<uint8> transmit = { 0x0B, 0x00, 0x01, 0x23, 0xFF };
-	transmit.resize(5 + dataBytes, 0xFF);
+	std::vector<uint8> transmit(5 + dataBytes, 0xFF);
+	transmit[0] = 0x0B;
+	transmit[1] = 0x00;
+	transmit[2] = 0x01;
+	transmit[3] = 0x23;
 	return transmit;
 }
 
