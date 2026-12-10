@@ -1,0 +1,263 @@
+# Database On-Disk Format
+
+Format version 1. The format has two layers: the segment store (files of page slots, commit records and two anchors), and the
+database on top of it (B+tree trees, a catalog tree and atomic write batches). Both layers use the same pages and commit records, so
+one commit publishes a whole batch.
+
+Every multi-byte integer is little-endian, except catalog keys, which are big-endian so that rows sort by tree id. Offsets are in bytes
+from the start of the structure they belong to. Every checksum is CRC-32C (Castagnoli, reflected polynomial 0x82F63B78, initial value
+and final xor 0xFFFFFFFF), computed over the whole block with the checksum field counted as four zero bytes. It is `Checksum::Crc32C`
+in VHAL.
+
+---
+
+## Files
+
+All files of one store live in one directory. Names are 8.3, upper case.
+
+| Name | Content |
+|---|---|
+| `ANCHOR0.EBD`, `ANCHOR1.EBD` | Two anchors. Anchor sequence `n` is written to `ANCHOR(n mod 2).EBD`. |
+| `Sxxxxxxx.EBD` | Segment with sequence `n`, written as seven base-36 digits (0-9, then A-Z). |
+
+`Create` writes segment 0, then anchor sequence 1 (to `ANCHOR1.EBD`). It refuses to run when an anchor file exists (`fileExists`).
+
+## Geometry
+
+- Page size: a power of two, from 512 to 8192 bytes. Fixed at creation.
+- Segment size: a multiple of the page size, at least two pages.
+- Slot `i` of a segment is at file offset `(i + 1) * pageSize`. The segment header occupies the first page-sized region. A segment has
+  `segmentSize / pageSize - 1` slots.
+- A page address is `(segment sequence, slot)`.
+
+## Segment Header (36 bytes, at offset 0)
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | magic `EBDS` |
+| 4 | 2 | format version (1) |
+| 6 | 2 | reserved, zero |
+| 8 | 4 | page size |
+| 12 | 4 | segment size |
+| 16 | 8 | segment sequence |
+| 24 | 8 | store identity |
+| 32 | 4 | checksum over bytes 0..31 |
+
+The bytes from 36 to the end of the first page-sized region are zero. The header is written and synced before the segment takes any
+commit.
+
+## Page (pageSize bytes, one slot)
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | page type: 1 = data (2 = commit record, see below) |
+| 1 | 1 | tree level: 0 for leaves, one more per level up (0 for the catalog's data pages too) |
+| 2 | 2 | reserved, zero |
+| 4 | 4 | object id: 0 for the catalog tree, the tree id for every other tree |
+| 8 | 8 | commit sequence that wrote the page |
+| 16 | 8 | segment sequence the page was written to (checked against the file on every read) |
+| 24 | 16 | cleaner key: opaque, zero until cleaning exists |
+| 40 | 4 | payload length |
+| 44 | 4 | checksum over the whole page (pageSize bytes) |
+| 48 | pageSize - 48 | payload, followed by zeros |
+
+Payload capacity is `pageSize - 48`: 464 bytes at 512, 976 at 1024.
+
+## Commit Record (in whole slots, directly after the commit's pages)
+
+A commit with `n` pages and a root payload of `r` bytes writes its `n` page slots, then one record of `recordLength = 48 + 4n + r`
+bytes, padded with zeros to a whole number of slots. The record occupies `ceil(recordLength / pageSize)` slots.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | record type: 2 (commit record) |
+| 1 | 3 | reserved, zero |
+| 4 | 4 | record length in bytes |
+| 8 | 8 | commit sequence |
+| 16 | 8 | segment sequence (the segment holding the record) |
+| 24 | 4 | checksum of the previous commit record (the genesis checksum for commit 1) |
+| 28 | 4 | page count `n` |
+| 32 | 4 | root payload length `r` (at most 64) |
+| 36 | 4 | reserved, zero |
+| 40 | 4 | checksum over bytes 0..recordLength-1 |
+| 44 | 4 | reserved, zero |
+| 48 | 4n | checksum of each page the commit publishes, in page order (each page's checksum field) |
+| 48 + 4n | r | root payload |
+
+The record's own checksum is the value that the next record stores in its `previous checksum` field.
+
+The genesis checksum is the CRC-32C of the store identity as 8 little-endian bytes. The identity is chosen by the caller at `Create`,
+is written into every segment header and anchor, and seeds the chain. Two stores that share a file system therefore cannot adopt each
+other's records.
+
+## Anchor (132 bytes, in an anchor file)
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | magic `EBDA` |
+| 4 | 2 | format version (1) |
+| 6 | 2 | reserved, zero |
+| 8 | 8 | anchor sequence |
+| 16 | 8 | store identity |
+| 24 | 8 | start segment: recovery scans from this segment |
+| 32 | 8 | oldest live segment (0: nothing is deleted yet) |
+| 40 | 8 | last commit sequence at the checkpoint |
+| 48 | 4 | last commit record checksum at the checkpoint |
+| 52 | 4 | page size |
+| 56 | 4 | segment size |
+| 60 | 4 | root payload length |
+| 64 | 64 | root payload of the last commit (zero-padded) |
+| 128 | 4 | checksum over bytes 0..127 |
+
+`Checkpoint` writes the anchor with `start segment` = the segment being written, after syncing it. The anchor file is opened for
+writing with truncation, written, and synced. The other anchor is untouched until then, so one anchor is always intact.
+
+## Recovery
+
+1. Read both anchors. An anchor is valid when its magic, version and checksum match. Take the valid one with the higher anchor
+   sequence. If neither is valid, the store is `dataCorrupted`. A page size or segment size that differs from the caller's
+   configuration is `invalidArgument`.
+2. Scan segment files from the anchor's start segment, in sequence order, until the first file that does not exist. Per segment:
+   - the segment header must be valid and match the page size, segment size, sequence and identity, or the segment is skipped;
+   - slots are read in order. A data page is skipped when its checksum and segment sequence are valid. A commit record is checked: its
+     checksum, its segment sequence, its page count against the slot index, and the checksum of each of its `n` pages (the pages are
+     the `n` slots directly before the record). A record that verifies and continues the chain is adopted: its commit sequence is the
+     previous one plus 1, and its previous checksum is the previous record's checksum. A valid record that does not continue the chain
+     is skipped;
+   - the first slot that is neither a valid data page nor a valid record ends the segment's scan. That slot and everything after it in
+     the segment is a torn tail.
+3. The last adopted record gives the commit sequence, the record checksum and the root payload.
+4. Open a fresh segment, the first sequence after the last file scanned, for new commits. Nothing is truncated.
+
+## Commit
+
+1. Check the request: root payload at most 64 bytes, page payloads within capacity, no commit-record pages.
+2. If the pages plus the record slots do not fit the rest of the current segment, sync and close it and start the next segment
+   (`txnTooLarge` if the commit does not fit an empty segment).
+3. Append each page slot. Append the record, its padding, then sync.
+4. Any failure poisons the store: later commits return `ioError` until it is reopened. Commit sequence numbers are never reused, so a
+   torn commit cannot later collide with a new one.
+
+## Tree Node (one page)
+
+A node is the payload of one page of the tree. Page level says how far it is from the leaves; the object id says which tree it belongs
+to.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | entry count |
+| 2 | 2 | used bytes, including this header |
+| 4 | ... | entries, in key order, packed |
+
+Each entry is `keyLength` (2 bytes), `valueLength` (2 bytes), the key bytes, then the value bytes.
+
+- A leaf (level 0) holds rows: the value is the row's value.
+- An internal node holds children: the value is a reference (below). Its first entry has an empty key, which sorts below every key and
+  stands for the leftmost child. Each other entry's key is the first key of its child, so a search takes the last entry whose key is at
+  most the search key.
+- A node's used bytes never exceed the page's payload capacity (`pageSize - 48`).
+- `LayoutFor` refuses a geometry where two of the largest entries (`4 + maximumKeyBytes + max(maximumInlineValueBytes, 12)`) do not fit
+  one node. Every split and every merge then has a cut that leaves both halves valid.
+
+### Checks on Read
+
+A committed node is checked the first time it is read from the store, before any of its fields is used. A node that fails any check is
+`dataCorrupted`, and so is the operation that read it. The checks are:
+
+- the page is a data page of the tree's object id;
+- the used bytes are at least the node header and at most the page's payload length;
+- walking the entries (count, then lengths) ends exactly at the used bytes, with every key within the key limit and every value within
+  the inline limit;
+- an internal node has at least one entry, and every entry's value is one reference that is not pending;
+- in the catalog, every row has a four-byte key and a value that decodes to a committed root.
+
+Levels are checked on the way down: a child's level must be its parent's level less one, and the root's level is at most 16. A search
+therefore visits at most 17 nodes. A pending reference is valid only in a dirty frame of the batch that made it, and is refused in a
+committed node.
+
+## Reference (12 bytes)
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | segment sequence of the page |
+| 8 | 4 | slot of the page |
+
+A reference is written into a committed page only with a real address. While a batch is open, a reference to a page the batch has
+changed but not yet committed is "pending": segment sequence `UINT64_MAX`, and the slot holds the index of the dirty frame. Pending
+references never reach the disk. Before the batch commits, each one is replaced with the address the page will be written to.
+
+## Catalog
+
+The catalog is a tree with object id 0. Its rows describe the other trees.
+
+- Key: the tree id, 4 bytes, big-endian, so that rows sort by id.
+- Value: `kind` (1 byte, `TreeKind`, `ordered` = 1), `nameLength` (1 byte, 1 to 64), the name bytes, then the root reference of the tree
+  (12 bytes).
+
+Ids are never reused. The next id to hand out is kept in the root payload.
+
+## Root Payload (32 bytes)
+
+The commit record carries this root payload, so each commit publishes the catalog and the trees together.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 12 | root reference of the catalog tree |
+| 12 | 12 | usage table root: reserved, zero until cleaning exists |
+| 24 | 4 | next tree id (little-endian) |
+| 28 | 4 | reserved, zero |
+
+## Batch Commit
+
+1. Every page the batch changed is a dirty frame. Its address is predicted once from the store's first free slot, and each dirty frame
+   gets the address of its position in the batch. The catalog's and the trees' pending references are rewritten to those addresses
+   before any page is written.
+2. The pages and the root payload go to the store in one commit, so one commit record publishes the whole batch. A batch that fails
+   before its commit leaves the old root in place; nothing else refers to its pages.
+3. Pages are copy-on-write: a commit never rewrites a page that an earlier commit wrote. An old root therefore still reads its own rows
+   after later commits, which is what a snapshot relies on.
+
+## Page Cache and Admission
+
+- Frames hold page payloads. The frame count is at least 16. Clean, unpinned frames are evicted in least-recently-used order. Dirty
+  frames are never evicted before their batch commits.
+- A mutation first checks that the frames it may need fit: at most `2(T + C) + 2` dirty frames and `max(T, C) + 1` pinned frames, where
+  `T` and `C` are the tree and catalog level counts. If they do not fit, it fails with `outOfMemory` before it changes anything, so the
+  batch can still be aborted cleanly.
+- The record that commits a batch must fit in one segment together with all of its dirty pages. `LayoutFor` checks this for the largest
+  batch the frame count allows: `slots >= frames + recordSlots`.
+
+## Limits and Errors
+
+- Keys: from 0 bytes up to `maximumKeyBytes`. Longer keys fail with `invalidArgument`. `maximumKeyBytes` itself must be at least 4, the
+  size of a catalog key.
+- Values: at most `maximumInlineValueBytes`, and at least 78 so that a catalog entry with a 64-byte name fits. Larger values fail with
+  `invalidArgument`. There are no overflow pages.
+- Names: 1 to 64 bytes. Other lengths fail with `invalidArgument`. A name that exists fails with `nameNotUnique`.
+- Two rows with one key fail with `duplicateKey`. A batch that is already open fails `Begin` with `tooManyTransactions`.
+
+## Cursor
+
+A cursor walks rows in key order, forward only. It starts at the first row whose key is at or above the start key and stops before the
+end key when one is given. A snapshot reads the rows of the last commit as it was when the snapshot was opened, even after later commits.
+
+## Format Decisions
+
+- Node entries carry 16-bit lengths, so a key or value of 64 KiB or more cannot be stored. The configured limits are far below that.
+- Internal separators are the first key of the right child, and the first entry of an internal node is an empty key. Searches therefore
+  need no special case for the leftmost child.
+- Splits cut each node at a balanced point. A node that falls below half its capacity is merged with a sibling or redistributed; the
+  root collapses when it has one child left.
+- The catalog reuses the tree node format and the same code path, so it survives reopen without a special reader.
+- Catalog and tree roots are stored in the commit record's root payload, not in a separate file, so one commit moves everything together.
+- Keys and values are opaque bytes. The tree compares keys as unsigned bytes, lexicographically, shorter first.
+- Copy-on-write is kept: nothing is freed, so old roots stay readable.
+- Sequence numbers are 64-bit in headers. Segment names only use the seven base-36 digits, which caps the segment sequence at 36^7 - 1.
+- The record is a sequence of whole slots after its pages, not folded into the last page. It is found by the same slot scan as pages,
+  which keeps the scan to one kind of step.
+- The record lists one checksum per page instead of carrying the pages' contents. Pages are verified by re-reading their slots before
+  the record is adopted.
+- The anchor carries the last commit's root payload, so `Open` gets a root without reading a record.
+- The store identity and the genesis checksum are a format addition. A leftover segment or anchor from another store has a different
+  identity, so it is rejected even when its sequence number and checksums are valid.
+- Reserved and cleaner-key fields are written as zero; the reader ignores them.
