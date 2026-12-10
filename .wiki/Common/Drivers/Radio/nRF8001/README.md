@@ -1,22 +1,82 @@
-# NRF8001 BLE driver
+# nRF8001 BLE adapter
 
-The NRF8001 transport is exposed through `BLEPeripheral`. It receives an SPI adapter and request, ready, and reset GPIO adapters. Add services and characteristics before calling `begin()`, then call `poll()` regularly to process device events:
+`BLEAdapterNRF8001` is the nRF8001 behind the `BLEAdapter` contract (`Periphery/Adapter/BLEAdapter.h`). The application uses it
+the same way it uses any BLE port: register services, set the parameters, advertise, and call `Process()` in its loop.
 
 ```cpp
-BLEPeripheral peripheral(&spi, &requestPin, &readyPin, &resetPin);
-BLEService batteryService("180F");
-BLEUnsignedCharCharacteristic batteryLevel("2A19", BLERead | BLENotify);
+BLEAdapterNRF8001 adapter(spi, requestPin, readyPin, resetPin, &bondStorage);
+BatteryService battery(adapter);
 
-peripheral.addAttribute(batteryService);
-peripheral.addAttribute(batteryLevel);
-peripheral.setLocalName("Battery sensor");
-peripheral.begin();
+battery.Register();
+
+BLEAdapter::Parameters parameters;
+parameters.deviceName = "Battery sensor";
+adapter.SetParameters(parameters);
+
+BLEAdapter::AdvertisingConfig advertising;
+adapter.StartAdvertising(advertising);
 
 void Loop() {
-    peripheral.poll();
+	adapter.Process();
+}
+
+void OnMeasured(int32 percent) {
+	battery.SetLevel(percent);
 }
 ```
 
-Keep the service and characteristic objects alive for as long as the peripheral uses them. `BLECharacteristic::setValue` and the typed characteristic setters return `bool`; they do not return `Result<T>`. `BLEPeripheral::begin()` and `poll()` return `void`.
+`BatteryService` is in `Common/Protocols/BLE/BatteryService.h`. Register the services before `SetParameters()`: the table is sent to the
+chip at start, and it stays fixed while the radio runs. Keep the services and characteristics alive for as long as the adapter runs.
 
-The SPI adapter's `WriteReadArray` returns `ResultStatus`. The NRF8001 transport uses the received byte buffer for the ACI transfer, including when the adapter reports a non-OK status; the platform SPI implementation must leave the received byte available in that buffer. The transport does not expose that per-byte SPI status as a BLE `Result`.
+## Wiring
+
+| Signal | Direction | Notes |
+|---|---|---|
+| SPI | host is master | Mode 0, least significant bit first, clock polarity low, clock phase edge 1 (`utility/hal_aci_tl.cpp:305` to `:312`). The old driver set `maxSpeedHz = 2000` there; the chip's real limit is in Nordic's nRF8001 product specification, which is not in this repository, so the clock is the application's choice and is to be confirmed on the module. |
+| REQN | host to chip | Output, idle high. Low asks the chip for an exchange. |
+| RDYN | chip to host | Input with pull-up. Low means the chip has an event or is ready. |
+| RESET | host to chip | Output, idle high. Held low for 100 ms at start (`utility/hal_aci_tl.cpp:221` to `:227`). |
+
+The SPI adapter's chip select is not used by the transport unless the port wires one: the transport holds the bus window with
+`Continuous(true)` for each exchange.
+
+## Limits of the chip
+
+- One connection at a time. `GetPeerAddress()` and `GetMtu()` answer for handle 0 only.
+- A value of a piped characteristic is at most 20 bytes (`utility/aci.h:68`). A longer characteristic is refused at start with
+  `outOfRange`.
+- `GetMtu()` reports 23, the Bluetooth default. The headers do not state an MTU; 23 is 20 bytes of data plus the 3-byte ATT header.
+- Advertising data, service UUIDs, manufacturer data and a caller's scan response are refused with `notSupported`. The chip builds
+  the advertising data from its setup, and the setup carries the device name in the scan response.
+- `StartAdvertising()` with `includeName` false is refused. The advertising interval is the minimum of the two given; the chip has
+  one interval.
+- `StopAdvertising()` returns `notSupported` while advertising: the headers have no command that stops advertising. Advertising
+  ends by its timeout, which the adapter reports as `AdvertisingStopped`.
+- No scanning (`StartScan` returns `notSupported`), no RSSI (`GetRssi` returns `notSupported`).
+- `SetTxPower()` uses the greatest of the four levels (-18, -12, -6, 0 dBm, `utility/aci.h:146` to `:149`) at or below the request.
+  Below -18 dBm is `outOfRange`.
+- `onRead` is not called. The chip has no read-request event in the headers, so a read characteristic's value is pushed to the chip
+  at `StartAdvertising()` and at each `Notify()`.
+
+## Bonding
+
+Pass a `INrf8001BondStorage` to the constructor to keep bonds across resets. The adapter saves the bond when the chip reports a
+successful bond, at the next disconnect, and writes the stored bond back at the next start. Without a storage, pairing works for
+the current power cycle only. The bytes are opaque: the application stores what `Read` and `Write` pass through.
+
+## Hardware check before the old driver is removed
+
+The old files in `Common/Drivers/Radio/nRF8001/` (`nRF8001.h`, `BLEPeripheral.h`, `utility/`, and the other `BLE*.h` files) are
+still in the tree. They stay until the hardware check below passes on a board: the new driver has not run on a chip yet, and the
+host tests run against a model of the chip written from the headers.
+
+The check covers:
+
+- The setup is accepted: `SetParameters()` returns `ok`, and the device advertises under the given name.
+- The status codes of the command responses match the continue, complete and error values the setup expects.
+- A connection, a subscription, a notification, and a write from a phone each arrive at the right characteristic.
+- The data credits: whether a data credit event adds the given number of credits back, as the adapter assumes.
+- The peer address type values: the adapter maps 0 to public and anything else to random.
+- The bits set for security (`0x08` in the value declaration), for bonding (base messages 1 and 4) and for the scan response name
+  (base message 3) are the ones the chip needs. They follow the old driver and are not checked against the datasheet.
+- A bond survives a reset: pair, reset the board, reconnect without pairing again.

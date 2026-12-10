@@ -1,0 +1,425 @@
+#include "BLEAdapterNRF8001.h"
+#include "FakeNrf8001.h"
+#include <cstdio>
+#include <cstring>
+#include <span>
+#include <vector>
+
+
+// Host tests of the adapter over the simulated chip: the start and its timeout, the advertising commands and their bytes, the
+// link events and addresses, subscription and notification with the data credits, writes from the link, the value pushed for a
+// read, the bond saved at a disconnect and written back at the next start, the transmit power levels, and the refusals.
+
+
+namespace {
+
+
+int failureCount = 0;
+
+
+void ExpectEqual(long long actual, long long expected, const char *expression, int line) {
+	if (actual != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestBLEAdapterNRF8001.cpp:%d: %s is %lld, expected %lld\n", line, expression, actual, expected);
+	}
+}
+
+
+void ExpectFrame(const std::vector<uint8> &actual, const std::vector<uint8> &expected, const char *expression, int line) {
+	if (actual != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestBLEAdapterNRF8001.cpp:%d: %s differs (%zu bytes, expected %zu)\n", line, expression, actual.size(), expected.size());
+	}
+}
+
+
+#define ADAPTER_EQ(actual, expected) ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
+#define ADAPTER_FRAME(actual, expected) ExpectFrame(actual, expected, #actual, __LINE__)
+
+
+// The bond store of the tests: a byte vector, with the interface's Read and Write.
+class MemoryBondStorage : public INrf8001BondStorage {
+public:
+	std::vector<uint8> stored;
+
+
+	ResultStatus Write(std::span<const uint8> data) override {
+		stored.assign(data.begin(), data.end());
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus Read(std::span<uint8> data, uint16 &length) override {
+		length = static_cast<uint16>(stored.size());
+		if (stored.size() > data.size()) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (!stored.empty()) {
+			std::memcpy(data.data(), stored.data(), stored.size());
+		}
+		return ResultStatus::ok;
+	}
+};
+
+
+BLEAdapter::Properties Only(bool read, bool write, bool notify) {
+	BLEAdapter::Properties properties;
+	properties.read = read;
+	properties.write = write;
+	properties.notify = notify;
+	return properties;
+}
+
+
+// One service with three characteristics: notify (pipe 1, 20 bytes), write (pipe 2, 20 bytes) and read (pipe 3, one byte, 5Ah).
+struct Table {
+	uint8 notifyValue[20] = {};
+	uint8 writeValue[20] = {};
+	uint8 readValue[1] = { 0x5A };
+	BLEAdapter::Characteristic notify;
+	BLEAdapter::Characteristic write;
+	BLEAdapter::Characteristic read;
+	BLEAdapter::Service service;
+
+
+	Table()
+		: notify(BLEAdapter::Uuid(0x2A1C), Only(false, false, true), notifyValue, 20),
+		write(BLEAdapter::Uuid(0x2A3D), Only(false, true, false), writeValue, 20),
+		read(BLEAdapter::Uuid(0x2A19), Only(true, false, false), readValue, 1),
+		service(BLEAdapter::Uuid(0x180F)) {
+		read.SetValue(readValue, 1);
+		service.AddCharacteristic(notify);
+		service.AddCharacteristic(write);
+		service.AddCharacteristic(read);
+	}
+};
+
+
+// The peer and the chip's own address, least significant byte first. Printed, both are 11:22:33:44:55:66.
+const uint8 wireAddress[6] = { 0x66, 0x55, 0x44, 0x33, 0x22, 0x11 };
+
+
+void Pump(BLEAdapterNRF8001 &adapter, int count) {
+	for (int index = 0; index < count; index++) {
+		adapter.Process();
+	}
+}
+
+
+void TestStartSendsSetupAndReachesStandby() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+	ADAPTER_EQ(adapter.IsStarted(), true);
+	ADAPTER_EQ(chip.IsSetupMode(), false);
+
+	// Seven base messages, the service, the characteristic declaration, its value declaration and value, the notification
+	// configuration, the terminator, three local pipes (one per characteristic), and the CRC: 23 messages.
+	ADAPTER_EQ(chip.setupMessages.size(), 23);
+}
+
+
+void TestSilentChipTimesOut() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	chip.silent = true;
+
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::timeout);
+	ADAPTER_EQ(adapter.IsStarted(), false);
+}
+
+
+void TestConnectableAdvertisingUsesConnect() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	BLEAdapter::AdvertisingConfig config;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	Pump(adapter, 8);
+
+	// 100 ms is 160 units of 0.625 ms (nRF8001.h:1385), little-endian; a duration of 0 is forever (nRF8001.h:1389).
+	ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 0x05, 0x0F, 0x00, 0x00, 0xA0, 0x00 }));
+}
+
+
+void TestBondingWithoutStoredBondUsesBond() {
+	FakeNrf8001 chip;
+	Table table;
+	MemoryBondStorage storage;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin, &storage);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	BLEAdapter::AdvertisingConfig config;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	Pump(adapter, 8);
+
+	// No stored bond: the bond command with its 180 s timeout (nRF8001.h:1388 to :1391).
+	ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 0x05, 0x10, 0xB4, 0x00, 0xA0, 0x00 }));
+}
+
+
+void TestNonConnectableUsesBroadcastWithSeconds() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	BLEAdapter::AdvertisingConfig config;
+	config.connectable = false;
+	config.durationMs = 2500;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	Pump(adapter, 8);
+
+	// 2.5 s rounds up to 3 s.
+	ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 0x05, 0x1C, 0x03, 0x00, 0xA0, 0x00 }));
+}
+
+
+void TestLinkEventsAndAddresses() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	std::vector<BLEAdapter::Event> events;
+	adapter.onEvent = [&events](BLEAdapter::Event event, BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		events.push_back(event);
+	};
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	ADAPTER_EQ(events.size(), 1);
+	ADAPTER_EQ(events.empty() ? -1 : static_cast<int>(events[0]), static_cast<int>(BLEAdapter::Event::Connected));
+
+	Result<BLEAdapter::Address> peer = adapter.GetPeerAddress(0);
+	ADAPTER_EQ(peer.IsOk(), true);
+	if (peer.IsOk()) {
+		ADAPTER_EQ(peer.Value().address.bytes[0], 0x11);
+		ADAPTER_EQ(peer.Value().address.bytes[5], 0x66);
+		ADAPTER_EQ(peer.Value().type == BLEAdapter::AddressType::Public, true);
+	}
+
+	Result<uint16> mtu = adapter.GetMtu(0);
+	ADAPTER_EQ(mtu.IsOk(), true);
+	ADAPTER_EQ(mtu.ValueOr(0), 23);
+
+	Result<BLEAdapter::Address> own = adapter.GetAddress();
+	ADAPTER_EQ(own.IsOk(), true);
+	if (own.IsOk()) {
+		ADAPTER_EQ(own.Value().address.bytes[0], 0x11);
+	}
+
+	ADAPTER_EQ(adapter.Disconnect(0), ResultStatus::ok);
+	Pump(adapter, 4);
+	ADAPTER_EQ(chip.IsLinked(), false);
+	ADAPTER_EQ(events.size(), 2);
+	ADAPTER_EQ(adapter.Disconnect(0), ResultStatus::noConnection);
+}
+
+
+void TestSubscriptionAndNotify() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	bool subscribedNotify = false;
+	table.notify.onSubscribe = [&subscribedNotify](BLEAdapter::ConnectionHandle connection, bool notify, bool indicate) {
+		(void)connection;
+		(void)indicate;
+		subscribedNotify = notify;
+	};
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.SetPipeOpen(1, true);
+	Pump(adapter, 4);
+	ADAPTER_EQ(subscribedNotify, true);
+
+	const uint8 value[3] = { 1, 2, 3 };
+	table.notify.SetValue(value, 3);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	Pump(adapter, 4);
+	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 1, 1, 2, 3 }));
+}
+
+
+void TestDataCreditRunsOut() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.SetPipeOpen(1, true);
+	Pump(adapter, 4);
+
+	// The device started with three credits (FakeNrf8001::totalCredit): the fourth send is refused until a credit comes back.
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+
+	chip.GiveCredit(1);
+	Pump(adapter, 4);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+}
+
+
+void TestWriteFromLink() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	int writes = 0;
+	table.write.onWrite = [&writes](BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		writes++;
+	};
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.ReceiveWrite(2, std::vector<uint8>{ 0x12, 0x34 });
+	Pump(adapter, 4);
+
+	ADAPTER_EQ(writes, 1);
+	ADAPTER_EQ(table.write.GetLength(), 2);
+	ADAPTER_EQ(table.write.GetStorage()[0], 0x12);
+	ADAPTER_EQ(table.write.GetStorage()[1], 0x34);
+}
+
+
+void TestReadValuePushedAtAdvertising() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	BLEAdapter::AdvertisingConfig config;
+	adapter.StartAdvertising(config);
+	Pump(adapter, 8);
+
+	// Set local data of the read pipe (3): pipe then value.
+	ADAPTER_FRAME(chip.setLocalData.back(), (std::vector<uint8>{ 3, 0x5A }));
+}
+
+
+void TestBondSavedAtDisconnectAndRestoredAtStart() {
+	FakeNrf8001 chip;
+	Table table;
+	MemoryBondStorage storage;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin, &storage);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	chip.dynamicChunks = { { 1, 2, 3 }, { 4, 5 } };
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.ReportBond(0x00);
+	Pump(adapter, 4);
+	adapter.Disconnect(0);
+	Pump(adapter, 8);
+
+	// Each chunk is stored with its length byte in front (nRF8001.h:876 to :882).
+	ADAPTER_FRAME(storage.stored, (std::vector<uint8>{ 3, 1, 2, 3, 2, 4, 5 }));
+
+	// The next start writes the bond back, one chunk per command, and the chip completes after two.
+	chip.writeChunksBeforeComplete = 2;
+	ADAPTER_EQ(adapter.Deinitialization(), ResultStatus::ok);
+	ADAPTER_EQ(adapter.IsStarted(), false);
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+	ADAPTER_EQ(chip.writtenChunks.size(), 2);
+	if (chip.writtenChunks.size() == 2) {
+		ADAPTER_FRAME(chip.writtenChunks[0], (std::vector<uint8>{ 1, 2, 3 }));
+		ADAPTER_FRAME(chip.writtenChunks[1], (std::vector<uint8>{ 4, 5 }));
+	}
+}
+
+
+void TestTxPowerLevels() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	// The greatest level at or below the request (aci.h:146 to :149): -7 gives -12, 5 gives 0, below -18 is refused.
+	ADAPTER_EQ(adapter.SetTxPower(-7), ResultStatus::ok);
+	ADAPTER_EQ(adapter.SetTxPower(5), ResultStatus::ok);
+	ADAPTER_EQ(adapter.SetTxPower(-19), ResultStatus::outOfRange);
+	Pump(adapter, 8);
+	ADAPTER_FRAME(chip.commandFrames[chip.commandFrames.size() - 2], (std::vector<uint8>{ 2, 0x12, 0x01 }));
+	ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 2, 0x12, 0x03 }));
+}
+
+
+void TestUnsupportedFeaturesAreRefused() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::noInit);
+
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	BLEAdapter::ScanConfig scan;
+	ADAPTER_EQ(adapter.StartScan(scan, nullptr), ResultStatus::notSupported);
+	ADAPTER_EQ(adapter.GetRssi(0).IsOk(), false);
+
+	BLEAdapter::AdvertisingConfig withUuid;
+	BLEAdapter::Uuid uuid(0x180D);
+	withUuid.serviceUuids = &uuid;
+	withUuid.serviceUuidCount = 1;
+	ADAPTER_EQ(adapter.StartAdvertising(withUuid), ResultStatus::notSupported);
+
+	uint8 stray[1] = { 0 };
+	BLEAdapter::Characteristic other(BLEAdapter::Uuid(0x2A00), Only(true, false, false), stray, 1);
+	ADAPTER_EQ(adapter.Notify(other), ResultStatus::notExist);
+}
+
+
+} // namespace
+
+
+int main() {
+	TestStartSendsSetupAndReachesStandby();
+	TestSilentChipTimesOut();
+	TestConnectableAdvertisingUsesConnect();
+	TestBondingWithoutStoredBondUsesBond();
+	TestNonConnectableUsesBroadcastWithSeconds();
+	TestLinkEventsAndAddresses();
+	TestSubscriptionAndNotify();
+	TestDataCreditRunsOut();
+	TestWriteFromLink();
+	TestReadValuePushedAtAdvertising();
+	TestBondSavedAtDisconnectAndRestoredAtStart();
+	TestTxPowerLevels();
+	TestUnsupportedFeaturesAreRefused();
+
+	if (failureCount != 0) {
+		std::fprintf(stderr, "TestBLEAdapterNRF8001: %d failure(s)\n", failureCount);
+		return 1;
+	}
+
+	std::printf("TestBLEAdapterNRF8001: all checks passed\n");
+	return 0;
+}
