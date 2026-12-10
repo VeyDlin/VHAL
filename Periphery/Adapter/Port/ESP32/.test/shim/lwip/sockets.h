@@ -37,9 +37,16 @@
 #define SO_RCVTIMEO 0x1006
 #define SO_SNDTIMEO 0x1005
 #define MSG_DONTWAIT 0x08
+#define MSG_TRUNC 0x04
 #define F_GETFL 3
 #define F_SETFL 4
 #define O_NONBLOCK 1
+#define SO_REUSEADDR 0x0004
+#define SO_BROADCAST 0x0020
+#define IPPROTO_IP 0
+#define IP_ADD_MEMBERSHIP 3
+#define IP_DROP_MEMBERSHIP 4
+#define INADDR_ANY 0U
 
 
 typedef uint32_t socklen_t;
@@ -49,6 +56,50 @@ typedef long suseconds_t;
 struct in_addr {
 	uint32_t s_addr;
 };
+
+
+struct iovec {
+	void *iov_base;
+	size_t iov_len;
+};
+
+
+struct msghdr {
+	void *msg_name;
+	socklen_t msg_namelen;
+	struct iovec *msg_iov;
+	int msg_iovlen;
+	void *msg_control;
+	socklen_t msg_controllen;
+	int msg_flags;
+};
+
+
+struct ip_mreq {
+	struct in_addr imr_multiaddr;
+	struct in_addr imr_interface;
+};
+
+
+// The host is little-endian, as the ESP32 and the test PCs are, so the network order swaps the bytes.
+inline uint16_t htons(uint16_t value) {
+	return static_cast<uint16_t>((value << 8) | (value >> 8));
+}
+
+
+inline uint16_t ntohs(uint16_t value) {
+	return htons(value);
+}
+
+
+inline uint32_t htonl(uint32_t value) {
+	return __builtin_bswap32(value);
+}
+
+
+inline uint32_t ntohl(uint32_t value) {
+	return htonl(value);
+}
 
 
 struct sockaddr {
@@ -91,6 +142,8 @@ struct SocketStubRegistry {
 inline SocketStubRegistry socketStubRegistry;
 inline std::vector<std::string> socketCallLog;
 inline int addrinfoLiveCount = 0;
+// Descriptors that lwip_accept() hands out next, in order. A test pushes one for each connection that clients have opened.
+inline std::vector<int> socketStubPendingAccepts;
 
 
 inline void SocketStubLog(const std::string& entry) {
@@ -226,4 +279,94 @@ inline void lwip_freeaddrinfo(struct addrinfo *ai) {
 	addrinfoLiveCount--;
 	delete reinterpret_cast<struct sockaddr_in *>(ai->ai_addr);
 	delete ai;
+}
+
+
+inline int lwip_bind(int s, const struct sockaddr *name, socklen_t namelen) {
+	(void)name;
+	(void)namelen;
+	SocketStubLog("lwip_bind:" + std::to_string(s));
+	return SocketStubIsOpen(s) ? 0 : -1;
+}
+
+
+inline int lwip_listen(int s, int backlog) {
+	(void)backlog;
+	SocketStubLog("lwip_listen:" + std::to_string(s));
+	return SocketStubIsOpen(s) ? 0 : -1;
+}
+
+
+// Hands out the next pending descriptor. With none pending it fails with EWOULDBLOCK, which the adapters report as timeout.
+inline int lwip_accept(int s, struct sockaddr *addr, socklen_t *addrlen) {
+	(void)addr;
+	(void)addrlen;
+	SocketStubLog("lwip_accept:" + std::to_string(s));
+	if (!SocketStubIsOpen(s)) {
+		errno = EBADF;
+		return -1;
+	}
+
+	if (socketStubPendingAccepts.empty()) {
+		errno = EWOULDBLOCK;
+		return -1;
+	}
+
+	int descriptor = socketStubPendingAccepts.front();
+	socketStubPendingAccepts.erase(socketStubPendingAccepts.begin());
+	return descriptor;
+}
+
+
+inline int lwip_getsockname(int s, struct sockaddr *name, socklen_t *namelen) {
+	(void)namelen;
+	SocketStubLog("lwip_getsockname:" + std::to_string(s));
+	if (!SocketStubIsOpen(s)) {
+		return -1;
+	}
+
+	struct sockaddr_in *address = reinterpret_cast<struct sockaddr_in *>(name);
+	address->sin_family = AF_INET;
+	address->sin_port = htons(49152);
+	return 0;
+}
+
+
+inline int lwip_getpeername(int s, struct sockaddr *name, socklen_t *namelen) {
+	(void)namelen;
+	SocketStubLog("lwip_getpeername:" + std::to_string(s));
+	if (!SocketStubIsOpen(s)) {
+		return -1;
+	}
+
+	struct sockaddr_in *address = reinterpret_cast<struct sockaddr_in *>(name);
+	address->sin_family = AF_INET;
+	address->sin_port = htons(80);
+	std::memcpy(&address->sin_addr, socketStubRegistry.resolvedOctets, sizeof(address->sin_addr));
+	return 0;
+}
+
+
+inline ssize_t lwip_sendto(int s, const void *data, size_t size, int flags, const struct sockaddr *to, socklen_t tolen) {
+	(void)data;
+	(void)flags;
+	(void)to;
+	(void)tolen;
+	SocketStubLog("lwip_sendto:" + std::to_string(s));
+	return SocketStubIsOpen(s) ? static_cast<ssize_t>(size) : -1;
+}
+
+
+// The shim has no datagrams queued, so a receive finds nothing and fails with EWOULDBLOCK, which the adapter reports as timeout.
+inline ssize_t lwip_recvmsg(int s, struct msghdr *message, int flags) {
+	(void)message;
+	(void)flags;
+	SocketStubLog("lwip_recvmsg:" + std::to_string(s));
+	if (!SocketStubIsOpen(s)) {
+		errno = EBADF;
+		return -1;
+	}
+
+	errno = EWOULDBLOCK;
+	return -1;
 }

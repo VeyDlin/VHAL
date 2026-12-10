@@ -44,6 +44,7 @@ struct Parameters {
 | `Close()` | `ResultStatus` | Close the connection. Safe to call when nothing is open | `ok` |
 | `IsOpen()` | `bool` | `true` while a connection exists | None |
 | `Resolve(const char *host)` | `Result<Ipv4Address>` | Look up the IPv4 address of `host` | `noInit`, `invalidParameter`, `notFound` |
+| `GetPeer()` | `Result<Endpoint>` | Address and port of the other end of the open connection: the server of a client connection, or the client of a connection that a [SocketListenerAdapter](SocketListenerAdapter.md) accepted. `Endpoint` is `{ Ipv4Address address; uint16 port; }` from `Adapter/Utilities/NetworkTypes.h`. A port that cannot report it returns `notSupported` (the default in the base class, for external stacks) | `noInit`, `noConnection`, `notSupported` |
 | `WriteByteArray(const uint8 *buffer, uint32 size)` | `ResultStatus` | Send the whole buffer or return an error | `noInit`, `timeout`, `writeError` |
 | `ReadByteArray(uint8 *buffer, uint32 size)` | `Result<uint32>` | Receive 1 to `size` bytes. Value: bytes received | `noInit`, `invalidParameter`, `timeout`, `connectionClosed`, `readError` |
 | `Write<DataType>(const DataType& data)` | `ResultStatus` | Send the bytes of one object | As `WriteByteArray()` |
@@ -99,10 +100,10 @@ Until the stack is started, `Open()` and `Resolve()` return `noInit` and do not 
 
 ### ESP-IDF Components
 
-Add these to `REQUIRES` in the component `CMakeLists.txt`:
+Add these to `REQUIRES` in the component `CMakeLists.txt`. `esp_netif` is there because the port's platform header includes `esp_netif.h`:
 
 ```cmake
-REQUIRES lwip esp-tls mbedtls
+REQUIRES lwip esp_netif esp-tls mbedtls
 ```
 
 ### Behaviour
@@ -117,6 +118,7 @@ REQUIRES lwip esp-tls mbedtls
 - Without an IP address (link up but DHCP not finished, or no link), no DNS server is set. A name lookup then returns `notFound` at once. `Open()` with a dotted IPv4 address fails with `noConnection` when there is no route to the peer.
 - `Read()` and `Write()` on `Tls` use the TLS connection. A `Write()` that times out on TLS is returned as `timeout` and is not retried, because the TLS state is then unknown.
 - `Close()` is always `ok`.
+- `GetPeer()` calls `lwip_getpeername()` on the socket under the connection, TLS included.
 
 ### TLS Verification
 

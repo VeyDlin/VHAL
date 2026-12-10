@@ -75,6 +75,14 @@ public:
 	virtual Result<Ipv4Address> Resolve(const char *host) = 0;
 
 
+	// The peer of the open connection: the server of a client connection, or the client of a connection that a
+	// SocketListenerAdapter accepted. A port that cannot report it, or an external stack that does not, keeps this
+	// default and returns notSupported. With no open connection a port returns noConnection.
+	virtual Result<Endpoint> GetPeer() {
+		return ResultStatus::notSupported;
+	}
+
+
 	// Sends the whole buffer or returns an error.
 	virtual ResultStatus WriteByteArray(const uint8 *buffer, uint32 size) = 0;
 
