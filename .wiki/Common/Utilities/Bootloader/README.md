@@ -818,6 +818,14 @@ Ping is the built-in ping of VUB, not a command here.
 - No GetHash, ResetWritePos or ResetReadPos commands: the host does not use them over VUB.
 - The sink's Finish is a no-op. A plain FLASH loader pads an unaligned last write itself; an AES loader in ECB or CBC needs whole blocks, which the host pads as it does today.
 
+### Restarts without sessions
+
+The bootloader's Reliable is sessionless (`Sessionless()`, see [Reliable](../../../Common/Protocols/VUB/Layer/Reliable#without-sessions)), so a restart is not reported to the host the way a session would report it. Three consequences hold, and the tool is built around them:
+
+- **A resent request after a device reboot runs again.** The rebooted device has no memory of the requests it passed up before the reboot, so a copy of one of them that arrives after the reboot is passed up and run again. The tool never has two requests open at once: each request waits for the previous one's final (the flash procedure is strictly sequential). So a copy of an Erase is resent only while that Erase is still open, which is before any upload of the run. On an in-order link a copy in flight arrives before the packets that follow it, so the duplicate erases again before the upload starts, never after it. A device reboot during the run breaks it: the upload state is lost, and the host's open request ends with `reset` (restart detected) or `timeout` (not detected). Either way the procedure fails and starts again from Erase.
+- **A host restart can be taken for an acknowledgement of an old run.** The host starts each run with `SetStart` and a random number. Packets of the old run still on the link may then acknowledge a packet of the new run that has the same number. The chance is about `window / 2^16` (4 in 65536 for the window of 4) per host restart.
+- **A device reboot during the procedure makes the tool restart the procedure.** The tool does not resume a flash after a reboot: it reports the failure and starts again from Erase.
+
 ## Host Tests
 
 The PC tests of the bootloader are in `.test/unit`. They compile the real `FLASHBootloader`, `AESFLASHBootloader` and
