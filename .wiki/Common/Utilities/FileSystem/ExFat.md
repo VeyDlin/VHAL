@@ -84,8 +84,8 @@ The volume label (7.3) is optional. An unknown benign entry (8.2) is ignored.
 
 `Open`, `Stat`, `OpenDirectory`, `ReadDirectory`, `Read` and `Seek` work on the read-only volume:
 
-- A file set is valid when its set checksum matches (6.3.3), its stream extension and name entries agree (7.6, 7.7), its name hash matches (7.6.4), its valid length is not more than its data length, and its data length fits the heap. A set that fails any check is skipped: the file is not listed and `Open` reports `noSuchFileOrDirectory`.
-- A file's FAT chain must hold exactly the clusters its data length needs, and the last of them must be followed by the end-of-chain marker (4.1, 6.3.4). A chain that loops, names a bad cluster, or ends early or runs on makes the set invalid, as above.
+- A file set is valid when its set checksum matches (6.3.3), its stream extension and name entries agree (7.6, 7.7), its name hash matches (7.6.4), its valid length is not more than its data length, and its data length fits the heap. A set that fails any check is skipped: the file is not listed and `Open` reports `noSuchFileOrDirectory`. Parsing a set reads only the set's own bytes, so a listing costs the same whatever the length of the files it names.
+- A file's FAT chain is checked where a read or a seek walks it, not when the set is parsed (4.1, 6.3.4). `Open` of a file with a damaged chain succeeds, and the read that reaches the damage returns `invalidData`: a free cluster or a bad cluster as the next cluster, or an end-of-chain marker before the clusters the data length needs. A chain that runs past the data length is never walked past it, so the damage beyond the length is not reported.
 - A file with `NoFatChain` (6.3.4.2) is contiguous: its clusters are the first cluster plus the index, with no FAT walk. A multi-sector read of a contiguous run reads the device once.
 - Bytes past `ValidDataLength` read as zeros, up to `DataLength` (7.6.5).
 - A directory is read through its own chain, bounded by the cluster count, so a loop is `invalidData`.
@@ -102,8 +102,11 @@ A damaged volume is refused or narrowed, never read past its bounds:
 
 - A damaged main boot region is refused at mount (`invalidData`, or `notRecognized` for a bad signature). The backup region is not read, so a volume whose main region is intact but whose backup is damaged mounts normally.
 - A damaged root (a loop, an unknown critical entry) is refused at mount.
-- A damaged file set (checksum, chain, bad cluster, name hash) is skipped, so its file is not found, and the rest of the directory stays readable.
-- Every walk is bounded by the cluster count, so a loop ends in `invalidData` and not in a hang.
+- A damaged file set (checksum, name hash, lengths, cluster range) is skipped, so its file is not found, and the rest of the directory stays readable.
+- A damaged FAT chain is reported by the read that reaches it, as `invalidData`. `Open` succeeds.
+- A loop in a file's FAT chain is not reported when the read walks into it. The walk follows the loop, since the loop never reaches an end-of-chain marker or a bad value, and the cluster-count bound never fires, because the walk is no longer than the data length and the data length cannot need more clusters than the volume has. A loop past the data length is never reached. A loop in the root directory's chain is caught at mount, since the root is read whole.
+- Every walk is bounded by the cluster count, so a walk that would not end stops with `invalidData` and does not hang.
+- A boot checksum mismatch is `invalidData`, not `notRecognized`. The signature already says the volume is exFAT, so the damage is the more useful answer.
 
 ## Size
 
@@ -114,8 +117,8 @@ Measured with `vhal_size` at `-Os`, text in bytes (`.test/size/Size.cmake`):
 | FAT read-only build (unchanged) | 6368 | 6828 |
 | FAT read-write build (unchanged) | 12982 | 13850 |
 | Volume over one FAT module (unchanged) | 13058 | 13962 |
-| exFAT read-only module | 7592 | 8128 |
-| Volume over FAT and exFAT modules | 20118 | 21414 |
+| exFAT read-only module | 7448 | 7996 |
+| Volume over FAT and exFAT modules | 19974 | 21286 |
 
 The FAT-only rows did not change when exFAT was added. A build that does not name the exFAT module links none of its code.
 
@@ -135,6 +138,7 @@ The FAT-only rows did not change when exFAT was added. A build that does not nam
 - `TestExFatFileSystem.cpp` builds volumes with `ExFatImage.h` and checks the mount, the listing, a fragmented file through the FAT, a contiguous file, an empty file, a file whose valid length is shorter than its data length, a nested directory, a long name with non-ASCII letters matched in upper case, the seek and chunked reads, the write calls, 4096-byte sectors, and the timestamp.
 - `TestExFatMalformed.cpp` corrupts one structure of a volume at a time and checks the status of each case above.
 - `TestExFatMutation.cpp` mounts, lists and reads 3000 seeded single-byte mutations of the boot region, the FAT, the bitmap, the up-case table and the root. It checks that the module never faults and that every write call returns `readOnly`.
+- `TestExFatCost.cpp` counts the device reads of a directory listing and a lookup on two volumes that differ only in one file's size, 4 clusters and 2000 clusters. The counts are equal.
 - `TestExFatVolume.cpp` checks that the probe tells exFAT from FAT, and that `Volume` over both modules mounts each image with the right module.
 
 The image builder, `.test/ExFatImage.h`, writes the boot region, the checksum, the FAT, the bitmap, the up-case table and the root from the specification. It does not use the module.
