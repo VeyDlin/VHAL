@@ -13,8 +13,9 @@
 
 
 // Host tests of malformed exFAT volumes: each case corrupts one structure of a volume built by ExFatImage.h, and the module must
-// refuse the volume, skip the damaged set, or stop a walk, with the status the exFAT specification calls for. A set with a damaged
-// FAT chain is skipped as an invalid set, as a set with a bad checksum is, so its file is not found.
+// refuse the volume, skip the damaged set, or report the damage when a read reaches it, with the status the exFAT specification
+// calls for. A file set is checked for what its own bytes show; a FAT chain is checked where a read or a seek walks it, so Open
+// of a file with a damaged chain succeeds and the error comes with the read that reaches the damage.
 
 
 namespace {
@@ -42,8 +43,17 @@ void ExpectTrue(bool actual, const char* expression, int line) {
 }
 
 
+void ExpectBytes(const std::vector<uint8>& actual, const std::vector<uint8>& expected, const char* expression, int line) {
+	if (actual != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestExFatMalformed.cpp:%d: %s holds %zu bytes that differ from the %zu expected\n", line, expression, actual.size(), expected.size());
+	}
+}
+
+
 #define EX_STATUS(actual, expected) ExpectStatus(actual, expected, #actual, __LINE__)
 #define EX_TRUE(actual) ExpectTrue(actual, #actual, __LINE__)
+#define EX_BYTES(actual, expected) ExpectBytes(actual, expected, #actual, __LINE__)
 
 
 void PutLittle(std::vector<uint8>& target, std::size_t at, uint64 value, uint32 size) {
@@ -70,6 +80,7 @@ void ResignBootRegion(std::vector<uint8>& bytes, uint32 sectorBytes) {
 }
 
 
+// The volume: README.TXT, and FRAG.BIN, 3000 bytes of six clusters, scattered so that each cluster is followed by a free one.
 ExFatTest::Image BuildImage() {
 	ExFatTest::Image image(9, 0, 600);
 	std::vector<ExFatTest::EntrySpec> entries;
@@ -87,6 +98,32 @@ ExFatTest::Image BuildImage() {
 
 	image.Build(entries);
 	return image;
+}
+
+
+// The byte offset of a cluster's FAT entry in the image.
+std::size_t FatEntryOffset(const ExFatTest::Image& image, uint32 cluster) {
+	return static_cast<std::size_t>(image.GetLayout().fatOffsetBytes) + static_cast<std::size_t>(cluster) * 4;
+}
+
+
+// Reads the whole of an open file in 256-byte chunks. The status is the first one that is not ok, or ok at the end of the file.
+ResultStatus ReadToEnd(Module& fileSystem, FileHandle& handle, std::vector<uint8>& data) {
+	data.clear();
+	std::array<uint8, 256> chunk{};
+	while (true) {
+		std::size_t count = 0;
+		ResultStatus status = fileSystem.Read(handle, chunk, count);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (count == 0) {
+			return ResultStatus::ok;
+		}
+
+		data.insert(data.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count));
+	}
 }
 
 
@@ -122,41 +159,81 @@ void TestTwoFatsRefused() {
 }
 
 
-// A FAT chain that loops back to its first cluster is not the chain its data length needs: the file set is skipped.
-void TestFatChainCycle() {
+// A free cluster (0) in the chain, where the next cluster is read: the read that reaches it is invalidData (section 4.1).
+void TestFreeClusterInChain() {
 	ExFatTest::Image image = BuildImage();
-	const ExFatTest::Placed placed = image.Placements()[1];
-	std::vector<uint32> chain = image.ChainOf(placed.firstCluster);
+	const std::vector<uint32> chain = image.ChainOf(image.Placements()[1].firstCluster);
 	EX_TRUE(chain.size() >= 2);
 	std::vector<uint8> bytes = image.Bytes();
-	const std::size_t last = static_cast<std::size_t>(image.GetLayout().fatOffsetBytes) + static_cast<std::size_t>(chain.back()) * 4;
-	PutLittle(bytes, last, placed.firstCluster, 4);
+	PutLittle(bytes, FatEntryOffset(image, chain[0]), 0, 4);
 
 	Module fileSystem;
 	FatTest::Disk disk(512, bytes);
 	EX_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
 	FileHandle handle;
-	EX_STATUS(fileSystem.Open("/FRAG.BIN", OpenMode::read, handle), ResultStatus::noSuchFileOrDirectory);
-	FileStat stat;
-	EX_STATUS(fileSystem.Stat("/README.TXT", stat), ResultStatus::ok);
+	EX_STATUS(fileSystem.Open("/FRAG.BIN", OpenMode::read, handle), ResultStatus::ok);
+	std::vector<uint8> data;
+	EX_STATUS(ReadToEnd(fileSystem, handle, data), ResultStatus::invalidData);
+	fileSystem.Close(handle);
 }
 
 
-// A FAT entry that names the bad-cluster marker (section 4.1) inside a chain makes the set invalid, so the file is skipped.
+// A bad cluster (0xFFFFFFF7, section 4.1) in the chain: the read that reaches it is invalidData.
 void TestBadClusterInChain() {
 	ExFatTest::Image image = BuildImage();
-	const ExFatTest::Placed placed = image.Placements()[1];
-	std::vector<uint32> chain = image.ChainOf(placed.firstCluster);
+	const std::vector<uint32> chain = image.ChainOf(image.Placements()[1].firstCluster);
 	EX_TRUE(chain.size() >= 2);
 	std::vector<uint8> bytes = image.Bytes();
-	const std::size_t at = static_cast<std::size_t>(image.GetLayout().fatOffsetBytes) + static_cast<std::size_t>(chain[1]) * 4;
-	PutLittle(bytes, at, 0xFFFFFFF7U, 4);
+	PutLittle(bytes, FatEntryOffset(image, chain[0]), 0xFFFFFFF7U, 4);
 
 	Module fileSystem;
 	FatTest::Disk disk(512, bytes);
 	EX_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
 	FileHandle handle;
-	EX_STATUS(fileSystem.Open("/FRAG.BIN", OpenMode::read, handle), ResultStatus::noSuchFileOrDirectory);
+	EX_STATUS(fileSystem.Open("/FRAG.BIN", OpenMode::read, handle), ResultStatus::ok);
+	std::vector<uint8> data;
+	EX_STATUS(ReadToEnd(fileSystem, handle, data), ResultStatus::invalidData);
+	fileSystem.Close(handle);
+}
+
+
+// The end-of-chain marker where a cluster follows: the file is shorter in the FAT than its data length, so the read is invalidData.
+void TestChainEndsEarly() {
+	ExFatTest::Image image = BuildImage();
+	const std::vector<uint32> chain = image.ChainOf(image.Placements()[1].firstCluster);
+	EX_TRUE(chain.size() >= 2);
+	std::vector<uint8> bytes = image.Bytes();
+	PutLittle(bytes, FatEntryOffset(image, chain[0]), 0xFFFFFFFFU, 4);
+
+	Module fileSystem;
+	FatTest::Disk disk(512, bytes);
+	EX_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+	FileHandle handle;
+	EX_STATUS(fileSystem.Open("/FRAG.BIN", OpenMode::read, handle), ResultStatus::ok);
+	std::vector<uint8> data;
+	EX_STATUS(ReadToEnd(fileSystem, handle, data), ResultStatus::invalidData);
+	fileSystem.Close(handle);
+}
+
+
+// A chain that runs past the data length is not walked past it: the last cluster of the data is pointed back at the first, and
+// the file still reads its six clusters of data correctly, with no error.
+void TestChainRunsPastLengthNotWalked() {
+	ExFatTest::Image image = BuildImage();
+	const std::vector<uint32> chain = image.ChainOf(image.Placements()[1].firstCluster);
+	EX_TRUE(chain.size() == 6);
+	std::vector<uint8> bytes = image.Bytes();
+	PutLittle(bytes, FatEntryOffset(image, chain.back()), chain.front(), 4);
+
+	Module fileSystem;
+	FatTest::Disk disk(512, bytes);
+	EX_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+	FileHandle handle;
+	EX_STATUS(fileSystem.Open("/FRAG.BIN", OpenMode::read, handle), ResultStatus::ok);
+	std::vector<uint8> data;
+	EX_STATUS(ReadToEnd(fileSystem, handle, data), ResultStatus::ok);
+	EX_BYTES(data, std::vector<uint8>(3000, 0x5A));
+	fileSystem.Close(handle);
 }
 
 
@@ -177,7 +254,7 @@ void TestSetChecksumMismatchSkipsSet() {
 }
 
 
-// An unknown critical entry in the root (section 6.1.1) makes the volume invalid; the label entry at 64 bytes is changed.
+// An unknown critical entry in the root (section 8.2) makes the volume invalid; the label entry at 64 bytes is changed.
 void TestCriticalUnknownEntry() {
 	ExFatTest::Image image = BuildImage();
 	const uint64 rootOffset = image.GetLayout().ClusterOffset(image.GetLayout().rootFirstCluster);
@@ -225,8 +302,7 @@ void TestRootChainCycle() {
 	ExFatTest::Image image = BuildImage();
 	const uint32 root = image.GetLayout().rootFirstCluster;
 	std::vector<uint8> bytes = image.Bytes();
-	const std::size_t last = static_cast<std::size_t>(image.GetLayout().fatOffsetBytes) + static_cast<std::size_t>(root) * 4;
-	PutLittle(bytes, last, root, 4);
+	PutLittle(bytes, FatEntryOffset(image, root), root, 4);
 
 	Module fileSystem;
 	FatTest::Disk disk(512, bytes);
@@ -239,8 +315,10 @@ int main() {
 	TestBootChecksumMismatch();
 	TestBadBootSignature();
 	TestTwoFatsRefused();
-	TestFatChainCycle();
+	TestFreeClusterInChain();
 	TestBadClusterInChain();
+	TestChainEndsEarly();
+	TestChainRunsPastLengthNotWalked();
 	TestSetChecksumMismatchSkipsSet();
 	TestCriticalUnknownEntry();
 	TestBenignUnknownEntryIgnored();
