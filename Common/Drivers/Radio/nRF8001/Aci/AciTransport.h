@@ -94,6 +94,9 @@ public:
 
 
 	// Queues a command. busy when the queue is full, invalidParameter when the command is longer than the transfer carries.
+	// A queued command lowers REQN at once, so the chip answers with its RDYN edge without a Process() call first: the old
+	// transport did the same after a successful enqueue (hal_aci_tl.cpp:359 to :383 at d693b65). There is no receive queue
+	// here, so the old check on that queue has no counterpart.
 	ResultStatus Enqueue(const AciFrame &command) {
 		if (command.bytes[0] > AciProtocol::maxLength) {
 			return ResultStatus::invalidParameter;
@@ -106,6 +109,7 @@ public:
 		uint8 slot = static_cast<uint8>((queueHead + queueCount) % queueDepth);
 		queue[slot] = command;
 		queueCount++;
+		reqn.Reset();
 		return ResultStatus::ok;
 	}
 

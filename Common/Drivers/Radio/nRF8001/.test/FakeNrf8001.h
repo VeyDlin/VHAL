@@ -233,9 +233,19 @@ public:
 	}
 
 
+	// REQN is the only line the chip answers with RDYN: when it goes low while RDYN is high, RDYN falls and its edge is raised.
+	bool IsRequestLow() const {
+		return requestLow;
+	}
+
+
 	void PinReset(FakePin::Role role) {
 		if (role == FakePin::Role::Request) {
+			bool readyWasHigh = ReadyHigh();
 			requestLow = true;
+			if (readyWasHigh) {
+				readyPin.RaiseInterrupt();
+			}
 			captured.clear();
 			exchangeIndex = 0;
 			eventDelivered = false;

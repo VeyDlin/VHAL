@@ -114,8 +114,9 @@ becomes an interrupt on its falling edge, and the handler runs on each edge.
 - The handler runs in the interrupt, so it must only wake a task: call the task's `Signal()` and return. Do not call `Process()` from it.
 - `Process()` reads the line level as before. If the line is still low at its end (the chip has more events than one call moves),
   `Process()` calls the handler again, because an event that is already there has no edge.
-- A command that `Notify()` or `StartAdvertising()` queues is sent by the next `Process()`, and no edge wakes the task for it. The
-  task calls `Process()` on its fallback timeout as well as on the wake-up.
+- A command that `Notify()` or `StartAdvertising()` queues lowers REQN at once, as the old transport did (`utility/hal_aci_tl.cpp:359`
+  to `:383` at d693b65). The chip answers by lowering RDYN, so the handler wakes the task for the send without a `Process()` call first.
+  The task still calls `Process()` on its fallback timeout as well as on the wake-up.
 
 ```cpp
 class BleTask : public OS::ThreadStatic<512> {

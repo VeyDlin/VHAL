@@ -892,6 +892,9 @@ void TestReadyLineInterruptCallsHandler() {
 	ADAPTER_EQ(static_cast<int>(chip.readyPin.configured.pull), static_cast<int>(AGPIO::Pull::Up));
 	ADAPTER_EQ(chip.readyPin.onInterrupt != nullptr, true);
 
+	// Start queues the setup commands, and each one lowers REQN, so the chip raises a ready edge for each: the handler has run
+	// during the start already. The count is reset so that the one interrupt below is what the test counts.
+	wakeCount = 0;
 	chip.readyPin.RaiseInterrupt();
 	ADAPTER_EQ(wakeCount, 1);
 }
@@ -1018,6 +1021,39 @@ void TestReadyInterruptEndToEnd() {
 }
 
 
+// A queued send lowers REQN at once: the chip answers by lowering RDYN, and the handler wakes the task before any Process() call.
+void TestQueuedSendWakesTaskWithoutProcess() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+
+	int wakeCount = 0;
+	adapter.SetReadyInterrupt([&wakeCount]() {
+		wakeCount++;
+	});
+	ADAPTER_EQ(adapter.SetParameters(BLEAdapter::Parameters{}), ResultStatus::ok);
+
+	chip.Connect(wireAddress);
+	chip.readyPin.RaiseInterrupt();
+	ServeWakeUps(adapter, wakeCount);
+	chip.SetPipeOpen(4, true);
+	chip.readyPin.RaiseInterrupt();
+	ServeWakeUps(adapter, wakeCount);
+
+	const uint8 value[3] = { 1, 2, 3 };
+	table.notify.SetValue(value, 3);
+	wakeCount = 0;
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	ADAPTER_EQ(chip.IsRequestLow(), true);
+	ADAPTER_EQ(wakeCount, 1);
+	ADAPTER_EQ(chip.sentPackets.size(), 0);
+
+	ServeWakeUps(adapter, wakeCount);
+	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 4, 1, 2, 3 }));
+}
+
+
 int main() {
 	TestStartSendsSetupAndReachesStandby();
 	TestSilentChipTimesOut();
@@ -1052,6 +1088,7 @@ int main() {
 	TestReadyLineInterruptKeptAcrossRestart();
 	TestProcessSignalsWhileReadyLow();
 	TestReadyInterruptEndToEnd();
+	TestQueuedSendWakesTaskWithoutProcess();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBLEAdapterNRF8001: %d failure(s)\n", failureCount);
