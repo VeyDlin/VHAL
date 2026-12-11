@@ -1,4 +1,5 @@
 #include <Drivers/Memory/BlockDevice/MemoryBlockDevice.h>
+#include <Drivers/Memory/BlockDevice/RamBlockDevice.h>
 #include <Drivers/Memory/BlockDevice/RandomAccessBlockDevice.h>
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Drivers/Memory/RandomAccess/MappedMemory.h>
@@ -44,6 +45,13 @@ void ExpectStatus(ResultStatus actual, ResultStatus expected, const char* expres
 
 
 constexpr uint32 blockSize = 512;
+
+
+// A RAM disk is its array and its two flags, with the vtable pointer, rounded up to the pointer's alignment. It holds no span of its own
+// array, so this is the size the device had before the storage policies: pinned here for a 32-bit and a 64-bit target.
+constexpr std::size_t pointerBytes = sizeof(void*);
+constexpr std::size_t ramDiskBytes = (pointerBytes + 65536 + 2 + pointerBytes - 1) / pointerBytes * pointerBytes;
+static_assert(sizeof(RamBlockDevice<512, 128>) == ramDiskBytes, "RamBlockDevice is its array and two flags, with no span to it");
 
 
 // A memory whose reads and writes count the calls and the bytes, and return a fixed status when one is set. The device's calls become

@@ -48,7 +48,7 @@ RamBlockDevice<512, 128> disk(Image::Bytes);
 - `SetPresent(bool)` models an ejected medium: `IsPresent()`, `Read()`, `Write()` and `Sync()` return `notExist` while it is false.
 - `Storage()` gives the whole storage as a span, for a test or an application that reads the medium directly.
 
-`RamBlockDevice` is a `MemoryBlockDevice` over its own array, so it has the same methods (see [Memory Block Device](MemoryBlockDevice.md)). It is not copyable, because its span points at its own array.
+`RamBlockDevice` is a `MemoryBlockDevice` on the `Inside` storage policy: its array is the object's only memory, with no span to it, so it has the same methods (see [Memory Block Device](MemoryBlockDevice.md)).
 
 The storage is in the object, so a large device takes that much RAM. Use the builder's volume, or a smaller block count, for the RAM disks of a small target.
 

@@ -39,7 +39,9 @@ The block size is the template argument. The block count is the span's size over
 - `SetPresent(bool)` models an ejected medium: `IsPresent()`, `Read()`, `Write()` and `Sync()` return `notExist` while it is false.
 - `Sync()` returns `ok` at once: a copy into memory is complete when `Write()` returns.
 
-`RamBlockDevice<BlockSize, BlockCount>` is a `MemoryBlockDevice` over its own array, so it has the same methods and no more. It is not copyable, because the device's span points at its own array.
+The memory is a storage policy from `Utilities/Memory/Storage.h`, as `Vector` and `String` choose theirs. `MemoryBlockDevice<BlockSize, Policy, Capacity>` takes `Memory::External` by default: the device holds the caller's span. `Memory::Inside` gives an array of `Capacity` bytes in the object, and the block count is `Capacity` over the block size.
+
+`RamBlockDevice<BlockSize, BlockCount>` is a `MemoryBlockDevice` on `Memory::Inside`, so it has the same methods and no more. The array is the object's only memory: there is no span to it, and `sizeof(RamBlockDevice<512, 128>)` is pinned by a `static_assert` in `TestMemoryBlockDevice.cpp` to its array and two flags.
 
 ## RandomAccessBlockDevice
 
