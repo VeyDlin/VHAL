@@ -818,7 +818,6 @@ Ping is the built-in ping of VUB, not a command here.
 - No GetHash, ResetWritePos or ResetReadPos commands: the host does not use them over VUB.
 - The sink's Finish is a no-op. A plain FLASH loader pads an unaligned last write itself; an AES loader in ECB or CBC needs whole blocks, which the host pads as it does today.
 
-<<<<<<< HEAD
 ### Restarts without sessions
 
 The bootloader's Reliable is sessionless (`Sessionless()`, see [Reliable](../../../Common/Protocols/VUB/Layer/Reliable#without-sessions)), so a restart is not reported to the host the way a session would report it. Three consequences hold, and the tool is built around them:
