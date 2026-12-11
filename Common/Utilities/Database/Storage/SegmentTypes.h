@@ -15,6 +15,10 @@ namespace EBDB {
 enum class PageType : uint8 {
 	data = 1,
 	commitRecord = 2,
+	// One link of the chain that holds a value too large for a leaf.
+	overflow = 3,
+	// The segment usage table: live pages per segment, published by every commit.
+	usage = 4,
 };
 
 
@@ -60,12 +64,14 @@ struct SegmentStoreConfig {
 };
 
 
-// What a successful commit wrote. Page i of the commit is at (segmentSequence, firstSlot + i).
+// What a successful commit wrote. Page i of the commit is at (segmentSequence, firstSlot + i). retirementFailed is set when the commit
+// is durable but a segment file it retired could not be removed: that file is removed when the database is next opened.
 struct CommitReceipt {
 	uint64 sequence = 0;
 	uint64 segmentSequence = 0;
 	uint32 firstSlot = 0;
 	uint32 pageCount = 0;
+	bool retirementFailed = false;
 };
 
 
