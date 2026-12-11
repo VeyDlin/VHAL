@@ -66,7 +66,9 @@ bool ApplyOperation(
 	if (action < 5) {
 		const bool updateExisting = !pending.empty() && random.Below(2) == 0;
 		const std::string key = updateExisting ? ExistingKey(random, pending) : RandomKey(random, config.maximumKeyBytes);
-		const std::string value = RandomValue(random, config.maximumInlineValueBytes);
+		// One value in four is longer than the inline limit, so it lives in overflow pages.
+		const std::size_t valueLimit = random.Below(4) == 0 ? config.maximumValueBytes : config.maximumInlineValueBytes;
+		const std::string value = RandomValue(random, valueLimit);
 		const bool present = pending.contains(key);
 		const ResultStatus status = present
 			? database.Update(tree, Bytes(key), Bytes(value))

@@ -41,19 +41,22 @@ struct PageReference {
 };
 
 
-// One key and value to write into a node. The spans may point into another node; they must stay valid for the call.
+// One key and value to write into a node. The spans may point into another node; they must stay valid for the call. A value with
+// overflow set is an overflow descriptor, not the value itself.
 struct EntryInput {
 	std::span<const uint8> key {};
 	std::span<const uint8> value {};
+	bool overflow = false;
 };
 
 
-// One encoded entry of a node. The spans point into the node.
+// One encoded entry of a node. The spans point into the node. The value is the descriptor when overflow is set.
 struct EntryView {
 	std::size_t offset = 0;
 	std::size_t length = 0;
 	std::span<const uint8> key {};
 	std::span<const uint8> value {};
+	bool overflow = false;
 };
 
 
@@ -61,17 +64,28 @@ struct EntryView {
 using LeafValueCheck = bool (*)(std::span<const uint8> key, std::span<const uint8> value);
 
 
-// What a committed node is checked against. A leaf value check is optional and applies to leaves only.
+// What a committed node is checked against. A leaf value check is optional and applies to leaves only. Overflow descriptors are allowed
+// only in trees that allow overflow (the catalog holds none).
 struct NodeLimits {
 	uint32 objectId = 0;
 	std::size_t maximumKeyBytes = 0;
+	std::size_t maximumInlineValueBytes = 0;
 	std::size_t maximumValueBytes = 0;
+	bool allowOverflow = false;
 	LeafValueCheck leafValueIsValid = nullptr;
 };
 
 
 // Highest level a tree root may have. Levels fall by one at every step down, so this also bounds how deep any search goes.
 inline constexpr uint8 MaximumTreeLevel = 16;
+
+// The high bit of an entry's value length marks a leaf value that is stored in overflow pages. Its value is then the descriptor: the
+// reference of the first overflow page (12 bytes) and the total length of the value (4 bytes). Values are bounded far below 32 KiB, so
+// the bit never belongs to a length.
+inline constexpr uint16 OverflowFlag = 0x8000U;
+inline constexpr uint16 ValueLengthMask = 0x7FFFU;
+inline constexpr std::size_t OverflowDescriptorBytes = 16;
+inline constexpr std::size_t OverflowLengthOffset = 12;
 
 
 inline constexpr std::size_t CountOffset = 0;
@@ -106,13 +120,15 @@ inline void InitializeNode(std::span<uint8> node) {
 
 inline EntryView ReadEntry(std::span<const uint8> node, std::size_t offset) {
 	const std::size_t keyLength = ByteConverter::Get<uint16, ByteOrder::little>(node, offset + KeyLengthOffset);
-	const std::size_t valueLength = ByteConverter::Get<uint16, ByteOrder::little>(node, offset + ValueLengthOffset);
+	const uint16 rawValueLength = ByteConverter::Get<uint16, ByteOrder::little>(node, offset + ValueLengthOffset);
+	const std::size_t valueLength = rawValueLength & ValueLengthMask;
 
 	EntryView view;
 	view.offset = offset;
 	view.length = EntryHeaderBytes + keyLength + valueLength;
 	view.key = node.subspan(offset + EntryHeaderBytes, keyLength);
 	view.value = node.subspan(offset + EntryHeaderBytes + keyLength, valueLength);
+	view.overflow = (rawValueLength & OverflowFlag) != 0;
 	return view;
 }
 
@@ -129,8 +145,12 @@ inline std::size_t EntryOffset(std::span<const uint8> node, std::size_t index) {
 
 // Writes one entry at offset and returns its encoded length.
 inline std::size_t WriteEntryAt(std::span<uint8> node, std::size_t offset, const EntryInput& entry) {
+	const uint16 flag = entry.overflow ? OverflowFlag : static_cast<uint16>(0);
 	ByteConverter::Put<uint16, ByteOrder::little>(node, offset + KeyLengthOffset, static_cast<uint16>(entry.key.size()));
-	ByteConverter::Put<uint16, ByteOrder::little>(node, offset + ValueLengthOffset, static_cast<uint16>(entry.value.size()));
+	ByteConverter::Put<uint16, ByteOrder::little>(
+		node,
+		offset + ValueLengthOffset,
+		static_cast<uint16>(entry.value.size() | flag));
 	std::ranges::copy(entry.key, node.subspan(offset + EntryHeaderBytes).begin());
 	std::ranges::copy(entry.value, node.subspan(offset + EntryHeaderBytes + entry.key.size()).begin());
 	return EntryHeaderBytes + entry.key.size() + entry.value.size();
@@ -294,8 +314,13 @@ inline ResultStatus ValidateNode(std::span<const uint8> payload, const FrameStat
 			return ResultStatus::dataCorrupted;
 		}
 		const std::size_t keyLength = ByteConverter::Get<uint16, ByteOrder::little>(payload, offset + KeyLengthOffset);
-		const std::size_t valueLength = ByteConverter::Get<uint16, ByteOrder::little>(payload, offset + ValueLengthOffset);
-		if (keyLength > limits.maximumKeyBytes || valueLength > limits.maximumValueBytes) {
+		const uint16 rawValueLength = ByteConverter::Get<uint16, ByteOrder::little>(payload, offset + ValueLengthOffset);
+		const std::size_t valueLength = rawValueLength & ValueLengthMask;
+		const bool overflow = (rawValueLength & OverflowFlag) != 0;
+		if (keyLength > limits.maximumKeyBytes) {
+			return ResultStatus::dataCorrupted;
+		}
+		if (!overflow && valueLength > limits.maximumInlineValueBytes) {
 			return ResultStatus::dataCorrupted;
 		}
 		if (EntryHeaderBytes + keyLength + valueLength > used - offset) {
@@ -304,11 +329,24 @@ inline ResultStatus ValidateNode(std::span<const uint8> payload, const FrameStat
 		const std::span<const uint8> key = payload.subspan(offset + EntryHeaderBytes, keyLength);
 		const std::span<const uint8> value = payload.subspan(offset + EntryHeaderBytes + keyLength, valueLength);
 		if (internal) {
-			if (valueLength != ReferenceBytes) {
+			if (overflow || valueLength != ReferenceBytes) {
 				return ResultStatus::dataCorrupted;
 			}
 			// A committed page never holds a pending reference: those only name frames of the batch that wrote them.
 			if (ByteConverter::Get<uint64, ByteOrder::little>(value, 0) == PendingSequence) {
+				return ResultStatus::dataCorrupted;
+			}
+		} else if (overflow) {
+			// An overflow descriptor: only in a tree that allows overflow, of the exact size, whose first page is committed and whose total
+			// lies above the inline limit and within the value limit.
+			if (!limits.allowOverflow || valueLength != OverflowDescriptorBytes) {
+				return ResultStatus::dataCorrupted;
+			}
+			if (ByteConverter::Get<uint64, ByteOrder::little>(value, 0) == PendingSequence) {
+				return ResultStatus::dataCorrupted;
+			}
+			const std::size_t total = ByteConverter::Get<uint32, ByteOrder::little>(value, OverflowLengthOffset);
+			if (total <= limits.maximumInlineValueBytes || total > limits.maximumValueBytes) {
 				return ResultStatus::dataCorrupted;
 			}
 		} else if (limits.leafValueIsValid != nullptr && !limits.leafValueIsValid(key, value)) {
