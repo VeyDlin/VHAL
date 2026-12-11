@@ -4,6 +4,7 @@ Portable HTTP/1.0 and HTTP/1.1 client, and a Server-Sent Events (SSE) parser. Bo
 
 - `HttpClient.h`: request builder, response parser, streamed body, keep-alive reuse.
 - `ServerSentEvents.h`: transport-agnostic SSE parser, fed with byte chunks.
+- `HttpServer.h` (with `HttpRoutes.h`, `HttpExchange.h`, `HttpRequestParser.h`): HTTP/1.x server with compile-time routes, see [HttpServer](HttpServer.md).
 - `HttpByteBuffer.h`: internal growable byte block used by both classes. Not part of the API.
 
 Headers: `#include <Protocols/Network/Http/HttpClient.h>` and `#include <Protocols/Network/Http/ServerSentEvents.h>`

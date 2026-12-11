@@ -76,6 +76,17 @@ inline bool IsWouldBlock(int error) {
 }
 
 
+// A send that the send timeout (SO_SNDTIMEO) ended, or a send that would block. Winsock reports the expired timeout as WSAETIMEDOUT,
+// and POSIX reports it as EAGAIN or EWOULDBLOCK, as it reports a non-blocking send that would block.
+inline bool IsSendTimedOut(int error) {
+#if defined(_WIN32)
+	return error == WSAETIMEDOUT || error == WSAEWOULDBLOCK;
+#else
+	return error == EAGAIN || error == EWOULDBLOCK;
+#endif
+}
+
+
 // A non-blocking connect that is still in progress. Winsock reports it as WSAEWOULDBLOCK, POSIX as EINPROGRESS.
 inline bool IsConnectPending(int error) {
 #if defined(_WIN32)

@@ -187,7 +187,7 @@ public:
 				sent += static_cast<uint32>(count);
 			} else if (count < 0 && SocketHostPlatform::IsInterrupted(SocketHostPlatform::LastError())) {
 				continue;
-			} else if (count < 0 && SocketHostPlatform::IsWouldBlock(SocketHostPlatform::LastError())) {
+			} else if (count < 0 && SocketHostPlatform::IsSendTimedOut(SocketHostPlatform::LastError())) {
 				return ResultStatus::timeout;
 			} else {
 				return ResultStatus::writeError;

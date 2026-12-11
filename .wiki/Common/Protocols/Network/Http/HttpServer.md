@@ -1,0 +1,204 @@
+# HTTP server: HttpServer
+
+A header-only HTTP/1.0 and HTTP/1.1 server over a `SocketListenerAdapter`. The application calls `Process()` from its loop. The server accepts a connection, reads and parses the request, routes it to a handler, and steps every open connection once. It never waits for input and uses no heap. The client is on the [HttpClient and ServerSentEvents](README.md) page.
+
+Header: `#include <Protocols/Network/Http/HttpServer.h>`
+
+## Scope
+
+| In | Out |
+|----|-----|
+| HTTP/1.0 and HTTP/1.1 requests on connections from a `SocketListenerAdapter` | HTTP/2 and later, TLS termination by the server |
+| Methods GET, HEAD, POST, PUT, DELETE, OPTIONS | Other methods (answered 501) |
+| Path patterns with `{name}` parameters, and query values read as raw text | Percent-decoding of paths, parameters and query values |
+| Request bodies by `Content-Length`, delivered in pieces to a receiver | Chunked request bodies (answered 501), body storage |
+| Responses by `Content-Length`, by chunked coding (HTTP/1.1), or as a body that ends at the close (HTTP/1.0 `StartChunked`); HEAD bodies suppressed | Content encoding (compression), cookies, sessions, multipart |
+| Keep-alive connections, one request at a time per connection | Takeover of a connection that has pipelined bytes or a request body |
+| Protocol upgrade by `TakeOver()` after a 101 response | Any upgraded protocol: the handler implements it |
+| A fixed number of connection slots | Heap, threads, async I/O |
+
+## The types
+
+| Type | Header | Role |
+|------|--------|------|
+| `HttpServer<Routes, MaxConnections, LineBytes, CaptureBytes>` | `HttpServer.h` | The server. The application creates one over a listener and calls `Process()` |
+| `HttpRouteSet<Build>` | `HttpRoutes.h` | The route table, built at compile time from a captureless lambda. Provides `Match()` and `KeptHeaders()` |
+| `HttpExchange` | `HttpExchange.h` | One request and its response. The handler receives it and reads the request through it |
+| `HttpRequestParser<LineBytes, CaptureBytes>` | `HttpRequestParser.h` | Reads the request line and the header fields. The server uses it for each connection; the application does not call it |
+
+## Route table
+
+A route set is written as a captureless lambda that returns an `HttpRouteBuilder`. The builder is a constant expression, so the trie is built by the compiler.
+
+```cpp
+#include <Protocols/Network/Http/HttpServer.h>
+#include <string_view>
+
+void ShowDevice(HttpExchange& exchange) {
+    std::string_view id;
+    if (exchange.Parameter("id", id)) {
+        exchange.Respond(200U, id);
+    }
+}
+
+using Routes = HttpRouteSet<+[]() {
+    return HttpRouteBuilder()
+        .Get("/devices/{id}", &ShowDevice)
+        .Keep("Content-Type");
+}>;
+
+void Serve(SocketListenerAdapter& listener) {
+    HttpServer<Routes, 2U, 256U, 128U> server(listener);
+    server.SetTimeouts(5000U, 5000U);
+    server.Process();
+}
+```
+
+Rules for the patterns:
+
+- A pattern starts with `/`. Its segments are split by `/`.
+- A segment `{name}` is a parameter. It matches one non-empty segment of the path. Every other character is literal and case-sensitive.
+- A parameter is a whole segment. `{}` and `{a}b` are refused at compile time.
+- A parameter name is unique within its pattern.
+- The trailing slash is significant: `/docs` and `/docs/` are different patterns.
+- The same method and pattern twice is refused at compile time. So is one method with two patterns that reach the same trie node, such as `/a/{x}` and `/a/{y}`.
+- A builder holds at most 32 routes and 8 kept headers. More is refused at compile time.
+
+`Keep(name)` names a request header that the server captures for every route. Only the kept headers can be read with `HttpExchange::Header()`. Names compare ASCII case-insensitively, and a name kept twice is kept once.
+
+Matching: the path is the target without its query. The trie is searched depth first, a literal child before a parameter child. A HEAD request takes the HEAD route of the path, or else the GET route of the same path.
+
+## Handler contract
+
+- A handler is a plain function, `void (*)(HttpExchange& exchange)`. It has no captures; it runs inside `Process()`, on the caller's thread.
+- It writes the response through the exchange, or writes none. A response that is started but not complete when the handler returns closes the connection, with nothing more written (see Completeness).
+- If the handler returns with no response started, the server answers 400 when the bad-request flag is set (a `ReadParameter()` or `ReadQuery()` call failed) and 500 otherwise.
+- `ReadParameter()` and `ReadQuery()` parse an integer with `ParseInteger`. A missing or non-numeric value sets the flag and returns false.
+- A body receiver is set with `ReceiveBody()`. It is called in `Process()` for each piece of the body, after the handler returns. Without a receiver the body is discarded.
+
+```cpp
+void SetDevice(HttpExchange& exchange) {
+    uint32 channel = 0U;
+    if (!exchange.ReadParameter("channel", channel)) {
+        return;
+    }
+
+    exchange.Respond(204U, std::string_view());
+}
+```
+
+## Response writer
+
+The writer writes straight to the connection. The calls must come in this order:
+
+1. `Begin(status)`: once, first. It writes the status line with the request's HTTP version.
+2. `AddHeader(name, value)`: zero or more, only between `Begin` and the header block end. The name must not be empty, and neither name nor value may hold CR, LF or NUL.
+3. Exactly one of `StartBody(contentLength)`, `StartChunked()` or `EndHeaders()`.
+4. After `StartBody`: `WriteBody(piece)` until the announced length is written, then `FinishBody()`.
+5. After `StartChunked`: `WriteBody(piece)` writes one chunk per call (an empty piece writes nothing), then `FinishBody()` writes the last chunk. On HTTP/1.0 the body is written raw (see Streaming).
+6. After `EndHeaders`: no framing header and no `Connection` header is written. Use it for 101 and for responses with no body. `FinishBody()` is refused here.
+
+`Respond(status, body)` does steps 1, 3 (`StartBody`), 4 and `FinishBody` in one call. It takes `std::span<const uint8>` or `std::string_view`.
+
+`StartBody` adds a `Connection` header from the request: `close` for a request that is not keep-alive, `keep-alive` for an HTTP/1.0 keep-alive request, and nothing for an HTTP/1.1 keep-alive request. `StartChunked` adds the same header on HTTP/1.1, and `Connection: close` on HTTP/1.0 (see Streaming).
+
+A call in the wrong order returns `invalidParameter` and writes nothing. A data refusal returns `invalidData`: a body longer than the announced length, a body finished before its length, and any call after `TakeOver()`.
+
+`Begin()` accepts only the statuses that have a reason phrase: 100, 101, 200, 201, 204, 304, 400, 404, 405, 408, 414, 431, 500, 501 and 505. Any other status returns `invalidParameter`.
+
+### Streaming
+
+`StartChunked()` is for a body whose length is not known when the headers are sent.
+
+- HTTP/1.1: the response gets `Transfer-Encoding: chunked` and the `Connection` header of the request. Each `WriteBody` piece is one chunk, and `FinishBody()` writes the last chunk.
+- HTTP/1.0: the response gets no `Transfer-Encoding`. It gets `Connection: close` instead, and the body is written raw. The body ends when the connection closes. `FinishBody()` writes no final chunk, and the server closes the connection after the response.
+
+### Completeness
+
+`ResponseComplete()` is true when:
+
+- a takeover happened;
+- the header block has ended and the body is finished: a fixed body has written its full length, or a chunked body has written its final chunk;
+- or the response has no body: status 1xx other than 101, 204, 304, or any HEAD response. A 101 is complete only by a takeover.
+
+Any other incomplete response closes the connection, even for a keep-alive request. After the handler returns, an unfinished response closes the connection without writing anything more.
+
+## TakeOver
+
+`TakeOver()` hands the connection to the handler. It is valid only after `EndHeaders()`, so in practice after a 101 response.
+
+- It returns `invalidParameter` when called before `EndHeaders()`.
+- It returns `invalidData`, and the connection stays with the server, when the request carried bytes after its head in the same read, or when the request has a body (a non-zero `Content-Length`). A body that has not arrived yet counts too.
+- A refused 101 closes the connection, since the response is then incomplete.
+- When it succeeds, the server stops reading, writing and closing the connection, and forgets its own slot. `Socket()` returns the connection for the new owner. The listener's pool slot is free for `Accept()` again only when the new owner calls `Close()` on the socket.
+
+## Timeouts and defaults
+
+| Timeout | Default | Set by | Meaning |
+|---------|---------|--------|---------|
+| Idle | 5000 ms | `SetTimeouts(idleMs, requestMs)` | A connection with no request in progress that gets no bytes for this long is closed without a response |
+| Request | 5000 ms | `SetTimeouts(idleMs, requestMs)` | A request not complete this long after the step that read its first byte is answered 408 and closed, unless a response has started |
+| Response deadline | 2000 ms | `SetResponseDeadlineMs(deadlineMs)` | The time from the start of a handler to the end of its response. Each write of the response waits at most for the time left |
+| Generated response | the response deadline | `SetResponseDeadlineMs(deadlineMs)` | A response the server makes itself (404, 405, 408, and the others in the error table) has the same deadline as a handler's response |
+
+Reads never wait: each connection is polled with I/O timeout 0. Timeouts are checked once per `Process()` call, so they are as exact as the call rate of the loop. `SetTimeouts()` affects later checks. The listener's accept timeout is set to 0 by the constructor.
+
+The response deadline bounds the writes of a handler's response. The deadline is set when the handler starts. A write with no time left fails with timeout, and the connection closes. So one client that does not read holds `Process()` for at most the response deadline, plus one send. Then the connection closes, and its slot is free for the next client. The server never waits longer than that for one client's handler response.
+
+Other fixed sizes: a read takes at most 128 bytes per step, and a connection's request line and header line each hold `LineBytes` bytes.
+
+## Error statuses
+
+| Status | When | Response |
+|--------|------|----------|
+| 400 | Malformed request line or header, a missing `Host` on HTTP/1.1, folded headers, bad or conflicting `Content-Length`, or a handler with a failed `ReadParameter()` or `ReadQuery()` and no response started | Generated responses close the connection. A handler's 400 keeps the connection if the request is keep-alive |
+| 404 | No pattern matches the path | Closed after the response |
+| 405 | The path matches, but no route has the method | `Allow` lists the methods of the matching patterns, in the order GET, HEAD, POST, PUT, DELETE, OPTIONS, with `, ` between them. A GET route also lists HEAD. Closed after the response |
+| 408 | The request did not complete within the request timeout, and no response had started | Closed after the response |
+| 414 | Request line longer than `LineBytes` | Closed after the response |
+| 431 | Header line longer than `LineBytes`, or the captured values do not fit in `CaptureBytes` | Closed after the response |
+| 500 | The handler returned with no response started and the bad-request flag not set | Keeps the connection if the request is keep-alive |
+| 501 | Method token other than the six above, or a `Transfer-Encoding` request header | Closed after the response |
+| 505 | HTTP version other than HTTP/1.0 or HTTP/1.1 | Closed after the response |
+
+Generated responses (404, 405, 408, 414, 431, 501, 505, and parser 400) have no body and send `Connection: close`.
+
+## HEAD
+
+- A HEAD request takes the HEAD route of the path, or the GET route when there is none. The handler runs with `Method()` equal to `Head`.
+- The writer suppresses the body: `WriteBody` accepts the bytes and writes nothing, and the headers still carry the length given to `StartBody`.
+
+## Limits
+
+- No percent-decoding. Path parameters and query values are the raw bytes of the target.
+- No pipelined takeover: `TakeOver()` refuses a request that has bytes after its head, or a body.
+- No heap. Every slot, parser, buffer and exchange is part of the `HttpServer` object.
+- `Process()` never waits for input. A handler that blocks stalls every connection until it returns.
+- Writes can wait during a response, each for at most the time left before the response deadline (2000 ms by default), because a write has no non-blocking form.
+- The listener's pool must not hold more connections than `MaxConnections`.
+- A pipelined request is handled only after the handler of the request before it has returned.
+
+## Memory cost
+
+`sizeof(HttpServer<...>)` is the whole cost of the server object, and it is the number to budget. It is the sum of the connection slots below. The route table is compile-time data and adds no per-connection memory.
+
+| Template parameter | Cost | Notes |
+|--------------------|------|-------|
+| `MaxConnections` | One connection slot per unit (a `uint8`, so at most 255) | Each slot holds one parser, one optional `HttpExchange`, and the state of one connection |
+| `LineBytes` | Two buffers of `LineBytes + 1` bytes per slot | The line buffer and the copy of the request target |
+| `CaptureBytes` | `CaptureBytes` bytes per slot | Captured header values; each stored value also takes 8 bytes of bookkeeping |
+| Route set | None per slot | The routes, the kept headers and the trie are constants; a builder holds at most 32 routes |
+
+Each `Process()` call also uses a 128-byte read buffer on the stack.
+
+### Measured size
+
+The probe in `Common/Protocols/Network/Http/.test/size/` builds one server with one GET route on a Cortex-M4 at `-Os`. The sizes are in bytes of the object file.
+
+| Build | text | data | bss |
+|-------|------|------|-----|
+| Cortex-M4, `-Os`, one GET route | 5891 | 4 | 1288 |
+
+`text` is the code, and it includes the read-only data. `bss` is the RAM of the server object. It does not count the buffers that the caller places.
+
+Choose `CaptureBytes` for the largest total of the kept headers of one request, and `LineBytes` for the longest request target the device must accept. Longer requests are answered 414 or 431.
