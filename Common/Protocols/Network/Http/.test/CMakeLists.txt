@@ -54,3 +54,9 @@ vhal_fail(
   BuilderErrors
   INCLUDES
     "${VHAL_ROOT}/Common")
+
+vhal_fail(
+  BuilderErrors2
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery")
