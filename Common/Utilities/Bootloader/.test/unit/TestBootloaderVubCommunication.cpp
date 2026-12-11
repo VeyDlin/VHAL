@@ -329,6 +329,7 @@ TEST_CASE(UploadOverClassGattFinalizes) {
 	bool eraseSent = eraseHandle.template Send<BootloaderCommand::erase, &RecordCommStatus<0>>(VUB::NoBody{}).IsOk();
 	CHECK(eraseSent);
 	CHECK(AwaitComm<0>(rig, 60000, 20));
+	CHECK(commOutcomes[0].result == ResultStatus::ok);
 	CHECK(commOutcomes[0].status == BootloaderStatus::Success);
 
 	CommImageSource source(image);
@@ -336,6 +337,7 @@ TEST_CASE(UploadOverClassGattFinalizes) {
 	bool uploadSent = uploadHandle.template Send<BootloaderCommand::upload, &RecordCommStatus<1>>(VUB::NoBody{}, source).IsOk();
 	CHECK(uploadSent);
 	CHECK(AwaitComm<1>(rig, 60000, 20));
+	CHECK(commOutcomes[1].result == ResultStatus::ok);
 	CHECK(commOutcomes[1].status == BootloaderStatus::Success);
 
 	FinalizeRequest body{};
@@ -345,6 +347,7 @@ TEST_CASE(UploadOverClassGattFinalizes) {
 	bool finalizeSent = finalizeHandle.template Send<BootloaderCommand::finalize, &RecordCommStatus<2>>(body).IsOk();
 	CHECK(finalizeSent);
 	CHECK(AwaitComm<2>(rig, 3000, 20));
+	CHECK(commOutcomes[2].result == ResultStatus::ok);
 	CHECK(commOutcomes[2].status == BootloaderStatus::Success);
 	CHECK(FlashRead(commFlash, kFlashBase, image.size()) == image);
 }

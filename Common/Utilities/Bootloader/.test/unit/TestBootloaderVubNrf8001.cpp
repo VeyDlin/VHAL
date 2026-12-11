@@ -338,15 +338,18 @@ TEST_CASE(UploadOverNrf8001RunsOutOfCreditMidStream) {
 
 	CHECK(SendNrfErase<0>(rig));
 	CHECK(rig.Await<0>(20000));
+	CHECK(nrfOutcomes[0].result == ResultStatus::ok);
 	CHECK(nrfOutcomes[0].status == BootloaderStatus::Success);
 
 	NrfImageSource source(image);
 	CHECK(SendNrfUpload<1>(rig, source));
 	CHECK(rig.Await<1>(20000));
+	CHECK(nrfOutcomes[1].result == ResultStatus::ok);
 	CHECK(nrfOutcomes[1].status == BootloaderStatus::Success);
 
 	CHECK(SendNrfFinalize<2>(rig, Crc32(image), static_cast<uint32>(image.size())));
 	CHECK(rig.Await<2>(2000));
+	CHECK(nrfOutcomes[2].result == ResultStatus::ok);
 	CHECK(nrfOutcomes[2].status == BootloaderStatus::Success);
 	CHECK(FlashRead(nrfFlash, kFlashBase, image.size()) == image);
 
