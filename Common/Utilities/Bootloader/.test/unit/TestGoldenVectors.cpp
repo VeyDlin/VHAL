@@ -18,11 +18,20 @@ std::filesystem::path VectorFilePath() {
 }
 
 
+// The committed file is compared with its line ends as LF: a checkout with core.autocrlf writes CRLF, and the stack writes LF.
 std::string ReadWholeFile(const std::filesystem::path& path) {
 	std::ifstream file(path, std::ios::binary);
 	std::ostringstream text;
 	text << file.rdbuf();
-	return text.str();
+	std::string content = text.str();
+	std::string lf;
+	lf.reserve(content.size());
+	for (char character : content) {
+		if (character != '\r') {
+			lf.push_back(character);
+		}
+	}
+	return lf;
 }
 
 
