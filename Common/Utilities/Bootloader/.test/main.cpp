@@ -2,6 +2,9 @@
 #include <Utilities/Bootloader/Loader/AESFLASHBootloader.h>
 #include <Utilities/Bootloader/PacketProtocol.h>
 #include "StdioCommunication.h"
+#include "StdioStreamLink.h"
+#include "SimulatorCore.h"
+#include "VubSimulator.h"
 
 #include <algorithm>
 #include <array>
@@ -17,9 +20,6 @@
 #include <utility>
 #include <vector>
 
-
-// Erase step of the simulated flash (one call of OnEraseIteration)
-static constexpr uint32 kEraseStep = 0x1000;
 
 // Flash image written with --flash-out and the storage behind the UserData command
 static SimFlash* gFlash = nullptr;
@@ -42,6 +42,8 @@ struct SimOptions {
     bool allowUpdates = false;
     bool strictProgram = false;
     bool userData = false;
+    // true: VUB over stdio, the default (the tool speaks VUB only); false: the packet protocol, kept for --protocol packet until stage 6
+    bool vub = true;
 };
 
 
@@ -192,6 +194,16 @@ static SimOptions ParseOptions(int argc, char** argv) {
             options.strictProgram = true;
         } else if (arg == "--user-data") {
             options.userData = true;
+        } else if (arg == "--protocol") {
+            std::string protocolName = NextValue(argc, argv, index);
+
+            if (protocolName == "vub") {
+                options.vub = true;
+            } else if (protocolName == "packet") {
+                options.vub = false;
+            } else {
+                Fail("--protocol must be vub or packet, got '" + protocolName + "'");
+            }
         } else {
             Fail("unknown argument: " + arg);
         }
@@ -311,42 +323,10 @@ static bool WriteFlashOut() {
 }
 
 
-// The bootloader under test: the start and erase hooks are simulator specific
-template<typename Base>
-class SimBootloader : public Base {
-public:
-    template<typename... Args>
-    explicit SimBootloader(Args&&... args) : Base(std::forward<Args>(args)...) { }
-
-
-protected:
-    bool OnCheckBootloaderRequest() const override {
-        return true;
-    }
-
-
-    bool OnStartApplication() override {
-        ExitSimulator("START");
-    }
-
-
-    ResultStatus OnEraseIteration(uint32 address, uint32 endAddress, uint32 /*iteration*/, uint32& bytesErased) override {
-        uint32 chunk = std::min(kEraseStep, endAddress - address);
-        ResultStatus status = this->flashAdapter.Erase(address, chunk);
-
-        if (status != ResultStatus::ok) {
-            return status;
-        }
-
-        bytesErased = chunk;
-
-        if (address + chunk >= endAddress) {
-            return ResultStatus::ok;
-        }
-
-        return ResultStatus::inProgress;
-    }
-};
+// The START hook of the loaders (SimulatorLoader): the simulator leaves the process when the application would start
+static bool OnSimulatorStart() {
+    ExitSimulator("START");
+}
 
 
 template<typename Bootloader>
@@ -411,7 +391,7 @@ static int RunBootloader(Bootloader& bootloader, StdioCommunication& comm) {
 
 
 static int RunPlainBootloader(StdioCommunication& comm, SimFlash& flash, const SimOptions& options) {
-    using Device = SimBootloader<FLASHBootloader<>>;
+    using Device = SimulatorLoader<FLASHBootloader<>>;
 
     Device bootloader(flash, options.regionStart, options.regionSize, options.alignment);
     ConfigureBootloader(bootloader, options);
@@ -421,7 +401,7 @@ static int RunPlainBootloader(StdioCommunication& comm, SimFlash& flash, const S
 
 template<AESKeySize KeySize>
 static int RunAesBootloader(StdioCommunication& comm, SimFlash& flash, const SimOptions& options) {
-    using Device = SimBootloader<AESFLASHBootloader<KeySize>>;
+    using Device = SimulatorLoader<AESFLASHBootloader<KeySize>>;
 
     Device bootloader(flash, options.aesMode, options.key, options.regionStart, options.regionSize, options.iv);
     ConfigureBootloader(bootloader, options);
@@ -429,8 +409,49 @@ static int RunAesBootloader(StdioCommunication& comm, SimFlash& flash, const Sim
 }
 
 
+// The VUB protocol: the device stack over stdin and stdout, with the loader the options name emplaced in the simulator core
+static int RunVubBootloader(SimFlash& flash, const SimOptions& options) {
+    SimulatorCore& core = VubSimulatorDevice::simulatorCore;
+
+    if (options.aesEnabled) {
+        core.EmplaceAes(flash, options.keyBits, options.aesMode, options.key, options.regionStart, options.regionSize, options.iv);
+    } else {
+        core.EmplacePlain(flash, options.regionStart, options.regionSize, options.alignment);
+    }
+
+    ConfigureBootloader(core.Loader(), options);
+
+    StdioStreamLink link;
+    link.Start();
+    using Stack = VubSimulatorDevice::Stack<StdioStreamLink>;
+    Stack stack(link);
+
+    while (true) {
+        uint32 nowMs = static_cast<uint32>(ElapsedMs());
+        VubSimulatorDevice::simulatorNowUs = nowMs * 1000;
+        VhalSim::SetMs(nowMs);
+
+        link.DrainInto(stack);
+        stack.Process();
+        VubSimulatorDevice::SimulatorDevice::Process(nowMs);
+
+        if (VhalSim::resetCalled) {
+            ExitSimulator("RESET");
+        }
+
+        if (link.IsInputFinished()) {
+            ExitSimulator(nullptr);
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+
 int main(int argc, char** argv) {
     SimOptions options = ParseOptions(argc, argv);
+
+    simulatorStartHook = &OnSimulatorStart;
 
     SimFlash flash(options.regionStart, options.regionSize);
     flash.requiredAlignment = options.alignment;
@@ -451,6 +472,10 @@ int main(int argc, char** argv) {
 
     gFlash = &flash;
     gFlashOutPath = options.flashOut;
+
+    if (options.vub) {
+        return RunVubBootloader(flash, options);
+    }
 
     StdioCommunication comm;
 

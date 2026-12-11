@@ -3,9 +3,6 @@ import type { DiscoveredDevice, Transport, TransportFactory } from "../Transport
 import type { Log } from "../../util/Log.ts";
 import { TransportError } from "../../util/Errors.ts";
 import { parseInteger } from "../../util/Hex.ts";
-import type { PacketLink } from "../csp/PacketLink.ts";
-import type { CspOptions } from "../csp/CompactStreamingProtocol.ts";
-import { CspTransport } from "../csp/CspTransport.ts";
 
 
 // Full 128-bit forms are what the firmware advertises; the short forms are what noble takes in its calls
@@ -16,22 +13,30 @@ const bootloaderServiceShort: string = "4242";
 const rxCharacteristicShort: string = "4243";
 const txCharacteristicShort: string = "4244";
 
-// The nRF8001 characteristic carries at most 20 bytes per write or notification
-const blePacketSize: number = 20;
+// The nRF8001 characteristic carries at most 20 bytes per write or notification (the ATT payload at the default MTU)
+export const bleChunkBytes: number = 20;
 const adapterTimeoutMs: number = 5000;
 const disconnectTimeoutMs: number = 3000;
-
-const bleCspOptions: CspOptions = {
-    maxPacketSize: blePacketSize,
-    fragmentTimeoutMs: 1000,
-    maxRetries: 5
-};
 
 let nobleInstance: Noble | null = null;
 
 
-export class BleLink implements PacketLink {
-    public readonly maxPacketSize: number = blePacketSize;
+// The link under the BLE transport: the bytes move in chunks of at most bleChunkBytes, in order, and the notifications come as bytes
+export interface ByteLink {
+    open(): Promise<void>;
+
+    close(): Promise<void>;
+
+    write(chunk: Uint8Array): Promise<void>;
+
+    setDataListener(listener: (data: Uint8Array) => void): void;
+
+    setClosedListener(listener: (reason: string) => void): void;
+}
+
+
+export class BleLink implements ByteLink {
+    public readonly maxChunkBytes: number = bleChunkBytes;
 
     private readonly deviceSelector: string | null;
 
@@ -49,7 +54,7 @@ export class BleLink implements PacketLink {
 
     private txCharacteristic: Characteristic | null = null;
 
-    private packetListener: ((packet: Uint8Array) => void) | null = null;
+    private dataListener: ((data: Uint8Array) => void) | null = null;
 
     private closedListener: ((reason: string) => void) | null = null;
 
@@ -113,15 +118,15 @@ export class BleLink implements PacketLink {
     }
 
 
-    public async write(packet: Uint8Array): Promise<void> {
+    public async write(chunk: Uint8Array): Promise<void> {
         const characteristic: Characteristic | null = this.rxCharacteristic;
 
         if (characteristic === null) {
             throw new TransportError("BLE link is not connected");
         }
 
-        if (packet.length > this.maxPacketSize) {
-            throw new TransportError(`BLE packet of ${packet.length} bytes exceeds the ${this.maxPacketSize} byte limit`);
+        if (chunk.length > this.maxChunkBytes) {
+            throw new TransportError(`BLE chunk of ${chunk.length} bytes exceeds the ${this.maxChunkBytes} byte limit`);
         }
 
         // Write with response (the firmware's RX characteristic) unless it only accepts writes without response
@@ -129,15 +134,15 @@ export class BleLink implements PacketLink {
             && characteristic.properties.includes("writeWithoutResponse");
 
         try {
-            await characteristic.writeAsync(Buffer.from(packet), withoutResponse);
+            await characteristic.writeAsync(Buffer.from(chunk), withoutResponse);
         } catch (error: unknown) {
             throw toTransportError("BLE write failed", error);
         }
     }
 
 
-    public setPacketListener(listener: (packet: Uint8Array) => void): void {
-        this.packetListener = listener;
+    public setDataListener(listener: (data: Uint8Array) => void): void {
+        this.dataListener = listener;
     }
 
 
@@ -199,12 +204,12 @@ export class BleLink implements PacketLink {
 
 
     private handleNotification(data: Buffer): void {
-        if (this.peripheral === null || this.packetListener === null) {
+        if (this.peripheral === null || this.dataListener === null) {
             return;
         }
 
         // Copy: the Buffer belongs to noble and may be reused
-        this.packetListener(Uint8Array.from(data));
+        this.dataListener(Uint8Array.from(data));
     }
 
 
@@ -220,6 +225,63 @@ export class BleLink implements PacketLink {
         if (this.closedListener !== null) {
             this.closedListener(`BLE link disconnected (${String(reason)})`);
         }
+    }
+}
+
+
+// The BLE transport: the byte stream of the bootloader chain, written in chunks of at most bleChunkBytes, in order. A send resolves when
+// its last chunk is written, and the sends do not interleave. A notification is passed up as it came; the chain takes the frames from it.
+export class BleTransport implements Transport {
+    public readonly name: string = "ble";
+
+    private readonly link: ByteLink;
+
+    private dataListener: ((data: Uint8Array) => void) | null = null;
+
+    private resetListener: (() => void) | null = null;
+
+    private writes: Promise<void> = Promise.resolve();
+
+
+    constructor(link: ByteLink) {
+        this.link = link;
+        this.link.setDataListener((data: Uint8Array): void => {
+            this.dataListener?.(data);
+        });
+        this.link.setClosedListener((): void => {
+            this.resetListener?.();
+        });
+    }
+
+
+    public open(): Promise<void> {
+        return this.link.open();
+    }
+
+
+    public close(): Promise<void> {
+        return this.link.close();
+    }
+
+
+    public send(message: Uint8Array): Promise<void> {
+        const sent: Promise<void> = this.writes.then(async (): Promise<void> => {
+            for (let offset: number = 0; offset < message.length; offset += bleChunkBytes) {
+                await this.link.write(message.subarray(offset, offset + bleChunkBytes));
+            }
+        });
+        this.writes = sent.catch((): void => undefined);
+        return sent;
+    }
+
+
+    public setDataListener(listener: (data: Uint8Array) => void): void {
+        this.dataListener = listener;
+    }
+
+
+    public setResetListener(listener: () => void): void {
+        this.resetListener = listener;
     }
 }
 
@@ -256,7 +318,7 @@ function createBleTransport(options: Map<string, string>, log: Log): Transport {
         log
     );
 
-    return new CspTransport("ble", link, bleCspOptions);
+    return new BleTransport(link);
 }
 
 

@@ -10,17 +10,11 @@ import { Log, type LogLevel } from "../util/Log.ts";
 
 
 export const defaultTransportName: string = "ble";
-export const defaultTimeoutMs: number = 3000;
-export const defaultEraseTimeoutMs: number = 60000;
-export const defaultRetries: number = 3;
 
 
 // Global options as commander stores them; transport options are added under their generated attribute names
 export type GlobalOptions = {
     transport: string;
-    timeout: number;
-    eraseTimeout: number;
-    retries: number;
     verbose?: boolean;
     quiet?: boolean;
 } & Record<string, unknown>;
@@ -128,10 +122,8 @@ export function readDeviceSettings(command: Command): DeviceSettings {
         }
     }
 
+    // The deadlines and the resends are the protocol's: each command has its reply deadline (Protocols of Vub/Commands.h) and the Reliable its retries
     const clientOptions: ClientOptions = {
-        commandTimeoutMs: globals.timeout,
-        eraseTimeoutMs: globals.eraseTimeout,
-        retries: globals.retries,
         log: log,
     };
 

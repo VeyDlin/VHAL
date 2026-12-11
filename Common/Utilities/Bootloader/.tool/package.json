@@ -1,6 +1,6 @@
 {
     "name": "vhal-bootloader-tool",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "description": "Command-line host tool for the VHAL bootloader: pack, encrypt and flash firmware over pluggable transports",
     "private": true,
     "type": "module",
@@ -15,6 +15,7 @@
         "test": "node --test \"test/*.test.ts\"",
         "test:e2e": "node --test \"test/e2e/*.test.ts\"",
         "sim:build": "node scripts/build-sim.ts",
+        "vectors:build": "node scripts/build-vectors.ts",
         "vboot": "node src/cli.ts"
     },
     "dependencies": {

@@ -4,15 +4,7 @@ import { registerDeviceCommands } from "./commands/DeviceCommands.ts";
 import { registerImageCommands } from "./commands/ImageCommands.ts";
 import { registerKeyCommands } from "./commands/KeyCommands.ts";
 import { registerPackageCommands } from "./commands/PackageCommands.ts";
-import {
-    defaultEraseTimeoutMs,
-    defaultRetries,
-    defaultTimeoutMs,
-    defaultTransportName,
-    parseIntegerArgument,
-    parsePositiveIntegerArgument,
-    toolVersion,
-} from "./commands/CommandContext.ts";
+import { defaultTransportName, toolVersion } from "./commands/CommandContext.ts";
 import type { TransportFactory } from "./transport/Transport.ts";
 import { createRegistry } from "./transport/transports.ts";
 import type { TransportRegistry } from "./transport/TransportRegistry.ts";
@@ -27,9 +19,6 @@ program
     .description("Host tool for the VHAL bootloader: pack, encrypt and flash firmware over pluggable transports")
     .version(toolVersion())
     .option("-t, --transport <name>", `transport to talk to the device (${transportNames})`, defaultTransportName)
-    .option("--timeout <ms>", "time to wait for a response to one command", parsePositiveIntegerArgument, defaultTimeoutMs)
-    .option("--erase-timeout <ms>", "time to wait for an erase to finish", parsePositiveIntegerArgument, defaultEraseTimeoutMs)
-    .option("--retries <n>", "how often a command packet is sent again after a timeout", parseIntegerArgument, defaultRetries)
     .addOption(new Option("-v, --verbose", "print stack traces and detailed protocol logging").conflicts("quiet"))
     .addOption(new Option("-q, --quiet", "print only results and errors").conflicts("verbose"))
     .addHelpText(

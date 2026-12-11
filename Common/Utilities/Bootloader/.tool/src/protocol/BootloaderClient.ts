@@ -1,244 +1,330 @@
 import type { Transport } from "../transport/Transport.ts";
-import { concatBytes, u32Bytes } from "../util/Bytes.ts";
-import { DeviceError, TimeoutError, TransportError, VbootError } from "../util/Errors.ts";
+import { Chain, bootloaderChain, type PingOutcome, type RequestCommand, type RequestOutcome } from "../vub/Chain.ts";
+import type { TransferSource } from "../vub/Transfer.ts";
+import { DeviceError, TimeoutError, VbootError } from "../util/Errors.ts";
 import type { Log } from "../util/Log.ts";
 import {
-    Command,
-    commandName,
-    defaultPacketDataMaxSize,
-    encodeCommand,
-    encodeFirmwareHeader,
-    parseDeviceInfo,
-    parseDeviceStatus,
-    ResponseParser,
+    commands,
+    decodeInfoReply,
+    decodeStatusReply,
+    type DeviceInfo,
+    type DeviceStatus,
+    encodeFinalize,
+    encodeInitializationVector,
+    encodeRead,
+    encodeUnlock,
+    encodeUserDataRead,
+    encodeUserDataWrite,
+    maxTailBytes,
+    minPasswordBytes,
     Status,
     statusName
-} from "./Bootloader.ts";
-import type { DeviceInfo, DeviceStatus, Response } from "./Bootloader.ts";
+} from "./Commands.ts";
 
 
 export interface ClientOptions {
-    commandTimeoutMs: number;
-    eraseTimeoutMs: number;
-    retries: number;
     log: Log;
 }
 
 
-interface ResponseWaiter {
-    sequence: number;
-    resolve: (response: Response) => void;
+// The period of the timers of the chain, in milliseconds: the Reliable resends and the reply deadlines are checked this often
+const tickMs: number = 5;
+
+// The bytes of a read that the client asks for at once; the device answers with at most what it has
+const readChunkBytes: number = 4096;
+
+
+type ProgressHandler = (bytes: number) => void;
+
+
+// The source of an image: its bytes, read at any offset. The data tag is fixed for the image.
+export function byteSource(image: Uint8Array): TransferSource {
+    return {
+        size: image.length,
+        dataTag: 1,
+        read: (offset: number, length: number): Uint8Array => image.subarray(offset, offset + length)
+    };
 }
 
 
-interface AttemptResult {
-    response: Response | null;
-    transportError: TransportError | null;
-}
-
-
-interface Deadline {
-    expired: Promise<null>;
-    cancel: () => void;
-}
-
-const emptyData: Uint8Array = new Uint8Array(0);
-const firmwareHeaderSize: number = 8;
-const sha256Size: number = 32;
-const ivSize: number = 16;
-
-
-function checkByte(value: number, name: string): void {
-    if (!Number.isInteger(value) || value < 0 || value > 255) {
-        throw new VbootError(`${name} must be a byte (0..255), got ${value}`);
-    }
-}
-
-
+// The bootloader's client: the commands of Vub/Commands.h, one at a time, over the VUB chain on the transport. The chain is driven by a
+// timer, so the Reliable resends and the reply deadlines run while the client waits.
 export class BootloaderClient {
-    // Largest command body the device accepts; starts at the default until getInfo() reports the device value
-    public packetDataMaxSize: number = defaultPacketDataMaxSize;
     private readonly transport: Transport;
-    private readonly options: ClientOptions;
-    private readonly parser: ResponseParser = new ResponseParser();
-    private waiter: ResponseWaiter | null = null;
-    private nextSequence: number = 0;
+
+    private readonly log: Log;
+
+    private readonly chain: Chain;
+
+    private ticker: ReturnType<typeof setInterval> | null = null;
+
     private queue: Promise<void> = Promise.resolve();
 
+    private info: DeviceInfo | null = null;
 
-    constructor(
-        transport: Transport,
-        options: ClientOptions)
-    {
+    private transportFailure: string | null = null;
+
+    private receivedBytes: number = 0;
+
+
+    constructor(transport: Transport, options: ClientOptions) {
         this.transport = transport;
-        this.options = options;
+        this.log = options.log;
+        this.chain = new Chain(bootloaderChain, (frame: Uint8Array): void => {
+            this.writeFrame(frame);
+        }, (): number => performance.now());
     }
 
 
+    // Opens the transport and checks that the device speaks VUB: a device that gives no VUB answer to the ping runs the old packet protocol
+    // (or is not a bootloader), and the tool says so.
     public async open(): Promise<void> {
         await this.transport.open();
         this.transport.setDataListener((data: Uint8Array): void => {
-            this.handleData(data);
+            this.receivedBytes += data.length;
+            this.chain.feed(data);
         });
-        // A reset means the framing was lost: a partial response left in the parser would swallow the next one
+        // A reset of the link means the bytes of a frame were lost: the partial frame is dropped, and the Reliable resends the packet
         this.transport.setResetListener((): void => {
-            this.parser.clear();
-            this.options.log.detail("transport reset: partial response dropped, pending request is retried");
+            this.chain.dropPartialFrame();
+            this.log.detail("transport reset: a partial frame was dropped");
         });
+        this.ticker = setInterval((): void => {
+            this.tick();
+        }, tickMs);
+
+        const outcome: PingOutcome = await this.serialize((): Promise<PingOutcome> => {
+            this.tick();
+            return this.chain.ping(0);
+        });
+
+        if (outcome.result !== "ok") {
+            const detail: string = this.receivedBytes > 0
+                ? "it answers with bytes that are not VUB"
+                : "it gives no VUB answer";
+            throw new VbootError(
+                `the device runs the old packet protocol: ${detail} to the ping. `
+                + "vboot 1.0.0 is the last version that speaks the old protocol; use it for this device"
+            );
+        }
     }
 
 
     public async close(): Promise<void> {
+        if (this.ticker !== null) {
+            clearInterval(this.ticker);
+            this.ticker = null;
+        }
+
         await this.transport.close();
     }
 
 
-    public request(
-        command: number,
-        data: Uint8Array = emptyData,
-        acceptStatuses: number[] = [],
-        timeoutMs: number = this.options.commandTimeoutMs): Promise<Response>
-    {
-        return this.serialize((): Promise<Response> => {
-            return this.exchange(command, data, acceptStatuses, timeoutMs);
-        });
-    }
-
-
     public async ping(): Promise<void> {
-        await this.request(Command.Ping);
+        const outcome: PingOutcome = await this.serialize((): Promise<PingOutcome> => {
+            this.tick();
+            return this.chain.ping(0);
+        });
+
+        if (outcome.result !== "ok") {
+            throw new VbootError(`the device does not answer the ping (${outcome.result})`);
+        }
     }
 
 
     public async getInfo(): Promise<DeviceInfo> {
-        const response: Response = await this.request(Command.GetInfo);
-        const info: DeviceInfo = parseDeviceInfo(response.data);
-        this.packetDataMaxSize = info.packetDataMaxSize;
+        const outcome: RequestOutcome = await this.command("GetInfo", commands.getInfo);
+        const info: DeviceInfo = decodeInfoReply(outcome.body);
+        this.info = info;
         return info;
     }
 
 
     public async getStatus(): Promise<DeviceStatus> {
-        const response: Response = await this.request(Command.GetStatus);
-        return parseDeviceStatus(response.data);
+        const outcome: RequestOutcome = await this.command("GetStatus", commands.getStatus);
+        this.expectSuccess("GetStatus", commands.getStatus, outcome);
+        return decodeStatusReply(outcome.body);
     }
 
 
+    // Erase holds its request until the erase is done: the device sends an interim while it runs, which the log shows in verbose mode
     public async erase(): Promise<void> {
-        await this.request(Command.Erase, emptyData, [], this.options.eraseTimeoutMs);
+        const outcome: RequestOutcome = await this.command(
+            "Erase",
+            commands.erase,
+            (index: number, status: number): void => {
+                this.log.detail(`erase in progress (interim ${index}, status ${statusName(status)})`);
+            }
+        );
+        this.expectSuccess("Erase", commands.erase, outcome);
     }
 
 
     public async setIv(iv: Uint8Array): Promise<void> {
-        if (iv.length !== ivSize) {
-            throw new VbootError(`IV must be ${ivSize} bytes, got ${iv.length}`);
-        }
-
-        await this.request(Command.SetIV, iv);
+        const body: Uint8Array = encodeInitializationVector(iv);
+        const outcome: RequestOutcome = await this.command("SetInitializationVector", commands.setInitializationVector, undefined, body);
+        this.expectSuccess("SetInitializationVector", commands.setInitializationVector, outcome);
     }
 
 
-    public async write(chunk: Uint8Array): Promise<void> {
-        if (chunk.length === 0) {
-            throw new VbootError("Write chunk is empty");
-        }
-
-        await this.request(Command.Write, chunk);
+    // The image as one upload: the device asks for the parts it wants, and progress is reported from those asks
+    public async upload(source: TransferSource, onProgress?: ProgressHandler): Promise<void> {
+        const outcome: RequestOutcome = await this.serialize((): Promise<RequestOutcome> => {
+            this.tick();
+            return this.chain.upload(commands.upload, new Uint8Array(0), source, onProgress);
+        });
+        this.settle("Upload", outcome);
+        this.expectSuccess("Upload", commands.upload, outcome);
     }
 
 
-    public async readAt(offset: number): Promise<Uint8Array | null> {
-        const response: Response = await this.request(Command.Read, u32Bytes(offset), [Status.EndOfData]);
-        if (response.status === Status.EndOfData) {
-            return null;
-        }
-
-        return response.data;
+    // Finalize checks the image in flash against the CRC-32 and the size of the package
+    public async finalize(crc32: number, size: number): Promise<void> {
+        const outcome: RequestOutcome = await this.command("Finalize", commands.finalize, undefined, encodeFinalize(crc32, size));
+        this.expectSuccess("Finalize", commands.finalize, outcome);
     }
 
 
-    public async getHash(): Promise<Uint8Array> {
-        const response: Response = await this.request(Command.GetHash);
-        if (response.data.length !== sha256Size) {
-            throw new VbootError(`GetHash answered ${response.data.length} bytes, expected ${sha256Size}`);
-        }
-
-        return response.data;
-    }
-
-
-    // The device checks the whole image against the header here, so the command gets the erase timeout
-    public async finalize(crc: number, size: number): Promise<void> {
-        await this.request(
-            Command.Finalize,
-            encodeFirmwareHeader(crc, size),
-            [],
-            this.options.eraseTimeoutMs
-        );
-    }
-
-
+    // Verify answers Success when the image in flash is valid; any other status is not valid
     public async verify(): Promise<boolean> {
-        const response: Response = await this.request(
-            Command.Verify,
-            emptyData,
-            [Status.Error],
-            this.options.eraseTimeoutMs
-        );
-        return response.status === Status.Success;
-    }
-
-
-    public async resetWritePosition(): Promise<void> {
-        await this.request(Command.ResetWritePos);
+        const outcome: RequestOutcome = await this.command("Verify", commands.verify);
+        return outcome.status === Status.Success;
     }
 
 
     public async start(): Promise<void> {
-        await this.requestThatMayJump(Command.Start, this.options.eraseTimeoutMs);
+        await this.jumpingCommand("Start", commands.start);
     }
 
 
     public async reset(): Promise<void> {
-        await this.requestThatMayJump(Command.Reset, this.options.commandTimeoutMs);
+        await this.jumpingCommand("Reset", commands.reset);
     }
 
 
     public async unlock(password: Uint8Array): Promise<void> {
-        await this.request(Command.UnlockDevice, password);
+        if (password.length < minPasswordBytes || password.length > maxTailBytes) {
+            throw new VbootError(`the password must be ${minPasswordBytes} to ${maxTailBytes} bytes, got ${password.length}`);
+        }
+
+        await this.requireOptional("UnlockDevice", "unlockDevice");
+        const outcome: RequestOutcome = await this.command("UnlockDevice", commands.unlockDevice, undefined, encodeUnlock(password));
+        this.expectSuccess("UnlockDevice", commands.unlockDevice, outcome);
     }
 
 
     public async userDataRead(dataType: number): Promise<Uint8Array> {
-        checkByte(dataType, "user data type");
-        const response: Response = await this.request(Command.UserData, Uint8Array.of(0, dataType));
-        return response.data;
+        await this.requireOptional("UserData", "userData");
+        const outcome: RequestOutcome = await this.command("UserData", commands.userData, undefined, encodeUserDataRead(dataType));
+        this.expectSuccess("UserData", commands.userData, outcome);
+        return outcome.body;
     }
 
 
-    public async userDataWrite(
-        dataType: number,
-        data: Uint8Array): Promise<void>
-    {
-        checkByte(dataType, "user data type");
-        await this.request(Command.UserData, concatBytes([Uint8Array.of(1, dataType), data]));
+    public async userDataWrite(dataType: number, data: Uint8Array): Promise<void> {
+        const body: Uint8Array = encodeUserDataWrite(dataType, data);
+        await this.requireOptional("UserData", "userData");
+        const outcome: RequestOutcome = await this.command("UserData", commands.userData, undefined, body);
+        this.expectSuccess("UserData", commands.userData, outcome);
     }
 
 
-    // The device answers Start and Reset and then jumps, so a lost answer leaves the retries unanswered
-    private async requestThatMayJump(
-        command: number,
-        timeoutMs: number): Promise<void>
-    {
-        try {
-            await this.request(command, emptyData, [], timeoutMs);
-        } catch (error: unknown) {
-            if (error instanceof TimeoutError) {
-                throw new TimeoutError(`${error.message}; the device may already have started the application or rebooted`);
-            }
+    // Reads the written image from an offset: the device answers with at most readChunkBytes bytes, and null at the end of the data
+    public async readAt(offset: number): Promise<Uint8Array | null> {
+        await this.requireOptional("Read", "read");
+        const received: Uint8Array = new Uint8Array(readChunkBytes);
+        let end: number = 0;
+        const outcome: RequestOutcome = await this.serialize((): Promise<RequestOutcome> => {
+            this.tick();
+            return this.chain.download(commands.read, encodeRead(offset, readChunkBytes), (partOffset: number, bytes: Uint8Array): void => {
+                if (partOffset + bytes.length <= received.length) {
+                    received.set(bytes, partOffset);
+                    end = Math.max(end, partOffset + bytes.length);
+                }
+            });
+        });
+        this.settle("Read", outcome);
 
-            throw error;
+        if (outcome.status === Status.EndOfData) {
+            return null;
         }
+
+        this.expectSuccess("Read", commands.read, outcome);
+        return received.slice(0, end);
+    }
+
+
+    private async jumpingCommand(name: string, command: RequestCommand): Promise<void> {
+        // The device answers Start and Reset and then jumps, so a lost answer may come from a device that already left the bootloader
+        const outcome: RequestOutcome = await this.command(name, command);
+        if (outcome.result === "timeout") {
+            throw new TimeoutError(`${name} gave no answer; the device may already have started the application or rebooted`);
+        }
+
+        this.expectSuccess(name, command, outcome);
+    }
+
+
+    private async requireOptional(name: string, key: "read" | "unlockDevice" | "userData"): Promise<void> {
+        const info: DeviceInfo = this.info ?? await this.getInfo();
+
+        if (!info.optional[key]) {
+            throw new VbootError(`the device has no ${name} command (its bootloader is built without it)`);
+        }
+    }
+
+
+    // A request with a body, or with none, serialized with the others
+    private command(
+        name: string,
+        command: RequestCommand,
+        onInterim?: (index: number, status: number) => void,
+        body: Uint8Array = new Uint8Array(0)): Promise<RequestOutcome>
+    {
+        return this.serialize(async (): Promise<RequestOutcome> => {
+            this.tick();
+            const outcome: RequestOutcome = await this.chain.request(command, body, onInterim);
+            return this.settle(name, outcome);
+        });
+    }
+
+
+    // Refused and timed-out requests are errors of the layer, not of the device; a request that the device answered is settled by its status
+    private settle(name: string, outcome: RequestOutcome): RequestOutcome {
+        if (outcome.result === "timeout") {
+            throw new TimeoutError(`no reply to ${name} within its deadline${this.transportNote()}`);
+        }
+
+        if (outcome.result !== "ok") {
+            throw new VbootError(`${name} was refused by the device's requests layer: ${outcome.result}`);
+        }
+
+        return outcome;
+    }
+
+
+    private expectSuccess(name: string, command: RequestCommand, outcome: RequestOutcome): void {
+        if (outcome.status !== Status.Success) {
+            throw new DeviceError(command.id, outcome.status, `${name} failed: ${statusName(outcome.status)}`);
+        }
+    }
+
+
+    private transportNote(): string {
+        return this.transportFailure === null ? "" : ` (the transport failed: ${this.transportFailure})`;
+    }
+
+
+    private tick(): void {
+        this.chain.process(performance.now());
+    }
+
+
+    private writeFrame(frame: Uint8Array): void {
+        this.transport.send(frame).catch((error: unknown): void => {
+            this.transportFailure = error instanceof Error ? error.message : String(error);
+            this.log.detail(`frame not delivered: ${this.transportFailure}`);
+        });
     }
 
 
@@ -246,150 +332,5 @@ export class BootloaderClient {
         const result: Promise<T> = this.queue.then(task);
         this.queue = result.then((): void => undefined, (): void => undefined);
         return result;
-    }
-
-
-    private async exchange(
-        command: number,
-        data: Uint8Array,
-        acceptStatuses: number[],
-        timeoutMs: number): Promise<Response>
-    {
-        // Refused before anything is sent: the device drops an oversized packet and rescans its payload for commands
-        if (data.length > this.packetDataMaxSize) {
-            throw new VbootError(
-                `${commandName(command)} payload is ${data.length} bytes, the device accepts at most ${this.packetDataMaxSize}`
-            );
-        }
-
-        // Each new request gets its own sequence; the retries below reuse it
-        const sequence: number = this.nextSequence;
-        this.nextSequence = (this.nextSequence + 1) & 0xFF;
-        const packet: Uint8Array = encodeCommand(sequence, command, data);
-        const maxAttempts: number = this.options.retries + 1;
-        let lastTransportError: TransportError | null = null;
-
-        for (let attempt: number = 1; attempt <= maxAttempts; attempt++) {
-            if (attempt > 1) {
-                this.options.log.detail(`retrying ${commandName(command)} (sequence ${sequence}), attempt ${attempt} of ${maxAttempts}`);
-            }
-
-            const result: AttemptResult = await this.attempt(sequence, command, packet, timeoutMs);
-            if (result.response !== null) {
-                return this.checkStatus(command, result.response, acceptStatuses);
-            }
-
-            lastTransportError = result.transportError;
-        }
-
-        if (lastTransportError !== null) {
-            throw new TransportError(
-                `${commandName(command)} was not delivered after ${maxAttempts} attempts: ${lastTransportError.message}`);
-        }
-
-        throw new TimeoutError(`no response to ${commandName(command)} after ${maxAttempts} attempts`);
-    }
-
-
-    private async attempt(
-        sequence: number,
-        command: number,
-        packet: Uint8Array,
-        timeoutMs: number): Promise<AttemptResult>
-    {
-        let received: Promise<Response | null> = this.expectResponse(sequence);
-        try {
-            await this.transport.send(packet);
-        } catch (error: unknown) {
-            this.waiter = null;
-            if (error instanceof TransportError) {
-                return { response: null, transportError: error };
-            }
-
-            throw error;
-        }
-
-        // The response timeout starts once the transport has delivered the command
-        const deadline: Deadline = this.startDeadline(timeoutMs);
-        try {
-            while (true) {
-                const response: Response | null = await Promise.race([received, deadline.expired]);
-                if (response === null) {
-                    return { response: null, transportError: null };
-                }
-
-                // Erase answers Busy while the earlier erase still runs; its real answer follows with the same sequence
-                if (response.status === Status.Busy && command === Command.Erase) {
-                    received = this.expectResponse(sequence);
-                    continue;
-                }
-
-                return { response: response, transportError: null };
-            }
-        } finally {
-            deadline.cancel();
-            this.waiter = null;
-        }
-    }
-
-
-    private expectResponse(sequence: number): Promise<Response> {
-        return new Promise<Response>((resolve: (response: Response) => void): void => {
-            this.waiter = { sequence: sequence, resolve: resolve };
-        });
-    }
-
-
-    private startDeadline(timeoutMs: number): Deadline {
-        let timer: ReturnType<typeof setTimeout> | undefined = undefined;
-        const expired: Promise<null> = new Promise<null>((resolve: (value: null) => void): void => {
-            timer = setTimeout((): void => {
-                resolve(null);
-            }, timeoutMs);
-        });
-
-        return {
-            expired: expired,
-            cancel: (): void => {
-                clearTimeout(timer);
-            }
-        };
-    }
-
-
-    private checkStatus(
-        command: number,
-        response: Response,
-        acceptStatuses: number[]): Response
-    {
-        if (response.status === Status.Success || acceptStatuses.includes(response.status)) {
-            return response;
-        }
-
-        throw new DeviceError(
-            command,
-            response.status,
-            `${commandName(command)} failed: ${statusName(response.status)}`);
-    }
-
-
-    private handleData(data: Uint8Array): void {
-        const responses: Response[] = this.parser.push(data);
-        for (const response of responses) {
-            this.deliver(response);
-        }
-    }
-
-
-    private deliver(response: Response): void {
-        const waiter: ResponseWaiter | null = this.waiter;
-        if (waiter === null || waiter.sequence !== response.sequence) {
-            this.options.log.detail(
-                `ignored response with sequence ${response.sequence}, status ${statusName(response.status)}`);
-            return;
-        }
-
-        this.waiter = null;
-        waiter.resolve(response);
     }
 }

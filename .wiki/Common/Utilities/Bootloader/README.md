@@ -529,7 +529,7 @@ The IV is not secret: it is sent in the clear and stored in the device. Its purp
 
 ## Host Tool (vboot)
 
-`.tool` in this folder holds `vboot`, a Node.js command-line tool for the host side: AES key files, firmware packages (`.vbp`, plain or encrypted, with a random IV per image), flashing over BLE, image conversion and factory images. It also has a device simulator built from these sources. Full documentation: [vboot -- Bootloader Host Tool](/docs/Common/Utilities/Bootloader/.tool).
+`.tool` in this folder holds `vboot`, a Node.js command-line tool for the host side: AES key files, firmware packages (`.vbp`, plain or encrypted, with a random IV per image), flashing over BLE, image conversion and factory images. It also has a device simulator built from these sources. The tool speaks the VUB stack (`vboot` 2.0.0); the simulator runs the VUB device by default, and its `--protocol packet` switch keeps the old packet protocol for the stage 6 migration. Full documentation: [vboot -- Bootloader Host Tool](/docs/Common/Utilities/Bootloader/.tool).
 
 ```
 cd VHAL/Common/Utilities/Bootloader/.tool && npm install
@@ -818,11 +818,19 @@ Ping is the built-in ping of VUB, not a command here.
 - No GetHash, ResetWritePos or ResetReadPos commands: the host does not use them over VUB.
 - The sink's Finish is a no-op. A plain FLASH loader pads an unaligned last write itself; an AES loader in ECB or CBC needs whole blocks, which the host pads as it does today.
 
+### Restarts without sessions
+
+The bootloader's Reliable is sessionless (`Sessionless()`, see [Reliable](../../../Common/Protocols/VUB/Layer/Reliable#without-sessions)), so a restart is not reported to the host the way a session would report it. Three consequences hold, and the tool is built around them:
+
+- **A resent request after a device reboot runs again.** The rebooted device has no memory of the requests it passed up before the reboot, so a copy of one of them that arrives after the reboot is passed up and run again. The tool never has two requests open at once: each request waits for the previous one's final (the flash procedure is strictly sequential). So a copy of an Erase is resent only while that Erase is still open, which is before any upload of the run. On an in-order link a copy in flight arrives before the packets that follow it, so the duplicate erases again before the upload starts, never after it. A device reboot during the run breaks it: the upload state is lost, and the host's open request ends with `reset` (restart detected) or `timeout` (not detected). Either way the procedure fails and starts again from Erase.
+- **A host restart can be taken for an acknowledgement of an old run.** The host starts each run with `SetStart` and a random number. Packets of the old run still on the link may then acknowledge a packet of the new run that has the same number. The chance is about `window / 2^16` (4 in 65536 for the window of 4) per host restart.
+- **A device reboot during the procedure makes the tool restart the procedure.** The tool does not resume a flash after a reboot: it reports the failure and starts again from Erase.
+
 ## Host Tests
 
 The PC tests of the bootloader are in `.test/unit`. They compile the real `FLASHBootloader`, `AESFLASHBootloader` and
 `CompactStreamingProtocol` classes with g++ and replace only `VHAL.h`, with a simulated clock and an in-memory NOR flash. Run them
-with `./test.cmd Bootloader`. The same label runs the end-to-end suite of the `.tool` folder, which drives the device simulator.
+with `./test.cmd Bootloader`. The same label runs the end-to-end suite of the `.tool` folder, which drives the device simulator over VUB (`--protocol vub` is the simulator's default; `--protocol packet` selects the old packet protocol).
 
 Forty-one test cases in three programs cover the protocol. The streaming protocol's thirteen cases are in its own module.
 
@@ -864,17 +872,17 @@ loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootl
 
 | Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|
-| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8432 | 3164 | 9192 | 3164 |
-| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11496 | 3956 | 12100 | 3956 |
-| FLASHBootloader over a raw link (USB shape) | raw link | 5792 | 2056 | 6456 | 2056 |
-| CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 2080 | 1084 | 2144 | 1084 |
-| FLASHBootloader over VUB, default options | VUB transport | 10880 | 972 | 11372 | 972 |
-| FLASHBootloader over VUB, all commands | VUB transport | 14588 | 1772 | 15216 | 1772 |
-| FLASHBootloader over VUB, default options, whole image | raw link | 12972 | 2980 | 13972 | 2980 |
+| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 7724 | 3148 | 8436 | 3148 |
+| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 10720 | 3944 | 11292 | 3944 |
+| FLASHBootloader over a raw link (USB shape) | raw link | 5588 | 2052 | 6240 | 2052 |
+| CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 1764 | 684 | 1804 | 684 |
+| FLASHBootloader over VUB, default options | VUB transport | 10632 | 968 | 11256 | 968 |
+| FLASHBootloader over VUB, all commands | VUB transport | 14316 | 1768 | 15044 | 1768 |
+| FLASHBootloader over VUB, default options, whole image | raw link | 12044 | 2952 | 13092 | 2952 |
 
-The two VUB rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable, CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10880 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3708 bytes of M4 text and 800 bytes of RAM more, and 3844 bytes more of M0+ text.
+The two VUB rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable (`Sessionless()`, so no sync, boot value or tag), CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10632 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3684 bytes of M4 text and 800 bytes of RAM more, and 3788 bytes more of M0+ text.
 
-The whole-image row is the default image against `SizeBaselineRaw`, the raw link with nothing on it, so the transport counts: the COBS, CRC-16 and Reliable code, with the Requests layer and the bootloader. Set it beside the BLE row (8432 bytes of M4 text), which is the old protocol over the same kind of link. The BLE row subtracts the packet link instead of the raw one, so the two are not the same subtraction, and the whole-image row is the figure for the whole VUB image.
+The whole-image row is the default image against `SizeBaselineRaw`, the raw link with nothing on it, so the transport counts: the COBS, CRC-16 and Reliable code, with the Requests layer and the bootloader. Set it beside the BLE row (7724 bytes of M4 text), which is the old protocol over the same kind of link. The BLE row subtracts the packet link instead of the raw one, so the two are not the same subtraction, and the whole-image row is the figure for the whole VUB image.
 
 The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
 
