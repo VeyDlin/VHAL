@@ -1,5 +1,5 @@
 # Host tests of volume detection: the MBR and GPT partition tables of in-memory disk images, the partition block device, and
-# the file system probe. The header checks compile each public header alone, the refusal snippets check the compile-time
+# the file system probe. The FAT formatter is tested by mounting what it writes, on sparse and memory devices. The header checks compile each public header alone, the refusal snippets check the compile-time
 # messages, and the size measurement shows what a build pays for the schemes and probes it lists. The wiki snippets of the
 # folder are compiled as translation units.
 
@@ -26,6 +26,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/VolumeProbe.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Fat/FatInternal.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Fat/FatFileSystem.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Fat/FatFormat.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/ExFat/ExFatInternal.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/ExFat/ExFatFileSystem.h"
   INCLUDES

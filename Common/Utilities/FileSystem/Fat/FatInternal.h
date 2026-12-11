@@ -35,6 +35,93 @@ constexpr uint16 DefaultWriteDate = 0x5021;
 constexpr uint16 DefaultWriteTime = 0;
 
 
+// The boot sector, from "Boot Sector and BPB" of the FAT specification: the offsets of the BPB fields that every FAT type shares, then
+// the fields that only FAT32 has, and the extended fields of FAT12 and FAT16 and of FAT32 (which start at different offsets).
+constexpr uint32 BootSectorSignatureOffset = 510;
+constexpr uint8 BootSignatureByte0 = 0x55;
+constexpr uint8 BootSignatureByte1 = 0xAA;
+constexpr uint32 BootJumpOffset = 0;
+constexpr uint32 OemNameOffset = 3;
+constexpr uint32 BytesPerSectorOffset = 11;
+constexpr uint32 SectorsPerClusterOffset = 13;
+constexpr uint32 ReservedSectorsOffset = 14;
+constexpr uint32 FatCountOffset = 16;
+constexpr uint32 RootEntriesOffset = 17;
+constexpr uint32 TotalSectors16Offset = 19;
+constexpr uint32 MediaOffset = 21;
+constexpr uint32 FatSize16Offset = 22;
+constexpr uint32 SectorsPerTrackOffset = 24;
+constexpr uint32 HeadCountOffset = 26;
+constexpr uint32 HiddenSectorsOffset = 28;
+constexpr uint32 TotalSectors32Offset = 32;
+constexpr uint32 Fat1216ExtendedOffset = 36;
+constexpr uint32 Fat32FatSizeOffset = 36;
+constexpr uint32 Fat32FlagsOffset = 40;
+constexpr uint32 Fat32VersionOffset = 42;
+constexpr uint32 Fat32RootClusterOffset = 44;
+constexpr uint32 Fat32FsInfoOffset = 48;
+constexpr uint32 Fat32BackupBootOffset = 50;
+constexpr uint32 Fat32ExtendedOffset = 64;
+// The offsets of the extended fields, relative to the start of the extended block.
+constexpr uint32 ExtendedDriveNumberOffset = 0;
+constexpr uint32 ExtendedBootSignatureOffset = 2;
+constexpr uint32 ExtendedVolumeIdOffset = 3;
+constexpr uint32 ExtendedVolumeLabelOffset = 7;
+constexpr uint32 ExtendedFileSystemTypeOffset = 18;
+constexpr uint8 DefaultDriveNumber = 0x80;
+constexpr uint8 ExtendedBootSignature = 0x29;
+constexpr uint8 MediaFixedDisk = 0xF8;
+constexpr uint32 Fat1216ReservedSectors = 1;
+constexpr uint32 Fat32ReservedSectors = 32;
+constexpr uint32 Fat32FsInfoSector = 1;
+constexpr uint32 Fat32BackupBootSector = 6;
+constexpr uint32 Fat32BackupFsInfoSector = 7;
+constexpr uint32 Fat32RootCluster = 2;
+constexpr uint32 Fat32Flags = 0;
+constexpr uint32 Fat32Version = 0;
+constexpr uint16 BpbSectorsPerTrack = 63;
+constexpr uint16 BpbHeadCount = 255;
+
+
+// The FSInfo sector of FAT32, from "FSInfo Sector Structure" of the Microsoft FAT32 File System Specification: three signatures, then the
+// free cluster count and the next free cluster, which are hints. The mount checks the signatures and takes the hints only when they
+// are plausible; the module keeps the count up to date and writes it back, and the formatter writes the true values.
+constexpr uint32 FsInfoLeadSignature = 0x41615252;
+constexpr uint32 FsInfoStructureSignature = 0x61417272;
+constexpr uint32 FsInfoTrailSignature = 0xAA550000;
+constexpr uint32 FsInfoLeadSignatureOffset = 0;
+constexpr uint32 FsInfoStructureSignatureOffset = 484;
+constexpr uint32 FsInfoFreeCountOffset = 488;
+constexpr uint32 FsInfoNextFreeOffset = 492;
+constexpr uint32 FsInfoTrailSignatureOffset = 508;
+// The free count and the next free cluster are hints. A free count of 0xFFFFFFFF means that the count is not known, so a writer
+// that does not track it leaves that value; the FAT specification says the same of both fields.
+constexpr uint32 FsInfoUnknown = 0xFFFFFFFF;
+
+
+// The FAT entries of the reserved clusters 0 and 1, and the end-of-chain values, from "FAT Data Structure". Entry 0 holds the media
+// byte in its low eight bits and ones above it; entry 1 holds the clean-shutdown and error bits, which the formatter sets to clean.
+constexpr uint32 Fat12MediaEntry = 0xF00;
+constexpr uint32 Fat16MediaEntry = 0xFF00;
+constexpr uint32 Fat32MediaEntry = 0x0FFFFF00;
+constexpr uint32 Fat12CleanEntry = 0xFFF;
+constexpr uint32 Fat16CleanEntry = 0xFFFF;
+constexpr uint32 Fat32CleanEntry = 0x0FFFFFFF;
+constexpr uint32 Fat32EndOfChainEntry = 0x0FFFFFFF;
+constexpr uint32 FatEntryBytes32 = 4;
+constexpr uint32 FatEntryBytes16 = 2;
+
+
+// The cluster count that names each FAT type, from "FAT Type Determination": fewer than 4085 clusters is FAT12, fewer than 65525 is
+// FAT16, and anything more is FAT32. The cluster numbers of a volume run from 2 to count + 1, and the values from 0x0FFFFFF7 up are
+// marks, so the largest FAT32 count is 0x0FFFFFF5.
+constexpr uint32 MaxFat12Clusters = 4084;
+constexpr uint32 MinFat16Clusters = 4085;
+constexpr uint32 MaxFat16Clusters = 65524;
+constexpr uint32 MinFat32Clusters = 65525;
+constexpr uint32 MaxFat32Clusters = 0x0FFFFFF5;
+
+
 struct Layout {
 	FileSystemType type = FileSystemType::unknown;
 	uint32 bytesPerSector = 0;

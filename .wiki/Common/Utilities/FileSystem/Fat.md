@@ -72,9 +72,59 @@ A read-only mount option (`MountOptions::readOnly`) or a medium whose `IsReadOnl
 
 `Open` with `create`, `write`, `truncate` or `append` writes; the other calls are `Rename`, `Remove`, `MakeDirectory` and `RemoveDirectory`. A short name that already is a uniform-case 8.3 name is used as it is; every other name gets an 8.3 alias such as `LONGFI~1.TXT` and the long-name entries that carry the UTF-8 name. A directory grows by one cluster when its slots run out; the fixed root of FAT12 and FAT16 cannot grow and answers `noSpaceLeftOnDevice` when full.
 
-Both FAT copies are written for every FAT change: the first copy's sector is read, changed and written, then the other copies are written from the same sector. FSInfo is a hint only: the module neither trusts nor updates it.
+Both FAT copies are written for every FAT change: the first copy's sector is read, changed and written, then the other copies are written from the same sector. FSInfo (FAT32 only) is kept up to date. At mount the module checks its three signatures and reads the free cluster count and the next free hint; a count above the cluster count, or 0xFFFFFFFF, is unknown. Each allocation and free adjusts a known count in memory, and the module never scans the FAT to find one. `Sync` and `Unmount` write the count and the next free hint to the FSInfo sector only when they changed; an unknown count is written back as 0xFFFFFFFF.
 
 **Power-loss order.** The module writes a new data cluster first, then the FAT entry that links it, and the directory entry that publishes the new size and first cluster last. A shrink updates the directory entry before it frees the chain, and a delete marks the directory entry before it frees the chain. A write cut at any step therefore leaves the file old or new, never pointing at a cluster that the FAT can hand to another file. A cut can leave an allocated cluster that no entry refers to (a leak) and can leave the two FAT copies different; the mount reads the first copy. A rename writes the new entry and then deletes the old, so a cut can leave both names, which share one chain; it never cross-links. The tests cut a write at every step of an append, a truncate, a write into an empty file and a create, mount the image again, and require old or new, no cross-link, and a chain at least as long as the size.
+
+## Formatting
+
+`FatFileSystem<...>::Format(device, options)` writes an empty volume onto a block device, and `Volume<...>::Format<Module>(device, options)` calls it through the module the list names. The formatter is in `Utilities/FileSystem/Fat/FatFormat.h`. It is a static function, not a virtual of `IFileSystem`, so a build that only mounts links none of it.
+
+```cpp
+#include <Drivers/Memory/BlockDevice/IBlockDevice.h>
+#include <Utilities/FileSystem/Contract/Volume.h>
+#include <Utilities/FileSystem/Fat/FatFileSystem.h>
+#include <Utilities/FileSystem/Fat/FatFormat.h>
+
+ResultStatus FormatAndMount(IBlockDevice& disk) {
+	FatFormatOptions options;
+	options.volumeLabel = "DATA";
+	ResultStatus status = Volume<FatFileSystem<512>>::Format<FatFileSystem<512>>(disk, options);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	Volume<FatFileSystem<512>> volume;
+	return volume.Mount(disk);
+}
+```
+
+The block size of the device is the sector size: 512, 1024, 2048 or 4096 bytes. Any other size is `invalidParameter`.
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `type` | `automatic` | `fat12`, `fat16` or `fat32`, or automatic by the cluster count (below) |
+| `sectorsPerCluster` | 0 | 0 for the smallest cluster size that gives a safe count, or a power of two from 1 to 128 |
+| `fatCopies` | 2 | 1 or 2 |
+| `rootEntries` | 512 | The fixed root of FAT12 and FAT16: a multiple of the entries in a sector, from 1 to 65535. FAT32 has no fixed root and ignores it, but it is checked |
+| `volumeLabel` | empty | At most 11 characters of the 8.3 set. Lower-case letters are upper-cased. Empty writes `NO NAME` in the boot sector and no label entry |
+| `volumeSerialNumber` | 0 | The serial number of the boot sector. The formatter has no clock or random source, so the caller gives it |
+
+**The rule.** The formatter tries each cluster size from 1 to 128 sectors, the smallest first. At each size it takes the most clusters the device holds, with the FAT sized for them, and the type that count names: below 4085 clusters FAT12, below 65525 FAT16, else FAT32. A count is used only when it is at least 16 clusters away from each boundary (4085 and 65525), so another driver that counts a little differently agrees on the type. The ranges that are used are:
+
+| Type | Clusters | At one sector per cluster, 512-byte sectors, device blocks |
+|------|----------|----------|
+| FAT12 | 16 to 4069 | 51 to 4126 |
+| FAT16 | 4101 to 65509 | 4168 to 66054 |
+| FAT32 | 65541 to 0x0FFFFFF4 | 66599 to 272629780 |
+
+The BPB's total sector count ends at the last cluster, so the mount counts exactly the clusters that were written. The blocks past that count are not touched.
+
+**Refused**, all `invalidParameter` and before the first write: a block size the boot sector does not take, a copy count other than 1 or 2, a root entry count that is zero, too large or does not fill whole sectors, a label that is longer than 11 characters or holds a character outside the set, a cluster size that is not a power of two from 1 to 128, a device with no count in the range of any choice, and a device too small or too large for the requested type at the requested cluster size. A device that refuses a write returns its own error, for example `readOnly`, and the volume is then partly written.
+
+**What it writes.** The boot sector with its BPB and an empty boot code. For FAT32, the FSInfo sector with the true free count and next free cluster, and the backup boot sector and FSInfo sector at 6 and 7. The FAT copies, each with the reserved entries 0 and 1 (and the end-of-chain entry of the root cluster for FAT32) and every other entry zero. The fixed root of FAT12 and FAT16 or the root cluster of FAT32, empty, with a label entry when a label is given. Every sector before the data area is zeroed first, and the root cluster of FAT32 too, so the storage may hold anything before the format.
+
+The layout is the Microsoft FAT32 File System Specification, version 1.03: "Boot Sector and BPB", "FAT Data Structure", "FAT Directory Structure" and "FSInfo Sector Structure". The structures and offsets are those of `FatInternal.h`, which the module reads with.
 
 ## Malformed volumes
 
@@ -88,6 +138,6 @@ At run time, a cluster below 2 or past the cluster count, a free or bad next clu
 - The full FAT upcase table is not implemented: matching folds ASCII letters only. Non-ASCII names are compared byte for byte.
 - A long name is stored in `MaxNameBytes` UTF-8 bytes; a longer non-ASCII name cannot be matched and is reported truncated in a listing.
 - The module has no clock: a written entry gets 2020-01-01 00:00:00 as its modification time. A read reports the time that is on the disk.
-- FSInfo is ignored, so another driver may read a stale free count after this module writes.
+- The FSInfo count is exact only while it is known at mount. A volume whose count is unknown keeps it unknown, so a driver reading the count gets 0xFFFFFFFF there. The backup FSInfo sector (sector 7) is not written, so a driver that reads only the backup sees the count from the format.
 - While a file is open, `Remove`, `Rename`, `RemoveDirectory` of its directory and `Open` with `truncate` return `deviceOrResourceBusy`. The module refuses rather than silently invalidating the handle: the caller sees the busy status and closes the file. A directory that contains an open file cannot be removed or renamed, and an open directory handle blocks the removal of its directory.
 - `Fat12ImageBuilder` images mount with `MountOptions::readOnly`.
