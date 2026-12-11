@@ -686,6 +686,45 @@ EBDB_TEST(UsageTableWithRepeatedSegmentIsCorrupted) {
 }
 
 
+// Builds a store, patches its first usage entry in the newest commit, and reopens it: the reopen must refuse the table.
+template <typename Patch>
+void ReopenRefusesFirstUsageEntry(std::uint64_t seed, Patch&& patch) {
+	FaultInjectingFileSystem fileSystem(seed);
+	const Config config = SmallDatabaseConfig();
+	const TreeId tree = BuildStore(fileSystem, config, false);
+	EBDB_CHECK(tree != 0);
+	const RootSlots slots = FindRootSlots(fileSystem, config);
+	PatchPageOfNewestCommit(fileSystem, config, slots.usage, [&patch](std::span<uint8> page) {
+		// Payload: a 4-byte count, then 20-byte entries: sequence (8), live count (4), zeroed commit (8).
+		const std::size_t entry = storage::PageHeaderBytes + 4;
+		patch(page, entry);
+	});
+
+	std::vector<uint8> arena;
+	Result<Database> reopened = Reopen(fileSystem, config, arena);
+	EBDB_CHECK(!reopened.IsOk() && reopened.Error() == ResultStatus::dataCorrupted);
+}
+
+
+// Each usage entry is checked against its limit: a live count above the slots of a segment, a live segment that has a zeroed commit,
+// and a zeroed segment whose zeroed commit is after every commit. Each case reopens a store whose first entry was patched.
+EBDB_TEST(UsageEntriesOutsideTheirLimitsAreCorrupted) {
+	const std::size_t slotsPerSegment = SmallDatabaseConfig().segmentStore.segmentSize / SmallDatabaseConfig().segmentStore.pageSize;
+	ReopenRefusesFirstUsageEntry(115, [slotsPerSegment](std::span<uint8> page, std::size_t entry) {
+		EBDB_CHECK(LoadLittleEndian<uint32>(page, entry + 8) > 0);
+		StoreLittleEndian<uint32>(page, entry + 8, static_cast<uint32>(slotsPerSegment + 1));
+	});
+	ReopenRefusesFirstUsageEntry(116, [](std::span<uint8> page, std::size_t entry) {
+		EBDB_CHECK(LoadLittleEndian<uint32>(page, entry + 8) > 0);
+		StoreLittleEndian<uint64>(page, entry + 12, 1U);
+	});
+	ReopenRefusesFirstUsageEntry(117, [](std::span<uint8> page, std::size_t entry) {
+		StoreLittleEndian<uint32>(page, entry + 8, 0U);
+		StoreLittleEndian<uint64>(page, entry + 12, 0xFFFFFFFFU);
+	});
+}
+
+
 // A value of two overflow pages whose chunk length runs past its page. The store opens, and the read of the value must fail with
 // dataCorrupted, not return a short or wrong value.
 EBDB_TEST(OverflowChunkPastItsPageIsCorrupted) {
