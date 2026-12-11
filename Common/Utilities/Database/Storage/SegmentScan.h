@@ -70,20 +70,29 @@ inline uint64 SlotOffset(uint32 pageSize, uint64 slot) {
 }
 
 
-// A page verifies when its checksum matches, it is a data page, and it was written to the segment that holds it.
+// True for the page types a page slot may hold: data, overflow and usage pages. Commit records are checked separately.
+inline bool IsPageTypeByte(uint8 typeByte) {
+	return typeByte == static_cast<uint8>(PageType::data)
+		|| typeByte == static_cast<uint8>(PageType::overflow)
+		|| typeByte == static_cast<uint8>(PageType::usage);
+}
+
+
+// A page verifies when its checksum matches, it is a page type, and it was written to the segment that holds it.
 inline bool PageVerifies(std::span<const uint8> page, uint64 segmentSequence) {
 	if (!BlockChecksumMatches(page, PageChecksumOffset)) {
 		return false;
 	}
 	const PageHeader header = PageHeader::Decode(page);
-	if (header.type != PageType::data || header.segmentSequence != segmentSequence) {
+	if (!IsPageTypeByte(static_cast<uint8>(header.type)) || header.segmentSequence != segmentSequence) {
 		return false;
 	}
 	return header.payloadLength <= page.size() - PageHeaderBytes;
 }
 
 
-// Reads one anchor file. A missing or damaged anchor gives no value; an adapter error is passed on.
+// Reads one anchor file. A missing or damaged anchor gives no value; an adapter error is passed on. An anchor of another format version
+// fails with notSupported.
 inline Result<std::optional<Anchor>> ReadAnchorFile(
 	IFileSystem& fileSystem,
 	std::string_view directory,
@@ -115,6 +124,9 @@ inline Result<std::optional<Anchor>> ReadAnchorFile(
 	}
 	if (!*complete) {
 		return std::optional<Anchor> {};
+	}
+	if (HasOtherFormatVersion(scratch.first(AnchorBytes), AnchorMagic)) {
+		return ResultStatus::notSupported;
 	}
 	return Anchor::Decode(scratch.first(AnchorBytes));
 }
@@ -246,6 +258,9 @@ inline ResultStatus ScanSegment(ScanContext& context, FileHandle handle, uint64 
 	if (!*headerRead) {
 		return ResultStatus::ok;
 	}
+	if (HasOtherFormatVersion(context.pageBuffer.first(SegmentHeaderBytes), SegmentMagic)) {
+		return ResultStatus::notSupported;
+	}
 	const std::optional<SegmentHeader> header =
 		SegmentHeader::Decode(context.pageBuffer.first(SegmentHeaderBytes));
 	if (!header
@@ -269,7 +284,7 @@ inline ResultStatus ScanSegment(ScanContext& context, FileHandle handle, uint64 
 		}
 
 		const uint8 typeByte = context.pageBuffer[0];
-		if (typeByte == static_cast<uint8>(PageType::data)) {
+		if (IsPageTypeByte(typeByte)) {
 			if (!PageVerifies(context.pageBuffer, segmentSequence)) {
 				return ResultStatus::ok;
 			}

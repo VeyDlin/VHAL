@@ -1,5 +1,7 @@
 #include <Utilities/Database/BTree/Node.h>
+#include <Utilities/Database/BTree/Overflow.h>
 #include <Utilities/Database/Config.h>
+#include <Utilities/Database/DatabaseCleaning.h>
 #include <Utilities/Database/Database.h>
 #include <Utilities/Database/Storage/FileAccess.h>
 #include <Utilities/Database/Storage/FileNames.h>
@@ -73,6 +75,7 @@ struct EntrySite {
 struct RootSlots {
 	uint32 catalog = 0;
 	uint32 tree = 0;
+	uint32 usage = 0;
 };
 
 
@@ -88,18 +91,23 @@ void StoreLittleEndian(std::span<uint8> bytes, std::size_t offset, Integer value
 }
 
 
+// The newest segment is the highest sequence whose file exists. Retirement removes the oldest segments, so the files need not start at
+// sequence zero, and a gap below the newest one is not the end of the store.
 uint64 NewestSegment(IFileSystem& fileSystem) {
+	constexpr uint64 ProbedSequences = 512U;
 	uint64 newest = 0;
-	for (uint64 sequence = 0;; sequence++) {
+	for (uint64 sequence = 0; sequence < ProbedSequences; sequence++) {
 		const std::optional<storage::FileName> name = storage::SegmentFileName(sequence);
 		if (!name) {
 			break;
 		}
 		const Result<bool> exists = storage::PathExists(fileSystem, name->Text());
-		if (!exists.IsOk() || !*exists) {
+		if (!exists.IsOk()) {
 			break;
 		}
-		newest = sequence;
+		if (*exists) {
+			newest = sequence;
+		}
 	}
 	return newest;
 }
@@ -213,11 +221,79 @@ RootSlots FindRootSlots(IFileSystem& fileSystem, const Config& config) {
 
 	RootSlots slots;
 	slots.catalog = LoadLittleEndian<uint32>(root, 8);
+	// The usage reference follows the 12-byte catalog reference in the root payload.
+	slots.usage = LoadLittleEndian<uint32>(root, 12 + 8);
 	const std::span<const uint8> catalogPage = std::span<const uint8>(file).subspan((slots.catalog + 1) * pageSize, pageSize);
 	const EntrySite first = EntryOf(catalogPage, 0);
 	// A catalog value ends with the 12-byte root reference of its tree.
 	slots.tree = LoadLittleEndian<uint32>(catalogPage, first.valueOffset + first.valueLength - btree::ReferenceBytes + 8);
 	return slots;
+}
+
+
+// The slot of an overflow page that the newest commit wrote. The commit's pages are the slots just below its commit record.
+uint32 OverflowSlotOfNewestCommit(IFileSystem& fileSystem, const Config& config) {
+	const std::size_t pageSize = config.segmentStore.pageSize;
+	const uint64 segment = NewestSegment(fileSystem);
+	const std::optional<storage::FileName> name = storage::SegmentFileName(segment);
+	EBDB_CHECK(name.has_value());
+	if (!name) {
+		return 0;
+	}
+	const std::vector<uint8> file = ReadWholeFile(fileSystem, name->Text());
+	const NewestRecord record = FindNewestRecord(file, pageSize);
+	EBDB_CHECK(record.recordLength > 0 && record.slot >= record.pageCount);
+	for (std::size_t slot = record.slot - record.pageCount; slot < record.slot; slot++) {
+		const std::span<const uint8> page = std::span<const uint8>(file).subspan((slot + 1) * pageSize, pageSize);
+		const storage::PageHeader header = storage::PageHeader::Decode(page);
+		if (header.type == EBDB::PageType::overflow) {
+			return static_cast<uint32>(slot);
+		}
+	}
+	EBDB_CHECK(false);
+	return 0;
+}
+
+
+// Offset of the value of the first overflow descriptor in a node page, or nothing when the node holds none.
+std::optional<std::size_t> FirstDescriptorValueOffset(std::span<const uint8> page) {
+	const std::size_t count = LoadLittleEndian<uint16>(page, storage::PageHeaderBytes + btree::CountOffset);
+	std::size_t offset = storage::PageHeaderBytes + btree::NodeHeaderBytes;
+	for (std::size_t index = 0; index < count; index++) {
+		const std::size_t keyLength = LoadLittleEndian<uint16>(page, offset + btree::KeyLengthOffset);
+		const std::size_t rawValueLength = LoadLittleEndian<uint16>(page, offset + btree::ValueLengthOffset);
+		const std::size_t valueOffset = offset + btree::EntryHeaderBytes + keyLength;
+		const std::size_t valueLength = rawValueLength & btree::ValueLengthMask;
+		if ((rawValueLength & btree::OverflowFlag) != 0) {
+			return valueOffset;
+		}
+		offset = valueOffset + valueLength;
+	}
+	return std::nullopt;
+}
+
+
+// The slot of a data page of the newest commit that holds an overflow descriptor.
+uint32 DescriptorSlotOfNewestCommit(IFileSystem& fileSystem, const Config& config) {
+	const std::size_t pageSize = config.segmentStore.pageSize;
+	const uint64 segment = NewestSegment(fileSystem);
+	const std::optional<storage::FileName> name = storage::SegmentFileName(segment);
+	EBDB_CHECK(name.has_value());
+	if (!name) {
+		return 0;
+	}
+	const std::vector<uint8> file = ReadWholeFile(fileSystem, name->Text());
+	const NewestRecord record = FindNewestRecord(file, pageSize);
+	EBDB_CHECK(record.recordLength > 0 && record.slot >= record.pageCount);
+	for (std::size_t slot = record.slot - record.pageCount; slot < record.slot; slot++) {
+		const std::span<const uint8> page = std::span<const uint8>(file).subspan((slot + 1) * pageSize, pageSize);
+		const storage::PageHeader header = storage::PageHeader::Decode(page);
+		if (header.type == EBDB::PageType::data && FirstDescriptorValueOffset(page).has_value()) {
+			return static_cast<uint32>(slot);
+		}
+	}
+	EBDB_CHECK(false);
+	return 0;
 }
 
 
@@ -237,7 +313,14 @@ void InsertRows(Database& database, TreeId tree, const Config& config) {
 // Builds a store with one tree of RowCount rows, spread over several leaves. The last commit inserts a row that sorts
 // after all the others, so the path to it, the root, and the catalog are all rewritten in that commit. With
 // lastCreatesTree the last commit creates a second tree instead, which rewrites the catalog and leaves the tree alone.
-TreeId BuildStore(FaultInjectingFileSystem& fileSystem, const Config& config, bool lastCreatesTree, TreeId* createdSecond = nullptr) {
+TreeId BuildStore(
+	FaultInjectingFileSystem& fileSystem,
+	const Config& config,
+	bool lastCreatesTree,
+	TreeId* createdSecond = nullptr,
+	std::size_t lastValueBytes = 0)
+{
+	const std::string lastValue = lastValueBytes == 0 ? std::string("end") : std::string(lastValueBytes, 'z');
 	std::vector<uint8> arena(Database::RequiredArenaBytes(config), uint8 {0});
 	Result<Database> created = Database::Create(fileSystem, "", config, CorruptionIdentity, arena);
 	EBDB_CHECK(created.IsOk());
@@ -260,7 +343,7 @@ TreeId BuildStore(FaultInjectingFileSystem& fileSystem, const Config& config, bo
 			*createdSecond = *second;
 		}
 	} else {
-		EBDB_CHECK(created->Insert(*tree, Bytes("~last"), Bytes("end")) == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(*tree, Bytes("~last"), Bytes(lastValue)) == ResultStatus::ok);
 	}
 	EBDB_CHECK(created->Commit().IsOk());
 	return *tree;
@@ -575,6 +658,134 @@ EBDB_TEST(ReferenceToAnotherTreesNodeIsCorrupted) {
 	// The second tree reaches the same node through its own root.
 	Result<std::size_t> found = reopened->Find(second, Bytes("k000"), value);
 	EBDB_CHECK(!found.IsOk() && found.Error() == ResultStatus::dataCorrupted);
+}
+
+
+// The usage table is read at open. Two entries with the same segment sequence break the strictly increasing order that DecodeUsagePayload
+// requires, so the store refuses to open.
+EBDB_TEST(UsageTableWithRepeatedSegmentIsCorrupted) {
+	FaultInjectingFileSystem fileSystem(112);
+	const Config config = SmallDatabaseConfig();
+	const TreeId tree = BuildStore(fileSystem, config, false);
+	EBDB_CHECK(tree != 0);
+	const RootSlots slots = FindRootSlots(fileSystem, config);
+	PatchPageOfNewestCommit(fileSystem, config, slots.usage, [](std::span<uint8> page) {
+		// Payload: a 4-byte count, then 20-byte entries that start with the 8-byte segment sequence.
+		const std::size_t count = LoadLittleEndian<uint32>(page, storage::PageHeaderBytes);
+		EBDB_CHECK(count >= 2);
+		const std::size_t first = storage::PageHeaderBytes + 4;
+		const std::size_t second = first + 20;
+		for (std::size_t offset = 0; offset < 8; offset++) {
+			page[second + offset] = page[first + offset];
+		}
+	});
+
+	std::vector<uint8> arena;
+	Result<Database> reopened = Reopen(fileSystem, config, arena);
+	EBDB_CHECK(!reopened.IsOk() && reopened.Error() == ResultStatus::dataCorrupted);
+}
+
+
+// Builds a store, patches its first usage entry in the newest commit, and reopens it: the reopen must refuse the table.
+template <typename Patch>
+void ReopenRefusesFirstUsageEntry(std::uint64_t seed, Patch&& patch) {
+	FaultInjectingFileSystem fileSystem(seed);
+	const Config config = SmallDatabaseConfig();
+	const TreeId tree = BuildStore(fileSystem, config, false);
+	EBDB_CHECK(tree != 0);
+	const RootSlots slots = FindRootSlots(fileSystem, config);
+	PatchPageOfNewestCommit(fileSystem, config, slots.usage, [&patch](std::span<uint8> page) {
+		// Payload: a 4-byte count, then 20-byte entries: sequence (8), live count (4), zeroed commit (8).
+		const std::size_t entry = storage::PageHeaderBytes + 4;
+		patch(page, entry);
+	});
+
+	std::vector<uint8> arena;
+	Result<Database> reopened = Reopen(fileSystem, config, arena);
+	EBDB_CHECK(!reopened.IsOk() && reopened.Error() == ResultStatus::dataCorrupted);
+}
+
+
+// Each usage entry is checked against its limit: a live count above the slots of a segment, a live segment that has a zeroed commit,
+// and a zeroed segment whose zeroed commit is after every commit. Each case reopens a store whose first entry was patched.
+EBDB_TEST(UsageEntriesOutsideTheirLimitsAreCorrupted) {
+	const std::size_t slotsPerSegment = SmallDatabaseConfig().segmentStore.segmentSize / SmallDatabaseConfig().segmentStore.pageSize;
+	ReopenRefusesFirstUsageEntry(115, [slotsPerSegment](std::span<uint8> page, std::size_t entry) {
+		EBDB_CHECK(LoadLittleEndian<uint32>(page, entry + 8) > 0);
+		StoreLittleEndian<uint32>(page, entry + 8, static_cast<uint32>(slotsPerSegment + 1));
+	});
+	ReopenRefusesFirstUsageEntry(116, [](std::span<uint8> page, std::size_t entry) {
+		EBDB_CHECK(LoadLittleEndian<uint32>(page, entry + 8) > 0);
+		StoreLittleEndian<uint64>(page, entry + 12, 1U);
+	});
+	ReopenRefusesFirstUsageEntry(117, [](std::span<uint8> page, std::size_t entry) {
+		StoreLittleEndian<uint32>(page, entry + 8, 0U);
+		StoreLittleEndian<uint64>(page, entry + 12, 0xFFFFFFFFU);
+	});
+}
+
+
+// A value of two overflow pages whose chunk length runs past its page. The store opens, and the read of the value must fail with
+// dataCorrupted, not return a short or wrong value.
+EBDB_TEST(OverflowChunkPastItsPageIsCorrupted) {
+	FaultInjectingFileSystem fileSystem(113);
+	const Config config = SmallDatabaseConfig();
+	const TreeId tree = BuildStore(fileSystem, config, false, nullptr, 900U);
+	EBDB_CHECK(tree != 0);
+	const uint32 slot = OverflowSlotOfNewestCommit(fileSystem, config);
+	PatchPageOfNewestCommit(fileSystem, config, slot, [](std::span<uint8> page) {
+		// Overflow payload: a 2-byte key length, the key, the 12-byte next reference, then the 4-byte chunk length.
+		const std::size_t keyLength = LoadLittleEndian<uint16>(page, storage::PageHeaderBytes);
+		StoreLittleEndian<uint32>(page, storage::PageHeaderBytes + btree::OverflowChunkLengthOffset(keyLength), 0xFFFFFFFFU);
+	});
+
+	std::vector<uint8> arena;
+	Result<Database> reopened = Reopen(fileSystem, config, arena);
+	EBDB_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+	std::vector<uint8> value(config.maximumValueBytes);
+	Result<std::size_t> length = reopened->Find(tree, Bytes("~last"), value);
+	EBDB_CHECK(!length.IsOk() && length.Error() == ResultStatus::dataCorrupted);
+}
+
+
+// A descriptor whose total is larger than any value. Cleaning reads the value into a buffer sized by the total, so it must refuse the
+// descriptor first: the relocation returns dataCorrupted and does not size a span with the total.
+EBDB_TEST(OversizedDescriptorIsCorruptedWhenRelocated) {
+	FaultInjectingFileSystem fileSystem(114);
+	const Config config = SmallDatabaseConfig();
+	const TreeId tree = BuildStore(fileSystem, config, false, nullptr, 900U);
+	EBDB_CHECK(tree != 0);
+	// The victim is the head page of the chain: the walk of the chain then stops at once, and the bound is what must refuse the total.
+	std::array<uint8, btree::OverflowDescriptorBytes> descriptor {};
+	const uint32 leafSlot = DescriptorSlotOfNewestCommit(fileSystem, config);
+	PatchPageOfNewestCommit(fileSystem, config, leafSlot, [&descriptor](std::span<uint8> page) {
+		const std::optional<std::size_t> valueOffset = FirstDescriptorValueOffset(page);
+		EBDB_CHECK(valueOffset.has_value());
+		if (valueOffset) {
+			std::ranges::copy(page.subspan(*valueOffset, btree::OverflowDescriptorBytes), descriptor.begin());
+			StoreLittleEndian<uint32>(page, *valueOffset + btree::OverflowLengthOffset, 0xFFFFFFF0U);
+		}
+	});
+
+	std::vector<uint8> arena;
+	Result<Database> reopened = Reopen(fileSystem, config, arena);
+	EBDB_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*reopened);
+	const EBDB::PageAddress address = btree::DescriptorFirst(descriptor).address;
+	Result<EBDB::SlotInspection> inspection = core.store.InspectSlot(address, core.staging);
+	EBDB_CHECK(inspection.IsOk());
+	if (!inspection.IsOk()) {
+		return;
+	}
+	const std::span<const uint8> page = std::span<const uint8>(core.staging).first(inspection->info.payloadLength);
+	Result<EBDB::Detail::RelocationStatus> moved = EBDB::Detail::RelocateOverflowOf(core, address, inspection->info, page);
+	EBDB_CHECK(!moved.IsOk() && moved.Error() == ResultStatus::dataCorrupted);
 }
 
 

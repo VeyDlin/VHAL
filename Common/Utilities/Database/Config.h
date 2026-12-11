@@ -26,8 +26,24 @@ struct Config {
 	uint32 frameCount = 32U;
 	// Longest key in bytes. Keys compare byte by byte.
 	uint32 maximumKeyBytes = 64U;
-	// Longest value kept inline in a leaf. A longer value fails with invalidArgument until overflow pages exist.
+	// Longest value kept inline in a leaf. A longer value is stored in a chain of overflow pages.
 	uint32 maximumInlineValueBytes = 128U;
+	// Longest value of any kind, inline or in overflow pages.
+	uint32 maximumValueBytes = 4096U;
+	// Overflow pages one batch may write. A value needs one page per chunk of its bytes, so this bounds the batch's large values.
+	uint32 maximumOverflowPagesPerBatch = 8U;
+	// Segment files the store keeps at once, the open one included. The segment usage table holds one entry for each.
+	uint32 maximumSegments = 32U;
+	// Segments kept free for cleaning. A commit that adds live pages must leave this many free, after the segments it retires are counted.
+	// A commit that adds none (a delete, an update in place) may use them.
+	uint32 reservedSegments = 2U;
+	// Cleaning runs in a commit when fewer segments than this are free.
+	uint32 cleanThreshold = 4U;
+	// Live pages a commit relocates out of its victim segment outside pressure. Under pressure the victim is relocated whole, as far as the
+	// batch has room.
+	uint32 cleanPagesPerCommit = 4U;
+	// Snapshots open at once. A snapshot keeps the segments it reaches, so this bounds how much a reader can hold back.
+	uint32 maximumSnapshots = 8U;
 };
 
 

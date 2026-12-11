@@ -38,6 +38,22 @@ struct SegmentStoreArenaLayout {
 };
 
 
+// What one slot of a segment holds, as the cleaner sees it.
+enum class SlotKind : uint8 {
+	page,
+	record,
+	empty,
+};
+
+
+// The result of looking at a slot. A page carries its header, a commit record carries the slots it spans.
+struct SlotInspection {
+	SlotKind kind = SlotKind::empty;
+	PageInfo info {};
+	std::size_t recordSlots = 0;
+};
+
+
 // Append-only segment store. Created in a directory of the file system, recovered from it, and committed to one commit at a time.
 class SegmentStore {
 private:
@@ -59,6 +75,8 @@ private:
 	uint64 lastCommitSequence = 0;
 	uint32 lastCommitChecksum = 0;
 	std::size_t rootPayloadLength = 0;
+	// Where recovery starts, as the newest valid anchor records it. No segment before it is scanned, so one before it may be retired.
+	uint64 newestAnchorStart = 0;
 
 
 public:
@@ -96,13 +114,37 @@ public:
 	// Like ReadPage, and also returns what the page header records: its level, object, and the commit that wrote it.
 	inline Result<PageInfo> ReadPageWithInfo(PageAddress address, std::span<uint8> payloadOut);
 
+	// Looks at one slot the way the cleaner walks a closed segment: a page that verifies (its payload is copied out), the first slot of a
+	// commit record (with the slots the record spans), or a slot that holds nothing recovery reads. A page-type slot that does not verify
+	// fails with dataCorrupted.
+	inline Result<SlotInspection> InspectSlot(PageAddress address, std::span<uint8> payloadOut);
+
 	// Writes an anchor that makes the next recovery start at the current segment.
 	inline ResultStatus Checkpoint();
+
+	// Deletes a segment file. The caller guarantees that recovery never scans it and that no commit still reads it. The open segment cannot
+	// be deleted. A file that is already gone is not an error.
+	inline ResultStatus RemoveSegment(uint64 segmentSequence);
 
 	// Syncs and closes the open segment. The store refuses commits afterwards.
 	inline ResultStatus Close();
 
 	inline uint64 LastCommitSequence() const;
+
+	inline uint64 CurrentSegmentSequence() const;
+
+	// Slots of one segment that hold pages or commit records; the header page is not one of them.
+	inline uint32 SlotCount() const;
+
+	// The segment where recovery starts, as the newest valid anchor records it.
+	inline uint64 NewestAnchorStartSequence() const;
+
+	// The oldest segment file that may still exist, as the newest valid anchor records it. Recovery removes the files that are not
+	// in the usage table from this segment on.
+	inline uint64 OldestSegmentSequence() const;
+
+	// Records the oldest segment file that may exist before the next checkpoint's retirement. The next anchor carries it.
+	inline void SetOldestSegmentSequence(uint64 segmentSequence);
 
 	// Root payload of the last commit, valid until the next commit.
 	inline std::span<const uint8> RootPayload() const;
@@ -240,7 +282,8 @@ inline Result<SegmentStore> SegmentStore::Open(
 		return second.Error();
 	}
 
-	// The valid anchor with the higher sequence wins. A damaged one is ignored: the other is always a safe start.
+	// The valid anchor with the higher sequence wins. A damaged one is passed over. When one exists, it may have been the newer, so the
+	// valid one is used only if the segment it starts at is still there: retirement never removes that segment.
 	std::optional<Storage::Anchor> newest = *first;
 	if (*second && (!newest || (*second)->anchorSequence > newest->anchorSequence)) {
 		newest = *second;
@@ -251,11 +294,27 @@ inline Result<SegmentStore> SegmentStore::Open(
 	if (newest->pageSize != config.pageSize || newest->segmentSize != config.segmentSize) {
 		return ResultStatus::invalidArgument;
 	}
+	const bool damagedAnchor = (*firstExists && !*first) || (*secondExists && !*second);
+	if (damagedAnchor) {
+		std::optional<Storage::FileName> startName = Storage::SegmentFileName(newest->startSegmentSequence);
+		if (!startName) {
+			return ResultStatus::dataCorrupted;
+		}
+		const Storage::StorePath startPath = Storage::JoinPath(directory, startName->Text());
+		Result<bool> startExists = Storage::PathExists(fileSystem, startPath.Text());
+		if (!startExists) {
+			return startExists.Error();
+		}
+		if (!*startExists) {
+			return ResultStatus::dataCorrupted;
+		}
+	}
 
 	store.storeIdentity = newest->storeIdentity;
 	store.anchorSequence = newest->anchorSequence;
 	store.oldestSegmentSequence = newest->oldestSegmentSequence;
 	store.rootPayloadLength = newest->rootPayloadLength;
+	store.newestAnchorStart = newest->startSegmentSequence;
 	std::ranges::copy(
 		std::span<const uint8>(newest->rootPayload).first(newest->rootPayloadLength),
 		store.rootBuffer.begin());
@@ -316,6 +375,13 @@ inline Result<SegmentStore> SegmentStore::Open(
 	ResultStatus started = store.StartSegment(segmentSequence);
 	if (started != ResultStatus::ok) {
 		return started;
+	}
+	// The anchor starts recovery at the open segment, so the segments before it, the torn tail among them, are never scanned again.
+	// Retirement after this point never deletes a segment that recovery scans, and the sweep of the database may remove the others.
+	ResultStatus anchored = store.Checkpoint();
+	if (anchored != ResultStatus::ok) {
+		store.Close();
+		return anchored;
 	}
 	return store;
 }
@@ -463,6 +529,77 @@ inline Result<PageInfo> SegmentStore::ReadPageWithInfo(PageAddress address, std:
 }
 
 
+inline Result<SlotInspection> SegmentStore::InspectSlot(PageAddress address, std::span<uint8> payloadOut) {
+	if (address.slot >= SlotsPerSegment()) {
+		return ResultStatus::invalidArgument;
+	}
+	std::optional<Storage::FileName> name = Storage::SegmentFileName(address.segmentSequence);
+	if (!name) {
+		return ResultStatus::invalidArgument;
+	}
+	const Storage::StorePath path = Storage::JoinPath(DirectoryText(), name->Text());
+	Result<bool> exists = Storage::PathExists(*fileSystem, path.Text());
+	if (!exists) {
+		return exists.Error();
+	}
+	if (!*exists) {
+		return ResultStatus::notFound;
+	}
+
+	FileHandle handle;
+	ResultStatus opened = fileSystem->Open(path.Text(), OpenMode::read, handle);
+	if (opened != ResultStatus::ok) {
+		return opened;
+	}
+	Result<bool> complete = Storage::ReadFully(*fileSystem, handle, Storage::SlotOffset(config.pageSize, address.slot), pageBuffer);
+	ResultStatus closed = fileSystem->Close(handle);
+	if (!complete) {
+		return complete.Error();
+	}
+	if (closed != ResultStatus::ok) {
+		return closed;
+	}
+
+	SlotInspection inspection;
+	if (!*complete) {
+		return inspection;
+	}
+	const uint8 typeByte = pageBuffer[0];
+	if (Storage::IsPageTypeByte(typeByte)) {
+		if (!Storage::PageVerifies(pageBuffer, address.segmentSequence)) {
+			return ResultStatus::dataCorrupted;
+		}
+		const Storage::PageHeader header = Storage::PageHeader::Decode(pageBuffer);
+		if (header.payloadLength > payloadOut.size()) {
+			return ResultStatus::invalidArgument;
+		}
+		std::ranges::copy(
+			std::span<const uint8>(pageBuffer).subspan(Storage::PageHeaderBytes, header.payloadLength),
+			payloadOut.begin());
+		inspection.kind = SlotKind::page;
+		inspection.info.type = header.type;
+		inspection.info.level = header.level;
+		inspection.info.objectId = header.objectId;
+		inspection.info.commitSequence = header.commitSequence;
+		inspection.info.payloadLength = header.payloadLength;
+		return inspection;
+	}
+	if (typeByte == Storage::CommitRecordTypeByte) {
+		const std::size_t recordLength = ByteConverter::Get<uint32, ByteOrder::little>(pageBuffer, 4);
+		if (recordLength < Storage::CommitRecordHeaderBytes) {
+			return inspection;
+		}
+		const std::size_t recordSlots = Storage::CeilingDivide(recordLength, config.pageSize);
+		if (static_cast<std::size_t>(address.slot) + recordSlots > SlotsPerSegment()) {
+			return inspection;
+		}
+		inspection.kind = SlotKind::record;
+		inspection.recordSlots = recordSlots;
+	}
+	return inspection;
+}
+
+
 inline ResultStatus SegmentStore::Checkpoint() {
 	if (!usable) {
 		return ResultStatus::ioError;
@@ -491,7 +628,48 @@ inline ResultStatus SegmentStore::Checkpoint() {
 		return written;
 	}
 	anchorSequence = anchor.anchorSequence;
+	newestAnchorStart = currentSegmentSequence;
 	return ResultStatus::ok;
+}
+
+
+inline ResultStatus SegmentStore::RemoveSegment(uint64 segmentSequence) {
+	if (!usable) {
+		return ResultStatus::ioError;
+	}
+	if (writerOpen && segmentSequence == currentSegmentSequence) {
+		return ResultStatus::invalidArgument;
+	}
+	std::optional<Storage::FileName> name = Storage::SegmentFileName(segmentSequence);
+	if (!name) {
+		return ResultStatus::invalidArgument;
+	}
+	const Storage::StorePath path = Storage::JoinPath(DirectoryText(), name->Text());
+	ResultStatus removed = fileSystem->Remove(path.Text());
+	if (removed == ResultStatus::noSuchFileOrDirectory) {
+		return ResultStatus::ok;
+	}
+	return removed;
+}
+
+
+inline uint64 SegmentStore::CurrentSegmentSequence() const {
+	return currentSegmentSequence;
+}
+
+
+inline uint64 SegmentStore::NewestAnchorStartSequence() const {
+	return newestAnchorStart;
+}
+
+
+inline uint64 SegmentStore::OldestSegmentSequence() const {
+	return oldestSegmentSequence;
+}
+
+
+inline void SegmentStore::SetOldestSegmentSequence(uint64 segmentSequence) {
+	oldestSegmentSequence = segmentSequence;
 }
 
 
@@ -558,6 +736,11 @@ inline std::string_view SegmentStore::DirectoryText() const {
 
 inline uint32 SegmentStore::SlotsPerSegment() const {
 	return config.segmentSize / config.pageSize - 1;
+}
+
+
+inline uint32 SegmentStore::SlotCount() const {
+	return SlotsPerSegment();
 }
 
 

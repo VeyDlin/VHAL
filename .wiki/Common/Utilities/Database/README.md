@@ -82,7 +82,12 @@ configuration. Both take the arena that the database lives in.
 | `maximumInlineValueBytes` | 128 | Longest value, at least 78. |
 
 `LayoutFor` checks the whole configuration. A geometry that cannot hold the largest batch the frame count allows is refused with
-`invalidArgument`.
+`invalidArgument`. So is a `maximumValueBytes` whose overflow chain needs more pages than `maximumOverflowPagesPerBatch`: such a
+configuration has no arena, and `Create` fails.
+
+`Commit` returns a `CommitReceipt`. Its `retirementFailed` field is set when the commit is durable but the file system refused the removal
+of a segment it retired. The database stays usable, and the next `Open` removes the file. Format.md, "Retirement and Admission", has the
+details.
 
 ---
 
@@ -123,7 +128,8 @@ pages in the cache fails the write with `outOfMemory`, before anything changes, 
 - `Find(tree, key, valueOut)` returns the value length, or `notFound`.
 - `FindTree(name)` returns the tree id.
 - `OpenSnapshot()` gives a `Snapshot` of the last commit. A snapshot keeps reading the same rows after later commits, because a commit
-  never rewrites a page an earlier commit wrote.
+  never rewrites a page an earlier commit wrote. At most `Config::maximumSnapshots` (8 by default) snapshots are open at once; the next
+  `OpenSnapshot()` fails with `tooManyTransactions`. An open snapshot holds back the segments it reaches (see Format.md).
 - `OpenCursor(tree, startKey, endKey, workspace)` walks rows forward from `startKey` up to `endKey` (exclusive). `Next(keyOut, valueOut)`
   returns the next row's lengths, or nothing at the end. The cursor keeps its position as a key, so the tree may change between calls.
 
@@ -179,18 +185,24 @@ The crash sweep in `.test/TestBTreeCrashHarness.cpp` cuts power at every I/O ste
 | `tooManyTransactions` | `Begin` while a batch is open. |
 | `fileExists` | `Create` over an existing store. |
 | `noSuchFileOrDirectory` | `Open` of a directory that holds no store. |
-| `filled` | More segments than the seven-digit segment names allow. |
+| `filled` | The store has no room for the commit: a commit that grows the live pages would leave fewer than `reservedSegments` free, or the segment table would pass `maximumSegments`. Nothing is written; a commit that deletes or updates in place may still succeed. |
+| `notSupported` | A segment or anchor of another format version. |
 
 ---
 
 ## Limits
 
-- Keys: 0 to `maximumKeyBytes` bytes. Values: 0 to `maximumInlineValueBytes` bytes. There are no overflow pages.
+- Keys: 0 to `maximumKeyBytes` bytes. Values: 0 to `maximumValueBytes` bytes. A value longer than `maximumInlineValueBytes` is kept in
+  overflow pages, at most `maximumOverflowPagesPerBatch` of them per batch.
+- Segments: `maximumSegments` segment files at most, the open one included (default 32). `reservedSegments` (default 2) stay free for
+  cleaning, and `cleanThreshold` (default 4) starts cleaning. Segments that hold no live page are deleted once no snapshot reaches them.
 - Tree names: 1 to 64 bytes.
 - Segment sequences: up to 36^7 - 1 (78364164095).
 - Tree depth: at most 16 levels, so a search visits at most 17 nodes.
 - Keys compare as unsigned bytes, lexicographically, shorter first.
-- No deletion of segments yet: the store grows until cleaning exists.
+- Writable bound: with the defaults a growing commit is refused once 30 of the 32 segments hold data, about 30 × 63 = 1890 live pages.
+  Below that, deletes and updates keep working while cleaning moves live pages out of the emptiest segments. Format.md, "Retirement and
+  Admission", gives the rules.
 
 ---
 
@@ -201,14 +213,14 @@ The tests are in `Common/Utilities/Database/.test/` and run as the label `Databa
 
 | File | Checks | Time (gate build) |
 |---|---|---|
-| `TestCrc32c.cpp` | CRC-32C check value, continuation, bit flips, the table engine against the bitwise one | 0.08 s |
-| `TestFileNames.cpp` | Segment and anchor names, base-36 digits, parsing | <0.1 s |
-| `TestSegmentStore.cpp` | Commits across reopen, arena sizes, anchors and fallback, the commit chain, page checksums, refusals | 0.22 s |
-| `TestBTree.cpp` | Named trees, rows, splits, range scans, drain, snapshots, frame shortage, refused arguments, batches | 0.24 s |
-| `TestBTreeModel.cpp` | Random batches over two trees against an ordered map, six seeds | 0.14 s |
-| `TestBTreeCorruption.cpp` | Eleven damaged-store cases, each checked against a repaired-control test | 0.23 s |
-| `TestCrashHarness.cpp` | Segment store power-cut sweep, 12 seeds | 6.82 s (3883 runs) |
-| `TestBTreeCrashHarness.cpp` | Database power-cut sweep, 4 seeds | 1.06 s (760 runs) |
+| `TestCrc32c.cpp` | CRC-32C check value, continuation, bit flips, the table engine against the bitwise one | 0.20 s |
+| `TestFileNames.cpp` | Segment and anchor names, base-36 digits, parsing | 0.15 s |
+| `TestSegmentStore.cpp` | Commits across reopen, arena sizes, anchors and fallback, the commit chain, page checksums, refusals | 0.14 s |
+| `TestBTree.cpp` | Named trees, rows, splits, range scans, drain, snapshots, frame shortage, refused arguments, batches, a store filled to `filled` and cleaned under deletes and updates, overflow values through replacement, cleaning and reopen | 1.73 s |
+| `TestBTreeModel.cpp` | Random batches over two trees against an ordered map, six seeds; one value in four is an overflow value | 0.41 s |
+| `TestBTreeCorruption.cpp` | Ten damaged-store cases (usage table and overflow chain included), each checked against a repaired-control test | 1.17 s |
+| `TestCrashHarness.cpp` | Segment store power-cut sweep, 12 seeds | 24.77 s |
+| `TestBTreeCrashHarness.cpp` | Database power-cut sweep, 4 seeds, one value in four overflow-sized | 7.09 s |
 
 The support headers are `DatabaseTest.h` (runner and checks), `DatabaseSupport.h` (geometry, random source, full tree read) and
 `FaultInjectingFileSystem.h` (an `IFileSystem` in RAM with power-cut injection).

@@ -72,6 +72,10 @@ private:
 
 
 public:
+	// Test setup: while set, every removal fails with ioError and removes nothing.
+	bool refuseRemovals = false;
+
+
 	inline explicit FaultInjectingFileSystem(uint64 randomSeed) :
 		random(randomSeed)
 	{
@@ -380,6 +384,10 @@ public:
 
 
 	inline ResultStatus Remove(std::string_view path) override {
+		// A refused removal removes nothing and is not a step: the medium says no, and the power stays on.
+		if (refuseRemovals) {
+			return ResultStatus::ioError;
+		}
 		const StepOutcome outcome = Step();
 		if (outcome == StepOutcome::powerOff) {
 			return ResultStatus::ioError;
