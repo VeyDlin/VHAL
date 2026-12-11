@@ -60,3 +60,5 @@ vhal_fail(
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Periphery")
+
+vhal_size(size/Size.cmake FORBID abort "__throw_*")
