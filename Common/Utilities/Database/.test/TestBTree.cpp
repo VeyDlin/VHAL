@@ -643,10 +643,10 @@ EBDB_TEST(FilledStoreCleansItselfWithoutWedging) {
 		}
 	}
 
-	std::fprintf(stderr, "WEDGE filledFirst=%d filledRows=%zu deleted=%zu deleteRefused=%zu updates=%zu updateRefused=%zu inserted=%zu peak=%zu other=%zu\n",
-		filledFirst ? 1 : 0, filledRows, deleted, deleteRefused, updates, updateRefused, inserted, peakSegments, otherStatuses);
 	EBDB_CHECK(filledFirst);
+	EBDB_CHECK(deleted > filledRows / 2);
 	EBDB_CHECK(deleteRefused == 0);
+	EBDB_CHECK(updateRefused == 0);
 	EBDB_CHECK(updates == 500);
 	EBDB_CHECK(inserted > 0);
 	EBDB_CHECK(insertFilled);
