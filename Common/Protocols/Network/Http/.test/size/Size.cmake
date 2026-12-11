@@ -20,6 +20,7 @@ file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 vhalSizeFloatFlags(probeFloatFlags cortex-m4)
 set(probeFlags -std=gnu++23 -mcpu=cortex-m4 -mthumb ${probeFloatFlags} -fno-rtti -fno-exceptions -Os -Wall -Wextra -Werror)
 set(probeIncludes
+  -I "${sizeDir}/shim"
   -I "${VHAL_ROOT}/Common"
   -I "${VHAL_ROOT}/Periphery")
 
@@ -93,6 +94,41 @@ message("HTTP server, one GET route, -Os for Cortex-M4 (text, data, bss):")
 sizeRow(probe text data bss)
 sizeRow(ServerOneRoute "${text}" "${data}" "${bss}")
 
+# The server with one HTTP route and one WebSocket route: the upgrade, the session pool and the loop that steps the sessions.
+set(webSocketProbeSource "${sizeDir}/ServerWebSocketRoute.cpp")
+set(webSocketProbeObject "${VHAL_WORK_DIR}/ServerWebSocketRoute.o")
+
+execute_process(
+  COMMAND "${VHAL_ARM_CXX}" ${probeFlags} ${probeIncludes} -c -o "${webSocketProbeObject}" "${webSocketProbeSource}"
+  RESULT_VARIABLE webSocketBuildResult
+  ERROR_VARIABLE webSocketBuildErr
+  OUTPUT_QUIET)
+if(NOT webSocketBuildResult EQUAL 0)
+  message("${webSocketBuildErr}")
+  message(FATAL_ERROR "BUILD FAILED: ServerWebSocketRoute")
+endif()
+
+execute_process(
+  COMMAND "${VHAL_ARM_SIZE}" --format=berkeley "${webSocketProbeObject}"
+  RESULT_VARIABLE webSocketSizeResult
+  OUTPUT_VARIABLE webSocketSizeOut
+  ERROR_QUIET)
+if(NOT webSocketSizeResult EQUAL 0)
+  message(FATAL_ERROR "${VHAL_ARM_SIZE} could not read ${webSocketProbeObject}")
+endif()
+
+string(REPLACE "\r" "" webSocketSizeOut "${webSocketSizeOut}")
+string(STRIP "${webSocketSizeOut}" webSocketSizeOut)
+string(REGEX MATCH "[^\n]*$" webSocketLastLine "${webSocketSizeOut}")
+string(STRIP "${webSocketLastLine}" webSocketLastLine)
+string(REGEX REPLACE "[ \t]+" ";" webSocketFields "${webSocketLastLine}")
+list(GET webSocketFields 0 webSocketText)
+list(GET webSocketFields 1 webSocketData)
+list(GET webSocketFields 2 webSocketBss)
+
+message("HTTP server, one GET route and one WebSocket route, -Os for Cortex-M4 (text, data, bss):")
+sizeRow(ServerWebSocketRoute "${webSocketText}" "${webSocketData}" "${webSocketBss}")
+
 # The image: the probe is linked with its entry kept and SizeMain.cpp, and the forbidden symbols of the test are checked on it.
 set(mainObject "${VHAL_WORK_DIR}/SizeMain.o")
 execute_process(
@@ -108,3 +144,7 @@ endif()
 vhalSizeEntrySymbol(entrySymbol "${probeObject}" ProbeRun)
 vhalSizeLinkRoots(imageSize "ServerOneRoute" "-Os;-mcpu=cortex-m4;-mthumb;${probeFloatFlags}" "${entrySymbol}"
   "${VHAL_WORK_DIR}/SizeMain.o" "${probeObject}")
+
+vhalSizeEntrySymbol(webSocketEntrySymbol "${webSocketProbeObject}" ProbeRun)
+vhalSizeLinkRoots(webSocketImageSize "ServerWebSocketRoute" "-Os;-mcpu=cortex-m4;-mthumb;${probeFloatFlags}" "${webSocketEntrySymbol}"
+  "${VHAL_WORK_DIR}/SizeMain.o" "${webSocketProbeObject}")
