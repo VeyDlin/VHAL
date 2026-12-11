@@ -315,7 +315,12 @@ inline Result<RelocationStatus> RelocateOverflowOf(DatabaseCore& core, PageAddre
 		return RelocationStatus::unreached;
 	}
 
+	// A total above the largest value is corrupt. It must be refused before it sizes the span: a span past the buffer is undefined
+	// behaviour, and the length check of the reader compares the span with the total it was built from, so it cannot catch this.
 	const std::size_t total = BTree::DescriptorTotal(descriptor);
+	if (total > core.config.maximumValueBytes) {
+		return ResultStatus::dataCorrupted;
+	}
 	Result<std::size_t> read = BTree::ReadOverflowValue(context, descriptor, key, core.valueBuffer.first(total));
 	if (!read) {
 		return read.Error();

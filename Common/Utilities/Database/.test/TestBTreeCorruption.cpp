@@ -1,6 +1,7 @@
 #include <Utilities/Database/BTree/Node.h>
 #include <Utilities/Database/BTree/Overflow.h>
 #include <Utilities/Database/Config.h>
+#include <Utilities/Database/DatabaseCleaning.h>
 #include <Utilities/Database/Database.h>
 #include <Utilities/Database/Storage/FileAccess.h>
 #include <Utilities/Database/Storage/FileNames.h>
@@ -246,6 +247,48 @@ uint32 OverflowSlotOfNewestCommit(IFileSystem& fileSystem, const Config& config)
 		const std::span<const uint8> page = std::span<const uint8>(file).subspan((slot + 1) * pageSize, pageSize);
 		const storage::PageHeader header = storage::PageHeader::Decode(page);
 		if (header.type == EBDB::PageType::overflow) {
+			return static_cast<uint32>(slot);
+		}
+	}
+	EBDB_CHECK(false);
+	return 0;
+}
+
+
+// Offset of the value of the first overflow descriptor in a node page, or nothing when the node holds none.
+std::optional<std::size_t> FirstDescriptorValueOffset(std::span<const uint8> page) {
+	const std::size_t count = LoadLittleEndian<uint16>(page, storage::PageHeaderBytes + btree::CountOffset);
+	std::size_t offset = storage::PageHeaderBytes + btree::NodeHeaderBytes;
+	for (std::size_t index = 0; index < count; index++) {
+		const std::size_t keyLength = LoadLittleEndian<uint16>(page, offset + btree::KeyLengthOffset);
+		const std::size_t rawValueLength = LoadLittleEndian<uint16>(page, offset + btree::ValueLengthOffset);
+		const std::size_t valueOffset = offset + btree::EntryHeaderBytes + keyLength;
+		const std::size_t valueLength = rawValueLength & btree::ValueLengthMask;
+		if ((rawValueLength & btree::OverflowFlag) != 0) {
+			return valueOffset;
+		}
+		offset = valueOffset + valueLength;
+	}
+	return std::nullopt;
+}
+
+
+// The slot of a data page of the newest commit that holds an overflow descriptor.
+uint32 DescriptorSlotOfNewestCommit(IFileSystem& fileSystem, const Config& config) {
+	const std::size_t pageSize = config.segmentStore.pageSize;
+	const uint64 segment = NewestSegment(fileSystem);
+	const std::optional<storage::FileName> name = storage::SegmentFileName(segment);
+	EBDB_CHECK(name.has_value());
+	if (!name) {
+		return 0;
+	}
+	const std::vector<uint8> file = ReadWholeFile(fileSystem, name->Text());
+	const NewestRecord record = FindNewestRecord(file, pageSize);
+	EBDB_CHECK(record.recordLength > 0 && record.slot >= record.pageCount);
+	for (std::size_t slot = record.slot - record.pageCount; slot < record.slot; slot++) {
+		const std::span<const uint8> page = std::span<const uint8>(file).subspan((slot + 1) * pageSize, pageSize);
+		const storage::PageHeader header = storage::PageHeader::Decode(page);
+		if (header.type == EBDB::PageType::data && FirstDescriptorValueOffset(page).has_value()) {
 			return static_cast<uint32>(slot);
 		}
 	}
@@ -666,6 +709,44 @@ EBDB_TEST(OverflowChunkPastItsPageIsCorrupted) {
 	std::vector<uint8> value(config.maximumValueBytes);
 	Result<std::size_t> length = reopened->Find(tree, Bytes("~last"), value);
 	EBDB_CHECK(!length.IsOk() && length.Error() == ResultStatus::dataCorrupted);
+}
+
+
+// A descriptor whose total is larger than any value. Cleaning reads the value into a buffer sized by the total, so it must refuse the
+// descriptor first: the relocation returns dataCorrupted and does not size a span with the total.
+EBDB_TEST(OversizedDescriptorIsCorruptedWhenRelocated) {
+	FaultInjectingFileSystem fileSystem(114);
+	const Config config = SmallDatabaseConfig();
+	const TreeId tree = BuildStore(fileSystem, config, false, nullptr, 900U);
+	EBDB_CHECK(tree != 0);
+	// The victim is the head page of the chain: the walk of the chain then stops at once, and the bound is what must refuse the total.
+	std::array<uint8, btree::OverflowDescriptorBytes> descriptor {};
+	const uint32 leafSlot = DescriptorSlotOfNewestCommit(fileSystem, config);
+	PatchPageOfNewestCommit(fileSystem, config, leafSlot, [&descriptor](std::span<uint8> page) {
+		const std::optional<std::size_t> valueOffset = FirstDescriptorValueOffset(page);
+		EBDB_CHECK(valueOffset.has_value());
+		if (valueOffset) {
+			std::ranges::copy(page.subspan(*valueOffset, btree::OverflowDescriptorBytes), descriptor.begin());
+			StoreLittleEndian<uint32>(page, *valueOffset + btree::OverflowLengthOffset, 0xFFFFFFF0U);
+		}
+	});
+
+	std::vector<uint8> arena;
+	Result<Database> reopened = Reopen(fileSystem, config, arena);
+	EBDB_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*reopened);
+	const EBDB::PageAddress address = btree::DescriptorFirst(descriptor).address;
+	Result<EBDB::SlotInspection> inspection = core.store.InspectSlot(address, core.staging);
+	EBDB_CHECK(inspection.IsOk());
+	if (!inspection.IsOk()) {
+		return;
+	}
+	const std::span<const uint8> page = std::span<const uint8>(core.staging).first(inspection->info.payloadLength);
+	Result<EBDB::Detail::RelocationStatus> moved = EBDB::Detail::RelocateOverflowOf(core, address, inspection->info, page);
+	EBDB_CHECK(!moved.IsOk() && moved.Error() == ResultStatus::dataCorrupted);
 }
 
 
