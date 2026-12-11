@@ -2,6 +2,7 @@
 #include <Drivers/Memory/BlockDevice/IBlockDevice.h>
 #include <Utilities/FileSystem/Contract/FileSystemTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
+#include <Utilities/FileSystem/Fat/FatFormat.h>
 #include <Utilities/FileSystem/Fat/FatInternal.h>
 #include <Utilities/FileSystem/Volume/FatBootSectorProbe.h>
 #include <Utilities/FileSystem/Volume/VolumeType.h>
@@ -144,6 +145,13 @@ private:
 
 
 public:
+	// Writes an empty FAT volume onto device, of the type the options name or the type the cluster count gives. The formatter is not a
+	// virtual of IFileSystem: a build that never calls Format links none of the formatter. Volume::Format calls this.
+	static ResultStatus Format(IBlockDevice& device, const FatFormatOptions& options) {
+		return FatFormat::Format(device, options);
+	}
+
+
 	ResultStatus Mount(IBlockDevice& volume, MountOptions options = {}) override {
 		if (mounted) {
 			return ResultStatus::deviceOrResourceBusy;
