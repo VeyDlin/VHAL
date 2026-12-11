@@ -144,6 +144,25 @@ private:
 	[[no_unique_address]] std::conditional_t<CacheFatSector, FatSectorCacheState, NoFatSectorCache> fatSectorCache{};
 
 
+	// The FSInfo hints of FAT32 ("FSInfo Sector Structure" of the FAT specification), kept by a writable build only. sectorIndex names the
+	// FSInfo sector, or is 0 when the volume has none or its signatures do not match. freeClusterCount is the count while it is known, and
+	// FatInternal::FsInfoUnknown otherwise: every allocation and free adjusts a known count. changed says that the count or the next free
+	// hint moved since the sector was last written, so a flush writes it only then.
+	struct FsInfoState {
+		uint32 sectorIndex = 0;
+		uint32 freeClusterCount = FatInternal::FsInfoUnknown;
+		bool changed = false;
+	};
+
+
+	// The FSInfo state of a build that never writes: an empty type, so the read-only build carries no hints.
+	struct NoFsInfoState {
+	};
+
+
+	[[no_unique_address]] std::conditional_t<Writable, FsInfoState, NoFsInfoState> fsInfo{};
+
+
 public:
 	// Writes an empty FAT volume onto device, of the type the options name or the type the cluster count gives. The formatter is not a
 	// virtual of IFileSystem: a build that never calls Format links none of the formatter. Volume::Format calls this.
@@ -240,12 +259,22 @@ public:
 			return protection;
 		}
 
+		uint32 fsInfoHint = ByteOrderCodec::Get<uint16, ByteOrder::little>(sector, FatInternal::Fat32FsInfoOffset);
 		layout = parsed;
 		readOnly = options.readOnly || protection == ResultStatus::readOnly;
 		files = {};
 		directories = {};
 		device = &volume;
 		mounted = true;
+		if constexpr (Writable) {
+			status = LoadFsInfo(fsInfoHint);
+			if (status != ResultStatus::ok) {
+				mounted = false;
+				device = nullptr;
+				return status;
+			}
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -255,12 +284,18 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		// The volume is released even when the hints could not be written, and the write's status is returned.
+		ResultStatus flush = ResultStatus::ok;
+		if constexpr (Writable) {
+			flush = FlushFsInfo();
+		}
+
 		InvalidateFatSector();
 		files = {};
 		directories = {};
 		mounted = false;
 		device = nullptr;
-		return ResultStatus::ok;
+		return flush;
 	}
 
 
@@ -496,6 +531,10 @@ public:
 		FileSlot* file = FindFile(handle);
 		if (file == nullptr) {
 			return ResultStatus::badFileNumber;
+		}
+
+		if constexpr (Writable) {
+			return FlushFsInfo();
 		}
 
 		return ResultStatus::ok;
@@ -1201,6 +1240,101 @@ private:
 	}
 
 
+	// Reads the FSInfo sector at the mount. The hints are taken only when the sector's three signatures match and the sector lies
+	// before the data area; otherwise the volume has no hints to keep, and nothing is written to the FSInfo sector. A free count above
+	// the cluster count is not trusted and stays unknown. The next free hint is used only when it names a data cluster.
+	ResultStatus LoadFsInfo(uint32 fsInfoSector) {
+		if constexpr (Writable) {
+			fsInfo = FsInfoState{};
+			if (layout.type != FileSystemType::fat32 || fsInfoSector == 0 || fsInfoSector >= layout.reservedSectors) {
+				return ResultStatus::ok;
+			}
+
+			ResultStatus status = ReadSector(fsInfoSector);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (ByteOrderCodec::Get<uint32, ByteOrder::little>(sector, FatInternal::FsInfoLeadSignatureOffset) != FatInternal::FsInfoLeadSignature ||
+				ByteOrderCodec::Get<uint32, ByteOrder::little>(sector, FatInternal::FsInfoStructureSignatureOffset) != FatInternal::FsInfoStructureSignature ||
+				ByteOrderCodec::Get<uint32, ByteOrder::little>(sector, FatInternal::FsInfoTrailSignatureOffset) != FatInternal::FsInfoTrailSignature) {
+				return ResultStatus::ok;
+			}
+
+			fsInfo.sectorIndex = fsInfoSector;
+			uint32 freeCount = ByteOrderCodec::Get<uint32, ByteOrder::little>(sector, FatInternal::FsInfoFreeCountOffset);
+			if (freeCount <= layout.clusterCount) {
+				fsInfo.freeClusterCount = freeCount;
+			}
+
+			uint32 nextFree = ByteOrderCodec::Get<uint32, ByteOrder::little>(sector, FatInternal::FsInfoNextFreeOffset);
+			if (nextFree >= 2 && nextFree <= layout.MaxCluster()) {
+				nextFreeCluster = nextFree;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Writes the free count and the next free hint to the FSInfo sector, only when an allocation or a free moved them since the last
+	// write. A volume without a usable FSInfo sector, or with nothing changed, makes no write. An unknown count is written as unknown.
+	ResultStatus FlushFsInfo() {
+		if constexpr (Writable) {
+			if (fsInfo.sectorIndex == 0 || !fsInfo.changed) {
+				return ResultStatus::ok;
+			}
+
+			ResultStatus status = ReadSector(fsInfo.sectorIndex);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			ByteOrderCodec::Put<uint32, ByteOrder::little>(sector, FatInternal::FsInfoFreeCountOffset, fsInfo.freeClusterCount);
+			ByteOrderCodec::Put<uint32, ByteOrder::little>(sector, FatInternal::FsInfoNextFreeOffset, nextFreeCluster);
+			status = WriteSector(fsInfo.sectorIndex);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			fsInfo.changed = false;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// An allocation takes one cluster from a known count and moves the next free hint. The count becomes unknown if it was already 0.
+	void NoteAllocation() {
+		if constexpr (Writable) {
+			if (fsInfo.sectorIndex == 0) {
+				return;
+			}
+
+			if (fsInfo.freeClusterCount != FatInternal::FsInfoUnknown) {
+				fsInfo.freeClusterCount = fsInfo.freeClusterCount > 0 ? fsInfo.freeClusterCount - 1 : FatInternal::FsInfoUnknown;
+			}
+
+			fsInfo.changed = true;
+		}
+	}
+
+
+	// A free gives one cluster back to a known count. The next free hint does not move.
+	void NoteFree() {
+		if constexpr (Writable) {
+			if (fsInfo.sectorIndex == 0) {
+				return;
+			}
+
+			if (fsInfo.freeClusterCount != FatInternal::FsInfoUnknown) {
+				fsInfo.freeClusterCount++;
+				fsInfo.changed = true;
+			}
+		}
+	}
+
+
 	ResultStatus AllocateCluster(uint32& cluster) {
 		uint32 start = nextFreeCluster >= 2 ? nextFreeCluster : 2;
 		for (uint32 pass = 0; pass < 2; pass++) {
@@ -1221,6 +1355,7 @@ private:
 
 					cluster = candidate;
 					nextFreeCluster = candidate + 1;
+					NoteAllocation();
 					return ResultStatus::ok;
 				}
 			}
@@ -1245,6 +1380,7 @@ private:
 				return status;
 			}
 
+			NoteFree();
 			if (layout.IsEndOfChain(next)) {
 				return ResultStatus::ok;
 			}

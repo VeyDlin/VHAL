@@ -2,6 +2,7 @@
 #include <Drivers/Memory/BlockDevice/MemoryBlockDevice.h>
 #include <Drivers/Memory/BlockDevice/RandomAccessBlockDevice.h>
 #include <Drivers/Memory/RandomAccess/MappedMemory.h>
+#include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/FileSystemTypes.h>
 #include <Utilities/FileSystem/Contract/Volume.h>
@@ -70,6 +71,7 @@ private:
 	uint32 blockSize;
 	uint32 blockCount;
 	std::map<uint32, std::vector<uint8>> blocks;
+	std::map<uint32, uint32> writeCounts;
 	bool readOnly = false;
 	bool present = true;
 
@@ -130,6 +132,7 @@ public:
 		for (std::size_t index = 0; index * blockSize < data.size(); index++) {
 			std::span<const uint8> source = data.subspan(index * blockSize, blockSize);
 			uint32 key = static_cast<uint32>(firstBlock + index);
+			writeCounts[key]++;
 			bool allZero = std::all_of(source.begin(), source.end(), [](uint8 value) {
 				return value == 0;
 			});
@@ -161,6 +164,18 @@ public:
 
 	void SetReadOnly(bool value) {
 		readOnly = value;
+	}
+
+
+	// The writes that reached a block since the last ClearWrites().
+	uint32 WritesTo(uint32 block) const {
+		std::map<uint32, uint32>::const_iterator found = writeCounts.find(block);
+		return found == writeCounts.end() ? 0 : found->second;
+	}
+
+
+	void ClearWrites() {
+		writeCounts.clear();
 	}
 
 
@@ -659,6 +674,150 @@ void TestVolumeFormatForwards() {
 }
 
 
+// Writes size bytes of a pattern into a new file, or over an old one, and closes it. The file's content is not checked here.
+void WriteWhole(Fat& fileSystem, const char* path, std::size_t size) {
+	std::vector<uint8> body(size);
+	for (std::size_t index = 0; index < body.size(); index++) {
+		body[index] = static_cast<uint8>(index * 13 + 5);
+	}
+
+	FileHandle handle;
+	FF_STATUS(fileSystem.Open(path, OpenMode::write | OpenMode::create | OpenMode::truncate, handle), ResultStatus::ok);
+	std::size_t written = 0;
+	FF_STATUS(fileSystem.Write(handle, body, written), ResultStatus::ok);
+	FF_EQ(written, size);
+	FF_STATUS(fileSystem.Close(handle), ResultStatus::ok);
+}
+
+
+// The FSInfo fields of a FAT32 volume: the free count and the next free hint, read from the FSInfo sector that the boot sector names.
+struct FsInfoFields {
+	uint32 freeCount = 0;
+	uint32 nextFree = 0;
+};
+
+
+FsInfoFields ReadFsInfo(IBlockDevice& device) {
+	std::vector<uint8> boot(device.GetBlockSize(), 0);
+	FF_STATUS(device.Read(0, boot), ResultStatus::ok);
+	uint32 fsInfoSector = static_cast<uint32>(LittleAt(boot, 48, 2));
+	std::vector<uint8> info(device.GetBlockSize(), 0);
+	FF_STATUS(device.Read(fsInfoSector, info), ResultStatus::ok);
+	FsInfoFields fields;
+	fields.freeCount = static_cast<uint32>(LittleAt(info, 488, 4));
+	fields.nextFree = static_cast<uint32>(LittleAt(info, 492, 4));
+	return fields;
+}
+
+
+// The free clusters of a FAT32 volume, counted from the first FAT copy: every entry from cluster 2 to the last cluster that is zero.
+uint32 CountFreeClusters(IBlockDevice& device) {
+	std::vector<uint8> boot(device.GetBlockSize(), 0);
+	FF_STATUS(device.Read(0, boot), ResultStatus::ok);
+	uint64 sectorBytes = LittleAt(boot, 11, 2);
+	uint64 reserved = LittleAt(boot, 14, 2);
+	uint64 fatSectors = LittleAt(boot, 36, 4);
+	uint64 sectorsPerCluster = LittleAt(boot, 13, 1);
+	uint64 total = LittleAt(boot, 32, 4);
+	uint64 clusters = (total - reserved - 2 * fatSectors) / sectorsPerCluster;
+
+	std::vector<uint8> fat(static_cast<std::size_t>(fatSectors * sectorBytes), 0);
+	for (uint64 index = 0; index < fatSectors; index++) {
+		std::span<uint8> target(fat.data() + index * sectorBytes, static_cast<std::size_t>(sectorBytes));
+		FF_STATUS(device.Read(static_cast<uint32>(reserved + index), target), ResultStatus::ok);
+	}
+
+	uint32 free = 0;
+	for (uint64 cluster = 2; cluster <= clusters + 1; cluster++) {
+		if ((LittleAt(fat, static_cast<std::size_t>(cluster * 4), 4) & 0x0FFFFFFF) == 0) {
+			free++;
+		}
+	}
+
+	return free;
+}
+
+
+// Sync writes the FSInfo count the volume has: after files are written and one is removed, the FSInfo count equals the free clusters
+// counted from the FAT, at Sync and again at Unmount.
+void TestFsInfoFollowsAllocationAndFree() {
+	SparseDevice device(512, 70000);
+	FF_STATUS(Fat::Format(device, FatFormatOptions{}), ResultStatus::ok);
+
+	Fat fileSystem;
+	FF_STATUS(fileSystem.Mount(device, MountOptions{}), ResultStatus::ok);
+	FF_STATUS(fileSystem.MakeDirectory("/DOCS"), ResultStatus::ok);
+	WriteWhole(fileSystem, "/DOCS/A.BIN", 3000);
+	WriteWhole(fileSystem, "/B.BIN", 40000);
+	FF_STATUS(fileSystem.Remove("/DOCS/A.BIN"), ResultStatus::ok);
+
+	FileHandle handle;
+	FF_STATUS(fileSystem.Open("/B.BIN", OpenMode::write | OpenMode::append, handle), ResultStatus::ok);
+	std::vector<uint8> more(30000, 0x42);
+	std::size_t written = 0;
+	FF_STATUS(fileSystem.Write(handle, more, written), ResultStatus::ok);
+	FF_STATUS(fileSystem.Sync(handle), ResultStatus::ok);
+	FF_EQ(ReadFsInfo(device).freeCount, CountFreeClusters(device));
+	FF_STATUS(fileSystem.Close(handle), ResultStatus::ok);
+
+	FF_STATUS(fileSystem.Unmount(), ResultStatus::ok);
+	FF_EQ(ReadFsInfo(device).freeCount, CountFreeClusters(device));
+}
+
+
+// A count the mount cannot trust (0xFFFFFFFF, or more clusters than the volume holds) is unknown, and it stays 0xFFFFFFFF after writes:
+// the module does not scan the FAT to compute it.
+void TestUnknownFsInfoCountStaysUnknown() {
+	// 0xFFFFFFFF is unknown by definition. 70005 is above the 70000-sector volume's cluster count, so it is not a count the volume can hold;
+	// the module treats it as unknown and writes the unknown value back.
+	std::vector<uint32> claims = {0xFFFFFFFFU, 70005U};
+	for (uint32 claim : claims) {
+		SparseDevice device(512, 70000);
+		FF_STATUS(Fat::Format(device, FatFormatOptions{}), ResultStatus::ok);
+
+		std::vector<uint8> info(512, 0);
+		FF_STATUS(device.Read(1, info), ResultStatus::ok);
+		ByteOrderCodec::Put<uint32, ByteOrder::little>(info, 488, claim);
+		FF_STATUS(device.Write(1, info), ResultStatus::ok);
+
+		Fat fileSystem;
+		FF_STATUS(fileSystem.Mount(device, MountOptions{}), ResultStatus::ok);
+		WriteWhole(fileSystem, "/NEW.BIN", 9000);
+		FF_STATUS(fileSystem.Unmount(), ResultStatus::ok);
+		FF_EQ(ReadFsInfo(device).freeCount, FatInternal::FsInfoUnknown);
+	}
+}
+
+
+// A mount and reads that change nothing do not write the FSInfo sector, and a write that allocates does write it once at Unmount.
+void TestFsInfoNotWrittenWhenUnchanged() {
+	SparseDevice device(512, 70000);
+	FF_STATUS(Fat::Format(device, FatFormatOptions{}), ResultStatus::ok);
+	device.ClearWrites();
+
+	Fat writer;
+	FF_STATUS(writer.Mount(device, MountOptions{}), ResultStatus::ok);
+	WriteWhole(writer, "/KEEP.BIN", 3000);
+	FF_STATUS(writer.Unmount(), ResultStatus::ok);
+	FF_EQ(device.WritesTo(1), 1);
+
+	device.ClearWrites();
+	Fat reader;
+	FF_STATUS(reader.Mount(device, MountOptions{}), ResultStatus::ok);
+	FileStat stat;
+	FF_STATUS(reader.Stat("/KEEP.BIN", stat), ResultStatus::ok);
+	FileHandle handle;
+	FF_STATUS(reader.Open("/KEEP.BIN", OpenMode::read, handle), ResultStatus::ok);
+	std::vector<uint8> data(3000, 0);
+	std::size_t bytesRead = 0;
+	FF_STATUS(reader.Read(handle, data, bytesRead), ResultStatus::ok);
+	FF_STATUS(reader.Sync(handle), ResultStatus::ok);
+	FF_STATUS(reader.Close(handle), ResultStatus::ok);
+	FF_STATUS(reader.Unmount(), ResultStatus::ok);
+	FF_EQ(device.WritesTo(1), 0);
+}
+
+
 } // namespace
 
 
@@ -674,6 +833,9 @@ int main() {
 	TestLabelAndSerial();
 	TestImagesForFsck();
 	TestVolumeFormatForwards();
+	TestFsInfoFollowsAllocationAndFree();
+	TestUnknownFsInfoCountStaysUnknown();
+	TestFsInfoNotWrittenWhenUnchanged();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestFatFormat: %d check(s) failed\n", failureCount);

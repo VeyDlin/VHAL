@@ -83,8 +83,9 @@ constexpr uint16 BpbSectorsPerTrack = 63;
 constexpr uint16 BpbHeadCount = 255;
 
 
-// The FSInfo sector of FAT32, from "FSInfo Sector Structure": three signatures and the free count and the next free cluster, which are
-// hints that the module does not trust, so the formatter writes the true values and the module never reads them.
+// The FSInfo sector of FAT32, from "FSInfo Sector Structure" of the Microsoft FAT32 File System Specification: three signatures, then the
+// free cluster count and the next free cluster, which are hints. The mount checks the signatures and takes the hints only when they
+// are plausible; the module keeps the count up to date and writes it back, and the formatter writes the true values.
 constexpr uint32 FsInfoLeadSignature = 0x41615252;
 constexpr uint32 FsInfoStructureSignature = 0x61417272;
 constexpr uint32 FsInfoTrailSignature = 0xAA550000;
@@ -93,6 +94,9 @@ constexpr uint32 FsInfoStructureSignatureOffset = 484;
 constexpr uint32 FsInfoFreeCountOffset = 488;
 constexpr uint32 FsInfoNextFreeOffset = 492;
 constexpr uint32 FsInfoTrailSignatureOffset = 508;
+// The free count and the next free cluster are hints. A free count of 0xFFFFFFFF means that the count is not known, so a writer
+// that does not track it leaves that value; the FAT specification says the same of both fields.
+constexpr uint32 FsInfoUnknown = 0xFFFFFFFF;
 
 
 // The FAT entries of the reserved clusters 0 and 1, and the end-of-chain values, from "FAT Data Structure". Entry 0 holds the media

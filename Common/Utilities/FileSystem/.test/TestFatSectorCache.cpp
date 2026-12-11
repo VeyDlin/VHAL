@@ -62,8 +62,9 @@ using CachedReadOnly = FatFileSystem<512, 4, 2, 128, 256, false, true>;
 
 
 // The cache-off module keeps the RAM it had before the option existed. The figure is the size measured on a 64-bit host; on
-// another pointer size the check is skipped, because the figure is not the same there.
-static_assert(sizeof(void*) != 8 || sizeof(FatFileSystem<512, 4, 2, 128, 256, true, false>) == 1648, "the cache-off FatFileSystem keeps its size");
+// another pointer size the check is skipped, because the figure is not the same there. The writable build is 16 bytes larger than
+// before the FSInfo upkeep: the sector number, the known free count and the changed flag, which keep the FAT32 free count true.
+static_assert(sizeof(void*) != 8 || sizeof(FatFileSystem<512, 4, 2, 128, 256, true, false>) == 1664, "the cache-off FatFileSystem keeps its size");
 static_assert(sizeof(void*) != 8 || sizeof(FatFileSystem<512, 4, 2, 128, 256, false, false>) == 1648, "the cache-off read-only FatFileSystem keeps its size");
 
 
@@ -207,7 +208,7 @@ void TestChainWalkReadsEachFatSectorOnce() {
 		ReadCounts plain = CountReadingWhole<Plain>(plainDisk, layout, content, "/run.bin");
 
 		std::printf("chain walk, type %u, %u clusters: FAT sector reads cache on %u, cache off %u; data reads on %u, off %u\n",
-			static_cast<unsigned>(item.type), item.fileClusters, cached.fatReads, plain.fatReads, cached.dataReads, plain.dataReads);
+			static_cast<unsigned>(item.type), static_cast<unsigned>(item.fileClusters), static_cast<unsigned>(cached.fatReads), static_cast<unsigned>(plain.fatReads), static_cast<unsigned>(cached.dataReads), static_cast<unsigned>(plain.dataReads));
 
 		CACHE_EXPECT_TRUE(cached.contentMatches);
 		CACHE_EXPECT_TRUE(plain.contentMatches);
