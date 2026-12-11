@@ -2,7 +2,7 @@ import { DeviceError, VbootError } from "../util/Errors.ts";
 import type { Log } from "../util/Log.ts";
 import { byteSource, type BootloaderClient } from "./BootloaderClient.ts";
 import { Status, type DeviceInfo } from "./Commands.ts";
-import type { CipherId } from "./Bootloader.ts";
+import type { CipherId } from "./Commands.ts";
 
 
 export interface FlashOptions {

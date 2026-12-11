@@ -241,7 +241,6 @@ Simulator arguments (inside `--sim-args`):
 | `--rdp 0\|1\|2`, `--allow-updates-when-read-protected` | Read-out protection and the update policy |
 | `--strict-program` | Refuse to program bytes that are not erased (like STM32G0/G4) |
 | `--user-data` | A `UserData` handler that stores the entries in memory |
-| `--protocol vub\|packet` | `vub` (the default, what the tool speaks). `packet` is the bootloader's old packet protocol, kept until it is removed in stage 6 of the migration; the tool does not use it |
 
 The simulator is started for each command, so state on the device (the written image, user data) lasts one command. Use `--flash-out`/`--flash-in` to carry the flash content between commands.
 
