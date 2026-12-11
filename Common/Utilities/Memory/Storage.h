@@ -50,6 +50,12 @@ struct Inside {
 		}
 
 
+		// The number of elements the storage holds, which is its capacity.
+		constexpr std::size_t Size() const {
+			return Capacity;
+		}
+
+
 	private:
 		std::array<ElementType, Capacity> items;
 	};
@@ -386,6 +392,12 @@ struct External {
 
 		const ElementType* Data() const {
 			return items;
+		}
+
+
+		// The number of elements in the caller's span.
+		std::size_t Size() const {
+			return size;
 		}
 
 

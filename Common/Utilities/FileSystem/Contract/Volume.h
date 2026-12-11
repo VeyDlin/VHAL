@@ -78,6 +78,17 @@ public:
 	}
 
 
+	// Formats device with the module Module, which the list must name, through Module::Format(device, options). Options is the module's
+	// options type. The module's formatter is linked only where this is called, so a build that only mounts links none of it.
+	//
+	//   ResultStatus status = Volume<FatFileSystem<>>::Format<FatFileSystem<>>(disk, options);
+	template<typename Module, typename Options>
+	static ResultStatus Format(IBlockDevice& device, const Options& options) {
+		static_assert((std::is_same_v<Module, Modules> || ...), "Volume: Format takes a module of the list");
+		return Module::Format(device, options);
+	}
+
+
 private:
 	template<typename First, typename... Rest>
 	void TryMount(IBlockDevice& volume, MountOptions options, ResultStatus& result) {

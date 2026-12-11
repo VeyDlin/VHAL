@@ -1,8 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { Command, Option } from "commander";
-import type { CipherId } from "../protocol/Bootloader.ts";
-import type { DeviceInfo, DeviceStatus } from "../protocol/Commands.ts";
+import type { CipherId, DeviceInfo, DeviceStatus } from "../protocol/Commands.ts";
 import { BootloaderClient } from "../protocol/BootloaderClient.ts";
 import { flash, type FlashOptions, type FlashSource } from "../protocol/FlashProcedure.ts";
 import { loadImage, type FirmwareImage } from "../image/FirmwareImage.ts";

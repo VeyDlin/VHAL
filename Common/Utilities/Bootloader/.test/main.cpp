@@ -1,7 +1,4 @@
 #include <VHAL.h>
-#include <Utilities/Bootloader/Loader/AESFLASHBootloader.h>
-#include <Utilities/Bootloader/PacketProtocol.h>
-#include "StdioCommunication.h"
 #include "StdioStreamLink.h"
 #include "SimulatorCore.h"
 #include "VubSimulator.h"
@@ -42,8 +39,6 @@ struct SimOptions {
     bool allowUpdates = false;
     bool strictProgram = false;
     bool userData = false;
-    // true: VUB over stdio, the default (the tool speaks VUB only); false: the packet protocol, kept for --protocol packet until stage 6
-    bool vub = true;
 };
 
 
@@ -194,16 +189,6 @@ static SimOptions ParseOptions(int argc, char** argv) {
             options.strictProgram = true;
         } else if (arg == "--user-data") {
             options.userData = true;
-        } else if (arg == "--protocol") {
-            std::string protocolName = NextValue(argc, argv, index);
-
-            if (protocolName == "vub") {
-                options.vub = true;
-            } else if (protocolName == "packet") {
-                options.vub = false;
-            } else {
-                Fail("--protocol must be vub or packet, got '" + protocolName + "'");
-            }
         } else {
             Fail("unknown argument: " + arg);
         }
@@ -364,52 +349,7 @@ static uint64 ElapsedMs() {
 }
 
 
-template<typename Bootloader>
-static int RunBootloader(Bootloader& bootloader, StdioCommunication& comm) {
-    PacketProtocol<Bootloader> protocol(comm, bootloader);
-
-    if (protocol.Initialize() != ResultStatus::ok) {
-        std::fprintf(stderr, "vboot-sim: error: the bootloader did not start (RDP level 2 or invalid configuration)\n");
-        return 1;
-    }
-
-    while (true) {
-        VhalSim::SetMs(ElapsedMs());
-        protocol.Process();
-
-        if (VhalSim::resetCalled) {
-            ExitSimulator("RESET");
-        }
-
-        if (comm.IsInputFinished()) {
-            ExitSimulator(nullptr);
-        }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-}
-
-
-static int RunPlainBootloader(StdioCommunication& comm, SimFlash& flash, const SimOptions& options) {
-    using Device = SimulatorLoader<FLASHBootloader<>>;
-
-    Device bootloader(flash, options.regionStart, options.regionSize, options.alignment);
-    ConfigureBootloader(bootloader, options);
-    return RunBootloader(bootloader, comm);
-}
-
-
-template<AESKeySize KeySize>
-static int RunAesBootloader(StdioCommunication& comm, SimFlash& flash, const SimOptions& options) {
-    using Device = SimulatorLoader<AESFLASHBootloader<KeySize>>;
-
-    Device bootloader(flash, options.aesMode, options.key, options.regionStart, options.regionSize, options.iv);
-    ConfigureBootloader(bootloader, options);
-    return RunBootloader(bootloader, comm);
-}
-
-
-// The VUB protocol: the device stack over stdin and stdout, with the loader the options name emplaced in the simulator core
+// The device stack over stdin and stdout, with the loader the options name emplaced in the simulator core
 static int RunVubBootloader(SimFlash& flash, const SimOptions& options) {
     SimulatorCore& core = VubSimulatorDevice::simulatorCore;
 
@@ -473,23 +413,5 @@ int main(int argc, char** argv) {
     gFlash = &flash;
     gFlashOutPath = options.flashOut;
 
-    if (options.vub) {
-        return RunVubBootloader(flash, options);
-    }
-
-    StdioCommunication comm;
-
-    if (!options.aesEnabled) {
-        return RunPlainBootloader(comm, flash, options);
-    }
-
-    if (options.keyBits == 128) {
-        return RunAesBootloader<AESKeySize::AES128>(comm, flash, options);
-    }
-
-    if (options.keyBits == 192) {
-        return RunAesBootloader<AESKeySize::AES192>(comm, flash, options);
-    }
-
-    return RunAesBootloader<AESKeySize::AES256>(comm, flash, options);
+    return RunVubBootloader(flash, options);
 }
