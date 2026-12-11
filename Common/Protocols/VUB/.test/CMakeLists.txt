@@ -82,6 +82,7 @@ set(vubPlainTests
   TestVubBuilder.cpp
   TestVubBuiltInsPeers.cpp
   TestVubBleLink.cpp
+  TestVubConnectionIsPeer.cpp
   TestVubBulkLink.cpp
   TestVubCdcLink.cpp
   TestVubCobs.cpp
