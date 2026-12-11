@@ -6,7 +6,9 @@
 import { BodyReader, BodyWriter } from "../vub/Body.ts";
 import type { RequestCommand } from "../vub/Chain.ts";
 import { VbootError } from "../util/Errors.ts";
-import type { CipherId } from "./Bootloader.ts";
+
+
+export type CipherId = "none-or-unknown" | "aes-ecb" | "aes-cbc" | "aes-ctr";
 
 
 // The ids of the commands (Vub/Commands.h, BootloaderCommand). The value is the id on the wire. The built-in ping of VUB has no entry here.
@@ -57,8 +59,8 @@ export const optionalCommandBits = {
 } as const;
 
 
-// The status byte of a reply (ImageCore.h, BootloaderStatus). The values are the packet protocol's too, so Bootloader.ts names them.
-export { Status, statusName } from "./Bootloader.ts";
+// The status byte of a reply (ImageCore.h, BootloaderStatus), named in Status.ts.
+export { Status, statusName } from "./Status.ts";
 
 
 // The largest tail that a body carries: the password of UnlockDevice and the data of UserData (Vub/Commands.h, TailMaxBytes).

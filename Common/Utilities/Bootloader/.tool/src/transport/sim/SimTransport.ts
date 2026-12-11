@@ -9,7 +9,7 @@ const simStopTimeoutMs: number = 2000;
 
 
 // The simulator's stdin and stdout carry the VUB byte stream of the bootloader: the frames of the chain, in both directions, with no
-// framing of their own (the frames have their delimiter). The simulator speaks VUB by default (--protocol vub, see .test/main.cpp).
+// framing of their own (the frames have their delimiter). The simulator speaks VUB (see .test/main.cpp).
 export class SimTransport implements Transport {
     public readonly name: string = "sim";
 

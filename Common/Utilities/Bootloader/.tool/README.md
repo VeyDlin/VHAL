@@ -38,6 +38,6 @@ npm run vectors:build  # rewrite test/vectors/bootloader.json from the C++ stack
 
 Layout: `src/vub` (the VUB stack: COBS, CRC-16, the sessionless Reliable, the requests and the transfers),
 `src/protocol` (the bootloader's commands, the client and the flash procedure), `src/transport` (one folder per transport,
-registered in `src/transport/transports.ts`; `csp` is the old packet protocol, unused until it is removed), `src/image` and
+registered in `src/transport/transports.ts`), `src/image` and
 `src/crypto` (ELF, Intel HEX, packages, keys, AES), `src/commands` (the CLI), `test` (the tests; `test/vectors` holds the
 golden vectors of the C++ stack, and `test/support` a device for the client tests). The simulator is in the module's `.test` folder.
