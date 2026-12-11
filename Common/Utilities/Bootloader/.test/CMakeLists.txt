@@ -60,7 +60,44 @@ vhal_test(
   SOURCES
     ../../Crypto/AES/AES.cpp)
 
-vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp unit/TestBootloaderVub.cpp unit/TestSimulatorVub.cpp unit/TestGoldenVectors.cpp)
+vhal_test(
+  unit/TestBootloaderVubBle.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  SOURCES
+    ../../Crypto/AES/AES.cpp)
+
+vhal_test(
+  unit/TestBootloaderVubCommunication.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  SOURCES
+    ../../Crypto/AES/AES.cpp)
+
+vhal_test(
+  unit/TestBootloaderVubNrf8001.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/.test/shim"
+  SOURCES
+    ../../Crypto/AES/AES.cpp)
+
+vhal_test(
+  unit/TestBootloaderVubCdc.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  SOURCES
+    ../../Crypto/AES/AES.cpp)
+
+vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp unit/TestBootloaderVub.cpp unit/TestSimulatorVub.cpp unit/TestGoldenVectors.cpp unit/TestBootloaderVubBle.cpp unit/TestBootloaderVubCommunication.cpp unit/TestBootloaderVubNrf8001.cpp unit/TestBootloaderVubCdc.cpp)
 
 vhal_size(size/Size.cmake FORBID abort "__throw_*")
 

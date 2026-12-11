@@ -32,6 +32,7 @@ public:
 	bool reliable = false;
 	bool reportsState = false;
 	bool reorders = false;
+	bool connectionIsPeer = false;
 	Duplex duplex = Duplex::Unset;
 	Initiator starts = Initiator::Either;
 	std::size_t maxPacket = 0;
@@ -74,6 +75,16 @@ public:
 	constexpr LinkTraits Reorders() const {
 		LinkTraits next = *this;
 		next.reorders = true;
+		return next;
+	}
+
+
+	// Each connection of the link is a separate peer. A fall of the link ends the peer's session: the stack restarts the peer on every layer
+	// of the chain, as it does when a peer restart is detected. A chain with an address block refuses the trait. Unset, a fall keeps the
+	// peer's session and its packets.
+	constexpr LinkTraits ConnectionIsPeer() const {
+		LinkTraits next = *this;
+		next.connectionIsPeer = true;
 		return next;
 	}
 

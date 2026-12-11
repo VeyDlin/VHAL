@@ -393,6 +393,17 @@ public:
 	// The meta of the chain's packets: an AddressMeta when the chain has an address block, else the flags alone. A send or a receive keeps
 	// the type it was given, so a peer is not cut off by a copy into a Meta. The count byte is filled only when the block carries it.
 	static constexpr bool hasAddress = Builder::AddressCount() > 0;
+	// A link whose connections are peers restarts the peer when it falls. The restart is the one a detected peer restart gives, and an address
+	// block keeps a record per peer, so the trait is refused there, and on a chain with ports, which keep the peers apart by their links.
+	static consteval bool CheckConnectionIsPeer() {
+		Require<"VUB: a link with ConnectionIsPeer() on a chain with an address block or ports: remove the trait or the address block">(
+			!(linkTraits.connectionIsPeer && (hasAddress || hasPorts)));
+		return true;
+	}
+
+
+	static constexpr bool connectionPeerKept = CheckConnectionIsPeer();
+	static_assert(connectionPeerKept, "the ConnectionIsPeer trait of the chain was not checked");
 	static constexpr bool addressHasTtl = Builder::AddressHasTtl();
 	using MetaType = std::conditional_t<hasAddress, AddressMeta, Meta>;
 	// The bytes the stack keeps for the peer of a packet that waits at the top: one per staged slot and one for the pulled slot. A chain
@@ -2763,6 +2774,9 @@ private:
 			DropOnDown<Port>();
 			ResetFraming<Port>();
 			TellLayers<0, Port>(false, now);
+			if constexpr (linkTraits.connectionIsPeer && !hasPorts) {
+				PeerLostLayers<0>();
+			}
 		}
 
 		if (next && !record.connected) {
@@ -2906,6 +2920,23 @@ private:
 			if constexpr (requires(FramingType& framing) { framing.Reset(); }) {
 				std::get<HopTypeOf<Port>::framingIndex>(HopOf<Port>().blocks).Reset();
 			}
+		}
+	}
+
+
+	// The link of a chain with ConnectionIsPeer fell: each layer that has PeerLost runs it, in chain order. A layer without it keeps no code.
+	template<std::size_t Index>
+	void PeerLostLayers() {
+		if constexpr (Index < count) {
+			using Entry = std::tuple_element_t<Index, Tuple>;
+			if constexpr (Entry::kind == BlockKind::layer) {
+				using LayerType = typename Entry::BlockType;
+				if constexpr (requires(LayerType& layer) { layer.PeerLost(); }) {
+					std::get<Index>(blocks).PeerLost();
+				}
+			}
+
+			PeerLostLayers<Index + 1>();
 		}
 	}
 

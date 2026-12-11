@@ -313,6 +313,10 @@ On an addressed chain (its meta is an `AddressMeta`) these are per peer. A peer 
 and the requests to other peers stay open. A `FailWhileDown` command sent to a peer whose link is down ends with `noConnection`, and a send to
 a peer whose link is up is not refused for it. The link of the whole connection still refuses every request while it is down.
 
+A fall of a link that declares `ConnectionIsPeer` (see [BleLink](Link/BleLink)) reaches the requests through Reliable's restart: the open
+requests of the peer close with `reset`, and the responder's open tickets of that peer are closed, their finals discarded. This layer has
+no `PeerLost` of its own (see [Reliable](Layer/Reliable#a-link-that-falls)).
+
 ## When the handlers run
 
 - A final or an interim that arrives on the wire runs its handler inside the walk that takes the packet, so the handler can send at once.

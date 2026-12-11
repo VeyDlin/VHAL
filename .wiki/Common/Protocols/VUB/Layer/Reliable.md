@@ -447,6 +447,20 @@ session and the window) has no symbol of its own in the image: it is inlined int
 
 `RunTimers` and `Settle` have no symbol of their own: they are inlined into `Process` and into the callers of `Settle`.
 
+## A link that falls
+
+A link that declares `ConnectionIsPeer` (see `LinkTraits`) makes each connection a new peer. When the connection falls, the stack runs
+`PeerLost` on each layer of the chain that has it, in chain order. Reliable's `PeerLost`:
+
+- drops the receive base, so the first packet of the new peer sets it again;
+- resets the packets it is sending as a resync does: the packets waiting for acknowledgement get the outcome `reset`, and they are not
+  sent again;
+- reports the restart at the next `Process`, so the layer above learns it as it learns a detected peer restart. Requests closes the
+  requests of that peer then (see [Requests](Requests)).
+
+A chain whose link lacks the trait keeps its state across a fall: the held packets are sent again when the link is back. A chain with an
+address block refuses the trait, because the layer keeps one record of the peer (`BuilderErrors/link_connection_is_peer_addressed.cpp`).
+
 ## Limits
 
 - The tag is one byte: the counter plus the mixed byte of the boot value. Two sessions of different boots share a tag when their counter plus the mixed byte of their boot value is the same byte: about 1 in 256 for two boot values taken at random. Boot values that follow each other, as a boot counter gives them, never share a tag with counters up to one apart; boot values with the same mixed byte are at least 87 apart (0x0002 and 0x0059 are 87 apart, and both have the mixed byte 0xB6). The sync tells sessions that share a tag apart by its number, the first number of its boot. With 16-bit numbers an acknowledgement of a sync names its boot, and the tag then gives the counter. With 8-bit numbers the first number is a function of the low byte of the boot value only, so two boots with the same low byte have syncs of the same number, and only the tag tells them apart, 1 in 256 of the time not.
