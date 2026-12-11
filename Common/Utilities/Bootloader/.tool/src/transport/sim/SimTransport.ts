@@ -3,25 +3,15 @@ import { join } from "node:path";
 import type { Transport, TransportFactory } from "../Transport.ts";
 import type { Log } from "../../util/Log.ts";
 import { TransportError } from "../../util/Errors.ts";
-import { concatBytes } from "../../util/Bytes.ts";
-import type { PacketLink } from "../csp/PacketLink.ts";
-import type { CspOptions } from "../csp/CompactStreamingProtocol.ts";
-import { CspTransport } from "../csp/CspTransport.ts";
 
 
-const simPacketSize: number = 20;
 const simStopTimeoutMs: number = 2000;
 
-const simCspOptions: CspOptions = {
-    maxPacketSize: simPacketSize,
-    fragmentTimeoutMs: 1000,
-    maxRetries: 5
-};
 
-
-// The simulator's stdin and stdout carry CSP packets framed as [u8 length][bytes], both ways
-export class SimLink implements PacketLink {
-    public readonly maxPacketSize: number = simPacketSize;
+// The simulator's stdin and stdout carry the VUB byte stream of the bootloader: the frames of the chain, in both directions, with no
+// framing of their own (the frames have their delimiter). The simulator speaks VUB by default (--protocol vub, see .test/main.cpp).
+export class SimTransport implements Transport {
+    public readonly name: string = "sim";
 
     private readonly exePath: string;
 
@@ -31,11 +21,9 @@ export class SimLink implements PacketLink {
 
     private child: ChildProcessWithoutNullStreams | null = null;
 
-    private readBuffer: Uint8Array = new Uint8Array(0);
+    private dataListener: ((data: Uint8Array) => void) | null = null;
 
-    private packetListener: ((packet: Uint8Array) => void) | null = null;
-
-    private closedListener: ((reason: string) => void) | null = null;
+    private resetListener: (() => void) | null = null;
 
     // Why the current simulator stopped, reported by later writes; cleared when a new one starts
     private lostReason: string | null = null;
@@ -70,8 +58,8 @@ export class SimLink implements PacketLink {
         this.child = child;
         this.lostReason = null;
 
-        child.stdout.on("data",(chunk: Buffer): void => {
-            this.handleBytes(chunk);
+        child.stdout.on("data", (chunk: Buffer): void => {
+            this.dataListener?.(Uint8Array.from(chunk));
         });
         child.stderr.on("data", (chunk: Buffer): void => {
             this.logStderr(chunk);
@@ -104,7 +92,8 @@ export class SimLink implements PacketLink {
     }
 
 
-    public async write(packet: Uint8Array): Promise<void> {
+    // Resolves when the bytes are written to the simulator's input; the order of the sends is the order of the bytes
+    public async send(message: Uint8Array): Promise<void> {
         const child: ChildProcessWithoutNullStreams | null = this.child;
 
         if (child === null) {
@@ -112,16 +101,8 @@ export class SimLink implements PacketLink {
             throw new TransportError(`the simulator is not running${reason}`);
         }
 
-        if (packet.length > simPacketSize) {
-            throw new TransportError(`packet of ${packet.length} bytes exceeds the ${simPacketSize} byte limit`);
-        }
-
-        const frame: Uint8Array = new Uint8Array(packet.length + 1);
-        frame[0] = packet.length;
-        frame.set(packet, 1);
-
         await new Promise<void>((resolve: () => void, reject: (reason: Error) => void): void => {
-            child.stdin.write(frame, (error: Error | null | undefined): void => {
+            child.stdin.write(message, (error: Error | null | undefined): void => {
                 if (error) {
                     reject(new TransportError(`writing to the simulator failed: ${error.message}`));
                     return;
@@ -133,33 +114,13 @@ export class SimLink implements PacketLink {
     }
 
 
-    public setPacketListener(listener: (packet: Uint8Array) => void): void {
-        this.packetListener = listener;
+    public setDataListener(listener: (data: Uint8Array) => void): void {
+        this.dataListener = listener;
     }
 
 
-    public setClosedListener(listener: (reason: string) => void): void {
-        this.closedListener = listener;
-    }
-
-
-    private handleBytes(chunk: Uint8Array): void {
-        this.readBuffer = concatBytes([this.readBuffer, chunk]);
-
-        while (this.readBuffer.length > 0) {
-            const length: number = this.readBuffer[0] ?? 0;
-
-            if (this.readBuffer.length < length + 1) {
-                return;
-            }
-
-            const packet: Uint8Array = this.readBuffer.slice(1, length + 1);
-            this.readBuffer = this.readBuffer.slice(length + 1);
-
-            if (this.packetListener !== null) {
-                this.packetListener(packet);
-            }
-        }
+    public setResetListener(listener: () => void): void {
+        this.resetListener = listener;
     }
 
 
@@ -182,17 +143,14 @@ export class SimLink implements PacketLink {
 
         this.child = null;
         this.lostReason = reason;
-
-        if (this.closedListener !== null) {
-            this.closedListener(reason);
-        }
+        this.resetListener?.();
     }
 }
 
 
 export const simTransport: TransportFactory = {
     name: "sim",
-    description: "Device simulator built from the bootloader sources (.test/build), CSP over its stdin and stdout",
+    description: "Device simulator built from the bootloader sources (.test/build), the VUB byte stream over its stdin and stdout",
     options: [
         {
             name: "exe",
@@ -212,7 +170,7 @@ function createSimTransport(options: Map<string, string>, log: Log): Transport {
     const exePath: string = exeOption.length > 0 ? exeOption : defaultSimExePath();
     const exeArgs: string[] = splitArgs(options.get("args") ?? "");
 
-    return new CspTransport("sim", new SimLink(exePath, exeArgs, log), simCspOptions);
+    return new SimTransport(exePath, exeArgs, log);
 }
 
 

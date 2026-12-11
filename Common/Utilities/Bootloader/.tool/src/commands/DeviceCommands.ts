@@ -1,7 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { Command, Option } from "commander";
-import type { CipherId, DeviceInfo, DeviceStatus } from "../protocol/Bootloader.ts";
+import type { CipherId } from "../protocol/Bootloader.ts";
+import type { DeviceInfo, DeviceStatus } from "../protocol/Commands.ts";
 import { BootloaderClient } from "../protocol/BootloaderClient.ts";
 import { flash, type FlashOptions, type FlashSource } from "../protocol/FlashProcedure.ts";
 import { loadImage, type FirmwareImage } from "../image/FirmwareImage.ts";
@@ -28,7 +29,6 @@ import {
 interface FlashCommandOptions {
     start?: boolean;
     reset?: boolean;
-    chunk?: number;
     base?: number;
 }
 
@@ -57,7 +57,6 @@ export function registerDeviceCommands(program: Command): void {
     addPingCommand(program);
     addInfoCommand(program);
     addStatusCommand(program);
-    addHashCommand(program);
     addEraseCommand(program);
     addVerifyCommand(program);
     addStartCommand(program);
@@ -173,22 +172,6 @@ function addStatusCommand(program: Command): void {
 }
 
 
-function addHashCommand(program: Command): void {
-    program
-        .command("hash")
-        .description("show the SHA-256 of the raw data received for the current image")
-        .addHelpText("after", "\nExample:\n  $ vboot hash\n")
-        .action(async (options: object, command: Command): Promise<void> => {
-            await runCommand(command, async (): Promise<void> => {
-                await withDevice(command, async (client: BootloaderClient): Promise<void> => {
-                    const hash: Uint8Array = await client.getHash();
-                    printLines([`sha256: ${toHex(hash)}`]);
-                });
-            });
-        });
-}
-
-
 function addEraseCommand(program: Command): void {
     program
         .command("erase")
@@ -265,7 +248,6 @@ function addFlashCommand(program: Command): void {
         .argument("<file>", "package (.vbp) or plain image: ELF or Intel HEX (detected by content), otherwise a raw binary")
         .addOption(new Option("--start", "start the application after the update").conflicts("reset"))
         .addOption(new Option("--reset", "reset the device after the update"))
-        .option("--chunk <bytes>", "bytes per Write command, rounded down to a multiple of 16 (default: the device maximum)", parseIntegerArgument)
         .option("--base <address>", "load address of a plain image (.bin); .elf and .hex files carry their own", parseIntegerArgument)
         .addHelpText(
             "after",
@@ -284,7 +266,6 @@ Examples:
                 const flashOptions: FlashOptions = {
                     start: options.start === true,
                     reset: options.reset === true,
-                    chunkSize: options.chunk,
                 };
 
                 await withDevice(command, async (client: BootloaderClient, log: Log): Promise<void> => {
@@ -410,12 +391,31 @@ function describeInfo(info: DeviceInfo): string[] {
         `bootloader version: 0x${info.bootloaderVersion.toString(16)}`,
         `memory start: ${formatHex32(info.memoryStart)}`,
         `memory size: ${info.memorySize} bytes (0x${info.memorySize.toString(16)})`,
-        `max packet size (transport): ${info.maxPacketSize}`,
-        `packet data max size: ${info.packetDataMaxSize}`,
         `read protection: ${protection}`,
         `access: ${info.accessDenied ? "denied" : "allowed"}`,
         `cipher: ${info.cipher}`,
+        `optional commands: ${describeOptional(info)}`,
     ];
+}
+
+
+// The optional commands the device reports (Vub/Commands.h): Read, UnlockDevice and UserData are built in only when asked for
+function describeOptional(info: DeviceInfo): string {
+    const names: string[] = [];
+
+    if (info.optional.read) {
+        names.push("read");
+    }
+
+    if (info.optional.unlockDevice) {
+        names.push("unlock");
+    }
+
+    if (info.optional.userData) {
+        names.push("user-data");
+    }
+
+    return names.length > 0 ? names.join(", ") : "none";
 }
 
 

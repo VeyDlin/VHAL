@@ -180,6 +180,12 @@ export class Chain {
     }
 
 
+    // Drops the bytes of a frame that is partly received: the link lost its framing, so the rest of that frame cannot be read.
+    public dropPartialFrame(): void {
+        this.received.splice(0);
+    }
+
+
     // A request of a command with no transfer. Its promise settles with the final, a refusal, or a timeout.
     public request(command: RequestCommand, body: Uint8Array, onInterim?: InterimHandler): Promise<RequestOutcome> {
         return new Promise<RequestOutcome>((resolve: (outcome: RequestOutcome) => void): void => {

@@ -42,8 +42,8 @@ struct SimOptions {
     bool allowUpdates = false;
     bool strictProgram = false;
     bool userData = false;
-    // false: the packet protocol (CompactStreamingProtocol packets, the default until the tool speaks VUB); true: VUB over stdio
-    bool vub = false;
+    // true: VUB over stdio, the default (the tool speaks VUB only); false: the packet protocol, kept for --protocol packet until stage 6
+    bool vub = true;
 };
 
 

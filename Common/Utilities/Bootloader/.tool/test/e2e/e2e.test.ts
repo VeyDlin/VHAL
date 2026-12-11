@@ -10,8 +10,8 @@ import { encryptImage } from "../../src/crypto/ImageCipher.ts";
 import { keyId } from "../../src/crypto/KeyFile.ts";
 import { BootloaderClient } from "../../src/protocol/BootloaderClient.ts";
 import type { ClientOptions } from "../../src/protocol/BootloaderClient.ts";
-import { Status } from "../../src/protocol/Bootloader.ts";
-import type { CipherId, DeviceInfo } from "../../src/protocol/Bootloader.ts";
+import type { CipherId } from "../../src/protocol/Bootloader.ts";
+import { Status, type DeviceInfo } from "../../src/protocol/Commands.ts";
 import { flash } from "../../src/protocol/FlashProcedure.ts";
 import type { FlashSource } from "../../src/protocol/FlashProcedure.ts";
 import { decodePackage, encodePackage } from "../../src/image/Package.ts";
@@ -95,13 +95,68 @@ function createClient(simArgs: string): BootloaderClient {
     const options: Map<string, string> = new Map<string, string>([["args", simArgs]]);
     const transport: Transport = simTransport.create(options, log);
     const clientOptions: ClientOptions = {
-        commandTimeoutMs: 3000,
-        eraseTimeoutMs: 20000,
-        retries: 2,
         log: log
     };
 
     return new BootloaderClient(transport, clientOptions);
+}
+
+
+// A link that loses frames and bytes: every fourth send is dropped whole, and the last byte of every fifth chunk from the device is cut. The
+// simulator cannot drop bytes itself, so the loss is made here, on the link the host sees. The chain resends what it loses.
+class LossyTransport implements Transport {
+    public readonly name: string = "lossy-sim";
+
+    private readonly inner: Transport;
+
+    private sends: number = 0;
+
+    private chunks: number = 0;
+
+
+    constructor(inner: Transport) {
+        this.inner = inner;
+    }
+
+
+    public open(): Promise<void> {
+        return this.inner.open();
+    }
+
+
+    public close(): Promise<void> {
+        return this.inner.close();
+    }
+
+
+    public send(message: Uint8Array): Promise<void> {
+        this.sends++;
+
+        if (this.sends % 4 === 0) {
+            return Promise.resolve();
+        }
+
+        return this.inner.send(message);
+    }
+
+
+    public setDataListener(listener: (data: Uint8Array) => void): void {
+        this.inner.setDataListener((data: Uint8Array): void => {
+            this.chunks++;
+
+            if (this.chunks % 5 === 0 && data.length > 1) {
+                listener(data.subarray(0, data.length - 1));
+                return;
+            }
+
+            listener(data);
+        });
+    }
+
+
+    public setResetListener(listener: () => void): void {
+        this.inner.setResetListener(listener);
+    }
 }
 
 
@@ -238,7 +293,7 @@ describe("simulator end to end", suiteOptions, (): void => {
         assert.equal(readU32(flashed, regionSize - 4), image.length);
     });
 
-    it("reports the cipher and packet size in GetInfo", async (): Promise<void> => {
+    it("reports the cipher and the optional commands in GetInfo", async (): Promise<void> => {
         const plain: BootloaderClient = createClient("");
 
         await plain.open();
@@ -252,7 +307,7 @@ describe("simulator end to end", suiteOptions, (): void => {
         }
 
         assert.equal(plainInfo.cipher, "none-or-unknown");
-        assert.equal(plainInfo.packetDataMaxSize, 240);
+        assert.deepEqual(plainInfo.optional, { read: true, unlockDevice: true, userData: true });
         assert.equal(plainInfo.memoryStart, regionStart);
         assert.equal(plainInfo.memorySize, regionSize);
 
@@ -269,7 +324,21 @@ describe("simulator end to end", suiteOptions, (): void => {
         }
 
         assert.equal(aesInfo.cipher, "aes-ctr");
-        assert.equal(aesInfo.packetDataMaxSize, 240);
+    });
+
+    it("flashes an image through a link that loses frames and bytes, and the chain resends them", async (): Promise<void> => {
+        const image: Uint8Array = patternBytes(500, 21);
+        const transport: Transport = new LossyTransport(simTransport.create(new Map<string, string>([["args", ""]]), log));
+        const client: BootloaderClient = new BootloaderClient(transport, { log: log });
+
+        await client.open();
+
+        try {
+            await flash(client, plainSource(image), { start: false, reset: false }, log);
+            assert.equal(await client.verify(), true);
+        } finally {
+            await client.close();
+        }
     });
 
     it("refuses a plain image on a device that expects AES-CTR", async (): Promise<void> => {
