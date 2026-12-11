@@ -100,7 +100,7 @@ other's records.
 | 8 | 8 | anchor sequence |
 | 16 | 8 | store identity |
 | 24 | 8 | start segment: recovery scans from this segment |
-| 32 | 8 | reserved, zero (recovery starts at the start segment, so no oldest segment is recorded) |
+| 32 | 8 | oldest segment file that may still exist: no segment file below it is left, so the sweep at open starts there |
 | 40 | 8 | last commit sequence at the checkpoint |
 | 48 | 4 | last commit record checksum at the checkpoint |
 | 52 | 4 | page size |
@@ -128,7 +128,11 @@ writing with truncation, written, and synced. The other anchor is untouched unti
    - the first slot that is neither a valid data page nor a valid record ends the segment's scan. That slot and everything after it in
      the segment is a torn tail.
 3. The last adopted record gives the commit sequence, the record checksum and the root payload.
-4. Open a fresh segment, the first sequence after the last file scanned, for new commits. Nothing is truncated.
+4. Open the segment the store writes into next, the first sequence after the last file scanned. Nothing is truncated; the torn tail stays
+   where it is, below the new start.
+5. Write a checkpoint at that segment, so the next recovery starts after the torn tail and never scans it again.
+6. Sweep the database: remove each segment file below the anchor's start that the usage table does not list. A removal the file system
+   refuses stops the open with its status; the sweep is repeated at the next open.
 
 ## Commit
 
@@ -159,6 +163,8 @@ Each entry is `keyLength` (2 bytes), `valueLength` (2 bytes), the key bytes, the
 - A node's used bytes never exceed the page's payload capacity (`pageSize - 48`).
 - `LayoutFor` refuses a geometry where two of the largest entries (`4 + maximumKeyBytes + max(maximumInlineValueBytes, 12)`) do not fit
   one node. Every split and every merge then has a cut that leaves both halves valid.
+- `LayoutFor` also refuses a `maximumValueBytes` whose overflow chain needs more pages than `maximumOverflowPagesPerBatch`, because one
+  batch writes the whole chain. A configuration like that has no arena, and `Create` fails.
 
 ### Checks on Read
 
@@ -276,7 +282,11 @@ The usage page is decoded at open, so a damaged table fails the open with `dataC
 - A snapshot reaches a segment that was at or before its segment when it opened, when the segment still holds live pages or was emptied
   by a commit after the snapshot opened.
 - A checkpoint writes an anchor whose start segment is the current one. It runs after a commit that empties a segment, or leaves fewer than
-  `reservedSegments` free, so that retirement can proceed.
+  `reservedSegments` free, so that retirement can proceed. The anchor also records the oldest segment file that may still exist: the first
+  table entry, or the open segment when the table is empty.
+- A removal the file system refuses does not fail the commit. The commit is durable, and its receipt has `retirementFailed` set. The
+  store stays usable. The oldest-file bound then stops advancing, so the refused file stays above the anchor's bound until the open sweeps
+  it. A later commit that retires without a refusal does not move the bound either, while any refused file is outstanding.
 - Cleaning moves live pages out of a victim segment, the one that costs least. Outside pressure the victim has the best cost-benefit score
   and a commit relocates up to `cleanPagesPerCommit` pages. Under pressure, when at most `reservedSegments + 1` segments are free, the
   victim is the segment with the fewest live pages and the commit relocates as many of its pages as the batch has room for. A relocation

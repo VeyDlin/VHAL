@@ -82,7 +82,12 @@ configuration. Both take the arena that the database lives in.
 | `maximumInlineValueBytes` | 128 | Longest value, at least 78. |
 
 `LayoutFor` checks the whole configuration. A geometry that cannot hold the largest batch the frame count allows is refused with
-`invalidArgument`.
+`invalidArgument`. So is a `maximumValueBytes` whose overflow chain needs more pages than `maximumOverflowPagesPerBatch`: such a
+configuration has no arena, and `Create` fails.
+
+`Commit` returns a `CommitReceipt`. Its `retirementFailed` field is set when the commit is durable but the file system refused the removal
+of a segment it retired. The database stays usable, and the next `Open` removes the file. Format.md, "Retirement and Admission", has the
+details.
 
 ---
 
