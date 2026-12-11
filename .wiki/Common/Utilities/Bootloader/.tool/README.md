@@ -103,17 +103,16 @@ vboot pack app.elf -o app.vbp                  # a package without --key is plai
 
 ## What flash Does
 
-1. `Ping`, then `GetInfo`. It prints the region, the largest packet size and the cipher of the device.
+1. `Ping`, then `GetInfo`. It prints the region, the cipher and the optional commands of the device.
 2. It checks the package against the device. These stop the command:
    - the device reports a cipher different from the package (a plain image to an AES device, CBC to a CTR device, ...);
    - the image was linked for another address than the region start;
    - the image does not fit before the 8-byte firmware header.
    A device that reports no cipher (an older bootloader) only produces a warning.
 3. `SetIV` with the package IV (CBC and CTR only).
-4. `Erase`. The device answers when the erase is done (`--erase-timeout`, default 60 s).
-5. `Write` in chunks of the device's packet data size (240 by default), rounded down to a multiple of 16 bytes. A progress line shows the bytes sent. A `--chunk` value is rounded down the same way and checked before anything on the device changes.
-6. `GetHash`. The SHA-256 of the bytes the device received must equal the hash of the payload.
-7. `Finalize` with the expected CRC-32 and size. The device checks the decrypted flash content against them. A wrong key or IV gives `ChecksumMismatch`, and the header is not written, so the old image stays invalid and the device stays in the bootloader.
+4. `Erase`. The device answers when the erase is done; while it runs, the device sends interims, and the tool waits for them.
+5. The image as one `Upload`: the device asks for the parts it wants, in order, in parts of 48 bytes, and the progress line shows the bytes the device has asked for. A lost part is asked again by the device.
+6. `Finalize` with the expected CRC-32 and size. The device checks the decrypted flash content against them. A wrong key or IV gives `ChecksumMismatch`, and the header is not written, so the old image stays invalid and the device stays in the bootloader.
 8. `Verify`.
 9. `Start` or `Reset` when `--start` or `--reset` is given.
 
@@ -127,17 +126,16 @@ Each device command opens the transport, runs, and closes it again.
 |-|-|
 | `scan [--duration <ms>]` | Lists the devices the transport can see (BLE: devices that advertise the bootloader service) |
 | `ping` | Checks that the bootloader answers |
-| `info` | Bootloader version, memory start and size, read-out protection level, access state, transport packet size, packet data size, cipher |
+| `info` | Bootloader version, memory start and size, read-out protection level, access state, cipher, and the optional commands the device has (`read`, `unlock`, `user-data`) |
 | `status` | Device state and the number of bytes received for the current image |
-| `hash` | SHA-256 of the raw data received for the current image |
-| `flash <file> [--start] [--reset] [--chunk <n>] [--base <addr>]` | Full update (see [What flash Does](#what-flash-does)). `<file>` is a `.vbp` package or a plain image (see [Image files](#image-files)) |
+| `flash <file> [--start] [--reset] [--base <addr>]` | Full update (see [What flash Does](#what-flash-does)). `<file>` is a `.vbp` package or a plain image (see [Image files](#image-files)) |
 | `erase` | Erases the application region; a new image starts |
 | `verify` | Asks whether the image in flash is valid; exits with an error when it is not |
 | `start` | Starts the application (the device answers, then jumps about 150 ms later). If that answer is lost, the retries find no bootloader and the command times out, although the application may already run |
 | `reset` | Resets the device (it answers, then reboots) |
 | `read -o <file> [--offset <n>] [--length <n>]` | Reads back the image written since the device started. Refused in AES mode, because the flash holds plaintext the host should not get back |
 | `unlock --password <hex>` / `--password-file <file>` | Removes read-out protection (`UnlockDevice`); on STM32 this erases the flash |
-| `user-data get <type>` / `user-data set <type> <hex>` | Reads or writes a user data entry (`UserData`, type 0-255), when the device has a handler. A command body (2 bytes plus the data) may not exceed the device's packet data size (240 by default); the tool refuses a longer one before sending |
+| `user-data get <type>` / `user-data set <type> <hex>` | Reads or writes a user data entry (`UserData`, type 0-255), when the device has a handler. A command body (2 bytes plus the data) may not exceed 48 bytes (the tail limit of `Vub/Commands.h`); the tool refuses a longer one before sending |
 | `set-iv <hex>` | Sends `SetIV` by hand; `flash` does this by itself |
 
 ### Packages
@@ -179,9 +177,6 @@ Numbers and addresses are decimal or `0x` hexadecimal. A number with a leading z
 | Option | Default | Meaning |
 |-|-|-|
 | `-t, --transport <name>` | `ble` | Transport to the device (`vboot transports` lists them) |
-| `--timeout <ms>` | 3000 | Time to wait for the response to one command |
-| `--erase-timeout <ms>` | 60000 | Time to wait for `Erase`, and for `Finalize` and `Verify`, which check the whole image |
-| `--retries <n>` | 3 | How often a command is sent again after a timeout |
 | `-v, --verbose` | | Protocol logging, and stack traces on errors |
 | `-q, --quiet` | | Results and errors only |
 
@@ -193,10 +188,10 @@ Errors are printed as `error: <message>` and the exit code is 1.
 
 | Transport | Options | Notes |
 |-|-|-|
-| `ble` | `--ble-device <name or address>`, `--ble-scan-timeout <ms>` (5000), `--ble-connect-timeout <ms>` (10000) | Bluetooth LE to the [BLECommunication](/docs/Common/Utilities/Bootloader) service: service `4242`, RX `4243` (write), TX `4244` (notify). Without `--ble-device` the only device that advertises the service is used. A name that several boards share is an error; an address always selects one board. The connect timeout applies to the connection, the service discovery and the subscription, each |
+| `ble` | `--ble-device <name or address>`, `--ble-scan-timeout <ms>` (5000), `--ble-connect-timeout <ms>` (10000) | Bluetooth LE to the bootloader service: service `4242`, RX `4243` (write), TX `4244` (notify). The bytes of the VUB chain go in chunks of at most 20 bytes, in order. Without `--ble-device` the only device that advertises the service is used. A name that several boards share is an error; an address always selects one board. The connect timeout applies to the connection, the service discovery and the subscription, each |
 | `sim` | `--sim-exe <path>`, `--sim-args <text>` | The [simulator](#simulator) |
 
-Both carry the bootloader packets in the `CompactStreamingProtocol` fragment format v2 (see [Fragment Format (v2)](/docs/Common/Utilities/Bootloader#fragment-format-v2)).
+Both carry the byte stream of the VUB chain: COBS frames with a CRC-16, and the sessionless Reliable under the requests (see [Protocol](#protocol)). The stream has no framing of its own; a transport only moves the bytes.
 
 ### Adding a transport
 
@@ -221,11 +216,11 @@ export interface Transport {
 }
 ```
 
-A transport that moves small packets over a link without its own framing (BLE, UART) only implements a `PacketLink` (`open`, `close`, `write(packet)`, a packet listener, a closed listener and `maxPacketSize`) and wraps it in `CspTransport`, which adds the fragment protocol. A stream that already delivers whole messages reliably can implement `Transport` directly.
+A link that moves bytes in small chunks (BLE) implements `ByteLink` (`open`, `close`, `write(chunk)`, a data listener and a closed listener) and is wrapped in `BleTransport`, which writes the chunks in order. A link that takes any number of bytes implements `Transport` directly, as the simulator does. The retries and the deadlines are the chain's, so a transport never resends.
 
 ## Simulator
 
-The simulator runs the real bootloader code (`FLASHBootloader` or `AESFLASHBootloader`, `CompactStreamingProtocol`) against an in-memory flash, with the transport on its stdin and stdout. It needs `g++` with C++23 on the PATH.
+The simulator runs the real bootloader device (the VUB device of `Vub/Device.h`, with the `FLASHBootloader` or `AESFLASHBootloader` core) against an in-memory flash, with the VUB byte stream on its stdin and stdout. It needs `g++` with C++23 on the PATH.
 
 ```
 npm run sim:build                     # writes .test/build/vboot-sim(.exe)
@@ -246,6 +241,7 @@ Simulator arguments (inside `--sim-args`):
 | `--rdp 0\|1\|2`, `--allow-updates-when-read-protected` | Read-out protection and the update policy |
 | `--strict-program` | Refuse to program bytes that are not erased (like STM32G0/G4) |
 | `--user-data` | A `UserData` handler that stores the entries in memory |
+| `--protocol vub\|packet` | `vub` (the default, what the tool speaks). `packet` is the bootloader's old packet protocol, kept until it is removed in stage 6 of the migration; the tool does not use it |
 
 The simulator is started for each command, so state on the device (the written image, user data) lasts one command. Use `--flash-out`/`--flash-in` to carry the flash content between commands.
 
@@ -273,22 +269,30 @@ All integers are little-endian. Manifest fields:
 | `keyId` | First 8 bytes of SHA-256 of the key, hex; `null` for `none` |
 | `baseAddress` | Address the image was linked for, or `null` |
 | `image` | `size` and `crc32` of the image as stored in flash (after padding, before encryption): the values `Finalize` sends |
-| `payload` | `size` and `sha256` of the payload: the value `GetHash` must return |
+| `payload` | `size` and `sha256` of the payload, for information. The device does not answer a hash: `Finalize` checks the image in flash |
 | `label`, `created`, `tool` | Free text, ISO 8601 time, tool version |
 
-## Retrying after a Lost Response
+## Protocol
 
-Each command keeps its sequence number while it is repeated after a timeout (`--retries`), so the device can recognise the repeat:
+The tool speaks the VUB stack of the bootloader, the same one the device runs:
 
-| Command | Repeat |
-|-|-|
-| `Write` | The device answers the stored status and does not write the data twice |
-| `Read` | The tool uses the offset form, which does not move the read position |
-| `Finalize` | The device answers `Success` without rewriting an identical header |
-| `Erase` | A repeated erase starts again; the upload has not begun yet at that point |
-| `Ping`, `GetInfo`, `GetStatus`, `GetHash`, `Verify`, `SetIV` | Idempotent |
+- **Framing:** each packet is followed by its CRC-16 (Modbus, low byte first) and COBS-encoded, with a zero delimiter (`src/vub/Cobs.ts`, `src/vub/Crc16.ts`).
+- **Reliable:** the sessionless Reliable of `Protocols/VUB/Layer/Reliable.h`, window 4, 3 retries, 200 ms timeout. A packet that is lost is sent again by the tool; the device does the same for its packets. The tool never repeats a command by itself.
+- **Requests:** a command is one request with a number and a tag. Its reply is a final, after any interims (`Erase` sends interims while it runs). Requests do not overlap: the tool sends the next one after the reply of the last.
+- **Deadlines:** each command has a reply deadline (`src/protocol/Commands.ts`, from `Vub/Commands.h`). An erase's deadline is re-armed by each interim. A request with no reply at its deadline fails with a timeout that names the command.
+- **Transfers:** the image is one upload. The device asks for parts, and the tool sends them; the device takes them in order.
 
-The fragment layer below retransmits lost fragments by itself, so a command is repeated only when a whole exchange is lost.
+The golden vectors of the C++ stack (`.tool/test/vectors/bootloader.json`) pin the wire: the tests decode every frame and re-encode the tool's frames byte for byte.
+
+## Devices with the Old Protocol
+
+A device whose bootloader predates VUB does not answer the first ping with a VUB frame. `open` then fails with:
+
+```
+error: the device runs the old packet protocol: it gives no VUB answer to the ping. vboot 1.0.0 is the last version that speaks the old protocol; use it for this device
+```
+
+(or "it answers with bytes that are not VUB" when the device sent something). Use `vboot` 1.0.0 for that device, and update the bootloader before the next flash with 2.x.
 
 ## Security Notes
 

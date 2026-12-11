@@ -529,7 +529,7 @@ The IV is not secret: it is sent in the clear and stored in the device. Its purp
 
 ## Host Tool (vboot)
 
-`.tool` in this folder holds `vboot`, a Node.js command-line tool for the host side: AES key files, firmware packages (`.vbp`, plain or encrypted, with a random IV per image), flashing over BLE, image conversion and factory images. It also has a device simulator built from these sources. Full documentation: [vboot -- Bootloader Host Tool](/docs/Common/Utilities/Bootloader/.tool).
+`.tool` in this folder holds `vboot`, a Node.js command-line tool for the host side: AES key files, firmware packages (`.vbp`, plain or encrypted, with a random IV per image), flashing over BLE, image conversion and factory images. It also has a device simulator built from these sources. The tool speaks the VUB stack (`vboot` 2.0.0); the simulator runs the VUB device by default, and its `--protocol packet` switch keeps the old packet protocol for the stage 6 migration. Full documentation: [vboot -- Bootloader Host Tool](/docs/Common/Utilities/Bootloader/.tool).
 
 ```
 cd VHAL/Common/Utilities/Bootloader/.tool && npm install
@@ -830,7 +830,7 @@ The bootloader's Reliable is sessionless (`Sessionless()`, see [Reliable](../../
 
 The PC tests of the bootloader are in `.test/unit`. They compile the real `FLASHBootloader`, `AESFLASHBootloader` and
 `CompactStreamingProtocol` classes with g++ and replace only `VHAL.h`, with a simulated clock and an in-memory NOR flash. Run them
-with `./test.cmd Bootloader`. The same label runs the end-to-end suite of the `.tool` folder, which drives the device simulator.
+with `./test.cmd Bootloader`. The same label runs the end-to-end suite of the `.tool` folder, which drives the device simulator over VUB (`--protocol vub` is the simulator's default; `--protocol packet` selects the old packet protocol).
 
 Forty-one test cases in three programs cover the protocol. The streaming protocol's thirteen cases are in its own module.
 
