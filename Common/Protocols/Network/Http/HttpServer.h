@@ -24,8 +24,9 @@
 // response through the HttpExchange it receives. A handler that takes the connection over (HttpExchange::TakeOver) leaves the server:
 // the server stops reading and closing it, and the slot is free for the next connection once the new owner closes it.
 //
-// Writes wait up to 2000 ms, because a write has no non-blocking form. Reads never wait. Every slot, parser and buffer is part of the
-// object: the server uses no heap.
+// A response has one deadline, ResponseDeadlineMs after its handler starts (2000 ms by default). Each write of the response waits no
+// longer than the time left, because a write has no non-blocking form. A write that fails closes the connection at once. Reads never
+// wait. Every slot, parser and buffer is part of the object: the server uses no heap.
 template <typename Routes, uint8 MaxConnections, std::size_t LineBytes, std::size_t CaptureBytes>
 class HttpServer {
 	static_assert(MaxConnections > 0, "HttpServer needs at least one connection slot");
@@ -41,8 +42,11 @@ private:
 	// The largest read of one step, in bytes.
 	static constexpr uint32 ReadChunkBytes = 128U;
 
-	// The limit of one write, in milliseconds. A write waits up to it, and the I/O timeout is 0 again afterwards.
+	// The limit of one write of a response that the server makes itself, in milliseconds. The I/O timeout is 0 again afterwards.
 	static constexpr uint32 WriteTimeoutMs = 2000U;
+
+	// The response deadline before SetResponseDeadlineMs() is called, in milliseconds.
+	static constexpr uint32 DefaultResponseDeadlineMs = 2000U;
 
 	// The idle and the request timeouts before SetTimeouts() is called.
 	static constexpr uint32 DefaultTimeoutMs = 5000U;
@@ -95,8 +99,6 @@ private:
 		std::optional<HttpExchange> exchange;
 		// True from the first byte of a request until its last body byte has been fed. The request timeout runs in that time.
 		bool requestActive = false;
-		// Whether the request in progress asked for keep-alive.
-		bool keepAlive = false;
 		uint32 idleStartMs = 0U;
 		uint32 requestStartMs = 0U;
 	};
@@ -106,6 +108,7 @@ private:
 	std::array<Connection, MaxConnections> connections;
 	uint32 idleTimeoutMs = DefaultTimeoutMs;
 	uint32 requestTimeoutMs = DefaultTimeoutMs;
+	uint32 responseDeadlineMs = DefaultResponseDeadlineMs;
 
 
 public:
@@ -128,6 +131,13 @@ public:
 	}
 
 
+	// The time from the start of a handler to the end of its response, in milliseconds. Every write of the response waits no longer than
+	// the time left to this deadline.
+	void SetResponseDeadlineMs(uint32 deadlineMs) {
+		responseDeadlineMs = deadlineMs;
+	}
+
+
 	// Accepts at most one connection while a slot is free, then steps every open connection once.
 	void Process() {
 		uint32 now = System::GetTick32();
@@ -143,7 +153,6 @@ private:
 		connection.socket = nullptr;
 		connection.exchange.reset();
 		connection.requestActive = false;
-		connection.keepAlive = false;
 	}
 
 
@@ -162,7 +171,7 @@ private:
 			return target;
 		}
 
-		return target.substr(0U, mark);
+		return HttpSlice(target, 0U, mark);
 	}
 
 
@@ -225,7 +234,6 @@ private:
 		connection.parser.Reset();
 		connection.exchange.reset();
 		connection.requestActive = false;
-		connection.keepAlive = false;
 		connection.idleStartMs = now;
 		connection.socket->SetIoTimeout(0U);
 	}
@@ -311,7 +319,6 @@ private:
 			return;
 		}
 
-		connection.keepAlive = head.keepAlive;
 		// A body that has not arrived yet is pipelined too: its bytes must not reach a new owner of the connection.
 		connection.exchange.emplace(
 			head,
@@ -325,15 +332,23 @@ private:
 	}
 
 
-	// Runs the handler with the write timeout. A taken-over connection leaves the server. Otherwise a handler that wrote no response gets
-	// 400 when its bad-request flag is set and 500 when not, and a request that is not keep-alive closes the connection.
+	// Runs the handler under the response deadline. A taken-over connection leaves the server. A response whose write failed, with timeout
+	// or with an error, closes the connection at once. Otherwise a handler that wrote no response gets 400 when its bad-request flag is
+	// set and 500 when not. A started response that is not complete closes the connection at once, and nothing more is written. A
+	// response that ends the connection, because the request is not keep-alive or the body runs until the close, closes it after the
+	// response.
 	void RunHandler(Connection& connection, HttpHandler handler) {
-		connection.socket->SetIoTimeout(WriteTimeoutMs);
+		connection.exchange->SetDeadline(System::GetTick32() + responseDeadlineMs);
 		handler(*connection.exchange);
 		HttpExchange& exchange = *connection.exchange;
 		if (exchange.TakenOver()) {
 			connection.socket->SetIoTimeout(0U);
 			Forget(connection);
+			return;
+		}
+
+		if (exchange.ResponseFailed()) {
+			Close(connection);
 			return;
 		}
 
@@ -343,10 +358,13 @@ private:
 				Close(connection);
 				return;
 			}
+		} else if (!exchange.ResponseComplete()) {
+			Close(connection);
+			return;
 		}
 
 		connection.socket->SetIoTimeout(0U);
-		if (!connection.keepAlive) {
+		if (exchange.ClosesAfterResponse()) {
 			Close(connection);
 		}
 	}

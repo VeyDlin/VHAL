@@ -2,6 +2,7 @@
 #include <Adapter/SocketAdapter.h>
 #include <Protocols/Network/Http/HttpRequestParser.h>
 #include <Protocols/Network/Http/HttpRoutes.h>
+#include <System/System.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Callback/Ref.h>
 #include <Utilities/DataTypes.h>
@@ -55,8 +56,16 @@ private:
 	Callback::Ref<bool(std::size_t, std::string_view&)> capturedValue;
 	Callback::Function<void(std::span<const uint8>)> bodyReceiver;
 	WriterState state = WriterState::idle;
+	uint16 responseStatus = 0U;
 	uint64 bodyRemaining = 0U;
 	bool badRequest = false;
+	// True when the body of a StartChunked response runs until the connection closes: an HTTP/1.0 request gets no chunk framing.
+	bool bodyEndsWithClose = false;
+	// The tick by which the response must be written, when hasDeadline is set. See SetDeadline().
+	uint32 responseDeadlineTick = 0U;
+	bool hasDeadline = false;
+	// The result of the first write that failed, or ok. Once a write has failed, every later write returns the same result and writes nothing.
+	ResultStatus failedWrite = ResultStatus::ok;
 
 
 public:
@@ -153,10 +162,10 @@ public:
 		std::string_view rest = query;
 		while (true) {
 			std::size_t end = rest.find('&');
-			std::string_view pair = rest.substr(0U, end);
+			std::string_view pair = HttpSlice(rest, 0U, end);
 			std::size_t equals = pair.find('=');
-			if (pair.substr(0U, equals) == name) {
-				value = equals == std::string_view::npos ? std::string_view() : pair.substr(equals + 1U);
+			if (HttpSlice(pair, 0U, equals) == name) {
+				value = equals == std::string_view::npos ? std::string_view() : HttpSlice(pair, equals + 1U, pair.size());
 				return true;
 			}
 
@@ -214,6 +223,21 @@ public:
 	}
 
 
+	// Sets the tick, an absolute value of System::GetTick32(), by which the whole response must be written. Before each socket write the
+	// time left is taken, and the socket's I/O timeout is set to it for that write. A write with no time left fails with timeout. Without
+	// a deadline the writes use the I/O timeout that the caller set.
+	void SetDeadline(uint32 deadlineTick) {
+		responseDeadlineTick = deadlineTick;
+		hasDeadline = true;
+	}
+
+
+	// True when a write of the response failed, with timeout or with a connection error. The server then closes the connection.
+	bool ResponseFailed() const {
+		return failedWrite != ResultStatus::ok;
+	}
+
+
 	// Keeps receiver for the body pieces. Without a receiver the body is discarded.
 	void ReceiveBody(Callback::Function<void(std::span<const uint8>)> receiver) {
 		bodyReceiver = receiver;
@@ -244,6 +268,7 @@ public:
 		}
 
 		state = WriterState::headers;
+		responseStatus = status;
 		char code[3] = {};
 		code[0] = static_cast<char>('0' + status / 100U);
 		code[1] = static_cast<char>('0' + (status / 10U) % 10U);
@@ -289,7 +314,9 @@ public:
 	}
 
 
-	// Ends the header block with Transfer-Encoding: chunked, and the Connection header of the request. Each WriteBody piece is one chunk.
+	// Ends the header block for a body of unknown length. An HTTP/1.1 request gets Transfer-Encoding: chunked, and each WriteBody piece is one
+	// chunk. An HTTP/1.0 request cannot read chunks: it gets Connection: close instead, the body is written raw, and the body ends when the
+	// connection closes.
 	ResultStatus StartChunked() {
 		if (state == WriterState::takenOver) {
 			return ResultStatus::invalidData;
@@ -300,6 +327,11 @@ public:
 		}
 
 		state = WriterState::chunkedBody;
+		if (head.version == HttpVersion::Http10) {
+			bodyEndsWithClose = true;
+			return WriteTexts({ "Connection: close\r\n", "\r\n" });
+		}
+
 		return WriteTexts({ "Transfer-Encoding: chunked\r\n", ConnectionLine(), "\r\n" });
 	}
 
@@ -344,6 +376,10 @@ public:
 				return ResultStatus::ok;
 			}
 
+			if (bodyEndsWithClose) {
+				return WriteBytes(piece);
+			}
+
 			return WriteChunk(piece);
 		}
 
@@ -372,7 +408,7 @@ public:
 
 		if (state == WriterState::chunkedBody) {
 			state = WriterState::complete;
-			if (IsHead()) {
+			if (IsHead() || bodyEndsWithClose) {
 				return ResultStatus::ok;
 			}
 
@@ -434,6 +470,40 @@ public:
 	}
 
 
+	// True when the connection must close after the response: the request is not keep-alive, or the body runs until the close.
+	bool ClosesAfterResponse() const {
+		return !head.keepAlive || bodyEndsWithClose;
+	}
+
+
+	// True when the response is finished. A taken-over connection counts as finished. Otherwise the header block must have ended, and then
+	// the body must be finished: a fixed body has written its length, a chunked body has written its last chunk, or the response has no
+	// body. A response has no body when it is a HEAD response, a 1xx other than 101, a 204 or a 304. A 101 is finished only by a takeover.
+	bool ResponseComplete() const {
+		if (state == WriterState::takenOver || state == WriterState::complete) {
+			return true;
+		}
+
+		if (state == WriterState::noBody) {
+			if (responseStatus == 101U) {
+				return false;
+			}
+
+			return IsHead() || (responseStatus >= 100U && responseStatus < 200U) || responseStatus == 204U || responseStatus == 304U;
+		}
+
+		if (state == WriterState::fixedBody) {
+			return bodyRemaining == 0U || IsHead();
+		}
+
+		if (state == WriterState::chunkedBody) {
+			return IsHead();
+		}
+
+		return false;
+	}
+
+
 	// The connection of the request. It stays valid for the life of the connection, also after TakeOver.
 	SocketAdapter& Socket() const {
 		return *connection;
@@ -448,7 +518,7 @@ private:
 			return std::string_view();
 		}
 
-		return target.substr(mark + 1U);
+		return HttpSlice(target, mark + 1U, target.size());
 	}
 
 
@@ -465,6 +535,8 @@ private:
 				return "Created";
 			case 204U:
 				return "No Content";
+			case 304U:
+				return "Not Modified";
 			case 400U:
 				return "Bad Request";
 			case 404U:
@@ -583,12 +655,34 @@ private:
 	}
 
 
+	// Writes the bytes with the time left before the deadline as the I/O timeout. The difference of two ticks is taken in uint32, so it
+	// is right across the wrap of the tick. A deadline that has passed gives either zero, or a difference whose top bit is set, which is
+	// negative when read as int32. The deadline is never more than 2^31 ms ahead, so the signed reading is exact.
 	ResultStatus WriteBytes(std::span<const uint8> bytes) {
 		if (bytes.empty()) {
 			return ResultStatus::ok;
 		}
 
-		return connection->WriteByteArray(bytes.data(), static_cast<uint32>(bytes.size()));
+		if (failedWrite != ResultStatus::ok) {
+			return failedWrite;
+		}
+
+		if (hasDeadline) {
+			uint32 remainingMs = responseDeadlineTick - System::GetTick32();
+			if (remainingMs == 0U || static_cast<int32>(remainingMs) < 0) {
+				failedWrite = ResultStatus::timeout;
+				return failedWrite;
+			}
+
+			connection->SetIoTimeout(remainingMs);
+		}
+
+		ResultStatus result = connection->WriteByteArray(bytes.data(), static_cast<uint32>(bytes.size()));
+		if (result != ResultStatus::ok) {
+			failedWrite = result;
+		}
+
+		return result;
 	}
 
 

@@ -26,6 +26,8 @@ public:
 	// Connect timeout in Parameters when Open() was called, and the I/O timeout each read ran with, in order.
 	uint32 connectTimeoutAtOpen = 0;
 	std::vector<uint32> readTimeouts;
+	// The I/O timeout that each write ran with, in order. A write that is refused before it reaches the socket adds nothing.
+	std::vector<uint32> writeTimeouts;
 
 private:
 	uint32 ioTimeoutMs = 10000;
@@ -62,6 +64,7 @@ public:
 
 
 	ResultStatus WriteByteArray(const uint8 *buffer, uint32 size) override {
+		writeTimeouts.push_back(ioTimeoutMs);
 		written.append(reinterpret_cast<const char *>(buffer), size);
 		return ResultStatus::ok;
 	}

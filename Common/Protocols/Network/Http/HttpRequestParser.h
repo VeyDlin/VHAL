@@ -36,6 +36,16 @@ struct HttpRequestHead {
 };
 
 
+// The text from start, at most count characters. A start past the end gives an empty view, and a count past the end is cut to the
+// characters that remain. The view is built from the pointer, so no call can throw.
+constexpr std::string_view HttpSlice(std::string_view text, std::size_t start, std::size_t count) {
+	std::size_t from = start > text.size() ? text.size() : start;
+	std::size_t remaining = text.size() - from;
+	std::size_t length = count > remaining ? remaining : count;
+	return std::string_view(text.data() + from, length);
+}
+
+
 // Parses one HTTP/1.0 or HTTP/1.1 request head and its Content-Length body from bytes that arrive in any pieces. Feed() returns
 // the first event that the bytes produced. A line ends at LF, and one CR before the LF is not part of the line. A line may hold
 // LineBytes bytes: a longer request line is refused with 414, a longer header line with 431. Captured header values are copied
@@ -275,9 +285,9 @@ private:
 			return Fail(StatusBadRequest);
 		}
 
-		std::string_view methodText = line.substr(0, firstSpace);
-		std::string_view target = line.substr(firstSpace + 1, secondSpace - firstSpace - 1);
-		std::string_view versionText = line.substr(secondSpace + 1);
+		std::string_view methodText = HttpSlice(line, 0U, firstSpace);
+		std::string_view target = HttpSlice(line, firstSpace + 1U, secondSpace - firstSpace - 1U);
+		std::string_view versionText = HttpSlice(line, secondSpace + 1U, line.size());
 
 		if (!IsToken(methodText)) {
 			return Fail(StatusBadRequest);
@@ -324,12 +334,12 @@ private:
 			return Fail(StatusBadRequest);
 		}
 
-		std::string_view name = line.substr(0, colon);
+		std::string_view name = HttpSlice(line, 0U, colon);
 		if (!IsToken(name)) {
 			return Fail(StatusBadRequest);
 		}
 
-		std::string_view value = Trim(line.substr(colon + 1));
+		std::string_view value = Trim(HttpSlice(line, colon + 1U, line.size()));
 		if (!IsFieldValue(value)) {
 			return Fail(StatusBadRequest);
 		}
@@ -406,7 +416,7 @@ private:
 		std::string_view rest = value;
 		while (true) {
 			std::size_t comma = rest.find(',');
-			std::string_view token = Trim(rest.substr(0, comma));
+			std::string_view token = Trim(HttpSlice(rest, 0U, comma));
 			if (EqualsIgnoreCase(token, "close")) {
 				connectionClose = true;
 			} else if (EqualsIgnoreCase(token, "keep-alive")) {

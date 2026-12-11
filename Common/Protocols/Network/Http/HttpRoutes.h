@@ -84,7 +84,7 @@ constexpr bool HttpNextSegment(std::string_view text, std::size_t& start, std::s
 		end = text.size();
 	}
 
-	segment = text.substr(start, end - start);
+	segment = HttpSlice(text, start, end - start);
 	start = end + 1U;
 	return true;
 }
@@ -107,7 +107,7 @@ constexpr std::size_t HttpCountParameter(std::string_view pattern, std::string_v
 	std::size_t start = 1U;
 	std::string_view segment;
 	while (HttpNextSegment(pattern, start, segment)) {
-		if (HttpIsParameterSegment(segment) && segment.substr(1U, segment.size() - 2U) == name) {
+		if (HttpIsParameterSegment(segment) && HttpSlice(segment, 1U, segment.size() - 2U) == name) {
 			count++;
 		}
 	}
@@ -124,7 +124,7 @@ constexpr void HttpRequireParameter(std::string_view pattern, std::string_view s
 		return;
 	}
 
-	std::string_view name = segment.substr(1U, segment.size() - 2U);
+	std::string_view name = HttpSlice(segment, 1U, segment.size() - 2U);
 	Require<"HttpRoutes: a parameter name is empty">(!name.empty());
 	Require<"HttpRoutes: a parameter must be a whole segment">(!HttpHasBrace(name));
 	Require<"HttpRoutes: a parameter name is used twice in one pattern">(HttpCountParameter(pattern, name) == 1U);
@@ -571,7 +571,7 @@ constexpr bool HttpRouteParameter(std::string_view pattern, std::string_view pat
 				return false;
 			}
 
-			if (patternSegment.substr(1U, patternSegment.size() - 2U) == name) {
+			if (HttpSlice(patternSegment, 1U, patternSegment.size() - 2U) == name) {
 				value = pathSegment;
 				found = true;
 			}

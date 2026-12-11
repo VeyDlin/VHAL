@@ -497,6 +497,22 @@ void FailureStaysUntilReset() {
 }
 
 
+// HttpSlice returns the text from start, at most count characters. A start past the end gives an empty view, and a count past the end
+// is cut to the characters that remain. It never throws.
+void HttpSliceClampsAndNeverThrows() {
+	const std::string_view text = "abcdef";
+	VHAL_CHECK(HttpSlice(text, 0U, 3U) == "abc");
+	VHAL_CHECK(HttpSlice(text, 2U, 2U) == "cd");
+	VHAL_CHECK(HttpSlice(text, 4U, 100U) == "ef");
+	VHAL_CHECK(HttpSlice(text, 0U, text.size()) == text);
+	VHAL_CHECK(HttpSlice(text, 3U, 0U).empty());
+	VHAL_CHECK(HttpSlice(text, 6U, 1U).empty());
+	VHAL_CHECK(HttpSlice(text, 60U, 1U).empty());
+	VHAL_CHECK(HttpSlice(text, 0U, std::string_view::npos) == text);
+	VHAL_CHECK(HttpSlice(std::string_view(), 0U, 4U).empty());
+}
+
+
 void ResetDropsPartialLineAndCaptures() {
 	Parser parser(CapturedNames);
 	std::size_t consumed = 0;
@@ -539,6 +555,7 @@ int main() {
 		{ "http-parser-keepalive-defaults", KeepAliveFollowsVersionAndConnection },
 		{ "http-parser-failure-sticky-until-reset", FailureStaysUntilReset },
 		{ "http-parser-reset-drops-state", ResetDropsPartialLineAndCaptures },
+		{ "http-parser-slice-clamps", HttpSliceClampsAndNeverThrows },
 	};
 
 	for (const TestCase &testCase : cases) {
