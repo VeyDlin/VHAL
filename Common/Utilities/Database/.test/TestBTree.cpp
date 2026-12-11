@@ -752,6 +752,27 @@ EBDB_TEST(OverflowValuesSurviveReplacementCleaningAndReopen) {
 }
 
 
+// The largest value must fit the overflow pages of one batch. A configuration whose largest value needs one page more than the batch
+// holds has no arena, and the store is not created. The largest value that fits exactly is still accepted.
+EBDB_TEST(LargestValueNeedingMoreOverflowPagesThanABatchHoldsIsRefused) {
+	Config config = SmallDatabaseConfig();
+	config.maximumKeyBytes = 64U;
+	config.maximumOverflowPagesPerBatch = 8U;
+	const std::size_t capacity = EBDB::Detail::ChunkCapacity(config, config.maximumKeyBytes);
+	EBDB_CHECK(capacity > 0);
+
+	config.maximumValueBytes = static_cast<uint32>(config.maximumOverflowPagesPerBatch * capacity);
+	EBDB_CHECK(EBDB::Database::RequiredArenaBytes(config) > 0);
+
+	config.maximumValueBytes = static_cast<uint32>(config.maximumOverflowPagesPerBatch * capacity + 1U);
+	EBDB_CHECK(EBDB::Database::RequiredArenaBytes(config) == 0);
+	FaultInjectingFileSystem fileSystem(32);
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(!created.IsOk());
+}
+
+
 // The commit that retires segments is durable before the files go, so a removal the medium refuses leaves the commit successful: its receipt
 // says the retirement failed, and the store stays usable. The file stays until the next open sweeps it, and the rows read back as committed.
 EBDB_TEST(RefusedRemovalIsReportedAndSweptAtNextOpen) {

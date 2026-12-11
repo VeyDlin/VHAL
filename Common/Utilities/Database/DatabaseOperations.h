@@ -153,6 +153,13 @@ inline std::optional<Layout> LayoutFor(const Config& config) {
 	if (overflowPages > 0 && BTree::OverflowChunkCapacity(payloadBytes, keyBytes) == 0) {
 		return std::nullopt;
 	}
+	// The largest value is written in one batch, so its whole chain must fit the batch's overflow pages.
+	if (largeValueBytes > valueBytes) {
+		const std::size_t chainPages = ChainPagesFor(config, keyBytes, largeValueBytes);
+		if (chainPages == 0 || chainPages > overflowPages) {
+			return std::nullopt;
+		}
+	}
 	// The segment usage table is one page, and it holds an entry for every segment the store keeps.
 	if (segments < config.reservedSegments + 2U || segments > Storage::UsageCapacity(payloadBytes)) {
 		return std::nullopt;
