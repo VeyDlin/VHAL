@@ -101,6 +101,38 @@ public:
 	}
 
 
+	// The Sec-WebSocket-Accept value of a request: the Base64 of the SHA-1 of its key and the GUID (RFC 6455 4.2.2). It writes nothing. The
+	// key is trimmed of spaces and tabs first. Returns invalidData when the key is not the Base64 of 16 bytes.
+	static ResultStatus AcceptValue(const Request& request, std::array<char, 28 + 1>& acceptText) {
+		return MakeAccept(Trim(request.key), acceptText);
+	}
+
+
+	// The first item of the client's protocol list that appears in supported, compared exactly, or the empty view when none matches. The
+	// protocol is a view into the list, so the views in supported must outlive the connection.
+	static std::string_view ChooseProtocol(std::string_view offered, std::span<const std::string_view> supported) {
+		while (!offered.empty()) {
+			size_t comma = offered.find(',');
+			std::string_view item = Trim(Before(offered, comma));
+			if (!item.empty() && item.size() <= kMaxProtocolLength) {
+				for (std::string_view candidate : supported) {
+					if (candidate == item && candidate.size() <= kMaxProtocolLength) {
+						return candidate;
+					}
+				}
+			}
+
+			if (comma == std::string_view::npos) {
+				break;
+			}
+
+			offered.remove_prefix(comma + 1);
+		}
+
+		return std::string_view();
+	}
+
+
 private:
 	static char LowerAscii(char c) {
 		return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
@@ -122,6 +154,14 @@ private:
 	}
 
 
+	// The text before position, or all of it when position is npos. It is built from the data pointer, not with substr, because substr
+	// links the library's exception helper, which a WebSocket server image must not hold.
+	static std::string_view Before(std::string_view text, size_t position) {
+		size_t length = (position == std::string_view::npos) ? text.size() : position;
+		return std::string_view(text.data(), length);
+	}
+
+
 	static std::string_view Trim(std::string_view text) {
 		size_t first = 0;
 		size_t last = text.size();
@@ -133,7 +173,7 @@ private:
 			last--;
 		}
 
-		return text.substr(first, last - first);
+		return std::string_view(text.data() + first, last - first);
 	}
 
 
@@ -141,7 +181,7 @@ private:
 	static bool ContainsToken(std::string_view list, std::string_view token) {
 		while (true) {
 			size_t comma = list.find(',');
-			std::string_view item = Trim(list.substr(0, comma));
+			std::string_view item = Trim(Before(list, comma));
 			if (EqualsIgnoreCase(item, token)) {
 				return true;
 			}
@@ -152,30 +192,6 @@ private:
 
 			list.remove_prefix(comma + 1);
 		}
-	}
-
-
-	// The first item of the client's list that the server supports, compared exactly. Empty when none matches.
-	static std::string_view ChooseProtocol(std::string_view offered, std::span<const std::string_view> supported) {
-		while (!offered.empty()) {
-			size_t comma = offered.find(',');
-			std::string_view item = Trim(offered.substr(0, comma));
-			if (!item.empty() && item.size() <= kMaxProtocolLength) {
-				for (std::string_view candidate : supported) {
-					if (candidate == item && candidate.size() <= kMaxProtocolLength) {
-						return candidate;
-					}
-				}
-			}
-
-			if (comma == std::string_view::npos) {
-				break;
-			}
-
-			offered.remove_prefix(comma + 1);
-		}
-
-		return std::string_view();
 	}
 
 
