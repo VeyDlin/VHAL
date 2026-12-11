@@ -46,21 +46,26 @@ inline void SimulatorReceive(const VUB::Meta&, std::span<const uint8>) {
 
 // The stack of the device over a stream link of type LinkT, which the caller owns and passes to the stack's constructor. The chain is
 // built in a struct, as the tests build theirs, so that the link type is a template argument of the builder.
+// The chain as a named function template: a lambda in a header gives the stack a type with internal linkage (GCC's subobject-linkage).
+template<typename LinkT>
+constexpr auto SimulatorChain() {
+	return VUB::Builder()
+		.SendQueue(4)
+		.template Layer<VUB::Requests<VubBootloader::BootloaderCommandsOf<VubBootloader::AllOptions>, VubBootloader::DeviceHandlersOf<SimulatorCore, simulatorCore, VubBootloader::AllOptions>>>().Tickets(VubBootloader::AllOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(VubBootloader::TransferPartBytes)
+		.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
+		.template Framing<VUB::Cobs>()
+		.template Link<LinkT>()
+		.MaxPayload(PayloadBytes)
+		.ReceiveRing(1024)
+		.template OnReceive<&SimulatorReceive>()
+		.template Clock<&SimulatorClockUs>();
+}
+
+
 template<typename LinkT>
 struct StackOf {
-	using Type = VUB::Stack<+[]() {
-		return VUB::Builder()
-			.SendQueue(4)
-			.template Layer<VUB::Requests<VubBootloader::BootloaderCommandsOf<VubBootloader::AllOptions>, VubBootloader::DeviceHandlersOf<SimulatorCore, simulatorCore, VubBootloader::AllOptions>>>().Tickets(VubBootloader::AllOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(VubBootloader::TransferPartBytes)
-			.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-			.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-			.template Framing<VUB::Cobs>()
-			.template Link<LinkT>()
-			.MaxPayload(PayloadBytes)
-			.ReceiveRing(1024)
-			.template OnReceive<&SimulatorReceive>()
-			.template Clock<&SimulatorClockUs>();
-	}>;
+	using Type = VUB::Stack<&SimulatorChain<LinkT>>;
 };
 
 
