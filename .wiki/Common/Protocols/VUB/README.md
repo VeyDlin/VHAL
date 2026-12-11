@@ -20,9 +20,14 @@ an STM32G431 and a PC.
 | `VUB::CdcLink` | `Link/CdcLink.h` | stream | yes: the USB stack keeps the bytes in order | yes: configured and DTR | `Poll` from `Process` |
 | `VUB::BulkLink` | `Link/BulkLink.h` | stream | yes: the USB stack keeps the bytes in order | yes: configured | `Poll` from `Process` |
 | `VUB::HidLink` | `Link/HidLink.h` | packet, framed by its report | no | no | the output delegate, in the interrupt |
+| `VUB::BleLink` | `Link/BleLink.h` | stream, 20-byte chunks over the GATT of a BLE peripheral | no: a lost chunk is sent again by Reliable above | yes: one central subscribed to TX | `Poll` from `Process` |
 
 The link pages give the traits, the buffers and the receive path of each link; the table is the short choice. A stream link needs a
 framing above it (COBS, length prefix or gap framing); a packet link has none.
+
+A link can declare `ConnectionIsPeer`: each of its connections is a new peer, and a fall of the connection ends the peer's session on every
+layer of the chain (`BleLink` declares it). The stack refuses the trait on a chain with an address block, which keeps one record per peer.
+See [Reliable](Layer/Reliable#a-link-that-falls).
 
 ## The chain
 

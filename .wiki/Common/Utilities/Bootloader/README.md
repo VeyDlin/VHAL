@@ -818,6 +818,32 @@ Ping is the built-in ping of VUB, not a command here.
 - No GetHash, ResetWritePos or ResetReadPos commands: the host does not use them over VUB.
 - The sink's Finish is a no-op. A plain FLASH loader pads an unaligned last write itself; an AES loader in ECB or CBC needs whole blocks, which the host pads as it does today.
 
+### Links
+
+Every link of the bootloader carries the same byte stream: the frames of the chain, which is `VUB::Requests` over `VUB::ReliableOf<96, 4>` (sessionless, three retries, 200 ms, window 4), the CRC-16 and `VUB::Cobs`. Serial, USB CDC and BLE differ only in how the bytes move. A bootloader that does not use a link does not link its code.
+
+- **BLE.** `BLEVubCommunication<>` (`Utilities/Bootloader/Communication/BLEVubCommunication.h`) registers the bootloader's GATT before the radio starts: service `4242`, RX `4243` (write and write without response) and TX `4244` (notify). It owns a `VUB::BleLink` over those characteristics and advertises the service. The chunks are 20 bytes, with no header and no acknowledgement of their own, since Reliable does the delivery. The setup order is `RegisterService()`, then `ble.SetParameters()`, then `StartAdvertising()`, then the stack's and the class's `Process()` in the loop. The old `BLECommunication.h` stays until the removal of the packet protocol.
+  - `Process()` restarts the advertising after each disconnect, on every port. The nRF8001 stops advertising at a disconnect, and the ESP32 port does not restart it.
+  - The old class sent four reset signals to the bootloader: on connect, on disconnect, on a failed outgoing message, and on a receive reset. On VUB a connect and a disconnect reach the stack through the link's `ConnectionIsPeer` trait, which closes an open upload with `reset` and drops the peer's held packets, while an erase runs to its end. A failed outgoing message is a request that Reliable gave up on, and it ends with its result. A receive reset is Reliable's sequence check. The class sends no reset signal of its own.
+  - The nRF8001 is tested end to end: an upload with the chip out of data credit in the middle of the stream still finalizes (`Utilities/Bootloader/.test/unit/TestBootloaderVubNrf8001.cpp`).
+- **USB.** A composition, with no class of its own. The device's stack is the chain above over `VUB::CdcLink` of the application's CDC function. CDC-ACM is the link of the tool's `cdc` transport, so it is the link here. `VUB::BulkLink` takes the same chain for a vendor bulk pair, if a product needs it. The link's packets are 128 bytes, so the 96-byte payload and its headers fit.
+
+```cpp
+using BootloaderUsbFunction = CdcAcmFunction<512, 256, 2>;
+using BootloaderUsbLink = VUB::CdcLink<BootloaderUsbFunction, 128>;
+BootloaderUsbLink usbLink(usbCdc);   // usbCdc: the application's CDC function, built from its USB descriptors
+
+// The stack and the device are the BLE device's, with usbLink as the link: the chain of TestBootloaderVubCdc.cpp.
+BootloaderUsbStack usbStack(usbLink);
+
+void BootloaderLoop(uint32 nowMs) {
+	usbStack.Process();                  // polls the CDC link, then sends what is queued
+	BootloaderUsbDevice::Process(nowMs); // the erase, its interims, and the scheduled Start or Reset
+}
+```
+
+The composition is compiled and run in `TestBootloaderVubCdc.cpp` with a double that has the members of `CdcAcmFunction` that a link uses. The real function needs a USB descriptor layout, which the unit tests of the bootloader do not build.
+
 ## Host Tests
 
 The PC tests of the bootloader are in `.test/unit`. They compile the real `FLASHBootloader`, `AESFLASHBootloader` and
@@ -871,10 +897,13 @@ loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootl
 | FLASHBootloader over VUB, default options | VUB transport | 10880 | 972 | 11372 | 972 |
 | FLASHBootloader over VUB, all commands | VUB transport | 14588 | 1772 | 15216 | 1772 |
 | FLASHBootloader over VUB, default options, whole image | raw link | 12972 | 2980 | 13972 | 2980 |
+| FLASHBootloader over VUB over BleLink, default options, sessionless | VUB transport over BleLink | 10408 | 964 | 10964 | 964 |
 
 The two VUB rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable, CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10880 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3708 bytes of M4 text and 800 bytes of RAM more, and 3844 bytes more of M0+ text.
 
 The whole-image row is the default image against `SizeBaselineRaw`, the raw link with nothing on it, so the transport counts: the COBS, CRC-16 and Reliable code, with the Requests layer and the bootloader. Set it beside the BLE row (8432 bytes of M4 text), which is the old protocol over the same kind of link. The BLE row subtracts the packet link instead of the raw one, so the two are not the same subtraction, and the whole-image row is the figure for the whole VUB image.
+
+The VUB-over-BLE row subtracts `SizeBaselineVubBle`, the same transport over `BleLink` on a stub BLE adapter (`SizeBleAdapter.h`), so the link cancels and the row is the Requests layer and the bootloader, with the sessionless chain.
 
 The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
 
