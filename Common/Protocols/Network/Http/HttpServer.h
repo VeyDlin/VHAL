@@ -42,8 +42,6 @@ private:
 	// The largest read of one step, in bytes.
 	static constexpr uint32 ReadChunkBytes = 128U;
 
-	// The limit of one write of a response that the server makes itself, in milliseconds. The I/O timeout is 0 again afterwards.
-	static constexpr uint32 WriteTimeoutMs = 2000U;
 
 	// The response deadline before SetResponseDeadlineMs() is called, in milliseconds.
 	static constexpr uint32 DefaultResponseDeadlineMs = 2000U;
@@ -414,7 +412,7 @@ private:
 			connection.reader);
 		std::array<char, AllowTextBytes> allowBuffer{};
 		std::string_view allow = AllowText(allowMask, allowBuffer);
-		connection.socket->SetIoTimeout(WriteTimeoutMs);
+		exchange.SetDeadline(System::GetTick32() + responseDeadlineMs);
 		exchange.Begin(status);
 		if (!allow.empty()) {
 			exchange.AddHeader("Allow", allow);
