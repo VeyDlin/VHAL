@@ -161,6 +161,29 @@ export function encodeRequest(id: number, number: number, tag: number, body: Uin
 }
 
 
+export interface RequestPacket {
+    id: number;
+    number: number;
+    tag: number;
+    body: Uint8Array;
+}
+
+
+// Reads a REQUEST: the kind, the command id, the number, the tag and the body. The tail of an upload is part of the body.
+export function decodeRequest(packet: Uint8Array): RequestPacket | undefined {
+    if (packet.length < 5 || packet[0] !== kinds.request) {
+        return undefined;
+    }
+
+    return {
+        id: packet[1] ?? 0,
+        number: readNumber(packet, 2),
+        tag: packet[4] ?? 0,
+        body: packet.slice(5)
+    };
+}
+
+
 export interface FinalPacket {
     number: number;
     tag: number;

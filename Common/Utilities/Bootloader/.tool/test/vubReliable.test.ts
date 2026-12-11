@@ -149,3 +149,26 @@ describe("sessionless Reliable, receiving", () => {
         assert.deepEqual(harness.delivered, [bytesOf([0x01]), bytesOf([0x02])]);
     });
 });
+
+
+describe("sessionless Reliable, acknowledgements on sent packets", () => {
+    it("writes the owed acknowledgement onto the next sequenced packet, as the C++ layer does (golden record 29)", () => {
+        const harness: Harness = createHarness();
+        harness.reliable.setStart(0x1234);
+        // The device's sequenced packet 6 arrives and is owed an acknowledgement
+        harness.reliable.receive(bytesOf([0x01, 0x06, 0x00, 0x00, 0x09]));
+        void harness.reliable.send(bytesOf([0x09, 0x04, 0x00, 0x04, 0x00]));
+        // The host's packet carries 03 number delta ack, then the payload, and the acknowledgement is not sent again alone
+        assert.deepEqual(harness.sent[0], bytesOf([0x03, 0x34, 0x12, 0x00, 0x06, 0x00, 0x09, 0x04, 0x00, 0x04, 0x00]));
+        harness.reliable.process(0);
+        assert.equal(harness.sent.length, 1);
+    });
+
+    it("keeps the acknowledgement alone for a sequenced packet with nothing to send", () => {
+        const harness: Harness = createHarness();
+        harness.reliable.setStart(0x1234);
+        harness.reliable.receive(bytesOf([0x01, 0x06, 0x00, 0x00, 0x09]));
+        harness.reliable.process(0);
+        assert.deepEqual(harness.sent[0], bytesOf([0x12, 0x06, 0x00]));
+    });
+});

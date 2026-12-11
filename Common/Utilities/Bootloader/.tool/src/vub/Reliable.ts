@@ -208,7 +208,7 @@ export class SessionlessReliable {
         this.nowMs = nowMs;
 
         for (const number of this.owed.splice(0)) {
-            this.transmit(acknowledgementPacket(number));
+            this.transmit(encodeAcknowledgement(number));
         }
 
         for (const slot of [...this.pending]) {
@@ -243,12 +243,9 @@ export class SessionlessReliable {
             this.nextSequence = (sequence + 1) & sequenceMask;
             this.started = true;
 
-            const packet: Uint8Array = new Uint8Array(4 + item.payload.length);
-            packet[0] = sequencedFlag;
-            packet[1] = sequence & 0xFF;
-            packet[2] = (sequence >>> 8) & 0xFF;
-            packet[3] = delta;
-            packet.set(item.payload, 4);
+            // An owed acknowledgement rides on the first packet sent after it, as the C++ layer does; a retransmission repeats the packet
+            const owedNumber: number | undefined = this.owed.shift();
+            const packet: Uint8Array = encodeSequenced(sequence, delta, item.payload, owedNumber);
 
             const slot: Slot = {
                 sequence,
@@ -376,8 +373,23 @@ function readSequence(packet: Uint8Array, at: number): number {
 }
 
 
-function acknowledgementPacket(sequence: number): Uint8Array {
+// The packet of an acknowledgement alone: 12 number(2), which acknowledges the packet of that number.
+export function encodeAcknowledgement(sequence: number): Uint8Array {
     return Uint8Array.from([acknowledgementOnlyFlags, sequence & 0xFF, (sequence >>> 8) & 0xFF]);
+}
+
+
+// The packet of a sequenced payload: 01 number(2) delta(1) payload. The C++ layer also writes an owed acknowledgement onto it as 02 number(2)
+// after the flags, which the golden vectors check (the acknowledgement is given when it is passed as the last argument).
+export function encodeSequenced(sequence: number, delta: number, payload: Uint8Array, acknowledgement?: number): Uint8Array {
+    const head: number[] = [sequencedFlag, sequence & 0xFF, (sequence >>> 8) & 0xFF, delta & 0xFF];
+
+    if (acknowledgement !== undefined) {
+        head[0] = sequencedFlag | acknowledgesFlag;
+        return withHead([...head, acknowledgement & 0xFF, (acknowledgement >>> 8) & 0xFF], payload);
+    }
+
+    return withHead(head, payload);
 }
 
 
