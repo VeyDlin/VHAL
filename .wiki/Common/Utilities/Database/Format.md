@@ -288,12 +288,29 @@ The usage page is decoded at open, so a damaged table fails the open with `dataC
   store stays usable. The oldest-file bound then stops advancing, so the refused file stays above the anchor's bound until the open sweeps
   it. A later commit that retires without a refusal does not move the bound either, while any refused file is outstanding.
 - Cleaning moves live pages out of a victim segment, the one that costs least. Outside pressure the victim has the best cost-benefit score
-  and a commit relocates up to `cleanPagesPerCommit` pages. Under pressure, when at most `reservedSegments + 1` segments are free, the
-  victim is the segment with the fewest live pages and the commit relocates as many of its pages as the batch has room for. A relocation
-  that finds no room stops the pass; the cleaner keeps its place for the next commit.
-- Admission: a commit that grows the live pages must leave `reservedSegments` free after the segments it retires are counted. Otherwise it
-  fails with `filled` before anything is written. A commit that does not grow (a delete, or an update in place) may use the reserve. A
-  commit that would take more than `maximumSegments` segments fails with `filled` too.
+  (`ChooseVictim`) and a commit relocates up to `cleanPagesPerCommit` pages (`CleanBeforeCommit`). Under pressure, when at most
+  `reservedSegments + 1` segments are free (`UnderPressure`), the victim is the segment with the fewest live pages (`ChooseFewestLive`),
+  and the commit relocates as many of its pages as the batch has room for. A relocation that finds no room stops the pass; the cleaner
+  keeps its place for the next commit.
+- Cleaning before a batch: `Begin()` calls `CleanBeforeBatch` before it opens the batch. While the store is under pressure, each step is
+  a cleaning commit (`CommitKind::cleaning`) that carries only relocations, with no user change. Such a commit may use every segment of
+  the table, up to `maximumSegments`. The steps repeat until the victim retires, and the loop stops when any of these holds: the store is
+  no longer under pressure; no victim can be chosen; an open snapshot keeps the victim's segment; a commit moves no page; the victim
+  finishes but its segment is still in the table; or `maximumSegments` commits have run in this `Begin()`. A cleaning commit that
+  admission refuses with `filled` writes nothing: the loop ends, and `Begin()` still opens the batch. Any other failure of a cleaning
+  commit is returned by `Begin()` and poisons the store, as a failure of any commit does.
+- Snapshot-kept victim: before any page of a victim moves, `CleanBeforeBatch` and `CleanBeforeCommit` both call `SnapshotKeepsVictim`. If
+  an open snapshot keeps the victim's segment (`SnapshotKeepsSegment`: the snapshot was opened in that segment or a later one), the
+  victim is given up, and the cleaner relocates none of its pages. Copies of such a segment could not retire while the snapshot is open.
+- Admission (`CommitBatchPass`), counted after the segments the commit retires are dropped:
+  - A user commit that grows the live pages must leave `reservedSegments` free, that is, the table holds at most
+    `maximumSegments - reservedSegments` entries. Otherwise it fails with `filled` before anything is written.
+  - A user commit that does not grow (a delete, or an update in place) may take the table to at most
+    `maximumSegments - reservedSegments + 1` entries. Its first reserved segment is for it; the other `reservedSegments - 1` segments are
+    for cleaning commits only.
+  - A cleaning commit has no reserve check. Any commit whose table would pass `maximumSegments` fails with `filled`.
+- `reservedSegments` must be at least 2. `LayoutFor` refuses a smaller value, and a value with `reservedSegments + 2` above
+  `maximumSegments`, at `Create` and at `Open`, with `invalidArgument`.
 - Bound: with the defaults (`maximumSegments` 32, `reservedSegments` 2, 63 pages per 64 KiB segment), growing commits stop once 30 segments
   hold data, so the store stays writable while its live pages fit in about 30 × 63 = 1890 pages. Below that, cleaning keeps up with
   deletes and updates. The test geometry (8 segments, 2 reserved) passes a fill to `filled`, a delete of 70% of the rows, 500 updates and
