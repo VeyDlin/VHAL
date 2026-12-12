@@ -242,8 +242,22 @@ public:
 		pingOutstanding = false;
 		keepAliveSeconds = options.keepAliveSeconds;
 		connectionCleanSession = options.cleanSession;
-		if (options.cleanSession) {
+		// A kept session belongs to the server and the identity that made it. A Connect with Clean Session 0 to another server, or with another
+		// Client Identifier or User Name, does not resume it: its messages would go to a server or an identity that never had them. The store
+		// keeps the identity key, so a store that survives a reboot keeps it too.
+		bool otherIdentity = false;
+		uint32 identityKey = 0U;
+		if constexpr (SessionStoreType::keepsSession) {
+			identityKey = SessionKey(host, port, options.clientIdentifier, options.userName);
+			otherIdentity = identityKey != sessionStore.GetIdentity();
+		}
+
+		if (options.cleanSession || otherIdentity) {
 			DiscardSession();
+		}
+
+		if constexpr (SessionStoreType::keepsSession) {
+			sessionStore.SetIdentity(identityKey);
 		}
 
 		ConnectPacket packet;
@@ -711,6 +725,38 @@ private:
 		if constexpr (SessionStoreType::keepsSession) {
 			DropStoredSession();
 		}
+	}
+
+
+	// The identity key of a session: the 32-bit FNV-1a hash of the host, a zero byte, the port in two bytes, the Client Identifier, a zero byte,
+	// and a marker byte with the User Name when one is given. The inputs are the caller's own settings, so the hash only has to tell them apart.
+	static uint32 SessionKey(const char* host, uint16 port, std::string_view clientIdentifier, std::optional<std::string_view> userName) {
+		uint32 hash = 2166136261U;
+		auto feed = [&hash](uint8 byte) {
+			hash ^= byte;
+			hash *= 16777619U;
+		};
+
+		for (const char* character = host; *character != '\0'; character++) {
+			feed(static_cast<uint8>(*character));
+		}
+
+		feed(0U);
+		feed(static_cast<uint8>(port >> 8U));
+		feed(static_cast<uint8>(port & 0xFFU));
+		for (char character : clientIdentifier) {
+			feed(static_cast<uint8>(character));
+		}
+
+		feed(0U);
+		if (userName.has_value()) {
+			feed(1U);
+			for (char character : *userName) {
+				feed(static_cast<uint8>(character));
+			}
+		}
+
+		return hash;
 	}
 
 

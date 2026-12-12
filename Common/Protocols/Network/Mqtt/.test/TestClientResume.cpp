@@ -491,6 +491,61 @@ static void TestSessionPresentZeroReportsAndClearsTheSession() {
 }
 
 
+// A kept session belongs to the server and the identity that made it (ClientSessionStore.h, rule 8). A Connect with Clean Session 0 to another
+// host, with another Client Identifier, or with another User Name discards it before CONNECT is sent: the entries are reported with
+// noConnection, the subscriptions are cleared, and nothing is resent, even when the CONNACK has Session Present 1.
+static void TestKeptSessionIsNotResentToAnotherIdentity() {
+	for (int change = 0; change < 3; change++) {
+		ResetCounters();
+		FakeTransport transport;
+		transport.clockMs = &fakeNowMs;
+		transport.Queue(ConnackOk());
+		ResumeClient client(transport);
+		client.SetDeliveryHandler(&RecordDelivery);
+		client.SetMessageHandler(&CountCatchAll);
+		VHAL_CHECK_EQ(client.Connect("broker", 1883U, OptionsOf<ResumeClient>(false)), ResultStatus::ok);
+
+		transport.Queue(SubackBytes(1U, { 0x00U }));
+		VHAL_CHECK_EQ(client.Subscribe("a/b", &CountOldHandler), ResultStatus::ok);
+		std::vector<uint8> one = { 1U };
+		Result<uint16> sent = client.Publish("a/b", SpanOf(one), OptionsAt<ResumeClient>(Mqtt::QualityOfService::AtLeastOnce));
+		VHAL_CHECK_EQ(sent.Value(), static_cast<uint16>(2U));
+
+		transport.CloseFromPeer();
+		VHAL_CHECK_EQ(client.Poll(0U), ResultStatus::noConnection);
+		VHAL_CHECK(deliveries.empty());
+
+		transport.peerClosed = false;
+		transport.Queue(ConnackSessionPresent());
+		std::size_t before = transport.written.size();
+		ResumeClient::ConnectOptions options = OptionsOf<ResumeClient>(false);
+		const char* host = "broker";
+		if (change == 0) {
+			host = "other";
+		} else if (change == 1) {
+			options.clientIdentifier = "xyz";
+		} else {
+			options.userName = std::string_view("u");
+		}
+
+		VHAL_CHECK_EQ(client.Connect(host, 1883U, options), ResultStatus::ok);
+		std::vector<uint8> written = WrittenSince(transport, before);
+		VHAL_CHECK(!written.empty());
+		VHAL_CHECK_EQ(written[0], static_cast<uint8>(0x10U));
+		VHAL_CHECK_EQ(written.size(), static_cast<std::size_t>(written[1]) + 2U);
+		VHAL_CHECK_EQ(deliveries.size(), static_cast<std::size_t>(1U));
+		VHAL_CHECK_EQ(deliveries[0].identifier, static_cast<uint16>(2U));
+		VHAL_CHECK(deliveries[0].status == ResultStatus::noConnection);
+		VHAL_CHECK_EQ(client.Flush(0U), ResultStatus::ok);
+
+		transport.Queue(PublishAtMostOnce("a/b", { 6U }));
+		VHAL_CHECK_EQ(client.Poll(0U), ResultStatus::ok);
+		VHAL_CHECK_EQ(catchAllCalls, 1U);
+		VHAL_CHECK_EQ(oldHandlerCalls, 0U);
+	}
+}
+
+
 // A Connect with Clean Session 1 discards the session that the client holds before CONNECT is sent (MQTT-3.1.2-6): the kept entry is reported
 // with noConnection, the subscriptions are cleared, and nothing is resent.
 static void TestCleanSessionOneDiscardsTheKeptSession() {
@@ -800,6 +855,7 @@ int main() {
 	TestQoSOneIsResentWithDupAfterPeerClose();
 	TestQoSTwoEntriesResumeInTheirOrder();
 	TestSessionPresentZeroReportsAndClearsTheSession();
+	TestKeptSessionIsNotResentToAnotherIdentity();
 	TestCleanSessionOneDiscardsTheKeptSession();
 	TestSubscriptionIsKeptAcrossCleanSessionZeroClose();
 	TestSubscribeWithoutSubackIsKeptAcrossCleanSessionZeroClose();

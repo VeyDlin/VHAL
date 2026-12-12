@@ -17,6 +17,8 @@
 //   RemoveInbound(identifier)             frees identifier, when one holds it. Returns void.
 //   Clear()                               removes every outbound and inbound entry. Returns void.
 //   static constexpr bool keepsSession    false or true, see the rules below. It is a constant, so the client chooses at compile time.
+//   GetIdentity() const                   only with keepsSession true: the identity key of the kept session (rule 8). Returns uint32.
+//   SetIdentity(key)                      only with keepsSession true: keeps the identity key. Returns void.
 //
 // The rules, one by one:
 //   1. An outbound entry is identified by its Packet Identifier, and identifier 0 is not one (MQTT 3.1.1 section 2.3.1). AddOutbound
@@ -41,6 +43,11 @@
 //      clears the store, as it does for keepsSession false. On a Connect with Clean Session 0, the client resumes the session when the
 //      CONNACK has Session Present 1, and it discards the kept entries when Session Present is 0 (Client.h, Connect). MemorySessionStore.h
 //      is a store that keeps the session.
+//   8. A store that keeps the session also keeps an identity key: a hash of the host, the port, the Client Identifier and the User Name of the
+//      Connect that made the session (Client.h, SessionKey). Before each CONNECT the client compares the key of the new Connect with
+//      GetIdentity, discards the kept session when they differ, and then calls SetIdentity. So a session is resent only to the server and the
+//      identity that had it. Clear does not have to reset the key. A store that survives a reboot keeps the key with the entries, and a new
+//      store starts with key 0.
 //
 // A user's store is a class with these members, written the same way as ConnectionSessionStore.h. The members are not virtual, so the type is
 // used as a template argument and no base class is needed:
@@ -114,7 +121,10 @@ concept ClientSessionStore = requires(S& store, const S& view, const OutboundEnt
 	{ store.Clear() } -> std::same_as<void>;
 } && requires {
 	requires std::same_as<decltype(S::keepsSession), const bool>;
-};
+} && (!S::keepsSession || requires(S& store, const S& view, uint32 key) {
+	{ view.GetIdentity() } -> std::same_as<uint32>;
+	{ store.SetIdentity(key) } -> std::same_as<void>;
+});
 
 
 }

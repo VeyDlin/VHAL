@@ -58,6 +58,9 @@ private:
 	// The inbound identifiers of QoS 2. A free one is 0.
 	std::array<uint16, InboundCount> inbound{};
 
+	// The identity key of the kept session (ClientSessionStore.h, rule 8). A new store starts with 0.
+	uint32 identity = 0U;
+
 
 public:
 	// Takes a copy of the entry at the end of the order. A topic or a payload that is longer than its bound returns outOfRange, and that is checked
@@ -171,6 +174,16 @@ public:
 	void Clear() {
 		outboundCount = 0U;
 		inbound.fill(0U);
+	}
+
+
+	uint32 GetIdentity() const {
+		return identity;
+	}
+
+
+	void SetIdentity(uint32 key) {
+		identity = key;
 	}
 
 
