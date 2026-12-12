@@ -72,11 +72,11 @@ using PlainBroker = Mqtt::Broker<+[] {
 
 
 // The statistics of a broker without a store that keeps sessions have the counts of the QoS 1 and QoS 2 modules only, which is 18 counts (the same as
-// before the session store), and the broker with a store has four more.
+// before the session store), and the broker with a store has seven more: the four session counts and the three message counts of part B.
 static_assert(sizeof(void*) != 8U || sizeof(PlainBroker::Statistics) == 18U * sizeof(uint32),
 	"MQTT: a broker without a session store has no session counts");
-static_assert(sizeof(void*) != 8U || sizeof(SessionBroker::Statistics) == 22U * sizeof(uint32),
-	"MQTT: a broker with a session store has the four session counts more");
+static_assert(sizeof(void*) != 8U || sizeof(SessionBroker::Statistics) == 25U * sizeof(uint32),
+	"MQTT: a broker with a session store has the seven session counts more");
 
 
 // Every transport of the listener reads the fake clock.
