@@ -161,7 +161,7 @@ inline ResultStatus Utf8ToUnits(std::string_view text, std::span<uint16> units, 
 	std::size_t index = 0;
 	while (index < text.size()) {
 		uint32 codePoint = 0;
-		if (!FatInternal::DecodeUtf8(text, index, codePoint) || codePoint > 0x10FFFFU) {
+		if (!FatInternal::DecodeUtf8(text, index, codePoint)) {
 			return ResultStatus::invalidParameter;
 		}
 

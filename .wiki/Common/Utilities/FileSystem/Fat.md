@@ -62,7 +62,7 @@ A read-only mount option (`MountOptions::readOnly`) or a medium whose `IsReadOnl
 ## Reading
 
 - `Open` resolves the path a component at a time, matching names case-insensitively with ASCII folding. A long-name entry set is used when its checksum matches the short entry; a mismatch is ignored and the short name is used. Deleted entries, volume labels and the `.` and `..` entries are not returned by a listing.
-- Paths are absolute from the root. `.` and `..` in a path are `invalidParameter`.
+- Paths are absolute from the root. `.` and `..` in a path are `invalidParameter`. A name that is not well-formed UTF-8 (RFC 3629, section 3) is `invalidParameter` when it is created or renamed to, so no entry is written.
 - `Read` follows the cluster chain, one FAT sector at a time, and a chain may cross a FAT sector. A short read is the end of the file. `Seek` takes the beginning, the current position or the end; a position past the end reads as the end.
 - `Stat` reports the type, the size, the attributes and the write date and time, with `hasModifiedTime` set when the date is valid.
 - `OpenDirectory` and `ReadDirectory` return one entry per call, the name copied into the caller's span with `nameTruncated` when it does not fit. `notFound` is the end.

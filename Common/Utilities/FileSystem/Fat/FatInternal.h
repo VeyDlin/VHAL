@@ -3,6 +3,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/FileSystemTypes.h>
 #include <Utilities/FileSystem/Volume/VolumeType.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -422,6 +423,10 @@ inline uint32 FormatShortName(const DirEntry& entry, std::span<char> output) {
 }
 
 
+// Decodes the character at index and moves index past it, and it is the one place the UTF-8 rule of the module is kept. It rejects
+// the same sequences as Utf8::Validator: a truncated sequence, a bad lead or continuation byte, an overlong form (below 0x80, 0x800
+// or 0x10000 for two, three or four bytes), an encoded surrogate (U+D800 to U+DFFF) and a code point above U+10FFFF. The lead bytes
+// C0, C1 and F5 to F7 are caught by the overlong and the maximum checks. The rules are RFC 3629, section 3, and Unicode Table 3-7.
 inline bool DecodeUtf8(std::string_view text, std::size_t& index, uint32& codePoint) {
 	if (index >= text.size()) {
 		return false;
@@ -456,6 +461,26 @@ inline bool DecodeUtf8(std::string_view text, std::size_t& index, uint32& codePo
 		}
 
 		codePoint = (codePoint << 6) | (continuation & 0x3F);
+	}
+
+	if (length == 2 && codePoint < 0x80U) {
+		return false;
+	}
+
+	if (length == 3 && codePoint < 0x800U) {
+		return false;
+	}
+
+	if (length == 4 && codePoint < 0x10000U) {
+		return false;
+	}
+
+	if (codePoint >= 0xD800U && codePoint <= 0xDFFFU) {
+		return false;
+	}
+
+	if (codePoint > 0x10FFFFU) {
+		return false;
 	}
 
 	index += length;
@@ -560,25 +585,26 @@ inline uint32 Utf16ToUtf8(std::span<const uint16> units, std::span<char> output,
 }
 
 
-// Converts UTF-8 to UTF-16 units without a terminator. False when the text is invalid or the units do not fit.
-inline bool Utf8ToUtf16(std::string_view text, std::span<uint16> units, uint32& count) {
+// Converts UTF-8 to UTF-16 units without a terminator. DecodeUtf8 rejects a malformed sequence, which is invalidParameter; a name
+// whose units do not fit the span is fileNameTooLong.
+inline ResultStatus Utf8ToUtf16(std::string_view text, std::span<uint16> units, uint32& count) {
 	count = 0;
 	std::size_t index = 0;
 	while (index < text.size()) {
 		uint32 codePoint = 0;
 		if (!DecodeUtf8(text, index, codePoint)) {
-			return false;
+			return ResultStatus::invalidParameter;
 		}
 
 		if (codePoint < 0x10000) {
 			if (count + 1 > units.size()) {
-				return false;
+				return ResultStatus::fileNameTooLong;
 			}
 
 			units[count++] = static_cast<uint16>(codePoint);
 		} else {
 			if (count + 2 > units.size()) {
-				return false;
+				return ResultStatus::fileNameTooLong;
 			}
 
 			codePoint -= 0x10000;
@@ -587,7 +613,7 @@ inline bool Utf8ToUtf16(std::string_view text, std::span<uint16> units, uint32& 
 		}
 	}
 
-	return true;
+	return ResultStatus::ok;
 }
 
 
