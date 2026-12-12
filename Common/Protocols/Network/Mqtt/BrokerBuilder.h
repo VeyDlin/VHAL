@@ -16,7 +16,7 @@
 // policies are NoAuthenticator and NoAuthorizer, which are empty classes: every CONNECT is accepted and every PUBLISH and SUBSCRIBE is allowed, and
 // the broker never calls the policies. The policies are held by value, as the store is.
 //
-// A later module (QoS 1 and 2, a session store) is added the same way: one flag in BrokerSettings or one type, one
+// A later module (QoS 2, a session store) is added the same way: one flag in BrokerSettings or one type, one
 // builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
 #include <Protocols/Network/Mqtt/BrokerAuthentication.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
@@ -35,6 +35,11 @@ namespace Mqtt {
 // The shortest Client Identifier that a server MUST allow: 1 to 23 UTF-8 encoded bytes (MQTT 3.1.1 section 3.1.3.1, MQTT-3.1.3-5). A server
 // MAY allow a longer one, but not a shorter one, so MaxClientIdentifierLength is not below this value.
 inline constexpr std::size_t MinimumClientIdentifierLength = 23U;
+
+
+// The largest Packet Identifier (MQTT 3.1.1 section 2.3.1). The identifiers of the QoS 1 module run from 1 to this value and wrap to 1, so an
+// in-flight window of up to this many messages always has a free identifier when it has room.
+inline constexpr uint16 BrokerMaximumPacketIdentifier = 65535U;
 
 
 // The numbers that the broker is built with. Each one is read by the broker at compile time, and none of them is a run-time variable.
@@ -74,6 +79,14 @@ struct BrokerSettings {
 	// The longest will topic and the largest will payload that a slot stores, in bytes, when the will module is on. Default 64 and 128.
 	std::size_t maxWillTopicLength = 64U;
 	std::size_t maxWillPayloadBytes = 128U;
+
+	// The highest QoS that the broker grants to a subscription and sends a message at (MQTT 3.1.1 sections 3.8.4 and 3.3.5). AtMostOnce, the
+	// default, turns the QoS 1 module off, so every grant is QoS 0. AtLeastOnce turns it on. ExactlyOnce is refused until the QoS 2 module is built.
+	QualityOfService highestQualityOfService = QualityOfService::AtMostOnce;
+
+	// The number of QoS 1 messages that are in flight to one client at once, its window. A message for a client whose window is full is not sent
+	// to it (see Broker.h). Used only when the QoS 1 module is on. Default 4, from 1 to 65535.
+	std::size_t inFlightPerClient = 4U;
 };
 
 
@@ -234,6 +247,22 @@ public:
 		next.settings.willEnabled = true;
 		next.settings.maxWillTopicLength = maxTopicLength;
 		next.settings.maxWillPayloadBytes = maxPayloadBytes;
+		return next;
+	}
+
+
+	// The QoS 1 module (MQTT 3.1.1 sections 3.8.4, 3.3.5 and 4.3.2). The highest QoS is the most a subscription is granted, and the most a message
+	// is sent at (the application's Publish is capped by it). AtMostOnce, the default, builds no QoS 1 module. AtLeastOnce builds it, and
+	// inFlightPerClient is the window of QoS 1 messages in flight to each client. ExactlyOnce is refused here until the QoS 2 module is built.
+	// The window must be from 1 to 65535, since a window of 0 sends nothing and a window above the identifiers has no free one.
+	constexpr BrokerBuilder QualityOfService(Mqtt::QualityOfService highest, std::size_t inFlightPerClient = 4U) const {
+		Require<"MQTT: QualityOfService(ExactlyOnce) is refused for now: the QoS 2 module is not built yet">(
+			highest != Mqtt::QualityOfService::ExactlyOnce);
+		Require<"MQTT: QualityOfService() needs an inFlightPerClient from 1 to 65535 messages">(
+			inFlightPerClient >= 1U && inFlightPerClient <= static_cast<std::size_t>(BrokerMaximumPacketIdentifier));
+		BrokerBuilder next = *this;
+		next.settings.highestQualityOfService = highest;
+		next.settings.inFlightPerClient = inFlightPerClient;
 		return next;
 	}
 

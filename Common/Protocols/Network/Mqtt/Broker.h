@@ -1,9 +1,9 @@
 #pragma once
 // The MQTT broker core, for MQTT 3.1.1 (sections 3.1, 3.2, 3.3, 3.8 to 3.14, 4.3, and the rules of 3.1.4 and 4.8 that they use). It accepts
 // connections, runs the CONNECT handshake, serves the keep-alive, answers PINGREQ, closes on DISCONNECT, takes SUBSCRIBE and UNSUBSCRIBE
-// into one subscription pool, and routes PUBLISH at QoS 0 and 1 to the matching clients. QoS 2 closes the connection (see HandlePublish).
-// The subscriptions are described at HandleSubscribe, the routing at RouteMessage, and the application's side at Publish and
-// SetMessageHandler.
+// into one subscription pool, and routes PUBLISH at QoS 0 to the matching clients, and at QoS 1 too when QualityOfService() chooses it (the
+// outbound QoS 1 module, see Quality of service below). QoS 2 closes the connection (see HandlePublish). The subscriptions are described at
+// HandleSubscribe, the routing at RouteMessage, and the application's side at Publish and SetMessageHandler.
 //
 // The broker is built by BrokerBuilder, as Broker<+[] { return Mqtt::BrokerBuilder().Listener<L>().Clock<&fn>().MaxClients(4U); }>. Nothing
 // is allocated and no exception is thrown. The broker has one slot per client: the connection, a PacketReceiver of MaxPacketSize bytes, the
@@ -72,7 +72,8 @@
 // Packets a server must never receive close the connection (section 4.8, MQTT-4.8.0-1). These are CONNECT after the first packet, CONNACK,
 // PINGRESP, SUBACK and UNSUBACK. Their direction is server to client in the table of section 2.2.1 (Table 2.1). The packets a client may
 // send and that this part handles are PUBLISH (HandlePublish), SUBSCRIBE and UNSUBSCRIBE. The acknowledgements PUBACK, PUBREC, PUBREL and
-// PUBCOMP answer a PUBLISH that the server sent at QoS 1 or 2, and this part sends none, so one of them closes the connection (section 4.8).
+// PUBCOMP answer a PUBLISH that the server sent at QoS 1 or 2. Without the QoS 1 module the server sends none, so each one closes the
+// connection (section 4.8). With it, PUBACK is taken (HandlePublishAcknowledgement), and the other three still close.
 //
 // Errors close the connection of the client that caused them, and the other clients stay connected. These close it: a malformed packet
 // (decoder error, or a fixed header that the flags table refuses), a packet larger than MaxPacketSize (PacketReceiver, outOfRange), a read
@@ -93,7 +94,7 @@
 // Statistics (GetStatistics) counts each outcome once, and the messages and subscriptions besides:
 //   accepted                    a CONNECT that got CONNACK 0x00
 //   refused                     a CONNECT that got a non-zero CONNACK, and was closed
-//   closedByProtocolError       a protocol violation, a malformed or oversize packet, an acknowledgement that this part does not take
+//   closedByProtocolError       a protocol violation, a malformed or oversize packet, a PUBACK that is not in flight, or a packet that the broker does not take
 //   closedByTimeout             the connect timeout, or the keep-alive timeout
 //   closedByPeer                the peer closed the connection (noConnection on read)
 //   closedByTransportError      a read error other than the above, or a write that failed
@@ -117,6 +118,10 @@
 //   subscribePolicyRefusals     one Topic Filter of a SUBSCRIBE that the authorizer refused, got 0x80 (not in subscribeRefusals)
 //   publishPolicyDrops          a PUBLISH from a client that the authorizer refused, acknowledged and dropped
 //   willPolicyRefusals          a CONNECT whose will topic the authorizer refused, answered with CONNACK 0x05 (it is also in refused)
+// With QualityOfService() at AtLeastOnce, also:
+//   messagesSentAtQualityOne    a message written at QoS 1 to a subscriber, forwarded or retained (it is also in messagesDelivered or retainedSent)
+//   acknowledgementsReceived    a PUBACK from a client that freed an identifier in flight
+//   messagesWindowFull          a message not sent to a subscriber whose window of QoS 1 messages in flight was full (not counted as delivered)
 // A DISCONNECT, the takeover of a duplicate identifier and Close() are not errors, and are not counted, except that a DISCONNECT counts
 // willsDiscarded when it discards a will.
 //
@@ -125,8 +130,8 @@
 // Topic Filter in order gets one return code, in the same order (MQTT-3.9.3-1). Each code is 0x00 (granted at QoS 0) or 0x80 (failure).
 // A filter gets 0x80 when Topic::IsValidFilter refuses it, when it is longer than the Subscriptions() maxFilterLength, or when the pool has no
 // free entry (section 3.8.4 permits a failure code for a subscription, MQTT-3.8.4-5). A filter that is identical to one the same client
-// already holds replaces that entry, and nothing else changes (MQTT-3.8.4-3). Every granted filter gets QoS 0: section 3.8.4 says the server
-// might grant a lower maximum QoS than the subscriber requested. The QoS module grants the requested QoS in that place. The SUBACK carries
+// already holds replaces that entry, with the QoS granted now (MQTT-3.8.4-3). Each granted filter gets the lower of its Requested QoS and
+// the built QoS (MQTT 3.8.4 and 3.9.3, see GrantSubscription), so QoS 0 without the QoS module. The SUBACK carries
 // the packet identifier of the SUBSCRIBE (MQTT-3.8.4-2).
 // An UNSUBSCRIBE removes the entries of its client whose filter is equal to each Topic Filter, character by character (MQTT-3.10.4-1), and
 // answers with an UNSUBACK that has the same packet identifier even when nothing matched (MQTT-3.10.4-4, MQTT-3.10.4-5). A Topic Filter
@@ -138,13 +143,14 @@
 // with no wildcard and not empty, otherwise a protocolError that closes the connection). A QoS 0 message is routed. A QoS 1 message is
 // acknowledged with PUBACK, carrying its packet identifier (section 4.3.2, MQTT-4.3.2-2), and then routed: once the PUBACK is written, the
 // server has taken ownership of the message. A QoS 2 message closes the connection and is counted (closedByQualityOfServiceTwo).
-// The message is routed at the lower of its QoS and the QoS granted to each subscription (MQTT-3.8.4-6). With the grant at 0, that is
-// always QoS 0. A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+// Each subscriber gets the message at the lower of its QoS and the QoS granted to it (MQTT-3.8.4-6, see Quality of service below). A forwarded
+// message always has RETAIN 0 (MQTT-3.3.1-9).
 //
 // Retained messages (MQTT 3.1.1 section 3.3.1.3), when the builder has Retained<Store>(). A PUBLISH with RETAIN 1 is kept in the store, and it
 // replaces the older message of its topic (MQTT-3.3.1-5). An empty payload removes that message, and the PUBLISH is still routed
 // (MQTT-3.3.1-10 and MQTT-3.3.1-11). The store is filled before the handler is called. When a SUBSCRIBE is answered, each granted filter gets
-// the stored messages that match it, after its SUBACK, with RETAIN 1 (MQTT-3.3.1-6, MQTT-3.3.1-8, MQTT-3.8.4-3). A refused filter gets none.
+// the stored messages that match it, after its SUBACK, with RETAIN 1, at the lower of each message's QoS and the grant (MQTT-3.3.1-6,
+// MQTT-3.3.1-8, MQTT-3.8.4-3). A refused filter gets none.
 // A store that refuses a message counts it as a store miss (RetainedStore.h). A message that does not fit MaxPacketSize is skipped and counted.
 // Without a store, the RETAIN flag is ignored, and a retained message is routed as an ordinary one.
 //
@@ -160,7 +166,7 @@
 // section 3.1.2.5 allows a server to defer wills at shutdown, and the spec's list does not name a shutdown, so this broker drops them (a choice).
 // A slot that never completed its CONNECT has no will.
 // A will is published as a PUBLISH from the client's identifier. It is stored when its RETAIN flag is set and the retained module is on
-// (MQTT-3.1.2-17), the handler sees it, and it is routed at QoS 0 with RETAIN 0. Its QoS is kept in the Message the handler gets. The closed
+// (MQTT-3.1.2-17), the handler sees it, and it is routed with RETAIN 0 at the lower of its QoS and each grant (see Quality of service). Its QoS is kept in the Message the handler gets. The closed
 // client does not get it, since its slot is no longer connected.
 //
 // Reentrancy of wills. A will is never published inside routing or inside a handler. A close during routing (a failed write, for example) leaves
@@ -175,6 +181,29 @@
 // maximum QoS of all the matching subscriptions, and section 3.3.5 allows one further copy for each additional matching subscription, so
 // one copy at the QoS that is granted here is a valid choice. The publisher is a client like the others: it receives its own message when
 // one of its filters matches, since version 3.1.1 has no "no local" option.
+//
+// Quality of service (MQTT 3.1.1 sections 2.3.1, 3.3.5, 3.8.4, 3.9.3, 4.3.2, 4.4 and 4.8), when the builder has QualityOfService(AtLeastOnce).
+// The default, QualityOfService(AtMostOnce), builds none of this, and every grant is QoS 0 as before.
+//   The grant. A SUBSCRIBE filter is granted the lower of its Requested QoS and the built QoS (MQTT 3.8.4 and 3.9.3). Its return code is that QoS.
+//   The delivery. A message goes to a subscriber at the lower of its own QoS and the grant. When several entries of the subscriber match, the
+//     grant used is the highest of them, and the subscriber gets one copy, as MQTT-3.3.5-1 asks for the maximum QoS of all the matching
+//     subscriptions (section 3.3.5 allows more copies, and the broker sends one). A QoS 0 message is sent at QoS 0 whatever the grant.
+//   The identifiers. A PUBLISH at QoS 1 takes the next Packet Identifier of its subscriber. The identifiers are per slot, start at 1, go up to
+//     65535 and wrap to 1, never use 0, and skip the identifiers still in flight (MQTT-2.3.1-2, MQTT-2.3.1-4).
+//   The window. Each slot has a table of inFlightPerClient identifiers. The identifier is kept there until a PUBACK with it arrives. When the
+//     table is full, the message is not sent to that subscriber, and messagesWindowFull counts it. The other subscribers still get it. The
+//     broker does not downgrade it to QoS 0, since that would break the rule of the delivery. Section 3.1.1 has no flow control, so the window
+//     is the broker's own limit, and it is the one place where a subscriber can miss a message at its granted QoS.
+//   The acknowledgements. A PUBACK whose identifier is in flight frees it (MQTT-2.3.1-3), and is counted in acknowledgementsReceived. A PUBACK
+//     whose identifier is not in flight closes the connection as a protocol error (MQTT-4.8.0-1). The spec does not name this case, but a
+//     PUBACK that matches no PUBLISH is a packet a client must not send, and the broker closes the connection in the same way for the other
+//     packets that it must not receive (section 4.8). With the module off, every PUBACK closes the connection, as before.
+//   The payload. The payload is not copied. It is written from the publisher's receive buffer, as at QoS 0, since a PUBLISH is not resent
+//     within a connection: section 4.4 asks for a resend only when a Clean Session 0 client reconnects (MQTT-4.4.0-1), and that needs the
+//     session store, which is a later module. So a message in flight is forgotten when its slot closes, and the table is cleared then.
+//   The retained messages and the will. A retained message sent after SUBACK, and a will, are routed by the same rule: the lower of the message's
+//     stored QoS and the grant (MQTT-3.3.1-6 and MQTT-3.3.1-8). A stored QoS 1 message is sent at QoS 1 to a subscriber granted 1.
+//   The application's Publish takes a PublishOptions quality. A quality above the built one returns notSupported, and the message is not sent.
 //
 // The routing and the receive buffer. ReceiveFromSlot reads the publisher's PUBLISH from its PacketReceiver. The head (fixed header
 // and topic) is encoded once into the shared send buffer, and each subscriber gets the head from there and then the payload written
@@ -306,6 +335,28 @@ template <auto build>
 inline constexpr bool BrokerHasWill = build().GetSettings().willEnabled;
 
 
+// The counts of the QoS 1 module (MQTT 3.1.1 sections 2.3.1 and 4.3.2). They are in Statistics only when QualityOfService() chose AtLeastOnce,
+// so a broker without the module is the same size as before it.
+struct QualityOfServiceStatistics {
+	uint32 messagesSentAtQualityOne = 0U;
+	uint32 acknowledgementsReceived = 0U;
+	uint32 messagesWindowFull = 0U;
+};
+
+
+struct NoQualityOfServiceStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerQualityOfServiceStatistics = std::conditional_t<Enabled, QualityOfServiceStatistics, NoQualityOfServiceStatistics>;
+
+
+// True when the builder's settings turn the QoS 1 module on, that is, when QualityOfService() was called with a QoS above 0.
+template <auto build>
+inline constexpr bool BrokerHasQualityOfService = build().GetSettings().highestQualityOfService != QualityOfService::AtMostOnce;
+
+
 // The will of a slot (MQTT 3.1.2.5 to 3.1.2.7): the topic, the payload, the QoS and the retain flag, copied out of the CONNECT, since the CONNECT's
 // fields are views into the receive buffer. present is true from the CONNECT that set the will until the will is published or discarded. Without
 // Will() the storage is the empty class below, which takes no space in a slot.
@@ -331,13 +382,37 @@ struct BrokerWillStorage<true, MaxTopicLength, MaxPayloadBytes> {
 inline constexpr std::string_view assignedIdentifierPrefix = "auto-";
 
 
+// The window of QoS 1 messages in flight to one client (MQTT 3.1.1 section 2.3.1). It holds the identifiers of the messages not yet acknowledged,
+// and the next identifier to try. Without the QoS 1 module it is an empty class, and the slot takes no space for it.
+template <bool Enabled, std::size_t InFlightCapacity>
+struct BrokerInFlightStorage {
+};
+
+
+template <std::size_t InFlightCapacity>
+struct BrokerInFlightStorage<true, InFlightCapacity> {
+	std::array<uint16, InFlightCapacity> identifiers{};
+	std::size_t count = 0U;
+	uint16 nextIdentifier = 1U;
+};
+
+
+// The options of Publish (MQTT 3.1.1 sections 3.3.1.2 and 3.3.1.3): the QoS of the message, which the builder's QualityOfService caps, and the
+// RETAIN flag. The defaults are QoS 0 without RETAIN, which is what the Publish without options sends.
+struct PublishOptions {
+	QualityOfService quality = QualityOfService::AtMostOnce;
+	bool retain = false;
+};
+
+
 template <auto build>
 class Broker {
 public:
 	// The counts of the outcomes of the connections, the messages and the subscriptions. Each close is counted once, as the comment of the
 	// file gives. With a retained store, the counts of the retained messages are added to these (RetainedStatistics).
 	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>>,
-		BrokerAuthenticationStatistics<BrokerHasAuthenticator<decltype(build())>>, BrokerAuthorizationStatistics<BrokerHasAuthorizer<decltype(build())>> {
+		BrokerAuthenticationStatistics<BrokerHasAuthenticator<decltype(build())>>, BrokerAuthorizationStatistics<BrokerHasAuthorizer<decltype(build())>>,
+		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -391,7 +466,11 @@ private:
 	static constexpr std::size_t maxWillTopicLength = settings.maxWillTopicLength;
 	static constexpr std::size_t maxWillPayloadBytes = settings.maxWillPayloadBytes;
 	using WillStorageType = BrokerWillStorage<willEnabled, maxWillTopicLength, maxWillPayloadBytes>;
-	using SubscriptionPoolType = BrokerSubscriptionPool<subscriptionCount, subscriptionMaxFilterLength>;
+	static constexpr bool qualityOfServiceEnabled = BrokerHasQualityOfService<build>;
+	static constexpr QualityOfService highestQualityOfService = settings.highestQualityOfService;
+	static constexpr std::size_t inFlightPerClient = settings.inFlightPerClient;
+	using InFlightStorageType = BrokerInFlightStorage<qualityOfServiceEnabled, inFlightPerClient>;
+	using SubscriptionPoolType = BrokerSubscriptionPool<subscriptionCount, subscriptionMaxFilterLength, qualityOfServiceEnabled>;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
 
@@ -435,6 +514,9 @@ private:
 
 		// The will of the connection (section 3.1.2.5). It takes no space without Will(), since the empty storage is a [[no_unique_address]] member.
 		[[no_unique_address]] WillStorageType will{};
+
+		// The QoS 1 messages in flight to the client (section 2.3.1). It takes no space without the QoS 1 module.
+		[[no_unique_address]] InFlightStorageType inFlight{};
 	};
 
 
@@ -480,30 +562,43 @@ public:
 	}
 
 
-	// Sends a message from the application to every client with a matching subscription, at QoS 0 with RETAIN 0. The topic must be a Topic
-	// Name (MQTT 3.3.2, MQTT-3.3.2-2), and the whole packet must fit in MaxPacketSize, as a message from a client does. Returns invalidData for a
-	// topic that is not a Topic Name, and outOfRange for a packet that is too large. A subscriber whose write fails is closed, and the others
-	// still get the message, so the result is ok then. The handler may call it, since the send buffer is free while a handler runs.
-	// With retain set and a retained store built in, the message is kept as the retained message of its topic, as a PUBLISH from a client with
-	// RETAIN 1 is (MQTT-3.3.1-5). An empty payload removes the topic's message (MQTT-3.3.1-10). The message is stored only when it fits, so a refused
-	// packet leaves the store as it was. A store that refuses the message counts a store miss, and the message is still routed.
+	// Sends a message from the application at QoS 0 with RETAIN 0, or with RETAIN set as given, which is Publish with the PublishOptions below.
 	ResultStatus Publish(std::string_view topic, std::span<const uint8> payload, bool retain = false) {
+		PublishOptions options;
+		options.retain = retain;
+		return Publish(topic, payload, options);
+	}
+
+
+	// Sends a message from the application to every client with a matching subscription, at the QoS and RETAIN of options. The topic must be a
+	// Topic Name (MQTT 3.3.2, MQTT-3.3.2-2), and the whole packet must fit in MaxPacketSize, as a message from a client does. Returns invalidData for
+	// a topic that is not a Topic Name, notSupported for a QoS above the one the builder has (QualityOfService), and outOfRange for a packet that is
+	// too large. A subscriber whose write fails is closed, and the others still get the message, so the result is ok then. The handler may call it,
+	// since the send buffer is free while a handler runs. Each subscriber gets the message at the lower of its QoS and its grant (see the comment of
+	// the file). With retain set and a retained store built in, the message is kept as the retained message of its topic, as a PUBLISH from a
+	// client with RETAIN 1 is (MQTT-3.3.1-5). An empty payload removes the topic's message (MQTT-3.3.1-10). The message is stored only when it fits,
+	// so a refused packet leaves the store as it was. A store that refuses the message counts a store miss, and the message is still routed.
+	ResultStatus Publish(std::string_view topic, std::span<const uint8> payload, PublishOptions options) {
 		if (!Topic::IsValidName(topic)) {
 			return ResultStatus::invalidData;
 		}
 
-		ResultStatus fits = CheckMessageSize(topic, payload);
+		if (options.quality > highestQualityOfService) {
+			return ResultStatus::notSupported;
+		}
+
+		ResultStatus fits = CheckMessageSize(topic, payload, options.quality);
 		if (fits != ResultStatus::ok) {
 			return fits;
 		}
 
 		if constexpr (retainedEnabled) {
-			if (retain) {
-				StoreRetained(topic, payload, QualityOfService::AtMostOnce);
+			if (options.retain) {
+				StoreRetained(topic, payload, options.quality);
 			}
 		}
 
-		ResultStatus routed = RouteMessage(topic, payload);
+		ResultStatus routed = RouteMessage(topic, payload, options.quality);
 		if (!dispatching) {
 			// Outside a handler, no packet is held, so the wills that this routing closed are published here (see the comment of the file).
 			PublishPendingWills();
@@ -891,8 +986,10 @@ private:
 			HandleSubscribe(index);
 		} else if (type == PacketType::Unsubscribe) {
 			HandleUnsubscribe(index);
-		} else {
+		} else if (type == PacketType::PublishAcknowledge) {
 			HandlePublishAcknowledgement(index);
+		} else {
+			CloseSlot(index, CloseCause::protocolError);
 		}
 	}
 
@@ -941,10 +1038,104 @@ private:
 	}
 
 
-	// PUBACK, PUBREC, PUBREL and PUBCOMP answer a PUBLISH that the server sent at QoS 1 or 2. This part sends none, so each one is unexpected
-	// and closes the connection as a protocol error (section 4.8). The QoS 1 and 2 module takes them.
+	// PUBACK answers a PUBLISH that the server sent at QoS 1 (section 3.4). Its Packet Identifier must be one that is in flight to this client
+	// (MQTT-2.3.1-6). A PUBACK for an identifier that is not in flight closes the connection as a protocol error (MQTT-4.8.0-1, section 4.8):
+	// a client must not send a packet that answers nothing, and the broker has no other way to tell it. A matching PUBACK frees the identifier,
+	// and it is counted. Without the QoS 1 module the broker sends no PUBLISH at QoS 1, so every PUBACK closes the connection, as before.
+	// PUBREC, PUBREL and PUBCOMP close the connection in HandleConnectedPacket, since the QoS 2 module is not built.
 	void HandlePublishAcknowledgement(std::size_t index) {
-		CloseSlot(index, CloseCause::protocolError);
+		if constexpr (qualityOfServiceEnabled) {
+			const Packet& packet = slots[index].receiver.GetPacket();
+			Result<PublishResponsePacket> acknowledge = PublishResponsePacket::Decode(version, PacketType::PublishAcknowledge, packet.header.flags, packet.body);
+			if (acknowledge.IsErr() || !ReleaseInFlight(index, acknowledge.Value().packetIdentifier)) {
+				CloseSlot(index, CloseCause::protocolError);
+				return;
+			}
+
+			statistics.acknowledgementsReceived++;
+		} else {
+			CloseSlot(index, CloseCause::protocolError);
+		}
+	}
+
+
+	// The index of an identifier in the slot's in-flight table, or the count of the table when it is not there.
+	static std::size_t FindInFlight(const InFlightStorageType& table, uint16 identifier) {
+		for (std::size_t position = 0U; position < table.count; position++) {
+			if (table.identifiers[position] == identifier) {
+				return position;
+			}
+		}
+
+		return table.count;
+	}
+
+
+	// Frees an identifier of the slot's in-flight table, and returns false when it is not in flight. The last entry takes its place, so the
+	// order of the table is not kept, and nothing else depends on it.
+	bool ReleaseInFlight(std::size_t index, uint16 identifier) {
+		InFlightStorageType& table = slots[index].inFlight;
+		std::size_t position = FindInFlight(table, identifier);
+		if (position == table.count) {
+			return false;
+		}
+
+		table.count--;
+		table.identifiers[position] = table.identifiers[table.count];
+		return true;
+	}
+
+
+	// Takes the next Packet Identifier of a slot for a PUBLISH at QoS 1 (section 2.3.1, MQTT-2.3.1-2). It starts at 1, skips 0, goes from 65535
+	// back to 1, and skips the identifiers still in flight. The caller has checked that the window has room, so a free identifier exists, and
+	// the identifier is put in the table, where it stays until its PUBACK or the close of the slot.
+	uint16 TakePacketIdentifier(std::size_t index) {
+		InFlightStorageType& table = slots[index].inFlight;
+		uint16 candidate = table.nextIdentifier;
+		while (FindInFlight(table, candidate) != table.count) {
+			candidate = NextPacketIdentifier(candidate);
+		}
+
+		table.nextIdentifier = NextPacketIdentifier(candidate);
+		table.identifiers[table.count] = candidate;
+		table.count++;
+		return candidate;
+	}
+
+
+	// The identifier after one of the range 1 to 65535: the next one, and 1 after 65535, since 0 is never used.
+	static uint16 NextPacketIdentifier(uint16 identifier) {
+		if (identifier == BrokerMaximumPacketIdentifier) {
+			return 1U;
+		}
+
+		return static_cast<uint16>(identifier + 1U);
+	}
+
+
+	// Empties the in-flight table of a slot, and restarts its identifiers at 1. It runs at every close of the slot: nothing is resent within a
+	// connection (section 4.4), so the messages in flight are not kept for the next one.
+	void ClearInFlight(std::size_t index) {
+		if constexpr (qualityOfServiceEnabled) {
+			InFlightStorageType& table = slots[index].inFlight;
+			table.count = 0U;
+			table.nextIdentifier = 1U;
+		}
+	}
+
+
+	// True when a message at the given QoS may be sent to the slot now. At QoS 1 the window must have room, which is a free identifier. A
+	// message that does not fit the window is not sent to the slot, and it is counted in messagesWindowFull (section 2.3.1: the identifiers in
+	// flight are the window). A QoS 0 message always may be sent. The broker does not downgrade it, since that breaks the rule of the delivery.
+	bool HasWindowRoom(std::size_t index, QualityOfService quality) {
+		if constexpr (qualityOfServiceEnabled) {
+			if (quality == QualityOfService::AtLeastOnce && slots[index].inFlight.count >= inFlightPerClient) {
+				statistics.messagesWindowFull++;
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 
@@ -1011,7 +1202,7 @@ private:
 		CallMessageHandler(message);
 
 		// The head of a message that was received fits the send buffer, which is as large as the receive buffer, so RouteMessage cannot fail here.
-		static_cast<void>(RouteMessage(publish.topic, publish.payload));
+		static_cast<void>(RouteMessage(publish.topic, publish.payload, publish.quality));
 	}
 
 
@@ -1027,56 +1218,102 @@ private:
 	}
 
 
-	// Routes a message to the clients whose subscriptions match its topic (sections 3.3.5 and 4.7). The head is encoded once into the send
-	// buffer, with QoS 0 and RETAIN 0 (MQTT-3.3.1-9), and each matching client gets the head and then the payload. A client that matches is
+	// Routes a message of the given QoS to the clients whose subscriptions match its topic (sections 3.3.5 and 4.7). Each matching client gets the
+	// head, encoded in the send buffer with RETAIN 0 (MQTT-3.3.1-9) and the QoS it is due (see the comment of the file), and then the payload. A client that matches is
 	// sent the message once, even when several of its filters match. A payload of a client's message is a view into the publisher's receive
 	// buffer, so it is written straight from there, and that buffer is held until the caller returns. A write that fails or times out closes
 	// that client only, and the routing goes on. The publisher is a client like the others. It returns outOfRange, and writes nothing, when the
 	// whole packet would be larger than MaxPacketSize.
-	ResultStatus RouteMessage(std::string_view topic, std::span<const uint8> payload) {
-		ResultStatus fits = CheckMessageSize(topic, payload);
+	ResultStatus RouteMessage(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) {
+		ResultStatus fits = CheckMessageSize(topic, payload, quality);
 		if (fits != ResultStatus::ok) {
 			return fits;
 		}
 
-		PublishPacket outgoing;
-		outgoing.topic = topic;
-		outgoing.payload = payload;
-		Writer writer{ std::span<uint8>(sendBuffer) };
-		ResultStatus status = outgoing.EncodeHead(version, writer);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		std::span<const uint8> head(sendBuffer.data(), writer.GetSize());
 		for (std::size_t index = 0U; index < maxClients; index++) {
-			if (slots[index].state != SlotState::connected || !subscriptions.Matches(index, topic)) {
+			QualityOfService granted = QualityOfService::AtMostOnce;
+			if (slots[index].state != SlotState::connected || !subscriptions.Matches(index, topic, granted)) {
 				continue;
 			}
 
-			ResultStatus written = Send(index, head);
-			if (written == ResultStatus::ok && !payload.empty()) {
-				written = Send(index, payload);
+			// The message goes at the lower of its QoS and the grant of the subscriber (MQTT-3.8.4-6). The head is encoded for each subscriber,
+			// since a QoS 1 head carries the subscriber's own Packet Identifier.
+			QualityOfService sentQuality = LowerQuality(quality, granted);
+			if (!HasWindowRoom(index, sentQuality)) {
+				continue;
 			}
 
+			ResultStatus written = WriteMessage(index, topic, payload, sentQuality, false);
 			if (written != ResultStatus::ok) {
 				CloseSlot(index, CloseCause::transportError);
 				continue;
 			}
 
 			statistics.messagesDelivered++;
+			CountSentAtQuality(sentQuality);
 		}
 
 		return ResultStatus::ok;
 	}
 
 
-	// The whole packet of a message at QoS 0 is at most MaxPacketSize bytes, with its fixed header, so a subscriber takes it as the broker took it.
-	// It returns outOfRange for a larger message, and the error of GetRemainingLength for one that a packet cannot carry.
-	ResultStatus CheckMessageSize(std::string_view topic, std::span<const uint8> payload) const {
+	// The lower of two QoS values (MQTT-3.8.4-6): the QoS of a message to a subscriber is at most the QoS of the message and at most the grant.
+	static QualityOfService LowerQuality(QualityOfService first, QualityOfService second) {
+		return first < second ? first : second;
+	}
+
+
+	// Writes one PUBLISH of a message to a slot: the head, then the payload, which is sent from the caller's buffer. At QoS 1 the slot's next
+	// Packet Identifier is taken first, and the caller has checked the window (HasWindowRoom). The RETAIN flag is the one the PUBLISH carries: 0
+	// for a forwarded message (MQTT-3.3.1-9), and 1 for a retained one sent after SUBACK (MQTT-3.3.1-8). It returns the first write error, or ok.
+	ResultStatus WriteMessage(std::size_t index, std::string_view topic, std::span<const uint8> payload, QualityOfService quality, bool retain) {
 		PublishPacket outgoing;
 		outgoing.topic = topic;
 		outgoing.payload = payload;
+		outgoing.quality = quality;
+		outgoing.retain = retain;
+		if constexpr (qualityOfServiceEnabled) {
+			if (quality != QualityOfService::AtMostOnce) {
+				outgoing.packetIdentifier = TakePacketIdentifier(index);
+			}
+		}
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = outgoing.EncodeHead(version, writer);
+		if (status == ResultStatus::ok) {
+			status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		}
+
+		if (status == ResultStatus::ok && !payload.empty()) {
+			status = Send(index, payload);
+		}
+
+		return status;
+	}
+
+
+	// Counts a PUBLISH written at QoS 1, forwarded or retained. Without the QoS 1 module nothing is sent at QoS 1, so nothing is counted.
+	void CountSentAtQuality(QualityOfService quality) {
+		if constexpr (qualityOfServiceEnabled) {
+			if (quality == QualityOfService::AtLeastOnce) {
+				statistics.messagesSentAtQualityOne++;
+			}
+		}
+	}
+
+
+	// The whole packet of a message is at most MaxPacketSize bytes, with its fixed header, at the QoS given, so a subscriber takes it as the broker
+	// took it. A QoS above 0 carries a Packet Identifier, which is two bytes, so the check uses a value that is not 0 (MQTT-2.3.1-1) for it. It
+	// returns outOfRange for a larger message, and the error of GetRemainingLength for one that a packet cannot carry.
+	ResultStatus CheckMessageSize(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) const {
+		PublishPacket outgoing;
+		outgoing.topic = topic;
+		outgoing.payload = payload;
+		outgoing.quality = quality;
+		if (quality != QualityOfService::AtMostOnce) {
+			outgoing.packetIdentifier = 1U;
+		}
+
 		Result<uint32> remainingLength = outgoing.GetRemainingLength(version);
 		if (remainingLength.IsErr()) {
 			return remainingLength.Error();
@@ -1110,12 +1347,13 @@ private:
 
 
 	// Sends the retained messages that match a filter the slot was granted, in the order that the store holds them (MQTT-3.3.1-6 and
-	// MQTT-3.8.4-3). It returns false when a write failed, and the slot is then closed.
-	bool SendRetainedMatching(std::size_t index, std::string_view filter) {
+	// MQTT-3.8.4-3). Each goes at the lower of its stored QoS and the grant of the filter. It returns false when a write failed, and the slot is
+	// then closed.
+	bool SendRetainedMatching(std::size_t index, std::string_view filter, QualityOfService granted) {
 		std::size_t count = retained.GetCount();
 		for (std::size_t position = 0U; position < count; position++) {
 			RetainedMessage message = retained.Get(position);
-			if (Topic::Matches(filter, message.topic) && !SendRetainedMessage(index, message)) {
+			if (Topic::Matches(filter, message.topic) && !SendRetainedMessage(index, message, LowerQuality(message.quality, granted))) {
 				return false;
 			}
 		}
@@ -1124,34 +1362,26 @@ private:
 	}
 
 
-	// Sends one retained message to a slot. The message goes at QoS 0, since every grant is QoS 0 (MQTT-3.8.4-6), with RETAIN 1, since it is sent
-	// because of a new subscription (MQTT-3.3.1-8). A message whose whole packet does not fit MaxPacketSize is skipped and counted. A write that
-	// fails closes the slot, and the return value is false then.
-	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message) {
-		if (CheckMessageSize(message.topic, message.payload) != ResultStatus::ok) {
+	// Sends one retained message to a slot at the QoS it is due, with RETAIN 1, since it is sent because of a new subscription (MQTT-3.3.1-8). A
+	// message whose whole packet does not fit MaxPacketSize at that QoS is skipped and counted. A message that the window of the slot has no room
+	// for is not sent, and it is counted in messagesWindowFull. A write that fails closes the slot, and the return value is false then.
+	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message, QualityOfService quality) {
+		if (CheckMessageSize(message.topic, message.payload, quality) != ResultStatus::ok) {
 			statistics.retainedSkipped++;
 			return true;
 		}
 
-		PublishPacket outgoing;
-		outgoing.topic = message.topic;
-		outgoing.payload = message.payload;
-		outgoing.retain = true;
-		Writer writer{ std::span<uint8>(sendBuffer) };
-		ResultStatus status = outgoing.EncodeHead(version, writer);
-		if (status == ResultStatus::ok) {
-			status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (!HasWindowRoom(index, quality)) {
+			return true;
 		}
 
-		if (status == ResultStatus::ok && !message.payload.empty()) {
-			status = Send(index, message.payload);
-		}
-
+		ResultStatus status = WriteMessage(index, message.topic, message.payload, quality, true);
 		if (status != ResultStatus::ok) {
 			CloseSlot(index, CloseCause::transportError);
 			return false;
 		}
 
+		CountSentAtQuality(quality);
 		statistics.retainedSent++;
 		return true;
 	}
@@ -1189,7 +1419,7 @@ private:
 				break;
 			}
 
-			status = writer.WriteByte(GrantSubscription(index, subscription.filter));
+			status = writer.WriteByte(GrantSubscription(index, subscription));
 		}
 
 		if (status == ResultStatus::ok) {
@@ -1205,7 +1435,8 @@ private:
 		// granted filters get their messages. The subscribe view is still valid: the packet is held until this handler returns.
 		if constexpr (retainedEnabled) {
 			for (Subscription subscription : subscribe.subscriptions) {
-				if (subscriptions.FindEntry(index, subscription.filter) != nullptr && !SendRetainedMatching(index, subscription.filter)) {
+				typename SubscriptionPoolType::Entry* entry = subscriptions.FindEntry(index, subscription.filter);
+				if (entry != nullptr && !SendRetainedMatching(index, subscription.filter, subscriptions.GrantedQuality(*entry))) {
 					return;
 				}
 			}
@@ -1215,9 +1446,12 @@ private:
 
 	// The return code of one filter of a SUBSCRIBE (section 3.8.4): 0x00 when the subscription is granted at QoS 0, and 0x80 when it fails. A
 	// filter fails when it is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), when it is longer than MaxFilterLength, or when no entry is free.
-	// A filter that is identical to one of the slot's entries replaces it (MQTT-3.8.4-3). Nothing else changes in this part, since every grant
-	// is QoS 0. The QoS module grants the requested QoS here.
-	uint8 GrantSubscription(std::size_t index, std::string_view filter) {
+	// A filter that is identical to one of the slot's entries replaces it, with the QoS granted now (MQTT-3.8.4-3). The grant is the lower of the
+	// Requested QoS and the built QoS (MQTT 3.8.4, MQTT-3.8.4-5 and 3.9.3): the server might grant a lower maximum QoS than the subscriber asked
+	// for, and the return code is that QoS (MQTT-3.9.3-2 allows only 0x00, 0x01, 0x02 and 0x80). Without the QoS 1 module the grant is QoS 0.
+	uint8 GrantSubscription(std::size_t index, const Subscription& subscription) {
+		std::string_view filter = subscription.filter;
+		QualityOfService granted = LowerQuality(subscription.quality, highestQualityOfService);
 		if (!Topic::IsValidFilter(filter) || filter.size() > subscriptionMaxFilterLength) {
 			statistics.subscribeRefusals++;
 			return static_cast<uint8>(SubscribeReturnCode::Failure);
@@ -1232,8 +1466,10 @@ private:
 			}
 		}
 
-		if (subscriptions.FindEntry(index, filter) != nullptr) {
-			return static_cast<uint8>(SubscribeReturnCode::MaximumQualityOfServiceZero);
+		typename SubscriptionPoolType::Entry* existing = subscriptions.FindEntry(index, filter);
+		if (existing != nullptr) {
+			subscriptions.SetGranted(*existing, granted);
+			return static_cast<uint8>(granted);
 		}
 
 		typename SubscriptionPoolType::Entry* entry = subscriptions.FindFreeEntry();
@@ -1242,8 +1478,8 @@ private:
 			return static_cast<uint8>(SubscribeReturnCode::Failure);
 		}
 
-		subscriptions.Store(*entry, index, filter);
-		return static_cast<uint8>(SubscribeReturnCode::MaximumQualityOfServiceZero);
+		subscriptions.Store(*entry, index, filter, granted);
+		return static_cast<uint8>(granted);
 	}
 
 
@@ -1367,6 +1603,7 @@ private:
 		}
 
 		subscriptions.RemoveSlot(index);
+		ClearInFlight(index);
 		slot.keepAliveSeconds = 0U;
 		CountClose(cause);
 		if constexpr (willEnabled) {
@@ -1439,7 +1676,8 @@ private:
 
 
 	// Publishes the will of a willPending slot, as a PUBLISH from its client identifier (MQTT-3.1.2-8, MQTT-3.1.2-16 and MQTT-3.1.2-17). It is
-	// stored when its RETAIN flag is set and the retained module is on, the handler sees it, and it is routed at QoS 0 with RETAIN 0 (MQTT-3.3.1-9).
+	// stored when its RETAIN flag is set and the retained module is on, the handler sees it, and it is routed with RETAIN 0 (MQTT-3.3.1-9), each
+	// subscriber at the lower of the will's QoS and its grant.
 	// The slot is freed last, so the will's bytes stay valid during the handler and the routing. The routing cannot refuse the size: the will came
 	// in a CONNECT that fit MaxPacketSize, and a PUBLISH with the same topic and payload is shorter than that CONNECT.
 	void PublishWill(std::size_t index) {
@@ -1459,7 +1697,7 @@ private:
 		message.retain = storage.retain;
 		message.clientIdentifier = IdentifierOf(index);
 		CallMessageHandler(message);
-		static_cast<void>(RouteMessage(topic, payload));
+		static_cast<void>(RouteMessage(topic, payload, storage.quality));
 
 		statistics.willsPublished++;
 		storage.present = false;
