@@ -95,3 +95,12 @@ vhal_test(TestListener.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The wiki snippet check of the MQTT overview page: every C++ block compiles as its own translation unit.
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/README.md)
+
+# The wiki snippet check of the transports page: the socket wrappers, and a user's transport with its static_assert.
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Transports.md)
+
+# The wiki snippet check of the packets page: the PUBLISH round trip and the packet receiver.
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Packets.md)
