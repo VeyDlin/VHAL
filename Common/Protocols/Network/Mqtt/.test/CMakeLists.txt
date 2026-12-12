@@ -30,7 +30,8 @@ vhal_declared(Test*.cpp
   TestBrokerSessionStore.cpp
   TestBrokerSession.cpp
   TestBrokerSessionQueue.cpp
-  TestBrokerSessionGuard.cpp)
+  TestBrokerSessionGuard.cpp
+  TestBrokerInstantiation.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -346,6 +347,19 @@ vhal_test(TestBrokerSessionGuard.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The broker's explicit instantiation, template class Mqtt::Broker<build>, for every module off, each module on alone (the retained store, the will, QoS 1,
+# QoS 2, the authenticator, the authenticator with the authorizer, the session store, the session store with the session expiry) and everything on. The
+# file must compile for each one; the check constructs the broker with every module off. The builders are named variables, so their lambdas are compiled
+# even at -O0, and the Require calls in them then reach CompileTimeError, which is declared and never defined (Utilities/CompileTime/Require.h). At -O1
+# those calls fold away and nothing links to it. The checks are compile-time checks, so the level changes only the code the test links, not what it proves.
+vhal_test(TestBrokerInstantiation.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+  OPTIONS
+    -O1)
 
 vhal_fail(BuilderErrors INCLUDES
   "${VHAL_ROOT}/Common"
