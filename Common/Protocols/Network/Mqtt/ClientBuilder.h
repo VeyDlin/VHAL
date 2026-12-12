@@ -47,10 +47,11 @@ struct ClientSettings {
 	// The largest Topic Filter that a subscription takes, in bytes. Each slot stores this many bytes for its filter.
 	std::size_t subscriptionMaxFilterLength = 64U;
 
-	// The highest quality of service that the client builds (QualityOfService). AtMostOnce builds no QoS 1 code.
+	// The highest quality of service that the client builds (QualityOfService). AtMostOnce builds no QoS 1 or QoS 2 code.
 	QualityOfService highestQuality = QualityOfService::AtMostOnce;
 
-	// The number of entries of the in-flight table of the QoS 1 module, and 0 when the module is off.
+	// The number of entries of the outbound table of the QoS 1 and QoS 2 modules, and of the inbound table of QoS 2, and 0 when the QoS 1
+	// module is off.
 	std::size_t inFlightCount = 0U;
 };
 
@@ -119,14 +120,17 @@ public:
 	}
 
 
-	// The QoS 1 module (MQTT 3.1.1 section 4.3.2). The highest quality is the one the client builds. AtMostOnce, the default, builds no QoS 1
-	// code and no in-flight table, and the module costs nothing. AtLeastOnce builds the code and a table of inFlight Packet Identifiers, from 1
-	// to MaximumInFlightEntries, and inFlight is then the number of PUBLISH packets at QoS 1 that may wait for their PUBACK at once. The inFlight
-	// argument is ignored with AtMostOnce. ExactlyOnce is refused: QoS 2 is a later module.
+	// The QoS 1 and QoS 2 modules (MQTT 3.1.1 sections 4.3.2 and 4.3.3). The highest quality is the one the client builds. AtMostOnce, the
+	// default, builds no QoS 1 or QoS 2 code and no table, and the modules cost nothing. AtLeastOnce builds the QoS 1 code and an outbound table
+	// of inFlight Packet Identifiers, from 1 to MaximumInFlightEntries. ExactlyOnce builds the QoS 2 code too, and an inbound table of inFlight
+	// Packet Identifiers: the QoS 2 PUBLISH packets of the server that wait for their PUBREL. The outbound table holds both QoS 1 and QoS 2
+	// entries, so inFlight is the number of PUBLISH packets at QoS 1 or 2 that may wait for their acknowledgement at once. The inbound table
+	// bounds the server's QoS 2 messages as well, since MQTT 3.1.1 has no receive maximum. The inFlight argument is ignored with AtMostOnce.
 	constexpr ClientBuilder QualityOfService(Mqtt::QualityOfService highest, std::size_t inFlight = 4U) const {
-		Require<"MQTT: QualityOfService(ExactlyOnce) is not built: QoS 2 is a later module">(highest != Mqtt::QualityOfService::ExactlyOnce);
 		Require<"MQTT: QualityOfService(AtLeastOnce) needs an inFlight from 1 to 65534 entries">(
-			highest == Mqtt::QualityOfService::AtMostOnce || (inFlight >= 1U && inFlight <= MaximumInFlightEntries));
+			highest != Mqtt::QualityOfService::AtLeastOnce || (inFlight >= 1U && inFlight <= MaximumInFlightEntries));
+		Require<"MQTT: QualityOfService(ExactlyOnce) needs an inFlight from 1 to 65534 entries">(
+			highest != Mqtt::QualityOfService::ExactlyOnce || (inFlight >= 1U && inFlight <= MaximumInFlightEntries));
 		ClientBuilder next = *this;
 		next.settings.highestQuality = highest;
 		next.settings.inFlightCount = highest == Mqtt::QualityOfService::AtMostOnce ? 0U : inFlight;

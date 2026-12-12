@@ -13,6 +13,7 @@ vhal_declared(Test*.cpp
   TestClient.cpp
   TestClientSubscribe.cpp
   TestClientQualityOfService.cpp
+  TestClientExactlyOnce.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp)
 
@@ -133,6 +134,17 @@ vhal_test(TestClientSubscribe.cpp
 # one in flight across the wrap, the SUBSCRIBE at QoS 1, the incoming QoS 1 PUBLISH with its PUBACK, the DUP flag, a Disconnect in a handler,
 # an incoming QoS 2 PUBLISH, the qualities above the built one, and the size of a client without the module.
 vhal_test(TestClientQualityOfService.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's QoS 2 module over FakeTransport and a fake clock: the PUBLISH, PUBREL and PUBCOMP bytes and the delivery handler, the PUBREC for an
+# unknown identifier, a PUBREC twice, a PUBCOMP before the PUBREC, a PUBACK for a QoS 2 entry, a PUBREC for a QoS 1 entry, a window of QoS 1 and
+# QoS 2 completed out of order, a close that reports both states, Flush through PUBREC and PUBCOMP, the inbound dispatch once with PUBREC, a
+# resend before the PUBREL, the PUBREL that frees an identifier, a PUBREL for an unknown identifier, a full inbound table, a Disconnect in a
+# handler, the inbound table cleared by a close, the SUBSCRIBE at QoS 2, and the sizes against the QoS 1 client.
+vhal_test(TestClientExactlyOnce.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
