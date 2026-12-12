@@ -2006,7 +2006,12 @@ private:
 		if (needsLongName) {
 			std::array<uint16, FatInternal::MaxLongNameUnits> units{};
 			uint32 unitCount = 0;
-			if (!FatInternal::Utf8ToUtf16(name, std::span<uint16>(units), unitCount) || unitCount == 0 || unitCount > FatInternal::MaxLongNameUnits) {
+			ResultStatus unitStatus = FatInternal::Utf8ToUtf16(name, std::span<uint16>(units), unitCount);
+			if (unitStatus != ResultStatus::ok) {
+				return unitStatus;
+			}
+
+			if (unitCount == 0 || unitCount > FatInternal::MaxLongNameUnits) {
 				return ResultStatus::fileNameTooLong;
 			}
 

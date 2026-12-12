@@ -58,9 +58,13 @@ set(fsLimit_fat_write_cortex-m4 13494)
 set(fsLimit_fat_write_cortex-m0plus 14622)
 set(fsLimit_volume_fat_cortex-m4 13634)
 set(fsLimit_volume_fat_cortex-m0plus 14798)
-set(fsLimit_exfat_read_cortex-m4 7468)
-set(fsLimit_exfat_read_cortex-m0plus 8016)
-set(fsLimit_volume_fat_exfat_cortex-m4 20298)
-set(fsLimit_volume_fat_exfat_cortex-m0plus 21862)
+# #164: the decoder rejects overlong forms, surrogates and code points above U+10FFFF. exfat_read grew from 7468 to 7480 bytes on
+# Cortex-M4 and from 8016 to 8040 on Cortex-M0+. A Utf8::IsValid pass tried first measured 7592 and 8136, and was dropped.
+set(fsLimit_exfat_read_cortex-m4 7480)
+set(fsLimit_exfat_read_cortex-m0plus 8040)
+# #164: the same change. volume_fat_exfat grew from 20298 to 20326 on Cortex-M4 and from 21862 to 21910 on Cortex-M0+. The
+# IsValid pass measured 20438 and 22010, and was dropped.
+set(fsLimit_volume_fat_exfat_cortex-m4 20326)
+set(fsLimit_volume_fat_exfat_cortex-m0plus 21910)
 
 vhalSizeTable(FileSystem "### Volume detection, cost against the baseline, -Os" "${fsCpus}" "${fsProbes}" "${fsRows}" fsLimit)

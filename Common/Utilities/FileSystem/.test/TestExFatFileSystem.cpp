@@ -434,6 +434,68 @@ void TestWriteCallsAreReadOnly() {
 }
 
 
+// Names that are not well-formed UTF-8 (RFC 3629, section 3): an overlong slash, an overlong U+0000, an encoded surrogate, a code
+// point above U+10FFFF, and a sequence cut at the end. The module is read-only, so a name can only be refused on lookup: each is
+// invalidParameter for Open and Stat, and the listing of the root is unchanged.
+void TestInvalidUtf8NamesAreRefused() {
+	const std::array<std::string_view, 5> names = {
+		"/a\xC0\xAF.txt",
+		"/a\xE0\x80\x80.txt",
+		"/a\xED\xA0\x80.txt",
+		"/a\xF4\x90\x80\x80.txt",
+		"/ab\xE2\x82",
+	};
+
+	ExFatTest::Image image = StandardImage();
+	Module fileSystem;
+	FatTest::Disk disk(512, image.Bytes());
+	EX_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+	const std::vector<std::string> before = ListNames(fileSystem, "/");
+
+	for (std::string_view name : names) {
+		FileHandle handle;
+		FileStat stat;
+		EX_STATUS(fileSystem.Open(name, OpenMode::read, handle), ResultStatus::invalidParameter);
+		EX_STATUS(fileSystem.Stat(name, stat), ResultStatus::invalidParameter);
+	}
+
+	EX_TRUE(ListNames(fileSystem, "/") == before);
+}
+
+
+// Valid 2-, 3- and 4-byte names are found, read and listed with the same UTF-8 text.
+void TestValidUtf8NamesOpenAndList() {
+	const std::array<std::string_view, 3> names = {
+		"/caf\xC3\xA9.txt",
+		"/\xE2\x82\xAC.txt",
+		"/\xF0\x9F\x98\x80.txt",
+	};
+
+	std::vector<ExFatTest::EntrySpec> entries;
+	for (std::string_view name : names) {
+		entries.push_back(FileSpec(std::string(name.substr(1)), Text("valid")));
+	}
+
+	ExFatTest::Image image(9, 0, 600);
+	image.Build(entries);
+	Module fileSystem;
+	FatTest::Disk disk(512, image.Bytes());
+	EX_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+
+	for (std::string_view name : names) {
+		std::vector<uint8> data;
+		EX_STATUS(ReadWhole(fileSystem, name, 64, data), ResultStatus::ok);
+		EX_BYTES(data, Text("valid"));
+	}
+
+	const std::vector<std::string> listed = ListNames(fileSystem, "/");
+	EX_EQUAL(listed.size(), names.size());
+	for (std::string_view name : names) {
+		EX_TRUE(std::find(listed.begin(), listed.end(), std::string(name.substr(1))) != listed.end());
+	}
+}
+
+
 // A volume with 4096-byte sectors and clusters. The module reads it through a 4096-byte device, and through a 512-byte device,
 // whose blocks are smaller than a sector.
 void TestSectorBytes4096() {
@@ -486,6 +548,8 @@ int main() {
 	TestSeekAndChunks();
 	TestTimestampAndNameTruncation();
 	TestWriteCallsAreReadOnly();
+	TestInvalidUtf8NamesAreRefused();
+	TestValidUtf8NamesOpenAndList();
 	TestSectorBytes4096();
 	TestDeviceBlockLargerThanSector();
 	TestUnmountedCalls();

@@ -680,6 +680,81 @@ void TestStaleHandleAfterRemount() {
 	std::size_t count = 0;
 	FW_STATUS(fileSystem.Read(handle, data, count), ResultStatus::badFileNumber);
 }
+
+
+// The names of the root directory, in the order of the listing.
+std::vector<std::string> ListRoot(Fat& fileSystem) {
+	std::vector<std::string> names;
+	DirectoryHandle directory;
+	if (fileSystem.OpenDirectory("/", directory) != ResultStatus::ok) {
+		return names;
+	}
+
+	DirectoryEntry entry;
+	std::array<char, 256> name{};
+	while (fileSystem.ReadDirectory(directory, entry, name) == ResultStatus::ok) {
+		names.push_back(std::string(name.data()));
+	}
+
+	FW_STATUS(fileSystem.CloseDirectory(directory), ResultStatus::ok);
+	return names;
+}
+
+
+// Names that are not well-formed UTF-8 (RFC 3629, section 3): an overlong slash, an overlong U+0000, an encoded surrogate, a code
+// point above U+10FFFF, and a sequence cut at the end. Each is refused with invalidParameter, and the root keeps its entries.
+void TestInvalidUtf8NamesAreRefused() {
+	const std::array<std::string_view, 5> names = {
+		"/a\xC0\xAF.txt",
+		"/a\xE0\x80\x80.txt",
+		"/a\xED\xA0\x80.txt",
+		"/a\xF4\x90\x80\x80.txt",
+		"/ab\xE2\x82",
+	};
+
+	Fixture fixture(FileSystemType::fat16, 5000, {{"OLD.TXT", "", Text("data"), false, false, false, {}}});
+	Fat fileSystem;
+	FW_STATUS(fileSystem.Mount(fixture.disk), ResultStatus::ok);
+	const std::vector<std::string> before = ListRoot(fileSystem);
+
+	for (std::string_view name : names) {
+		FileHandle handle;
+		FW_STATUS(fileSystem.Open(name, OpenMode::write | OpenMode::create, handle), ResultStatus::invalidParameter);
+	}
+
+	FW_EQ(ListRoot(fileSystem) == before, 1);
+	FW_EQ(before.size(), 1);
+}
+
+
+// Valid 2-, 3- and 4-byte names are created, read back and listed with the same UTF-8 text.
+void TestValidUtf8NamesCreateAndList() {
+	const std::array<std::string_view, 3> names = {
+		"/caf\xC3\xA9.txt",
+		"/\xE2\x82\xAC.txt",
+		"/\xF0\x9F\x98\x80.txt",
+	};
+
+	Fixture fixture(FileSystemType::fat16, 5000, {});
+	Fat fileSystem;
+	FW_STATUS(fileSystem.Mount(fixture.disk), ResultStatus::ok);
+
+	for (std::string_view name : names) {
+		FW_STATUS(WriteFile(fileSystem, name, OpenMode::write | OpenMode::create, Text("valid")), ResultStatus::ok);
+	}
+
+	for (std::string_view name : names) {
+		std::vector<uint8> data;
+		FW_STATUS(ReadFile(fileSystem, name, data), ResultStatus::ok);
+		FW_EQ(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()) == "valid", 1);
+	}
+
+	const std::vector<std::string> listed = ListRoot(fileSystem);
+	FW_EQ(listed.size(), names.size());
+	for (std::string_view name : names) {
+		FW_TRUE(std::find(listed.begin(), listed.end(), std::string(name.substr(1))) != listed.end());
+	}
+}
 }
 
 
@@ -698,6 +773,8 @@ int main() {
 	TestDirectoryGrows();
 	TestReadOnlyBuild();
 	TestStaleHandleAfterRemount();
+	TestInvalidUtf8NamesAreRefused();
+	TestValidUtf8NamesCreateAndList();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d FAT write test(s) failed\n", failureCount);

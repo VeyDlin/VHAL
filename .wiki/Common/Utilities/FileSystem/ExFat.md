@@ -92,7 +92,7 @@ The volume label (7.3) is optional. An unknown benign entry (8.2) is ignored.
 
 ## Names
 
-Names are UTF-16 in the directory. The module up-cases the query with the volume's table, compares the name hash of each set first, and then compares the units. Matching is therefore case-insensitive for every letter the table maps, not only ASCII. The table is not kept in RAM: each unit is read from its sector, with a cached cluster walk, so a lookup costs device reads.
+Names are UTF-16 in the directory. The module up-cases the query with the volume's table, compares the name hash of each set first, and then compares the units. Matching is therefore case-insensitive for every letter the table maps, not only ASCII. A query that is not well-formed UTF-8 (RFC 3629, section 3) is `invalidParameter` before any lookup. The table is not kept in RAM: each unit is read from its sector, with a cached cluster walk, so a lookup costs device reads.
 
 The listing returns each name in UTF-8, decoded from the UTF-16 on the medium. A name that does not fit the caller's buffer is cut, and the entry is marked truncated.
 
