@@ -77,7 +77,8 @@ using Broker = Mqtt::Broker<+[] {
 | `.ConnectTimeout(ms)` | 10000 | The time a new connection has to send its CONNECT. |
 | `.MaxClientIdentifierLength(bytes)` | 23 | The longest Client Identifier that the broker accepts. The slot stores it, so the size is fixed at compile time. |
 | `.IdleWait(ms)` | 10 | The longest wait of an idle pass of `Poll`. 0 makes an idle pass return at once. |
-| `.Subscriptions(count, maxFilterLength)` | `count` 16, `maxFilterLength` 64 | The subscriptions of all the clients together: `count` entries, each with room for a Topic Filter of `maxFilterLength` bytes. |
+| `.Subscriptions(count, maxFilterLength, perClient)` | `count` 16, `maxFilterLength` 64, `perClient` 0 | The subscriptions of all the clients together: `count` entries, each with room for a Topic Filter of `maxFilterLength` bytes. `perClient` is the most entries that one client may hold, and 0 is no cap. [The per-client cap](#subscriptions) describes it. |
+| `.GuaranteeRestore()` | None: the check is off | Checks at the build that a cap is set and that `MaxClients` times `perClient` is not above `count`, so that a SUBSCRIBE and a restore within the cap never fail for a full pool. [The per-client cap](#subscriptions) describes it. |
 | `.Retained<Store>()` | None: the module is off | The store of the retained messages. `Store` must satisfy `Mqtt::RetainedStore`, and [Retained Messages](#retained-messages) describes it. |
 | `.Will(maxTopicLength, maxPayloadBytes)` | None: the module is off | Each slot keeps one will, with a topic of up to `maxTopicLength` bytes and a payload of up to `maxPayloadBytes` bytes. The defaults are 64 and 128. [Will Messages](#will-messages) describes it. |
 | `.QualityOfService(highest, inFlightPerClient)` | `AtMostOnce`, 4 | The highest QoS that is granted and sent at. `AtLeastOnce` builds the QoS 1 module, and `inFlightPerClient` is the window of messages in flight to each client, from 1 to 65535. `ExactlyOnce` builds the QoS 2 module too. [Quality of Service](#quality-of-service) describes it. |
@@ -97,6 +98,9 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | `.MaxPacketSize(bytes)` below the smallest CONNECT packet | `MQTT: MaxPacketSize() is below the smallest CONNECT packet, which is 14 bytes` |
 | `.MaxClientIdentifierLength(bytes)` below 23 | `MQTT: MaxClientIdentifierLength() is below 23, the shortest Client Identifier that a server MUST allow (MQTT 3.1.1 section 3.1.3.1)` |
 | `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
+| `.Subscriptions(count, maxFilterLength, perClient)` with `perClient` above `count` | `MQTT: Subscriptions() needs a perClient that is not above count, the size of the pool` |
+| `.GuaranteeRestore()` with no cap, that is `perClient` of 0 | `MQTT: GuaranteeRestore() needs a per-client cap: Subscriptions(count, maxFilterLength, perClient) with perClient above 0` |
+| `.GuaranteeRestore()` with `MaxClients` times `perClient` above `count` | `MQTT: GuaranteeRestore() is refused: maxClients times perClient is above the pool count, so a restore may not fit (MaxClients, Subscriptions)` |
 | `.Retained<T>()` with a `T` that is not a store | `MQTT: Retained<T>() needs a type that satisfies Mqtt::RetainedStore: Store, GetCount, Get and Clear with the signatures of RetainedStore.h` |
 | `.Will(0)` for the topic length | `MQTT: Will() needs a maxTopicLength of at least 1 byte, since a Topic Name has at least one character (MQTT-4.7.3-1)` |
 | `.QualityOfService(static_cast<Mqtt::QualityOfService>(3))`, a QoS above 2 | `MQTT: QualityOfService() needs a QoS of 0, 1 or 2` |
@@ -168,9 +172,9 @@ The rules of the CONNECT handshake follow MQTT 3.1.1 section 3.1, and the order 
 | 0x00 | The subscription is granted at QoS 0. |
 | 0x01 | The subscription is granted at QoS 1, when the builder has `QualityOfService(AtLeastOnce)` and the request is 1 or 2. |
 | 0x02 | The subscription is granted at QoS 2, when the builder has `QualityOfService(ExactlyOnce)` and the request is 2. |
-| 0x80 | The filter is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), or it is longer than `maxFilterLength`, or the pool has no free entry. Section 3.8.4 permits a failure code for a subscription (MQTT-3.8.4-5). |
+| 0x80 | The filter is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), or it is longer than `maxFilterLength`, or its client is at the per-client cap, or the pool has no free entry. Section 3.8.4 permits a failure code for a subscription (MQTT-3.8.4-5). |
 
-Each granted filter gets the lower of its requested QoS and the QoS the builder allows (sections 3.8.4 and 3.9.3). Without `QualityOfService(AtLeastOnce)` that is QoS 0 whatever the request, with it a request of 2 is granted 1, and with `QualityOfService(ExactlyOnce)` it is granted 2 ([Quality of Service](#quality-of-service) describes the rule). Each refused filter counts once in `subscribeRefusals`.
+Each granted filter gets the lower of its requested QoS and the QoS the builder allows (sections 3.8.4 and 3.9.3). Without `QualityOfService(AtLeastOnce)` that is QoS 0 whatever the request, with it a request of 2 is granted 1, and with `QualityOfService(ExactlyOnce)` it is granted 2 ([Quality of Service](#quality-of-service) describes the rule). Each refused filter counts once in `subscribeRefusals`, and a filter that the cap refuses counts once in `subscribeCapRefusals` instead.
 
 A filter that is identical to one of the client's own entries replaces that entry, with the grant of the new SUBSCRIBE (MQTT-3.8.4-3). The SUBACK gives that grant for it.
 
@@ -179,6 +183,41 @@ A filter that is identical to one of the client's own entries replaces that entr
 **Freeing the entries.** The entries of a client are freed when its slot closes, for any reason. A takeover frees them too, and a client that connects later starts with none.
 
 **Clean Session 0.** Without a session store, a Clean Session 0 connection has no stored session, so its subscriptions live only while it is connected. With a store that keeps sessions, the subscriptions are kept for the next connection (see [Sessions](#sessions)).
+
+**The per-client cap.** `Subscriptions(count, maxFilterLength, perClient)` with `perClient` above 0 limits the entries that one client may hold in the pool. A filter that would take its client over the cap gets 0x80 (MQTT-3.8.4-5), and it is counted in `subscribeCapRefusals`. A filter identical to one the client holds replaces that entry, so it never counts against the cap (MQTT-3.8.4-3). An UNSUBSCRIBE frees room under the cap. `perClient` must not be above `count`. The broker counts a client's entries by walking the pool, so the cap takes no RAM and needs no bookkeeping: the walk costs one comparison per entry, and it runs for each new filter of a SUBSCRIBE and for each filter of a restore. With `perClient` 0, the default, nothing is counted, and the broker is the same as before the cap.
+
+```cpp
+#include <Adapter/SocketListenerAdapter.h>
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/MemoryBrokerSessionStore.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+
+
+// The clock of the broker, in milliseconds.
+inline uint32 CappedMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// Four clients, each with at most two entries in a pool of eight, and a store of four sessions of up to four filters. Four times two is not above
+// eight, so GuaranteeRestore() holds, and the build checks it. A client that asks for a third filter gets 0x80 for it.
+using CappedBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&CappedMs>()
+		.MaxClients(4U)
+		.Subscriptions(8U, 32U, 2U)
+		.GuaranteeRestore()
+		.SessionStore<Mqtt::MemoryBrokerSessionStore<4U, 4U, 32U, 2U>>();
+}>;
+```
+
+**The guarantee.** `GuaranteeRestore()` is opt-in. The build checks that a cap is set and that `MaxClients` times `perClient` is not above `count`, and it refuses the build otherwise. It changes nothing at run time. When it holds, a SUBSCRIBE within the cap and a Clean Session 0 restore within the cap never fail because the pool is full. The reason: each client holds at most `perClient` entries, a slot's entries are freed when the slot closes, and an offline session lives only in the store. So only the connected clients and the one in its CONNECT hold entries, the other slots hold at most `(MaxClients - 1) * perClient`, and `perClient` entries stay free for the slot that asks. Without `GuaranteeRestore()` nothing is checked, so a build with a larger `MaxClients * perClient` than `count` compiles and may fail a SUBSCRIBE for a full pool, with 0x80, as the pool does without a cap. A store that refuses a grant still gives 0x80 (see [Sessions](#sessions)).
+
+**A stored session over the cap.** A stored session can hold more filters for one client than `perClient`, for example when the build changed between boots and the cap is smaller now. Its restore then fails with CONNACK 0x03, the connection is closed, and the session is kept as it was, as for a full pool. It counts in `sessionsRefused`, and not in `subscribeCapRefusals`. Nothing is restored in part, since a partial restore would tell the client that its session is present and lose filters.
 
 ## Routing
 
@@ -461,6 +500,7 @@ The rules of the broker's use of them:
 - **Authenticate** runs after the identifier rules and before the takeover. A refusal is answered with its CONNACK, and the connection is closed (section 3.1.4, step 3). A refused client does not take over a connected client with the same identifier, since the takeover follows only a CONNECT that is accepted (MQTT-3.1.4-2).
 - **MayPublish** is checked for each PUBLISH from a client. A refused QoS 1 message still gets its PUBACK, and a refused QoS 2 message its PUBREC and then its PUBCOMP, since section 3.3.5 allows a positive acknowledgement for a message the server does not authorize (MQTT-3.3.5-2). The message is then dropped: it is not routed, not stored as a retained message, and not given to the handler. It is counted in `publishPolicyDrops`.
 - **MaySubscribe** is checked for each filter of a SUBSCRIBE. A refused filter gets 0x80 (section 3.9.3), and the other filters are handled as usual. It is counted in `subscribePolicyRefusals`, not in `subscribeRefusals`. It is checked again for each stored filter when a Clean Session 0 client resumes, and a refused one is removed from the store ([Sessions](#sessions), the restore check).
+- **The cap.** The authorizer says which filters a client may subscribe to, but not how many. One client that subscribes until the pool is full makes every other SUBSCRIBE fail with 0x80, and every Clean Session 0 resume fail with CONNACK 0x03 for as long as it stays connected. `Subscriptions(count, maxFilterLength, perClient)` is the defense against that, since it bounds the entries of each client, and `GuaranteeRestore()` checks at build that the pool holds all the clients at their caps. The rule is in [Subscriptions](#subscriptions). The cap works without an authenticator, but it limits what one client may take from the pool, not who the client is.
 - **Will.** The topic of a will is checked once, at CONNECT, with MayPublish. A refused topic gets CONNACK 0x05 and the connection is closed, since section 3.1.4, step 3 allows the authorization checks at CONNECT. The will is not checked again when it is published.
 - **Publish from the application** is not checked, since the application is trusted.
 
@@ -574,7 +614,7 @@ A broker with a store that keeps sessions is 16 bytes larger per slot, for the a
 | 1 | yes | accepted, and the stored session is discarded (MQTT-3.1.2-6) | 0 |
 | 0 | yes | accepted, the subscriptions and held QoS 2 identifiers are restored | 1 (MQTT-3.2.2-2) |
 | 0 | none | accepted, an empty session is created | 0 (MQTT-3.2.2-3) |
-| 0 | yes, the pool or the inbound table has no room | CONNACK 0x03, the stored session is kept | not sent |
+| 0 | yes, the pool or the inbound table has no room, or a client has more filters than the per-client cap | CONNACK 0x03, the stored session is kept | not sent |
 | 0 | none, the store is full | CONNACK 0x03, nothing is created | not sent |
 
 A refused restore frees the pool entries that it made, and the store is only read, so the stored session is unchanged. It counts in `sessionsRefused` and in `refused`. An empty Client Identifier with Clean Session 0 is still CONNACK 0x02, before the store is looked at (MQTT-3.1.3-8).
@@ -727,6 +767,12 @@ The views are valid only during the call. A handler that needs a message later c
 | `messagesReceived` | A PUBLISH from a client that was accepted, and routed. |
 | `messagesDelivered` | One message written in full to one subscriber. The publisher counts too, when it matches. |
 | `subscribeRefusals` | One Topic Filter of a SUBSCRIBE that got 0x80. |
+
+With `Subscriptions()` and a `perClient` above 0, the broker also counts the refusals of the cap. Without it, this counter does not exist:
+
+| Counter | Counts |
+|---------|--------|
+| `subscribeCapRefusals` | One Topic Filter of a SUBSCRIBE that got 0x80 because its client was at the per-client cap. It is not in `subscribeRefusals`. |
 
 With a store built in, the broker also counts the retained messages. Without one, these five counters do not exist, and the broker is the same size as before the module:
 

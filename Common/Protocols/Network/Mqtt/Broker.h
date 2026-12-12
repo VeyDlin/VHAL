@@ -106,6 +106,8 @@
 //   messagesReceived            a PUBLISH from a client that was accepted, and routed
 //   messagesDelivered           one message written to one subscriber in full (the publisher counts too, when it matches)
 //   subscribeRefusals           one Topic Filter of a SUBSCRIBE that got 0x80 for being invalid, too long, or without a free entry
+// With Subscriptions() and a perClient above 0, also:
+//   subscribeCapRefusals        one Topic Filter of a SUBSCRIBE that got 0x80 because its client was at the per-client cap (not in subscribeRefusals)
 // With a store (RetainedStatistics), also:
 //   retainedStored              a retained message kept, new or replacing an older one of its topic
 //   retainedDeleted             a retained message removed by an empty payload
@@ -151,6 +153,15 @@
 // already holds replaces that entry, with the QoS granted now (MQTT-3.8.4-3). Each granted filter gets the lower of its Requested QoS and
 // the built QoS (MQTT 3.8.4 and 3.9.3, see GrantSubscription), so QoS 0 without the QoS module. The SUBACK carries
 // the packet identifier of the SUBSCRIBE (MQTT-3.8.4-2).
+// The per-client cap, with Subscriptions(count, maxFilterLength, perClient) above 0. A slot holds at most perClient entries of the pool. A new filter
+// that would take the slot over the cap gets 0x80 (MQTT-3.8.4-5), counted in subscribeCapRefusals. A filter identical to one the slot holds replaces
+// it, so it does not count against the cap (MQTT-3.8.4-3). A Clean Session 0 restore with more filters than the cap fails with CONNACK 0x03, and the
+// session is kept, as for a full pool (Sessions). The count is the number of the slot's entries in the pool (CountEntries), which needs no RAM.
+// Without the cap nothing is counted. The guarantee, GuaranteeRestore(), is a build-time check and changes nothing at run time: when maxClients times
+// perClient is at most count, a SUBSCRIBE within the cap and a restore within the cap never fail because the pool is full. The reason is that each
+// slot holds at most perClient entries, that a slot's entries are freed by its close (CloseSlot), and that an offline session lives only in the store.
+// So the slots that hold entries, the connected ones and the one in its CONNECT, are at most maxClients, and the other slots hold at most
+// (maxClients - 1) times perClient, which leaves perClient free. A store that refuses a grant still gives 0x80 (Sessions), as before.
 // An UNSUBSCRIBE removes the entries of its client whose filter is equal to each Topic Filter, character by character (MQTT-3.10.4-1), and
 // answers with an UNSUBACK that has the same packet identifier even when nothing matched (MQTT-3.10.4-4, MQTT-3.10.4-5). A Topic Filter
 // of an UNSUBSCRIBE is decoded by the strict Decode, so an invalid one is a malformed packet and closes the connection.
@@ -270,7 +281,9 @@
 //     Clean Session 0 without one: an empty session is created, and Session Present is 0 (MQTT-3.2.2-3).
 //     The identifier of an assigned one has no stored session, since the store never holds one.
 //   The refusal. When the pool or the inbound table cannot hold the stored session, or the store cannot create one, CONNACK 0x03 is sent and the
-//     connection is closed. The pool entries that the restore made are freed, the stored session is kept as it was (the store is only read), and the
+//     connection is closed. The pool cannot hold a stored session whose filters of one client are more than the per-client cap, which a build with a
+//     smaller cap than the one that stored it can meet. Such a session is refused whole and not cut short, so no filter is lost without a sign. The pool
+//     entries that the restore made are freed, the stored session is kept as it was (the store is only read), and the
 //     refusal is counted in sessionsRefused and in refused. The takeover came first, so an older connection of the identifier is already closed.
 //   While connected. A SUBSCRIBE grant of a Clean Session 0 connection is also added to its stored session, and an UNSUBSCRIBE removes it there. A store
 //     that refuses a grant makes that filter 0x80, removes it from the pool and from the store, and counts it in subscribeRefusals. A QoS 2 identifier
@@ -546,6 +559,26 @@ template <bool Enabled>
 using BrokerSessionExpiryStatistics = std::conditional_t<Enabled, SessionExpiryStatistics, NoSessionExpiryStatistics>;
 
 
+// The count of the Topic Filters that the per-client cap refused (MQTT 3.1.1 sections 3.8.4 and 3.9.3, MQTT-3.8.4-5). It is in Statistics only when
+// Subscriptions() has a perClient above 0, so a broker without the cap has the same size as before it. A refusal by the cap is not in subscribeRefusals.
+struct SubscriptionCapStatistics {
+	uint32 subscribeCapRefusals = 0U;
+};
+
+
+struct NoSubscriptionCapStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerSubscriptionCapStatistics = std::conditional_t<Enabled, SubscriptionCapStatistics, NoSubscriptionCapStatistics>;
+
+
+// True when the builder's settings set a per-client cap on the pool, that is, when Subscriptions() was called with a perClient above 0.
+template <auto build>
+inline constexpr bool BrokerHasSubscriptionCap = build().GetSettings().subscriptionPerClient > 0U;
+
+
 // The clock time of the last scan for expired sessions (Poll). It is a field only with SessionExpiry(), and it takes no space without it.
 template <bool Enabled>
 struct BrokerSessionExpiryState {
@@ -663,7 +696,7 @@ public:
 	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>>,
 		BrokerAuthenticationStatistics<BrokerHasAuthenticator<decltype(build())>>, BrokerAuthorizationStatistics<BrokerHasAuthorizer<decltype(build())>>,
 		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>>, BrokerQualityOfServiceTwoStatistics<BrokerHasQualityOfServiceTwo<build>>, BrokerSessionStatistics<BrokerKeepsSessions<decltype(build())>>,
-		BrokerSessionExpiryStatistics<BrokerHasSessionExpiry<build>> {
+		BrokerSessionExpiryStatistics<BrokerHasSessionExpiry<build>>, BrokerSubscriptionCapStatistics<BrokerHasSubscriptionCap<build>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -706,7 +739,7 @@ private:
 	static constexpr bool sessionExpiryEnabled = sessionEnabled && BrokerHasSessionExpiry<build>;
 
 	static constexpr BuilderType builder = build();
-	static constexpr bool checked = BuilderType::Check();
+	static constexpr bool checked = BuilderType::Check() && builder.CheckSubscriptionGuarantee();
 	static_assert(checked, "MQTT: the broker builder was not checked");
 
 	static constexpr BrokerSettings settings = builder.GetSettings();
@@ -718,6 +751,10 @@ private:
 	static constexpr uint32 idleWaitMs = settings.idleWaitMs;
 	static constexpr std::size_t subscriptionCount = settings.subscriptionCount;
 	static constexpr std::size_t subscriptionMaxFilterLength = settings.subscriptionMaxFilterLength;
+	static constexpr std::size_t subscriptionPerClient = settings.subscriptionPerClient;
+
+	// The per-client cap (Subscriptions). Without it no slot is counted and no statistic is kept, and the broker is the same as before the cap.
+	static constexpr bool subscriptionCapEnabled = subscriptionPerClient > 0U;
 	static constexpr bool willEnabled = settings.willEnabled;
 	static constexpr std::size_t maxWillTopicLength = settings.maxWillTopicLength;
 	static constexpr std::size_t maxWillPayloadBytes = settings.maxWillPayloadBytes;
@@ -1689,9 +1726,17 @@ private:
 	}
 
 
+	// True when the slot may take one more entry under the per-client cap (MQTT-3.8.4-5). It counts the entries of the slot in the pool, so a slot with
+	// perClient entries has no room, and the caller refuses the filter with 0x80 or the restore with 0x03.
+	bool WithinSubscriptionCap(std::size_t index) const requires subscriptionCapEnabled {
+		return subscriptions.CountEntries(index) < subscriptionPerClient;
+	}
+
+
 	// Puts each stored subscription that the authorizer allows now in a free entry of the pool for the slot (section 3.9.3, the same check as SUBSCRIBE).
-	// A filter longer than the pool's filter, or no free entry for an allowed one, fails the restore. A filter the authorizer refuses gets no entry, and
-	// it is left for RemoveRefusedSubscriptions, which removes it from the store once the restore has succeeded (Sessions).
+	// A filter longer than the pool's filter, a slot at the per-client cap, or no free entry for an allowed one, fails the restore, so a stored session with
+	// more filters than the cap is refused with 0x03 (Sessions). A filter the authorizer refuses gets no entry, and it is left for
+	// RemoveRefusedSubscriptions, which removes it from the store once the restore has succeeded (Sessions).
 	bool RestoreSubscriptions(std::size_t index, std::size_t handle) requires sessionEnabled {
 		bool restored = true;
 		sessionStore.ForEachSubscription(handle, [this, index, &restored](std::string_view filter, QualityOfService granted) {
@@ -1706,6 +1751,13 @@ private:
 
 			if constexpr (authorizationEnabled) {
 				if (!authorizer.MaySubscribe(IdentifierOf(index), filter)) {
+					return;
+				}
+			}
+
+			if constexpr (subscriptionCapEnabled) {
+				if (!WithinSubscriptionCap(index)) {
+					restored = false;
 					return;
 				}
 			}
@@ -2567,7 +2619,8 @@ private:
 
 
 	// The return code of one filter of a SUBSCRIBE (section 3.8.4): 0x00 when the subscription is granted at QoS 0, and 0x80 when it fails. A
-	// filter fails when it is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), when it is longer than MaxFilterLength, or when no entry is free.
+	// filter fails when it is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), when it is longer than MaxFilterLength, when the slot is at the per-client
+	// cap (MQTT-3.8.4-5, counted in subscribeCapRefusals), or when no entry is free.
 	// A filter that is identical to one of the slot's entries replaces it, with the QoS granted now (MQTT-3.8.4-3). The grant is the lower of the
 	// Requested QoS and the built QoS (MQTT 3.8.4, MQTT-3.8.4-5 and 3.9.3): the server might grant a lower maximum QoS than the subscriber asked
 	// for, and the return code is that QoS (MQTT-3.9.3-2 allows only 0x00, 0x01, 0x02 and 0x80). Without the QoS 1 module the grant is QoS 0.
@@ -2598,6 +2651,15 @@ private:
 
 			subscriptions.SetGranted(*existing, granted);
 			return static_cast<uint8>(granted);
+		}
+
+		// A new filter that would take the slot over the per-client cap gets 0x80 (MQTT-3.8.4-5). It is counted in subscribeCapRefusals, not in
+		// subscribeRefusals, since the pool may still have a free entry. A filter that replaced an entry above did not get here, so it never counts.
+		if constexpr (subscriptionCapEnabled) {
+			if (!WithinSubscriptionCap(index)) {
+				statistics.subscribeCapRefusals++;
+				return static_cast<uint8>(SubscribeReturnCode::Failure);
+			}
 		}
 
 		typename SubscriptionPoolType::Entry* entry = subscriptions.FindFreeEntry();
