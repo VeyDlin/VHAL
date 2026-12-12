@@ -410,11 +410,11 @@ rows with the layer:
 
 | Row | text M4 | RAM M4 |
 |---|---:|---:|
-| (g) (c) + `VUB::Reliable` (Retries 3, Window 4) | 3512 | 796 |
-| (h) (g) with the in-order option | 3980 | 932 |
-| (i) COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 | 2948 | 576 |
-| (i) sessionless, COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 | 2028 | 568 |
-| (k) (g) + `VUB::KeepAlive` (default times) | 4280 | 820 |
+| (g) (c) + `VUB::Reliable` (Retries 3, Window 4) | 3340 | 780 |
+| (h) (g) with the in-order option | 3616 | 920 |
+| (i) COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 | 2796 | 572 |
+| (i) sessionless, COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 | 1884 | 564 |
+| (k) (g) + `VUB::KeepAlive` (default times) | 4192 | 808 |
 
 The options are template arguments of the stored layer, so an option that is off is compiled out: with `BackoffMaxMs` 0 the backoff code
 is not in the image, with `SequenceBits` 16 the 8-bit branches are not, and without a handler the handler calls are not. The figures are
@@ -425,26 +425,26 @@ The in-order code exists only in a layer with the option. With the in-order opti
 
 With `WindowCapacity` 1 the window is 1, and the layer has no code for the packets ahead of its base: its default is 1, the receiving side keeps no bits for packets ahead, and the sender does not search the window for a span. The in-order option keeps its bit for the packet at the base. An options value built by hand with a window above 1 is not supported with `WindowCapacity` 1: a packet ahead of the base is then not acknowledged and not passed up.
 
-The out-of-line functions of the layer in configuration (i), on the Cortex-M4 (`arm-none-eabi-nm --size-sort -S -C` on the linked image, bytes of text):
+The layer is inlined into the stack's functions, so it has no per-function breakdown that holds: the compiler inlines most of its
+functions into the stack's `Process` and send path, and leaves a few out of line as clones (`.isra.0`) whose names follow the template
+arguments. A table of those functions would be out of date with the next build. The cost of the layer is given as a breakdown of
+configuration (i) on the Cortex-M4 instead: the difference of two images, one with the layer and one without it.
 
-| Function | Bytes | What it serves |
-|---|---:|---|
-| `Process` | 334 | the sync start, the resync request and the counter reply that are owed, the outcomes, the timers (`RunTimers`, which is inlined here) and the owed acknowledgements |
-| `Transmit` | 198 | a resend of a packet or of its sync, with an owed acknowledgement that rides on it |
-| `PutHeader` | 82 | the header of every packet: the sequence fields, the sync fields and the acknowledgement fields, written once |
-| `FlushAcknowledgements` | 112 | the owed acknowledgements that did not ride on a packet |
-| `SenderBase` | 14 | the window base that a packet's delta is taken from |
-| `ReceiveAcknowledgement` | 36 | an acknowledgement of the current session; the acknowledgement of a sync establishes the session |
-| `PushOwed` | 38 | the ring of owed acknowledgements |
-| `PopOwed` | 18 | the same ring, when an acknowledgement is sent |
-| `CopyBytes` | 18 | the byte copies of the packet and the slot |
-| `SyncInFlight` | 16 | whether a sync is waiting for its acknowledgement |
+| Image | text M4 | RAM M4 |
+|---|---:|---:|
+| (i) COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 (`ConfigI.cpp`) | 2796 | 572 |
+| the same without `VUB::ReliableOf` (`ConfigIPlain.cpp`) | 672 | 388 |
+| the layer: the difference | 2124 | 184 |
 
-`Settle` (the outcome report and the release of a slot) has no symbol: it is inlined into its callers. The in-order functions (`HoldPacket`,
-`ReleaseInOrder`, `ShiftBase`) have no symbol in configuration (i), since the option is off. The receiving path (the take of a packet, the
-session and the window) has no symbol of its own in the image: it is inlined into the stack's functions.
+The breakdown is a difference of two images, both built from the harness's sources: `ConfigI.cpp` and `ConfigIPlain.cpp` with the same
+COBS and CRC-8 stack, the same `SizeMain.cpp` and the same link classes. The total of configuration (i) is the row of the table above,
+and the breakdown row is the same chain without the layer. The difference is the layer's whole cost: its sequence numbers and sessions,
+its window, the owed acknowledgements, the retries with their timeouts, and the outcome reporting.
 
-`RunTimers` and `Settle` have no symbol of their own: they are inlined into `Process` and into the callers of `Settle`.
+The images were built with arm-none-eabi-g++ (Arm GNU Toolchain 15.2.Rel1 (Build arm-15.86)) 15.2.1 20251203, the compiler the harness
+reports, at `-std=c++23 -mcpu=cortex-m4 -mthumb -Os -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -fno-exceptions
+-fno-rtti`, linked with `-Wl,--gc-sections --specs=nano.specs --specs=nosys.specs`. The text and the RAM are read with
+`arm-none-eabi-size --format=berkeley`. They are measured by `./test.cmd VUB -L size -V`, which prints the table of the README.
 
 ## A link that falls
 
