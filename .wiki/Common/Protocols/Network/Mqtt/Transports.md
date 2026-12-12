@@ -11,6 +11,7 @@ Header: `#include <Protocols/Network/Mqtt/Transport.h>`, with `Listener.h`, `Soc
 - [Listener](#listener)
 - [SocketTransport](#sockettransport)
 - [SocketListener](#socketlistener)
+- [WebSocket](#websocket)
 - [Example: A User's Transport](#example-a-users-transport)
 - [Why There Are No Virtual Calls](#why-there-are-no-virtual-calls)
 - [Tests](#tests)
@@ -141,6 +142,79 @@ Result<Mqtt::SocketListener<>::ConnectionType> AcceptClient(SocketListenerAdapte
 }
 ```
 
+## WebSocket
+
+`Mqtt::WebSocketTransport<Adapter, ReceiveBufferSize>` is a `Transport` over `WebSocketClient`. It carries MQTT in WebSocket binary frames, as MQTT 3.1.1 chapter 6 describes. Header: `#include <Protocols/Network/Mqtt/WebSocketTransport.h>`. The template arguments are the adapter type (default `SocketAdapter`) and the size of the receive buffer in bytes (default 1024).
+
+### Path and scheme
+
+`Mqtt::Client` calls only `Open(host, port)`, and a WebSocket needs a path and a scheme as well. So they are set when the transport is built, and `Open` builds the URL from them:
+
+- The constructor takes the path, `"/mqtt"` by default, and `useTls`. With `useTls` set, the URL is `wss://` and the adapter uses TLS. Otherwise it is `ws://`.
+- `Open(host, port)` builds `ws://host:port/path` (or `wss://`) into a fixed buffer. The path is copied, so the caller's string need not stay alive.
+- The URI has no effect on the MQTT protocol, so the client never sees it.
+- The transport reads the connect timeout from the adapter's `Parameters`, and the CA certificate stays on the adapter as in `SocketTransport`.
+
+### Subprotocol
+
+The client offers `mqtt` and no other subprotocol. The server must select `mqtt` (MQTT-6.0.0-4). If it selects another name, or none, the transport closes the connection with code 1002, and `Open` returns `protocolError`.
+
+### Stream behaviour
+
+- `Write(bytes, timeoutMs)` sends `bytes` as one binary message. The MQTT client writes a PUBLISH as its head and then its payload, so that is two messages. A frame need not match a packet (MQTT-6.0.0-2), so this is allowed. The write waits up to `timeoutMs`, and `0` waits up to the adapter's connect timeout, as with `SocketTransport`.
+- `Read(buffer, timeoutMs)` returns the bytes of the received binary messages as one stream. The transport polls the socket only when its receive buffer is empty. Several messages that arrive together queue in the buffer, up to `ReceiveBufferSize` bytes. A message larger than the caller's buffer is returned in pieces over later `Read` calls.
+- A message must fit in `ReceiveBufferSize`. A larger one closes the connection with 1009, and `Read` returns `messageTooLong`.
+- If the messages that one poll delivers do not all fit in the buffer, the transport closes the connection with 1009 and drops the message that did not fit. `Read` returns `bufferOverflow` after the bytes that were buffered before it. The MQTT client treats this as a lost connection.
+- A text message is a protocol violation (MQTT-6.0.0-1). The transport closes the connection with 1003, and `Read` returns `protocolError` after the bytes buffered before the text message.
+- A close by the peer returns `noConnection` after the bytes buffered before it. A `Read` with nothing to deliver within `timeoutMs` returns `0`.
+- `Close()` runs the WebSocket close handshake. It waits up to the client's close timeout (5000 ms by default) for the peer's close frame, so it can take longer than a `Read` timeout.
+
+The transport holds no heap of its own. The allocator given to the constructor holds the reassembly of incoming messages, as `WebSocketClient` describes. The transport refers to its own callbacks, so it cannot be copied or moved.
+
+The transport belongs to the application, and it must outlive the MQTT client that uses it. The example below builds it with the adapter, the allocator, a random source and the system clock:
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/WebSocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Memory/IAllocator.h>
+#include <Utilities/Result/ResultStatus.h>
+
+// The application's entropy source. WebSocketClient needs real entropy for the handshake key and the frame masks.
+uint32 HardwareRandomBits();
+
+
+// A broker link: MQTT in WebSocket frames over wss:// on port 8883, at the path /mqtt.
+class BrokerLink {
+private:
+	Mqtt::WebSocketTransport<> transport;
+
+public:
+	BrokerLink(SocketAdapter& adapter, Memory::IAllocator& memory)
+		: transport(
+			adapter,
+			memory,
+			[]() -> uint32 {
+				return HardwareRandomBits();
+			},
+			[]() -> uint32 {
+				return static_cast<uint32>(System::GetMs());
+			},
+			"/mqtt",
+			true) {
+	}
+
+	ResultStatus Open() {
+		return transport.Open("broker.example", 8883U);
+	}
+
+	Mqtt::WebSocketTransport<>& GetTransport() {
+		return transport;
+	}
+};
+```
+
 ## Example: A User's Transport
 
 A transport for an application's own byte stream needs no VHAL code. The example below wraps a modem on a UART. The modem driver is the application's, so only its declaration is shown here. Its operations are the ones a modem offers: dial, hang up, send and receive.
@@ -225,4 +299,5 @@ The `static_assert` is the check that the type satisfies the concept. Had `Read(
 
 - `TestTransport.cpp`: the concept, with a complete transport and one type for each missing or wrong operation, checked by `static_assert`. `SocketTransport` runs over a scripted socket. The tests check that `Open()` and `Close()` reach the adapter, that `Write()` sends every byte and sets its limit before the write, that a write error is passed on, that a read with a timeout of `0` does not wait, that a timeout reads as `0` bytes, that a closed peer reads as `noConnection`, and that a read error is passed on.
 - `TestListener.cpp`: the `Listener` concept, with the types that miss a member. `SocketListener` runs over a fake listener adapter. The tests check that the accept timeout is set before each `Accept()`, that reads and writes go through the pooled socket, that `timeout`, `busy` and `noConnection` are passed on, and that `Close()` of a connection frees its slot. `FakeListener` is checked on its own.
+- `TestWebSocketTransport.cpp`: `WebSocketTransport` over the shared scripted socket. The tests check the handshake request and its `mqtt` subprotocol, the path and the scheme, the refusal of an answer that selects another subprotocol or none (with the close), `Write` as masked binary frames and its timeout, `Read` as a stream (a message read in pieces, two packets in one frame, one packet over two frames, queued messages, a full buffer, a text frame, a peer close, a timeout of `0`), `Close`, and an `Mqtt::Client` that connects, publishes and receives a PUBLISH.
 - `FakeTransport.h` and `FakeListener.h` in `.test/`: the scripted transport and listener that the other tests use. Each one can be told to fail the next call of a kind.
