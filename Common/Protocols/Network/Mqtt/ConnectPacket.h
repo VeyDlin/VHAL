@@ -395,8 +395,9 @@ struct ConnectAcknowledgePacket {
 
 
 	Result<uint32> GetRemainingLength(ProtocolVersion version) const {
-		if (version == ProtocolVersion::Version5) {
-			return ResultStatus::notSupported;
+		ResultStatus status = CheckFields(version);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
 		return ConnectAcknowledgeLength;

@@ -657,6 +657,24 @@ static void ReleaseWithoutAHeldPacketDoesNothing() {
 }
 
 
+// After Release, GetPacket gives the empty value, not a view of bytes that the next packet may overwrite.
+static void GetPacketIsEmptyAfterRelease() {
+	EncodedPacket publish = EncodePublish("a/b", 2U, 0x10U);
+	FakeTransport transport;
+	OpenTransport(transport);
+	transport.Queue(publish.bytes);
+	PacketReceiver<64> receiver;
+
+	Result<bool> received = receiver.Receive(transport, Version311, TimeoutMs);
+	VHAL_CHECK(received.IsOk());
+	VHAL_CHECK(received.Value());
+	VHAL_CHECK_EQ(receiver.GetPacket().body.size(), 7U);
+	receiver.Release();
+	VHAL_CHECK_EQ(receiver.GetPacket().body.size(), 0U);
+	VHAL_CHECK_EQ(receiver.GetPacket().header.remainingLength, 0U);
+}
+
+
 int main() {
 	ReceivesOnePacketInOneChunk();
 	ReceivesEverySplitAcrossTwoChunks();
@@ -681,5 +699,6 @@ int main() {
 	ResetDropsPartialPacketAfterOutOfRange();
 	ReceiveWhileHeldIsBusyAndChangesNothing();
 	ReleaseWithoutAHeldPacketDoesNothing();
+	GetPacketIsEmptyAfterRelease();
 	return VhalCheck::Finish("TestPacketReceiver");
 }

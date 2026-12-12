@@ -63,7 +63,8 @@ public:
 	//
 	// When the buffer already holds a complete packet, the call returns true without a read. Otherwise it reads once, into the free part
 	// of the buffer, with timeoutMs. A read that returns 0 bytes returns false. A read that reports more bytes than the free part holds
-	// breaks the Connection contract, and returns outOfRange with the buffer unchanged.
+	// breaks the Connection contract, and returns outOfRange. The bytes received before that read are unchanged, and the count of
+	// buffered bytes does not grow.
 	//
 	// A call while a packet is held and not released is a usage error. It returns busy, reads nothing, and changes nothing: the held
 	// packet stays valid. The connection is not in fault, so the caller releases the packet and calls Receive again, and does not close.
@@ -99,7 +100,7 @@ public:
 
 
 	// The packet that the last true from Receive returned. It is a view into the buffer and is valid until Release. Call it only after
-	// Receive returned true: before that the value is empty.
+	// Receive returned true: before that, and after Release, the value is empty.
 	const Packet& GetPacket() const {
 		return held;
 	}
@@ -119,6 +120,7 @@ public:
 		std::memmove(buffer.data(), buffer.data() + heldSize, remaining);
 		filled = remaining;
 		holding = false;
+		held = Packet{};
 	}
 
 

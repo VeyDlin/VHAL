@@ -755,6 +755,14 @@ static void EncodeConnectAcknowledgeRefusesInvalidFieldsWithoutWriting() {
 	VHAL_CHECK_EQ(reservedCode.Encode(ProtocolVersion::Version311, codeWriter), ResultStatus::outOfRange);
 	VHAL_CHECK_EQ(codeWriter.GetSize(), 0);
 	VHAL_CHECK(IsFilledWith(buffer, Sentinel));
+
+	// GetRemainingLength refuses the same fields that Encode refuses, as the other packets do.
+	Result<uint32> presentLength = presentWithCode.GetRemainingLength(ProtocolVersion::Version311);
+	VHAL_CHECK(presentLength.IsErr());
+	VHAL_CHECK_EQ(presentLength.Error(), ResultStatus::invalidData);
+	Result<uint32> reservedLength = reservedCode.GetRemainingLength(ProtocolVersion::Version311);
+	VHAL_CHECK(reservedLength.IsErr());
+	VHAL_CHECK_EQ(reservedLength.Error(), ResultStatus::outOfRange);
 }
 
 

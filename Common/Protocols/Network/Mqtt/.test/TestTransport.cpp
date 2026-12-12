@@ -152,7 +152,6 @@ static_assert(!Mqtt::Connection<WithoutIsOpen>, "a type without IsOpen() is not 
 static_assert(!Mqtt::Connection<IsOpenNotConst>, "IsOpen() must be callable on a const object");
 static_assert(!Mqtt::Connection<WriteReturnsBool>, "Write() must return ResultStatus");
 static_assert(!Mqtt::Connection<WriteWithoutTimeout>, "Write() must take the timeout");
-static_assert(!Mqtt::Connection<WriteWithoutTimeout>, "Write() must take the timeout");
 static_assert(!Mqtt::Connection<ReadReturnsCount>, "Read() must return Result<uint32>");
 static_assert(!Mqtt::Connection<ReadWithoutTimeout>, "Read() must take the timeout");
 
