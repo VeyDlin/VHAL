@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "DatabaseSupport.h"
@@ -657,16 +658,24 @@ EBDB_TEST(FilledStoreCleansItselfWithoutWedging) {
 }
 
 
-// A full store whose cleaning victim holds more live pages than the batch has frames. The fill leaves the cleaner a victim that no single
-// commit can empty. Updates of a fifth of the rows then drive the usage table to maximumSegments entries. Deletes of the other rows, one
-// per commit, must still return ok, and the table must shrink below its peak.
-EBDB_TEST(FilledStoreWithLargeVictimKeepsDeletingAndFreeingSpace) {
+// Begins a batch and returns how many cleaning commits the Begin ran. Each commit takes one sequence number, and a Begin commits nothing else.
+uint64 BeginCountingCleaning(Database& database, const EBDB::DatabaseCore& core) {
+	const uint64 before = core.store.LastCommitSequence();
+	EBDB_CHECK(database.Begin() == ResultStatus::ok);
+	return core.store.LastCommitSequence() - before;
+}
+
+
+// A full store of overflow values, driven through a fill, updates of a fifth of the rows, and deletes of the others. Every commit must return
+// the status the workload expects, and the rows must match the model at the end. The table never goes past the user limit, and Begin runs
+// cleaning commits under pressure. The reserve is a parameter, so the same workload runs with two reserved segments and with three.
+void RunFilledStoreWorkload(uint32 reservedSegments) {
 	FaultInjectingFileSystem fileSystem(31);
 	Config config = SmallDatabaseConfig();
 	config.frameCount = 16U;
 	config.maximumValueBytes = 2400U;
 	config.maximumSegments = 8U;
-	config.reservedSegments = 2U;
+	config.reservedSegments = reservedSegments;
 	std::vector<uint8> arena;
 	Result<Database> created = CreateIn(fileSystem, config, arena);
 	EBDB_CHECK(created.IsOk());
@@ -701,25 +710,12 @@ EBDB_TEST(FilledStoreWithLargeVictimKeepsDeletingAndFreeingSpace) {
 	EBDB_CHECK(status == ResultStatus::filled);
 	EBDB_CHECK(model.size() > 20);
 
-	// 2. The shape: the victim the cleaner picks under pressure (the segment with the fewest live pages, other than the one the store writes
-	// into) holds more live pages than the batch has frames.
+	// 2. The table is checked after the fill. Its usage never exceeds the user limit, and the cleaning of Begin is what keeps the fill going.
 	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	EBDB::Test::VerifyStorage(*created, fileSystem);
+	const std::size_t limit = config.maximumSegments - config.reservedSegments + 1;
 	peakEntries = core.usageCount;
-	std::size_t victimCandidates = 0;
-	uint32 victimLive = 0;
-	for (std::size_t index = 0; index < core.usageCount; index++) {
-		const EBDB::Storage::UsageEntry& entry = core.usageEntries[index];
-		if (entry.segmentSequence == core.store.CurrentSegmentSequence() || entry.liveCount == 0) {
-			continue;
-		}
-		if (victimCandidates == 0 || entry.liveCount < victimLive) {
-			victimLive = entry.liveCount;
-		}
-		victimCandidates += 1;
-	}
-	EBDB_CHECK(victimCandidates > 0);
-	EBDB_CHECK(victimLive > config.frameCount);
+	EBDB_CHECK(peakEntries <= limit);
 
 	// 3. Update every fifth row, one per commit, for 1500 commits. The other rows stay where the fill put them. An update refused with filled
 	// is not checked: the model keeps only the updates that returned ok.
@@ -733,9 +729,10 @@ EBDB_TEST(FilledStoreWithLargeVictimKeepsDeletingAndFreeingSpace) {
 			hot.push_back(keys[index]);
 		}
 	}
+	uint64 cleaningCommits = 0;
 	for (std::size_t step = 0; step < 1500; step++) {
 		const std::string key = hot[step % hot.size()];
-		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		cleaningCommits += BeginCountingCleaning(*created, core);
 		EBDB_CHECK(created->Update(tree, Bytes(key), Bytes(updated)) == ResultStatus::ok);
 		status = CommitOrAbort(*created);
 		peakEntries = std::max(peakEntries, core.usageCount);
@@ -744,8 +741,9 @@ EBDB_TEST(FilledStoreWithLargeVictimKeepsDeletingAndFreeingSpace) {
 		}
 	}
 
-	// 4. The shape: the table reached maximumSegments entries.
-	EBDB_CHECK(peakEntries == config.maximumSegments);
+	// 4. The pressure was reached: Begin ran at least one cleaning commit during the updates.
+	EBDB_CHECK(cleaningCommits > 0);
+	EBDB_CHECK(peakEntries <= limit);
 
 	// 5. Delete the rows the updates did not touch, one per commit. Every delete must return ok, and the table must shrink below its peak.
 	std::size_t deleted = 0;
@@ -768,10 +766,341 @@ EBDB_TEST(FilledStoreWithLargeVictimKeepsDeletingAndFreeingSpace) {
 	EBDB_CHECK(deleteRefused == 0);
 	EBDB_CHECK(deleted > 0);
 	EBDB_CHECK(core.usageCount < peakEntries);
-	EBDB_CHECK(core.usageCount <= config.maximumSegments);
+	EBDB_CHECK(peakEntries <= limit);
 	EBDB::Test::VerifyStorage(*created, fileSystem);
 	Result<RowMap> rows = ReadAllRows(*created, tree, config);
 	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
+EBDB_TEST(FilledStoreKeepsDeletingAndFreeingSpace) {
+	RunFilledStoreWorkload(2U);
+}
+
+
+EBDB_TEST(FilledStoreWithThreeReservedSegmentsKeepsDeletingAndFreeingSpace) {
+	RunFilledStoreWorkload(3U);
+}
+
+
+// A snapshot opened before the fill keeps the victim's segment, so Begin cannot retire the victim, and the fill builds a victim with more live
+// pages than frames. While the snapshot is open, a growing commit and a delete that needs the reserve are refused with filled, and a
+// non-growing commit is refused once the table is past the user limit. Cleaning commits of Begin may use the table up to maximumSegments,
+// and the table never goes past that. Once the snapshot closes, the first Begin runs more than one cleaning commit to retire the victim,
+// the deletes succeed, and the table shrinks.
+EBDB_TEST(SnapshotHeldVictimRefusesGrowthThenRetires) {
+	FaultInjectingFileSystem fileSystem(33);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = 16U;
+	config.maximumValueBytes = 2400U;
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("held", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::size_t limit = config.maximumSegments - config.reservedSegments + 1;
+	const std::string value(config.maximumValueBytes, 'v');
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	RowMap model;
+	std::size_t peakEntries = 0;
+
+	// 1. Fill until the first filled commit, with no snapshot open.
+	ResultStatus status = ResultStatus::ok;
+	std::size_t next = 0;
+	while (next < 4000) {
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		peakEntries = std::max(peakEntries, core.usageCount);
+		if (status != ResultStatus::ok) {
+			break;
+		}
+		model[key] = value;
+		next += 1;
+	}
+	EBDB_CHECK(status == ResultStatus::filled);
+	EBDB_CHECK(model.size() > 20);
+	EBDB_CHECK(core.usageCount <= limit);
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+
+	// 2. The snapshot opens on the filled tree, so it holds the pages the fill wrote. Each delete copies a path, and the pages it replaces stay
+	// held, so cleaning cannot reclaim them while the snapshot is open.
+	Result<EBDB::Snapshot> opened = created->OpenSnapshot();
+	EBDB_CHECK(opened.IsOk());
+	if (!opened.IsOk()) {
+		return;
+	}
+	std::optional<EBDB::Snapshot> snapshot(std::move(*opened));
+
+	// 3. Deletes while the snapshot is open. Each one keeps the table within maximumSegments. A delete that needs the reserve
+	// is refused with filled, and the loop stops there.
+	std::vector<std::string> keys;
+	for (const auto& [key, ignored] : model) {
+		keys.push_back(key);
+	}
+	std::size_t index = 0;
+	bool deleteFilled = false;
+	while (index < keys.size() && !deleteFilled) {
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Delete(tree, Bytes(keys[index])).IsOk());
+		status = CommitOrAbort(*created);
+		if (status == ResultStatus::ok) {
+			model.erase(keys[index]);
+		} else {
+			EBDB_CHECK(status == ResultStatus::filled);
+			deleteFilled = true;
+		}
+		peakEntries = std::max(peakEntries, core.usageCount);
+		EBDB_CHECK(core.usageCount <= config.maximumSegments);
+		index += 1;
+	}
+	EBDB_CHECK(deleteFilled);
+	EBDB_CHECK(core.usageCount >= limit);
+
+	// 4. A growing commit is refused with filled too, while the snapshot is open.
+	const std::string grownKey = Padded(next, config.maximumKeyBytes);
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(tree, Bytes(grownKey), Bytes(value)) == ResultStatus::ok);
+	EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::filled);
+
+	// 5. Close the snapshot. The deletes that were refused, and the rest, now succeed, and the table shrinks below its peak.
+	snapshot.reset();
+	for (const std::string& key : keys) {
+		if (model.count(key) == 0) {
+			continue;
+		}
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Delete(tree, Bytes(key)).IsOk());
+		EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+		model.erase(key);
+	}
+	EBDB_CHECK(core.usageCount < peakEntries);
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
+// A cleaning commit of Begin that admission refuses with filled leaves nothing behind: Begin still opens the batch, the store stays usable, and
+// the deletes that fit succeed. The store is filled with a snapshot open on the filled tree, so the cleaner has no segment it may retire. Once
+// the snapshot closes, the rest of the rows are deleted and the rows match the model.
+EBDB_TEST(CleaningCommitRefusedByAdmissionLeavesStoreUsable) {
+	FaultInjectingFileSystem fileSystem(39);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = 16U;
+	config.maximumValueBytes = 2400U;
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("refused", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::string value(config.maximumValueBytes, 'v');
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	RowMap model;
+
+	// 1. Fill until the first filled commit, with no snapshot open.
+	ResultStatus status = ResultStatus::ok;
+	std::size_t next = 0;
+	while (next < 4000) {
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		if (status != ResultStatus::ok) {
+			break;
+		}
+		model[key] = value;
+		next += 1;
+	}
+	EBDB_CHECK(status == ResultStatus::filled);
+	EBDB_CHECK(model.size() > 20);
+
+	// 2. Hold the filled tree with a snapshot. Each Begin must open its batch, and each delete is ok or refused with filled. Some delete fits.
+	Result<EBDB::Snapshot> opened = created->OpenSnapshot();
+	EBDB_CHECK(opened.IsOk());
+	if (!opened.IsOk()) {
+		return;
+	}
+	std::optional<EBDB::Snapshot> snapshot(std::move(*opened));
+	std::vector<std::string> keys;
+	for (const auto& [key, ignored] : model) {
+		keys.push_back(key);
+	}
+	std::size_t deleted = 0;
+	std::size_t index = 0;
+	bool refused = false;
+	while (index < keys.size() && !refused) {
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->InBatch());
+		EBDB_CHECK(created->Delete(tree, Bytes(keys[index])).IsOk());
+		status = CommitOrAbort(*created);
+		if (status == ResultStatus::ok) {
+			model.erase(keys[index]);
+			deleted += 1;
+		} else {
+			EBDB_CHECK(status == ResultStatus::filled);
+			refused = true;
+		}
+		EBDB_CHECK(core.usageCount <= config.maximumSegments);
+		index += 1;
+	}
+	EBDB_CHECK(deleted > 0);
+	EBDB_CHECK(refused);
+
+	// 3. After the refusal, the next Begin still opens while the snapshot is open. Its cleaning is refused or it moves nothing, and the batch is
+	// aborted without a change. Then, once the snapshot closes, every remaining row is deleted, and the rows match the model.
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->InBatch());
+	EBDB_CHECK(created->Abort() == ResultStatus::ok);
+	EBDB_CHECK(core.usageCount <= config.maximumSegments);
+	snapshot.reset();
+	for (const std::string& key : keys) {
+		if (model.count(key) == 0) {
+			continue;
+		}
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Delete(tree, Bytes(key)).IsOk());
+		EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+		model.erase(key);
+	}
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
+// The fewest live pages of a segment other than the one the store writes into, which is the victim the cleaner picks under pressure. Empty when
+// no other segment holds a live page.
+std::optional<uint32> FewestLivePages(const EBDB::DatabaseCore& core) {
+	std::optional<uint32> fewest;
+	for (std::size_t index = 0; index < core.usageCount; index++) {
+		const EBDB::Storage::UsageEntry& entry = core.usageEntries[index];
+		if (entry.segmentSequence == core.store.CurrentSegmentSequence() || entry.liveCount == 0) {
+			continue;
+		}
+		if (!fewest.has_value() || entry.liveCount < *fewest) {
+			fewest = entry.liveCount;
+		}
+	}
+	return fewest;
+}
+
+
+// Begin retires a victim that holds more live pages than the batch has frames, in several cleaning commits of one Begin. The frame count is
+// the smallest the configuration accepts. The fill inserts only, so every segment is dense, and it stops at the first Begin that runs a
+// cleaning commit. That Begin must have run more than one cleaning commit for a victim larger than the frames. The deletes that follow keep
+// succeeding, the victim retires, and the rows match the model.
+EBDB_TEST(BeginRetiresVictimLargerThanFrames) {
+	FaultInjectingFileSystem fileSystem(37);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = static_cast<uint32>(EBDB::Detail::MinimumFrameCount);
+	config.maximumValueBytes = 2400U;
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("retire", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::string value(config.maximumValueBytes, 'v');
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	RowMap model;
+	std::size_t peakEntries = 0;
+
+	// 1. Insert one row per commit. Before each Begin, the fewest live pages are read. The first Begin that runs a cleaning commit ends the fill,
+	// and the batch it opened is aborted: it holds no change.
+	std::size_t next = 0;
+	uint64 cleanedBegin = 0;
+	uint32 victimLive = 0;
+	while (next < 4000 && cleanedBegin == 0) {
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		const std::optional<uint32> fewest = FewestLivePages(core);
+		cleanedBegin = BeginCountingCleaning(*created, core);
+		if (cleanedBegin > 0) {
+			victimLive = fewest.value_or(0U);
+			break;
+		}
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		const ResultStatus status = CommitOrAbort(*created);
+		peakEntries = std::max(peakEntries, core.usageCount);
+		if (status != ResultStatus::ok) {
+			EBDB_CHECK(status == ResultStatus::filled);
+			break;
+		}
+		model[key] = value;
+		next += 1;
+	}
+	EBDB_CHECK(cleanedBegin > 0);
+	EBDB_CHECK(model.size() > 20);
+	EBDB_CHECK(core.usageCount <= config.maximumSegments);
+	peakEntries = std::max(peakEntries, core.usageCount);
+	EBDB_CHECK(created->InBatch());
+	EBDB_CHECK(created->Abort() == ResultStatus::ok);
+
+	// 2. The Begin that cleaned ran more than one cleaning commit for a victim larger than the frames.
+	EBDB_CHECK(cleanedBegin > 1);
+	EBDB_CHECK(victimLive > config.frameCount);
+
+	// 3. Delete every row, one per commit. Each delete must succeed, and the victim retires.
+	std::vector<std::string> keys;
+	for (const auto& [key, ignored] : model) {
+		keys.push_back(key);
+	}
+	for (const std::string& key : keys) {
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Delete(tree, Bytes(key)).IsOk());
+		EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+		peakEntries = std::max(peakEntries, core.usageCount);
+		model.erase(key);
+	}
+	EBDB_CHECK(core.usageCount < peakEntries);
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
+// A store whose reserve is below two segments is refused at open, because cleaning would have no segment of its own.
+EBDB_TEST(ReservedSegmentsBelowTwoAreRefused) {
+	FaultInjectingFileSystem fileSystem(35);
+	Config config = SmallDatabaseConfig();
+	config.reservedSegments = 1U;
+	std::vector<uint8> arena;
+	Result<Database> refused = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(!refused.IsOk());
+
+	FaultInjectingFileSystem validSystem(36);
+	Config valid = SmallDatabaseConfig();
+	valid.reservedSegments = 2U;
+	Result<Database> created = CreateIn(validSystem, valid, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Close() == ResultStatus::ok);
+	std::vector<uint8> openArena;
+	Result<Database> reopened = OpenIn(validSystem, config, openArena);
+	EBDB_CHECK(!reopened.IsOk());
 }
 
 
