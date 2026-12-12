@@ -6,8 +6,9 @@
 // QoS 1, the incoming QoS 1 messages, and Flush. With the module off it costs nothing. QoS 2 is the module of QualityOfService(ExactlyOnce,
 // inFlight) (MQTT 3.1.1 section 4.3.3): the PUBLISH at QoS 2 with its PUBREC, PUBREL and PUBCOMP, the subscriptions at QoS 2, and the incoming
 // QoS 2 messages. It is built on the QoS 1 module, and it costs nothing without it. The state of the QoS 1 and QoS 2 messages is kept through
-// the session store of ClientSessionStore.h: ConnectionSessionStore by default, or the caller's own store (SessionStore<Store>()). The will and
-// the session resume come in later parts, with their own builder methods.
+// the session store of ClientSessionStore.h: ConnectionSessionStore by default, or the caller's own store (SessionStore<Store>()). A store that
+// keeps the session (MemorySessionStore.h) keeps it across a close with Clean Session 0, and Connect resumes it (MQTT 3.1.1 sections 3.2.2.2 and
+// 4.4). The will comes in a later part, with its own builder method.
 //
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
@@ -144,12 +145,11 @@ private:
 	// default store only.
 	static constexpr std::size_t inboundCount = qualityTwoBuilt ? inFlightCount : 0U;
 
-	// The session store of the client: the caller's own (SessionStore<Store>()), or else the default, sized from the QualityOfService. A store
-	// that keeps the session is refused until the session resume is built, since this client does not resume a session yet.
+	// The session store of the client: the caller's own (SessionStore<Store>()), or else the default, sized from the QualityOfService. A store that
+	// keeps the session keeps it across a close with Clean Session 0, and Connect resumes it (ClientSessionStore.h, rule 7).
 	using SessionStoreType = std::conditional_t<std::is_void_v<typename BuilderType::SessionStoreType>, ConnectionSessionStore<inFlightCount, inboundCount>,
 		typename BuilderType::SessionStoreType>;
 	static_assert(ClientSessionStore<SessionStoreType>, "MQTT: the session store must satisfy Mqtt::ClientSessionStore");
-	static_assert(!SessionStoreType::keepsSession, "MQTT: a session store that keeps the session needs the session resume, which a later part adds");
 
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
@@ -173,6 +173,10 @@ private:
 	// True while a message handler runs. The calls that would change the connection or the receive buffer from inside a handler return
 	// busy, and Publish and Disconnect are allowed (see HandlePublish).
 	bool dispatching = false;
+
+	// The Clean Session flag of the current connection (MQTT 3.1.2.4), set by Connect. A close keeps the subscriptions and, with a store that keeps
+	// the session, the session state only when this is false (CloseConnection).
+	bool connectionCleanSession = true;
 	uint16 keepAliveSeconds = 0U;
 
 	// The next Packet Identifier (MQTT 3.1.1 section 2.3.1). It starts at 1 and skips 0 when it wraps. The SUBSCRIBE part, and the QoS 1 part,
@@ -201,7 +205,7 @@ public:
 
 
 	// Opens the transport to host and port, sends CONNECT and waits for the CONNACK until options.timeoutMs has passed. It returns:
-	//   ok             the server accepted the connection (CONNACK code 0);
+	//   ok             the server accepted the connection (CONNACK code 0), and the session is resumed or started (see below);
 	//   busy           the client is already connected, or the call is made from a message handler; nothing is sent;
 	//   timeout        no CONNACK arrived in time;
 	//   protocolError  the first packet was not a CONNACK, or the CONNACK broke a MUST (Session Present with a non-zero code, or with
@@ -209,9 +213,21 @@ public:
 	//   notSupported, invalidParameter, serviceUnavailable, authenticationFailed, authorizationFailed
 	//                  the server refused the connection with code 1, 2, 3, 4 or 5 (MQTT 3.1.1 section 3.2.2.3, Table 3.1), as the mapping
 	//                  of ConnectReturnStatus gives;
-	//   anything else  the transport's error, or the error of the packet decoder.
+	//   anything else  the transport's error, the error of the packet decoder, or the write error of a resend (see below).
 	// A refused connection, and every error after the connection opened, closes the transport. A CONNECT that does not fit the send
 	// buffer returns bufferOverflow, and then the transport is closed.
+	//
+	// The session (MQTT 3.1.1 sections 3.1.2.4, 3.2.2.2 and 4.1). With Clean Session 1 the client first discards the session it holds, before
+	// CONNECT is sent (MQTT-3.1.2-6): each kept outbound entry is reported with noConnection, and the store and the subscriptions are cleared.
+	// With Clean Session 0 and an accepted CONNACK, Session Present decides:
+	//   1  the server has the session. The client resends each kept outbound entry, in the order it was first sent (section 4.6): an entry that
+	//      waits for its PUBACK or PUBREC goes out as a PUBLISH with DUP 1, the same Packet Identifier, topic, payload, QoS and retain (MQTT-4.4.0-1,
+	//      MQTT-3.3.1-1), and an entry that waits for its PUBCOMP goes out as a PUBREL (MQTT-4.4.0-1). Then Connect returns ok. A write that fails
+	//      during the resend closes the connection and returns the error, and the entries stay kept, because the session is still kept. With the
+	//      default store nothing is kept, so the resend sends nothing.
+	//   0  the server has no session (MQTT-3.2.2-3). Section 3.2.2.2 lets the client choose to proceed with the session or to disconnect when
+	//      Session Present is not what it expects, and this client proceeds with a new session: each kept outbound entry is reported with
+	//      noConnection, the store is cleared, and the subscriptions are cleared, because the server holds none of them. The caller subscribes again.
 	ResultStatus Connect(const char* host, uint16 port, const ConnectOptions& options) {
 		if (dispatching || connected) {
 			return ResultStatus::busy;
@@ -225,6 +241,10 @@ public:
 		receiver.Reset();
 		pingOutstanding = false;
 		keepAliveSeconds = options.keepAliveSeconds;
+		connectionCleanSession = options.cleanSession;
+		if (options.cleanSession) {
+			DiscardSession();
+		}
 
 		ConnectPacket packet;
 		packet.cleanSession = options.cleanSession;
@@ -246,7 +266,13 @@ public:
 			return status;
 		}
 
-		return WaitForConnectAcknowledge(options.cleanSession, options.timeoutMs);
+		bool sessionPresent = false;
+		status = WaitForConnectAcknowledge(options.cleanSession, options.timeoutMs, sessionPresent);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return ResumeSession(options.cleanSession, sessionPresent);
 	}
 
 
@@ -282,10 +308,10 @@ public:
 	// PUBLISH has no Packet Identifier. At QoS 1 the call takes a free entry of the outbound table, and an identifier that no entry holds
 	// (section 2.3.1), sends the PUBLISH, and returns the identifier. The PUBACK of that identifier frees the entry and calls the delivery
 	// handler with ok (section 4.3.2). At QoS 2 the entry waits for the PUBREC, which the client answers with a PUBREL and then waits for the
-	// PUBCOMP, which frees the entry and calls the delivery handler with ok (section 4.3.3). The payload is not copied, so the caller's bytes must
-	// stay valid until the call returns. Within one connection nothing is resent: a PUBLISH is resent only after a reconnect with Clean Session 0
-	// (section 4.4), which the session store of a later part does. Until then, an entry that a close frees is reported with noConnection, in
-	// either state.
+	// PUBCOMP, which frees the entry and calls the delivery handler with ok (section 4.3.3). The default store does not copy the payload, so the caller's
+	// bytes must stay valid until the call returns; a store that keeps copies (MemorySessionStore) takes its own. Within one connection nothing is
+	// resent. After a reconnect with Clean Session 0, a store that keeps the session resends its entries (section 4.4, see Connect). An entry that
+	// a close frees, which is every one when the store does not keep the session, is reported with noConnection, in either state.
 	//
 	// It returns:
 	//   ok (with the identifier)  the PUBLISH was sent;
@@ -455,8 +481,9 @@ public:
 	//         connection is closed (section 4.8).
 	// A SUBACK with another Packet Identifier, or with a number of return codes that is not one, is protocolError and closes the connection
 	// (MQTT-3.8.4-2, MQTT-3.8.4-5). A timeout closes the connection and returns timeout. A late SUBACK would then be one that nothing awaits,
-	// which is a protocol error, and the server may keep the subscription; closing clears the table on both sides, so the connection is not
-	// left in an unknown state. The Keep Alive still runs during the wait, and its timeout returns timeout too.
+	// which is a protocol error, and the server may keep the subscription; the close drops the wait,
+	// and the slot is kept or cleared as CloseConnection decides for the connection's Clean Session (a kept slot may be one that the server
+	// holds). The Keep Alive still runs during the wait, and its timeout returns timeout too.
 	//
 	// Not connected returns noConnection. Called from a message handler it returns busy. A write error closes the connection and returns it.
 	ResultStatus Subscribe(std::string_view filter, HandlerType handler, QualityOfService quality, uint32 timeoutMs = 5000U) {
@@ -575,8 +602,8 @@ public:
 
 
 	// Sends DISCONNECT (MQTT 3.1.1 section 3.14), then closes the transport and resets the receiver. After sending DISCONNECT the client
-	// MUST close the network connection (section 3.14.4, MQTT-3.14.4-1), so the close happens whether or not the write succeeded. Every
-	// subscription is dropped with the connection, and the caller subscribes again after the next Connect. It may be called from a message
+	// MUST close the network connection (section 3.14.4, MQTT-3.14.4-1), so the close happens whether or not the write succeeded. The close
+	// keeps or drops the subscriptions and the session as CloseConnection decides: with Clean Session 0 they are kept for the next Connect. It may be called from a message
 	// handler: the loop that delivered the message then returns noConnection, and does not read the reset receiver. It returns noConnection
 	// when the client is not connected, and the write's error otherwise.
 	ResultStatus Disconnect() {
@@ -635,31 +662,140 @@ private:
 	}
 
 
-	// Closes the transport, drops the connection state, the receive buffer and the subscriptions, and returns the reason. Every path that ends
-	// the connection goes through it, so the table is empty for every connection (the caller subscribes again after Connect).
+	// Closes the transport, drops the connection state and the receive buffer, and returns the reason. Every path that ends the connection goes
+	// through it. What survives the close depends on the Clean Session flag of the connection (connectionCleanSession), as MQTT 3.1.1 section
+	// 3.1.2.4 gives it: with Clean Session 1 the server discards the session (MQTT-3.1.2-6), and with Clean Session 0 it keeps the session
+	// (MQTT-3.1.2-4, MQTT-3.1.2-5), so the client keeps the same state.
 	//
-	// The session store decides what survives the close (ClientSessionStore.h, rule 7). With keepsSession false, which is the default, the
+	// The subscriptions: with Clean Session 0 they are kept, with the acknowledgement that a call awaited dropped (SubscriptionTable::ClearPending),
+	// and with Clean Session 1 they are cleared. The server keeps the subscriptions of a session, so the kept slots match the server's.
+	//
+	// The session store (ClientSessionStore.h, rule 7). A store that keeps the session keeps its state with Clean Session 0. Otherwise the
 	// outbound entries still in flight are reported with noConnection and freed (ReportInFlight), because no PUBACK or PUBCOMP can come on a
-	// closed connection, and then the store is cleared, the inbound identifiers too: nothing survives the connection, so a PUBLISH that the
-	// server sends after a reconnect is a new message (MQTT 3.1.1 section 4.1).
+	// closed connection, and the store is cleared, the inbound identifiers too: a PUBLISH that the server sends after a reconnect is then a new
+	// message (MQTT 3.1.1 section 4.1). The default store does not keep the session, so with Clean Session 0 it reports and clears too.
 	ResultStatus CloseConnection(ResultStatus reason) {
 		transport.Close();
 		connected = false;
 		pingOutstanding = false;
 		receiver.Reset();
 		if constexpr (subscriptionCount > 0U) {
-			subscriptions.Clear();
+			if (connectionCleanSession) {
+				subscriptions.Clear();
+			} else {
+				subscriptions.ClearPending();
+			}
 		}
 
-		if constexpr (!SessionStoreType::keepsSession) {
-			if constexpr (qualityOneBuilt) {
-				ReportInFlight();
+		if constexpr (SessionStoreType::keepsSession) {
+			if (connectionCleanSession) {
+				DropStoredSession();
 			}
-
-			sessionStore.Clear();
+		} else {
+			DropStoredSession();
 		}
 
 		return reason;
+	}
+
+
+	// Discards the session that the client holds: the subscriptions are cleared, and the store is dropped (DropStoredSession). It is called by
+	// Connect with Clean Session 1, before CONNECT is sent (MQTT-3.1.2-6), and by Connect with Session Present 0 (MQTT 3.1.1 section 3.2.2.2).
+	// A store that does not keep the session is already empty while the client is disconnected, since every close dropped it, so the store is
+	// not called for it: its calls stay those of a close.
+	void DiscardSession() {
+		if constexpr (subscriptionCount > 0U) {
+			subscriptions.Clear();
+		}
+
+		if constexpr (SessionStoreType::keepsSession) {
+			DropStoredSession();
+		}
+	}
+
+
+	// Reports and frees each outbound entry with noConnection, and clears the store, the inbound identifiers too. It is the end of the session.
+	void DropStoredSession() {
+		if constexpr (qualityOneBuilt) {
+			ReportInFlight();
+		}
+
+		sessionStore.Clear();
+	}
+
+
+	// What Connect does with the session once the CONNACK is accepted (see Connect). With Clean Session 1 there is no session to resume. With
+	// Clean Session 0 and Session Present 0 the held session is discarded. With Session Present 1 the kept entries are resent.
+	ResultStatus ResumeSession(bool cleanSession, bool sessionPresent) {
+		if (cleanSession) {
+			return ResultStatus::ok;
+		}
+
+		if (!sessionPresent) {
+			DiscardSession();
+			return ResultStatus::ok;
+		}
+
+		return ResendSession();
+	}
+
+
+	// Resends the kept session after an accepted CONNACK with Session Present 1 (MQTT 3.1.1 sections 4.4 and 4.6). Each entry goes out in the order
+	// it was first sent (MQTT-4.6.0-1): an entry that waits for its PUBACK or PUBREC is sent again as a PUBLISH, and an entry that waits for its
+	// PUBCOMP as its PUBREL (MQTT-4.4.0-1). The store is not changed here, so the views of its entries stay valid. A write that fails closes the
+	// connection and returns its error, and the store keeps its entries, since the session is kept. With the default store the store is empty
+	// here, because the close before it cleared the store, so nothing is sent.
+	ResultStatus ResendSession() {
+		if constexpr (!qualityOneBuilt) {
+			return ResultStatus::ok;
+		}
+
+		std::size_t count = sessionStore.GetOutboundCount();
+		for (std::size_t index = 0U; index < count; index++) {
+			OutboundEntry entry = sessionStore.GetOutbound(index);
+			ResultStatus status = ResultStatus::ok;
+			if (entry.state == OutboundState::AwaitingComplete) {
+				status = SendPublishResponse(PacketType::PublishRelease, entry.packetIdentifier);
+			} else {
+				status = ResendPublish(entry);
+			}
+
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Sends one kept PUBLISH again, with DUP 1 (MQTT-3.3.1-1), its Packet Identifier, topic, payload, QoS and retain. The head is written as
+	// PublishInFlight writes it, then the payload. A failed write closes the connection, and the store keeps the entry.
+	ResultStatus ResendPublish(const OutboundEntry& entry) {
+		PublishPacket packet;
+		packet.topic = entry.topic;
+		packet.payload = entry.payload;
+		packet.quality = entry.quality;
+		packet.retain = entry.retain;
+		packet.duplicate = true;
+		packet.packetIdentifier = entry.packetIdentifier;
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.EncodeHead(version, writer);
+		if (status != ResultStatus::ok) {
+			return CloseConnection(status);
+		}
+
+		status = Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (status == ResultStatus::ok && !entry.payload.empty()) {
+			status = Transmit(entry.payload);
+		}
+
+		if (status != ResultStatus::ok) {
+			return CloseConnection(status);
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -731,7 +867,7 @@ private:
 
 
 	// The CONNACK wait of Connect. It reads with the time left, and it returns timeout (and closes) when timeoutMs has passed with no packet.
-	ResultStatus WaitForConnectAcknowledge(bool cleanSession, uint32 timeoutMs) {
+	ResultStatus WaitForConnectAcknowledge(bool cleanSession, uint32 timeoutMs, bool& sessionPresent) {
 		uint32 since = Now();
 		while (true) {
 			uint32 now = Now();
@@ -743,7 +879,7 @@ private:
 			}
 
 			if (received.Value()) {
-				return ReadConnectAcknowledge(cleanSession);
+				return ReadConnectAcknowledge(cleanSession, sessionPresent);
 			}
 
 			if (Ticks::Elapsed(Now(), since, timeoutMs)) {
@@ -754,7 +890,7 @@ private:
 
 
 	// Checks the first packet, which must be a CONNACK (MQTT 3.2.0-1), and the code of it. It releases the packet.
-	ResultStatus ReadConnectAcknowledge(bool cleanSession) {
+	ResultStatus ReadConnectAcknowledge(bool cleanSession, bool& sessionPresent) {
 		const Packet& packet = receiver.GetPacket();
 		if (packet.header.type != PacketType::ConnectAcknowledge) {
 			return CloseConnection(ResultStatus::protocolError);
@@ -776,6 +912,7 @@ private:
 			return CloseConnection(ConnectReturnStatus(acknowledge.Value().code));
 		}
 
+		sessionPresent = acknowledge.Value().sessionPresent;
 		connected = true;
 		return ResultStatus::ok;
 	}
@@ -1043,7 +1180,8 @@ private:
 	// number of the server's QoS 2 messages that may wait for their PUBREL. A Packet Identifier that the table holds is a resend: the message is
 	// not dispatched again, and PUBREC is sent again, as section 4.3.3 requires. The DUP flag does not decide this; the identifier does.
 	//
-	// A close from a handler sends no PUBREC, and the stored identifier does not outlive the close, since CloseConnection clears the table.
+	// A close from a handler sends no PUBREC. The stored identifier outlives the close only with a store that keeps the session and Clean Session 0
+	// (CloseConnection), and then a resent PUBLISH with it is not dispatched again (MQTT 3.1.1 section 4.3.3).
 	ResultStatus HandleExactlyOncePublish(const PublishPacket& received) {
 		uint16 identifier = received.packetIdentifier;
 		if (!sessionStore.HasInbound(identifier)) {
@@ -1244,7 +1382,8 @@ private:
 
 
 	// Frees every outbound entry that is still in flight, in either state, in the order the store keeps them, and reports each one with noConnection
-	// (MQTT 3.1.1 sections 4.3.2 and 4.3.3). It is called by CloseConnection after the connection state is reset, so no PUBACK or PUBCOMP can arrive
+	// (MQTT 3.1.1 sections 4.3.2 and 4.3.3). It is called by DropStoredSession, which CloseConnection and DiscardSession use after the connection
+	// state is reset, so no PUBACK or PUBCOMP can arrive
 	// for these entries and a Publish from the handler gets noConnection. Each entry is removed before its report.
 	void ReportInFlight() {
 		while (sessionStore.GetOutboundCount() > 0U) {

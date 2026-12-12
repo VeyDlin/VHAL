@@ -96,7 +96,7 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `clientIdentifier` | Empty | The Client Identifier. Its bytes must be a UTF-8 string of at most 65535 bytes, or `Connect` returns `invalidData`. |
-| `cleanSession` | `true` | The Clean Session flag (MQTT 3.1.2.4). |
+| `cleanSession` | `true` | The Clean Session flag (MQTT 3.1.2.4). With `false`, a store that keeps the session resumes it (see [Session Store](#session-store)). |
 | `keepAliveSeconds` | 60 | The Keep Alive in seconds (MQTT 3.1.2.10). 0 turns the keep-alive off. |
 | `userName` | None | The user name, when one is given. |
 | `password` | None | The password, when one is given. |
@@ -180,7 +180,7 @@ QoS 1 is a module. The builder turns it on with `.QualityOfService(Mqtt::Quality
 
 **Publishing.** `Publish(topic, payload, options)` takes a `Client::PublishOptions` with the `quality` and the `retain` flag, and it returns a `Result<uint16>` with the Packet Identifier. At QoS 0 the identifier is 0. At QoS 1 the call takes a free entry, and it returns `filled` when there is none. It takes a Packet Identifier that no entry holds, which is not reused while its exchange is open (MQTT 3.1.1 section 2.3.1), sends the PUBLISH as the QoS 0 path does, and returns the identifier (section 4.3.2).
 
-The payload is not copied. Within one connection nothing is resent: a PUBLISH is resent only after a reconnect with Clean Session 0 (section 4.4), and the session store of a later part keeps the payloads for that. A QoS 1 entry holds the identifier only. With the QoS 2 module, each entry also holds its state (see [Quality of Service 2](#quality-of-service-2)).
+The default store does not copy the payload. Within one connection nothing is resent. After a reconnect with Clean Session 0, a store that keeps the session (see [Session Store](#session-store)) resends its entries (section 4.4), and `MemorySessionStore` keeps the payloads for that. A QoS 1 entry holds the identifier only. With the QoS 2 module, each entry also holds its state (see [Quality of Service 2](#quality-of-service-2)).
 
 A quality above the one the builder built returns `notSupported`, with nothing sent. The quality is a value of the call, so the refusal is at run time.
 
@@ -288,7 +288,7 @@ Every close reports each entry still in flight, in either state, with `noConnect
 
 A PUBREL frees its identifier when the table holds it, and it always gets a PUBCOMP with the same identifier, so a PUBREL for an identifier that is not held is answered too. After the PUBCOMP, a PUBLISH with that identifier is a new message. If a message handler closes the connection, no PUBREC is sent.
 
-Every close clears the inbound table. Without a session store nothing survives the connection, so after a reconnect the same identifier is a new message. The session store of a later part keeps the table across the connection.
+A close clears the inbound table, unless the store keeps the session and the connection had Clean Session 0. Without such a store nothing survives the connection, so after a reconnect the same identifier is a new message (see [Session Store](#session-store)).
 
 **Subscribing at QoS 2.** `Subscribe(filter, handler, Mqtt::QualityOfService::ExactlyOnce, timeoutMs)` requests QoS 2. A grant of 0, 1 or 2 up to the request is `ok`, and the messages come at the granted quality. A grant above the request closes the connection with `protocolError`.
 
@@ -525,7 +525,44 @@ static_assert(Mqtt::ClientSessionStore<SmallSessionStore>, "SmallSessionStore mu
 
 Pass it to the builder as `Mqtt::ClientBuilder().Transport<Mqtt::SocketTransport<>>().QualityOfService(Mqtt::QualityOfService::ExactlyOnce).SessionStore<SmallSessionStore>().Clock<&NowMs>()`.
 
-**Resume is not built yet.** A store with `keepsSession` true would keep the session across a close, which is Clean Session 0 and the session resume. The client refuses such a store with a build error until that part is built, and no session is resumed yet.
+**The RAM store that keeps the session** is `MemorySessionStore<outbound, inbound, maxTopic, maxPayload>` (`MemorySessionStore.h`), with `keepsSession` true. It copies each outbound topic and payload into its own RAM, so a resend after a reconnect sends the same PUBLISH again, and it allocates nothing. Its four template arguments are its whole RAM: each outbound entry holds up to `maxTopic` bytes of topic and `maxPayload` bytes of payload, plus a few bytes of state, and each inbound identifier takes 2 bytes. A topic or payload longer than its bound returns `outOfRange`, and nothing is kept. The store lives in the client object, so it survives a reconnect while the client lives. It does not survive a reboot: a store that does is the EBDB store, a later part.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/MemorySessionStore.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// A client whose session survives a close with Clean Session 0: four outbound entries with a topic of up to 32 bytes and a payload of up to 64
+// bytes each, and four inbound QoS 2 identifiers.
+using ResumingClient = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Transport<Mqtt::SocketTransport<>>()
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.SessionStore<Mqtt::MemorySessionStore<4U, 4U, 32U, 64U>>()
+		.Clock<&MonotonicMs>();
+}>;
+
+
+static_assert(Mqtt::ClientSessionStore<Mqtt::MemorySessionStore<4U, 4U, 32U, 64U>>);
+```
+
+**Resume** (MQTT 3.1.1 sections 3.1.2.4, 3.2.2.2, 4.1, 4.4 and 4.6):
+
+- **The Clean Session flag.** A close keeps the session only when the store keeps it and the connection had Clean Session 0 (MQTT-3.1.2-4). Any other close reports each entry in flight with `noConnection`, in the order it was added, and clears the store (MQTT 3.1.1 section 4.1). The default store never keeps the session. A `Connect` with Clean Session 1 discards a kept session before CONNECT is sent (MQTT-3.1.2-6): each kept entry is reported with `noConnection`, and the store and the subscriptions are cleared.
+- **Session Present 1.** After an accepted CONNACK, the client resends its kept entries in the order they were first sent (section 4.6). An entry that waits for its PUBACK or PUBREC goes out as a PUBLISH with DUP 1, with the same Packet Identifier, topic, payload, QoS and retain (MQTT-4.4.0-1, MQTT-3.3.1-1). An entry that waits for its PUBCOMP goes out as a PUBREL. Then `Connect` returns `ok`. A write that fails during the resend closes the connection, and `Connect` returns the error. The entries stay kept, so the next `Connect` resends them again.
+- **Session Present 0.** The server has no session (MQTT-3.2.2-3). Section 3.2.2.2 lets the client choose to proceed with the session or to disconnect, and this client proceeds with a new one: each kept entry is reported with `noConnection`, and the store is cleared.
+- **The subscriptions.** A close with Clean Session 0 keeps the subscription table, because the server keeps the subscriptions of that session (MQTT-3.1.2-5). The acknowledgement that a call awaited is dropped. A slot whose SUBSCRIBE got no SUBACK is kept too, since the server may hold it. A Clean Session 1 close clears the table, and so does a `Connect` with Clean Session 1 or with Session Present 0. The default store keeps the subscriptions with Clean Session 0 as well, although it ends the session.
+- **The inbound QoS 2 identifiers.** With a store that keeps the session, a PUBLISH that the server resends with a kept identifier is not dispatched again, and it gets a PUBREC. Its PUBREL gets a PUBCOMP and frees the identifier. The default store clears them at a close, so a resent PUBLISH after a Clean Session 0 reconnect is dispatched again.
+- **The Packet Identifiers.** A new identifier skips every identifier that the store holds, so a kept entry is not given a second exchange.
 
 ## Poll and Keep-Alive
 
@@ -658,6 +695,7 @@ Code that the library ships and that must run with or without an RTOS sleeps wit
 
 The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- Session resume (Clean Session 0), with a store that keeps the session across a connection (see [Session Store](#session-store)). The concept is in place, and the default store lives for one connection.
-- Reconnect.
+- Reconnect with backoff.
 - MQTT 5.0.
+- The WebSocket transport.
+- The EBDB store, which keeps the session across a reboot (see [Session Store](#session-store)). `MemorySessionStore` keeps it only while the client lives.

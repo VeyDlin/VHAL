@@ -15,6 +15,7 @@ vhal_declared(Test*.cpp
   TestClientQualityOfService.cpp
   TestClientExactlyOnce.cpp
   TestClientSessionStore.cpp
+  TestClientResume.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
@@ -38,6 +39,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscriptionTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectionSessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemorySessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
@@ -164,6 +166,17 @@ vhal_test(TestClientExactlyOnce.cpp
 # own that records every call: one QoS 1 and one QoS 2 flow, outbound and inbound, with the call sequence and the bytes on the wire checked
 # against a client with the default store.
 vhal_test(TestClientSessionStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's session resume over FakeTransport and a fake clock: MemorySessionStore on its own (the copies, the order after a removal, outOfRange,
+# full and Clear), a QoS 1 and a QoS 2 PUBLISH resent after a peer close with DUP and in their order, Session Present 0 reported and cleared, a
+# Clean Session 1 Connect that discards the kept session, the subscriptions kept across a Clean Session 0 close and cleared by Clean Session 1, a
+# SUBSCRIBE that got no SUBACK, Disconnect with Clean Session 0, the default store with Clean Session 0, the inbound QoS 2 identifiers across a
+# reconnect, a write that fails during the resend, the identifiers after the wrap, and the size against the default store.
+vhal_test(TestClientResume.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

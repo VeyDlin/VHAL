@@ -37,8 +37,10 @@
 //      section 4.3.3).
 //   7. keepsSession false means the session ends with the connection. The client then reports each outbound entry with noConnection, in the
 //      order of rule 3, and calls Clear, at every close (MQTT 3.1.1 section 4.1). keepsSession true means the session is kept across a
-//      close. The client does not resume a session yet, so the client refuses a store with keepsSession true until the session resume
-//      is built.
+//      close, but only when the connection had Clean Session 0 (MQTT 3.1.1 section 3.1.2.4). With Clean Session 1 the client reports and
+//      clears the store, as it does for keepsSession false. On a Connect with Clean Session 0, the client resumes the session when the
+//      CONNACK has Session Present 1, and it discards the kept entries when Session Present is 0 (Client.h, Connect). MemorySessionStore.h
+//      is a store that keeps the session.
 //
 // A user's store is a class with these members, written the same way as ConnectionSessionStore.h. The members are not virtual, so the type is
 // used as a template argument and no base class is needed:
