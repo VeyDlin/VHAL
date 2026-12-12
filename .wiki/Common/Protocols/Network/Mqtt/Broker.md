@@ -13,6 +13,7 @@ Header: `#include <Protocols/Network/Mqtt/Broker.h>`, with `BrokerBuilder.h` for
 - [Subscriptions](#subscriptions)
 - [Routing](#routing)
 - [Retained Messages](#retained-messages)
+- [Will Messages](#will-messages)
 - [The Application Side](#the-application-side)
 - [Statistics](#statistics)
 - [A Complete Example](#a-complete-example)
@@ -31,7 +32,7 @@ It has no task of its own. The application calls `Poll` from one task, and the b
 
 Nothing is allocated. Each client slot holds a connection and a receive buffer of `MaxPacketSize` bytes, one send buffer of the same size is shared by all slots, and the subscriptions are an array sized by `Subscriptions()`. No exception is thrown.
 
-Will messages, QoS 1 and QoS 2 to subscribers, session state and authentication are not built yet. Retained messages are built when the builder has a store, as [Retained Messages](#retained-messages) describes. [What Comes Next](#what-comes-next) lists the rest.
+Will messages are built when the builder has `Will()`, as [Will Messages](#will-messages) describes, and retained messages when it has a store, as [Retained Messages](#retained-messages) describes. QoS 1 and QoS 2 to subscribers, session state and authentication are not built yet. [What Comes Next](#what-comes-next) lists the rest.
 
 ## Building a Broker
 
@@ -75,6 +76,7 @@ using Broker = Mqtt::Broker<+[] {
 | `.IdleWait(ms)` | 10 | The longest wait of an idle pass of `Poll`. 0 makes an idle pass return at once. |
 | `.Subscriptions(count, maxFilterLength)` | `count` 16, `maxFilterLength` 64 | The subscriptions of all the clients together: `count` entries, each with room for a Topic Filter of `maxFilterLength` bytes. |
 | `.Retained<Store>()` | None: the module is off | The store of the retained messages. `Store` must satisfy `Mqtt::RetainedStore`, and [Retained Messages](#retained-messages) describes it. |
+| `.Will(maxTopicLength, maxPayloadBytes)` | None: the module is off | Each slot keeps one will, with a topic of up to `maxTopicLength` bytes and a payload of up to `maxPayloadBytes` bytes. The defaults are 64 and 128. [Will Messages](#will-messages) describes it. |
 
 The options are read at compile time, so the sizes of the broker are constants of its type. A builder method that is not called leaves its default.
 
@@ -92,6 +94,7 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | `.MaxClientIdentifierLength(bytes)` below 23 | `MQTT: MaxClientIdentifierLength() is below 23, the shortest Client Identifier that a server MUST allow (MQTT 3.1.1 section 3.1.3.1)` |
 | `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
 | `.Retained<T>()` with a `T` that is not a store | `MQTT: Retained<T>() needs a type that satisfies Mqtt::RetainedStore: Store, GetCount, Get and Clear with the signatures of RetainedStore.h` |
+| `.Will(0)` for the topic length | `MQTT: Will() needs a maxTopicLength of at least 1 byte, since a Topic Name has at least one character (MQTT-4.7.3-1)` |
 
 The broker does not close its connections in its destructor. Call `Close()` first (see [Poll](#poll)).
 
@@ -134,7 +137,7 @@ The rules of the CONNECT handshake follow MQTT 3.1.1 section 3.1, and the order 
 - A CONNECT whose identifier is held by a connected client closes that client's connection first, and then the new connection is accepted (MQTT-3.1.4-2). The closed client gets no packet. The takeover is not counted as an error.
 - A valid CONNECT is answered with CONNACK 0x00 (MQTT-3.1.4-4).
 - A second CONNECT on a connected client is a protocol violation, and the connection is closed (MQTT-3.1.0-2).
-- Authentication is not built yet. Every user name and password is accepted, which section 3.1.4 allows as optional (step 3). A will is parsed, so a malformed one is refused, but no will is published when the connection ends.
+- Authentication is not built yet. Every user name and password is accepted, which section 3.1.4 allows as optional (step 3). A will is parsed, so a malformed one is refused. It is published when the connection ends only when the will module is built (see [Will Messages](#will-messages)). Without it, section 3.1.2.5 is not met.
 
 **Assigned identifiers.** The text is `auto-` followed by the decimal number of a counter, which starts at 1 and is increased by one for each try. A number whose text a connected client already holds is skipped. The counter is deterministic and uses no randomness. Two empty identifiers therefore get `auto-1` and `auto-2`. The text is at most 15 bytes, within the 23-byte minimum.
 
@@ -283,6 +286,69 @@ static_assert(Mqtt::RetainedStore<ForwardingRetainedStore>, "ForwardingRetainedS
 
 The builder takes it the same way, as `.Retained<ForwardingRetainedStore>()`. A store that must be given its storage at run time, through a constructor argument, does not fit this form, because the broker builds the store with no argument.
 
+## Will Messages
+
+A will (MQTT 3.1.1 section 3.1.2.5) is a message that the broker publishes for a client when the client's connection closes without a DISCONNECT. The module is built only when the builder has `.Will(maxTopicLength, maxPayloadBytes)`, and it is off by default:
+
+```cpp
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <string_view>
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// The application's reaction to the will of a device. Its definition belongs to the application.
+void ApplyOffline(std::string_view clientIdentifier);
+
+
+// The broker with wills: each slot keeps a topic of up to 64 bytes and a payload of up to 128 bytes, which are the defaults of Will().
+using WillBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&MonotonicMs>()
+		.Will(64U, 128U);
+}>;
+
+
+// The handler sees a will as a PUBLISH from the device's client identifier, before the will is routed.
+inline void WatchWills(WillBroker& broker) {
+	broker.SetMessageHandler([](const WillBroker::Message& message) {
+		if (message.topic == "sensor/status") {
+			ApplyOffline(message.clientIdentifier);
+		}
+	});
+}
+```
+
+With the module off, the broker parses a will in CONNECT and ignores it, so no will is published. That does not meet section 3.1.2.5. The size of the broker is then the same as before the module, and [Statistics](#statistics) has no will counters.
+
+`Will(maxTopicLength, maxPayloadBytes)` gives each slot the storage for one will: its topic, its payload, its QoS and its retain flag. Both lengths are fixed at compile time, and nothing is allocated.
+
+**When a will is taken.** A CONNECT with the Will Flag keeps its will once its CONNACK 0x00 is written:
+
+- A will topic that is not a Topic Name closes the connection with no CONNACK. A topic with a wildcard, or an empty topic, is refused (MQTT-3.1.3-10, MQTT-4.7.1-1 and MQTT-4.7.3-1). This check runs with or without the module.
+- A will whose topic or payload is larger than the storage is answered with CONNACK 0x03, Server unavailable, and the connection is closed. The refusal is counted in `willsRefused` and in `refused`. Section 3.2.2.3 has no code for a will that is too large, so 0x03 is the closest one.
+
+**When a will is published.** The will is published when the connection closes for any reason except a DISCONNECT (MQTT-3.1.2-8). The closes that publish it are these:
+
+- a peer close, and a read or write error;
+- the keep-alive timeout;
+- a protocol error, including a packet larger than `MaxPacketSize`;
+- a takeover, when a client with the same identifier connects. Section 3.1.4 closes the older connection (MQTT-3.1.4-2).
+
+A DISCONNECT discards the will without publishing it (MQTT-3.1.2-10 and MQTT-3.14.4-3), and it counts `willsDiscarded`. A slot whose CONNECT did not complete has no will. `Close()` publishes no will. Section 3.1.2.5 allows a server to defer wills at shutdown, and the list of that section does not name a shutdown, so the broker drops them on purpose.
+
+**How a will is published.** The will goes out as a PUBLISH from the client's identifier. When its RETAIN flag is set and the builder has a store, it is kept as the retained message of its topic (MQTT-3.1.2-17). The handler of `SetMessageHandler` sees it, with its QoS, its RETAIN flag and the client identifier. It is then routed to the matching subscribers at QoS 0 with RETAIN 0. The closed client gets nothing, since its connection is gone.
+
+**Wills during routing.** A close can happen while a message is being routed, when a subscriber's write fails. A will is never published inside the routing or inside a handler, since those hold the buffers. Its will waits in its slot instead, and the slot is not free until the will is out. The waiting wills are published at these points: after each slot's receive, once that packet is released; at the end of the timers of each pass; and after `Publish`, when it is not called from the handler. A will that is published can close another subscriber, whose will then waits too, and the publishing goes on until no will waits. Each client's will is published once, so this ends. `GetPendingWillCount()` returns the number of wills that wait, which is zero whenever `Poll` and `Publish` return.
+
 ## The Application Side
 
 **SetMessageHandler.** `SetMessageHandler(handler)` sets the handler that sees every PUBLISH a client sends. The handler is a `Callback::Function<void(const Broker::Message&)>`, with the same rules as the client's handlers: a function, or a lambda that captures no object that owns a resource. The handler is called after the PUBLISH is accepted and its PUBACK is written, and before the message is routed. An empty handler sees nothing.
@@ -336,7 +402,15 @@ With a store built in, the broker also counts the retained messages. Without one
 | `retainedSent` | A retained message written in full to a subscriber. |
 | `retainedSkipped` | A stored message whose packet is larger than `MaxPacketSize`, so it was not sent. |
 
-A DISCONNECT, the takeover of a duplicate identifier and `Close()` are not errors, and they are not counted. A message from the application is not counted in `messagesReceived`, but each subscriber it reaches is counted in `messagesDelivered`.
+With `Will()`, the broker also counts the wills. Without it, these three counters do not exist:
+
+| Counter | Counts |
+|---------|--------|
+| `willsPublished` | A will that was published. |
+| `willsDiscarded` | A will that a DISCONNECT discarded. |
+| `willsRefused` | A CONNECT whose will was too large, answered with CONNACK 0x03. It is also in `refused`. |
+
+A DISCONNECT, the takeover of a duplicate identifier and `Close()` are not errors, and they are not counted, except that a DISCONNECT counts `willsDiscarded` when it discards a will. A message from the application is not counted in `messagesReceived`, but each subscriber it reaches is counted in `messagesDelivered`. A will is not counted in `messagesReceived` either, but each subscriber that gets it is counted in `messagesDelivered`.
 
 ## A Complete Example
 
@@ -414,7 +488,6 @@ The handler does the reaction, and the application's `Publish` sends the reading
 
 The broker core is the first part of issue #163. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- Will messages.
 - QoS 1 and QoS 2 to subscribers, with the granted QoS.
 - The session store, with persistent sessions and the offline queue.
 - Authentication and authorization hooks.

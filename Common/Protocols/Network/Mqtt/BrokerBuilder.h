@@ -12,7 +12,7 @@
 // its storage through a static object. A store that must be given its storage at run time needs a constructor argument, and this form cannot
 // hold it: the broker would need a reference form, which is not built.
 //
-// A later module (QoS 1 and 2, the will, a session store, authentication) is added the same way: one flag in BrokerSettings or one type, one
+// A later module (QoS 1 and 2, a session store, authentication) is added the same way: one flag in BrokerSettings or one type, one
 // builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
@@ -62,6 +62,13 @@ struct BrokerSettings {
 
 	// The longest Topic Filter that a subscription takes, in bytes. Each entry stores this many bytes for its filter. Default 64.
 	std::size_t subscriptionMaxFilterLength = 64U;
+
+	// Whether the will module is on. Will() sets it. Off by default, and then a will in a CONNECT is parsed and ignored (Broker.h).
+	bool willEnabled = false;
+
+	// The longest will topic and the largest will payload that a slot stores, in bytes, when the will module is on. Default 64 and 128.
+	std::size_t maxWillTopicLength = 64U;
+	std::size_t maxWillPayloadBytes = 128U;
 };
 
 
@@ -182,6 +189,20 @@ public:
 		BrokerBuilder next = *this;
 		next.settings.subscriptionCount = count;
 		next.settings.subscriptionMaxFilterLength = maxFilterLength;
+		return next;
+	}
+
+
+	// The will messages (MQTT 3.1.1 section 3.1.2.5). Each slot then stores one will: a topic of up to maxTopicLength bytes, a payload of up to
+	// maxPayloadBytes bytes, its QoS and its retain flag. A CONNECT whose will does not fit gets CONNACK 0x03 (Broker.h). A topic length of 0 is
+	// refused, since a Topic Name has at least one character (MQTT-4.7.3-1). A payload length of 0 is allowed, since a will may be empty.
+	constexpr BrokerBuilder Will(std::size_t maxTopicLength = 64U, std::size_t maxPayloadBytes = 128U) const {
+		Require<"MQTT: Will() needs a maxTopicLength of at least 1 byte, since a Topic Name has at least one character (MQTT-4.7.3-1)">(
+			maxTopicLength >= 1U);
+		BrokerBuilder next = *this;
+		next.settings.willEnabled = true;
+		next.settings.maxWillTopicLength = maxTopicLength;
+		next.settings.maxWillPayloadBytes = maxPayloadBytes;
 		return next;
 	}
 
