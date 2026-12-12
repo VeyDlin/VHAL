@@ -19,15 +19,18 @@ else()
   list(SORT pages)
 endif()
 
-# The block files are named by the target with its separators replaced, so two targets never share a file.
-string(REPLACE "/" "_" targetTag "${target}")
-string(REPLACE "." "_" targetTag "${targetTag}")
-
+# A block file is named by its page and its block number. The work folder belongs to this one call, so the name needs no part of the
+# target. Two pages of one call must not share a name, or one would overwrite the other's blocks: the check stops when they do.
 set(snippetCount 0)
 set(failures 0)
+set(pageNames "")
 
 foreach(page IN LISTS pages)
   get_filename_component(pageName "${page}" NAME_WE)
+  if(pageName IN_LIST pageNames)
+    message(FATAL_ERROR "two pages of ${target} are named ${pageName}.md")
+  endif()
+  list(APPEND pageNames "${pageName}")
 
   # The text is cut one line at a time: a page's text is not split into a list, because the list would not keep its lines apart when
   # they hold quotes and brackets.
@@ -53,7 +56,7 @@ foreach(page IN LISTS pages)
       set(blockText "")
     elseif(pageLine STREQUAL "```")
       if(inBlock)
-        file(WRITE "${VHAL_WORK_DIR}/${targetTag}-${pageName}-${blockCount}.cpp" "${blockText}")
+        file(WRITE "${VHAL_WORK_DIR}/${pageName}-${blockCount}.cpp" "${blockText}")
       endif()
       set(inBlock OFF)
     elseif(inBlock)
@@ -69,7 +72,7 @@ foreach(page IN LISTS pages)
 
   foreach(index RANGE 1 ${blockCount})
     math(EXPR snippetCount "${snippetCount} + 1")
-    set(snippet "${VHAL_WORK_DIR}/${targetTag}-${pageName}-${index}.cpp")
+    set(snippet "${VHAL_WORK_DIR}/${pageName}-${index}.cpp")
 
     execute_process(
       COMMAND "${VHAL_CXX}" -std=c++23 -fsyntax-only -Wall -Wextra -Werror -Wconversion -fno-exceptions -fno-rtti

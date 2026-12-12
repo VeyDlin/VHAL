@@ -235,6 +235,10 @@ endfunction()
 # One scripted check. The script is run with cmake -P; the test name carries the arguments when there are some. The script gets the
 # host compiler as VHAL_CXX and the ARM compiler as VHAL_ARM_CXX (a name or a path, which the script checks before it uses it, as
 # VhalSize.cmake does); a script that cannot run prints the VHAL_SKIP: marker with its reason, and the test is reported as skipped.
+# The work folder is check-<script stem>-<n>, where n numbers the checks of the module, so the arguments stay out of the path. The
+# host compiler of MinGW and scoop, cc1plus, is not long-path aware: it fails on any path over 260 characters (MAX_PATH) even with
+# Windows long paths enabled. A generated path must therefore stay under 260 characters, and a work folder must not carry the
+# arguments: a wiki page path among them would nest one folder per path part. The test name keeps the arguments.
 function(vhal_check script)
   cmake_parse_arguments(PARSE_ARGV 1 vhalArg "" "" "ARGS")
 
@@ -248,6 +252,14 @@ function(vhal_check script)
   endif()
   set(testName "${VHAL_MODULE_LABEL}.check.${stem}${suffix}")
 
+  # The count is a property of the module folder, so each call gets its own work folder even when two calls name the same script.
+  get_property(checkCount DIRECTORY PROPERTY VHAL_CHECK_COUNT)
+  if(checkCount STREQUAL "")
+    set(checkCount 0)
+  endif()
+  math(EXPR checkCount "${checkCount} + 1")
+  set_property(DIRECTORY PROPERTY VHAL_CHECK_COUNT "${checkCount}")
+
   add_test(
     NAME "${testName}"
     COMMAND "${CMAKE_COMMAND}"
@@ -255,7 +267,7 @@ function(vhal_check script)
       "-DVHAL_ARM_CXX=${VHAL_ARM_CXX}"
       "-DVHAL_ARM_NM=${VHAL_ARM_NM}"
       "-DVHAL_ROOT=${VHAL_ROOT}"
-      "-DVHAL_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/check-${stem}${suffix}"
+      "-DVHAL_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/check-${stem}-${checkCount}"
       -P "${scriptPath}" --
       ${vhalArg_ARGS})
   set_tests_properties("${testName}" PROPERTIES LABELS "${VHAL_MODULE_LABEL};check" SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
