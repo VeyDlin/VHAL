@@ -2,11 +2,12 @@
 // The MQTT client core, for MQTT 3.1.1 (sections 3.1, 3.2, 3.3, 3.12 to 3.14, and the rules of 4.1 to 4.4 and 4.8 that they use). It has
 // CONNECT and CONNACK, PUBLISH at QoS 0, the keep-alive with PINGREQ and PINGRESP, DISCONNECT, and the subscriptions of SUBSCRIBE and
 // UNSUBSCRIBE, each with its own handler. The subscriptions are built by Subscriptions() (ClientBuilder.h) and cost nothing when they are
-// not chosen. QoS 1 is the module of QualityOfService(AtLeastOnce, inFlight) (InFlightTable.h): the PUBLISH at QoS 1 with its PUBACK, the
-// subscriptions at QoS 1, the incoming QoS 1 messages, and Flush. With the module off it costs nothing. QoS 2 is the module of
-// QualityOfService(ExactlyOnce, inFlight) (MQTT 3.1.1 section 4.3.3): the PUBLISH at QoS 2 with its PUBREC, PUBREL and PUBCOMP, the
-// subscriptions at QoS 2, and the incoming QoS 2 messages with their inbound table. It is built on the QoS 1 module, and it costs nothing
-// without it. The will and the session store come in later parts, with their own builder methods.
+// not chosen. QoS 1 is the module of QualityOfService(AtLeastOnce, inFlight): the PUBLISH at QoS 1 with its PUBACK, the subscriptions at
+// QoS 1, the incoming QoS 1 messages, and Flush. With the module off it costs nothing. QoS 2 is the module of QualityOfService(ExactlyOnce,
+// inFlight) (MQTT 3.1.1 section 4.3.3): the PUBLISH at QoS 2 with its PUBREC, PUBREL and PUBCOMP, the subscriptions at QoS 2, and the incoming
+// QoS 2 messages. It is built on the QoS 1 module, and it costs nothing without it. The state of the QoS 1 and QoS 2 messages is kept through
+// the session store of ClientSessionStore.h: ConnectionSessionStore by default, or the caller's own store (SessionStore<Store>()). The will and
+// the session resume come in later parts, with their own builder methods.
 //
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
@@ -26,9 +27,10 @@
 // so it is taken with the QoS 2 module and refused without it. The PUBLISH at QoS 2 is refused unless the QoS 2 module is built, and the one
 // at QoS 1 when the QoS 1 module is off.
 #include <Protocols/Network/Mqtt/ClientBuilder.h>
+#include <Protocols/Network/Mqtt/ClientSessionStore.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
+#include <Protocols/Network/Mqtt/ConnectionSessionStore.h>
 #include <Protocols/Network/Mqtt/Data.h>
-#include <Protocols/Network/Mqtt/InFlightTable.h>
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/PacketReceiver.h>
 #include <Protocols/Network/Mqtt/PublishPacket.h>
@@ -47,9 +49,23 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 
 namespace Mqtt {
+
+
+// The delivery handler of the QoS 1 and QoS 2 modules (see Client::SetDeliveryHandler). With the modules off it has no member, so the client that
+// holds it takes no RAM for the handler.
+template <typename HandlerType, bool built>
+struct DeliveryHandlerField {
+	HandlerType handler{};
+};
+
+
+template <typename HandlerType>
+struct DeliveryHandlerField<HandlerType, false> {
+};
 
 
 template <auto build>
@@ -107,7 +123,7 @@ private:
 	using TransportType = typename BuilderType::TransportType;
 
 	static constexpr BuilderType builder = build();
-	static constexpr bool checked = BuilderType::Check();
+	static constexpr bool checked = builder.Check();
 	static_assert(checked, "MQTT: the client builder was not checked");
 
 	static constexpr ClientSettings settings = builder.GetSettings();
@@ -124,8 +140,17 @@ private:
 	// True when the QoS 2 module is built, which builds the QoS 1 module too. Every QoS 2 code is under an if constexpr on this value.
 	static constexpr bool qualityTwoBuilt = settings.highestQuality == QualityOfService::ExactlyOnce;
 
-	// The entries of the inbound table of QoS 2: one per outbound entry when the module is built, and none otherwise.
+	// The entries of the inbound identifiers of QoS 2: one per outbound entry when the module is built, and none otherwise. They are used by the
+	// default store only.
 	static constexpr std::size_t inboundCount = qualityTwoBuilt ? inFlightCount : 0U;
+
+	// The session store of the client: the caller's own (SessionStore<Store>()), or else the default, sized from the QualityOfService. A store
+	// that keeps the session is refused until the session resume is built, since this client does not resume a session yet.
+	using SessionStoreType = std::conditional_t<std::is_void_v<typename BuilderType::SessionStoreType>, ConnectionSessionStore<inFlightCount, inboundCount>,
+		typename BuilderType::SessionStoreType>;
+	static_assert(ClientSessionStore<SessionStoreType>, "MQTT: the session store must satisfy Mqtt::ClientSessionStore");
+	static_assert(!SessionStoreType::keepsSession, "MQTT: a session store that keeps the session needs the session resume, which a later part adds");
+
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
 
@@ -162,12 +187,12 @@ private:
 	// an empty class with no members, and it takes no space.
 	[[no_unique_address]] SubscriptionTable<HandlerType, subscriptionCount, subscriptionMaxFilterLength> subscriptions{};
 
-	// The outbound table of the QoS 1 and QoS 2 modules, with the delivery handler. With the modules off it is an empty class, as the table above is.
-	[[no_unique_address]] InFlightTable<DeliveryHandlerType, inFlightCount, qualityTwoBuilt> outbound{};
+	// The handler of the QoS 1 and QoS 2 outcomes (SetDeliveryHandler). With the QoS 1 module off it has no member.
+	[[no_unique_address]] DeliveryHandlerField<DeliveryHandlerType, qualityOneBuilt> deliveryHandler{};
 
-	// The inbound table of QoS 2: the Packet Identifiers of the server's QoS 2 messages that wait for their PUBREL (MQTT 3.1.1 section 4.3.3).
-	// With the QoS 2 module off it is an empty class.
-	[[no_unique_address]] InboundTable<inboundCount> inbound{};
+	// The session store: the state of the QoS 1 and QoS 2 messages in flight, and the inbound identifiers of QoS 2 (MQTT 3.1.1 section 4.3.3).
+	// With the default store and the modules off, it is an empty class.
+	[[no_unique_address]] SessionStoreType sessionStore{};
 
 
 public:
@@ -300,7 +325,7 @@ public:
 	// SetMessageHandler may. With the QoS 1 module off the call does not compile.
 	void SetDeliveryHandler(DeliveryHandlerType handler) {
 		static_assert(qualityOneBuilt, "MQTT: SetDeliveryHandler() needs the QoS 1 module: give the builder .QualityOfService(QualityOfService::AtLeastOnce)");
-		outbound.deliveryHandler = handler;
+		deliveryHandler.handler = handler;
 	}
 
 
@@ -324,7 +349,7 @@ public:
 			return ResultStatus::noConnection;
 		}
 
-		if (outbound.IsEmpty()) {
+		if (sessionStore.GetOutboundCount() == 0U) {
 			return ResultStatus::ok;
 		}
 
@@ -340,7 +365,7 @@ public:
 				return ResultStatus::noConnection;
 			}
 
-			if (outbound.IsEmpty()) {
+			if (sessionStore.GetOutboundCount() == 0U) {
 				return ResultStatus::ok;
 			}
 
@@ -588,26 +613,35 @@ private:
 	}
 
 
+	// Writes bytes within writeTimeoutMs, and keeps the time of the last write. It does not close the connection on a failure: the caller does.
+	ResultStatus Transmit(std::span<const uint8> bytes) {
+		ResultStatus status = transport.Write(bytes, writeTimeoutMs);
+		if (status == ResultStatus::ok) {
+			lastSendMs = Now();
+		}
+
+		return status;
+	}
+
+
 	// Writes bytes within writeTimeoutMs. A failure closes the connection and returns the error. A success is the time of the last write.
 	ResultStatus Send(std::span<const uint8> bytes) {
-		ResultStatus status = transport.Write(bytes, writeTimeoutMs);
+		ResultStatus status = Transmit(bytes);
 		if (status != ResultStatus::ok) {
 			return CloseConnection(status);
 		}
 
-		lastSendMs = Now();
 		return ResultStatus::ok;
 	}
 
 
 	// Closes the transport, drops the connection state, the receive buffer and the subscriptions, and returns the reason. Every path that ends
-	// the connection goes through it, so the table is empty for every connection (the caller subscribes again after Connect). The QoS 1 and
-	// QoS 2 entries still in flight are then reported with noConnection and freed (ReportInFlight), because no PUBACK or PUBCOMP can come on a
-	// closed connection.
+	// the connection goes through it, so the table is empty for every connection (the caller subscribes again after Connect).
 	//
-	// The inbound table of QoS 2 is cleared too. Without a session store nothing survives the connection, so a PUBLISH that the server sends
-	// after a reconnect is a new message (MQTT 3.1.1 section 4.1). The session store of a later part keeps this table across the connection
-	// instead of clearing it here.
+	// The session store decides what survives the close (ClientSessionStore.h, rule 7). With keepsSession false, which is the default, the
+	// outbound entries still in flight are reported with noConnection and freed (ReportInFlight), because no PUBACK or PUBCOMP can come on a
+	// closed connection, and then the store is cleared, the inbound identifiers too: nothing survives the connection, so a PUBLISH that the
+	// server sends after a reconnect is a new message (MQTT 3.1.1 section 4.1).
 	ResultStatus CloseConnection(ResultStatus reason) {
 		transport.Close();
 		connected = false;
@@ -617,12 +651,12 @@ private:
 			subscriptions.Clear();
 		}
 
-		if constexpr (qualityTwoBuilt) {
-			inbound.Clear();
-		}
+		if constexpr (!SessionStoreType::keepsSession) {
+			if constexpr (qualityOneBuilt) {
+				ReportInFlight();
+			}
 
-		if constexpr (qualityOneBuilt) {
-			ReportInFlight();
+			sessionStore.Clear();
 		}
 
 		return reason;
@@ -1012,13 +1046,12 @@ private:
 	// A close from a handler sends no PUBREC, and the stored identifier does not outlive the close, since CloseConnection clears the table.
 	ResultStatus HandleExactlyOncePublish(const PublishPacket& received) {
 		uint16 identifier = received.packetIdentifier;
-		if (inbound.FindIdentifier(identifier) == inboundCount) {
-			std::size_t index = inbound.FindFreeEntry();
-			if (index == inboundCount) {
-				return CloseConnection(ResultStatus::filled);
+		if (!sessionStore.HasInbound(identifier)) {
+			ResultStatus added = sessionStore.AddInbound(identifier);
+			if (added != ResultStatus::ok) {
+				return CloseConnection(added);
 			}
 
-			inbound.identifiers[index] = identifier;
 			Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
 			DispatchMessage(message);
 		}
@@ -1041,11 +1074,7 @@ private:
 		}
 
 		uint16 identifier = release.Value().packetIdentifier;
-		std::size_t index = inbound.FindIdentifier(identifier);
-		if (index != inboundCount) {
-			inbound.Free(index);
-		}
-
+		sessionStore.RemoveInbound(identifier);
 		return SendPublishResponse(PacketType::PublishComplete, identifier);
 	}
 
@@ -1078,18 +1107,18 @@ private:
 		}
 
 		uint16 identifier = acknowledge.Value().packetIdentifier;
-		std::size_t index = outbound.FindIdentifier(identifier);
-		if (index == inFlightCount) {
+		std::optional<OutboundState> state = sessionStore.GetOutboundState(identifier);
+		if (!state.has_value()) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
 
 		if constexpr (qualityTwoBuilt) {
-			if (outbound.states.Get(index) != InFlightState::AwaitingAcknowledge) {
+			if (state.value() != OutboundState::AwaitingAcknowledge) {
 				return CloseConnection(ResultStatus::protocolError);
 			}
 		}
 
-		outbound.Free(index);
+		sessionStore.RemoveOutbound(identifier);
 		NotifyDelivery(identifier, ResultStatus::ok);
 		return ResultStatus::ok;
 	}
@@ -1108,16 +1137,16 @@ private:
 		}
 
 		uint16 identifier = received.Value().packetIdentifier;
-		std::size_t index = outbound.FindIdentifier(identifier);
-		if (index == inFlightCount) {
+		std::optional<OutboundState> state = sessionStore.GetOutboundState(identifier);
+		if (!state.has_value()) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
 
-		if (outbound.states.Get(index) != InFlightState::AwaitingReceived) {
+		if (state.value() != OutboundState::AwaitingReceived) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
 
-		outbound.states.Set(index, InFlightState::AwaitingComplete);
+		sessionStore.SetOutboundState(identifier, OutboundState::AwaitingComplete);
 		return SendPublishResponse(PacketType::PublishRelease, identifier);
 	}
 
@@ -1133,33 +1162,43 @@ private:
 		}
 
 		uint16 identifier = complete.Value().packetIdentifier;
-		std::size_t index = outbound.FindIdentifier(identifier);
-		if (index == inFlightCount) {
+		std::optional<OutboundState> state = sessionStore.GetOutboundState(identifier);
+		if (!state.has_value()) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
 
-		if (outbound.states.Get(index) != InFlightState::AwaitingComplete) {
+		if (state.value() != OutboundState::AwaitingComplete) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
 
-		outbound.Free(index);
+		sessionStore.RemoveOutbound(identifier);
 		NotifyDelivery(identifier, ResultStatus::ok);
 		return ResultStatus::ok;
 	}
 
 
-	// Sends one PUBLISH at QoS 1 or QoS 2 and takes an entry for it (MQTT 3.1.1 sections 4.3.2 and 4.3.3). The entry's state is AwaitingAcknowledge
-	// for QoS 1, and AwaitingReceived for QoS 2 (InFlightState). The entry is looked for first, so a full table returns filled
-	// before anything is written. The head is written as Publish writes it, then the payload, and the identifier is taken into the entry only when
-	// every write has gone out: a write that fails closes the connection, and the caller has the error, so no delivery report follows for it.
-	// The identifier is chosen by TakePacketIdentifier, so it is not one that is in flight (MQTT 3.1.1 section 2.3.1).
+	// Sends one PUBLISH at QoS 1 or QoS 2 and takes an outbound entry for it (MQTT 3.1.1 sections 4.3.2 and 4.3.3). The entry's state is
+	// AwaitingAcknowledge for QoS 1, and AwaitingReceived for QoS 2 (OutboundState). The entry is added to the session store before anything is
+	// written, so a full store returns filled, or the store's outOfRange, with nothing sent. The identifier is taken back then, as nothing used it.
+	// The head is written as Publish writes it, then the payload. A write that fails takes the entry out of the store before the connection
+	// closes, so no delivery report follows that error, as the caller has the error. The identifier is chosen by TakePacketIdentifier, so it is
+	// not one that is in flight (MQTT 3.1.1 section 2.3.1).
 	Result<uint16> PublishInFlight(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality) {
-		std::size_t index = outbound.FindFreeEntry();
-		if (index == inFlightCount) {
-			return ResultStatus::filled;
+		uint16 previousIdentifier = nextPacketIdentifier;
+		uint16 identifier = TakePacketIdentifier();
+		OutboundEntry entry;
+		entry.packetIdentifier = identifier;
+		entry.quality = quality;
+		entry.state = quality == QualityOfService::ExactlyOnce ? OutboundState::AwaitingReceived : OutboundState::AwaitingAcknowledge;
+		entry.retain = retain;
+		entry.topic = topic;
+		entry.payload = payload;
+		ResultStatus status = sessionStore.AddOutbound(entry);
+		if (status != ResultStatus::ok) {
+			nextPacketIdentifier = previousIdentifier;
+			return status;
 		}
 
-		uint16 identifier = TakePacketIdentifier();
 		PublishPacket packet;
 		packet.topic = topic;
 		packet.payload = payload;
@@ -1168,26 +1207,20 @@ private:
 		packet.packetIdentifier = identifier;
 
 		Writer writer{ std::span<uint8>(sendBuffer) };
-		ResultStatus status = packet.EncodeHead(version, writer);
+		status = packet.EncodeHead(version, writer);
 		if (status != ResultStatus::ok) {
+			sessionStore.RemoveOutbound(identifier);
 			return status;
 		}
 
-		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		status = Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (status == ResultStatus::ok && !payload.empty()) {
+			status = Transmit(payload);
+		}
+
 		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		if (!payload.empty()) {
-			status = Send(payload);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-		}
-
-		outbound.identifiers[index] = identifier;
-		if constexpr (qualityTwoBuilt) {
-			outbound.states.Set(index, quality == QualityOfService::ExactlyOnce ? InFlightState::AwaitingReceived : InFlightState::AwaitingAcknowledge);
+			sessionStore.RemoveOutbound(identifier);
+			return CloseConnection(status);
 		}
 
 		return identifier;
@@ -1198,28 +1231,26 @@ private:
 	// call, so Subscribe, Unsubscribe, Poll, Connect and Flush return busy, and Publish and Disconnect are allowed. The previous value is restored,
 	// since a close can come from inside a message handler. The handler is copied first, so a SetDeliveryHandler inside it takes effect later.
 	void NotifyDelivery(uint16 identifier, ResultStatus status) {
-		if (!outbound.deliveryHandler) {
+		if (!deliveryHandler.handler) {
 			return;
 		}
 
 		bool previous = dispatching;
 		dispatching = true;
-		DeliveryHandlerType handler = outbound.deliveryHandler;
+		DeliveryHandlerType handler = deliveryHandler.handler;
 		handler(identifier, status);
 		dispatching = previous;
 	}
 
 
-	// Frees every entry that is still in flight, in either state, and reports each one with noConnection (MQTT 3.1.1 sections 4.3.2 and 4.3.3). It
-	// is called by CloseConnection after the connection state is reset, so no PUBACK or PUBCOMP can arrive for these entries and a Publish from the
-	// handler gets noConnection.
+	// Frees every outbound entry that is still in flight, in either state, in the order the store keeps them, and reports each one with noConnection
+	// (MQTT 3.1.1 sections 4.3.2 and 4.3.3). It is called by CloseConnection after the connection state is reset, so no PUBACK or PUBCOMP can arrive
+	// for these entries and a Publish from the handler gets noConnection. Each entry is removed before its report.
 	void ReportInFlight() {
-		for (std::size_t index = 0U; index < inFlightCount; index++) {
-			uint16 identifier = outbound.identifiers[index];
-			if (identifier != 0U) {
-				outbound.Free(index);
-				NotifyDelivery(identifier, ResultStatus::noConnection);
-			}
+		while (sessionStore.GetOutboundCount() > 0U) {
+			uint16 identifier = sessionStore.GetOutbound(0U).packetIdentifier;
+			sessionStore.RemoveOutbound(identifier);
+			NotifyDelivery(identifier, ResultStatus::noConnection);
 		}
 	}
 
@@ -1234,7 +1265,7 @@ private:
 			uint16 identifier = nextPacketIdentifier;
 			nextPacketIdentifier = identifier == 0xFFFFU ? static_cast<uint16>(1U) : static_cast<uint16>(identifier + 1U);
 			if constexpr (qualityOneBuilt) {
-				if (outbound.FindIdentifier(identifier) != inFlightCount) {
+				if (sessionStore.GetOutboundState(identifier).has_value()) {
 					continue;
 				}
 			}

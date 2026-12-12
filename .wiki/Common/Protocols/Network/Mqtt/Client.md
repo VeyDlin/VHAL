@@ -13,6 +13,7 @@ Header: `#include <Protocols/Network/Mqtt/Client.h>`, with `ClientBuilder.h` and
 - [Subscribing](#subscribing)
 - [Quality of Service 1](#quality-of-service-1)
 - [Quality of Service 2](#quality-of-service-2)
+- [Session Store](#session-store)
 - [Poll and Keep-Alive](#poll-and-keep-alive)
 - [Handlers](#handlers)
 - [A Complete Example](#a-complete-example)
@@ -350,6 +351,182 @@ ResultStatus PublishCommand(SocketAdapter& adapter) {
 }
 ```
 
+## Session Store
+
+The session store keeps the state of the QoS 1 and QoS 2 messages: each outbound entry with its state, and the Packet Identifiers of the server's inbound QoS 2 messages. It is a type that satisfies the `Mqtt::ClientSessionStore` concept (`ClientSessionStore.h`). Like the transport, the check is at compile time, and the client calls the store's members by name, with no virtual call. A store that misses a member fails the build, with the message that names the concept.
+
+The concept has these members. Each rule is in the header:
+
+- `AddOutbound(entry)`, `GetOutboundState(identifier)`, `SetOutboundState(identifier, state)`, `RemoveOutbound(identifier)`: the outbound entries. An identifier 0, or one that an entry holds, is `invalidParameter`. A full store is `filled`.
+- `GetOutboundCount()` and `GetOutbound(index)`: the entries in the order they were added, which a resend after a reconnect needs (MQTT 3.1.1 section 4.6).
+- `AddInbound(identifier)`, `HasInbound(identifier)`, `RemoveInbound(identifier)`: the inbound QoS 2 identifiers.
+- `Clear()`, and `static constexpr bool keepsSession`.
+
+**The default store** is `ConnectionSessionStore<outbound, inbound>`, which is used when the builder has no `SessionStore<Store>()`. It lives for one connection: `keepsSession` is false, so a close reports each entry in flight with `noConnection` and clears the store. It keeps no copies of the topics or payloads. Its RAM is 2 bytes per outbound entry, one state byte per entry when the QoS 2 module is built, and 2 bytes per inbound identifier. A part with a count of 0 takes no RAM, and a client without QoS 1 or QoS 2 has no store.
+
+**A store of your own** is a class with the members above. It is passed to the builder with `SessionStore<Store>()`, which checks the concept, and it is used only by the QoS 1 and QoS 2 modules, so the builder refuses it with `QualityOfService()` at `AtMostOnce`. With a store of its own, the `inFlight` argument of `QualityOfService()` is ignored, and the store's own capacity rules apply. The example is a store in RAM, with four outbound entries and four inbound identifiers. A flash store keeps the same fields in its own layout instead.
+
+```cpp
+#include <Protocols/Network/Mqtt/ClientSessionStore.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <optional>
+
+
+// A session store of the user's own, in RAM. Its rules are the ones of ClientSessionStore.h.
+class SmallSessionStore {
+public:
+	static constexpr bool keepsSession = false;
+
+
+private:
+	struct Outbound {
+		uint16 identifier = 0U;
+		Mqtt::OutboundState state = Mqtt::OutboundState::AwaitingAcknowledge;
+	};
+
+	std::array<Outbound, 4U> outbound{};
+	std::array<uint16, 4U> inbound{};
+
+
+public:
+	ResultStatus AddOutbound(const Mqtt::OutboundEntry& entry) {
+		if (entry.packetIdentifier == 0U || FindOutbound(entry.packetIdentifier) != outbound.size()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		std::size_t index = GetOutboundCount();
+		if (index == outbound.size()) {
+			return ResultStatus::filled;
+		}
+
+		outbound[index] = Outbound{ entry.packetIdentifier, entry.state };
+		return ResultStatus::ok;
+	}
+
+
+	std::optional<Mqtt::OutboundState> GetOutboundState(uint16 packetIdentifier) const {
+		std::size_t index = FindOutbound(packetIdentifier);
+		if (index == outbound.size()) {
+			return std::nullopt;
+		}
+
+		return outbound[index].state;
+	}
+
+
+	void SetOutboundState(uint16 packetIdentifier, Mqtt::OutboundState state) {
+		std::size_t index = FindOutbound(packetIdentifier);
+		if (index != outbound.size()) {
+			outbound[index].state = state;
+		}
+	}
+
+
+	void RemoveOutbound(uint16 packetIdentifier) {
+		std::size_t index = FindOutbound(packetIdentifier);
+		if (index == outbound.size()) {
+			return;
+		}
+
+		for (std::size_t position = index; position + 1U < outbound.size(); position++) {
+			outbound[position] = outbound[position + 1U];
+		}
+
+		outbound[outbound.size() - 1U] = Outbound{};
+	}
+
+
+	std::size_t GetOutboundCount() const {
+		std::size_t count = 0U;
+		while (count < outbound.size() && outbound[count].identifier != 0U) {
+			count++;
+		}
+
+		return count;
+	}
+
+
+	Mqtt::OutboundEntry GetOutbound(std::size_t index) const {
+		Mqtt::OutboundEntry entry;
+		if (index < GetOutboundCount()) {
+			entry.packetIdentifier = outbound[index].identifier;
+			entry.state = outbound[index].state;
+			entry.quality = entry.state == Mqtt::OutboundState::AwaitingAcknowledge ? Mqtt::QualityOfService::AtLeastOnce : Mqtt::QualityOfService::ExactlyOnce;
+		}
+
+		return entry;
+	}
+
+
+	ResultStatus AddInbound(uint16 packetIdentifier) {
+		if (packetIdentifier == 0U || HasInbound(packetIdentifier)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		for (uint16& slot : inbound) {
+			if (slot == 0U) {
+				slot = packetIdentifier;
+				return ResultStatus::ok;
+			}
+		}
+
+		return ResultStatus::filled;
+	}
+
+
+	bool HasInbound(uint16 packetIdentifier) const {
+		for (uint16 slot : inbound) {
+			if (slot == packetIdentifier && packetIdentifier != 0U) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	void RemoveInbound(uint16 packetIdentifier) {
+		for (uint16& slot : inbound) {
+			if (slot == packetIdentifier && packetIdentifier != 0U) {
+				slot = 0U;
+			}
+		}
+	}
+
+
+	void Clear() {
+		outbound.fill(Outbound{});
+		inbound.fill(0U);
+	}
+
+
+private:
+	std::size_t FindOutbound(uint16 packetIdentifier) const {
+		if (packetIdentifier == 0U) {
+			return outbound.size();
+		}
+
+		for (std::size_t index = 0U; index < outbound.size(); index++) {
+			if (outbound[index].identifier == packetIdentifier) {
+				return index;
+			}
+		}
+
+		return outbound.size();
+	}
+};
+
+
+static_assert(Mqtt::ClientSessionStore<SmallSessionStore>, "SmallSessionStore must satisfy Mqtt::ClientSessionStore");
+```
+
+Pass it to the builder as `Mqtt::ClientBuilder().Transport<Mqtt::SocketTransport<>>().QualityOfService(Mqtt::QualityOfService::ExactlyOnce).SessionStore<SmallSessionStore>().Clock<&NowMs>()`.
+
+**Resume is not built yet.** A store with `keepsSession` true would keep the session across a close, which is Clean Session 0 and the session resume. The client refuses such a store with a build error until that part is built, and no session is resumed yet.
+
 ## Poll and Keep-Alive
 
 Incoming packets are handled by `Poll(timeoutMs)`. The application calls it in a loop:
@@ -481,6 +658,6 @@ Code that the library ships and that must run with or without an RTOS sleeps wit
 
 The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- The session store, which keeps the QoS 1 and QoS 2 state across a connection (see [Quality of Service 2](#quality-of-service-2)), with session resume.
+- Session resume (Clean Session 0), with a store that keeps the session across a connection (see [Session Store](#session-store)). The concept is in place, and the default store lives for one connection.
 - Reconnect.
 - MQTT 5.0.

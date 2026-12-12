@@ -14,6 +14,7 @@ vhal_declared(Test*.cpp
   TestClientSubscribe.cpp
   TestClientQualityOfService.cpp
   TestClientExactlyOnce.cpp
+  TestClientSessionStore.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
@@ -34,7 +35,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscriptionTable.h"
-  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/InFlightTable.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientSessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectionSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
@@ -150,6 +152,16 @@ vhal_test(TestClientQualityOfService.cpp
 # resend before the PUBREL, the PUBREL that frees an identifier, a PUBREL for an unknown identifier, a full inbound table, a Disconnect in a
 # handler, the inbound table cleared by a close, the SUBSCRIBE at QoS 2, and the sizes against the QoS 1 client.
 vhal_test(TestClientExactlyOnce.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's session store: the ClientSessionStore concept at compile time with a type that misses each member, ConnectionSessionStore on its
+# own (the order, the states, the full store, the inbound identifiers, Clear), the empty-class cases, and a client with a store of the test's
+# own that records every call: one QoS 1 and one QoS 2 flow, outbound and inbound, with the call sequence and the bytes on the wire checked
+# against a client with the default store.
+vhal_test(TestClientSessionStore.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
