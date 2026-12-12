@@ -49,7 +49,8 @@ public:
 // then cleared, as FakeTransport's FailWrite() does. Close() makes every later Accept() return noConnection.
 //
 // Every timeoutMs passed to Accept() is kept in acceptTimeouts, also for a refused Accept(). With no pending entry, Accept() returns
-// timeout at once, as it would after waiting its limit.
+// timeout, as it would after waiting its limit. With clockMs set to a fake clock, that wait advances *clockMs by its timeoutMs first, so a
+// broker's wait loop on the fake clock ends. Without it, the clock is left as it is.
 template <std::size_t Capacity = 4U>
 class FakeListener {
 public:
@@ -60,6 +61,7 @@ public:
 	std::size_t offeredCount = 0U;
 	std::size_t acceptedCount = 0U;
 	int closeCount = 0;
+	uint32* clockMs = nullptr;
 
 private:
 	bool closed = false;
@@ -92,6 +94,10 @@ public:
 		}
 
 		if (acceptedCount >= offeredCount) {
+			if (clockMs != nullptr) {
+				*clockMs += timeoutMs;
+			}
+
 			return ResultStatus::timeout;
 		}
 
