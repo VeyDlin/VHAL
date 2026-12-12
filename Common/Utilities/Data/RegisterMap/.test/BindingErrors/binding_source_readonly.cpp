@@ -1,4 +1,4 @@
-// expect: RegisterMap: a source takes no read-only step; the description gives the access
+// expect: RegisterMap: a source takes no ReadOnly or WriteOnly step; the description gives the access
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
 
 

@@ -49,7 +49,8 @@ static_assert(Motor::count == 3);
 ```
 
 The type of an entry is the type of its source (`Motor::TypeOf<Value::setpoint>` is `uint16`). The access is the source's: a
-`Variable` is writable, a `Computed` with no setter is read-only.
+`Variable` is writable, a `Computed` with no setter is read-only. `.WriteOnly()` after an entry makes its access Write: a master may
+write the value and never read it. A source with no set function cannot take it, so `WriteOnly()` on such an entry is a compile error.
 
 ## Shared form
 

@@ -50,8 +50,7 @@ using Map = RegisterMap<+[] {
 using View = ModbusView<Map>;
 
 
-// Write-only entries: a coil and a holding register that a master may write and never read. The access is set with the chain's Edit,
-// the one way the public builder reaches a write-only entry.
+// Write-only entries: a coil and a holding register that a master may write and never read. The access is set with WriteOnly().
 bool commandOn = false;
 uint16 setpoint = 0;
 uint32 commandReads = 0;
@@ -88,14 +87,8 @@ enum class AccessValue : uint16 {
 
 using AccessMap = RegisterMap<+[] {
 	return RegisterMapBuilder()
-		.Entry<AccessValue::command>(Computed(&ReadCommand, &SetCommand)).Modbus(RegisterTable::Coil, 0x0000)
-		.Edit([](auto& entry) {
-			entry.access = RegisterAccess::Write;
-		})
-		.Entry<AccessValue::setpoint>(Computed(&ReadSetpoint, &SetSetpoint)).Modbus(RegisterTable::Holding, 0x0010)
-		.Edit([](auto& entry) {
-			entry.access = RegisterAccess::Write;
-		});
+		.Entry<AccessValue::command>(Computed(&ReadCommand, &SetCommand)).WriteOnly().Modbus(RegisterTable::Coil, 0x0000)
+		.Entry<AccessValue::setpoint>(Computed(&ReadSetpoint, &SetSetpoint)).WriteOnly().Modbus(RegisterTable::Holding, 0x0010);
 }>;
 
 
@@ -229,6 +222,12 @@ int main() {
 	SIM_EXPECT(commandOn);
 	SIM_EXPECT(AccessView::ReadPackedBits(RegisterTable::Coil, 0x0000, 1, onePacked) == ResultStatus::accessError);
 	SIM_EXPECT(commandReads == commandReadsBefore);
+
+	// A holding write-only register takes a master's write, and its word read is still refused; the stored value is the one written.
+	std::array<uint16, 1> setpointWord{ 0x0042 };
+	SIM_EXPECT(AccessView::WriteWords(RegisterTable::Holding, 0x0010, setpointWord) == ResultStatus::ok);
+	SIM_EXPECT(setpoint == 0x0042);
+	SIM_EXPECT(AccessView::ReadWords(RegisterTable::Holding, 0x0010, writeOnlyWord) == ResultStatus::accessError);
 
 	return SimFinish("TestModbusView");
 }

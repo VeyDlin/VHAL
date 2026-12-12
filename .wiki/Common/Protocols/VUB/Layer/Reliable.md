@@ -233,8 +233,7 @@ The guarantees:
   case about `window` in `2^sequenceBits`.
 - After the receiver restarts, a resend of a packet passed up before the restart is passed up again.
 - The sender's restart is reported to the receiver's restart handler. A receiver's restart is not reported to the sender: nothing in the
-  stream tells it that the base was lost. The layer above restarts its own exchange after a restart that this layer reports, as
-  `CompactStreamingProtocol` does.
+  stream tells it that the base was lost. The layer above restarts its own exchange after a restart that this layer reports.
 
 ## Acknowledgements
 

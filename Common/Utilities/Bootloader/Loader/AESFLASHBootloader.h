@@ -197,7 +197,7 @@ protected:
 
 
 
-    // Handles the IV of the next image, sent before Erase (or ResetWritePos). Refused while an erase runs, while read-out
+    // Handles the IV of the next image, sent before Erase (or a stream reset). Refused while an erase runs, while read-out
     // protection or the access level forbids image changes, and in ECB mode, which has no IV
     virtual typename Base::BootloaderStatus OnSetInitializationVector(std::span<const uint8> initializationVector) override {
         if (this->IsBusy()) {

@@ -130,12 +130,12 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 		Require<"RegisterMap: a writable value needs a source with a set function">(desc.access == RegisterAccess::Read || Record::Source::kWritable);
 		Require<"RegisterMap: input registers and discrete inputs cannot take a set function">(
 			!(desc.modbus.hasModbus && (desc.modbus.table == RegisterTable::Input || desc.modbus.table == RegisterTable::Discrete) && Record::Source::kWritesThroughFunction));
-		// A shared binding's source takes no placement, range or read-only step: those are the description's. A device entry is
+		// A shared binding's source takes no placement, range or access step: those are the description's. A device entry is
 		// its own description, so its steps stand.
 		if constexpr (Shared) {
 			Require<"RegisterMap: a source takes no placement; put the Modbus step on the description">(!Record::ModbusStep::hasModbus);
 			Require<"RegisterMap: a source takes no range; put the Range step on the description">(!Record::RangeStep::hasRange);
-			Require<"RegisterMap: a source takes no read-only step; the description gives the access">(
+			Require<"RegisterMap: a source takes no ReadOnly or WriteOnly step; the description gives the access">(
 				record.access == (Record::Source::kWritable ? RegisterAccess::ReadWrite : RegisterAccess::Read));
 		}
 	}

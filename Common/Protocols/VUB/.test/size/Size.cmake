@@ -1,5 +1,5 @@
 # Measures what the VUB configurations cost on a Cortex-M4 and a Cortex-M0+ target, in bytes. Each configuration is a program made of one
-# ConfigX.cpp (or ConfigCompact.cpp for the CompactStreamingProtocol comparison), SizeMain.cpp and the baseline of its link kind
+# ConfigX.cpp, SizeMain.cpp and the baseline of its link kind
 # (BaselineStream.cpp or BaselinePacket.cpp). The baseline makes the same calls with no VUB, so the cost of a configuration is the
 # program minus its baseline. Each program is compiled with the ARM compiler at -Os with -std=c++23, -ffunction-sections,
 # -fdata-sections, -fno-exceptions and -fno-rtti, and linked with --gc-sections and the nano and nosys specs. The size tool reads text,
@@ -47,7 +47,6 @@ set(vubSizeRows
   "(i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3|BaselineStream.cpp||ConfigI.cpp|"
   "(i) sessionless, COBS, CRC-8, VUB::ReliableOf window 1, Retries 3|BaselineStream.cpp||ConfigISessionless.cpp|"
   "breakdown of (i): the same without VUB::ReliableOf|BaselineStream.cpp||ConfigIPlain.cpp|"
-  "CompactStreamingProtocol<20, 4> (bootloader use)|BaselinePacket.cpp||ConfigCompact.cpp|"
   "(j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times)|BaselineStream.cpp||ConfigJ.cpp|"
   "(k) (g) + VUB::KeepAlive (default times)|BaselineStream.cpp||ConfigK.cpp|"
   "requests responder only, CRC-16/MODBUS over COBS over stream link|ConfigRequests.cpp|-DSIZE_BASE=1 -DSIZE_ROLE=0|ConfigRequests.cpp|-DSIZE_BASE=1 -DSIZE_ROLE=1"
