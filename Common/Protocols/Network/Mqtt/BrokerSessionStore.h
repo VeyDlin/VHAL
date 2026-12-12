@@ -35,6 +35,10 @@
 //   GetInFlightMessageCount(session) const       the number of messages that are not queued. Returns std::size_t.
 //   ForEachSession(visit) const                   calls visit(std::size_t session, std::string_view clientIdentifier) for each session in use. Returns
 //                                                 void. The broker routes the messages to the sessions that are not connected with it (rule 14).
+//   keepsLastSeen                                 static constexpr bool, required with keepsSession true. True when the store keeps the last-seen
+//                                                 time of each session (rule 18). A store with false keeps no time, and SessionExpiry() refuses it.
+//   GetLastSeen(session) const                    the clock time in ms that the session was last seen at, as SetLastSeen gave it. Returns uint32.
+//   SetLastSeen(session, timeMs)                  sets that time. Returns void. A handle that is not in use does nothing.
 //
 // The rules, one by one:
 //   1. keepsSession false means the store holds nothing, and the broker never calls its members: a Clean Session 0 client gets Session Present 0,
@@ -88,6 +92,11 @@
 //      counts the messages that are not queued, which are the ones the broker's window holds after a restore (Broker.h, Sessions).
 //  17. ForEachSession visits each session in use once, in the order of the handles, with its handle and its Client Identifier (rule 3). The broker uses it to
 //      route a message to the sessions that are not connected (Broker.h, Sessions). A session is offline when no connected client holds its identifier.
+//  18. The last-seen time of a session is the broker's clock time in ms, which the broker gives with SetLastSeen at Create, at each resume, and at each
+//      close of a Clean Session 0 connection (Broker.h, Sessions). The broker reads it with GetLastSeen to expire an offline session that has been idle
+//      for the SessionExpiry() time. A store that keeps it across a reboot keeps the value, as rule 9 says for the rest. The broker's clock starts again
+//      at a reboot, so the time after a reboot is the application's concern: it may call SetLastSeen for each session after boot, through
+//      GetSessionStore(), with the time it chooses (Broker.h, Sessions). A store with keepsLastSeen false keeps no time, and GetLastSeen gives 0.
 //
 // A user's store is a class with these members, written the same way as MemoryBrokerSessionStore.h. The broker holds the store by value and builds it
 // with no argument, so the storage that the store uses is reached through a static object, not through a constructor argument:
@@ -95,6 +104,7 @@
 //   class FlashBrokerSessionStore {
 //   public:
 //       static constexpr bool keepsSession = true;
+//       static constexpr bool keepsLastSeen = true;
 //
 //       std::optional<std::size_t> Find(std::string_view clientIdentifier) const { ... }
 //       Result<std::size_t> Create(std::string_view clientIdentifier) { ... }
@@ -118,6 +128,8 @@
 //       std::size_t GetInFlightMessageCount(std::size_t session) const { ... }
 //       template <typename Visitor>
 //       void ForEachSession(Visitor&& visit) const { ... }
+//       uint32 GetLastSeen(std::size_t session) const { ... }
+//       void SetLastSeen(std::size_t session, uint32 timeMs) { ... }
 //   };
 //
 //   static_assert(Mqtt::BrokerSessionStore<FlashBrokerSessionStore>);
@@ -165,7 +177,11 @@ concept BrokerSessionStore = requires {
 	requires std::same_as<decltype(S::keepsSession), const bool>;
 } && (!S::keepsSession || requires(S& store, const S& view, std::string_view clientIdentifier, std::size_t session, std::string_view filter,
 		QualityOfService granted, uint16 packetIdentifier, void (*visit)(std::string_view, QualityOfService), void (*visitInbound)(uint16),
-		void (*visitSession)(std::size_t, std::string_view), const BrokerMessage& message, std::size_t messageHandle, BrokerMessageState state) {
+		void (*visitSession)(std::size_t, std::string_view), const BrokerMessage& message, std::size_t messageHandle, BrokerMessageState state,
+		uint32 timeMs) {
+	requires std::same_as<decltype(S::keepsLastSeen), const bool>;
+	{ view.GetLastSeen(session) } -> std::same_as<uint32>;
+	{ store.SetLastSeen(session, timeMs) } -> std::same_as<void>;
 	{ view.Find(clientIdentifier) } -> std::same_as<std::optional<std::size_t>>;
 	{ store.Create(clientIdentifier) } -> std::same_as<Result<std::size_t>>;
 	{ store.Discard(session) } -> std::same_as<void>;

@@ -304,6 +304,24 @@
 //   A store that holds more messages in flight than the window has room for is refused with CONNACK 0x03, and the session is kept as it was. The
 //   build changed between boots for that to happen: a store written with a larger window is read by a smaller one.
 //   A Clean Session 1 CONNECT discards the stored messages with the session. A close keeps the messages, as it keeps the session.
+//   The authorizer on the resume (MQTT 3.9.3). With an authorizer built, each stored filter of a Clean Session 0 resume is checked with MaySubscribe of
+//     the Client Identifier and the filter, the call that a SUBSCRIBE makes. A refused filter gets no pool entry, so it does not get messages. Once the
+//     restore has succeeded, the refused filter is removed from the store, and counted in subscribePolicyRefusals. The store is not changed during a walk
+//     of it, so each refused filter is removed after a walk, and the walk runs again for the next one (RemoveRefusedSubscriptions). A restore that fails
+//     removes nothing. A refused filter does not refuse the CONNECT: Session Present is still 1, and the other filters work. A queued message that a
+//     refused filter matched is still delivered. The broker does not know which filter matched it, and the message was authorized when it was queued.
+//   The session expiry (MQTT 3.1.2.4, which allows a server to discard session state by an automated response to defined conditions). SessionExpiry(ms)
+//     in the builder, with a store that keeps the last-seen times (BrokerSessionStore.h, rule 18). A session is expired when it is offline, that is, no
+//     connected client holds its identifier, and its last-seen time is ms or more in the past, by the wrap-safe difference of Ticks.h. The last-seen time
+//     is set at Create, at each resume and at each close of a Clean Session 0 connection. The expired sessions are discarded when Create finds the store
+//     full, and then Create is tried once more, and in Poll at most once per sessionScanIntervalMs, which is a quarter of ms and at least one second.
+//     A resume of a session that has expired, but has not been discarded yet, discards it, so the CONNECT is a new session with Session Present 0. A
+//     session that is not expired is never evicted: with no room and no expired session, the CONNACK is 0x03 as before. Without SessionExpiry() nothing
+//     expires, and the store is never given a time. The discards are counted in sessionsExpired, which is in Statistics only with SessionExpiry().
+//     With an authenticator, the number of sessions is bounded by the credentials, since StaticCredentials binds each one to a Client Identifier
+//     (BrokerAuthentication.h). Without one, any client can fill the store with identifiers, and the store stays full until sessions expire.
+//     A store that survives a reboot keeps the times as well. The broker's clock starts again at a reboot, so the application calls SetLastSeen for
+//     each session after boot, through GetSessionStore(), with the time it chooses.
 //
 // The routing and the receive buffer. ReceiveFromSlot reads the publisher's PUBLISH from its PacketReceiver. The head (fixed header
 // and topic) is encoded once into the shared send buffer, and each subscriber gets the head from there and then the payload written
@@ -508,6 +526,38 @@ template <typename BuilderType>
 inline constexpr bool BrokerKeepsSessions = BuilderType::SessionStoreType::keepsSession;
 
 
+// True when the builder has SessionExpiry(), which is set in its settings (BrokerBuilder.h).
+template <auto build>
+inline constexpr bool BrokerHasSessionExpiry = build().GetSettings().sessionExpiryEnabled;
+
+
+// The count of the sessions that the expiry discarded (Sessions). It is in Statistics only when the builder has SessionExpiry(), so a broker without it
+// has the same size as before the module.
+struct SessionExpiryStatistics {
+	uint32 sessionsExpired = 0U;
+};
+
+
+struct NoSessionExpiryStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerSessionExpiryStatistics = std::conditional_t<Enabled, SessionExpiryStatistics, NoSessionExpiryStatistics>;
+
+
+// The clock time of the last scan for expired sessions (Poll). It is a field only with SessionExpiry(), and it takes no space without it.
+template <bool Enabled>
+struct BrokerSessionExpiryState {
+};
+
+
+template <>
+struct BrokerSessionExpiryState<true> {
+	uint32 lastScanMs = 0U;
+};
+
+
 // The stored session of a connection: the handle that the store gave, and whether the connection is attached to it. It is attached while a Clean
 // Session 0 connection is up, and the store keeps the session after the close. Without a store that keeps sessions it is an empty class.
 template <bool Enabled>
@@ -612,7 +662,8 @@ public:
 	// file gives. With a retained store, the counts of the retained messages are added to these (RetainedStatistics).
 	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>>,
 		BrokerAuthenticationStatistics<BrokerHasAuthenticator<decltype(build())>>, BrokerAuthorizationStatistics<BrokerHasAuthorizer<decltype(build())>>,
-		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>>, BrokerQualityOfServiceTwoStatistics<BrokerHasQualityOfServiceTwo<build>>, BrokerSessionStatistics<BrokerKeepsSessions<decltype(build())>> {
+		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>>, BrokerQualityOfServiceTwoStatistics<BrokerHasQualityOfServiceTwo<build>>, BrokerSessionStatistics<BrokerKeepsSessions<decltype(build())>>,
+		BrokerSessionExpiryStatistics<BrokerHasSessionExpiry<build>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -651,6 +702,9 @@ private:
 	using SessionStoreType = typename BuilderType::SessionStoreType;
 	static constexpr bool sessionEnabled = BrokerKeepsSessions<BuilderType>;
 
+	// The session expiry (Sessions). It needs a store that keeps sessions, which the builder checks, and it is off without SessionExpiry().
+	static constexpr bool sessionExpiryEnabled = sessionEnabled && BrokerHasSessionExpiry<build>;
+
 	static constexpr BuilderType builder = build();
 	static constexpr bool checked = BuilderType::Check();
 	static_assert(checked, "MQTT: the broker builder was not checked");
@@ -667,6 +721,10 @@ private:
 	static constexpr bool willEnabled = settings.willEnabled;
 	static constexpr std::size_t maxWillTopicLength = settings.maxWillTopicLength;
 	static constexpr std::size_t maxWillPayloadBytes = settings.maxWillPayloadBytes;
+	static constexpr uint32 sessionExpiryMs = settings.sessionExpiryMs;
+
+	// The interval of the scan for expired sessions in Poll: a quarter of the expiry time, and not below one second, so the scan costs little (Sessions).
+	static constexpr uint32 sessionScanIntervalMs = std::max<uint32>(sessionExpiryMs / 4U, 1000U);
 	using WillStorageType = BrokerWillStorage<willEnabled, maxWillTopicLength, maxWillPayloadBytes>;
 	static constexpr bool qualityOfServiceEnabled = BrokerHasQualityOfService<build>;
 	static constexpr bool qualityOfServiceTwoEnabled = BrokerHasQualityOfServiceTwo<build>;
@@ -760,6 +818,9 @@ private:
 	// The sessions of the Clean Session 0 clients (BrokerSessionStore.h). Without SessionStore<Store>() it is the empty NoBrokerSessionStore.
 	[[no_unique_address]] SessionStoreType sessionStore{};
 
+	// The clock time of the last scan for expired sessions. It takes no space without SessionExpiry().
+	[[no_unique_address]] BrokerSessionExpiryState<sessionExpiryEnabled> expiry{};
+
 	// The handler of SetMessageHandler, and whether it is running. Poll and Close return busy while it runs (see the comment of the file).
 	Callback::Function<void(const Message&)> messageHandler{};
 	bool dispatching = false;
@@ -771,6 +832,9 @@ private:
 
 public:
 	explicit Broker(ListenerType& listenerRef) : listener(listenerRef) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
 	}
 
 
@@ -963,6 +1027,11 @@ private:
 				CloseSlot(index, CloseCause::timeout);
 				handled = true;
 			}
+		}
+
+		// The expired sessions are discarded at most once per sessionScanIntervalMs (Sessions). It runs at a safe point, with no packet held.
+		if constexpr (sessionExpiryEnabled) {
+			ExpireIdleSessions();
 		}
 
 		// Safe point 2: the timers have run, and no packet is held.
@@ -1395,7 +1464,7 @@ private:
 
 
 	// The index of an identifier in the slot's in-flight table, or the count of the table when it is not there.
-	static std::size_t FindInFlight(const InFlightStorageType& table, uint16 identifier) {
+	static std::size_t FindInFlight(const InFlightStorageType& table, uint16 identifier) requires qualityOfServiceEnabled {
 		for (std::size_t position = 0U; position < table.count; position++) {
 			if (table.identifiers[position] == identifier) {
 				return position;
@@ -1432,7 +1501,7 @@ private:
 
 	// Frees the entry at position of the in-flight table. The last entry takes its place, so the order of the table is not kept, and nothing else
 	// depends on it. Its state moves with it.
-	static void RemoveInFlightAt(InFlightStorageType& table, std::size_t position) {
+	static void RemoveInFlightAt(InFlightStorageType& table, std::size_t position) requires qualityOfServiceEnabled {
 		table.count--;
 		table.identifiers[position] = table.identifiers[table.count];
 		SetStateOf(table, position, StateOf(table, table.count));
@@ -1443,7 +1512,7 @@ private:
 	// back to 1, and skips the identifiers still in flight. The caller has checked that the window has room, so a free identifier exists, and
 	// the identifier is put in the table, where it stays until its PUBACK or PUBCOMP, or the close of the slot. A QoS 1 entry starts as
 	// awaitingAcknowledge, and a QoS 2 entry as awaitingReceived (section 4.3.3).
-	uint16 TakePacketIdentifier(std::size_t index, QualityOfService quality) {
+	uint16 TakePacketIdentifier(std::size_t index, QualityOfService quality) requires qualityOfServiceEnabled {
 		InFlightStorageType& table = slots[index].inFlight;
 		uint16 candidate = table.nextIdentifier;
 		while (FindInFlight(table, candidate) != table.count) {
@@ -1514,6 +1583,15 @@ private:
 			return ConnectReturnCode::Accepted;
 		}
 
+		// A stored session that has expired is discarded here, before the resume, since the expiry is what the stored session is kept for (Sessions).
+		if constexpr (sessionExpiryEnabled) {
+			if (stored.has_value() && IsSessionExpired(*stored, identifier, Now())) {
+				sessionStore.Discard(*stored);
+				statistics.sessionsExpired++;
+				stored.reset();
+			}
+		}
+
 		if (stored.has_value()) {
 			if (!RestoreSession(index, *stored)) {
 				statistics.sessionsRefused++;
@@ -1524,10 +1602,14 @@ private:
 			attachment.attached = true;
 			sessionPresent = true;
 			statistics.sessionsResumed++;
+			if constexpr (sessionExpiryEnabled) {
+				sessionStore.SetLastSeen(*stored, Now());
+			}
+
 			return ConnectReturnCode::Accepted;
 		}
 
-		Result<std::size_t> created = sessionStore.Create(identifier);
+		Result<std::size_t> created = CreateStoredSession(identifier);
 		if (created.IsErr()) {
 			statistics.sessionsRefused++;
 			return ConnectReturnCode::ServerUnavailable;
@@ -1536,7 +1618,26 @@ private:
 		attachment.handle = created.Value();
 		attachment.attached = true;
 		statistics.sessionsCreated++;
+		if constexpr (sessionExpiryEnabled) {
+			sessionStore.SetLastSeen(created.Value(), Now());
+		}
+
 		return ConnectReturnCode::Accepted;
+	}
+
+
+	// Creates the stored session of an identifier. When the store is full, and the expiry is on, the expired sessions are discarded first and Create
+	// is tried once more (Sessions). Without the expiry the store's answer is the answer.
+	Result<std::size_t> CreateStoredSession(std::string_view identifier) requires sessionEnabled {
+		Result<std::size_t> created = sessionStore.Create(identifier);
+		if constexpr (sessionExpiryEnabled) {
+			if (created.IsErr() && created.Error() == ResultStatus::filled) {
+				DiscardExpiredSessions(Now());
+				return sessionStore.Create(identifier);
+			}
+		}
+
+		return created;
 	}
 
 
@@ -1550,9 +1651,15 @@ private:
 
 		if (!restored) {
 			RollbackSession(index);
+			return false;
 		}
 
-		return restored;
+		// The refused filters leave the store only now, after the restore has succeeded, so a restore that fails keeps the store as it was.
+		if constexpr (authorizationEnabled) {
+			RemoveRefusedSubscriptions(index, handle);
+		}
+
+		return true;
 	}
 
 
@@ -1582,7 +1689,9 @@ private:
 	}
 
 
-	// Puts each stored subscription in a free entry of the pool for the slot. A filter longer than the pool's filter, or no free entry, fails the restore.
+	// Puts each stored subscription that the authorizer allows now in a free entry of the pool for the slot (section 3.9.3, the same check as SUBSCRIBE).
+	// A filter longer than the pool's filter, or no free entry for an allowed one, fails the restore. A filter the authorizer refuses gets no entry, and
+	// it is left for RemoveRefusedSubscriptions, which removes it from the store once the restore has succeeded (Sessions).
 	bool RestoreSubscriptions(std::size_t index, std::size_t handle) requires sessionEnabled {
 		bool restored = true;
 		sessionStore.ForEachSubscription(handle, [this, index, &restored](std::string_view filter, QualityOfService granted) {
@@ -1590,8 +1699,19 @@ private:
 				return;
 			}
 
+			if (filter.size() > subscriptionMaxFilterLength) {
+				restored = false;
+				return;
+			}
+
+			if constexpr (authorizationEnabled) {
+				if (!authorizer.MaySubscribe(IdentifierOf(index), filter)) {
+					return;
+				}
+			}
+
 			typename SubscriptionPoolType::Entry* entry = subscriptions.FindFreeEntry();
-			if (entry == nullptr || filter.size() > subscriptionMaxFilterLength) {
+			if (entry == nullptr) {
 				restored = false;
 				return;
 			}
@@ -1599,6 +1719,36 @@ private:
 			subscriptions.Store(*entry, index, filter, granted);
 		});
 		return restored;
+	}
+
+
+	// Removes from the store each filter that the authorizer refused at the restore, and counts it in subscribePolicyRefusals (MQTT 3.9.3). After
+	// RestoreSubscriptions, the pool holds the allowed filters of the slot, so a stored filter without an entry is a refused one. The store is not
+	// changed during a walk: the walk finds the first refused filter and copies it out, the store removes it after the walk, and the walk runs again
+	// until none is left. So a store with k refused filters is walked k + 1 times. Each filter fits the pool, since the restore checked the length first.
+	// A refused filter does not refuse the CONNECT, and its queued messages are still delivered (Sessions).
+	void RemoveRefusedSubscriptions(std::size_t index, std::size_t handle) requires (sessionEnabled && authorizationEnabled) {
+		std::array<char, subscriptionMaxFilterLength> refused{};
+		while (true) {
+			bool found = false;
+			std::size_t refusedLength = 0U;
+			sessionStore.ForEachSubscription(handle, [this, index, &found, &refused, &refusedLength](std::string_view filter, QualityOfService granted) {
+				static_cast<void>(granted);
+				if (found || subscriptions.FindEntry(index, filter) != nullptr) {
+					return;
+				}
+
+				found = true;
+				refusedLength = filter.size();
+				std::copy(filter.begin(), filter.end(), refused.begin());
+			});
+			if (!found) {
+				break;
+			}
+
+			sessionStore.RemoveSubscription(handle, std::string_view(refused.data(), refusedLength));
+			statistics.subscribePolicyRefusals++;
+		}
 	}
 
 
@@ -1631,6 +1781,67 @@ private:
 		subscriptions.RemoveSlot(index);
 		ClearInbound(index);
 		ClearInFlight(index);
+	}
+
+
+	// True when the stored session of the identifier is offline and idle for the expiry time (Sessions). It is offline when no connected client holds
+	// its identifier, and it is idle when now is sessionExpiryMs or more after its last-seen time. The difference is the wrap-safe check of Ticks.h.
+	bool IsSessionExpired(std::size_t session, std::string_view identifier, uint32 now) const requires sessionExpiryEnabled {
+		return !IsOnline(identifier) && Ticks::Elapsed(now, sessionStore.GetLastSeen(session), sessionExpiryMs);
+	}
+
+
+	// True when a connected client holds the identifier. A slot that waits for its CONNECT, or whose will waits for its publication, is not connected.
+	bool IsOnline(std::string_view identifier) const requires sessionExpiryEnabled {
+		for (std::size_t index = 0U; index < maxClients; index++) {
+			if (slots[index].state == SlotState::connected && IdentifierOf(index) == identifier) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// Runs the scan for expired sessions when its interval has passed (Sessions). It is called from Poll, at the safe point of each pass.
+	void ExpireIdleSessions() requires sessionExpiryEnabled {
+		uint32 now = Now();
+		if (!Ticks::Elapsed(now, expiry.lastScanMs, sessionScanIntervalMs)) {
+			return;
+		}
+
+		expiry.lastScanMs = now;
+		DiscardExpiredSessions(now);
+	}
+
+
+	// Discards every expired session. It discards one session per walk of the store, since a walk may not change the store, so the cost is a walk for
+	// each session that it discards.
+	void DiscardExpiredSessions(uint32 now) requires sessionExpiryEnabled {
+		while (DiscardOneExpiredSession(now)) {
+		}
+	}
+
+
+	// Discards the first expired session that the walk finds, and counts it in sessionsExpired. It returns false when no session is expired.
+	bool DiscardOneExpiredSession(uint32 now) requires sessionExpiryEnabled {
+		bool found = false;
+		std::size_t expired = 0U;
+		sessionStore.ForEachSession([this, now, &found, &expired](std::size_t session, std::string_view identifier) {
+			if (found || !IsSessionExpired(session, identifier, now)) {
+				return;
+			}
+
+			found = true;
+			expired = session;
+		});
+		if (!found) {
+			return false;
+		}
+
+		sessionStore.Discard(expired);
+		statistics.sessionsExpired++;
+		return true;
 	}
 
 
@@ -1948,7 +2159,7 @@ private:
 	// PUBREC is sent (the table bounds the messages that wait for their PUBREL, since section 3.1.1 has no receive maximum). A refused message is still
 	// stored and answered, so its resend is not routed either (MQTT-3.3.5-2). A close during routing (the publisher's own subscription failing) leaves
 	// no PUBREC, since the connection is no longer connected.
-	void HandleExactlyOncePublish(std::size_t index, const PublishPacket& publish) {
+	void HandleExactlyOncePublish(std::size_t index, const PublishPacket& publish) requires qualityOfServiceTwoEnabled {
 		uint16 identifier = publish.packetIdentifier;
 		if (FindInbound(index, identifier) == inFlightPerClient) {
 			std::size_t freePosition = FindFreeInbound(index);
@@ -2015,7 +2226,7 @@ private:
 
 
 	// The position of an identifier in the slot's inbound table, or inFlightPerClient when it is not there. Only the QoS 2 module calls it.
-	std::size_t FindInbound(std::size_t index, uint16 identifier) const {
+	std::size_t FindInbound(std::size_t index, uint16 identifier) const requires qualityOfServiceTwoEnabled {
 		const std::array<uint16, inFlightPerClient>& identifiers = slots[index].inbound.identifiers;
 		for (std::size_t position = 0U; position < inFlightPerClient; position++) {
 			if (identifiers[position] == identifier) {
@@ -2028,7 +2239,7 @@ private:
 
 
 	// The position of a free entry of the slot's inbound table, or inFlightPerClient when every entry is in use. A free entry is 0.
-	std::size_t FindFreeInbound(std::size_t index) const {
+	std::size_t FindFreeInbound(std::size_t index) const requires qualityOfServiceTwoEnabled {
 		const std::array<uint16, inFlightPerClient>& identifiers = slots[index].inbound.identifiers;
 		for (std::size_t position = 0U; position < inFlightPerClient; position++) {
 			if (identifiers[position] == 0U) {
@@ -2236,7 +2447,7 @@ private:
 	// MQTT-3.3.1-11). A store that refuses the message counts a miss. The spec lets a server drop a QoS 0 message that it cannot keep, and the
 	// older message of the topic goes with it (MQTT-3.3.1-7). It does not let a server drop a QoS 1 message (MQTT-3.3.1-5), so a store must be
 	// sized for the QoS 1 messages that it gets (RetainedStore.h, rule 5). The message is routed in either case.
-	void StoreRetained(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) {
+	void StoreRetained(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) requires retainedEnabled {
 		std::size_t countBefore = retained.GetCount();
 		ResultStatus status = retained.Store(topic, payload, quality);
 		if (status != ResultStatus::ok) {
@@ -2254,7 +2465,7 @@ private:
 	// Sends the retained messages that match a filter the slot was granted, in the order that the store holds them (MQTT-3.3.1-6 and
 	// MQTT-3.8.4-3). Each goes at the lower of its stored QoS and the grant of the filter. It returns false when a write failed, and the slot is
 	// then closed.
-	bool SendRetainedMatching(std::size_t index, std::string_view filter, QualityOfService granted) {
+	bool SendRetainedMatching(std::size_t index, std::string_view filter, QualityOfService granted) requires retainedEnabled {
 		std::size_t count = retained.GetCount();
 		for (std::size_t position = 0U; position < count; position++) {
 			RetainedMessage message = retained.Get(position);
@@ -2270,7 +2481,7 @@ private:
 	// Sends one retained message to a slot at the QoS it is due, with RETAIN 1, since it is sent because of a new subscription (MQTT-3.3.1-8). A
 	// message whose whole packet does not fit MaxPacketSize at that QoS is skipped and counted. A message that the window of the slot has no room
 	// for is not sent, and it is counted in messagesWindowFull. A write that fails closes the slot, and the return value is false then.
-	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message, QualityOfService quality) {
+	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message, QualityOfService quality) requires retainedEnabled {
 		if (CheckMessageSize(message.topic, message.payload, quality) != ResultStatus::ok) {
 			statistics.retainedSkipped++;
 			return true;
@@ -2531,7 +2742,14 @@ private:
 
 		subscriptions.RemoveSlot(index);
 		if constexpr (sessionEnabled) {
-			// The store keeps the session of a Clean Session 0 connection after the close (MQTT-3.1.2-4). Only the attachment is dropped here.
+			// The store keeps the session of a Clean Session 0 connection after the close (MQTT-3.1.2-4). Only the attachment is dropped here, and
+			// the close is the time the session starts to be idle, for the expiry (Sessions).
+			if constexpr (sessionExpiryEnabled) {
+				if (slot.attachment.attached) {
+					sessionStore.SetLastSeen(slot.attachment.handle, Now());
+				}
+			}
+
 			slot.attachment.attached = false;
 		}
 
@@ -2554,7 +2772,7 @@ private:
 	// Decides what a closing slot does with its will (MQTT-3.1.2-8, MQTT-3.1.2-10, MQTT-3.14.4-3). A DISCONNECT discards the will, and it is
 	// counted. Close() drops it without a count, since the application's shutdown publishes nothing. Any other close keeps the will for its
 	// publication, and it returns true then. A slot without a will has nothing to settle.
-	bool SettleWill(std::size_t index, CloseCause cause) {
+	bool SettleWill(std::size_t index, CloseCause cause) requires willEnabled {
 		WillStorageType& storage = slots[index].will;
 		if (!storage.present) {
 			return false;
@@ -2613,7 +2831,7 @@ private:
 	// subscriber at the lower of the will's QoS and its grant.
 	// The slot is freed last, so the will's bytes stay valid during the handler and the routing. The routing cannot refuse the size: the will came
 	// in a CONNECT that fit MaxPacketSize, and a PUBLISH with the same topic and payload is shorter than that CONNECT.
-	void PublishWill(std::size_t index) {
+	void PublishWill(std::size_t index) requires willEnabled {
 		WillStorageType& storage = slots[index].will;
 		std::string_view topic(storage.topic.data(), storage.topicLength);
 		std::span<const uint8> payload(storage.payload.data(), storage.payloadLength);
@@ -2647,7 +2865,7 @@ private:
 
 	// Copies the will of an accepted CONNECT into the slot. The CONNECT's fields are views into the receive buffer, which is released after the
 	// packet, so they are copied here. The caller has checked that the will fits (WillFitsStorage).
-	void CopyWill(std::size_t index, const Will& will) {
+	void CopyWill(std::size_t index, const Will& will) requires willEnabled {
 		WillStorageType& storage = slots[index].will;
 		std::copy(will.topic.begin(), will.topic.end(), storage.topic.begin());
 		storage.topicLength = will.topic.size();

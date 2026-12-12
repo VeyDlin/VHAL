@@ -94,7 +94,19 @@ struct BrokerSettings {
 	// that one client may have waiting for PUBREL, its inbound table. A message for a client whose window is full is not sent to it (see Broker.h).
 	// Used only when the QoS 1 module is on, and the inbound table only with the QoS 2 module. Default 4, from 1 to 65535.
 	std::size_t inFlightPerClient = 4U;
+
+	// Whether the session expiry is on. SessionExpiry() sets it. Off by default, and then no session is ever discarded for being idle (Broker.h).
+	bool sessionExpiryEnabled = false;
+
+	// The time a disconnected session may be idle before it is discarded, in milliseconds. It is read only when sessionExpiryEnabled is set.
+	uint32 sessionExpiryMs = 0U;
 };
+
+
+// True when the store is one that keeps the last-seen time of its sessions as well: the store keeps sessions (keepsSession) and it keeps their times
+// (keepsLastSeen, BrokerSessionStore.h, rule 18). A store that does not keep sessions has no keepsLastSeen, and the check is false for it.
+template <typename Store>
+concept KeepsSessionTimes = Store::keepsSession && Store::keepsLastSeen;
 
 
 // The builder itself. ListenerKind is void until Listener<T>() is called, ClockFn is nullptr until Clock<Fn>() is called, RetainedKind is
@@ -188,7 +200,25 @@ public:
 	constexpr BrokerBuilder<ListenerKind, ClockFn, RetainedKind, AuthenticatorKind, AuthorizerKind, Store> SessionStore() const {
 		Require<"MQTT: SessionStore<T>() needs a type that satisfies Mqtt::BrokerSessionStore: keepsSession, and with it Find, Create, Discard, AddSubscription, RemoveSubscription, ForEachSubscription, HoldInbound, ReleaseInbound, IsInboundHeld and ForEachInbound of BrokerSessionStore.h">(
 			Mqtt::BrokerSessionStore<Store>);
+		Require<"MQTT: SessionExpiry() is set, and this store cannot expire its sessions: SessionStore<T>() needs a store with keepsLastSeen true (BrokerSessionStore.h, rule 18)">(
+			!settings.sessionExpiryEnabled || Mqtt::KeepsSessionTimes<Store>);
 		return BrokerBuilder<ListenerKind, ClockFn, RetainedKind, AuthenticatorKind, AuthorizerKind, Store>(settings);
+	}
+
+
+	// The session expiry (MQTT 3.1.1 section 3.1.2.4, and Sessions in Broker.h): a session of a Clean Session 0 client that is offline and idle for
+	// disconnectedMs is discarded. It is off by default. It needs a store that keeps the last-seen times (KeepsSessionTimes), so it is refused with
+	// the empty store and with a store that keeps no times, and it is refused with 0, which would expire every session at once. It comes after
+	// SessionStore<T>(), since the store it checks is the one given by then. A SessionStore<T>() after it is checked too, so a later store without the
+	// times is refused as well.
+	constexpr BrokerBuilder SessionExpiry(uint32 disconnectedMs) const {
+		Require<"MQTT: SessionExpiry() needs a store that keeps sessions and their last-seen times: SessionStore<T>() with a store that has keepsSession and keepsLastSeen true (BrokerSessionStore.h)">(
+			Mqtt::KeepsSessionTimes<SessionStoreKind>);
+		Require<"MQTT: SessionExpiry() needs a disconnectedMs above 0: a session that expires at once is not kept">(disconnectedMs >= 1U);
+		BrokerBuilder next = *this;
+		next.settings.sessionExpiryEnabled = true;
+		next.settings.sessionExpiryMs = disconnectedMs;
+		return next;
 	}
 
 

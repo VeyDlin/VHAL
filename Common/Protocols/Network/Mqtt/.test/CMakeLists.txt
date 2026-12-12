@@ -18,6 +18,7 @@ vhal_declared(Test*.cpp
   TestClientSessionStore.cpp
   TestClientResume.cpp
   TestClientReconnect.cpp
+  TestClientInstantiation.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
@@ -28,7 +29,9 @@ vhal_declared(Test*.cpp
   TestBrokerExactlyOnce.cpp
   TestBrokerSessionStore.cpp
   TestBrokerSession.cpp
-  TestBrokerSessionQueue.cpp)
+  TestBrokerSessionQueue.cpp
+  TestBrokerSessionGuard.cpp
+  TestBrokerInstantiation.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -214,6 +217,19 @@ vhal_test(TestClientReconnect.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The client's explicit instantiation, template class Mqtt::Client<build>, for every module off, each module on alone (subscriptions, QoS 1,
+# QoS 2, the session store with QoS 1, reconnect) and everything on. The file must compile for each one; the check constructs the client with
+# every module off. The builders are named variables, so their lambdas are compiled even at -O0, and the Require calls in them then reach
+# CompileTimeError, which is declared and never defined (Utilities/CompileTime/Require.h). At -O1 those calls fold away and nothing links to it.
+# The checks are compile-time checks, so the level changes only the code the test links, not what it proves.
+vhal_test(TestClientInstantiation.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+  OPTIONS
+    -O1)
+
 # The broker core over FakeListener and a fake clock: the accept limit, the CONNACK codes and the CONNECT rules (level 3, the empty and the long
 # identifiers, the assigned identifiers, the takeover, a first or second packet that is wrong), the connect timeout, the keep-alive at 1.5 times
 # its Keep Alive and not before, PINGREQ, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot, Poll(0), the idle wait as
@@ -323,6 +339,28 @@ vhal_test(TestBrokerSessionQueue.cpp
     "${VHAL_ROOT}/Periphery")
 
 # The builders: a snippet per compile-time error of ClientBuilder, BrokerBuilder and Subscribe without a table.
+# The restore check and the session expiry of the broker's session store: a refused stored filter is not restored, is removed and is counted, the expiry at
+# its time and not before with Create and the Poll scan, a connected session never expires, a resume restarts the idle time, and the clock wraps past 2^32
+# during the wait, with the sizes of the brokers with the module off.
+vhal_test(TestBrokerSessionGuard.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's explicit instantiation, template class Mqtt::Broker<build>, for every module off, each module on alone (the retained store, the will, QoS 1,
+# QoS 2, the authenticator, the authenticator with the authorizer, the session store, the session store with the session expiry) and everything on. The
+# file must compile for each one; the check constructs the broker with every module off. The builders are named variables, so their lambdas are compiled
+# even at -O0, and the Require calls in them then reach CompileTimeError, which is declared and never defined (Utilities/CompileTime/Require.h). At -O1
+# those calls fold away and nothing links to it. The checks are compile-time checks, so the level changes only the code the test links, not what it proves.
+vhal_test(TestBrokerInstantiation.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+  OPTIONS
+    -O1)
+
 vhal_fail(BuilderErrors INCLUDES
   "${VHAL_ROOT}/Common"
   "${VHAL_TEST_DIR}/shim"
