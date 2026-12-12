@@ -47,6 +47,7 @@ Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`
 | `Topic.h` | `Topic::IsValidName`, `Topic::IsValidFilter` and `Topic::Matches` |
 | `Transport.h` | The `Connection` and `Transport` concepts |
 | `SocketTransport.h` | `SocketTransport`, a `Transport` over a `SocketAdapter` |
+| `WebSocketTransport.h` | `WebSocketTransport`, a `Transport` over `WebSocketClient`: MQTT in WebSocket binary frames (chapter 6) |
 | `Listener.h` | The `Listener` concept |
 | `SocketListener.h` | `SocketListener`, a `Listener` over a `SocketListenerAdapter` |
 | `Packet.h` | `ProtocolVersion`, `PacketType`, `QualityOfService` and `FixedHeader` |
