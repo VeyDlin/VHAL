@@ -163,3 +163,6 @@ vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Com
 
 # The wiki snippet check of the client page: the builder chain, and a complete client that subscribes, publishes and polls.
 vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Client.md)
+
+# The wiki snippet check of the broker page: the builder chain, and a complete broker over the socket listener that polls and publishes.
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Broker.md)
