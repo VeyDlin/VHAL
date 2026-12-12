@@ -4,6 +4,7 @@
 #include <Protocols/Network/WebSocket/WebSocketFrame.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Data/ByteConverter.h>
+#include <Utilities/Encoding/Utf8/Utf8.h>
 #include <Utilities/Time/Ticks.h>
 #include <array>
 #include <cstddef>
@@ -68,7 +69,7 @@ private:
 	WebSocketFrame::Opcode messageOpcode = WebSocketFrame::Opcode::continuation;
 	uint64 messageLength = 0;
 	bool messageStarted = false;
-	WebSocketFrame::Utf8Checker utf8;
+	Utf8::Validator utf8;
 
 	std::array<uint8, kRxBufferSize> rxBuffer{};
 	size_t rxPos = 0;
@@ -139,7 +140,7 @@ public:
 			return ResultStatus::noConnection;
 		}
 
-		if (!WebSocketFrame::IsValidUtf8(text)) {
+		if (!Utf8::IsValid(text)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -236,7 +237,7 @@ private:
 				messageOpcode = frame.opcode;
 				messageLength = 0;
 				messageStarted = false;
-				utf8 = WebSocketFrame::Utf8Checker();
+				utf8 = Utf8::Validator();
 			}
 
 			if (messageLength + frame.payloadLength > MaxMessageSize) {
@@ -356,7 +357,7 @@ private:
 			}
 
 			std::string_view reason(reinterpret_cast<const char*>(controlPayload.data() + 2), controlLength - 2);
-			if (!WebSocketFrame::IsValidUtf8(reason)) {
+			if (!Utf8::IsValid(reason)) {
 				FailClose(1007);
 				return;
 			}

@@ -1,6 +1,6 @@
 // Byte-exact WebSocket client tests against a scripted socket: handshake, framing, masking, fragmentation, control
 // frames, the close handshake, every protocol error, send-side fragmentation and the allocator path.
-#include "ScriptedSocket.h"
+#include "WebSocketTestFrames.h"
 #include <Utilities/Memory/IAllocator.h>
 #include <VhalCheck.h>
 #include <Protocols/Network/WebSocket/WebSocketClient.h>
@@ -19,7 +19,7 @@ static const char kDefaultHead[] =
 
 
 struct Harness {
-	ScriptedSocket socket;
+	WebSocketScriptedSocket socket;
 	TestRandom random;
 	Memory::Heap<Memory::IncrementalDefrag<8>> heap;
 	Memory::AllocatorOf<Memory::Heap<Memory::IncrementalDefrag<8>>> memory;

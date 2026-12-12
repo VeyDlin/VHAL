@@ -5,7 +5,8 @@
 // RemainingLengthDecoder reads a Variable Byte Integer one byte at a time, for bytes that arrive from a stream. IsValidString
 // checks a string against the rules that MQTT states as MUST. The 3.1.1 and 5.0 forms of these primitives are the same, except
 // for the Four Byte Integer, which only 5.0 uses, and the minimum-length rule of the Variable Byte Integer, which only 5.0 states.
-#include <Protocols/Network/WebSocket/WebSocketFrame.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Encoding/Utf8/Utf8.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
@@ -38,7 +39,7 @@ inline bool IsValidString(std::string_view text) {
 		}
 	}
 
-	return WebSocketFrame::IsValidUtf8(text);
+	return Utf8::IsValid(text);
 }
 
 
