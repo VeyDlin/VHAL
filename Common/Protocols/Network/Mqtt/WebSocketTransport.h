@@ -66,25 +66,25 @@ private:
 	static_assert(ReceiveBufferSize > 0, "WebSocketTransport: ReceiveBufferSize must be above 0");
 	static_assert(ReceiveBufferSize <= 0xFFFFFFFFU, "WebSocketTransport: ReceiveBufferSize must fit in 32 bits");
 
-	static constexpr size_t kMaxHostLength = 127;
-	static constexpr size_t kMaxPathLength = 255;
-	static constexpr size_t kUrlBufferSize = 6 + kMaxHostLength + 1 + 5 + kMaxPathLength + 1;
-	static constexpr uint16 kCloseNormal = 1000;
-	static constexpr uint16 kCloseProtocolError = 1002;
-	static constexpr uint16 kCloseUnsupportedData = 1003;
-	static constexpr uint16 kCloseMessageTooBig = 1009;
-	static constexpr std::array<std::string_view, 1> kSubprotocols = { std::string_view("mqtt") };
+	static constexpr size_t maxHostLength = 127;
+	static constexpr size_t maxPathLength = 255;
+	static constexpr size_t urlBufferSize = 6 + maxHostLength + 1 + 5 + maxPathLength + 1;
+	static constexpr uint16 closeNormal = 1000;
+	static constexpr uint16 closeProtocolError = 1002;
+	static constexpr uint16 closeUnsupportedData = 1003;
+	static constexpr uint16 closeMessageTooBig = 1009;
+	static constexpr std::array<std::string_view, 1> subprotocols = { std::string_view("mqtt") };
 
 	Adapter& adapter;
 	WebSocketClient client;
 	Callback::Function<uint32()> randomSource;
 	Callback::Function<uint32()> clockMs;
 
-	std::array<char, kMaxPathLength> path{};
+	std::array<char, maxPathLength> path{};
 	size_t pathLength = 0;
 	bool pathFits = true;
 	bool secure = false;
-	std::array<char, kUrlBufferSize> url{};
+	std::array<char, urlBufferSize> url{};
 
 	std::array<uint8, ReceiveBufferSize> receiveBuffer{};
 	size_t receiveReadPosition = 0;
@@ -92,7 +92,7 @@ private:
 	// Set by a callback or by the Poll that failed. Read returns it after the buffered bytes, and it stays set until Open or Close.
 	ResultStatus failure = ResultStatus::ok;
 	// The close code that ends the connection when failure is set while the connection is still open.
-	uint16 failureCloseCode = kCloseNormal;
+	uint16 failureCloseCode = closeNormal;
 
 
 public:
@@ -110,7 +110,7 @@ public:
 		, client(adapterRef, memoryRef)
 		, randomSource(randomSourceFunction)
 		, clockMs(clockSource) {
-		pathFits = pathText.size() <= kMaxPathLength;
+		pathFits = pathText.size() <= maxPathLength;
 		pathLength = pathFits ? pathText.size() : static_cast<size_t>(0);
 		if (pathLength > 0) {
 			std::memcpy(path.data(), pathText.data(), pathLength);
@@ -140,12 +140,12 @@ public:
 		}
 
 		failure = ResultStatus::ok;
-		failureCloseCode = kCloseNormal;
+		failureCloseCode = closeNormal;
 		receiveReadPosition = 0;
 		receiveLength = 0;
 
 		WebSocketClient::ConnectOptions options;
-		options.subprotocols = kSubprotocols;
+		options.subprotocols = subprotocols;
 		options.randomSource = randomSource;
 		options.clockMs = clockMs;
 		options.connectTimeoutMs = adapter.GetParameters().connectTimeoutMs;
@@ -157,7 +157,7 @@ public:
 		}
 
 		if (client.GetSubprotocol() != "mqtt") {
-			client.Close(kCloseProtocolError);
+			client.Close(closeProtocolError);
 			return ResultStatus::protocolError;
 		}
 
@@ -167,7 +167,7 @@ public:
 
 	// Closes the WebSocket connection (see the note above) and clears the receive buffer.
 	ResultStatus Close() {
-		ResultStatus status = client.Close(kCloseNormal);
+		ResultStatus status = client.Close(closeNormal);
 		receiveReadPosition = 0;
 		receiveLength = 0;
 		failure = ResultStatus::ok;
@@ -245,7 +245,7 @@ private:
 
 		if (data.size() > ReceiveBufferSize - receiveLength) {
 			failure = ResultStatus::bufferOverflow;
-			failureCloseCode = kCloseMessageTooBig;
+			failureCloseCode = closeMessageTooBig;
 			return;
 		}
 
@@ -259,13 +259,13 @@ private:
 	void RefuseText() {
 		if (failure == ResultStatus::ok) {
 			failure = ResultStatus::protocolError;
-			failureCloseCode = kCloseUnsupportedData;
+			failureCloseCode = closeUnsupportedData;
 		}
 	}
 
 
 	// Appends text to the URL buffer, keeping one byte for the terminating NUL. False when it does not fit.
-	static bool AppendText(std::array<char, kUrlBufferSize>& buffer, size_t& length, std::string_view text) {
+	static bool AppendText(std::array<char, urlBufferSize>& buffer, size_t& length, std::string_view text) {
 		if (text.size() > buffer.size() - 1 - length) {
 			return false;
 		}
@@ -285,7 +285,7 @@ private:
 		}
 
 		std::string_view hostText(host);
-		if (hostText.empty() || hostText.size() > kMaxHostLength) {
+		if (hostText.empty() || hostText.size() > maxHostLength) {
 			return ResultStatus::invalidParameter;
 		}
 
