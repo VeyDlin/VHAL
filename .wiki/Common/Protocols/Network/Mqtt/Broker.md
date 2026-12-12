@@ -14,6 +14,7 @@ Header: `#include <Protocols/Network/Mqtt/Broker.h>`, with `BrokerBuilder.h` for
 - [Routing](#routing)
 - [Retained Messages](#retained-messages)
 - [Will Messages](#will-messages)
+- [Authentication and Authorization](#authentication-and-authorization)
 - [The Application Side](#the-application-side)
 - [Statistics](#statistics)
 - [A Complete Example](#a-complete-example)
@@ -349,6 +350,85 @@ A DISCONNECT discards the will without publishing it (MQTT-3.1.2-10 and MQTT-3.1
 
 **Wills during routing.** A close can happen while a message is being routed, when a subscriber's write fails. A will is never published inside the routing or inside a handler, since those hold the buffers. Its will waits in its slot instead, and the slot is not free until the will is out. The waiting wills are published at these points: after each slot's receive, once that packet is released; at the end of the timers of each pass; and after `Publish`, when it is not called from the handler. A will that is published can close another subscriber, whose will then waits too, and the publishing goes on until no will waits. Each client's will is published once, so this ends. `GetPendingWillCount()` returns the number of wills that wait, which is zero whenever `Poll` and `Publish` return.
 
+## Authentication and Authorization
+
+The broker checks the logins and the topics with two policies (MQTT 3.1.1 sections 3.1.4, 3.2.2.3, 3.3.5, 3.9.3 and 5.4). Each policy is a concept in `BrokerAuthentication.h`, as the retained store is a concept in `RetainedStore.h`. The broker calls the members by name, with no virtual call, and holds the policy by value. Both are off by default: without them, every CONNECT is accepted and every PUBLISH and SUBSCRIBE is allowed, and the broker holds two empty classes that it never calls.
+
+- `Mqtt::Authenticator<A>` has `Authenticate(clientIdentifier, userName, password)`, which returns a `ConnectReturnCode`. The allowed results are `Accepted`, `BadUserNameOrPassword` (0x04) and `NotAuthorized` (0x05). Any other result is sent as 0x05.
+- `Mqtt::Authorizer<A>` has `MayPublish(clientIdentifier, topic)` and `MaySubscribe(clientIdentifier, filter)`, each returning `bool`.
+
+The rules of the broker's use of them:
+
+- **Authenticate** runs after the identifier rules and before the takeover. A refusal is answered with its CONNACK, and the connection is closed (section 3.1.4, step 3). A refused client does not take over a connected client with the same identifier, since the takeover follows only a CONNECT that is accepted (MQTT-3.1.4-2).
+- **MayPublish** is checked for each PUBLISH from a client. A refused QoS 1 message still gets its PUBACK, since section 3.3.5 allows a positive acknowledgement for a message the server does not authorize (MQTT-3.3.5-2). The message is then dropped: it is not routed, not stored as a retained message, and not given to the handler. It is counted in `publishPolicyDrops`.
+- **MaySubscribe** is checked for each filter of a SUBSCRIBE. A refused filter gets 0x80 (section 3.9.3), and the other filters are handled as usual. It is counted in `subscribePolicyRefusals`, not in `subscribeRefusals`.
+- **Will.** The topic of a will is checked once, at CONNECT, with MayPublish. A refused topic gets CONNACK 0x05 and the connection is closed, since section 3.1.4, step 3 allows the authorization checks at CONNECT. The will is not checked again when it is published.
+- **Publish from the application** is not checked, since the application is trusted.
+
+The builder takes the policies as `.Authenticator<T>()` and `.Authorizer<T>()`, and each one checks its concept at compile time with a message that starts with `MQTT: `. The two shipped wrappers are these.
+
+**StaticCredentials** is an authenticator over a constant table of user names and passwords. The table is a `std::array` of `Mqtt::Credential` in an `inline constexpr` object, and the wrapper takes it as a reference template argument. The reason for a reference is that a `Credential` holds `std::string_view` members, which a template argument cannot take by value. The table is read-only data, so it lives in flash on a microcontroller, and the wrapper holds no copy: its size does not depend on the table. The password is compared over the stored length, byte by byte, with no exit at the first difference, and a length that differs counts as a difference. Every entry is compared. A missing user name or a missing password does not match, and each case that does not match gets `BadUserNameOrPassword` (0x04). The user name is compared with an ordinary comparison, since a user name is not a secret.
+
+**TopicPrefixAuthorizer** allows a client to publish and subscribe only under `<clientIdentifier>/`. For a wildcard filter the rule follows from the prefix. A filter is granted when it begins with the client's prefix, so its first level is the client's own identifier, written out. The levels after it may hold `+` and `#`, and every Topic Name that such a filter matches begins with the prefix, or is the bare identifier, which no client may publish to. So `+/x` and `#` are refused for every client, and `alice/+/x` is granted to `alice` alone. A client whose identifier is empty, or holds `/`, `+` or `#`, has no namespace of its own, and it is refused every topic and every filter.
+
+```cpp
+#include <Protocols/Network/Mqtt/BrokerAuthentication.h>
+#include <Protocols/Network/Mqtt/ConnectPacket.h>
+#include <Utilities/DataTypes.h>
+#include <optional>
+#include <span>
+#include <string_view>
+
+
+// Refuses every CONNECT without a user name, with NotAuthorized (0x05), and accepts the others. The member names and signatures are the ones of
+// the concept, and the other arguments are not needed for this rule.
+class RequireUserNameAuthenticator {
+public:
+	Mqtt::ConnectReturnCode Authenticate(std::string_view /*clientIdentifier*/, std::optional<std::string_view> userName,
+		std::optional<std::span<const uint8>> /*password*/) {
+		if (!userName.has_value()) {
+			return Mqtt::ConnectReturnCode::NotAuthorized;
+		}
+
+		return Mqtt::ConnectReturnCode::Accepted;
+	}
+};
+
+
+static_assert(Mqtt::Authenticator<RequireUserNameAuthenticator>);
+```
+
+A broker with the two shipped wrappers is built as follows. The clock is the same as in [Building a Broker](#building-a-broker):
+
+```cpp
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerAuthentication.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <array>
+
+
+inline constexpr std::array<Mqtt::Credential, 2U> users{ { { "device", "token-1" }, { "gateway", "token-2" } } };
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using Broker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&MonotonicMs>()
+		.Authenticator<Mqtt::StaticCredentials<2U, users>>()
+		.Authorizer<Mqtt::TopicPrefixAuthorizer>();
+}>;
+```
+
+A user's own policy is a class with the members of its concept, and it is checked with `static_assert`, as the example above does. The statistics of the two modules are in the table of [Statistics](#statistics).
+
 ## The Application Side
 
 **SetMessageHandler.** `SetMessageHandler(handler)` sets the handler that sees every PUBLISH a client sends. The handler is a `Callback::Function<void(const Broker::Message&)>`, with the same rules as the client's handlers: a function, or a lambda that captures no object that owns a resource. The handler is called after the PUBLISH is accepted and its PUBACK is written, and before the message is routed. An empty handler sees nothing.
@@ -409,6 +489,20 @@ With `Will()`, the broker also counts the wills. Without it, these three counter
 | `willsPublished` | A will that was published. |
 | `willsDiscarded` | A will that a DISCONNECT discarded. |
 | `willsRefused` | A CONNECT whose will was too large, answered with CONNACK 0x03. It is also in `refused`. |
+
+With `Authenticator<T>()`, the broker also counts the refusals of the authenticator. Without it, this counter does not exist:
+
+| Counter | Counts |
+|---------|--------|
+| `authenticationRefusals` | A CONNECT that the authenticator refused, answered with CONNACK 0x04 or 0x05. It is also in `refused`. |
+
+With `Authorizer<T>()`, the broker also counts the three outcomes of the authorizer. Without it, these three counters do not exist:
+
+| Counter | Counts |
+|---------|--------|
+| `subscribePolicyRefusals` | One Topic Filter of a SUBSCRIBE that the authorizer refused, with 0x80. It is not in `subscribeRefusals`. |
+| `publishPolicyDrops` | A PUBLISH from a client that the authorizer refused. It is acknowledged and dropped, and it is not in `messagesReceived`. |
+| `willPolicyRefusals` | A CONNECT whose will topic the authorizer refused, answered with CONNACK 0x05. It is also in `refused`. |
 
 A DISCONNECT, the takeover of a duplicate identifier and `Close()` are not errors, and they are not counted, except that a DISCONNECT counts `willsDiscarded` when it discards a will. A message from the application is not counted in `messagesReceived`, but each subscriber it reaches is counted in `messagesDelivered`. A will is not counted in `messagesReceived` either, but each subscriber that gets it is counted in `messagesDelivered`.
 
@@ -490,6 +584,5 @@ The broker core is the first part of issue #163. These are the later modules, in
 
 - QoS 1 and QoS 2 to subscribers, with the granted QoS.
 - The session store, with persistent sessions and the offline queue.
-- Authentication and authorization hooks.
 - MQTT 5.0 clients, and shared subscriptions.
 - `$SYS` statistics, a WebSocket listener and an EBDB session store.
