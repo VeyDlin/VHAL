@@ -9,7 +9,8 @@ vhal_declared(Test*.cpp
   TestPublishPacket.cpp
   TestSubscribePacket.cpp
   TestPacketReceiver.cpp
-  TestListener.cpp)
+  TestListener.cpp
+  TestClient.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -23,6 +24,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PacketReceiver.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Listener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -95,6 +98,22 @@ vhal_test(TestListener.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The client core over FakeTransport and a fake clock: the CONNECT bytes for each option, the CONNACK codes and their statuses, the timeout
+# and the wrong first packet, Connect while connected, Publish (also a payload over MaxPacketSize in two writes), incoming PUBLISH, QoS 1
+# refused, the keep-alive at its time and not before, PINGRESP and a missing PINGRESP, the clock wrapping during a keep-alive wait,
+# Disconnect, a peer close, a packet over MaxPacketSize, and the write timeout.
+vhal_test(TestClient.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client builder: a snippet per error (no transport, no clock, a type that is not a transport, a packet below the CONNECT minimum).
+vhal_fail(BuilderErrors INCLUDES
+  "${VHAL_ROOT}/Common"
+  "${VHAL_TEST_DIR}/shim"
+  "${VHAL_ROOT}/Periphery")
 
 # The wiki snippet check of the MQTT overview page: every C++ block compiles as its own translation unit.
 vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/README.md)
