@@ -35,7 +35,7 @@ What exists:
 What comes next:
 
 - The rest of the client, in issue #162: QoS 1 and QoS 2, the will, the session store with session resume, reconnect and MQTT 5.0. [Client](Client.md) lists them.
-- The rest of the broker, in issue #163: retained messages, will messages, QoS 1 and QoS 2 to subscribers, persistent sessions, the authentication and authorization hooks, MQTT 5.0 clients and shared subscriptions, `$SYS` statistics, a WebSocket listener and an EBDB session store. [Broker](Broker.md) lists them.
+- The rest of the broker, in issue #163: part B of the session store (the offline queue, the payload copies and the resend of section 4.4), MQTT 5.0 clients and shared subscriptions, `$SYS` statistics, a WebSocket listener and an EBDB session store. [Broker](Broker.md) lists them.
 
 Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`.
 
@@ -59,6 +59,9 @@ Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`
 | `Client.h` | `Client<build>`, the MQTT 3.1.1 client, with its `ConnectOptions` and `Message` |
 | `BrokerBuilder.h` | `BrokerBuilder`, the chain that chooses the listener, the clock, the limits and the subscriptions, and `BrokerSettings` |
 | `BrokerSubscriptions.h` | The subscription pool of the broker, shared by its clients |
+| `BrokerSessionStore.h` | The `BrokerSessionStore` concept, the session store of the broker's Clean Session 0 clients |
+| `NoBrokerSessionStore.h` | `NoBrokerSessionStore`, the default store, which keeps no session |
+| `MemoryBrokerSessionStore.h` | `MemoryBrokerSessionStore`, the RAM session store with fixed arrays |
 | `Broker.h` | `Broker<build>`, the MQTT 3.1.1 broker, with its `Statistics` and `Message` |
 | `.test/` | The host tests (`Test*.cpp`) and two fakes: `FakeTransport.h` and `FakeListener.h` |
 

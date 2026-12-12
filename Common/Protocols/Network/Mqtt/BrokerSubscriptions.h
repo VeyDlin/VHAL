@@ -11,7 +11,8 @@
 // QoS above 0. Without it the grant is QoS 0, so the entry has no field for it, and the pool is the same size as before the module.
 //
 // The pool has no notion of a client, only of a slot: the broker frees a slot's entries when the slot closes (RemoveSlot), and a client
-// that connects later starts with none. This is the rule of a Clean Session 0 connection too, until the session store module keeps them.
+// that connects later starts with none. A Clean Session 0 connection with a session store (BrokerSessionStore.h) has its entries restored from
+// the store when it connects, and the store keeps them after the close, so the pool is then the routing source only while the client is connected.
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/Topic.h>
 #include <Utilities/DataTypes.h>
