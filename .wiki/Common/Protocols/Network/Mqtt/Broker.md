@@ -208,11 +208,11 @@ The QoS 1 and QoS 2 modules are built by `.QualityOfService(highest, inFlightPer
 
 **The identifiers** (section 2.3.1). A PUBLISH at QoS 1 carries a Packet Identifier that the broker takes for its subscriber. The identifiers are kept per client, start at 1, go up to 65535 and wrap to 1, never use 0, and skip the identifiers that are still in flight to that client.
 
-**The window.** The broker keeps the identifiers of a client's messages at QoS 1 and QoS 2 that are not yet acknowledged (a PUBACK for QoS 1, a PUBCOMP for QoS 2), up to `inFlightPerClient`, which is 4 by default. When a subscriber's window is full, the message is not sent to that subscriber, and `messagesWindowFull` counts it. The other subscribers still get it. Section 3.1.1 has no flow control, so the window is a limit of this broker and not a rule of the protocol. The broker does not send the message at QoS 0 instead, since that would break the delivery rule above.
+**The window.** The broker keeps the identifiers of a client's messages at QoS 1 and QoS 2 that are not yet acknowledged (a PUBACK for QoS 1, a PUBCOMP for QoS 2), up to `inFlightPerClient`, which is 4 by default. When a subscriber's window is full, the message is not sent to that subscriber, and `messagesWindowFull` counts it, unless the subscriber is a Clean Session 0 client with a stored session: then the message waits in the store, and it is sent when the window has room ([Sessions](#sessions)). The other subscribers still get it. Section 3.1.1 has no flow control, so the window is a limit of this broker and not a rule of the protocol. The broker does not send the message at QoS 0 instead, since that would break the delivery rule above.
 
 **Acknowledgements** (sections 3.4, 4.3.2 and 4.8). A PUBACK whose identifier is in flight frees it, and `acknowledgementsReceived` counts it (MQTT-2.3.1-3). A PUBACK for an identifier that is not in flight closes the connection as a protocol error, since a PUBACK must answer a PUBLISH that the server sent (MQTT-2.3.1-6, and MQTT-4.8.0-1 for the close). Without the module, every PUBACK closes the connection, as before.
 
-**Outbound QoS 2** (sections 3.5 to 3.7 and 4.3.3). With `ExactlyOnce`, a message to a subscriber granted 2 is sent at QoS 2, with the subscriber's next identifier, and its entry waits for the subscriber's PUBREC. The broker answers the PUBREC with a PUBREL that has the same identifier, and the entry then waits for the PUBCOMP, which frees it (MQTT-4.3.3-1). A subscriber granted 1 gets the message at QoS 1, and one granted 0 at QoS 0. The broker closes the subscriber's connection as a protocol error (MQTT-4.8.0-1) when the subscriber sends a PUBREC for an identifier that is not in flight, or for a QoS 1 entry, or a second PUBREC for an entry, or a PUBCOMP before the PUBREC of its entry, or a PUBCOMP for an identifier that is not in flight, or a PUBACK for a QoS 2 entry. A message whose subscriber's window is full is not sent to it, and `messagesWindowFull` counts it, as at QoS 1.
+**Outbound QoS 2** (sections 3.5 to 3.7 and 4.3.3). With `ExactlyOnce`, a message to a subscriber granted 2 is sent at QoS 2, with the subscriber's next identifier, and its entry waits for the subscriber's PUBREC. The broker answers the PUBREC with a PUBREL that has the same identifier, and the entry then waits for the PUBCOMP, which frees it (MQTT-4.3.3-1). A subscriber granted 1 gets the message at QoS 1, and one granted 0 at QoS 0. The broker closes the subscriber's connection as a protocol error (MQTT-4.8.0-1) when the subscriber sends a PUBREC for an identifier that is not in flight, or for a QoS 1 entry, or a second PUBREC for an entry, or a PUBCOMP before the PUBREC of its entry, or a PUBCOMP for an identifier that is not in flight, or a PUBACK for a QoS 2 entry. A message whose subscriber's window is full is not sent to it, and `messagesWindowFull` counts it, as at QoS 1, except for a kept session, which queues it (see Sessions).
 
 **Inbound QoS 2** (section 4.3.3). With `ExactlyOnce`, a PUBLISH at QoS 2 from a client follows the receiver's steps of section 4.3.3. When its identifier is new, the identifier is stored in the client's inbound table, the message is routed once (the authorizer, the retained store, the handler and the delivery at the lower QoS, as above), and then PUBREC is sent with the identifier. When the identifier is already in the table, the message is a resend: it is answered with PUBREC again and it is not routed, since the identifier decides this and not the DUP flag (MQTT-4.3.3-2). A PUBREL frees its identifier and is answered with PUBCOMP, even when the identifier was not held. The inbound table has `inFlightPerClient` entries. Section 3.1.1 has no receive maximum, so the table is the bound on the messages that wait for their PUBREL. When it is full, the connection is closed before the message is routed, and `closedByInboundFull` counts the close. A message that the authorizer refuses is answered with PUBREC and PUBCOMP as usual (MQTT-3.3.5-2), and it is not routed.
 
@@ -541,22 +541,28 @@ A session store keeps the state of the Clean Session 0 clients between their con
 - `Discard(session)`, which frees the session and everything it holds.
 - `AddSubscription(session, filter, granted)` and `RemoveSubscription(session, filter)`, with `ForEachSubscription(session, visit)` to read them back.
 - `HoldInbound(session, packetIdentifier)`, `ReleaseInbound(session, packetIdentifier)`, `IsInboundHeld(session, packetIdentifier)` and `ForEachInbound(session, visit)` for the QoS 2 identifiers that were received and whose PUBREL has not come (section 4.3.3).
+- `AddMessage(session, message)`, `GetMessageCount(session)` and `GetMessage(session, messageHandle)` for the messages of a session, in their order, with a copy of each topic and payload. `MarkMessageSent`, `GetMessageState`, `SetMessageState`, `RemoveMessage` and `GetInFlightMessageCount` work on the identifiers of the messages that were sent (sections 3.1.2.4, 4.3.2, 4.3.3 and 4.4), and `ForEachSession(visit)` visits the sessions that are in use.
+
+The message rules are numbered 10 to 17 in `BrokerSessionStore.h`. The main ones are these. A message has a state: `queued`, waiting to be sent, then `awaitingAcknowledge` for a QoS 1 message, `awaitingReceived` for a QoS 2 message, and `awaitingComplete` once its PUBREC came. A QoS 0 message is never stored. A message is kept with a copy of its topic and payload, so it can be sent again after a reconnect. The messages keep their order, and `GetMessage` gives them in it (section 4.6).
 
 The rules are numbered in `BrokerSessionStore.h`. The main ones are these. A session is kept per Client Identifier, and `Create` never returns a handle that is in use. A replacement of a filter keeps its place in the order of `ForEachSubscription`. A store that survives a reboot keeps everything above, and the broker finds each session again with `Find`. `ForEachInbound` is one member more than the list of issue #163, since the broker restores the held identifiers with it.
 
 **`MemoryBrokerSessionStore`** keeps its sessions in fixed arrays, with no heap and no exception:
 
-The template is `MemoryBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength>`, where the last argument is 23 when it is left out.
+The template is `MemoryBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength, MessagesPerSession, MessageBytesPerSession>`. The last three are optional: `MaxClientIdentifierLength` is 23 when it is left out, `MessagesPerSession` is 8, and `MessageBytesPerSession` is 512. Their order keeps the four-argument form of the first version. The two message bounds are the number of messages a session holds, and the bytes that their topics and payloads take together in that session. A message that does not fit the bytes is refused with `filled`, and one that is larger than the whole budget with `outOfRange`.
 
 Its size, in bytes, on a 64-bit host with GCC 15:
 
 | Store | Size |
 |-------|------|
-| `MemoryBrokerSessionStore<1U, 1U, 8U, 1U>` | 72 |
-| `MemoryBrokerSessionStore<2U, 4U, 32U, 2U>` | 480 |
-| `MemoryBrokerSessionStore<4U, 8U, 32U, 2U>` | 1728 |
+| `MemoryBrokerSessionStore<1U, 1U, 8U, 1U>` (with the message defaults) | 792 |
+| `MemoryBrokerSessionStore<2U, 4U, 32U, 2U>` (with the message defaults) | 1920 |
+| `MemoryBrokerSessionStore<4U, 8U, 32U, 2U>` (with the message defaults) | 4608 |
+| `MemoryBrokerSessionStore<2U, 4U, 32U, 2U, 23U, 2U, 64U>` | 736 |
 
-A broker with a store that keeps sessions is 16 bytes larger per slot, for the attachment of its connection, and 16 bytes larger in `Statistics`. A broker without one is the same size as before the module.
+The message defaults cost 512 bytes of topic and payload copies per session, plus about 200 bytes of message entries. A store for a small broker can name fewer messages and bytes, as the last row does.
+
+A broker with a store that keeps sessions is 16 bytes larger per slot, for the attachment of its connection, and 28 bytes larger in `Statistics`, for its seven session and message counts. A broker without one is the same size as before the module.
 
 **The CONNECT matrix.** The checks of section 3.1.4 come first, as in [Connections](#connections), and the takeover follows (MQTT-3.1.4-2). Then the session is attached:
 
@@ -579,7 +585,21 @@ A refused restore frees the pool entries that it made, and the store is only rea
 
 **The application** reaches the store with `GetSessionStore()`, for example to persist it. It changes the store only while no Clean Session 0 connection is up, since the broker's mirror of a connected client is not updated by such a change.
 
-**What part B adds.** Part A keeps the sessions' subscriptions and QoS 2 identifiers, and no message. Part B adds the messages of the session: an offline queue for a Clean Session 0 client while it is away, copies of the payloads, and the resend of section 4.4 (MQTT-4.4.0-1). Until then, a QoS 1 or QoS 2 message in flight is forgotten when its connection closes.
+**The messages of a session.** With the QoS 1 module and a store that keeps sessions, a Clean Session 0 client's messages at QoS 1 and QoS 2 are kept in its session, with a copy of the topic and the payload (MQTT 3.1.1 sections 3.1.2.4, 4.3.2, 4.3.3 and 4.4). The rules are numbered in `BrokerSessionStore.h`, from 10 to 17.
+
+- **Online.** A message routed to an attached Clean Session 0 connection at QoS 1 or QoS 2 is first stored as queued. If the window has room it is sent at once, and the store marks it sent with its identifier. If not, it waits in the store, in its order, and it is not dropped. A PUBACK or a PUBCOMP removes the message and sends the next queued one. A PUBREC sets it to `awaitingComplete`. This replaces the window's "skip and count" rule for these sessions only. A Clean Session 1 connection keeps that rule.
+- **Offline.** A message is routed to each stored session with no connected client that holds its identifier, using the highest grant of its matching subscriptions. The message goes at the lower of its QoS and that grant (MQTT-3.3.5-1). At QoS 1 or QoS 2 it is queued. At QoS 0 it is not stored: the spec's rule that a server may store QoS 0 messages for an offline client (MQTT 3.1.2.4) is not used. A will is routed the same way, so a will to an offline session is queued.
+- **A full store.** A session whose store has no room for the message does not get it. For an offline session the message is dropped, and for an online one it is not sent. Either way it is counted in `messagesDroppedStoreFull`. A sent message that the store does not hold could not be resent after a reconnect, which section 4.4 requires, so a message is never sent to a session without being stored first.
+- **The resume.** After the CONNACK with Session Present 1, in this order:
+  1. The stored messages that are not queued become the window of the connection, with their identifiers, so that new identifiers skip them (section 2.3.1).
+  2. The messages are walked in their order. Each one that is `awaitingAcknowledge` or `awaitingReceived` is sent as a PUBLISH with DUP 1, the same identifier and the same QoS (MQTT-4.4.0-1, MQTT-3.3.1-1). Each one that is `awaitingComplete` is sent as a PUBREL. Each resend is counted in `messagesResent`.
+  3. The queued messages are sent as new PUBLISH packets with fresh identifiers, until the window is full. The rest drain on the next PUBACK or PUBCOMP.
+
+  A store that holds more messages in flight than the window has room for is refused with CONNACK 0x03, and the session is kept as it was. This happens only when the build has changed between boots, with a smaller window than the store was written with. A write that fails during the resend closes the connection, and the store keeps every message.
+- **Clean Session 1.** A CONNECT with Clean Session 1 discards the stored session with its messages (MQTT-3.1.2-6).
+- **The cost.** The offline routing checks each stored session once for each message routed, and walks its subscriptions. The cost is the number of stored sessions times the number of subscriptions, per routed message. A store with few sessions costs little. A session without a store costs nothing, since the broker never calls the store.
+
+Until part B, a QoS 1 or QoS 2 message in flight was forgotten when its connection closed. Now a Clean Session 0 client keeps it, and the resend is the one of section 4.4.
 
 **Example.** A broker that keeps the sessions of its Clean Session 0 clients, and a check that a client has one:
 
@@ -711,6 +731,18 @@ With `QualityOfService(ExactlyOnce)`, the broker also counts the QoS 2 module. W
 | `duplicatesNotRouted` | A QoS 2 PUBLISH from a client whose identifier was in the inbound table. It is answered with PUBREC, and not routed. |
 | `closedByInboundFull` | A connection closed because its inbound table was full. No other close counter includes it. |
 
+With a store that keeps sessions, the broker also counts the sessions and the messages. Without one, these seven counters do not exist:
+
+| Counter | Counts |
+|---------|--------|
+| `sessionsResumed` | A Clean Session 0 CONNECT whose stored session was restored, with Session Present 1. |
+| `sessionsCreated` | A Clean Session 0 CONNECT that created an empty session. |
+| `sessionsDiscarded` | A stored session that a Clean Session 1 CONNECT discarded. |
+| `sessionsRefused` | A CONNECT whose stored session could not be restored or created, answered with CONNACK 0x03. It is also in `refused`. |
+| `messagesQueuedOffline` | A message queued for an offline session. |
+| `messagesResent` | A PUBLISH resent after a reconnect with DUP 1 (a PUBREL resent is not counted). |
+| `messagesDroppedStoreFull` | A message that a session's full store refused: dropped for an offline session, and not sent to an online one. |
+
 A DISCONNECT, the takeover of a duplicate identifier and `Close()` are not errors, and they are not counted, except that a DISCONNECT counts `willsDiscarded` when it discards a will. A message from the application is not counted in `messagesReceived`, but each subscriber it reaches is counted in `messagesDelivered`. A will is not counted in `messagesReceived` either, but each subscriber that gets it is counted in `messagesDelivered`.
 
 ## A Complete Example
@@ -789,7 +821,7 @@ The handler does the reaction, and the application's `Publish` sends the reading
 
 The broker core is the first part of issue #163. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- Part B of the session store: the offline queue of a Clean Session 0 client, the copies of the payloads, and the resend of section 4.4 across a reconnect. Part A, the subscriptions and the QoS 2 identifiers that a session keeps, is done ([Sessions](#sessions)). Within one connection, a message in flight is not sent again, as [Quality of Service](#quality-of-service) describes.
-- A store of the sessions in flash, which a user writes against `BrokerSessionStore.h`, and the persistence of the store across a reboot.
+- The session store of a stored session's messages is done: the offline queue of a Clean Session 0 client, the copies of the payloads, and the resend of section 4.4 across a reconnect ([Sessions](#sessions)). Within one connection, a message in flight of a connection without a stored session is not sent again, as [Quality of Service](#quality-of-service) describes.
+- A store of the sessions in flash, which a user writes against `BrokerSessionStore.h`, and the persistence of the store across a reboot. Its messages take the same member rules as the RAM store.
 - MQTT 5.0 clients, and shared subscriptions.
 - `$SYS` statistics, a WebSocket listener and an EBDB session store.
