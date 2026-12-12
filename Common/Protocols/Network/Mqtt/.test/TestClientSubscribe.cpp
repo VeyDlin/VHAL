@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 
@@ -181,7 +182,11 @@ using FourSlotClient = Mqtt::Client<+[] {
 
 // The size of a client without subscriptions, measured at 1ea679d (the client core before Subscribe was added) on a 64-bit host with GCC
 // 15.2: 608 bytes. Every field of the client is of a fixed size, so the value does not depend on the compiler on a 64-bit host. The
-// table of Subscriptions(4, 64) must cost at least its four filters.
+// table of Subscriptions(4, 64) must cost at least its four filters. The 608 is a tripwire for modules that are off: a module that adds
+// a byte to a client that does not use it fails here. A change of the core itself updates the number in the same commit.
+static_assert(std::is_empty_v<Mqtt::SubscriptionTable<Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder().Transport<FakeTransport>().Clock<&FakeNowMs>();
+}>::HandlerType, 0U, 64U>>, "MQTT: the table of zero subscriptions must be an empty class");
 static_assert(sizeof(void*) != 8U || sizeof(PlainClient) == 608U, "MQTT: a client without subscriptions must keep its size of 608 bytes");
 static_assert(sizeof(FourSlotClient) >= sizeof(PlainClient) + 4U * 64U, "MQTT: four slots of 64 bytes must cost at least 4 x 64 bytes");
 
