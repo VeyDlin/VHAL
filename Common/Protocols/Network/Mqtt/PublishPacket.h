@@ -289,16 +289,16 @@ struct PublishResponsePacket {
 	// the flags must be the ones of that type (MQTT 3.1.1 section 2.2.2, MQTT-3.6.1-1 for PUBREL): otherwise the call returns
 	// invalidData or protocolError. A body of any other length returns invalidData. A Packet Identifier of 0 returns protocolError
 	// (MQTT 2.3.1, MQTT-2.3.1-1).
-	static Result<PublishResponsePacket> Decode(ProtocolVersion version, PacketType type, uint8 flags, std::span<const uint8> body) {
+	static Result<PublishResponsePacket> Decode(ProtocolVersion version, PacketType packetType, uint8 flags, std::span<const uint8> body) {
 		if (version == ProtocolVersion::Version5) {
 			return ResultStatus::notSupported;
 		}
 
-		if (!IsResponseType(type)) {
+		if (!IsResponseType(packetType)) {
 			return ResultStatus::invalidData;
 		}
 
-		if (flags != GetRequiredFlags(type)) {
+		if (flags != GetRequiredFlags(packetType)) {
 			return ResultStatus::protocolError;
 		}
 
@@ -316,7 +316,7 @@ struct PublishResponsePacket {
 			return ResultStatus::protocolError;
 		}
 
-		return PublishResponsePacket{ type, identifier.Value() };
+		return PublishResponsePacket{ packetType, identifier.Value() };
 	}
 
 
