@@ -25,7 +25,10 @@ vhal_declared(Test*.cpp
   TestBrokerWill.cpp
   TestBrokerAuthentication.cpp
   TestBrokerQualityOfService.cpp
-  TestBrokerExactlyOnce.cpp)
+  TestBrokerExactlyOnce.cpp
+  TestBrokerSessionStore.cpp
+  TestBrokerSession.cpp
+  TestBrokerSessionQueue.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -52,6 +55,9 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/RetainedStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryRetainedStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerAuthentication.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryBrokerSessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/NoBrokerSessionStore.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -281,6 +287,36 @@ vhal_test(TestBrokerQualityOfService.cpp
 # its PUBREL and PUBCOMP, a grant of 1 that sends at QoS 1, the protocol errors of the outbound flow, a mixed window, a retained and a will message at
 # QoS 2, a refused publish that is answered and not routed, a close that clears both tables, the statistics, and the sizes with and without the modules.
 vhal_test(TestBrokerExactlyOnce.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's session store on its own: the BrokerSessionStore concept at compile time with a type that misses each member, NoBrokerSessionStore,
+# and MemoryBrokerSessionStore with Find, Create and Discard, a full store, the subscriptions (replace, remove, full, and the order of the visits),
+# the held QoS 2 identifiers (hold, release, full), and a handle that is reused only after its Discard, the messages (add and their order, the sent
+# states by identifier, remove with its bytes, full by count and by bytes, outOfRange, Discard), the visit of the sessions in use, and the sizes.
+vhal_test(TestBrokerSessionStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's session store over FakeListener and a fake clock: the CONNECT matrix with each CONNACK byte, a Clean Session 0 subscription kept across a
+# reconnect and the same with Clean Session 1, an UNSUBSCRIBE that removes the stored filter, a QoS 2 identifier held across a reconnect, a Clean Session 0
+# takeover that resumes the session, the refusals of a full store and of a full pool with the session kept, a broker without a store, and the empty
+# identifier, with the statistics and the sizes.
+vhal_test(TestBrokerSession.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The messages of a kept session over FakeListener and a fake clock: an offline subscriber's queue delivered in order on the resume, the resend with DUP
+# of an in-flight QoS 1 and QoS 2 message, and the PUBREL of a QoS 2 message after its PUBREC, the window of two with the queue and the PUBACK that sends
+# the next, the Clean Session 1 skip-and-count, the QoS 0 and grant 0 that are not stored, the full store for an offline and an online session, the discard
+# of the queue, a will queued for an offline session, and the refusal of a resume with more in flight than the window.
+vhal_test(TestBrokerSessionQueue.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
