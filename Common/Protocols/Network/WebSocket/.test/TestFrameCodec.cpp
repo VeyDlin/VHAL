@@ -1,12 +1,11 @@
-// The shared frame codec (RFC 6455 section 5): header encoding, the incremental header reader, masking, the UTF-8 checker and the
-// close code rules. Every byte sequence here is written out by hand from the RFC, not produced by the code under test, and the
-// reader is run split at every byte boundary.
+// The shared frame codec (RFC 6455 section 5): header encoding, the incremental header reader, masking and the close code rules.
+// Every byte sequence here is written out by hand from the RFC, not produced by the code under test, and the reader is run split
+// at every byte boundary. The UTF-8 check is tested in Utilities/Encoding/Utf8.
 #include <VhalCheck.h>
 #include <Protocols/Network/WebSocket/WebSocketFrame.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <initializer_list>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -352,48 +351,6 @@ static void MaskingIsItsOwnInverseAndHonoursTheOffset() {
 
 
 // ---------------------------------------------------------------------------------------------------------------------
-// UTF-8 (RFC 3629)
-
-static bool Valid(std::initializer_list<uint8> bytes) {
-	std::vector<char> text;
-	for (uint8 byte : bytes) {
-		text.push_back(static_cast<char>(byte));
-	}
-
-	return Frame::IsValidUtf8(std::string_view(text.data(), text.size()));
-}
-
-
-static void ChecksUtf8Ranges() {
-	VHAL_CHECK(Valid({ 'a', 'b' }));
-	VHAL_CHECK(Valid({ 0xC3, 0xA9 }));
-	VHAL_CHECK(Valid({ 0xE2, 0x82, 0xAC }));
-	VHAL_CHECK(Valid({ 0xF0, 0x9F, 0x98, 0x80 }));
-	VHAL_CHECK(!Valid({ 0xC0, 0x80 }));
-	VHAL_CHECK(!Valid({ 0xE0, 0x80, 0x80 }));
-	VHAL_CHECK(!Valid({ 0xED, 0xA0, 0x80 }));
-	VHAL_CHECK(!Valid({ 0xF4, 0x90, 0x80, 0x80 }));
-	VHAL_CHECK(!Valid({ 0xF5, 0x80, 0x80, 0x80 }));
-	VHAL_CHECK(!Valid({ 0x80 }));
-	VHAL_CHECK(!Valid({ 0xE2, 0x82 }));
-}
-
-
-static void Utf8CheckerCarriesAMultiByteCharacterAcrossFeeds() {
-	Frame::Utf8Checker checker;
-	VHAL_CHECK(checker.Feed(0xE2));
-	VHAL_CHECK(!checker.Complete());
-	VHAL_CHECK(checker.Feed(0x82));
-	VHAL_CHECK(!checker.Complete());
-	VHAL_CHECK(checker.Feed(0xAC));
-	VHAL_CHECK(checker.Complete());
-	Frame::Utf8Checker surrogate;
-	VHAL_CHECK(surrogate.Feed(0xED));
-	VHAL_CHECK(!surrogate.Feed(0xA0));
-}
-
-
-// ---------------------------------------------------------------------------------------------------------------------
 // Close codes (RFC 6455 7.4)
 
 static void SendableCloseCodesAreTheRegisteredAndPrivateRanges() {
@@ -442,8 +399,6 @@ int main() {
 	RejectsContinuationAndNewDataAgainstTheFragmentState();
 	TracksTheFragmentedMessageAcrossHeaders();
 	MaskingIsItsOwnInverseAndHonoursTheOffset();
-	ChecksUtf8Ranges();
-	Utf8CheckerCarriesAMultiByteCharacterAcrossFeeds();
 	SendableCloseCodesAreTheRegisteredAndPrivateRanges();
 	ControlOpcodesAreTheHighBitOnes();
 	return VhalCheck::Finish("TestFrameCodec");

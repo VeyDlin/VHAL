@@ -1,0 +1,117 @@
+#pragma once
+// The subscription table of the MQTT client (MQTT 3.1.1 sections 3.8 and 3.10). It has one slot for each Topic Filter that the client
+// subscribed to: the filter, a copy of its bytes, and the handler of that filter. It also holds the acknowledgement that a Subscribe or an
+// Unsubscribe waits for. The client builds the table with the Subscriptions() setting of ClientBuilder.h.
+//
+// With a count of 0 (the default) the table is an empty class with no members, and the client holds it as a [[no_unique_address]] member,
+// so a client that only publishes carries no table and no RAM for one. The methods of the table are used only by the code that a
+// subscribing client builds.
+//
+// A slot is active from the moment its SUBSCRIBE is sent, so a PUBLISH that arrives before the SUBACK reaches its handler (MQTT 3.1.1
+// section 3.8.4 allows the server to send matching PUBLISH packets before the SUBACK). A slot stays active until the UNSUBACK of its
+// UNSUBSCRIBE arrives, because the server may still deliver messages until then (section 3.10.4). The filter is copied into the slot,
+// so the caller's string need not outlive the call.
+#include <Protocols/Network/Mqtt/Packet.h>
+#include <Utilities/DataTypes.h>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <string_view>
+
+
+namespace Mqtt {
+
+
+// One subscription: the Topic Filter, which is stored in filter and has filterLength bytes, the handler, and whether the slot is in use.
+// A slot that is not active is free. The handler of an active slot is called for each message that matches its filter.
+template <typename HandlerType, std::size_t MaxFilterLength>
+struct SubscriptionSlot {
+	HandlerType handler{};
+	std::array<char, MaxFilterLength> filter{};
+	std::size_t filterLength = 0U;
+	bool active = false;
+
+
+	std::string_view Filter() const {
+		return std::string_view(filter.data(), filterLength);
+	}
+};
+
+
+// The acknowledgement that Subscribe or Unsubscribe waits for. It is set before the packet is sent, and the packet handler fills in the
+// answer when the acknowledgement arrives. A waiting flag of false means that nothing awaits an acknowledgement, so one that arrives is a
+// protocol error (MQTT 3.1.1 section 4.8).
+struct PendingAcknowledgement {
+	bool waiting = false;
+	bool arrived = false;
+	PacketType type = PacketType::SubscribeAcknowledge;
+	uint16 packetIdentifier = 0U;
+
+	// The return code of a SUBACK (section 3.9.3). It is set only for a SUBACK of a SUBSCRIBE with one Topic Filter.
+	uint8 returnCode = 0U;
+};
+
+
+// The table with Count slots. Each slot's filter is at most MaxFilterLength bytes. Find returns the slot, or nullptr when there is none.
+// Clear drops every subscription, and the client calls it at every close of the connection: after a new Connect, the caller subscribes
+// again (the session is not kept by this part).
+template <typename HandlerType, std::size_t Count, std::size_t MaxFilterLength>
+struct SubscriptionTable {
+	using Slot = SubscriptionSlot<HandlerType, MaxFilterLength>;
+
+	std::array<Slot, Count> slots{};
+	PendingAcknowledgement pending{};
+
+
+	// The active slot whose filter is equal to filter, character by character (MQTT 3.10.4). Returns nullptr when no slot holds it.
+	Slot* FindFilter(std::string_view filter) {
+		for (Slot& slot : slots) {
+			if (slot.active && slot.Filter() == filter) {
+				return &slot;
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	// A slot that is not active, or nullptr when every slot is in use.
+	Slot* FindFreeSlot() {
+		for (Slot& slot : slots) {
+			if (!slot.active) {
+				return &slot;
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	// Sets the slot to the filter and the handler, and makes it active. The caller checks that the filter fits in MaxFilterLength.
+	void Store(Slot& slot, std::string_view filter, HandlerType handler) {
+		std::copy(filter.begin(), filter.end(), slot.filter.begin());
+		slot.filterLength = filter.size();
+		slot.handler = handler;
+		slot.active = true;
+	}
+
+
+	// Frees every slot and drops its handler.
+	void Clear() {
+		for (Slot& slot : slots) {
+			slot.handler = nullptr;
+			slot.active = false;
+		}
+
+		pending = PendingAcknowledgement{};
+	}
+};
+
+
+// The table of a client with no subscriptions. It has no members, so the client that holds it has the size of a client without the feature.
+template <typename HandlerType, std::size_t MaxFilterLength>
+struct SubscriptionTable<HandlerType, 0U, MaxFilterLength> {
+};
+
+
+}

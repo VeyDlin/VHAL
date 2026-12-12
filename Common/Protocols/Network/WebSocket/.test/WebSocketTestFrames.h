@@ -1,116 +1,33 @@
 #pragma once
-#include <Adapter/SocketAdapter.h>
+#include "ScriptedSocket.h"
 #include <Utilities/Crypto/SHA/SHA1.h>
 #include <Utilities/Encoding/Base/Base64.h>
-#include <algorithm>
 #include <array>
-#include <cstdint>
-#include <deque>
+#include <cstddef>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 
-// SocketAdapter fake for byte-exact tests. Reads come from a script; writes are recorded. Time is simulated: a read
-// that times out advances nowMs by the I/O timeout the client set (none when that is 0), so handshake, close and
-// poll deadlines pass without sleeping.
-class ScriptedSocket : public SocketAdapter {
+// The WebSocket test helpers: the frames of RFC 6455 section 5 as the tests write them, and a ScriptedSocket that answers the
+// opening handshake with the RFC 6455 accept key. The generic socket fake is in ScriptedSocket.h, and the MQTT tests use it alone.
+
+
+// A ScriptedSocket that answers a WebSocket upgrade request. When answerHandshake is set, the first request written (ending in CRLF
+// CRLF) is answered by pushing handshakeHead + handshakeTail to the front of the script. "{ACCEPT}" in handshakeHead is replaced by
+// the accept key computed from the request's Sec-WebSocket-Key (RFC 6455 4.2.2).
+class WebSocketScriptedSocket : public ScriptedSocket {
 public:
-	static constexpr uint32 kSocketTimeoutMs = 1000;
-
-	struct Step {
-		std::vector<uint8> bytes;
-		ResultStatus status = ResultStatus::ok;
-	};
-
-
-	std::deque<Step> script;
-	std::vector<uint8> written;
-	uint32 nowMs = 0;
-	bool opened = false;
-	int openCount = 0;
-	int closeCount = 0;
-	std::string lastHost;
-	uint16 lastPort = 0;
-	int writeCalls = 0;
-	int failWriteCall = -1;
-	// Connect timeout in Parameters when Open() was called, and the I/O timeout each read ran with, in order.
-	uint32 connectTimeoutAtOpen = 0;
-	uint32 ioTimeoutMs = kSocketTimeoutMs;
-	std::vector<uint32> readTimeouts;
-
-	// When set, the first request (ending in CRLF CRLF) is answered by pushing head + tail to the front of the script.
-	// "{ACCEPT}" in head is replaced by the accept key computed from the request's Sec-WebSocket-Key.
 	bool answerHandshake = false;
 	std::string handshakeHead;
 	std::vector<uint8> handshakeTail;
 	size_t requestEnd = 0;
 
 
-	void Queue(const std::vector<uint8>& bytes) {
-		Step step;
-		step.bytes = bytes;
-		script.push_back(step);
-	}
-
-
-	void QueueText(const std::string& text) {
-		Queue(std::vector<uint8>(text.begin(), text.end()));
-	}
-
-
-	void QueueStatus(ResultStatus status) {
-		Step step;
-		step.status = status;
-		script.push_back(step);
-	}
-
-
-	ResultStatus Open(const char* host, uint16 hostPort) override {
-		opened = true;
-		openCount++;
-		lastHost = host;
-		lastPort = hostPort;
-		connectTimeoutAtOpen = parameters.connectTimeoutMs;
-		return ResultStatus::ok;
-	}
-
-
-	void SetIoTimeout(uint32 val) override {
-		SocketAdapter::SetIoTimeout(val);
-		ioTimeoutMs = val;
-	}
-
-
-	ResultStatus Close() override {
-		if (opened) {
-			closeCount++;
-		}
-
-		opened = false;
-		return ResultStatus::ok;
-	}
-
-
-	bool IsOpen() const override {
-		return opened;
-	}
-
-
-	Result<Ipv4Address> Resolve(const char* host) override {
-		(void)host;
-		return ResultStatus::notFound;
-	}
-
-
 	ResultStatus WriteByteArray(const uint8* buffer, uint32 size) override {
-		writeCalls++;
-		if (writeCalls == failWriteCall) {
-			return ResultStatus::writeError;
-		}
-
-		written.insert(written.end(), buffer, buffer + size);
-
-		if (answerHandshake && requestEnd == 0) {
+		ResultStatus status = ScriptedSocket::WriteByteArray(buffer, size);
+		if (status == ResultStatus::ok && answerHandshake && requestEnd == 0) {
 			std::string text(written.begin(), written.end());
 			size_t end = text.find("\r\n\r\n");
 			if (end != std::string::npos) {
@@ -119,46 +36,7 @@ public:
 			}
 		}
 
-		return ResultStatus::ok;
-	}
-
-
-	Result<uint32> ReadByteArray(uint8* buffer, uint32 size) override {
-		readTimeouts.push_back(ioTimeoutMs);
-		while (!script.empty() && script.front().status == ResultStatus::ok && script.front().bytes.empty()) {
-			script.pop_front();
-		}
-
-		if (script.empty()) {
-			nowMs += ioTimeoutMs;
-			return ResultStatus::timeout;
-		}
-
-		Step& step = script.front();
-		if (step.status != ResultStatus::ok) {
-			ResultStatus status = step.status;
-			script.pop_front();
-			if (status == ResultStatus::timeout) {
-				nowMs += ioTimeoutMs;
-			}
-
-			return status;
-		}
-
-		uint32 count = std::min(size, static_cast<uint32>(step.bytes.size()));
-		std::copy(step.bytes.begin(), step.bytes.begin() + count, buffer);
-		step.bytes.erase(step.bytes.begin(), step.bytes.begin() + count);
-		if (step.bytes.empty()) {
-			script.pop_front();
-		}
-
-		return count;
-	}
-
-
-protected:
-	ResultStatus Initialization() override {
-		return ResultStatus::ok;
+		return status;
 	}
 
 
@@ -252,15 +130,4 @@ inline std::vector<uint8> ClientFrame(bool fin, uint8 opcode, uint32 mask, const
 	}
 
 	return out;
-}
-
-
-inline std::vector<uint8> Bytes(const std::string& text) {
-	return std::vector<uint8>(text.begin(), text.end());
-}
-
-
-inline std::vector<uint8> Concat(std::vector<uint8> first, const std::vector<uint8>& second) {
-	first.insert(first.end(), second.begin(), second.end());
-	return first;
 }

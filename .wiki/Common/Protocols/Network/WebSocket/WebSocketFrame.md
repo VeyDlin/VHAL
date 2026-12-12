@@ -55,7 +55,7 @@ Server frames are not masked, so a server writes `masked = false`. A client writ
 
 ## UTF-8 and Close Codes
 
-`IsValidUtf8(text)` checks a complete text (RFC 3629 ranges, no surrogates, no overlong forms). `Utf8Checker` checks it incrementally: `Feed(byte)` returns false at the first invalid byte, and `Complete()` is true when no character is left open. A text message is checked across its fragments with one checker.
+The UTF-8 check is not part of this codec: it is `Utf8::IsValid(text)` and `Utf8::Validator` in `Common/Utilities/Encoding/Utf8/Utf8.h`. A text message is checked across its fragments with one `Utf8::Validator`.
 
 `IsSendableCloseCode(code)` is true for the registered codes a peer may send (1000 to 1003, 1007 to 1014) and for the private range 3000 to 4999. It is false for 1004, 1005, 1006, 1015 and the codes below 1000.
 
@@ -92,4 +92,4 @@ size_t EncodeTextHeader(std::span<uint8> output, uint64 payloadLength) {
 
 ## Tests
 
-`TestFrameCodec` checks the encodings against bytes written out from RFC 6455 5.7, reads every length form split at every byte, rejects each protocol error (reserved bits, mask mismatch, unknown opcodes, fragmented and long control frames, non-minimal lengths, sequence errors), and checks masking, UTF-8 and the close codes. The folder's size row `FrameProbe` measures the codec alone.
+`TestFrameCodec` checks the encodings against bytes written out from RFC 6455 5.7, reads every length form split at every byte, rejects each protocol error (reserved bits, mask mismatch, unknown opcodes, fragmented and long control frames, non-minimal lengths, sequence errors), and checks masking and the close codes. The folder's size row `FrameProbe` measures the codec alone.
