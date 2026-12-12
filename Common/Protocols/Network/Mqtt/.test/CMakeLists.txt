@@ -7,9 +7,10 @@
 # refusals. TestPublishPacket checks PUBLISH and its four acknowledgements: the byte-exact encodings at each QoS, EncodeHead against
 # Encode, the round trips, the MUST rules in Decode and Encode, the body cut at every length, and the refusals. TestSubscribePacket
 # checks SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK: the byte-exact examples of the spec, the decoded lists, the round trips, the
-# MUST rules in Decode and Encode, the body cut at every length, and the refusals. All run everywhere.
+# MUST rules in Decode and Encode, the body cut at every length, and the refusals. TestListener checks the Listener concept at compile
+# time, and SocketListener over a fake SocketListenerAdapter, and FakeListener on its own. All run everywhere.
 
-vhal_declared(Test*.cpp TestData.cpp TestPacket.cpp TestConnectPacket.cpp TestPublishPacket.cpp TestSubscribePacket.cpp TestTopic.cpp TestTransport.cpp)
+vhal_declared(Test*.cpp TestData.cpp TestPacket.cpp TestConnectPacket.cpp TestPublishPacket.cpp TestSubscribePacket.cpp TestTopic.cpp TestTransport.cpp TestListener.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -20,6 +21,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Topic.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Transport.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketTransport.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Listener.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -62,6 +65,12 @@ vhal_test(TestTopic.cpp
     "${VHAL_ROOT}/Periphery")
 
 vhal_test(TestTransport.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+vhal_test(TestListener.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
