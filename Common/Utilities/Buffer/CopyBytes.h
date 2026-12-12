@@ -23,6 +23,17 @@
 // __builtin_memcpy from a byte pointer is otherwise four byte loads and four byte stores (measured on an ESP32-P4: 2.5 cycles a byte
 // for the aligned copy and 10.5 for the shifted one, against 0.7 for the C library's memcpy). The word copy is little-endian-neutral,
 // since it moves the bytes as they are.
+//
+// A build that optimises for size (-Os, where the compiler defines __OPTIMIZE_SIZE__) does not get the word copy: CopyBytes calls the C
+// library's memcpy after the zero test. The word copy is 160 to 180 bytes of text on a Cortex-M4 or a Cortex-M0+ at -Os, paid once per
+// image, and a build that asks for size has not asked for that speed. Both forms are compiled in every build.
+
+
+#if defined(__OPTIMIZE_SIZE__)
+inline constexpr bool copyBytesForSize = true;
+#else
+inline constexpr bool copyBytesForSize = false;
+#endif
 
 
 // Copies the 4 bytes at from to to as one word. Both addresses are 4-aligned at every caller, so the compiler emits one load and one store.
@@ -57,6 +68,11 @@ inline void CopyBytesMergedWord(unsigned char* to, const unsigned char* alignedF
 inline void CopyBytes(void* to, const void* from, std::size_t count) {
 	// A zero count copies nothing, and a null pointer with a zero count is allowed, so nothing is touched before this test.
 	if (count == 0) {
+		return;
+	}
+
+	if constexpr (copyBytesForSize) {
+		std::memcpy(to, from, count);
 		return;
 	}
 
