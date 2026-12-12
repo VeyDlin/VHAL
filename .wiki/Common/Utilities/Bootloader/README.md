@@ -98,11 +98,28 @@ protected:
 MyBootloader bootloader(flashAdapter);
 using BootloaderDevice = Device<MyBootloader, bootloader>;
 
-// The device's stack: the chain of TestBootloaderVubCommunication.cpp (CommDeviceStackFor), with
-// VUB::Requests<BootloaderCommandsOf<DefaultOptions>, DeviceHandlersOf<MyBootloader, bootloader>>,
-// VUB::ReliableOf<96, 4> (sessionless), VUB::Crc<Checksum::Crc16Modbus> and VUB::Cobs, over the link below
+uint32 BoardClockUs();                                         // the board's clock in microseconds
+void OnPacket(const VUB::Meta&, std::span<const uint8>) {}     // packets outside a request: none on a bootloader
+
+// The device's stack, the one TestBootloaderVubBle.cpp runs: the bootloader's commands and handlers, sessionless Reliable,
+// CRC-16 and COBS over the BLE link
+using BootloaderStack = VUB::Stack<+[]() {
+    return VUB::Builder()
+        .SendQueue(4)
+        .Layer<VUB::Requests<BootloaderCommandsOf<DefaultOptions>, DeviceHandlersOf<MyBootloader, bootloader>>>()
+            .Tickets(DefaultOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+        .Layer<VUB::ReliableOf<96, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+        .Transform<VUB::Crc<Checksum::Crc16Modbus>>()
+        .Framing<VUB::Cobs>()
+        .Link<BLEVubCommunication<>::LinkType>()
+        .MaxPayload(96)
+        .ReceiveRing(1024)
+        .OnReceive<&OnPacket>()
+        .Clock<&BoardClockUs>();
+}>;
+
 BLEVubCommunication<> bleLink(ble);     // ble: the BLEAdapter of the port, such as ABLE on ESP32
-BootloaderDeviceStack stack(bleLink.Link());
+BootloaderStack stack(bleLink.Link());
 
 void Setup() {
     bootloader.PrepareInitialization(); // the early hook, the boot request and the access level, before the transport starts
@@ -122,7 +139,9 @@ int main() {
 }
 ```
 
-`BootloaderDeviceStack` stands for that stack type (`VUB::Stack<...>` built as in the test). The device's `Process()` takes the clock in milliseconds, and it runs the erase, its interims and the scheduled Start or Reset. See [ImageCore](#imagecore----image-work) for the two initialization calls.
+The stack also needs the includes of its blocks: `Protocols/VUB/Stack.h`, `Protocols/VUB/Requests.h`,
+`Protocols/VUB/Layer/Reliable.h`, `Protocols/VUB/Transform/Crc.h`, `Protocols/VUB/Framing/Cobs.h` and
+`Utilities/Checksum/CRC/Preset/Crc16Modbus.h`. The device's `Process()` takes the clock in milliseconds, and it runs the erase, its interims and the scheduled Start or Reset. See [ImageCore](#imagecore----image-work) for the two initialization calls.
 
 ## ICommunication -- Communication Interface
 
@@ -578,8 +597,22 @@ using BootloaderUsbFunction = CdcAcmFunction<512, 256, 2>;
 using BootloaderUsbLink = VUB::CdcLink<BootloaderUsbFunction, 128>;
 BootloaderUsbLink usbLink(usbCdc);   // usbCdc: the application's CDC function, built from its USB descriptors
 
-// The device's stack is the CDC chain of TestBootloaderVubCdc.cpp (CdcDeviceStackFor): the same device, with usbLink as the link.
-// BootloaderUsbStack is that stack type.
+// The stack of the Quick Start, with the CDC link in place of the BLE link (TestBootloaderVubCdc.cpp runs it).
+using BootloaderUsbStack = VUB::Stack<+[]() {
+    return VUB::Builder()
+        .SendQueue(4)
+        .Layer<VUB::Requests<BootloaderCommandsOf<DefaultOptions>, DeviceHandlersOf<MyBootloader, bootloader>>>()
+            .Tickets(DefaultOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+        .Layer<VUB::ReliableOf<96, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+        .Transform<VUB::Crc<Checksum::Crc16Modbus>>()
+        .Framing<VUB::Cobs>()
+        .Link<BootloaderUsbLink>()
+        .MaxPayload(96)
+        .ReceiveRing(1024)
+        .OnReceive<&OnPacket>()
+        .Clock<&BoardClockUs>();
+}>;
+
 BootloaderUsbStack usbStack(usbLink);
 
 void BootloaderLoop(uint32 nowMs) {
