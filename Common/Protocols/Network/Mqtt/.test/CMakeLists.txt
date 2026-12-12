@@ -10,7 +10,8 @@ vhal_declared(Test*.cpp
   TestSubscribePacket.cpp
   TestPacketReceiver.cpp
   TestListener.cpp
-  TestClient.cpp)
+  TestClient.cpp
+  TestClientSubscribe.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -25,6 +26,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Listener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscriptionTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
@@ -104,6 +106,16 @@ vhal_test(TestListener.cpp
 # refused, the keep-alive at its time and not before, PINGRESP and a missing PINGRESP, the clock wrapping during a keep-alive wait,
 # Disconnect, a peer close, a packet over MaxPacketSize, and the write timeout.
 vhal_test(TestClient.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's subscriptions over FakeTransport and the fake clock: the SUBSCRIBE and UNSUBSCRIBE bytes, the SUBACK codes and the wrong
+# SUBACK, the timeout, a PUBLISH before the SUBACK, a repeated filter, a full table, the filter length and validity, the dispatch to
+# overlapping filters and to the catch-all, a PUBLISH between UNSUBSCRIBE and UNSUBACK, the table cleared by Disconnect and a peer close,
+# the reentrancy of handlers, the keep-alive during a long wait, and the size of a client without subscriptions.
+vhal_test(TestClientSubscribe.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
