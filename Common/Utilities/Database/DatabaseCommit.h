@@ -201,19 +201,29 @@ inline ResultStatus ResolveOverflowLinks(DatabaseCore& core, PageAddress first) 
 }
 
 
+// A user commit carries changes of the batch and is admitted under the reserve. A cleaning commit carries only the relocations of the cleaner:
+// it may use every segment of the table, so that the cleaner can always make progress.
+enum class CommitKind : uint8 {
+	user,
+	cleaning,
+};
+
+
 // Commits the batch. Cleaning runs first, so that its relocations are part of the batch. Failures before the commit record is written leave
-// the batch open, so the caller may abort it. A failure at or after the record leaves the store unusable.
-inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core) {
+// the batch open, so the caller may abort it. A failure at or after the record leaves the store unusable. The cleaning outcome is returned
+// through cleaning, so that the caller sees how many pages the pass moved.
+inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core, CommitKind kind, CleaningOutcome& cleaning) {
 	if (!core.usable) {
 		return ResultStatus::ioError;
 	}
 	if (!core.batchOpen) {
 		return ResultStatus::invalidArgument;
 	}
-	Result<CleaningOutcome> cleaning = CleanBeforeCommit(core);
-	if (!cleaning) {
-		return cleaning.Error();
+	Result<CleaningOutcome> cleaned = CleanBeforeCommit(core);
+	if (!cleaned) {
+		return cleaned.Error();
 	}
+	cleaning = *cleaned;
 
 	uint32 dirtyCount = 0;
 	uint32 overflowCount = 0;
@@ -244,22 +254,28 @@ inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core) {
 	// moves the anchor to the segment the commit writes into. Retirement runs under that anchor, so the table published here already leaves out
 	// the segments the commit retires.
 	const bool atReserve = *entryCount + core.config.reservedSegments >= core.config.maximumSegments;
-	const bool checkpoints = rolls || cleaning->victimFinished || atReserve;
+	const bool checkpoints = rolls || cleaning.victimFinished || atReserve;
 	const uint64 anchorStart = checkpoints ? first->segmentSequence : core.store.NewestAnchorStartSequence();
 	const std::size_t tableCount = DropRetirable(core, core.usageNext.first(*entryCount), anchorStart, first->segmentSequence);
 	if (tableCount > core.config.maximumSegments) {
 		return ResultStatus::filled;
 	}
-	// Admission. A commit that grows the live pages must leave reservedSegments free, counting the segments it retires, or it fails with filled
-	// before anything is written. A commit that does not grow (a delete, an update in place, a relocation) may use the reserve: that is how a
-	// full store gets back out. The usage page counts as one released page once a usage page exists.
+	// Admission. A user commit that grows the live pages must leave reservedSegments free, counting the segments it retires, or it fails with
+	// filled before anything is written. A user commit that does not grow (a delete, an update in place) may take the table to one segment
+	// past the reserve: its first reserved segment is for it, and the others are for cleaning commits only. A cleaning commit may use every
+	// segment of the table. The usage page counts as one released page once a usage page exists.
 	std::size_t releasedPages = core.hasCommittedUsage ? 1 : 0;
 	for (const uint32 count : core.ledger.Counts()) {
 		releasedPages += count;
 	}
-	const bool grows = pageCount > releasedPages;
-	if (grows && core.config.maximumSegments - tableCount < core.config.reservedSegments) {
-		return ResultStatus::filled;
+	if (kind == CommitKind::user) {
+		const bool grows = pageCount > releasedPages;
+		if (grows && core.config.maximumSegments - tableCount < core.config.reservedSegments) {
+			return ResultStatus::filled;
+		}
+		if (!grows && tableCount + core.config.reservedSegments > core.config.maximumSegments + 1) {
+			return ResultStatus::filled;
+		}
 	}
 
 	ResultStatus resolved = ResolveOverflowLinks(core, *first);
@@ -381,13 +397,61 @@ inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core) {
 
 // Commits the batch. A commit that is refused gives back the relocations of its cleaning, so the cleaner's place is restored with them: the
 // next attempt cleans the same pages, instead of skipping them.
-inline Result<CommitReceipt> CommitBatch(DatabaseCore& core) {
+inline Result<CommitReceipt> CommitBatch(DatabaseCore& core, CommitKind kind, CleaningOutcome& cleaning) {
 	const CleanerPlace place = SaveCleanerPlace(core);
-	Result<CommitReceipt> receipt = CommitBatchPass(core);
+	Result<CommitReceipt> receipt = CommitBatchPass(core, kind, cleaning);
 	if (!receipt) {
 		RestoreCleanerPlace(core, place);
 	}
 	return receipt;
+}
+
+
+// Cleaning before a batch opens, while the store is under pressure. Each cleaning commit is a batch with no user change, so no frame holds a
+// change of the user and the commit may relocate as many live pages of the victim as the frames hold. The commits repeat until the victim
+// retires. The loop stops when the store leaves pressure, when no victim can be chosen, when an open snapshot keeps the victim's segment (its
+// copies could not retire; the choice never picks such a segment, so this is a victim chosen before the snapshot opened), when a commit moves
+// no page, when the victim finishes but its segment is still in the table, or after maximumSegments commits. A cleaning commit that admission
+// refuses with filled wrote nothing, so the loop ends and Begin goes on. A commit that fails after it has written anything is returned, and
+// the store is unusable.
+inline ResultStatus CleanBeforeBatch(DatabaseCore& core) {
+	for (std::size_t commits = 0; commits < core.config.maximumSegments; commits++) {
+		if (!UnderPressure(core)) {
+			break;
+		}
+		if (core.victimActive && !TableHolds(core, core.victimSequence)) {
+			core.victimActive = false;
+		}
+		if (!core.victimActive && !ChooseFewestLive(core)) {
+			break;
+		}
+		if (SnapshotKeepsVictim(core)) {
+			break;
+		}
+		core.batchOpen = true;
+		BeginLedger(core);
+		CleaningOutcome cleaning;
+		Result<CommitReceipt> committed = CommitBatch(core, CommitKind::cleaning, cleaning);
+		if (!committed) {
+			if (core.batchOpen) {
+				AbortBatch(core);
+			}
+			// A cleaning commit is refused only when its table passes maximumSegments: it rolls into a new segment while the table is full and
+			// no segment retires in the same commit. Probes of the store at 4 to 8 segments, with inline and overflow values and frames of 16
+			// and 32, reached a table of maximumSegments entries, but no cleaning commit was refused. No test reaches this branch yet.
+			if (core.usable && committed.Error() == ResultStatus::filled) {
+				break;
+			}
+			return committed.Error();
+		}
+		if (cleaning.relocated == 0) {
+			break;
+		}
+		if (cleaning.victimFinished && TableHolds(core, core.victimSequence)) {
+			break;
+		}
+	}
+	return ResultStatus::ok;
 }
 
 

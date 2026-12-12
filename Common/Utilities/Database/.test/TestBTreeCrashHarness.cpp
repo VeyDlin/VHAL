@@ -332,7 +332,226 @@ RunResult RunScenario(uint64 seed, uint64 cutInPhaseOne, uint64 cutInPhaseTwo) {
 }
 
 
+// The wedge phase: the fill and deletes of the wedge workload in TestBTree. The fill inserts overflow values until a commit is filled,
+// and the deletes then run under pressure, so Begin runs cleaning commits before the batches open. Each step is one batch of one
+// operation on the first tree. A commit refused with filled is not a batch of the history: it is taken back out, and it ends the fill.
+constexpr std::size_t WedgeValueBytes = 2400U;
+constexpr std::size_t WedgeFillLimit = 4000U;
+constexpr uint64 WedgeSeedCount = 1U;
+
+
+enum class Sent : uint8 {
+	committed,
+	refused,
+	cut,
+};
+
+
+// The steps of the phase, counted from its start. A Begin does nothing but cleaning commits, so every step a Begin takes is a step of
+// cleaning, and each Begin that takes steps is recorded as a range: a cut value c lies in the range when start < c <= end.
+struct WedgeResult {
+	uint64 phaseStart = 0;
+	uint64 phaseSteps = 0;
+	std::vector<std::pair<uint64, uint64>> cleaningRanges;
+	bool phaseCompleted = false;
+	bool cutInCleaning = false;
+};
+
+
+Config WedgeConfigFor(uint64 seed) {
+	Config config = ConfigFor(seed);
+	config.frameCount = static_cast<uint32>(EBDB::Detail::MinimumFrameCount);
+	config.maximumValueBytes = static_cast<uint32>(WedgeValueBytes);
+	return config;
+}
+
+
+std::string WedgeKey(std::size_t index) {
+	return "k" + std::to_string(100000U + index);
+}
+
+
+Batch SingleOperation(bool erase, bool insertNew, const std::string& key, const std::string& value) {
+	Operation operation;
+	operation.tree = 0;
+	operation.erase = erase;
+	operation.insertNew = insertNew;
+	operation.key = key;
+	operation.value = value;
+	Batch batch;
+	batch.operations.push_back(operation);
+	return batch;
+}
+
+
+// Sends one batch: Begin, the operation, Commit. The steps that Begin spends on cleaning commits are counted in the result.
+Sent SendBatch(
+	Database& database,
+	FaultInjectingFileSystem& fileSystem,
+	Scenario& scenario,
+	WedgeResult& result,
+	const Batch& batch)
+{
+	const Operation& operation = batch.operations.front();
+	const uint64 stepsBefore = fileSystem.StepCount();
+	if (database.Begin() != ResultStatus::ok) {
+		result.cutInCleaning = fileSystem.PowerIsOff();
+		EndAtPowerCut(fileSystem);
+		return Sent::cut;
+	}
+	if (fileSystem.StepCount() > stepsBefore) {
+		result.cleaningRanges.emplace_back(stepsBefore - result.phaseStart, fileSystem.StepCount() - result.phaseStart);
+	}
+	const TreeId tree = scenario.trees[operation.tree];
+	if (operation.erase) {
+		Result<bool> removed = database.Delete(tree, Bytes(operation.key));
+		if (!removed.IsOk()) {
+			EndAtPowerCut(fileSystem);
+			return Sent::cut;
+		}
+	} else {
+		const ResultStatus written = operation.insertNew
+			? database.Insert(tree, Bytes(operation.key), Bytes(operation.value))
+			: database.Update(tree, Bytes(operation.key), Bytes(operation.value));
+		if (written != ResultStatus::ok) {
+			EndAtPowerCut(fileSystem);
+			return Sent::cut;
+		}
+	}
+	Result<EBDB::CommitReceipt> receipt = database.Commit();
+	if (receipt.IsOk()) {
+		scenario.acknowledged = scenario.history.size();
+		return Sent::committed;
+	}
+	if (receipt.Error() == ResultStatus::filled && !fileSystem.PowerIsOff()) {
+		EBDB_CHECK(database.Abort() == ResultStatus::ok);
+		return Sent::refused;
+	}
+	EndAtPowerCut(fileSystem);
+	return Sent::cut;
+}
+
+
+// Runs the fill, then deletes every other row in key order, one per commit. Returns true when every commit returned its expected status.
+bool RunWedgeBatches(Database& database, FaultInjectingFileSystem& fileSystem, Scenario& scenario, WedgeResult& result) {
+	const std::string value(WedgeValueBytes, 'w');
+	bool filled = false;
+	for (std::size_t index = 0; index < WedgeFillLimit && !filled; index++) {
+		const Batch batch = SingleOperation(false, true, WedgeKey(index), value);
+		scenario.history.push_back(batch);
+		scenario.states.push_back(ApplyBatch(scenario.states.back(), batch));
+		const Sent sent = SendBatch(database, fileSystem, scenario, result, batch);
+		if (sent == Sent::cut) {
+			return false;
+		}
+		if (sent == Sent::refused) {
+			scenario.history.pop_back();
+			scenario.states.pop_back();
+			filled = true;
+		}
+	}
+	EBDB_CHECK(filled || fileSystem.PowerIsOff());
+
+	std::vector<std::string> keys;
+	for (const auto& [key, ignored] : scenario.states.back()[0]) {
+		keys.push_back(key);
+	}
+	for (std::size_t index = 0; index < keys.size(); index += 2) {
+		const Batch batch = SingleOperation(true, false, keys[index], std::string());
+		scenario.history.push_back(batch);
+		scenario.states.push_back(ApplyBatch(scenario.states.back(), batch));
+		if (SendBatch(database, fileSystem, scenario, result, batch) != Sent::committed) {
+			return false;
+		}
+	}
+	return true;
+}
+
+
+// One run of the wedge phase: the trees are created and committed, the phase runs with a power cut after cutAfter steps (0 means no
+// cut), then the database is recovered and verified. Returns the phase's steps and the steps its cleaning commits took.
+WedgeResult RunWedgeScenario(uint64 seed, uint64 cutAfter) {
+	WedgeResult result;
+	FaultInjectingFileSystem fileSystem(seed * 15485863U + 29U);
+	Scenario scenario;
+	scenario.config = WedgeConfigFor(seed);
+	std::deque<std::vector<uint8>> arenas;
+	arenas.emplace_back(Database::RequiredArenaBytes(scenario.config), uint8 {0});
+
+	Result<Database> created = Database::Create(fileSystem, "", scenario.config, IdentityBase + 100U + seed, arenas.back());
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return result;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	for (std::size_t index = 0; index < TreeCount; index++) {
+		Result<TreeId> tree = created->CreateTree("tree" + std::to_string(index), TreeKind::ordered);
+		EBDB_CHECK(tree.IsOk());
+		if (!tree.IsOk()) {
+			return result;
+		}
+		scenario.trees.push_back(*tree);
+	}
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const uint64 phaseStart = fileSystem.StepCount();
+	result.phaseStart = phaseStart;
+	if (cutAfter > 0) {
+		fileSystem.ArmPowerCutAfter(cutAfter);
+	}
+	result.phaseCompleted = RunWedgeBatches(*created, fileSystem, scenario, result);
+	result.phaseSteps = fileSystem.StepCount() - phaseStart;
+	if (cutAfter == 0) {
+		EBDB_CHECK(result.phaseCompleted);
+	}
+	fileSystem.CutPowerNow();
+	fileSystem.DisarmPowerCut();
+
+	fileSystem.RestorePower();
+	Result<Database> reopened = RecoverAndVerify(fileSystem, scenario, arenas);
+	EBDB_CHECK(reopened.IsOk());
+	if (reopened.IsOk() && cutAfter == 0) {
+		EBDB_CHECK(scenario.acknowledged == scenario.history.size());
+	}
+	return result;
+}
+
+
 }  // namespace
+
+
+EBDB_TEST(WedgePhaseHoldsAtSampledPowerCutPoints) {
+	// Every cleaning Begin of the baseline takes one cut point, in the middle of its steps, so each cleaning Begin is cut once. The
+	// workload is about 0.2 s a run, so the sweep runs one seed; the cuts inside cleaning are the ones the wedge needs. Each seed must
+	// land at least one cut inside cleaning, and each such cut is checked by the same recovery as the others.
+	const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+	uint64 runs = 0;
+	uint64 cleaningCuts = 0;
+	for (uint64 seed = 1; seed <= WedgeSeedCount; seed++) {
+		const WedgeResult baseline = RunWedgeScenario(seed, 0);
+		EBDB_CHECK(baseline.phaseCompleted);
+		EBDB_CHECK(baseline.phaseSteps > 0);
+		EBDB_CHECK(!baseline.cleaningRanges.empty());
+		uint64 seedCleaningCuts = 0;
+		for (const auto& [start, end] : baseline.cleaningRanges) {
+			const uint64 cut = start + (end - start + 1) / 2;
+			const WedgeResult run = RunWedgeScenario(seed, cut);
+			runs += 1;
+			if (run.cutInCleaning) {
+				seedCleaningCuts += 1;
+			}
+		}
+		EBDB_CHECK(seedCleaningCuts > 0);
+		cleaningCuts += seedCleaningCuts;
+	}
+	const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - started;
+	std::printf("wedge crash sweep: %llu seeds, %llu runs, %llu cuts inside cleaning, %.2f s\n",
+		static_cast<unsigned long long>(WedgeSeedCount),
+		static_cast<unsigned long long>(runs),
+		static_cast<unsigned long long>(cleaningCuts),
+		elapsed.count());
+	EBDB_CHECK(runs > 0);
+}
 
 
 EBDB_TEST(BTreeRecoveryHoldsAtEveryPowerCutPoint) {

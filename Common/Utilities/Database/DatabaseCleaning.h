@@ -21,7 +21,7 @@
 // Cleaning. When the segments the store tracks leave fewer than cleanThreshold free segments, each commit relocates up to
 // cleanPagesPerCommit live pages out of one victim segment. A victim is chosen by the cost-benefit score (1 - u) * age / (1 + u), where u
 // is the live fraction of the segment and age is the number of segments since it was written; the highest score wins. Only segments with
-// live pages are candidates, and never the segment the commit writes into.
+// live pages are candidates, never the segment the commit writes into, and never a segment that an open snapshot keeps.
 //
 // Liveness is decided by lookup, not by a stored key. A node is live when the search from the tree's root reaches its address at its level;
 // the search follows only pages the tree reaches, so a dropped subtree is never read. An overflow page is live when the chain of its row
@@ -44,6 +44,29 @@ inline bool SnapshotReaches(const DatabaseCore& core, const Storage::UsageEntry&
 		}
 	}
 	return false;
+}
+
+
+// Whether an open snapshot keeps the segment once it is emptied. A segment that is emptied by a later commit is reached by every snapshot
+// opened in that segment or a later one, so such a snapshot keeps the segment whatever its live pages are now.
+inline bool SnapshotKeepsSegment(const DatabaseCore& core, uint64 segmentSequence) {
+	for (const SnapshotMark& mark : core.snapshotMarks) {
+		if (mark.open && segmentSequence <= mark.segmentSequence) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+// Gives up the active victim when an open snapshot keeps its segment, and returns true. The copies the cleaner would make could not retire
+// while the snapshot is open, so they would only eat the reserve. The cleaning before a batch and the cleaning of a commit both use this rule.
+inline bool SnapshotKeepsVictim(DatabaseCore& core) {
+	if (!SnapshotKeepsSegment(core, core.victimSequence)) {
+		return false;
+	}
+	core.victimActive = false;
+	return true;
 }
 
 
@@ -83,6 +106,15 @@ inline std::size_t RetainedCount(const DatabaseCore& core) {
 }
 
 
+// Whether the store is under pressure: at most reservedSegments + 1 segments are free after the retirable entries are counted. Under pressure
+// the cleaner empties one victim whole, and Begin cleans before a batch opens.
+inline bool UnderPressure(const DatabaseCore& core) {
+	const std::size_t tracked = RetainedCount(core);
+	const std::size_t free = core.config.maximumSegments > tracked ? core.config.maximumSegments - tracked : 0;
+	return free <= core.config.reservedSegments + 1;
+}
+
+
 // Drops the retirable entries from the table and keeps the order of the others. The kept entries take the front of the table, and their
 // number is returned. The holes this leaves are below the anchor's start, so they are normal.
 inline std::size_t DropRetirable(
@@ -113,9 +145,9 @@ inline uint64 EffectiveLive(const DatabaseCore& core, std::size_t position) {
 }
 
 
-// The victim with the highest score among the segments that hold live pages and are not the current one. Ties keep the older segment.
-// Returns false when no segment qualifies. The comparison is in integers: (slots - live) * age / (slots + live) is compared by
-// cross-multiplying.
+// The victim with the highest score among the segments that hold live pages, are not the current one, and that no open snapshot keeps. A kept
+// segment is never a candidate, because the cleaner would give it up before it moved a page. Ties keep the older segment. Returns false when
+// no segment qualifies. The comparison is in integers: (slots - live) * age / (slots + live) is compared by cross-multiplying.
 inline bool ChooseVictim(DatabaseCore& core) {
 	const uint64 current = core.store.CurrentSegmentSequence();
 	const uint64 slots = core.store.SlotCount();
@@ -126,7 +158,7 @@ inline bool ChooseVictim(DatabaseCore& core) {
 	for (std::size_t index = 0; index < core.usageCount; index++) {
 		const Storage::UsageEntry& entry = core.usageEntries[index];
 		const uint64 live = EffectiveLive(core, index);
-		if (entry.segmentSequence == current || live == 0 || live > slots) {
+		if (entry.segmentSequence == current || live == 0 || live > slots || SnapshotKeepsSegment(core, entry.segmentSequence)) {
 			continue;
 		}
 		const uint64 age = current - entry.segmentSequence;
@@ -150,8 +182,8 @@ inline bool ChooseVictim(DatabaseCore& core) {
 }
 
 
-// The victim under pressure: the segment with the fewest live pages, among the segments that hold live pages and are not the current one.
-// Entries are in sequence order, so a tie keeps the older segment. Returns false when no segment qualifies.
+// The victim under pressure: the segment with the fewest live pages, among the segments that hold live pages, are not the current one, and that
+// no open snapshot keeps. Entries are in sequence order, so a tie keeps the older segment. Returns false when no segment qualifies.
 inline bool ChooseFewestLive(DatabaseCore& core) {
 	const uint64 current = core.store.CurrentSegmentSequence();
 	const uint64 slots = core.store.SlotCount();
@@ -161,7 +193,7 @@ inline bool ChooseFewestLive(DatabaseCore& core) {
 	for (std::size_t index = 0; index < core.usageCount; index++) {
 		const Storage::UsageEntry& entry = core.usageEntries[index];
 		const uint64 live = EffectiveLive(core, index);
-		if (entry.segmentSequence == current || live == 0 || live > slots) {
+		if (entry.segmentSequence == current || live == 0 || live > slots || SnapshotKeepsSegment(core, entry.segmentSequence)) {
 			continue;
 		}
 		if (!found || live < bestLive) {
@@ -383,8 +415,9 @@ inline void RestoreCleanerPlace(DatabaseCore& core, const CleanerPlace& place) {
 
 // Relocates the live pages of the victim, from its next slot: up to cleanPagesPerCommit of them outside pressure, and all of them under
 // pressure, where the victim is the one with the fewest live pages. The victim ends when its slots are done. A step that finds no room in the
-// cache stops the pass without failing the commit, and the cleaner keeps its place for the next commit. Cleaning runs under open snapshots too: a snapshot only
-// keeps the segments it reaches, and a relocated page frees its old segment once that segment is retired.
+// cache stops the pass without failing the commit, and the cleaner keeps its place for the next commit. The victim choice never picks a segment
+// an open snapshot keeps, so a victim is given up here only when it was chosen before the snapshot opened. Such a victim is given up before
+// any page of it moves, as the cleaning before a batch does.
 inline Result<CleaningOutcome> CleanBeforeCommit(DatabaseCore& core) {
 	CleaningOutcome outcome;
 	// A victim that an earlier commit retired has no live page left and its file is gone, so the cleaner stops in it.
@@ -395,7 +428,7 @@ inline Result<CleaningOutcome> CleanBeforeCommit(DatabaseCore& core) {
 	const std::size_t free = core.config.maximumSegments > tracked ? core.config.maximumSegments - tracked : 0;
 	// Under pressure the store is at its reserve. The commit then cleans one victim, the one with the fewest live pages, and relocates all of
 	// its live pages in this commit, so that the victim empties and retires right after it.
-	const bool pressure = free <= core.config.reservedSegments + 1;
+	const bool pressure = UnderPressure(core);
 	if (!core.victimActive && !pressure && free >= core.config.cleanThreshold) {
 		return outcome;
 	}
@@ -420,6 +453,9 @@ inline Result<CleaningOutcome> CleanBeforeCommit(DatabaseCore& core) {
 				break;
 			}
 			victimsTaken += 1;
+		}
+		if (SnapshotKeepsVictim(core)) {
+			break;
 		}
 		if (core.victimSlot >= slots) {
 			core.victimActive = false;

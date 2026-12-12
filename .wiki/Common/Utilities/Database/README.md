@@ -185,7 +185,7 @@ The crash sweep in `.test/TestBTreeCrashHarness.cpp` cuts power at every I/O ste
 | `tooManyTransactions` | `Begin` while a batch is open. |
 | `fileExists` | `Create` over an existing store. |
 | `noSuchFileOrDirectory` | `Open` of a directory that holds no store. |
-| `filled` | The store has no room for the commit: a commit that grows the live pages would leave fewer than `reservedSegments` free, or the segment table would pass `maximumSegments`. Nothing is written; a commit that deletes or updates in place may still succeed. |
+| `filled` | The store has no room for the commit: a commit that grows the live pages would leave fewer than `reservedSegments` free, a commit that does not grow would take the segment table past `maximumSegments - reservedSegments + 1`, or any commit would pass `maximumSegments`. Nothing is written; a delete or an update in place may still succeed while the table is below that limit. |
 | `notSupported` | A segment or anchor of another format version. |
 
 ---
@@ -194,8 +194,12 @@ The crash sweep in `.test/TestBTreeCrashHarness.cpp` cuts power at every I/O ste
 
 - Keys: 0 to `maximumKeyBytes` bytes. Values: 0 to `maximumValueBytes` bytes. A value longer than `maximumInlineValueBytes` is kept in
   overflow pages, at most `maximumOverflowPagesPerBatch` of them per batch.
-- Segments: `maximumSegments` segment files at most, the open one included (default 32). `reservedSegments` (default 2) stay free for
-  cleaning, and `cleanThreshold` (default 4) starts cleaning. Segments that hold no live page are deleted once no snapshot reaches them.
+- Segments: `maximumSegments` segment files at most, the open one included (default 32). `reservedSegments` (default 2, at least 2; a smaller
+  value is refused at `Create` and `Open`) are kept for cleaning: a user commit that grows the live pages leaves them free, and a user
+  commit that does not grow may use the first of them, and the rest stay for cleaning. Cleaning commits may use every segment. `cleanThreshold` (default 4) starts
+  cleaning outside pressure. Under pressure, `Begin()` runs cleaning commits before it opens the batch, until the victim retires or
+  cleaning cannot continue. A segment that an open snapshot keeps is never chosen as a victim. Segments that hold no live page are deleted once no
+  snapshot reaches them.
 - Tree names: 1 to 64 bytes.
 - Segment sequences: up to 36^7 - 1 (78364164095).
 - Tree depth: at most 16 levels, so a search visits at most 17 nodes.
