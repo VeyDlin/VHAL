@@ -460,7 +460,7 @@ The rules of the broker's use of them:
 
 - **Authenticate** runs after the identifier rules and before the takeover. A refusal is answered with its CONNACK, and the connection is closed (section 3.1.4, step 3). A refused client does not take over a connected client with the same identifier, since the takeover follows only a CONNECT that is accepted (MQTT-3.1.4-2).
 - **MayPublish** is checked for each PUBLISH from a client. A refused QoS 1 message still gets its PUBACK, and a refused QoS 2 message its PUBREC and then its PUBCOMP, since section 3.3.5 allows a positive acknowledgement for a message the server does not authorize (MQTT-3.3.5-2). The message is then dropped: it is not routed, not stored as a retained message, and not given to the handler. It is counted in `publishPolicyDrops`.
-- **MaySubscribe** is checked for each filter of a SUBSCRIBE. A refused filter gets 0x80 (section 3.9.3), and the other filters are handled as usual. It is counted in `subscribePolicyRefusals`, not in `subscribeRefusals`.
+- **MaySubscribe** is checked for each filter of a SUBSCRIBE. A refused filter gets 0x80 (section 3.9.3), and the other filters are handled as usual. It is counted in `subscribePolicyRefusals`, not in `subscribeRefusals`. It is checked again for each stored filter when a Clean Session 0 client resumes, and a refused one is removed from the store ([Sessions](#sessions), the restore check).
 - **Will.** The topic of a will is checked once, at CONNECT, with MayPublish. A refused topic gets CONNACK 0x05 and the connection is closed, since section 3.1.4, step 3 allows the authorization checks at CONNECT. The will is not checked again when it is published.
 - **Publish from the application** is not checked, since the application is trusted.
 
@@ -549,7 +549,9 @@ The rules are numbered in `BrokerSessionStore.h`. The main ones are these. A ses
 
 **`MemoryBrokerSessionStore`** keeps its sessions in fixed arrays, with no heap and no exception:
 
-The template is `MemoryBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength, MessagesPerSession, MessageBytesPerSession>`. The last three are optional: `MaxClientIdentifierLength` is 23 when it is left out, `MessagesPerSession` is 8, and `MessageBytesPerSession` is 512. Their order keeps the four-argument form of the first version. The two message bounds are the number of messages a session holds, and the bytes that their topics and payloads take together in that session. A message that does not fit the bytes is refused with `filled`, and one that is larger than the whole budget with `outOfRange`.
+The template is `MemoryBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength, MessagesPerSession, MessageBytesPerSession, KeepsLastSeen>`. The last four are optional: `MaxClientIdentifierLength` is 23 when it is left out, `MessagesPerSession` is 8, `MessageBytesPerSession` is 512, and `KeepsLastSeen` is `false`. Their order keeps the four-argument form of the first version. The two message bounds are the number of messages a session holds, and the bytes that their topics and payloads take together in that session. A message that does not fit the bytes is refused with `filled`, and one that is larger than the whole budget with `outOfRange`.
+
+`KeepsLastSeen` is `true` for a store that `SessionExpiry()` (below) can use. It keeps the time that each session was last seen, which is a `uint32` per session. With it `false` the field is not there, so the sizes in the table are the ones of a store without expiry. The broker refuses `SessionExpiry()` with a store that does not keep the times.
 
 Its size, in bytes, on a 64-bit host with GCC 15:
 
@@ -576,6 +578,51 @@ A broker with a store that keeps sessions is 16 bytes larger per slot, for the a
 | 0 | none, the store is full | CONNACK 0x03, nothing is created | not sent |
 
 A refused restore frees the pool entries that it made, and the store is only read, so the stored session is unchanged. It counts in `sessionsRefused` and in `refused`. An empty Client Identifier with Clean Session 0 is still CONNACK 0x02, before the store is looked at (MQTT-3.1.3-8).
+
+**The restore check.** With an authorizer built, a Clean Session 0 resume asks `MaySubscribe(clientIdentifier, filter)` for each stored filter, the same call that a SUBSCRIBE makes (MQTT 3.9.3). A filter that is refused now is not restored, so it gets no messages. Once the restore has succeeded, the refused filter is removed from the store and counted in `subscribePolicyRefusals`. The removal runs after a walk of the store, not during it, since a store may not change during a walk. So each refused filter is removed after its own walk, and the walk runs again until none is left. A restore that fails removes nothing. A refused filter does not refuse the CONNECT: Session Present is still 1, and the other filters work. A queued message that a refused filter matched is still delivered. The broker does not know which filter matched it, and the message was authorized when it was queued. Without an authorizer nothing changes, and the check costs nothing.
+
+**Session expiry.** Section 3.1.2.4 allows a server to discard session state by an automated response to defined conditions, and `SessionExpiry(disconnectedMs)` is that response. It is off by default. The builder refuses it with a store that does not keep sessions, with a store that does not keep the last-seen times (`KeepsLastSeen` in the memory store, `keepsLastSeen` in the concept), and with 0. It can be called before or after `SessionStore<Store>()`, since the builder checks both orders.
+
+- **The store.** A store with `keepsLastSeen` true has `GetLastSeen(session)` and `SetLastSeen(session, timeMs)`, with the clock of the broker in milliseconds (`BrokerSessionStore.h`, rule 18). The broker sets the time at `Create`, at each resume, and at each close of a Clean Session 0 connection. It is not set without `SessionExpiry()`, so the store is never given a time that it does not need.
+- **The rule.** A session is expired when it is offline, that is, no connected client holds its identifier, and `now - lastSeen` is at least `disconnectedMs`. The difference is the wrap-safe check of `Ticks.h`, so the clock may wrap past 2^32 while a session waits. A session that is connected never expires, and a session that is not expired is never evicted.
+- **Create on a full store.** When `Create` finds the store full, the broker discards every expired session first, and then tries `Create` once more. Without expiry, or with no expired session, the answer is CONNACK 0x03 as before.
+- **The scan.** In `Poll`, the broker discards every expired session at most once per interval. The interval is a quarter of `disconnectedMs`, and at least one second. The scan walks the store once for each session it discards, since a walk may not change the store, so its cost is bounded by the interval. Each discard is counted in `sessionsExpired`.
+- **A resume of an expired session.** A stored session that has expired but is not yet discarded is discarded by the CONNECT that finds it, so that CONNECT is a new session with Session Present 0.
+- **A reboot.** A store that survives a reboot keeps the times too. The clock of the broker starts again at a reboot, so the application sets the times after boot, for each session, with `SetLastSeen` through `GetSessionStore()`, and with the time it chooses.
+- **What it bounds.** With an authenticator, the number of sessions is bounded by the credentials, since `StaticCredentials` binds each one to a Client Identifier. Without one, any client can fill the store with identifiers, and the store stays full until the sessions expire. Without expiry, a full store stays full until the application discards sessions.
+
+```cpp
+#include <Adapter/SocketListenerAdapter.h>
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/MemoryBrokerSessionStore.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+
+
+// The clock of the broker, in milliseconds.
+inline uint32 ExpiryMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// Four sessions, each with up to eight subscriptions of 32 bytes, and a store that keeps the last-seen times. A session that is offline for ten
+// minutes is discarded, and when the store is full, the expired sessions go first.
+using ExpiringBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&ExpiryMs>()
+		.MaxClients(4U)
+		.Subscriptions(8U, 32U)
+		.SessionStore<Mqtt::MemoryBrokerSessionStore<4U, 8U, 32U, 2U, 23U, 8U, 512U, true>>()
+		.SessionExpiry(600000U);
+}>;
+```
+
+The statistic `sessionsExpired` counts the discards of the expiry. It is in `Statistics` only with `SessionExpiry()`, so a broker without it has the same size as before.
+
+## The Application Side
 
 **While connected.** The pool is still the routing source. The store mirrors it for a Clean Session 0 client: a SUBSCRIBE grant is added to the stored session, and an UNSUBSCRIBE removes the filter there. A store that refuses a grant gives that filter 0x80, and removes it from the pool and from the store, so the two agree. A QoS 2 identifier is held in the store as the slot takes it, and released at its PUBREL. A store that is full for a held identifier closes the connection, counted in `closedByInboundFull`, before anything is routed.
 
@@ -739,6 +786,7 @@ With a store that keeps sessions, the broker also counts the sessions and the me
 | `sessionsCreated` | A Clean Session 0 CONNECT that created an empty session. |
 | `sessionsDiscarded` | A stored session that a Clean Session 1 CONNECT discarded. |
 | `sessionsRefused` | A CONNECT whose stored session could not be restored or created, answered with CONNACK 0x03. It is also in `refused`. |
+| `sessionsExpired` | A session that `SessionExpiry()` discarded, because it was offline and idle for the expiry time. Only with `SessionExpiry()`. |
 | `messagesQueuedOffline` | A message queued for an offline session. |
 | `messagesResent` | A PUBLISH resent after a reconnect with DUP 1 (a PUBREL resent is not counted). |
 | `messagesDroppedStoreFull` | A message that a session's full store refused: dropped for an offline session, and not sent to an online one. |
@@ -822,6 +870,7 @@ The handler does the reaction, and the application's `Publish` sends the reading
 The broker core is the first part of issue #163. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
 - The session store of a stored session's messages is done: the offline queue of a Clean Session 0 client, the copies of the payloads, and the resend of section 4.4 across a reconnect ([Sessions](#sessions)). Within one connection, a message in flight of a connection without a stored session is not sent again, as [Quality of Service](#quality-of-service) describes.
-- A store of the sessions in flash, which a user writes against `BrokerSessionStore.h`, and the persistence of the store across a reboot. Its messages take the same member rules as the RAM store.
+- The restore check of the stored filters, with the authorizer, and the session expiry are done ([Sessions](#sessions)). The expiry is in the builder, and it needs a store that keeps the last-seen times.
+- A store of the sessions in flash, which a user writes against `BrokerSessionStore.h`, and the persistence of the store across a reboot. Its messages take the same member rules as the RAM store. Its last-seen times are kept across a reboot too (rule 18), and the application sets them again after the boot, since the clock starts over.
 - MQTT 5.0 clients, and shared subscriptions.
 - `$SYS` statistics, a WebSocket listener and an EBDB session store.

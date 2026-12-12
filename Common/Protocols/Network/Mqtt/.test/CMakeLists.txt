@@ -28,7 +28,8 @@ vhal_declared(Test*.cpp
   TestBrokerExactlyOnce.cpp
   TestBrokerSessionStore.cpp
   TestBrokerSession.cpp
-  TestBrokerSessionQueue.cpp)
+  TestBrokerSessionQueue.cpp
+  TestBrokerSessionGuard.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -323,6 +324,15 @@ vhal_test(TestBrokerSessionQueue.cpp
     "${VHAL_ROOT}/Periphery")
 
 # The builders: a snippet per compile-time error of ClientBuilder, BrokerBuilder and Subscribe without a table.
+# The restore check and the session expiry of the broker's session store: a refused stored filter is not restored, is removed and is counted, the expiry at
+# its time and not before with Create and the Poll scan, a connected session never expires, a resume restarts the idle time, and the clock wraps past 2^32
+# during the wait, with the sizes of the brokers with the module off.
+vhal_test(TestBrokerSessionGuard.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
 vhal_fail(BuilderErrors INCLUDES
   "${VHAL_ROOT}/Common"
   "${VHAL_TEST_DIR}/shim"
