@@ -12,6 +12,7 @@ vhal_declared(Test*.cpp
   TestListener.cpp
   TestClient.cpp
   TestClientSubscribe.cpp
+  TestClientQualityOfService.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp)
 
@@ -29,6 +30,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscriptionTable.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/InFlightTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
@@ -121,6 +123,16 @@ vhal_test(TestClient.cpp
 # overlapping filters and to the catch-all, a PUBLISH between UNSUBSCRIBE and UNSUBACK, the table cleared by Disconnect and a peer close,
 # the reentrancy of handlers, the keep-alive during a long wait, and the size of a client without subscriptions.
 vhal_test(TestClientSubscribe.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's QoS 1 module over FakeTransport and a fake clock: the PUBLISH bytes and the identifier, the PUBACK and the delivery handler, a full
+# window, a PUBACK for an unknown identifier, Flush (acknowledged and timed out), a close that reports every entry, the identifier that skips
+# one in flight across the wrap, the SUBSCRIBE at QoS 1, the incoming QoS 1 PUBLISH with its PUBACK, the DUP flag, a Disconnect in a handler,
+# an incoming QoS 2 PUBLISH, the qualities above the built one, and the size of a client without the module.
+vhal_test(TestClientQualityOfService.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
