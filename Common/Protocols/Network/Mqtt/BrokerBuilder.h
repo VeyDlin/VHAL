@@ -78,6 +78,12 @@ struct BrokerSettings {
 	// The longest Topic Filter that a subscription takes, in bytes. Each entry stores this many bytes for its filter. Default 64.
 	std::size_t subscriptionMaxFilterLength = 64U;
 
+	// The most entries that one client may hold in the pool, as set by Subscriptions(). 0 is no cap, and then the broker is the same as before the cap (Broker.h).
+	std::size_t subscriptionPerClient = 0U;
+
+	// Whether GuaranteeRestore() is set. Its check runs at the build, so nothing is checked without it.
+	bool subscriptionGuaranteeRestore = false;
+
 	// Whether the will module is on. Will() sets it. Off by default, and then a will in a CONNECT is parsed and ignored (Broker.h).
 	bool willEnabled = false;
 
@@ -278,13 +284,43 @@ public:
 
 	// The subscriptions of all the clients together: count entries, each with room for a Topic Filter of maxFilterLength bytes. Default 16
 	// entries of 64 bytes. A count of 0 builds no pool, so the broker takes no RAM for subscriptions and refuses every SUBSCRIBE filter.
-	constexpr BrokerBuilder Subscriptions(std::size_t count, std::size_t maxFilterLength = 64U) const {
+	// perClient is the most entries that one client may hold (MQTT 3.1.1 sections 3.8.4 and 3.9.3, Broker.h). 0, the default, is no cap, and a
+	// cap above 0 must not be above count, since a client that could hold more than the pool has would not be bounded by it.
+	constexpr BrokerBuilder Subscriptions(std::size_t count, std::size_t maxFilterLength = 64U, std::size_t perClient = 0U) const {
 		Require<"MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol">(
 			maxFilterLength >= 1U && maxFilterLength <= static_cast<std::size_t>(MaxStringBytes));
+		Require<"MQTT: Subscriptions() needs a perClient that is not above count, the size of the pool">(perClient <= count);
 		BrokerBuilder next = *this;
 		next.settings.subscriptionCount = count;
 		next.settings.subscriptionMaxFilterLength = maxFilterLength;
+		next.settings.subscriptionPerClient = perClient;
 		return next;
+	}
+
+
+	// The guarantee that a restore and a SUBSCRIBE within the cap find a free entry (MQTT 3.1.1 sections 3.8.4, 3.9.3 and 3.2.2.2, and Sessions in Broker.h).
+	// It is opt-in, and it is checked when the broker is built (CheckSubscriptionGuarantee). With maxClients times perClient at most count, each slot holds at
+	// most perClient entries, and only the slots that are connected or in their CONNECT hold entries, so the other slots hold at most (maxClients - 1) times
+	// perClient, and a slot that is free within the cap has perClient entries of the pool free. Without the guarantee, nothing is checked.
+	constexpr BrokerBuilder GuaranteeRestore() const {
+		BrokerBuilder next = *this;
+		next.settings.subscriptionGuaranteeRestore = true;
+		return next;
+	}
+
+
+	// Calls Require when GuaranteeRestore() is set and the cap does not hold: there must be a cap, and maxClients times perClient must not be above count.
+	// The division is exact for the integers of the check, and it cannot overflow. The broker calls it, so a build that breaks the guarantee does not compile.
+	constexpr bool CheckSubscriptionGuarantee() const {
+		if (!settings.subscriptionGuaranteeRestore) {
+			return true;
+		}
+
+		Require<"MQTT: GuaranteeRestore() needs a per-client cap: Subscriptions(count, maxFilterLength, perClient) with perClient above 0">(
+			settings.subscriptionPerClient > 0U);
+		Require<"MQTT: GuaranteeRestore() is refused: maxClients times perClient is above the pool count, so a restore may not fit (MaxClients, Subscriptions)">(
+			settings.subscriptionPerClient <= settings.subscriptionCount / settings.maxClients);
+		return true;
 	}
 
 

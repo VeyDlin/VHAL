@@ -31,6 +31,7 @@ vhal_declared(Test*.cpp
   TestBrokerSession.cpp
   TestBrokerSessionQueue.cpp
   TestBrokerSessionGuard.cpp
+  TestBrokerSubscriptionCap.cpp
   TestBrokerInstantiation.cpp)
 
 vhal_headers(
@@ -343,6 +344,16 @@ vhal_test(TestBrokerSessionQueue.cpp
 # its time and not before with Create and the Poll scan, a connected session never expires, a resume restarts the idle time, and the clock wraps past 2^32
 # during the wait, with the sizes of the brokers with the module off.
 vhal_test(TestBrokerSessionGuard.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The per-client cap on the broker's subscription pool over FakeListener and a fake clock: a SUBSCRIBE over the cap gets 0x80 for its extra filter, an
+# identical filter replaces at the cap, an UNSUBSCRIBE frees room, each client reaches its own cap, one client at its cap does not fail another's SUBSCRIBE
+# or restore with GuaranteeRestore(), a stored session over the cap is refused with CONNACK 0x03 and kept, a restore within the cap counts its entries, and
+# a broker without the cap has no cap counter.
+vhal_test(TestBrokerSubscriptionCap.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
