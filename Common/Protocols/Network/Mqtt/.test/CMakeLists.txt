@@ -4,6 +4,7 @@ vhal_declared(Test*.cpp
   TestData.cpp
   TestTopic.cpp
   TestTransport.cpp
+  TestWebSocketTransport.cpp
   TestPacket.cpp
   TestConnectPacket.cpp
   TestPublishPacket.cpp
@@ -31,6 +32,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Topic.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Transport.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketTransport.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/WebSocketTransport.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Packet.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectPacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PublishPacket.h"
@@ -72,6 +74,16 @@ vhal_test(TestTopic.cpp
 
 # The transport concepts at compile time, and SocketTransport over the scripted socket shared in .test/include.
 vhal_test(TestTransport.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The WebSocket transport over the scripted socket: the handshake request with the mqtt subprotocol and the path and scheme, the answers that
+# select another subprotocol or none, Write as masked binary frames, Read as a stream (a message read in pieces, two packets in one frame, one
+# packet over two frames, several messages queued, a full buffer), a text frame, a peer close, a timeout, Close, and Mqtt::Client over it, which
+# connects, publishes and receives a PUBLISH.
+vhal_test(TestWebSocketTransport.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
