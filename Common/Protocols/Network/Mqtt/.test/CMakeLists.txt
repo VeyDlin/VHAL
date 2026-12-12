@@ -21,7 +21,8 @@ vhal_declared(Test*.cpp
   TestRetainedStore.cpp
   TestBrokerRetained.cpp
   TestBrokerWill.cpp
-  TestBrokerAuthentication.cpp)
+  TestBrokerAuthentication.cpp
+  TestBrokerQualityOfService.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -235,6 +236,16 @@ vhal_test(TestBrokerWill.cpp
 # over, a SUBSCRIBE with granted and refused filters, a refused PUBLISH that is acknowledged and dropped, the will refused at CONNECT and an allowed
 # will published, the application's Publish not checked, the statistics, and a broker with the policies off with its size.
 vhal_test(TestBrokerAuthentication.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's outbound QoS 1 module over FakeListener and a fake clock: the SUBACK grants, a message at the lower of its QoS and the grant, one copy
+# at the highest grant, the PUBACK that frees an identifier and the one that closes, a full window that skips only its subscriber, the identifiers
+# across the wrap, a close that clears the table, a retained and a will message at QoS 1, the application's Publish with its cap, and the module off
+# with its size and its PUBACK that closes.
+vhal_test(TestBrokerQualityOfService.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
