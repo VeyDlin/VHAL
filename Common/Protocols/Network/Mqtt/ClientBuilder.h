@@ -7,8 +7,9 @@
 // The transport changes the type of the builder, because the client's connection type is a template argument. The clock is a function
 // pointer, which is a template argument too, so the client's time source is known at compile time. The numbers are kept in ClientSettings.
 //
-// A later module (the QoS 1 module is one, a will, session resume, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
+// A later module (the QoS 1 module is one, a will, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
 // that sets it, and an if constexpr in the client that reads it. A module that is not chosen is not built into the client.
+#include <Protocols/Network/Mqtt/ClientSessionStore.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
 #include <Protocols/Network/Mqtt/Packet.h>
@@ -56,9 +57,10 @@ struct ClientSettings {
 };
 
 
-// The builder itself. TransportKind is void until Transport<T>() is called, and ClockFn is nullptr until Clock<Fn>() is called. Each
+// The builder itself. TransportKind is void until Transport<T>() is called, and ClockFn is nullptr until Clock<Fn>() is called. SessionStoreKind is
+// void until SessionStore<Store>() is called, and then the client uses that store, and otherwise the client uses ConnectionSessionStore. Each
 // method returns the builder with one part changed, so a chain of calls is built at compile time and nothing is stored at run time.
-template <typename TransportKind = void, uint32 (*ClockFn)() = nullptr>
+template <typename TransportKind = void, uint32 (*ClockFn)() = nullptr, typename SessionStoreKind = void>
 class ClientBuilder {
 public:
 	// The transport type that the client drives. void until Transport<T>() is called.
@@ -66,6 +68,9 @@ public:
 
 	// The clock that the client reads its time from, in milliseconds. nullptr until Clock<Fn>() is called.
 	static constexpr uint32 (*clockFunction)() = ClockFn;
+
+	// The store type that SessionStore<Store>() gave, or void. A void store is the default, which the client sizes from the QualityOfService.
+	using SessionStoreType = SessionStoreKind;
 
 
 private:
@@ -83,10 +88,22 @@ public:
 	// The transport class. Mqtt::Transport (Transport.h) names the members it needs: Open, Close, IsOpen, Write and Read. A type that does
 	// not have them is refused here with the message below.
 	template <typename Type>
-	constexpr ClientBuilder<Type, ClockFn> Transport() const {
+	constexpr ClientBuilder<Type, ClockFn, SessionStoreKind> Transport() const {
 		Require<"MQTT: Transport<T>() needs a type that satisfies Mqtt::Transport: Open, Close, IsOpen, Write and Read with the signatures of Transport.h">(
 			Mqtt::Transport<Type>);
-		return ClientBuilder<Type, ClockFn>(settings);
+		return ClientBuilder<Type, ClockFn, SessionStoreKind>(settings);
+	}
+
+
+	// The session store class: the state of the QoS 1 and QoS 2 messages is kept through it (ClientSessionStore.h). A type that does not have the
+	// members of the concept is refused here. With a store of its own, the inFlight argument of QualityOfService() is ignored, and the store's own
+	// capacity rules apply. A store of its own is used only by the QoS 1 and QoS 2 modules, so the highest quality must be above AtMostOnce, and
+	// Check refuses the build otherwise. Without this call the client uses ConnectionSessionStore, which lives for one connection.
+	template <typename Store>
+	constexpr ClientBuilder<TransportKind, ClockFn, Store> SessionStore() const {
+		Require<"MQTT: SessionStore<T>() needs a type that satisfies Mqtt::ClientSessionStore: the members of ClientSessionStore.h, with their signatures">(
+			Mqtt::ClientSessionStore<Store>);
+		return ClientBuilder<TransportKind, ClockFn, Store>(settings);
 	}
 
 
@@ -125,7 +142,8 @@ public:
 	// of inFlight Packet Identifiers, from 1 to MaximumInFlightEntries. ExactlyOnce builds the QoS 2 code too, and an inbound table of inFlight
 	// Packet Identifiers: the QoS 2 PUBLISH packets of the server that wait for their PUBREL. The outbound table holds both QoS 1 and QoS 2
 	// entries, so inFlight is the number of PUBLISH packets at QoS 1 or 2 that may wait for their acknowledgement at once. The inbound table
-	// bounds the server's QoS 2 messages as well, since MQTT 3.1.1 has no receive maximum. The inFlight argument is ignored with AtMostOnce.
+	// bounds the server's QoS 2 messages as well, since MQTT 3.1.1 has no receive maximum. The inFlight argument is ignored with AtMostOnce, and
+	// also when the client has a session store of its own (SessionStore<Store>()), whose own capacity rules apply.
 	constexpr ClientBuilder QualityOfService(Mqtt::QualityOfService highest, std::size_t inFlight = 4U) const {
 		Require<"MQTT: QualityOfService(AtLeastOnce) needs an inFlight from 1 to 65534 entries">(
 			highest != Mqtt::QualityOfService::AtLeastOnce || (inFlight >= 1U && inFlight <= MaximumInFlightEntries));
@@ -140,8 +158,8 @@ public:
 
 	// The clock: a function that returns milliseconds as uint32. The client takes wrap-safe differences of its values (Ticks.h). Required.
 	template <uint32 (*Fn)()>
-	constexpr ClientBuilder<TransportKind, Fn> Clock() const {
-		return ClientBuilder<TransportKind, Fn>(settings);
+	constexpr ClientBuilder<TransportKind, Fn, SessionStoreKind> Clock() const {
+		return ClientBuilder<TransportKind, Fn, SessionStoreKind>(settings);
 	}
 
 
@@ -150,11 +168,14 @@ public:
 	}
 
 
-	// Calls Require for each required part that is missing. The client calls it in a constant expression, so a missing part fails the build.
-	static constexpr bool Check() {
+	// Calls Require for each required part that is missing, and for a combination that the client does not use. The client calls it in a constant
+	// expression, so a missing part fails the build.
+	constexpr bool Check() const {
 		Require<"MQTT: Transport<T>() is missing: give the transport class, for example .Transport<Mqtt::SocketTransport<>>()">(
 			!std::is_void_v<TransportKind>);
 		Require<"MQTT: Clock<&fn>() is missing: the client reads its time from it, for example .Clock<&NowMs>()">(ClockFn != nullptr);
+		Require<"MQTT: SessionStore<T>() needs QualityOfService() above AtMostOnce: a session store of its own is used only by the QoS 1 and QoS 2 modules">(
+			std::is_void_v<SessionStoreKind> || settings.highestQuality != Mqtt::QualityOfService::AtMostOnce);
 		return true;
 	}
 };

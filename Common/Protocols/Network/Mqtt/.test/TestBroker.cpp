@@ -1,7 +1,7 @@
 // The MQTT broker core of MQTT 3.1.1 over FakeListener and a fake clock. The clock is a global millisecond counter that the fake listener and
 // the fake transports advance when they wait, so a Poll ends on the fake clock. Most brokers here use an idle wait of 1 ms, so the clock moves
 // in steps that a test can time exactly. The cases: the accept limit, the CONNACK bytes, protocol level 3, the empty and the long identifiers
-// (with the assigned identifiers unique), the duplicate identifier that takes over, a first packet that is not CONNECT, a second CONNECT, the
+// (with the assigned identifiers unique), a chosen identifier in the assigned "auto-" namespace that is refused, the duplicate identifier that takes over, a first packet that is not CONNECT, a second CONNECT, the
 // connect timeout, the keep-alive at 1.5 times its Keep Alive and not before, a PINGREQ that resets it, a Keep Alive of 0, PINGREQ and
 // PINGRESP, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot that is reused, Poll(0), the idle wait as the
 // timeout of Accept and of Read, the clock wrapping during a keep-alive, the statistics, Close(), and a write and a read error.
@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -144,6 +145,15 @@ static void QueueConnect(Scripted& listener, std::size_t index, std::string_view
 }
 
 
+// The Client Identifier of the last message that the handler saw.
+static std::string lastRecordedIdentifier;
+
+
+static void RecordIdentifier(const TimedBroker::Message& message) {
+	lastRecordedIdentifier = std::string(message.clientIdentifier);
+}
+
+
 // The limit: with two clients and three connections offered, the third is never accepted, and Accept is not called again once both slots are
 // taken. The accepts stay at two, however long the broker runs.
 static void TestAcceptsUpToMaxClientsThenStopsAccepting() {
@@ -255,6 +265,37 @@ static void TestIdentifierLongerThanMaximumIsRefusedAndMaximumIsAccepted() {
 	VHAL_CHECK_EQ(broker.GetClientCount(), 1U);
 	VHAL_CHECK_EQ(broker.GetStatistics().accepted, 1U);
 	VHAL_CHECK_EQ(broker.GetStatistics().refused, 1U);
+}
+
+
+// The text "auto-" is the broker's namespace. A client that chooses an identifier that begins with it gets CONNACK 0x02 and is closed (section
+// 3.1.3.1), and it takes over nothing. The refused client does not use the counter, so an empty identifier after it is still assigned "auto-1".
+// A chosen "auto-1" that comes while that assigned client is connected is refused too, and the assigned client keeps its connection.
+static void TestClientChosenIdentifierInTheAssignedNamespaceIsRefused() {
+	fakeNowMs = 0U;
+	lastRecordedIdentifier.clear();
+	Scripted listener;
+	AttachClock(listener);
+	QueueConnect(listener, 0U, "auto-1");
+	QueueConnect(listener, 1U, "");
+	QueueConnect(listener, 2U, "auto-1");
+	TimedBroker broker(listener);
+	broker.SetMessageHandler(&RecordIdentifier);
+
+	VHAL_CHECK_EQ(broker.Poll(10U), ResultStatus::ok);
+	VHAL_CHECK(SameBytes(listener.connections[0].written, Connack(0x02U)));
+	VHAL_CHECK(!listener.connections[0].IsOpen());
+	VHAL_CHECK(SameBytes(listener.connections[1].written, Connack(0x00U)));
+	VHAL_CHECK(listener.connections[1].IsOpen());
+	VHAL_CHECK(SameBytes(listener.connections[2].written, Connack(0x02U)));
+	VHAL_CHECK(!listener.connections[2].IsOpen());
+	VHAL_CHECK_EQ(broker.GetClientCount(), 1U);
+	VHAL_CHECK_EQ(broker.GetStatistics().refused, 2U);
+	VHAL_CHECK_EQ(broker.GetStatistics().accepted, 1U);
+
+	listener.connections[1].Queue(Bytes({ 0x30U, 0x03U, 0x00U, 0x01U, 'x' }));
+	VHAL_CHECK_EQ(broker.Poll(10U), ResultStatus::ok);
+	VHAL_CHECK_EQ(lastRecordedIdentifier, std::string("auto-1"));
 }
 
 
@@ -689,6 +730,7 @@ int main() {
 	TestProtocolLevelThreeIsAnsweredWithCodeOneAndClosed();
 	TestEmptyIdentifierWithCleanSessionZeroIsRefused();
 	TestEmptyIdentifierWithCleanSessionOneGetsUniqueIdentifiers();
+	TestClientChosenIdentifierInTheAssignedNamespaceIsRefused();
 	TestIdentifierLongerThanMaximumIsRefusedAndMaximumIsAccepted();
 	TestDuplicateIdentifierTakesOver();
 	TestFirstPacketNotConnectClosesWithoutConnack();

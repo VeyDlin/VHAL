@@ -14,11 +14,14 @@ vhal_declared(Test*.cpp
   TestClientSubscribe.cpp
   TestClientQualityOfService.cpp
   TestClientExactlyOnce.cpp
+  TestClientSessionStore.cpp
+  TestClientResume.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
   TestBrokerRetained.cpp
-  TestBrokerWill.cpp)
+  TestBrokerWill.cpp
+  TestBrokerAuthentication.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -34,13 +37,16 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscriptionTable.h"
-  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/InFlightTable.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientSessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectionSessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemorySessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSubscriptions.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/RetainedStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryRetainedStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerAuthentication.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -155,6 +161,27 @@ vhal_test(TestClientExactlyOnce.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The client's session store: the ClientSessionStore concept at compile time with a type that misses each member, ConnectionSessionStore on its
+# own (the order, the states, the full store, the inbound identifiers, Clear), the empty-class cases, and a client with a store of the test's
+# own that records every call: one QoS 1 and one QoS 2 flow, outbound and inbound, with the call sequence and the bytes on the wire checked
+# against a client with the default store.
+vhal_test(TestClientSessionStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's session resume over FakeTransport and a fake clock: MemorySessionStore on its own (the copies, the order after a removal, outOfRange,
+# full and Clear), a QoS 1 and a QoS 2 PUBLISH resent after a peer close with DUP and in their order, Session Present 0 reported and cleared, a
+# Clean Session 1 Connect that discards the kept session, the subscriptions kept across a Clean Session 0 close and cleared by Clean Session 1, a
+# SUBSCRIBE that got no SUBACK, Disconnect with Clean Session 0, the default store with Clean Session 0, the inbound QoS 2 identifiers across a
+# reconnect, a write that fails during the resend, the identifiers after the wrap, and the size against the default store.
+vhal_test(TestClientResume.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
 # The broker core over FakeListener and a fake clock: the accept limit, the CONNACK codes and the CONNECT rules (level 3, the empty and the long
 # identifiers, the assigned identifiers, the takeover, a first or second packet that is wrong), the connect timeout, the keep-alive at 1.5 times
 # its Keep Alive and not before, PINGREQ, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot, Poll(0), the idle wait as
@@ -198,6 +225,16 @@ vhal_test(TestBrokerRetained.cpp
 # an invalid will topic with no CONNACK, a will too large with CONNACK 0x03, a will closed during routing that goes out after it, a chain of two
 # wills, the pending slots that hold their wills, the three counters, and a broker without Will() that accepts and ignores a will, with its size.
 vhal_test(TestBrokerWill.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's authentication and authorization over FakeListener and a fake clock: the concepts at compile time, StaticCredentials for each login
+# case, TopicPrefixAuthorizer with its wildcard filters, a refused CONNECT with CONNACK 4 and 5 and its close, a refused client that does not take
+# over, a SUBSCRIBE with granted and refused filters, a refused PUBLISH that is acknowledged and dropped, the will refused at CONNECT and an allowed
+# will published, the application's Publish not checked, the statistics, and a broker with the policies off with its size.
+vhal_test(TestBrokerAuthentication.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

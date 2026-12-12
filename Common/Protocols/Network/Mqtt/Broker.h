@@ -35,13 +35,19 @@
 //     given at AssignIdentifier. The new client is then served as if it had sent that identifier.
 //   - A Client Identifier longer than MaxClientIdentifierLength is answered with CONNACK 0x02 and the connection is closed (MQTT-3.1.3-9).
 //     The default of 23 bytes is the minimum a server MUST allow (MQTT-3.1.3-5), and the builder refuses a smaller maximum.
+//   - A Client Identifier that the client chose and that begins with "auto-" (assignedIdentifierPrefix) is answered with CONNACK 0x02 and the
+//     connection is closed (MQTT-3.1.3-9). The server MUST allow only identifiers of letters and digits (MQTT-3.1.3-5), and the hyphen puts
+//     these outside that set, so refusing them is allowed. The assigned identifiers are the broker's own namespace.
+//     An empty identifier still gets an assigned one, as below.
 //   - A CONNECT whose identifier is already held by a connected client closes that client's connection first, then the new one is
 //     accepted (MQTT-3.1.4-2). The closed client gets no packet. The takeover is not counted in Statistics.
 //   - A valid CONNECT is answered with CONNACK 0x00 (MQTT-3.1.4-4). Session Present is 0 in this part (see below).
 //   - A second CONNECT on a connected client is a protocol violation, and the connection is closed (MQTT-3.1.0-2).
-//   - Authentication is not yet built: every user name and password is accepted (section 3.1.4, step 3, which is optional). A will is parsed,
-//     so a malformed one is refused. With Will() it is kept and published (see Will messages below). Without Will() it is ignored, so no
-//     will is published, and section 3.1.2.5 is not met. The module is off by default.
+//   - With Authenticator<T>(), the policy checks the CONNECT after the identifier rules and before the takeover (section 3.1.4, step 3). Its
+//     refusal is answered with CONNACK 0x04 or 0x05, and the connection is closed. The refused client takes over nothing (see Authentication
+//     below). Without it, every user name and password is accepted, as before the module was built.
+//   - A will is parsed, so a malformed one is refused. With Will() it is kept and published (see Will messages below). Without Will() it is
+//     ignored, so no will is published, and section 3.1.2.5 is not met. The module is off by default.
 //
 // Session Present is 0 for every accepted connection in this part (section 3.2.2.2). The server sets it to 1 only when it has stored session
 // state for the client ID (MQTT-3.2.2-2 and MQTT-3.2.2-3). This broker stores none: the session store is a later module. So with Clean
@@ -51,7 +57,8 @@
 // The identifier that is assigned (AssignIdentifier): the text "auto-" followed by the decimal number of a counter that starts at 1 and is
 // increased by one for each try. A try whose text is the identifier of a connected client is skipped, and the next number is tried. The
 // counter is deterministic and uses no randomness. Two clients with a zero-byte identifier therefore get "auto-1" and "auto-2", and they
-// are unique among the connected clients. A client that later connects with an assigned text takes over, as any duplicate does.
+// are unique among the connected clients. A client cannot choose an identifier that begins with "auto-" (see the CONNECT rules above), so the
+// assigned text is never a client's own choice, and a connection can take over no client that holds an assigned identifier.
 // The text is at most 15 bytes ("auto-" and ten digits), within the 23-byte minimum.
 //
 // The keep-alive (MQTT 3.1.2.10). A Keep Alive of K seconds, with K above 0, closes the connection when no packet has arrived for 1.5 times
@@ -71,6 +78,18 @@
 // (decoder error, or a fixed header that the flags table refuses), a packet larger than MaxPacketSize (PacketReceiver, outOfRange), a read
 // error, a peer close (noConnection), a write error or write timeout, and a timer that has run out. Each close is counted in Statistics.
 //
+// Authentication and authorization (MQTT 3.1.1 sections 3.1.4, 3.2.2.3, 3.3.5, 3.9.3 and 5.4). The policies are the concepts of
+// BrokerAuthentication.h, and the rules of each are written there. The broker's part is this:
+//   - A CONNECT that the authenticator refuses gets CONNACK 0x04 or 0x05, and the connection is closed. The check comes after the identifier rules
+//     and before the takeover, so the refused client does not close the connection of a client that holds its identifier. A will whose topic the
+//     authorizer refuses for the client is refused the same way, with CONNACK 0x05, when the CONNECT is checked (section 3.1.4, step 3).
+//   - A PUBLISH from a client that the authorizer refuses is acknowledged as usual: a QoS 1 message gets its PUBACK (MQTT-3.3.5-2 allows this). Then
+//     it is dropped. It is not routed, not stored as a retained message (so an empty payload does not delete the topic's message either), and
+//     not given to the handler. It is not counted in messagesReceived.
+//   - Each filter of a SUBSCRIBE that the authorizer refuses gets 0x80 (section 3.9.3), and the other filters are handled as usual. A filter that the
+//     policy refuses is not counted in subscribeRefusals. Its retained messages are sent only when the client holds an entry for it, so a refused
+//     filter gets none when it has no earlier grant (see GrantSubscription).
+//   - The application's Publish is not checked, since the application is trusted.
 // Statistics (GetStatistics) counts each outcome once, and the messages and subscriptions besides:
 //   accepted                    a CONNECT that got CONNACK 0x00
 //   refused                     a CONNECT that got a non-zero CONNACK, and was closed
@@ -81,7 +100,7 @@
 //   closedByQualityOfServiceTwo a PUBLISH at QoS 2, which this part does not take (the QoS 2 module adds PUBREC, PUBREL and PUBCOMP)
 //   messagesReceived            a PUBLISH from a client that was accepted, and routed
 //   messagesDelivered           one message written to one subscriber in full (the publisher counts too, when it matches)
-//   subscribeRefusals           one Topic Filter of a SUBSCRIBE that got 0x80
+//   subscribeRefusals           one Topic Filter of a SUBSCRIBE that got 0x80 for being invalid, too long, or without a free entry
 // With a store (RetainedStatistics), also:
 //   retainedStored              a retained message kept, new or replacing an older one of its topic
 //   retainedDeleted             a retained message removed by an empty payload
@@ -92,6 +111,12 @@
 //   willsPublished              a will that was published (see Will messages)
 //   willsDiscarded              a will that a DISCONNECT discarded
 //   willsRefused                a CONNECT whose will was too large for the slot, answered with CONNACK 0x03 (it is also in refused)
+// With Authenticator(), also:
+//   authenticationRefusals      a CONNECT that the authenticator refused (it is also in refused)
+// With Authorizer(), also:
+//   subscribePolicyRefusals     one Topic Filter of a SUBSCRIBE that the authorizer refused, got 0x80 (not in subscribeRefusals)
+//   publishPolicyDrops          a PUBLISH from a client that the authorizer refused, acknowledged and dropped
+//   willPolicyRefusals          a CONNECT whose will topic the authorizer refused, answered with CONNACK 0x05 (it is also in refused)
 // A DISCONNECT, the takeover of a duplicate identifier and Close() are not errors, and are not counted, except that a DISCONNECT counts
 // willsDiscarded when it discards a will.
 //
@@ -165,6 +190,7 @@
 // message is routed, so it sees every accepted message, and a Publish from it is routed first. While the handler runs, Publish is allowed
 // (it reuses the send buffer, which is free at that point, and it writes but does not read). Poll and Close return busy: a Poll would read
 // the publisher's held packet, and a Close would free the slot whose buffer the message is in. Both are allowed again after the handler.
+#include <Protocols/Network/Mqtt/BrokerAuthentication.h>
 #include <Protocols/Network/Mqtt/BrokerBuilder.h>
 #include <Protocols/Network/Mqtt/BrokerSubscriptions.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
@@ -218,6 +244,46 @@ template <typename BuilderType>
 inline constexpr bool BrokerHasRetainedStore = !std::is_same_v<typename BuilderType::RetainedStoreType, NoRetainedStore>;
 
 
+// The count of the refusals of the authenticator (MQTT 3.1.1 section 3.1.4, step 3). It is in Statistics only when the builder has Authenticator().
+struct AuthenticationStatistics {
+	uint32 authenticationRefusals = 0U;
+};
+
+
+struct NoAuthenticationStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerAuthenticationStatistics = std::conditional_t<Enabled, AuthenticationStatistics, NoAuthenticationStatistics>;
+
+
+// The counts of the authorizer (MQTT 3.1.1 sections 3.3.5 and 3.9.3). They are in Statistics only when the builder has Authorizer().
+struct AuthorizationStatistics {
+	uint32 subscribePolicyRefusals = 0U;
+	uint32 publishPolicyDrops = 0U;
+	uint32 willPolicyRefusals = 0U;
+};
+
+
+struct NoAuthorizationStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerAuthorizationStatistics = std::conditional_t<Enabled, AuthorizationStatistics, NoAuthorizationStatistics>;
+
+
+// True when the builder of a broker has an authenticator, that is, when Authenticator<T>() was called.
+template <typename BuilderType>
+inline constexpr bool BrokerHasAuthenticator = !std::is_same_v<typename BuilderType::AuthenticatorType, NoAuthenticator>;
+
+
+// True when the builder of a broker has an authorizer, that is, when Authorizer<T>() was called.
+template <typename BuilderType>
+inline constexpr bool BrokerHasAuthorizer = !std::is_same_v<typename BuilderType::AuthorizerType, NoAuthorizer>;
+
+
 // The counts of the will messages (MQTT 3.1.1 section 3.1.2.5). As with the retained counts, they are in Statistics only when the builder has
 // Will(), so a broker without the module is the same size as before it.
 struct WillStatistics {
@@ -260,12 +326,18 @@ struct BrokerWillStorage<true, MaxTopicLength, MaxPayloadBytes> {
 };
 
 
+// The text that begins every Client Identifier the broker assigns (AssignIdentifier). A client may not choose an identifier that begins with it
+// (CONNACK 0x02, see the comment of the file), so an assigned identifier is never the one of a client that chose its own.
+inline constexpr std::string_view assignedIdentifierPrefix = "auto-";
+
+
 template <auto build>
 class Broker {
 public:
 	// The counts of the outcomes of the connections, the messages and the subscriptions. Each close is counted once, as the comment of the
 	// file gives. With a retained store, the counts of the retained messages are added to these (RetainedStatistics).
-	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>> {
+	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>>,
+		BrokerAuthenticationStatistics<BrokerHasAuthenticator<decltype(build())>>, BrokerAuthorizationStatistics<BrokerHasAuthorizer<decltype(build())>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -297,6 +369,10 @@ private:
 	using ConnectionType = typename ListenerType::ConnectionType;
 	using RetainedStoreType = typename BuilderType::RetainedStoreType;
 	static constexpr bool retainedEnabled = BrokerHasRetainedStore<BuilderType>;
+	using AuthenticatorType = typename BuilderType::AuthenticatorType;
+	using AuthorizerType = typename BuilderType::AuthorizerType;
+	static constexpr bool authenticationEnabled = BrokerHasAuthenticator<BuilderType>;
+	static constexpr bool authorizationEnabled = BrokerHasAuthorizer<BuilderType>;
 
 	static constexpr BuilderType builder = build();
 	static constexpr bool checked = BuilderType::Check();
@@ -378,6 +454,11 @@ private:
 
 	// The retained messages (RetainedStore.h). Without Retained<Store>() it is the empty NoRetainedStore, and the broker never calls it.
 	[[no_unique_address]] RetainedStoreType retained{};
+
+	// The policies of the connections and the messages (BrokerAuthentication.h). Without Authenticator() and Authorizer() they are the empty classes
+	// NoAuthenticator and NoAuthorizer, which the broker never calls.
+	[[no_unique_address]] AuthenticatorType authenticator{};
+	[[no_unique_address]] AuthorizerType authorizer{};
 
 	// The handler of SetMessageHandler, and whether it is running. Poll and Close return busy while it runs (see the comment of the file).
 	Callback::Function<void(const Message&)> messageHandler{};
@@ -695,8 +776,31 @@ private:
 		} else if (connect.clientIdentifier.size() > maxClientIdentifierLength) {
 			RefuseConnection(index, ConnectReturnCode::IdentifierRejected);
 			return;
+		} else if (connect.clientIdentifier.starts_with(assignedIdentifierPrefix)) {
+			// The namespace of the assigned identifiers is the broker's. A client that chooses one of them could take over the client that holds
+			// it, or get its namespace under TopicPrefixAuthorizer, so the server rejects the identifier (MQTT-3.1.3-9). The hyphen puts it outside
+			// the letters and digits that a server MUST allow (MQTT-3.1.3-5).
+			RefuseConnection(index, ConnectReturnCode::IdentifierRejected);
+			return;
 		} else {
 			CopyIdentifier(index, connect.clientIdentifier);
+		}
+
+		// The authenticator (section 3.1.4, step 3). It gets the identifier the connection uses, an assigned one included. A refusal is 0x04 for a bad
+		// user name or password, and 0x05 for any other result, since the spec's codes for the rest are the broker's own (see BrokerAuthentication.h).
+		// It comes before the takeover, so the refused client does not close the connection of the client that holds the identifier.
+		if constexpr (authenticationEnabled) {
+			ConnectReturnCode verdict = authenticator.Authenticate(IdentifierOf(index), connect.userName, connect.password);
+			if (verdict != ConnectReturnCode::Accepted) {
+				statistics.authenticationRefusals++;
+				ConnectReturnCode refusal = ConnectReturnCode::NotAuthorized;
+				if (verdict == ConnectReturnCode::BadUserNameOrPassword) {
+					refusal = ConnectReturnCode::BadUserNameOrPassword;
+				}
+
+				RefuseConnection(index, refusal);
+				return;
+			}
 		}
 
 		// A will that does not fit the slot is refused before the takeover, so a CONNECT that fails does not close the older connection. Section
@@ -705,6 +809,16 @@ private:
 			if (connect.will.has_value() && !WillFitsStorage(*connect.will)) {
 				statistics.willsRefused++;
 				RefuseConnection(index, ConnectReturnCode::ServerUnavailable);
+				return;
+			}
+		}
+
+		// A will whose topic the authorizer refuses for this client is refused at once, with Not authorized (0x05), since section 3.1.4, step 3
+		// allows the authorization checks at CONNECT. The will is not checked again when it is published (see BrokerAuthentication.h).
+		if constexpr (authorizationEnabled && willEnabled) {
+			if (connect.will.has_value() && !authorizer.MayPublish(IdentifierOf(index), connect.will->topic)) {
+				statistics.willPolicyRefusals++;
+				RefuseConnection(index, ConnectReturnCode::NotAuthorized);
 				return;
 			}
 		}
@@ -868,6 +982,15 @@ private:
 
 			if (status != ResultStatus::ok) {
 				CloseSlot(index, CloseCause::transportError);
+				return;
+			}
+		}
+
+		// The authorizer (section 3.3.5). The PUBACK above has been written, so the acknowledgement is as usual (MQTT-3.3.5-2). A refused message is
+		// dropped here: it is not counted as received, it is not stored, not given to the handler and not routed.
+		if constexpr (authorizationEnabled) {
+			if (!authorizer.MayPublish(IdentifierOf(index), publish.topic)) {
+				statistics.publishPolicyDrops++;
 				return;
 			}
 		}
@@ -1100,6 +1223,15 @@ private:
 			return static_cast<uint8>(SubscribeReturnCode::Failure);
 		}
 
+		// The authorizer (section 3.9.3, 0x80). A filter it refuses gets no entry, and an entry that the same client holds from an earlier grant is
+		// left as it is (see BrokerAuthentication.h).
+		if constexpr (authorizationEnabled) {
+			if (!authorizer.MaySubscribe(IdentifierOf(index), filter)) {
+				statistics.subscribePolicyRefusals++;
+				return static_cast<uint8>(SubscribeReturnCode::Failure);
+			}
+		}
+
 		if (subscriptions.FindEntry(index, filter) != nullptr) {
 			return static_cast<uint8>(SubscribeReturnCode::MaximumQualityOfServiceZero);
 		}
@@ -1163,7 +1295,7 @@ private:
 	// Writes "auto-" and the decimal digits of number into target, and returns the length. The longest text is "auto-" and ten digits,
 	// 15 bytes, which fits in the 23 bytes that the builder requires.
 	static std::size_t WriteAssignedIdentifier(std::array<char, maxClientIdentifierLength>& target, uint32 number) {
-		constexpr std::string_view prefix = "auto-";
+		constexpr std::string_view prefix = assignedIdentifierPrefix;
 		std::array<char, 10U> digits{};
 		std::size_t digitCount = 0U;
 		uint32 rest = number;
