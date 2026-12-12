@@ -1,7 +1,9 @@
 #pragma once
-// The MQTT broker core, for MQTT 3.1.1 (sections 3.1, 3.2, 3.12 to 3.14, and the rules of 3.1.4 and 4.8 that they use). This part
-// accepts connections, runs the CONNECT handshake, serves the keep-alive, answers PINGREQ, and closes on DISCONNECT. It does not route
-// messages: PUBLISH, SUBSCRIBE and UNSUBSCRIBE close the connection until the subscriptions part replaces HandleNotYetSupported.
+// The MQTT broker core, for MQTT 3.1.1 (sections 3.1, 3.2, 3.3, 3.8 to 3.14, 4.3, and the rules of 3.1.4 and 4.8 that they use). It accepts
+// connections, runs the CONNECT handshake, serves the keep-alive, answers PINGREQ, closes on DISCONNECT, takes SUBSCRIBE and UNSUBSCRIBE
+// into one subscription pool, and routes PUBLISH at QoS 0 and 1 to the matching clients. QoS 2 closes the connection (see HandlePublish).
+// The subscriptions are described at HandleSubscribe, the routing at RouteMessage, and the application's side at Publish and
+// SetMessageHandler.
 //
 // The broker is built by BrokerBuilder, as Broker<+[] { return Mqtt::BrokerBuilder().Listener<L>().Clock<&fn>().MaxClients(4U); }>. Nothing
 // is allocated and no exception is thrown. The broker has one slot per client: the connection, a PacketReceiver of MaxPacketSize bytes, the
@@ -60,28 +62,79 @@
 // "a reasonable amount of time" and gives no number, so the default of 10 seconds is the broker's choice.
 //
 // Packets a server must never receive close the connection (section 4.8, MQTT-4.8.0-1). These are CONNECT after the first packet, CONNACK,
-// PINGRESP, SUBACK and UNSUBACK. Their direction is server to client in the table of section 2.2.1 (Table 2.1). A packet of any other type
-// that a client may send, PUBLISH, its acknowledgements, SUBSCRIBE and UNSUBSCRIBE, is for the subscriptions part. This part closes the
-// connection on it, and counts it as a protocol error.
+// PINGRESP, SUBACK and UNSUBACK. Their direction is server to client in the table of section 2.2.1 (Table 2.1). The packets a client may
+// send and that this part handles are PUBLISH (HandlePublish), SUBSCRIBE and UNSUBSCRIBE. The acknowledgements PUBACK, PUBREC, PUBREL and
+// PUBCOMP answer a PUBLISH that the server sent at QoS 1 or 2, and this part sends none, so one of them closes the connection (section 4.8).
 //
 // Errors close the connection of the client that caused them, and the other clients stay connected. These close it: a malformed packet
 // (decoder error, or a fixed header that the flags table refuses), a packet larger than MaxPacketSize (PacketReceiver, outOfRange), a read
 // error, a peer close (noConnection), a write error or write timeout, and a timer that has run out. Each close is counted in Statistics.
 //
-// Statistics (GetStatistics) counts each outcome once:
-//   accepted                a CONNECT that got CONNACK 0x00
-//   refused                 a CONNECT that got a non-zero CONNACK, and was closed
-//   closedByProtocolError   a protocol violation, a malformed or oversize packet, a packet that is not handled yet
-//   closedByTimeout         the connect timeout, or the keep-alive timeout
-//   closedByPeer            the peer closed the connection (noConnection on read)
-//   closedByTransportError  a read error other than the above, or a write that failed
+// Statistics (GetStatistics) counts each outcome once, and the messages and subscriptions besides:
+//   accepted                    a CONNECT that got CONNACK 0x00
+//   refused                     a CONNECT that got a non-zero CONNACK, and was closed
+//   closedByProtocolError       a protocol violation, a malformed or oversize packet, an acknowledgement that this part does not take
+//   closedByTimeout             the connect timeout, or the keep-alive timeout
+//   closedByPeer                the peer closed the connection (noConnection on read)
+//   closedByTransportError      a read error other than the above, or a write that failed
+//   closedByQualityOfServiceTwo a PUBLISH at QoS 2, which this part does not take (the QoS 2 module adds PUBREC, PUBREL and PUBCOMP)
+//   messagesReceived            a PUBLISH from a client that was accepted, and routed
+//   messagesDelivered           one message written to one subscriber in full (the publisher counts too, when it matches)
+//   subscribeRefusals           one Topic Filter of a SUBSCRIBE that got 0x80
 // A DISCONNECT, the takeover of a duplicate identifier and Close() are not errors, and are not counted.
+//
+// Subscriptions (MQTT 3.1.1 sections 3.8, 3.9, 3.10 and 3.11). The pool (BrokerSubscriptions.h) holds the subscriptions of all the clients,
+// with the slot that owns each one. A SUBSCRIBE is handled as a sequence of single subscriptions, with one SUBACK (MQTT-3.8.4-4): each
+// Topic Filter in order gets one return code, in the same order (MQTT-3.9.3-1). Each code is 0x00 (granted at QoS 0) or 0x80 (failure).
+// A filter gets 0x80 when Topic::IsValidFilter refuses it, when it is longer than the Subscriptions() maxFilterLength, or when the pool has no
+// free entry (section 3.8.4 permits a failure code for a subscription, MQTT-3.8.4-5). A filter that is identical to one the same client
+// already holds replaces that entry, and nothing else changes (MQTT-3.8.4-3). Every granted filter gets QoS 0: section 3.8.4 says the server
+// might grant a lower maximum QoS than the subscriber requested. The QoS module grants the requested QoS in that place. The SUBACK carries
+// the packet identifier of the SUBSCRIBE (MQTT-3.8.4-2).
+// An UNSUBSCRIBE removes the entries of its client whose filter is equal to each Topic Filter, character by character (MQTT-3.10.4-1), and
+// answers with an UNSUBACK that has the same packet identifier even when nothing matched (MQTT-3.10.4-4, MQTT-3.10.4-5). A Topic Filter
+// of an UNSUBSCRIBE is decoded by the strict Decode, so an invalid one is a malformed packet and closes the connection.
+// A slot that closes frees its entries (RemoveSlot). A Clean Session 0 connection has no stored session in this part, so it lives only
+// while it is connected. Section 3.1.2.4 names the rule that the session store module will meet: the state is kept for a later connection.
+//
+// Routing (MQTT 3.1.1 sections 3.3 and 4.3). A PUBLISH from a client is checked by Decode (MQTT-3.3.2-2 and MQTT-4.7.3-1: a Topic Name
+// with no wildcard and not empty, otherwise a protocolError that closes the connection). A QoS 0 message is routed. A QoS 1 message is
+// acknowledged with PUBACK, carrying its packet identifier (section 4.3.2, MQTT-4.3.2-2), and then routed: once the PUBACK is written, the
+// server has taken ownership of the message. A QoS 2 message closes the connection and is counted (closedByQualityOfServiceTwo).
+// The message is routed at the lower of its QoS and the QoS granted to each subscription (MQTT-3.8.4-6). With the grant at 0, that is
+// always QoS 0. The RETAIN flag is not stored: retained messages are a later module, so a retained message is routed as an ordinary one.
+// A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+//
+// Each client that matches receives one copy of a message, even when several of its filters match. MQTT-3.3.5-1 asks for delivery at the
+// maximum QoS of all the matching subscriptions, and section 3.3.5 allows one further copy for each additional matching subscription, so
+// one copy at the QoS that is granted here is a valid choice. The publisher is a client like the others: it receives its own message when
+// one of its filters matches, since version 3.1.1 has no "no local" option.
+//
+// The routing and the receive buffer. ReceiveFromSlot reads the publisher's PUBLISH from its PacketReceiver. The head (fixed header
+// and topic) is encoded once into the shared send buffer, and each subscriber gets the head from there and then the payload written
+// straight from the publisher's receive buffer. The buffer is held until HandleReceivedPacket returns, and ReceiveFromSlot releases the
+// packet after it. A write that fails or times out closes that subscriber only (counted as a transport error), and routing goes on.
+// If the publisher is itself closed while its message is routed, its receiver is not reset until the message is done (packetSlot): the
+// payload it was given stays valid for the rest of the routing and for the handler.
+//
+// The size of a message: the whole packet, with the fixed header, is at most MaxPacketSize, so a subscriber can take it as the broker
+// took it (a payload over that is refused by the receiver).
+//
+// Reentrancy (the handler of SetMessageHandler). The handler runs after the PUBLISH is accepted and its PUBACK is written, and before the
+// message is routed, so it sees every accepted message, and a Publish from it is routed first. While the handler runs, Publish is allowed
+// (it reuses the send buffer, which is free at that point, and it writes but does not read). Poll and Close return busy: a Poll would read
+// the publisher's held packet, and a Close would free the slot whose buffer the message is in. Both are allowed again after the handler.
 #include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/BrokerSubscriptions.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
 #include <Protocols/Network/Mqtt/Listener.h>
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/PacketReceiver.h>
+#include <Protocols/Network/Mqtt/PublishPacket.h>
+#include <Protocols/Network/Mqtt/SubscribePacket.h>
+#include <Protocols/Network/Mqtt/Topic.h>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -101,7 +154,8 @@ namespace Mqtt {
 template <auto build>
 class Broker {
 public:
-	// The counts of the outcomes of the connections. Each close is counted once, as the comment of the file gives.
+	// The counts of the outcomes of the connections, the messages and the subscriptions. Each close is counted once, as the comment of the
+	// file gives.
 	struct Statistics {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
@@ -109,6 +163,22 @@ public:
 		uint32 closedByTimeout = 0U;
 		uint32 closedByPeer = 0U;
 		uint32 closedByTransportError = 0U;
+		uint32 closedByQualityOfServiceTwo = 0U;
+		uint32 messagesReceived = 0U;
+		uint32 messagesDelivered = 0U;
+		uint32 subscribeRefusals = 0U;
+	};
+
+
+	// A PUBLISH that a client sent and the broker accepted, as the handler of SetMessageHandler sees it. The topic, the payload and the
+	// client identifier are views into the broker: they are valid only during the call of the handler, and a handler that keeps them copies
+	// them first.
+	struct Message {
+		std::string_view topic;
+		std::span<const uint8> payload;
+		QualityOfService quality = QualityOfService::AtMostOnce;
+		bool retain = false;
+		std::string_view clientIdentifier;
 	};
 
 
@@ -128,6 +198,9 @@ private:
 	static constexpr uint32 writeTimeoutMs = settings.writeTimeoutMs;
 	static constexpr uint32 connectTimeoutMs = settings.connectTimeoutMs;
 	static constexpr uint32 idleWaitMs = settings.idleWaitMs;
+	static constexpr std::size_t subscriptionCount = settings.subscriptionCount;
+	static constexpr std::size_t subscriptionMaxFilterLength = settings.subscriptionMaxFilterLength;
+	using SubscriptionPoolType = BrokerSubscriptionPool<subscriptionCount, subscriptionMaxFilterLength>;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
 
@@ -146,6 +219,7 @@ private:
 		timeout,
 		peer,
 		transportError,
+		qualityOfServiceTwo,
 		quiet
 	};
 
@@ -176,15 +250,50 @@ private:
 	// True when the last pass handled nothing, so the next pass waits (see the comment of Poll).
 	bool idle = false;
 
+	// The subscriptions of all the clients (BrokerSubscriptions.h). Without Subscriptions() it is an empty class, and it takes no space.
+	[[no_unique_address]] SubscriptionPoolType subscriptions{};
+
+	// The handler of SetMessageHandler, and whether it is running. Poll and Close return busy while it runs (see the comment of the file).
+	Callback::Function<void(const Message&)> messageHandler{};
+	bool dispatching = false;
+
+	// The slot whose packet is being handled, or maxClients when none. Its receiver is not reset by a close until the packet is released,
+	// so the payload of a message stays valid while the message is routed and handled.
+	std::size_t packetSlot = maxClients;
+
 
 public:
 	explicit Broker(ListenerType& listenerRef) : listener(listenerRef) {
 	}
 
 
+	// Sets the handler that sees every PUBLISH a client sends, after it is accepted and before it is routed. An empty handler sees nothing.
+	void SetMessageHandler(Callback::Function<void(const Message&)> handler) {
+		messageHandler = handler;
+	}
+
+
+	// Sends a message from the application to every client with a matching subscription, at QoS 0 with RETAIN 0. The topic must be a Topic
+	// Name (MQTT 3.3.2, MQTT-3.3.2-2), and the whole packet must fit in MaxPacketSize, as a message from a client does. Returns invalidData for a
+	// topic that is not a Topic Name, and outOfRange for a packet that is too large. A subscriber whose write fails is closed, and the others
+	// still get the message, so the result is ok then. The handler may call it, since the send buffer is free while a handler runs.
+	ResultStatus Publish(std::string_view topic, std::span<const uint8> payload) {
+		if (!Topic::IsValidName(topic)) {
+			return ResultStatus::invalidData;
+		}
+
+		return RouteMessage(topic, payload);
+	}
+
+
 	// Serves the clients for timeoutMs of the clock. See the comment of the file for the passes and the idle wait. It returns ok when
-	// timeoutMs has passed, or the listener's error (other than timeout and busy) when the listener fails.
+	// timeoutMs has passed, or the listener's error (other than timeout and busy) when the listener fails. It returns busy when called from
+	// the message handler, which runs inside a pass that holds a packet.
 	ResultStatus Poll(uint32 timeoutMs) {
+		if (dispatching) {
+			return ResultStatus::busy;
+		}
+
 		uint32 since = Now();
 		while (true) {
 			uint32 now = Now();
@@ -220,15 +329,21 @@ public:
 	}
 
 
-	// Closes every connection and the listener. The connections are closed without a packet, as a DISCONNECT would close them.
-	void Close() {
+	// Closes every connection and the listener. The connections are closed without a packet, as a DISCONNECT would close them. It returns busy
+	// when called from the message handler, since the handler's message is held in a slot that this would free. The listener's status is
+	// returned otherwise.
+	ResultStatus Close() {
+		if (dispatching) {
+			return ResultStatus::busy;
+		}
+
 		for (std::size_t index = 0U; index < maxClients; index++) {
 			if (slots[index].state != SlotState::free) {
 				CloseSlot(index, CloseCause::quiet);
 			}
 		}
 
-		listener.Close();
+		return listener.Close();
 	}
 
 
@@ -325,7 +440,9 @@ private:
 			return false;
 		}
 
+		packetSlot = index;
 		HandleReceivedPacket(index);
+		packetSlot = maxClients;
 		slots[index].receiver.Release();
 		return true;
 	}
@@ -470,8 +587,14 @@ private:
 			HandleDisconnect(index);
 		} else if (IsNeverReceivedByServer(type)) {
 			CloseSlot(index, CloseCause::protocolError);
+		} else if (type == PacketType::Publish) {
+			HandlePublish(index);
+		} else if (type == PacketType::Subscribe) {
+			HandleSubscribe(index);
+		} else if (type == PacketType::Unsubscribe) {
+			HandleUnsubscribe(index);
 		} else {
-			HandleNotYetSupported(index);
+			HandlePublishAcknowledgement(index);
 		}
 	}
 
@@ -519,10 +642,222 @@ private:
 	}
 
 
-	// PUBLISH, its acknowledgements, SUBSCRIBE and UNSUBSCRIBE go here. The subscriptions part replaces this function: until then, the
-	// connection is closed on any of these packets, and it is counted as a protocol error.
-	void HandleNotYetSupported(std::size_t index) {
+	// PUBACK, PUBREC, PUBREL and PUBCOMP answer a PUBLISH that the server sent at QoS 1 or 2. This part sends none, so each one is unexpected
+	// and closes the connection as a protocol error (section 4.8). The QoS 1 and 2 module takes them.
+	void HandlePublishAcknowledgement(std::size_t index) {
 		CloseSlot(index, CloseCause::protocolError);
+	}
+
+
+	// A PUBLISH from a client (sections 3.3 and 4.3). Decode checks the flags, the Topic Name (MQTT-3.3.2-2: no wildcard, and MQTT-4.7.3-1: at
+	// least one character) and the Packet Identifier, and a failure closes the connection as a protocol error. The message is then handled by
+	// its QoS:
+	//   0: it is routed.
+	//   1: PUBACK with its packet identifier is written, which is the server taking ownership of the message (section 4.3.2), and then it is
+	//      routed. A PUBACK that cannot be written closes the publisher, and the message is not routed.
+	//   2: the connection is closed and counted. The QoS 2 module adds PUBREC, PUBREL and PUBCOMP here.
+	// The message is accepted once its PUBACK is written, and it is counted. The handler sees it before it is routed, so a Publish from the
+	// handler is routed first. The publisher's receive buffer holds the topic and the payload until this returns.
+	void HandlePublish(std::size_t index) {
+		const Packet& packet = slots[index].receiver.GetPacket();
+		Result<PublishPacket> decoded = PublishPacket::Decode(version, packet.header.flags, packet.body);
+		if (decoded.IsErr()) {
+			CloseSlot(index, CloseCause::protocolError);
+			return;
+		}
+
+		PublishPacket publish = decoded.Value();
+		if (publish.quality == QualityOfService::ExactlyOnce) {
+			CloseSlot(index, CloseCause::qualityOfServiceTwo);
+			return;
+		}
+
+		if (publish.quality == QualityOfService::AtLeastOnce) {
+			PublishResponsePacket acknowledge{ PacketType::PublishAcknowledge, publish.packetIdentifier };
+			Writer writer{ std::span<uint8>(sendBuffer) };
+			ResultStatus status = acknowledge.Encode(version, writer);
+			if (status == ResultStatus::ok) {
+				status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+			}
+
+			if (status != ResultStatus::ok) {
+				CloseSlot(index, CloseCause::transportError);
+				return;
+			}
+		}
+
+		statistics.messagesReceived++;
+		Message message;
+		message.topic = publish.topic;
+		message.payload = publish.payload;
+		message.quality = publish.quality;
+		message.retain = publish.retain;
+		message.clientIdentifier = IdentifierOf(index);
+		CallMessageHandler(message);
+
+		// The head of a message that was received fits the send buffer, which is as large as the receive buffer, so RouteMessage cannot fail here.
+		static_cast<void>(RouteMessage(publish.topic, publish.payload));
+	}
+
+
+	// Calls the handler of SetMessageHandler, if there is one. While it runs, Poll and Close return busy.
+	void CallMessageHandler(const Message& message) {
+		if (!messageHandler) {
+			return;
+		}
+
+		dispatching = true;
+		messageHandler(message);
+		dispatching = false;
+	}
+
+
+	// Routes a message to the clients whose subscriptions match its topic (sections 3.3.5 and 4.7). The head is encoded once into the send
+	// buffer, with QoS 0 and RETAIN 0 (MQTT-3.3.1-9), and each matching client gets the head and then the payload. A client that matches is
+	// sent the message once, even when several of its filters match. A payload of a client's message is a view into the publisher's receive
+	// buffer, so it is written straight from there, and that buffer is held until the caller returns. A write that fails or times out closes
+	// that client only, and the routing goes on. The publisher is a client like the others. It returns outOfRange, and writes nothing, when the
+	// whole packet would be larger than MaxPacketSize.
+	ResultStatus RouteMessage(std::string_view topic, std::span<const uint8> payload) {
+		PublishPacket outgoing;
+		outgoing.topic = topic;
+		outgoing.payload = payload;
+
+		Result<uint32> remainingLength = outgoing.GetRemainingLength(version);
+		if (remainingLength.IsErr()) {
+			return remainingLength.Error();
+		}
+
+		if (FixedHeader::GetEncodedSize(remainingLength.Value()) + static_cast<std::size_t>(remainingLength.Value()) > maxPacketSize) {
+			return ResultStatus::outOfRange;
+		}
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = outgoing.EncodeHead(version, writer);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		std::span<const uint8> head(sendBuffer.data(), writer.GetSize());
+		for (std::size_t index = 0U; index < maxClients; index++) {
+			if (slots[index].state != SlotState::connected || !subscriptions.Matches(index, topic)) {
+				continue;
+			}
+
+			ResultStatus written = Send(index, head);
+			if (written == ResultStatus::ok && !payload.empty()) {
+				written = Send(index, payload);
+			}
+
+			if (written != ResultStatus::ok) {
+				CloseSlot(index, CloseCause::transportError);
+				continue;
+			}
+
+			statistics.messagesDelivered++;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// SUBSCRIBE and its SUBACK (sections 3.8 and 3.9). The filters are handled in order, each as one subscription, and the SUBACK answers all of
+	// them at once with the packet identifier of the SUBSCRIBE (MQTT-3.8.4-1, MQTT-3.8.4-2, MQTT-3.8.4-4). The SUBACK is written straight into the
+	// send buffer as each filter is decided, one return code for each filter in the same order (MQTT-3.9.3-1). Decode checks the layout and
+	// the Requested QoS, and a body with no filter closes the connection. The filter rules are checked here, so an invalid filter gets 0x80.
+	void HandleSubscribe(std::size_t index) {
+		const Packet& packet = slots[index].receiver.GetPacket();
+		Result<SubscribePacket> decoded = SubscribePacket::DecodeFiltersUnchecked(version, packet.header.flags, packet.body);
+		if (decoded.IsErr()) {
+			CloseSlot(index, CloseCause::protocolError);
+			return;
+		}
+
+		SubscribePacket subscribe = decoded.Value();
+		uint32 remainingLength = static_cast<uint32>(PacketIdentifierLength + subscribe.subscriptions.GetCount());
+		std::size_t packetSize = FixedHeader::GetEncodedSize(remainingLength) + static_cast<std::size_t>(remainingLength);
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		if (writer.GetFreeSize() < packetSize) {
+			// Cannot happen: a SUBACK is shorter than the SUBSCRIBE it answers, which was received into a buffer of the same size.
+			CloseSlot(index, CloseCause::transportError);
+			return;
+		}
+
+		ResultStatus status = FixedHeader{ PacketType::SubscribeAcknowledge, 0U, remainingLength }.Encode(writer);
+		if (status == ResultStatus::ok) {
+			status = writer.WriteTwoByteInteger(subscribe.packetIdentifier);
+		}
+
+		for (Subscription subscription : subscribe.subscriptions) {
+			if (status != ResultStatus::ok) {
+				break;
+			}
+
+			status = writer.WriteByte(GrantSubscription(index, subscription.filter));
+		}
+
+		if (status == ResultStatus::ok) {
+			status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		}
+
+		if (status != ResultStatus::ok) {
+			CloseSlot(index, CloseCause::transportError);
+		}
+	}
+
+
+	// The return code of one filter of a SUBSCRIBE (section 3.8.4): 0x00 when the subscription is granted at QoS 0, and 0x80 when it fails. A
+	// filter fails when it is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), when it is longer than MaxFilterLength, or when no entry is free.
+	// A filter that is identical to one of the slot's entries replaces it (MQTT-3.8.4-3). Nothing else changes in this part, since every grant
+	// is QoS 0. The QoS module grants the requested QoS here.
+	uint8 GrantSubscription(std::size_t index, std::string_view filter) {
+		if (!Topic::IsValidFilter(filter) || filter.size() > subscriptionMaxFilterLength) {
+			statistics.subscribeRefusals++;
+			return static_cast<uint8>(SubscribeReturnCode::Failure);
+		}
+
+		if (subscriptions.FindEntry(index, filter) != nullptr) {
+			return static_cast<uint8>(SubscribeReturnCode::MaximumQualityOfServiceZero);
+		}
+
+		typename SubscriptionPoolType::Entry* entry = subscriptions.FindFreeEntry();
+		if (entry == nullptr) {
+			statistics.subscribeRefusals++;
+			return static_cast<uint8>(SubscribeReturnCode::Failure);
+		}
+
+		subscriptions.Store(*entry, index, filter);
+		return static_cast<uint8>(SubscribeReturnCode::MaximumQualityOfServiceZero);
+	}
+
+
+	// UNSUBSCRIBE and its UNSUBACK (sections 3.10 and 3.11). Each Topic Filter removes the entry of this client that is equal to it, character
+	// by character (MQTT-3.10.4-1). The entries go before the UNSUBACK, so no message is routed to a removed filter after it (MQTT-3.10.4-2).
+	// The UNSUBACK carries the packet identifier of the UNSUBSCRIBE, and is sent even when no entry matched (MQTT-3.10.4-4, MQTT-3.10.4-5).
+	// Decode is strict here: a Topic Filter that is not valid is a malformed packet, and it closes the connection.
+	void HandleUnsubscribe(std::size_t index) {
+		const Packet& packet = slots[index].receiver.GetPacket();
+		Result<UnsubscribePacket> decoded = UnsubscribePacket::Decode(version, packet.header.flags, packet.body);
+		if (decoded.IsErr()) {
+			CloseSlot(index, CloseCause::protocolError);
+			return;
+		}
+
+		UnsubscribePacket unsubscribe = decoded.Value();
+		for (std::string_view filter : unsubscribe.filters) {
+			subscriptions.RemoveFilter(index, filter);
+		}
+
+		UnsubscribeAcknowledgePacket acknowledge{ unsubscribe.packetIdentifier };
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = acknowledge.Encode(version, writer);
+		if (status == ResultStatus::ok) {
+			status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		}
+
+		if (status != ResultStatus::ok) {
+			CloseSlot(index, CloseCause::transportError);
+		}
 	}
 
 
@@ -609,7 +944,12 @@ private:
 			slot.connection.reset();
 		}
 
-		slot.receiver.Reset();
+		// The receiver of the slot whose packet is being handled keeps the packet until the packet is released (see packetSlot).
+		if (index != packetSlot) {
+			slot.receiver.Reset();
+		}
+
+		subscriptions.RemoveSlot(index);
 		slot.state = SlotState::free;
 		slot.identifierLength = 0U;
 		slot.keepAliveSeconds = 0U;
@@ -628,6 +968,8 @@ private:
 			statistics.closedByPeer++;
 		} else if (cause == CloseCause::transportError) {
 			statistics.closedByTransportError++;
+		} else if (cause == CloseCause::qualityOfServiceTwo) {
+			statistics.closedByQualityOfServiceTwo++;
 		}
 	}
 };

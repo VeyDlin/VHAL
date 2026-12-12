@@ -325,12 +325,11 @@ struct SubscribePacket {
 	}
 
 
-	// Reads the body of a SUBSCRIBE. The flags must be 0010 (MQTT 3.8.1, MQTT-3.8.1-1), and the Packet Identifier must not be 0 (MQTT 2.3.1,
-	// MQTT-2.3.1-1). Each filter is a UTF-8 string (MQTT 3.8.3, MQTT-3.8.3-1) and a valid Topic Filter (MQTT 4.7.1 and 4.7.3). Each Requested
-	// QoS byte has its reserved bits at 0 and is 0, 1 or 2 (MQTT 3.8.3, MQTT-3.8.3-4). A body with no filter returns protocolError (MQTT
-	// 3.8.3, MQTT-3.8.3-3). A body that ends inside an entry, or is shorter than its Packet Identifier, returns invalidData. The list is a
-	// view over the body.
-	static Result<SubscribePacket> Decode(ProtocolVersion version, uint8 flags, std::span<const uint8> body) {
+	// Reads the body of a SUBSCRIBE, as Decode does, except that the Topic Filter rules of MQTT 4.7.1 and 4.7.3 are not checked. A filter
+	// that is not valid is returned in the list, and the caller refuses it: a server answers it with the failure return code of that
+	// filter (MQTT 3.1.1 section 3.8.4, MQTT-3.8.4-5), and does not close the connection. The string rules (MQTT 1.5.3) are still checked,
+	// since a filter that is not a UTF-8 string with no U+0000 is not a string at all. A body with no filter returns protocolError.
+	static Result<SubscribePacket> DecodeFiltersUnchecked(ProtocolVersion version, uint8 flags, std::span<const uint8> body) {
 		if (version == ProtocolVersion::Version5) {
 			return ResultStatus::notSupported;
 		}
@@ -372,11 +371,6 @@ struct SubscribePacket {
 				return ResultStatus::protocolError;
 			}
 
-			// MQTT 4.7.1 and 4.7.3: a Topic Filter is at least one character, and its wildcards are placed as the spec gives.
-			if (!Topic::IsValidFilter(filter.Value())) {
-				return ResultStatus::protocolError;
-			}
-
 			count++;
 		}
 
@@ -386,6 +380,28 @@ struct SubscribePacket {
 		}
 
 		return SubscribePacket{ identifier.Value(), SubscriptionList(entries, count) };
+	}
+
+
+	// Reads the body of a SUBSCRIBE, as a client's peer must send it. The flags must be 0010 (MQTT 3.8.1, MQTT-3.8.1-1), and the Packet
+	// Identifier must not be 0 (MQTT 2.3.1, MQTT-2.3.1-1). Each filter is a UTF-8 string (MQTT 3.8.3, MQTT-3.8.3-1) and a valid Topic Filter
+	// (MQTT 4.7.1 and 4.7.3), which is a protocolError when it is not. Each Requested QoS byte has its reserved bits at 0 and is 0, 1 or 2
+	// (MQTT 3.8.3, MQTT-3.8.3-4). A body with no filter returns protocolError (MQTT 3.8.3, MQTT-3.8.3-3). A body that ends inside an entry, or
+	// is shorter than its Packet Identifier, returns invalidData. The list is a view over the body.
+	static Result<SubscribePacket> Decode(ProtocolVersion version, uint8 flags, std::span<const uint8> body) {
+		Result<SubscribePacket> decoded = DecodeFiltersUnchecked(version, flags, body);
+		if (decoded.IsErr()) {
+			return decoded;
+		}
+
+		for (Subscription subscription : decoded.Value().subscriptions) {
+			// MQTT 4.7.1 and 4.7.3: a Topic Filter is at least one character, and its wildcards are placed as the spec gives.
+			if (!Topic::IsValidFilter(subscription.filter)) {
+				return ResultStatus::protocolError;
+			}
+		}
+
+		return decoded;
 	}
 
 

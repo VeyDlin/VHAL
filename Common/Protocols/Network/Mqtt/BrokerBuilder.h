@@ -10,6 +10,7 @@
 // A later module (QoS 1 and 2, retained messages, the will, a session store, authentication) is added the same way: one flag in BrokerSettings,
 // one builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
+#include <Protocols/Network/Mqtt/Data.h>
 #include <Protocols/Network/Mqtt/Listener.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
@@ -48,6 +49,13 @@ struct BrokerSettings {
 	// The longest the broker waits in one call of its listener or of a connection when a pass of Poll handled nothing, in milliseconds. It
 	// keeps an idle broker from spinning (see Broker::Poll). Default 10.
 	uint32 idleWaitMs = 10U;
+
+	// The number of subscriptions that the broker holds, for all its clients together (BrokerSubscriptions.h). 0 builds no pool, and every
+	// SUBSCRIBE filter is refused. Default 16.
+	std::size_t subscriptionCount = 16U;
+
+	// The longest Topic Filter that a subscription takes, in bytes. Each entry stores this many bytes for its filter. Default 64.
+	std::size_t subscriptionMaxFilterLength = 64U;
 };
 
 
@@ -142,6 +150,18 @@ public:
 	constexpr BrokerBuilder IdleWait(uint32 ms) const {
 		BrokerBuilder next = *this;
 		next.settings.idleWaitMs = ms;
+		return next;
+	}
+
+
+	// The subscriptions of all the clients together: count entries, each with room for a Topic Filter of maxFilterLength bytes. Default 16
+	// entries of 64 bytes. A count of 0 builds no pool, so the broker takes no RAM for subscriptions and refuses every SUBSCRIBE filter.
+	constexpr BrokerBuilder Subscriptions(std::size_t count, std::size_t maxFilterLength = 64U) const {
+		Require<"MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol">(
+			maxFilterLength >= 1U && maxFilterLength <= static_cast<std::size_t>(MaxStringBytes));
+		BrokerBuilder next = *this;
+		next.settings.subscriptionCount = count;
+		next.settings.subscriptionMaxFilterLength = maxFilterLength;
 		return next;
 	}
 
