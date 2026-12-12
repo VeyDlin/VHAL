@@ -12,7 +12,8 @@ vhal_declared(Test*.cpp
   TestListener.cpp
   TestClient.cpp
   TestClientSubscribe.cpp
-  TestBroker.cpp)
+  TestBroker.cpp
+  TestBrokerRoute.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -31,6 +32,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSubscriptions.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -129,6 +131,16 @@ vhal_test(TestClientSubscribe.cpp
 # its Keep Alive and not before, PINGREQ, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot, Poll(0), the idle wait as
 # the timeout of Accept and Read, the clock wrapping during a keep-alive, the statistics, Close(), and the write and read errors.
 vhal_test(TestBroker.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's routing over FakeListener and a fake clock with several clients: SUBSCRIBE return codes in order, a full pool, a filter
+# replaced, UNSUBSCRIBE, overlapping subscribers at one copy each, the publisher's own topic, the $ rule, RETAIN 0, QoS 1 in, QoS 2 closing,
+# an invalid Topic Name, the largest payload that fits, a failed write, the publisher closed by its own routing, freed entries, the message
+# handler, the application's Publish, a handler that publishes or polls, the statistics, and a broker with no subscriptions.
+vhal_test(TestBrokerRoute.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
