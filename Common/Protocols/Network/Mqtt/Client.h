@@ -186,6 +186,9 @@ private:
 	static constexpr QualityOfService highestQuality = settings.highestQuality;
 	static constexpr std::size_t inFlightCount = settings.inFlightCount;
 
+	// True when the subscription table is built. The subscription code is constrained by it, or is under an if constexpr on it.
+	static constexpr bool subscriptionsBuilt = subscriptionCount > 0U;
+
 	// True when the reconnect module is built. Every reconnect code of the client is under an if constexpr on this value.
 	static constexpr bool reconnectBuilt = settings.reconnect;
 	static constexpr uint32 reconnectInitialDelayMs = settings.reconnectInitialDelayMs;
@@ -392,9 +395,11 @@ public:
 
 
 	// Sets the handler of the QoS 1 outcomes (see DeliveryHandlerType). An empty handler removes it. It may be called from a message handler, as
-	// SetMessageHandler may. With the QoS 1 module off the call does not compile.
+	// SetMessageHandler may. With the QoS 1 module off the call does not compile. It is a member template, so an explicit instantiation of the
+	// client does not instantiate it, and its static_assert names the module when a caller uses it with the module off.
+	template <bool built = qualityOneBuilt>
 	void SetDeliveryHandler(DeliveryHandlerType handler) {
-		static_assert(qualityOneBuilt, "MQTT: SetDeliveryHandler() needs the QoS 1 module: give the builder .QualityOfService(QualityOfService::AtLeastOnce)");
+		static_assert(built, "MQTT: SetDeliveryHandler() needs the QoS 1 module: give the builder .QualityOfService(QualityOfService::AtLeastOnce)");
 		deliveryHandler.handler = handler;
 	}
 
@@ -408,9 +413,10 @@ public:
 	//   noConnection   the client is not connected, or a close came while it waited (the close reported the entries with noConnection);
 	//   busy           it is called from a message handler (nothing is received);
 	//   otherwise      the error that closed the connection.
-	// With the QoS 1 module off the call does not compile.
+	// With the QoS 1 module off the call does not compile. It is a member template, as SetDeliveryHandler is (see there).
+	template <bool built = qualityOneBuilt>
 	ResultStatus Flush(uint32 timeoutMs) {
-		static_assert(qualityOneBuilt, "MQTT: Flush() needs the QoS 1 module: give the builder .QualityOfService(QualityOfService::AtLeastOnce)");
+		static_assert(built, "MQTT: Flush() needs the QoS 1 module: give the builder .QualityOfService(QualityOfService::AtLeastOnce)");
 		if (dispatching) {
 			return ResultStatus::busy;
 		}
@@ -509,9 +515,10 @@ public:
 	// has finished, with the outcome of the connect; with Lost when a connection that was up closes, with the status of the close; and with Attempt
 	// before each automatic attempt, with noConnection (see ConnectionEvent). A Lost that a resubscribe causes comes before its Connected. It has the
 	// reentrancy rules of the message handlers: Publish and Disconnect are allowed, and Connect, Subscribe, Poll and the rest return busy. An empty
-	// Callback::Function removes it. With the reconnect module off the call does not compile.
+	// Callback::Function removes it. With the reconnect module off the call does not compile. It is a member template, as SetDeliveryHandler is.
+	template <bool built = reconnectBuilt>
 	void SetConnectionHandler(ConnectionHandlerType handler) {
-		static_assert(reconnectBuilt, "MQTT: SetConnectionHandler() needs the reconnect module: give the builder .Reconnect()");
+		static_assert(built, "MQTT: SetConnectionHandler() needs the reconnect module: give the builder .Reconnect()");
 		connectionHandler.handler = handler;
 	}
 
@@ -524,6 +531,7 @@ public:
 
 
 	// Subscribes to a Topic Filter at QoS 0 (MQTT 3.1.1 section 3.8). It is the Subscribe with the quality below, at AtMostOnce.
+	template <bool built = subscriptionsBuilt>
 	ResultStatus Subscribe(std::string_view filter, HandlerType handler, uint32 timeoutMs = 5000U) {
 		return Subscribe(filter, handler, QualityOfService::AtMostOnce, timeoutMs);
 	}
@@ -553,8 +561,9 @@ public:
 	// holds). The Keep Alive still runs during the wait, and its timeout returns timeout too.
 	//
 	// Not connected returns noConnection. Called from a message handler it returns busy. A write error closes the connection and returns it.
+	template <bool built = subscriptionsBuilt>
 	ResultStatus Subscribe(std::string_view filter, HandlerType handler, QualityOfService quality, uint32 timeoutMs = 5000U) {
-		static_assert(subscriptionCount > 0U, "MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)");
+		static_assert(built, "MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)");
 		if (dispatching) {
 			return ResultStatus::busy;
 		}
@@ -612,8 +621,9 @@ public:
 	// a message in between reaches the handler. A timeout closes the connection and returns timeout, as Subscribe does.
 	//
 	// Not connected returns noConnection. Called from a message handler it returns busy.
+	template <bool built = subscriptionsBuilt>
 	ResultStatus Unsubscribe(std::string_view filter, uint32 timeoutMs = 5000U) {
-		static_assert(subscriptionCount > 0U, "MQTT: Unsubscribe() needs a subscription table: give the builder .Subscriptions(count)");
+		static_assert(built, "MQTT: Unsubscribe() needs a subscription table: give the builder .Subscriptions(count)");
 		if (dispatching) {
 			return ResultStatus::busy;
 		}
@@ -765,7 +775,7 @@ private:
 	// One automatic attempt, made by PollReconnect when its time has come. The Attempt event comes first, and a handler that called Disconnect
 	// ends the attempt without one. A successful attempt resets the delay to its first value. A failed one doubles the delay, up to the maximum,
 	// and schedules the next attempt after it. The backoff is the client's policy: MQTT 3.1.1 gives no delay for a reconnect.
-	ResultStatus AttemptReconnect() {
+	ResultStatus AttemptReconnect() requires reconnectBuilt {
 		NotifyConnection(ConnectionEvent::Attempt, ResultStatus::noConnection);
 		if (!reconnection.wanted) {
 			return ResultStatus::noConnection;
@@ -787,7 +797,7 @@ private:
 	// timeoutMs has passed, whichever is first, and makes the attempt when its time has come. Each wait is the time left to the nearer of the two,
 	// and it is at least 1 ms, so the loop does not spin. The clock is wrap-safe (Ticks.h). It returns noConnection when timeoutMs passes first, and
 	// the status of the attempt otherwise. The attempt is a blocking Connect with the kept options, so it can take their timeoutMs longer.
-	ResultStatus PollReconnect(uint32 timeoutMs) {
+	ResultStatus PollReconnect(uint32 timeoutMs) requires reconnectBuilt {
 		uint32 since = Now();
 		while (true) {
 			uint32 now = Now();
@@ -807,7 +817,7 @@ private:
 
 
 	// Sets the next attempt to fall the current delay after the current clock time.
-	void ScheduleAttempt() {
+	void ScheduleAttempt() requires reconnectBuilt {
 		reconnection.nextAttemptMs = Now() + reconnection.nextDelayMs;
 	}
 
@@ -820,7 +830,7 @@ private:
 
 	// Calls the connection handler with an event and its status. It runs as the message handlers do (see HandlePublish): dispatching is set for the
 	// call, so Subscribe, Unsubscribe, Poll, Connect and Flush return busy, and Publish and Disconnect are allowed. The previous value is restored.
-	void NotifyConnection(ConnectionEvent event, ResultStatus status) {
+	void NotifyConnection(ConnectionEvent event, ResultStatus status) requires reconnectBuilt {
 		if (!connectionHandler.handler) {
 			return;
 		}
@@ -857,7 +867,7 @@ private:
 
 	// Sends the SUBSCRIBE that EncodeSubscribe put in the send buffer, and waits for its SUBACK as Subscribe does (sections 3.8.4 and 3.9.3). A return
 	// code of 0x80 frees the slot and returns nack. A grant above the requested quality closes the connection with protocolError.
-	ResultStatus SendSubscribe(SlotType& slot, QualityOfService quality, uint16 identifier, std::size_t length, uint32 timeoutMs) {
+	ResultStatus SendSubscribe(SlotType& slot, QualityOfService quality, uint16 identifier, std::size_t length, uint32 timeoutMs) requires subscriptionsBuilt {
 		ResultStatus status = Send(std::span<const uint8>(sendBuffer.data(), length));
 		if (status != ResultStatus::ok) {
 			return status;
@@ -885,7 +895,7 @@ private:
 	// The resubscribe of the reconnect module, after a connection to a server with no session (MQTT 3.1.1 section 3.2.2.2): one SUBSCRIBE for each
 	// active slot, at the quality the slot asked for, each awaited as Subscribe awaits it. A slot the server refuses (0x80) is freed and the loop goes
 	// on. A write or a wait that fails stops the loop and returns its error, which has closed the connection.
-	ResultStatus ResubscribeAll(uint32 timeoutMs) {
+	ResultStatus ResubscribeAll(uint32 timeoutMs) requires reconnectBuilt && subscriptionsBuilt {
 		for (SlotType& slot : subscriptions.slots) {
 			if (!slot.active) {
 				continue;
@@ -1164,7 +1174,7 @@ private:
 	// come meanwhile are handled as Poll does. It returns ok when the acknowledgement arrived (its return code is in the pending record),
 	// noConnection when a message handler closed the connection, and otherwise the error that closed it. A wait that passes closes the
 	// connection and returns timeout.
-	ResultStatus WaitForAcknowledgement(PacketType type, uint16 identifier, uint32 timeoutMs) {
+	ResultStatus WaitForAcknowledgement(PacketType type, uint16 identifier, uint32 timeoutMs) requires subscriptionsBuilt {
 		subscriptions.pending = PendingAcknowledgement{};
 		subscriptions.pending.waiting = true;
 		subscriptions.pending.type = type;
@@ -1387,7 +1397,7 @@ private:
 	// The SUBACK or UNSUBACK that a wait awaits. It must be the awaited type with the Packet Identifier of the request (MQTT 3.1.1 section
 	// 3.8.4, MQTT-3.8.4-2, and section 3.11), and a SUBACK must carry one return code for the one filter sent (MQTT-3.8.4-5). Any other
 	// acknowledgement is a protocol error, because nothing awaits it. The return code is kept in the pending record for Subscribe.
-	ResultStatus HandleAcknowledgement(const Packet& packet) {
+	ResultStatus HandleAcknowledgement(const Packet& packet) requires subscriptionsBuilt {
 		if (!subscriptions.pending.waiting || packet.header.type != subscriptions.pending.type) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
@@ -1700,15 +1710,18 @@ private:
 	// call, so Subscribe, Unsubscribe, Poll, Connect and Flush return busy, and Publish and Disconnect are allowed. The previous value is restored,
 	// since a close can come from inside a message handler. The handler is copied first, so a SetDeliveryHandler inside it takes effect later.
 	void NotifyDelivery(uint16 identifier, ResultStatus status) {
-		if (!deliveryHandler.handler) {
-			return;
-		}
+		// The callers are not all under a QoS 1 check, so the module's field is read only in its if constexpr branch.
+		if constexpr (qualityOneBuilt) {
+			if (!deliveryHandler.handler) {
+				return;
+			}
 
-		bool previous = dispatching;
-		dispatching = true;
-		DeliveryHandlerType handler = deliveryHandler.handler;
-		handler(identifier, status);
-		dispatching = previous;
+			bool previous = dispatching;
+			dispatching = true;
+			DeliveryHandlerType handler = deliveryHandler.handler;
+			handler(identifier, status);
+			dispatching = previous;
+		}
 	}
 
 
