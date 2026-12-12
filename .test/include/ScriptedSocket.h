@@ -10,9 +10,12 @@
 #include <vector>
 
 
-// SocketAdapter fake for byte-exact tests. Reads come from a script; writes are recorded. Time is simulated: a read
-// that times out advances nowMs by the I/O timeout the client set (none when that is 0), so handshake, close and
-// poll deadlines pass without sleeping.
+// SocketAdapter fake for byte-exact tests, shared by the WebSocket and MQTT tests. Reads come from a script; writes are recorded.
+// Time is simulated: a read that times out advances nowMs by the I/O timeout the client set (none when that is 0), so handshake,
+// close and poll deadlines pass without sleeping.
+// The class is generic. Two parts serve the WebSocket tests only: answerHandshake (it answers a WebSocket upgrade request with the
+// RFC 6455 accept key), and the framing helpers below (TestRandom, AppendLength, ServerFrame, ClientFrame). The MQTT tests use the
+// class alone and never set answerHandshake.
 class ScriptedSocket : public SocketAdapter {
 public:
 	static constexpr uint32 kSocketTimeoutMs = 1000;
