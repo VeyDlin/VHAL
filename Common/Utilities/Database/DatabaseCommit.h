@@ -410,9 +410,10 @@ inline Result<CommitReceipt> CommitBatch(DatabaseCore& core, CommitKind kind, Cl
 // Cleaning before a batch opens, while the store is under pressure. Each cleaning commit is a batch with no user change, so no frame holds a
 // change of the user and the commit may relocate as many live pages of the victim as the frames hold. The commits repeat until the victim
 // retires. The loop stops when the store leaves pressure, when no victim can be chosen, when an open snapshot keeps the victim's segment (its
-// copies could not retire), when a commit moves no page, when the victim finishes but its segment is still in the table, or after
-// maximumSegments commits. A cleaning commit that admission refuses with filled wrote nothing, so the loop ends and Begin goes on. A commit
-// that fails after it has written anything is returned, and the store is unusable.
+// copies could not retire; the choice never picks such a segment, so this is a victim chosen before the snapshot opened), when a commit moves
+// no page, when the victim finishes but its segment is still in the table, or after maximumSegments commits. A cleaning commit that admission
+// refuses with filled wrote nothing, so the loop ends and Begin goes on. A commit that fails after it has written anything is returned, and
+// the store is unusable.
 inline ResultStatus CleanBeforeBatch(DatabaseCore& core) {
 	for (std::size_t commits = 0; commits < core.config.maximumSegments; commits++) {
 		if (!UnderPressure(core)) {

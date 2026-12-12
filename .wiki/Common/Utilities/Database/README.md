@@ -198,7 +198,7 @@ The crash sweep in `.test/TestBTreeCrashHarness.cpp` cuts power at every I/O ste
   value is refused at `Create` and `Open`) are kept for cleaning: a user commit that grows the live pages leaves them free, and a user
   commit that does not grow may use the first of them, and the rest stay for cleaning. Cleaning commits may use every segment. `cleanThreshold` (default 4) starts
   cleaning outside pressure. Under pressure, `Begin()` runs cleaning commits before it opens the batch, until the victim retires or
-  cleaning cannot continue. A victim that an open snapshot keeps is not cleaned. Segments that hold no live page are deleted once no
+  cleaning cannot continue. A segment that an open snapshot keeps is never chosen as a victim. Segments that hold no live page are deleted once no
   snapshot reaches them.
 - Tree names: 1 to 64 bytes.
 - Segment sequences: up to 36^7 - 1 (78364164095).

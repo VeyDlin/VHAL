@@ -290,18 +290,22 @@ The usage page is decoded at open, so a damaged table fails the open with `dataC
 - Cleaning moves live pages out of a victim segment, the one that costs least. Outside pressure the victim has the best cost-benefit score
   (`ChooseVictim`) and a commit relocates up to `cleanPagesPerCommit` pages (`CleanBeforeCommit`). Under pressure, when at most
   `reservedSegments + 1` segments are free (`UnderPressure`), the victim is the segment with the fewest live pages (`ChooseFewestLive`),
-  and the commit relocates as many of its pages as the batch has room for. A relocation that finds no room stops the pass; the cleaner
+  and the commit relocates as many of its pages as the batch has room for. Both choices skip the current segment, the segments with no
+  live page, and every segment an open snapshot keeps (`SnapshotKeepsSegment`). A relocation that finds no room stops the pass; the cleaner
   keeps its place for the next commit.
 - Cleaning before a batch: `Begin()` calls `CleanBeforeBatch` before it opens the batch. While the store is under pressure, each step is
   a cleaning commit (`CommitKind::cleaning`) that carries only relocations, with no user change. Such a commit may use every segment of
   the table, up to `maximumSegments`. The steps repeat until the victim retires, and the loop stops when any of these holds: the store is
-  no longer under pressure; no victim can be chosen; an open snapshot keeps the victim's segment; a commit moves no page; the victim
-  finishes but its segment is still in the table; or `maximumSegments` commits have run in this `Begin()`. A cleaning commit that
+  no longer under pressure; no victim can be chosen; an open snapshot keeps the victim's segment, which only a victim chosen before the
+  snapshot opened can be; a commit moves no page; the victim finishes but its segment is still in the table; or `maximumSegments`
+  commits have run in this `Begin()`. A cleaning commit that
   admission refuses with `filled` writes nothing: the loop ends, and `Begin()` still opens the batch. Any other failure of a cleaning
   commit is returned by `Begin()` and poisons the store, as a failure of any commit does.
 - Snapshot-kept victim: before any page of a victim moves, `CleanBeforeBatch` and `CleanBeforeCommit` both call `SnapshotKeepsVictim`. If
   an open snapshot keeps the victim's segment (`SnapshotKeepsSegment`: the snapshot was opened in that segment or a later one), the
   victim is given up, and the cleaner relocates none of its pages. Copies of such a segment could not retire while the snapshot is open.
+  The victim choices never pick such a segment, so this check only applies to a victim carried over from an earlier commit, one chosen
+  before the snapshot opened.
 - Admission (`CommitBatchPass`), counted after the segments the commit retires are dropped:
   - A user commit that grows the live pages must leave `reservedSegments` free, that is, the table holds at most
     `maximumSegments - reservedSegments` entries. Otherwise it fails with `filled` before anything is written.
