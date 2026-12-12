@@ -15,7 +15,7 @@
 // The image work of the bootloader, with no wire format: the region and its addresses, the protection rules, the state, the stepped
 // erase, the write stream (decryption, aligned flash writes), Finalize and the CRC check, Read at an offset, the fields of GetInfo
 // and GetStatus, Unlock, the user data handler, the version, and the scheduled Start and Reset.
-// Every operation returns what the host is to be told, and a transport maps it to its replies. PacketProtocol is the packet one.
+// Every operation returns what the host is to be told, and a transport maps it to its replies.
 template<size_t AccumBufferSize = 512>
 class ImageCore {
 public:
@@ -304,15 +304,7 @@ public:
     }
 
 
-    // True when WriteUnchecked() takes data of 'size' bytes into the stream: it is not failed, and the accumulator has room. A caller
-    // that keeps the raw bytes beside the core (the packet protocol's hash) asks it before the write
-    bool AcceptsWrite(size_t size) const {
-        return !writeStreamFailed && accumulatedSize + size <= accumulationBuffer.size();
-    }
-
-
-    // Write after WriteGate(): the caller has run the gate for this data. PacketProtocol runs the gate itself, so that its own
-    // checks (the retry of a sequence) come between the gate and the write, as they do on the wire
+    // Write after WriteGate(): the caller has run the gate for this data.
     BootloaderStatus WriteUnchecked(std::span<const uint8> data) {
         // After a failed Write every Write answers the same error until the stream restarts
         if (writeStreamFailed) {
@@ -685,7 +677,7 @@ protected:
     // Required alignment of the write address and of every write but the last one
     virtual uint32 GetWriteAlignment() const { return 1; }
 
-    // Called when the write stream is restarted (Erase, ResetWritePos, SetIV); inheritors restore their decryption state here
+    // Called when the write stream is restarted (Erase, ResetWriteStream, SetIV); inheritors restore their decryption state here
     virtual void OnStreamReset() { }
 
     virtual bool OnHasEnoughData(std::span<const uint8> buffer) const {

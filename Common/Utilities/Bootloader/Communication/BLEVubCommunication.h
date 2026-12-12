@@ -6,7 +6,7 @@
 #include <cstddef>
 
 
-// The bootloader's BLE link on VUB. It registers the GATT of the bootloader service (the same UUIDs as BLECommunication: service 4242, RX
+// The bootloader's BLE link on VUB. It registers the GATT of the bootloader service (service 4242, RX
 // 4243 written with and without response, TX 4244 notified), owns a BleLink over those two characteristics, and advertises the service.
 // The stack of the bootloader is built over Link(). The class does not run the stack: the application calls the stack's Process() and this
 // class's Process() from its loop.
@@ -22,7 +22,7 @@
 // link's connection-is-peer trait; a failed outgoing message and a receive reset are the Reliable layer's and Requests' business.
 //
 // Advertising is restarted by Process() after each disconnect. The adapter's ports differ: the nRF8001 stops advertising at a disconnect,
-// and the ESP32 port does not restart it either, so the class restarts it on every port, as BLECommunication does.
+// and the ESP32 port does not restart it either, so the class restarts it on every port.
 //
 // Threading: the link's callbacks and the disconnect listener run in the BLE host task. Process() and StartAdvertising() run in the
 // application's task.

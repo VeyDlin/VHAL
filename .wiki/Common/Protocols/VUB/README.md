@@ -535,7 +535,6 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 | (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2796 | 572 | 3284 | 572 |
 | (i) sessionless, COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 1884 | 564 | 2272 | 564 |
 | breakdown of (i): the same without VUB::ReliableOf | 656 | 388 | 660 | 388 |
-| CompactStreamingProtocol<20, 4> (bootloader use) | 2036 | 1096 | 2080 | 1096 |
 | (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1400 | 456 | 1740 | 456 |
 | (k) (g) + VUB::KeepAlive (default times) | 4192 | 808 | 4744 | 808 |
 
@@ -594,32 +593,17 @@ The test prints the table, then the toolchain and the baseline sizes. It needs `
 test is skipped. It fails when a program does not build. The
 build output goes to a temporary folder outside the repository.
 
-#### Against CompactStreamingProtocol
+#### Configuration (i)
 
-`CompactStreamingProtocol<20, 4>` is the bootloader's protocol (`Common/Utilities/Bootloader/Communication/BLECommunication.h`). Its row
-is the bootloader's use of it: the four callbacks the bootloader passes (transmit, data received, stream complete and receive reset),
-with bodies of the same kind, a packet link, and a 32-byte payload, against the packet baseline. The probe runs one protocol object as
-both ends. `SizeRun` sends the payload, then feeds the wire back to the protocol and processes it, again and again, until no byte is left on
-the wire that has not been fed. Every fragment and every acknowledgement goes through the wire, so the message completes and the handler runs. Its caveats:
+Configuration (i) is the smallest reliable stack: COBS, CRC-8 and `VUB::ReliableOf` with a window of 1 and 3 retries, over a byte-stream
+link with the default ring of 256 bytes. A stack that sets `ReceiveRing` smaller is not measured here. The sessionless row is the same
+stack built with `Sessionless()`, which drops the sync, the boot value, the resync requests and the tags: on the M4 it is 1884 bytes of
+text and 564 bytes of RAM, on the M0+ 2272 bytes of text and 564 bytes of RAM.
 
-- The protocol cuts a message into fragments of 16 bytes (a 20-byte packet less a 3-byte header and a CRC byte). The 32-byte payload is
-  two fragments. VUB sends one packet of 32 bytes. Cutting large messages into fragments is the large-data part of VUB, which is not built, and the VUB
-  rows here have none of it.
-- The probe stubs the System port functions the protocol reaches: `GetMs` returns the probe tick, and `CriticalSection` and `Abort`
-  are empty. The bootloader's own implementations are not counted.
-- The protocol's callbacks are `Callback::Function` members, which store the callable inline and never allocate, and the row includes their code.
-- Configuration (i) is over a byte-stream link with COBS, and the protocol's row is over a packet link, as on BLE. Both baselines have
-  the same size, so the difference between the rows is the protocol and the stack, not the baseline.
-- Configuration (i) uses the default ring of 256 bytes. The protocol's ring is 80 bytes. A bootloader that sets `ReceiveRing` smaller
-  is not measured here.
-
-Against the protocol, configuration (i) is 760 bytes larger in text on the M4 (2796 against 2036) and 1204 bytes larger on the M0+
-(3284 against 2080). Its RAM is 524 bytes smaller on the M4 (572 against 1096) and on the M0+ (572 against 1096). A stack with the
-protocol's properties is meant to be no larger than the protocol on the same target, so configuration (i) does not meet that goal in text. The sessionless row is the same stack built with `Sessionless()`, which drops the sync, the boot value, the resync requests and the tags. On the M4 it is 1884 bytes of text, 152 bytes below the protocol, and its RAM is 564 bytes, 532 below it. On the M0+ it is 2272 bytes of text, 192 above the protocol, and its RAM is 564 bytes, 532 below it.
 The breakdown row shows where the text goes: without `VUB::ReliableOf`, configuration (i) is 656 bytes of text on the M4, and the layer
-adds 2140 bytes. The layer carries what the protocol does not: sequence numbers with sessions and a sync, a window, the owed
-acknowledgements, retries with timeouts, and outcome reporting (see [VUB::Reliable](Layer/Reliable)). The measurement gives the size of
-the layer as a whole; it does not split the layer's code further.
+adds 2140 bytes. The layer carries sequence numbers with sessions and a sync, a window, the owed acknowledgements, retries with timeouts,
+and outcome reporting (see [VUB::Reliable](Layer/Reliable)). The measurement gives the size of the layer as a whole; it does not split
+the layer's code further.
 
 ## Writing a block
 

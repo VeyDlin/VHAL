@@ -16,7 +16,7 @@
 
 
 // The device side of the bootloader's commands: the handlers of VUB Requests over one core. The core keeps the image work, and each
-// handler runs one of its gates and then its operation, in the order the packet protocol ran them.
+// handler runs one of its gates and then its operation.
 //
 // Binding: the device is a template on its core object, a reference with static storage (template<typename Core, Core& core>). The handlers
 // are plain functions that reach the core through that reference, so the handler table is a constant, and no pointer is stored and no
@@ -27,9 +27,9 @@
 // command has no handler in the table, so its handler, its body code and its download path are not instantiated. The static members of an
 // off command hold no ticket, and the handler functions of an off command are never named.
 //
-// Process(nowMs) is called by the application's loop. It steps the erase, sends its interims and runs the scheduled Start and Reset. The
-// packet protocol held a scheduled Start or Reset back while a reply waited to be sent; a VUB reply leaves from the stack, which the device
-// cannot see, so the 150 ms that the core waits before a scheduled Start or Reset is the time the reply has to leave.
+// Process(nowMs) is called by the application's loop. It steps the erase, sends its interims and runs the scheduled Start and Reset. A
+// VUB reply leaves from the stack, which the device cannot see, so the 150 ms that the core waits before a scheduled Start or Reset is
+// the time the reply has to leave.
 namespace VubBootloader {
 
 
@@ -292,7 +292,7 @@ public:
 
 
 	// SetInitializationVector: Busy while an upload is open, since a new vector would change the chain under the parts that come next. The
-	// core checks Busy, the access level and the mode, as it did for the packet protocol.
+	// core checks Busy, the access level and the mode.
 	static void OnSetInitializationVector(InitializationVectorTicket ticket, const InitializationVectorRequest& body) {
 		if (uploadTicket.Open()) {
 			static_cast<void>(ticket.Finish(BootloaderStatus::Busy));

@@ -80,6 +80,18 @@ inline FakeFlash plainFlash(kFlashBase, kFlashSize);
 inline PlainBootloader plainLoader(plainFlash, kFlashBase, kFlashSize);
 inline FakeFlash aesFlash(kFlashBase, kFlashSize);
 inline AesBootloader aesLoader(aesFlash, AESMode::CTR, std::array<uint8, 16>{}, kFlashBase, kFlashSize, std::array<uint8, 16>{});
+inline FakeFlash cbcFlash(kFlashBase, kFlashSize);
+inline AesBootloader cbcLoader(cbcFlash, AESMode::CBC, TestKey(), kFlashBase, kFlashSize, TestIv());
+inline FakeFlash decryptFlash(kFlashBase, kFlashSize);
+inline DecryptFailBootloader decryptLoader(decryptFlash, kFlashBase, kFlashSize);
+inline FakeFlash protectedFlash(kFlashBase, kFlashSize);
+inline PlainBootloader protectedLoader(protectedFlash, kFlashBase, kFlashSize);
+inline FakeFlash openProtectedFlash(kFlashBase, kFlashSize);
+inline PlainBootloader openProtectedLoader(openProtectedFlash, kFlashBase, kFlashSize);
+inline FakeFlash alignedFlash(kFlashBase, kFlashSize);
+inline PlainBootloader alignedLoader(alignedFlash, kFlashBase, kFlashSize);
+inline FakeFlash wordFlash(kFlashBase, kFlashSize);
+inline PlainBootloader wordLoader(wordFlash, kFlashBase, kFlashSize, 8u);
 
 
 // The answers of the requests, by slot: the tests use a slot per request in flight. The finals and the interims of a slot are kept here.
@@ -324,6 +336,12 @@ public:
 using PlainRig = VubRig<PlainBootloader, plainLoader, AllOptions>;
 using PlainDefaultRig = VubRig<PlainBootloader, plainLoader, DefaultOptions>;
 using AesRig = VubRig<AesBootloader, aesLoader, AllOptions>;
+using CbcRig = VubRig<AesBootloader, cbcLoader, AllOptions>;
+using DecryptRig = VubRig<DecryptFailBootloader, decryptLoader, AllOptions>;
+using ProtectedRig = VubRig<PlainBootloader, protectedLoader, AllOptions>;
+using OpenProtectedRig = VubRig<PlainBootloader, openProtectedLoader, AllOptions>;
+using AlignedRig = VubRig<PlainBootloader, alignedLoader, AllOptions>;
+using WordRig = VubRig<PlainBootloader, wordLoader, AllOptions>;
 
 
 // Steps the rig until the slot's final is in, for at most maxMs.
@@ -471,6 +489,47 @@ std::vector<uint8> ExpectedHeader(const std::vector<uint8>& image) {
 // Sets the image's payload to the 16-byte blocks the AES path needs: the bytes are the plaintext.
 std::vector<uint8> MakeAesImage(std::size_t size, uint8 seed) {
 	return MakeImage(size, seed);
+}
+
+
+// A loader of its own, erased by its stepped erase, for the tests that call the core directly and need no device.
+template<typename Core>
+void EraseLoader(Core& loader) {
+	loader.BeginErase();
+	while (!loader.EraseStep().has_value()) {
+	}
+}
+
+
+// Writes data into the loader's stream in parts of partBytes, and returns the first status that is not success.
+template<typename Core>
+typename Core::BootloaderStatus WriteInParts(Core& loader, const std::vector<uint8>& data, std::size_t partBytes) {
+	for (std::size_t offset = 0; offset < data.size(); offset += partBytes) {
+		std::size_t part = std::min(partBytes, data.size() - offset);
+		typename Core::BootloaderStatus status = loader.Write(std::span<const uint8>(data.data() + offset, part));
+		if (status != Core::BootloaderStatus::Success) {
+			return status;
+		}
+	}
+
+	return Core::BootloaderStatus::Success;
+}
+
+
+// Counts the calls of a user data handler. The handler is a plain function, so the loader keeps no reference to a test's local.
+namespace UserDataCounter {
+
+inline uint32 calls = 0;
+
+
+std::span<const uint8> Count(uint8 operation, uint8 dataType, std::span<const uint8> data) {
+	(void)operation;
+	(void)dataType;
+	(void)data;
+	calls++;
+	return {};
+}
+
 }
 
 
@@ -741,6 +800,10 @@ TEST_CASE(VubFinalizeWrongCrc) {
 	CHECK(Await<3>(rig, 3000, 20));
 	CHECK(outcomes[3].status == BootloaderStatus::ChecksumMismatch);
 	CHECK(FlashRead(plainFlash, kHeaderAddress, 8) == std::vector<uint8>(8, 0xFF));
+
+	CHECK(SendVerify<0>(rig));
+	CHECK(Await<0>(rig, 3000, 20));
+	CHECK(outcomes[0].status == BootloaderStatus::Error);
 }
 
 
@@ -1083,6 +1146,674 @@ TEST_CASE(VubInfoReportsOptionalCommands) {
 		CHECK(outcomes[0].status == BootloaderStatus::Success);
 		CHECK(outcomes[0].info.commands == (OptionalCommandBits::read | OptionalCommandBits::unlockDevice | OptionalCommandBits::userData));
 	}
+}
+
+
+// (t) A failed flash write ends the upload with invalidData. The write stream then stays failed until Erase: a new upload is refused as
+// not ready, and Finalize answers the stored error. The loader's own sink answers the same error to a retry of the failed part.
+TEST_CASE(VubFlashWriteFailureIsSticky) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(1000, 0xD0);
+	ImageSource source(image);
+	plainFlash.failWrites = 1;
+	CHECK(SendUpload<2>(rig, source));
+	CHECK(Await<2>(rig, 60000, 20));
+	CHECK(outcomes[2].result == ResultStatus::invalidData);
+
+	CHECK(SendUpload<1>(rig, source));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::NotReady);
+
+	CHECK(SendFinalize<3>(rig, Crc32(image), 1000));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Error);
+
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+	PlainBootloader localLoader(localFlash, kFlashBase, kFlashSize);
+	EraseLoader(localLoader);
+	ImageSink<PlainBootloader> sink(localLoader);
+	sink.Start(96, kFlashSize - 8);
+	std::vector<uint8> part = MakeImage(16, 0xD1);
+	localFlash.failWrites = 1;
+	CHECK(sink.Write(0, part) == ResultStatus::error);
+	const uint32 writesAfterFailure = localFlash.writeCalls;
+
+	// The failed part was not taken, so the next offset is still 0. A retry of it meets the stream's sticky error, and reaches no flash write.
+	CHECK(sink.Write(0, part) == ResultStatus::error);
+	CHECK(localFlash.writeCalls == writesAfterFailure);
+
+	// A part past the next offset is busy, and it reaches neither the stream nor the flash.
+	CHECK(sink.Write(16, part) == ResultStatus::busy);
+	CHECK(localFlash.writeCalls == writesAfterFailure);
+
+	CHECK(EraseRegion(rig, 1000));
+	CHECK(UploadAndFinalize(rig, image, image));
+}
+
+
+// (u) A second image after an erase is the one Finalize records: its size and CRC are of the bytes written after the erase, and the
+// first image's bytes do not survive it.
+TEST_CASE(VubSecondImageAfterErase) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> imageA = MakeImage(1000, 0x40);
+	CHECK(UploadAndFinalize(rig, imageA, imageA));
+
+	CHECK(EraseRegion(rig, 1000));
+	std::vector<uint8> imageB = MakeImage(500, 0x41);
+	CHECK(!std::equal(imageB.begin(), imageB.end(), imageA.begin()));
+	CHECK(UploadAndFinalize(rig, imageB, imageB));
+	CHECK(FlashRead(plainFlash, kFlashBase, imageB.size()) == imageB);
+	CHECK(FlashRead(plainFlash, kHeaderAddress, 8) == ExpectedHeader(imageB));
+	CHECK(ReadLe32(FlashRead(plainFlash, kHeaderAddress, 8), 4) == 500u);
+
+	CHECK(SendVerify<3>(rig));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Success);
+}
+
+
+// (v) GetStatus after an upload of 100 bytes: the state is Idle, and the bytes received are the 100 of the image.
+TEST_CASE(VubStatusLayout) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(100, 0x10);
+	ImageSource source(image);
+	CHECK(SendUpload<2>(rig, source));
+	CHECK(Await<2>(rig, 3000, 20));
+	CHECK(outcomes[2].status == BootloaderStatus::Success);
+
+	CHECK(SendGetStatus<1>(rig));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Success);
+	CHECK(outcomes[1].statusReply.state == 0);
+	CHECK(outcomes[1].statusReply.bytesReceived == 100u);
+}
+
+
+// (w) A decryption failure of the loader's hook fails the write with CryptoError, and Finalize answers that stored error.
+TEST_CASE(VubDecryptFailureIsCryptoError) {
+	ResetSystem();
+	PrepareLoader(decryptFlash, decryptLoader);
+	DecryptRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(48, 0x70);
+	ImageSource source(image);
+	CHECK(SendUpload<2>(rig, source));
+	CHECK(Await<2>(rig, 3000, 20));
+	CHECK(SendFinalize<3>(rig, Crc32(image), 48));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::CryptoError);
+}
+
+
+// (x) An erase whose step fails with a status other than ok or inProgress ends with Error, and the device is Idle again.
+TEST_CASE(VubEraseUnexpectedStatusIsError) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+
+	plainLoader.eraseStatusOverride = ResultStatus::timeout;
+	CHECK(SendErase<0>(rig));
+	CHECK(Await<0>(rig, 3000, 20));
+	CHECK(outcomes[0].status == BootloaderStatus::Error);
+
+	CHECK(SendGetStatus<1>(rig));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Success);
+	CHECK(outcomes[1].statusReply.state == 0);
+}
+
+
+// (y) The erase clears the whole region: a region full of zeros is all 0xFF after it.
+TEST_CASE(VubEraseWritesFullRegion) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	FillFlash(plainFlash, 0x00);
+	PlainRig rig;
+
+	CHECK(EraseRegion(rig, 1000));
+	CHECK(FlashRead(plainFlash, kFlashBase, kFlashSize) == std::vector<uint8>(kFlashSize, 0xFF));
+}
+
+
+// (z) The scheduled Start: the Start answer goes out first, and the jump is made only after the response flush delay of 150 ms.
+TEST_CASE(VubStartWaitsForFlushDelay) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(1000, 0x70);
+	CHECK(UploadAndFinalize(rig, image, image));
+
+	const uint32 startsBefore = plainLoader.startCount;
+	CHECK(SendStart<3>(rig));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Success);
+	CHECK(plainLoader.startCount == startsBefore);
+
+	for (uint32 elapsed = 0; elapsed < 100; elapsed += 20) {
+		rig.Step(20);
+	}
+
+	CHECK(plainLoader.startCount == startsBefore);
+
+	for (uint32 elapsed = 0; elapsed < 1000; elapsed += 20) {
+		rig.Step(20);
+	}
+
+	CHECK(plainLoader.startCount == startsBefore + 1);
+}
+
+
+// (aa) Start during an erase answers Busy, and the jump is not scheduled. Once the erase has ended and an image is installed, Start works.
+TEST_CASE(VubStartBusyWhileErasing) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	FillFlash(plainFlash, 0x00);
+	PlainRig rig;
+	const uint32 startsBefore = plainLoader.startCount;
+
+	plainLoader.eraseStatusOverride = ResultStatus::inProgress;
+	CHECK(SendErase<0>(rig));
+	rig.Step(20);
+	CHECK(SendStart<1>(rig));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Busy);
+
+	plainLoader.eraseStatusOverride.reset();
+	CHECK(Await<0>(rig, 60000, 500));
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+	CHECK(plainLoader.startCount == startsBefore);
+
+	std::vector<uint8> image = MakeImage(1000, 0x7A);
+	CHECK(UploadAndFinalize(rig, image, image));
+
+	const uint32 startsAfterErase = plainLoader.startCount;
+	CHECK(SendStart<1>(rig));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Success);
+	for (uint32 elapsed = 0; elapsed < 1000; elapsed += 20) {
+		rig.Step(20);
+	}
+
+	CHECK(plainLoader.startCount == startsAfterErase + 1);
+}
+
+
+// (ab) Finalize during an erase answers Busy, and the header is not written: the erase still completes and leaves the header erased.
+TEST_CASE(VubFinalizeBusyWhileErasing) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	FillFlash(plainFlash, 0x00);
+	PlainRig rig;
+
+	plainLoader.eraseStatusOverride = ResultStatus::inProgress;
+	CHECK(SendErase<0>(rig));
+	rig.Step(20);
+	std::vector<uint8> image = MakeImage(1000, 0x45);
+	CHECK(SendFinalize<1>(rig, Crc32(image), 1000));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Busy);
+
+	plainLoader.eraseStatusOverride.reset();
+	CHECK(Await<0>(rig, 60000, 500));
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+	CHECK(FlashRead(plainFlash, kHeaderAddress, 8) == std::vector<uint8>(8, 0xFF));
+}
+
+
+// (ac) SetIV during an erase answers Busy, and the vector is not taken: the erase completes on its own.
+TEST_CASE(VubSetIvBusyWhileErasing) {
+	ResetSystem();
+	PrepareLoader(aesFlash, aesLoader);
+	FillFlash(aesFlash, 0x00);
+	AesRig rig;
+
+	aesLoader.eraseStatusOverride = ResultStatus::inProgress;
+	CHECK(SendErase<0>(rig));
+	rig.Step(20);
+	CHECK(SendInitializationVector<1>(rig, TestIv()));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Busy);
+
+	aesLoader.eraseStatusOverride.reset();
+	CHECK(Await<0>(rig, 60000, 500));
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+}
+
+
+// (ad) A user data request during an erase answers Busy, and the core's handler is not called.
+TEST_CASE(VubUserDataBusyWhileErasingSkipsHandler) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	FillFlash(plainFlash, 0x00);
+	plainLoader.SetUserDataHandler(&UserDataCounter::Count);
+	UserDataCounter::calls = 0;
+	PlainRig rig;
+
+	plainLoader.eraseStatusOverride = ResultStatus::inProgress;
+	CHECK(SendErase<0>(rig));
+	rig.Step(20);
+	std::vector<uint8> payload{0x01, 0x02};
+	CHECK(SendUserData<1>(rig, 1, 0x07, payload));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Busy);
+	CHECK(UserDataCounter::calls == 0u);
+
+	plainLoader.eraseStatusOverride.reset();
+	CHECK(Await<0>(rig, 60000, 500));
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+}
+
+
+// (ae) Read at an offset is retry-safe: the same offset gives the same bytes, a tail read is cut at the written bytes, and an offset at
+// the end answers EndOfData.
+TEST_CASE(VubReadAtOffsetRepeats) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(600, 0x40);
+	CHECK(UploadAndFinalize(rig, image, image));
+
+	std::vector<uint8> expectedMiddle(image.begin() + 240, image.begin() + 480);
+	CollectSink middle(240);
+	CHECK(SendRead<1>(rig, 240, 240, middle));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Success);
+	CHECK(middle.data == expectedMiddle);
+
+	CollectSink tail(240);
+	CHECK(SendRead<1>(rig, 480, 240, tail));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Success);
+	CHECK(tail.finishedResult == ResultStatus::ok);
+	CHECK(tail.finishedSize == 120u);
+	CHECK(std::vector<uint8>(tail.data.begin(), tail.data.begin() + 120) == std::vector<uint8>(image.begin() + 480, image.end()));
+
+	CollectSink again(240);
+	CHECK(SendRead<1>(rig, 240, 240, again));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Success);
+	CHECK(again.data == expectedMiddle);
+
+	CollectSink past(16);
+	CHECK(SendRead<1>(rig, 600, 16, past));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::EndOfData);
+}
+
+
+// (af) GetInfo reports the cipher: 3 for AES-CTR over VUB. The ECB and CBC ids are read off the loaders, which have no device here.
+TEST_CASE(VubInfoReportsCipher) {
+	ResetSystem();
+	PrepareLoader(aesFlash, aesLoader);
+	AesRig rig;
+	CHECK(SendGetInfo<0>(rig));
+	CHECK(Await<0>(rig, 3000, 20));
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+	CHECK(outcomes[0].info.cipher == 3);
+
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+	AesBootloader ecbLoader(localFlash, AESMode::ECB, TestKey(), kFlashBase, kFlashSize, TestIv());
+	AesBootloader cbcLocal(localFlash, AESMode::CBC, TestKey(), kFlashBase, kFlashSize, TestIv());
+	CHECK(ecbLoader.Info().cipher == 1);
+	CHECK(cbcLocal.Info().cipher == 2);
+}
+
+
+// (ag) A Finalize without a header is refused while requireFinalizeChecksum is set, and writes no header. With the flag off (a legacy
+// host) it succeeds and Verify passes. The VUB Finalize always carries its header, so this is the core's own rule.
+TEST_CASE(VubFinalizeWithoutHeaderLoaderDirect) {
+	ResetSystem();
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+	PlainBootloader strict(localFlash, kFlashBase, kFlashSize);
+	EraseLoader(strict);
+
+	std::vector<uint8> image = MakeImage(1000, 0x52);
+	CHECK(WriteInParts(strict, image, 48) == BootloaderStatus::Success);
+
+	CHECK(strict.Finalize(std::nullopt) == BootloaderStatus::InvalidParameters);
+	CHECK(FlashRead(localFlash, kHeaderAddress, 8) == std::vector<uint8>(8, 0xFF));
+
+	strict.requireFinalizeChecksum = false;
+	CHECK(strict.Finalize(std::nullopt) == BootloaderStatus::Success);
+	CHECK(strict.Verify() == BootloaderStatus::Success);
+}
+
+
+// (ah) Finalize repeated after a lost response answers Success and rewrites nothing. The flash cannot be programmed twice here.
+TEST_CASE(VubFinalizeRepeatedRewritesNothing) {
+	ResetSystem();
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+	localFlash.requireErasedForProgram = true;
+	PlainBootloader loader(localFlash, kFlashBase, kFlashSize);
+	EraseLoader(loader);
+
+	std::vector<uint8> image = MakeImage(1000, 0x41);
+	CHECK(WriteInParts(loader, image, 48) == BootloaderStatus::Success);
+
+	PlainBootloader::FirmwareHeader header{ Crc32(image), 1000 };
+	CHECK(loader.Finalize(header) == BootloaderStatus::Success);
+	CHECK(loader.Finalize(header) == BootloaderStatus::Success);
+	CHECK(loader.Verify() == BootloaderStatus::Success);
+	CHECK(FlashRead(localFlash, kHeaderAddress, 8) == FirmwareHeaderBytes(Crc32(image), 1000));
+}
+
+
+// (ai) The CRC-32 reference holds the standard check value, and the header of an image is its CRC and its size.
+TEST_CASE(VubFinalizeHeaderMatchesStandardCrc) {
+	ResetSystem();
+	std::vector<uint8> checkBytes = AsBytes("123456789");
+	CHECK_EQ(Crc32(checkBytes), 0xCBF43926u);
+
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(1000, 0x50);
+	CHECK(UploadAndFinalize(rig, image, image));
+	CHECK(FlashRead(plainFlash, kHeaderAddress, 8) == ExpectedHeader(image));
+}
+
+
+// (aj) An upload of the FLASH loader with requiredAlignment 4: the 41-byte tail is written with padding, and the image reads back exact.
+TEST_CASE(VubAlignedTailPadded) {
+	ResetSystem();
+	alignedFlash.requiredAlignment = 4;
+	PrepareLoader(alignedFlash, alignedLoader);
+	AlignedRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(1001, 0xB0);
+	CHECK(UploadAndFinalize(rig, image, image));
+	CHECK(FlashRead(alignedFlash, kFlashBase, image.size()) == image);
+}
+
+
+// (ak) After an unaligned part the write stream accepts no further part: the next part answers error, and the image is not finished.
+TEST_CASE(VubUnalignedPartRefusesNext) {
+	ResetSystem();
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+	localFlash.requiredAlignment = 4;
+	PlainBootloader loader(localFlash, kFlashBase, kFlashSize);
+	EraseLoader(loader);
+
+	ImageSink<PlainBootloader> sink(loader);
+	sink.Start(64, kFlashSize - 8);
+	std::vector<uint8> tail = MakeImage(10, 0xC0);
+	CHECK(sink.Write(0, tail) == ResultStatus::ok);
+	std::vector<uint8> next = MakeImage(4, 0xC4);
+	CHECK(sink.Write(10, next) == ResultStatus::error);
+	CHECK(loader.Finalize(std::nullopt) != BootloaderStatus::Success);
+}
+
+
+// (al) The sink stops at the region without its header: a part past the capacity is outOfRange, and the header bytes are not written.
+TEST_CASE(VubSinkStopsBeforeHeader) {
+	ResetSystem();
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+	PlainBootloader loader(localFlash, kFlashBase, kFlashSize);
+	EraseLoader(loader);
+
+	const uint32 capacity = kFlashSize - 8;
+	std::vector<uint8> usable = MakeImage(capacity, 0xD0);
+	ImageSink<PlainBootloader> sink(loader);
+	sink.Start(capacity + 4, capacity);
+	for (uint32 offset = 0; offset < capacity; offset += 48) {
+		uint32 part = std::min<uint32>(48, capacity - offset);
+		CHECK(sink.Write(offset, std::span<const uint8>(usable.data() + offset, part)) == ResultStatus::ok);
+	}
+
+	std::vector<uint8> beyond = MakeImage(4, 0xD4);
+	CHECK(sink.Write(capacity, beyond) == ResultStatus::outOfRange);
+	CHECK(loader.WrittenBytes() == capacity);
+	CHECK(FlashRead(localFlash, kFlashBase, capacity) == usable);
+	CHECK(FlashRead(localFlash, kHeaderAddress, 8) == std::vector<uint8>(8, 0xFF));
+
+	// The core refuses the same write on its own: the write would reach into the header bytes.
+	CHECK(loader.Write(beyond) == BootloaderStatus::Error);
+	CHECK(FlashRead(localFlash, kHeaderAddress, 8) == std::vector<uint8>(8, 0xFF));
+}
+
+
+// (am) Read-out protection level 1 by default refuses the image's changes: Erase, Write, Finalize and Read answer Protected, and the
+// installed image does not change.
+TEST_CASE(VubRdp1RefusesUpdates) {
+	ResetSystem();
+	PrepareLoader(protectedFlash, protectedLoader);
+	protectedFlash.level = FakeFlash::FlashProtectionLevel::Level1;
+	protectedFlash.readProtected = true;
+	std::vector<uint8> installed = MakeImage(64, 0xE8);
+	std::copy(installed.begin(), installed.end(), protectedFlash.memory.begin());
+	ProtectedRig rig;
+
+	CHECK(SendErase<0>(rig));
+	CHECK(Await<0>(rig, 3000, 20));
+	CHECK(outcomes[0].status == BootloaderStatus::Protected);
+
+	std::vector<uint8> image = MakeImage(48, 0xE0);
+	ImageSource source(image);
+	CHECK(SendUpload<1>(rig, source));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Protected);
+
+	CHECK(SendFinalize<2>(rig, Crc32(image), 48));
+	CHECK(Await<2>(rig, 3000, 20));
+	CHECK(outcomes[2].status == BootloaderStatus::Protected);
+
+	CollectSink sink(16);
+	CHECK(SendRead<3>(rig, 0, 16, sink));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Protected);
+
+	CHECK(FlashRead(protectedFlash, kFlashBase, installed.size()) == installed);
+}
+
+
+// (an) Read-out protection level 1 with allowUpdatesWhenReadProtected: Erase and the upload work, and Read still answers Protected.
+TEST_CASE(VubRdp1UpdatesWhenAllowed) {
+	ResetSystem();
+	PrepareLoader(openProtectedFlash, openProtectedLoader);
+	openProtectedFlash.level = FakeFlash::FlashProtectionLevel::Level1;
+	openProtectedFlash.readProtected = true;
+	openProtectedLoader.allowUpdatesWhenReadProtected = true;
+	OpenProtectedRig rig;
+
+	CHECK(EraseRegion(rig, 1000));
+	std::vector<uint8> image = MakeImage(240, 0xE0);
+	CHECK(UploadAndFinalize(rig, image, image));
+	CHECK(FlashRead(openProtectedFlash, kFlashBase, image.size()) == image);
+
+	CollectSink sink(16);
+	CHECK(SendRead<1>(rig, 0, 16, sink));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Protected);
+}
+
+
+// (ao) Read-out protection level 2 refuses the bootloader's start: the initialization returns accessError before any transport starts.
+TEST_CASE(VubRdp2RefusesInitialization) {
+	ResetSystem();
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+	localFlash.level = FakeFlash::FlashProtectionLevel::Level2;
+	localFlash.readProtected = true;
+	PlainBootloader loader(localFlash, kFlashBase, kFlashSize);
+	CHECK(loader.PrepareInitialization() == ResultStatus::accessError);
+}
+
+
+// (ap) Write alignment 8, the double-word flash: a 1001-byte image with its 41-byte tail is written, finalized and verified.
+TEST_CASE(VubWordAlignedImage) {
+	ResetSystem();
+	wordFlash.requiredAlignment = 8;
+	PrepareLoader(wordFlash, wordLoader);
+	WordRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> image = MakeImage(1001, 0xF0);
+	CHECK(UploadAndFinalize(rig, image, image));
+	CHECK(FlashRead(wordFlash, kFlashBase, image.size()) == image);
+
+	CHECK(SendVerify<3>(rig));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Success);
+}
+
+
+// (aq) A write alignment the header cannot honour, one that is not a power of two, or a region that is not aligned, fails initialization.
+TEST_CASE(VubAlignmentRefusedAtInitialization) {
+	ResetSystem();
+	FakeFlash localFlash(kFlashBase, kFlashSize);
+
+	PlainBootloader good(localFlash, kFlashBase, kFlashSize, 8u);
+	CHECK(good.PrepareInitialization() == ResultStatus::ok);
+
+	PlainBootloader tooWide(localFlash, kFlashBase, kFlashSize, 16u);
+	CHECK(tooWide.PrepareInitialization() == ResultStatus::invalidParameter);
+
+	PlainBootloader notPowerOfTwo(localFlash, kFlashBase, kFlashSize, 3u);
+	CHECK(notPowerOfTwo.PrepareInitialization() == ResultStatus::invalidParameter);
+
+	PlainBootloader unalignedRegion(localFlash, kFlashBase, kFlashSize - 4, 8u);
+	CHECK(unalignedRegion.PrepareInitialization() == ResultStatus::invalidParameter);
+}
+
+
+// (ar) The CBC loader with an incomplete cipher block: 1000 bytes leave 8 bytes in the accumulator, and Finalize answers Error.
+TEST_CASE(VubCbcIncompleteBlockFailsFinalize) {
+	ResetSystem();
+	PrepareLoader(cbcFlash, cbcLoader);
+	CbcRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	std::vector<uint8> ciphertext = MakeImage(1000, 0x60);
+	ImageSource source(ciphertext);
+	CHECK(SendUpload<2>(rig, source));
+	CHECK(Await<2>(rig, 60000, 20));
+	CHECK(outcomes[2].status == BootloaderStatus::Success);
+
+	CHECK(SendFinalize<3>(rig, Crc32(ciphertext), 1000));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Error);
+}
+
+
+// (as) The CBC chain restarts on Erase: the same ciphertext uploads correctly twice in one session.
+TEST_CASE(VubCbcChainRestartedByErase) {
+	ResetSystem();
+	PrepareLoader(cbcFlash, cbcLoader);
+	CbcRig rig;
+	std::vector<uint8> image = MakeImage(1008, 0xA0);
+	std::vector<uint8> ciphertext = CbcEncryptReference(TestKey(), TestIv(), image);
+
+	CHECK(EraseRegion(rig, 1000));
+	CHECK(UploadAndFinalize(rig, ciphertext, image));
+	CHECK(FlashRead(cbcFlash, kFlashBase, image.size()) == image);
+
+	CHECK(EraseRegion(rig, 1000));
+	CHECK(UploadAndFinalize(rig, ciphertext, image));
+	CHECK(FlashRead(cbcFlash, kFlashBase, image.size()) == image);
+}
+
+
+// (at) CTR is one continuous stream over the image, across the parts and a counter that carries into the next byte. The library's CTR
+// agrees with the reference, and the construction IV gives other bytes than the IV the image was sent under.
+TEST_CASE(VubAesCtrOneStream) {
+	ResetSystem();
+
+	// Known-answer check of the block primitive the reference relies on (FIPS-197 Appendix B).
+	std::array<uint8, 16> key = TestKey();
+	std::array<uint8, 16> block = { 0x32, 0x43, 0xf6, 0xa8, 0x88, 0x5a, 0x30, 0x8d, 0x31, 0x31, 0x98, 0xa2, 0xe0, 0x37, 0x07, 0x34 };
+	std::array<uint8, 16> expectedBlock = { 0x39, 0x25, 0x84, 0x1d, 0x02, 0xdc, 0x09, 0xfb, 0xdc, 0x11, 0x85, 0x97, 0x19, 0x6a, 0x0b, 0x32 };
+	AES128 primitive(key);
+	primitive.EncryptECB(block);
+	CHECK(block == expectedBlock);
+
+	// IV whose low counter bytes carry into the next byte within this image.
+	std::array<uint8, 16> carryIv = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFC };
+	std::vector<uint8> plain = MakeImage(1000, 0x90);
+	std::vector<uint8> reference = CtrReference(key, carryIv, plain);
+
+	std::vector<uint8> libraryCiphertext = plain;
+	AES128 library(key);
+	library.SetIV(carryIv);
+	library.EncryptCTR(std::span<uint8>(libraryCiphertext.data(), libraryCiphertext.size()));
+	CHECK(libraryCiphertext == reference);
+
+	// The aesLoader of the device has an all-zero key (a dummy, as the other VUB AES tests have), so the stream is checked under that key.
+	std::array<uint8, 16> zeroKey{};
+	std::vector<uint8> cipher = CtrReference(zeroKey, carryIv, plain);
+	CHECK(CtrReference(zeroKey, std::array<uint8, 16>{}, plain) != cipher);
+
+	PrepareLoader(aesFlash, aesLoader);
+	AesRig rig;
+	CHECK(SendInitializationVector<0>(rig, carryIv));
+	CHECK(Await<0>(rig, 3000, 20));
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+	CHECK(EraseRegion(rig, 500));
+	CHECK(UploadAndFinalize(rig, cipher, plain));
+	CHECK(FlashRead(aesFlash, kFlashBase, plain.size()) == plain);
+}
+
+
+// (au) SetIV's rules on the loader: plain and ECB answer InvalidCommand, CBC needs a 16-byte vector, and read-out protection answers
+// Protected. (Busy during an erase is VubSetIvBusyWhileErasing.)
+TEST_CASE(VubSetIvRulesLoaderDirect) {
+	ResetSystem();
+	std::array<uint8, 16> key = TestKey();
+	std::array<uint8, 16> iv = TestIv();
+	std::array<uint8, 16> newIv = SecondIv();
+
+	FakeFlash plainLocalFlash(kFlashBase, kFlashSize);
+	PlainBootloader plainLocal(plainLocalFlash, kFlashBase, kFlashSize);
+	CHECK(plainLocal.SetInitializationVector(newIv) == BootloaderStatus::InvalidCommand);
+
+	FakeFlash ecbFlashLocal(kFlashBase, kFlashSize);
+	AesBootloader ecbLocal(ecbFlashLocal, AESMode::ECB, key, kFlashBase, kFlashSize, iv);
+	CHECK(ecbLocal.SetInitializationVector(newIv) == BootloaderStatus::InvalidCommand);
+
+	FakeFlash cbcFlashLocal(kFlashBase, kFlashSize);
+	AesBootloader cbcLocal(cbcFlashLocal, AESMode::CBC, key, kFlashBase, kFlashSize, iv);
+	std::vector<uint8> shortIv(15, 0x11);
+	CHECK(cbcLocal.SetInitializationVector(shortIv) == BootloaderStatus::InvalidParameters);
+	CHECK(cbcLocal.SetInitializationVector(newIv) == BootloaderStatus::Success);
+
+	FakeFlash protectedLocalFlash(kFlashBase, kFlashSize);
+	protectedLocalFlash.level = FakeFlash::FlashProtectionLevel::Level1;
+	protectedLocalFlash.readProtected = true;
+	AesBootloader protectedLocal(protectedLocalFlash, AESMode::CTR, key, kFlashBase, kFlashSize, iv);
+	CHECK(protectedLocal.SetInitializationVector(newIv) == BootloaderStatus::Protected);
+}
+
+
+// (av) A wrong AES key size fails initialization, and the correct size initializes.
+TEST_CASE(VubWrongKeySizeRefused) {
+	ResetSystem();
+	std::array<uint8, 16> iv = TestIv();
+	FakeFlash badFlash(kFlashBase, kFlashSize);
+	std::vector<uint8> shortKey(15, 0x11);
+	AesBootloader badLoader(badFlash, AESMode::CTR, shortKey, kFlashBase, kFlashSize, iv);
+	CHECK(badLoader.PrepareInitialization() == ResultStatus::invalidParameter);
+
+	FakeFlash goodFlash(kFlashBase, kFlashSize);
+	std::array<uint8, 16> key = TestKey();
+	AesBootloader goodLoader(goodFlash, AESMode::CTR, key, kFlashBase, kFlashSize, iv);
+	CHECK(goodLoader.PrepareInitialization() == ResultStatus::ok);
 }
 
 

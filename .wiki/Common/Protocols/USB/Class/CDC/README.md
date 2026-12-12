@@ -12,7 +12,7 @@ Headers of the serial port:
 - `#include <Protocols/USB/Class/CDC/USBCdcAcmBuilder.h>`: the interface, for the configuration builder
 - `#include <Protocols/USB/Class/CDC/CdcAcmFunction.h>`: the function, the class requests and the data rings
 - `#include <Protocols/USB/Class/CDC/USBCdcProtocol.h>`: the request codes, the line coding and the UART state bits
-- `#include <Utilities/Bootloader/Communication/USBCommunication.h>`: the bootloader's transport over this function (see [Bootloader](../../../../Utilities/Bootloader/README.md#usbcommunication----usb-transport))
+- `#include <Protocols/VUB/Link/CdcLink.h>`: `VUB::CdcLink`, a VUB link over this function; the bootloader runs VUB over it (see [Bootloader](../../../../Utilities/Bootloader/README.md#links))
 
 ## Host Drivers
 

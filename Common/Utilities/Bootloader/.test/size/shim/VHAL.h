@@ -1,6 +1,6 @@
 #pragma once
-// Stand-in for the VHAL umbrella header, for the bootloader size programs only. The bootloader and the CompactStreamingProtocol header
-// include it, and the real one selects a port, which a probe compile does not have. It holds the flash the loaders call, with no
+// Stand-in for the VHAL umbrella header, for the bootloader size programs only. The bootloader includes it, and the real one selects
+// a port, which a probe compile does not have. It holds the flash the loaders call, with no
 // effect, and the System functions they reach, as stubs. The flash has no memory: the size of the bootloader is the code, not the data.
 #include <System/System.h>
 #include <Utilities/DataTypes.h>

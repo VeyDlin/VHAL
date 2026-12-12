@@ -70,7 +70,7 @@ A device built with this stack is written to work with any standard host; only t
 | Mass storage (Bulk-Only, SCSI) | `Common/Protocols/USB/Class/MSC/*.h` | [Class/MSC](Class/MSC/README.md) |
 | DFU 1.1: run-time and mode functions, memory target | `Common/Protocols/USB/Class/DFU/*.h` | [Class/DFU](Class/DFU/README.md) |
 | WebUSB landing page (optional) | `Common/Protocols/USB/Descriptor/WebUsb/*.h` | [Descriptor/WebUsb](Descriptor/WebUsb/README.md) |
-| Bootloader transport over CDC-ACM or vendor bulk | `Common/Utilities/Bootloader/Communication/USBCommunication.h` | [Bootloader](../../Utilities/Bootloader/README.md#usbcommunication----usb-transport) |
+| VUB links over CDC-ACM or vendor bulk, which the bootloader uses | `Common/Protocols/VUB/Link/CdcLink.h`, `Common/Protocols/VUB/Link/BulkLink.h` | [Bootloader](../../Utilities/Bootloader/README.md#links) |
 | Host tests, test firmware, `usbbench` and test identities | `Common/Protocols/USB/.tool/` (the pages write it as `.tool/`) | [Tests and tools](#tests-and-tools) |
 
 The controller is a separate class from the core, so the core does not depend on a vendor handle. The register code for `fsdev` lives once in `Port/STM32/Common/`. The family file only gives its constants.
