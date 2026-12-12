@@ -7,7 +7,7 @@
 // The transport changes the type of the builder, because the client's connection type is a template argument. The clock is a function
 // pointer, which is a template argument too, so the client's time source is known at compile time. The numbers are kept in ClientSettings.
 //
-// A later module (the QoS 1 module is one, a will, session resume, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
+// A later module (the QoS 1 module is one, a will, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
 // that sets it, and an if constexpr in the client that reads it. A module that is not chosen is not built into the client.
 #include <Protocols/Network/Mqtt/ClientSessionStore.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>

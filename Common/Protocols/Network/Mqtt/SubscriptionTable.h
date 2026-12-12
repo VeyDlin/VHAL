@@ -53,8 +53,9 @@ struct PendingAcknowledgement {
 
 
 // The table with Count slots. Each slot's filter is at most MaxFilterLength bytes. Find returns the slot, or nullptr when there is none.
-// Clear drops every subscription, and the client calls it at every close of the connection: after a new Connect, the caller subscribes
-// again (the session is not kept by this part).
+// Clear drops every subscription. The client calls it at a close of a connection with Clean Session 1, and at a Connect with Clean Session 1
+// (MQTT 3.1.1 section 3.1.2.4, MQTT-3.1.2-6). At a close with Clean Session 0 the client calls ClearPending instead: the server keeps the
+// subscriptions of that session (MQTT-3.1.2-5), so the slots stay as they are, and only the acknowledgement that a call awaited is dropped.
 template <typename HandlerType, std::size_t Count, std::size_t MaxFilterLength>
 struct SubscriptionTable {
 	using Slot = SubscriptionSlot<HandlerType, MaxFilterLength>;
@@ -103,6 +104,13 @@ struct SubscriptionTable {
 			slot.active = false;
 		}
 
+		pending = PendingAcknowledgement{};
+	}
+
+
+	// Drops the acknowledgement that a call awaited, and keeps every slot. A slot whose SUBSCRIBE got no SUBACK is kept too, since the server
+	// may hold it (MQTT 3.1.1 section 3.8.4), and so is an UNSUBSCRIBE's slot whose UNSUBACK did not come (section 3.10.4).
+	void ClearPending() {
 		pending = PendingAcknowledgement{};
 	}
 };
