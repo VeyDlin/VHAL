@@ -436,7 +436,7 @@ configuration (i) on the Cortex-M4 instead: the difference of two images, one wi
 | the same without `VUB::ReliableOf` (`ConfigIPlain.cpp`) | 672 | 388 |
 | the layer: the difference | 2124 | 184 |
 
-The breakdown is a difference of two images, both built from the harness's sources: `ConfigI.cpp` and `ConfigIPlain.cpp` with the same
+Both images are built from the harness's sources: `ConfigI.cpp` and `ConfigIPlain.cpp` with the same
 COBS and CRC-8 stack, the same `SizeMain.cpp` and the same link classes. The total of configuration (i) is the row of the table above,
 and the breakdown row is the same chain without the layer. The difference is the layer's whole cost: its sequence numbers and sessions,
 its window, the owed acknowledgements, the retries with their timeouts, and the outcome reporting.
