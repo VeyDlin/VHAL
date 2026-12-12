@@ -115,10 +115,12 @@ Measured with `vhal_size` at `-Os`, text in bytes (`.test/size/Size.cmake`):
 | Program | cortex-m4 | cortex-m0plus |
 |---------|-----------|---------------|
 | FAT read-only build (unchanged) | 6368 | 6828 |
-| FAT read-write build (unchanged) | 12982 | 13850 |
-| Volume over one FAT module (unchanged) | 13058 | 13962 |
+| FAT read-write build | 13286 | 14406 |
+| Volume over one FAT module | 13378 | 14518 |
 | exFAT read-only module | 7448 | 7996 |
-| Volume over FAT and exFAT modules | 19974 | 21286 |
+| Volume over FAT and exFAT modules | 20278 | 21842 |
+
+The read-write rows grew with the FSInfo upkeep: the mount reads the FSInfo sector, and each allocation and free adjusts the count. Before that change they were 12982 and 13850 for the read-write build, 13058 and 13962 for the volume over one FAT module, and 19974 and 21286 for the volume over both modules.
 
 The FAT-only rows did not change when exFAT was added. A build that does not name the exFAT module links none of its code.
 

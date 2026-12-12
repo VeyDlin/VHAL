@@ -6,6 +6,8 @@ Headers:
 
 - `#include <Drivers/Memory/BlockDevice/IBlockDevice.h>`: the interface
 - `#include <Drivers/Memory/BlockDevice/RamBlockDevice.h>`: a medium in RAM
+- `#include <Drivers/Memory/BlockDevice/MemoryBlockDevice.h>`: a medium over a span the caller owns, such as RAM, PSRAM or mapped memory (see [Memory Block Device](MemoryBlockDevice.md))
+- `#include <Drivers/Memory/BlockDevice/RandomAccessBlockDevice.h>`: a medium over a random-access memory, such as an EEPROM, a FRAM or an SPI PSRAM (see [Memory Block Device](MemoryBlockDevice.md))
 - `#include <Drivers/Memory/BlockDevice/RawFlashBlockDevice.h>`: a medium on a raw flash part, with a 4 KB write-back buffer (see [Raw Flash Block Device](RawFlash.md))
 - `#include <Drivers/Memory/BlockDevice/BlockDeviceMemory.h>`: a random-access memory over any block device, for a consumer of `IRandomAccessMemory` (see [Block Device Memory](BlockDeviceMemory.md))
 - `#include <Drivers/Memory/BlockDevice/PrefetchBlockDevice.h>`: a read-ahead wrapper over any block device, which reads the next range on a runner while the caller works (see [Prefetch Block Device](PrefetchBlockDevice.md))
@@ -45,6 +47,8 @@ RamBlockDevice<512, 128> disk(Image::Bytes);
 - `SetReadOnly(bool)` write-protects the medium: `Write()` returns `readOnly`, and `IsReadOnly()` returns `readOnly`.
 - `SetPresent(bool)` models an ejected medium: `IsPresent()`, `Read()`, `Write()` and `Sync()` return `notExist` while it is false.
 - `Storage()` gives the whole storage as a span, for a test or an application that reads the medium directly.
+
+`RamBlockDevice` is a `MemoryBlockDevice` on the `Inside` storage policy: its array is the object's only memory, with no span to it, so it has the same methods (see [Memory Block Device](MemoryBlockDevice.md)).
 
 The storage is in the object, so a large device takes that much RAM. Use the builder's volume, or a smaller block count, for the RAM disks of a small target.
 

@@ -278,6 +278,32 @@ public:
 	}
 
 
+	// Begin for a status that the reason table does not hold: the caller gives the reason phrase. The phrase must not hold CR, LF or NUL.
+	// The WebSocket route answers 426 and 503 this way. The status must be three digits; the other checks are those of Begin.
+	ResultStatus BeginWithReason(uint16 status, std::string_view reason) {
+		if (state == WriterState::takenOver) {
+			return ResultStatus::invalidData;
+		}
+
+		if (state != WriterState::idle) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (status < 100U || status > 999U || reason.empty() || HasForbiddenCharacter(reason)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		state = WriterState::headers;
+		responseStatus = status;
+		char code[3] = {};
+		code[0] = static_cast<char>('0' + status / 100U);
+		code[1] = static_cast<char>('0' + (status / 10U) % 10U);
+		code[2] = static_cast<char>('0' + status % 10U);
+		std::string_view version = head.version == HttpVersion::Http10 ? "HTTP/1.0 " : "HTTP/1.1 ";
+		return WriteTexts({ version, std::string_view(code, 3U), " ", reason, "\r\n" });
+	}
+
+
 	// Writes one header line. The name must not be empty, and neither the name nor the value may hold CR, LF or NUL.
 	ResultStatus AddHeader(std::string_view name, std::string_view value) {
 		if (state == WriterState::takenOver) {
@@ -442,6 +468,13 @@ public:
 
 	ResultStatus Respond(uint16 status, std::string_view body) {
 		return Respond(status, std::span<const uint8>(reinterpret_cast<const uint8 *>(body.data()), body.size()));
+	}
+
+
+	// True when TakeOver() is not refused for the bytes of the request: it carried no bytes after its head and no body. A handler that
+	// must answer before it writes a 101 asks this first.
+	bool CanTakeOver() const {
+		return !hasPipelinedBytes;
 	}
 
 

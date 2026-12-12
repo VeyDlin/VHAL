@@ -299,8 +299,8 @@ bool ReadBytes(ServerFixture& fixture, SocketAdapterHost& client, std::string& r
 
 // Drives the server and reads the client until the connection is closed by the server. False when the rounds run out first, or when
 // a read fails in another way.
-bool ReadUntilClosed(ServerFixture& fixture, SocketAdapterHost& client, std::string& received) {
-	for (std::size_t roundIndex = 0U; roundIndex < MaximumRounds; roundIndex++) {
+bool ReadUntilClosed(ServerFixture& fixture, SocketAdapterHost& client, std::string& received, std::size_t rounds = MaximumRounds) {
+	for (std::size_t roundIndex = 0U; roundIndex < rounds; roundIndex++) {
 		Pump(fixture);
 		ResultStatus status = ReadOnce(client, received);
 		if (status == ResultStatus::connectionClosed) {
@@ -755,8 +755,9 @@ void ServerSlowReaderGivesUpAtResponseDeadline() {
 	VHAL_CHECK(elapsedMs < GiveUpBoundMs);
 
 	// The server closed the connection when the write failed. The client gets the bytes that fit in the socket buffers, then the close.
+	// Those buffers can hold far more than MaximumRounds reads (CI hosts tune them up on loopback), so the drain is bounded by the body.
 	std::string received;
-	VHAL_CHECK(ReadUntilClosed(fixture, client, received));
+	VHAL_CHECK(ReadUntilClosed(fixture, client, received, LargeBodyBytes / ReadChunkBytes + MaximumRounds));
 	VHAL_CHECK(received.size() < LargeBodyBytes);
 
 	SocketAdapterHost second;

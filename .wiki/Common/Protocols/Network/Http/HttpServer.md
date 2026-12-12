@@ -106,6 +106,8 @@ A call in the wrong order returns `invalidParameter` and writes nothing. A data 
 
 `Begin()` accepts only the statuses that have a reason phrase: 100, 101, 200, 201, 204, 304, 400, 404, 405, 408, 414, 431, 500, 501 and 505. Any other status returns `invalidParameter`.
 
+`BeginWithReason(status, reason)` writes the status line with a reason phrase that the caller gives, for a status of three digits that the table lacks. The WebSocket route answers 426 and 503 with it. The phrase must hold no CR, LF or NUL. The state checks are those of `Begin()`.
+
 ### Streaming
 
 `StartChunked()` is for a body whose length is not known when the headers are sent.
@@ -127,6 +129,7 @@ Any other incomplete response closes the connection, even for a keep-alive reque
 
 `TakeOver()` hands the connection to the handler. It is valid only after `EndHeaders()`, so in practice after a 101 response.
 
+- `CanTakeOver()` is false when `TakeOver()` would refuse for the request's bytes, so a handler can answer before it writes a 101.
 - It returns `invalidParameter` when called before `EndHeaders()`.
 - It returns `invalidData`, and the connection stays with the server, when the request carried bytes after its head in the same read, or when the request has a body (a non-zero `Content-Length`). A body that has not arrived yet counts too.
 - A refused 101 closes the connection, since the response is then incomplete.
@@ -178,6 +181,10 @@ Generated responses (404, 405, 408, 414, 431, 501, 505, and parser 400) have no 
 - The listener's pool must not hold more connections than `MaxConnections`.
 - A pipelined request is handled only after the handler of the request before it has returned.
 
+## WebSocket route
+
+A WebSocket endpoint is one route of this server: `WebSocketUpgrade<Server>` with `KeepWebSocketHandshakeHeaders()`, and the sessions are addressed by id in the same loop. See [WebSocketServer](../WebSocket/WebSocketServer.md#route-and-sessions).
+
 ## Memory cost
 
 `sizeof(HttpServer<...>)` is the whole cost of the server object, and it is the number to budget. It is the sum of the connection slots below. The route table is compile-time data and adds no per-connection memory.
@@ -197,7 +204,10 @@ The probe in `Common/Protocols/Network/Http/.test/size/` builds one server with 
 
 | Build | text | data | bss |
 |-------|------|------|-----|
-| Cortex-M4, `-Os`, one GET route | 5891 | 4 | 1288 |
+| Cortex-M4, `-Os`, one GET route | 5905 | 4 | 1288 |
+| Cortex-M4, `-Os`, one GET route and one WebSocket route | 11472 | 4 | 2480 |
+
+The second row is the server with a WebSocket route, which adds the session pool and the upgrade of [WebSocketServer](../WebSocket/WebSocketServer.md). Its link keeps no `__throw_*` helper (the probe's `FORBID abort "__throw_*"`).
 
 `text` is the code, and it includes the read-only data. `bss` is the RAM of the server object. It does not count the buffers that the caller places.
 

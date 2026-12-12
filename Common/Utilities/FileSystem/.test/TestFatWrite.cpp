@@ -508,11 +508,12 @@ void TestWriteAcrossClusters() {
 }
 
 
-void TestFsInfoIsAHint() {
+void TestFsInfoHintsAreChecked() {
 	Fixture fixture(FileSystemType::fat32, 66000, {});
 	std::vector<uint8>& image = fixture.disk.Bytes();
-	// The FSInfo sector is reserved sector 1: free count at 488, next free at 492. Both are set to values that would make an
-	// allocation that trusted them fail.
+	// The FSInfo sector is reserved sector 1: free count at 488, next free at 492. The count is zero, which the volume cannot have
+	// once the write takes a cluster, and the next free hint is 0xFFFFFFFF, which names no cluster. The mount takes the plausible count
+	// and ignores the implausible hint, so the write must still succeed.
 	image[512 + 488] = 0;
 	image[512 + 489] = 0;
 	image[512 + 490] = 0;
@@ -689,7 +690,7 @@ int main() {
 	TestSubdirectories();
 	TestRemoveFile();
 	TestWriteAcrossClusters();
-	TestFsInfoIsAHint();
+	TestFsInfoHintsAreChecked();
 	TestPowerCutAppend();
 	TestPowerCutTruncate();
 	TestPowerCutWriteToEmpty();

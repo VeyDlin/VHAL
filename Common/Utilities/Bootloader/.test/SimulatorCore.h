@@ -20,8 +20,7 @@
 // region, cipher and key from argv, so the core is an adapter: one static object of this type, holding the real loader that main (or a
 // test) constructs at run time. The device calls the members below, and each one forwards to the emplaced loader.
 //
-// A call before a loader is emplaced is a programming error of the simulator, and it aborts. The packet protocol path builds its loader
-// locally and does not use this adapter.
+// A call before a loader is emplaced is a programming error of the simulator, and it aborts.
 
 // The erase step of the simulated flash: one call of OnEraseIteration erases this many bytes.
 constexpr uint32 SimulatorEraseStep = 0x1000;

@@ -1,4 +1,4 @@
-import { encodeFirmwareHeader } from "../protocol/Bootloader.ts";
+import { encodeFirmwareHeader } from "./FirmwareHeader.ts";
 import { crc32 } from "../util/Crc32.ts";
 import { VbootError } from "../util/Errors.ts";
 import type { FirmwareImage } from "./FirmwareImage.ts";

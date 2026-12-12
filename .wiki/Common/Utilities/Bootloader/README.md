@@ -856,7 +856,7 @@ The composition is compiled and run in `TestBootloaderVubCdc.cpp` with a double 
 
 The PC tests of the bootloader are in `.test/unit`. They compile the real `FLASHBootloader`, `AESFLASHBootloader` and
 `CompactStreamingProtocol` classes with g++ and replace only `VHAL.h`, with a simulated clock and an in-memory NOR flash. Run them
-with `./test.cmd Bootloader`. The same label runs the end-to-end suite of the `.tool` folder, which drives the device simulator over VUB (`--protocol vub` is the simulator's default; `--protocol packet` selects the old packet protocol).
+with `./test.cmd Bootloader`. The same label runs the end-to-end suite of the `.tool` folder, which drives the device simulator over VUB.
 
 Forty-one test cases in three programs cover the protocol. The streaming protocol's thirteen cases are in its own module.
 
