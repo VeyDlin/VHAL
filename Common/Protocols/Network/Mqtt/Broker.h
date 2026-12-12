@@ -35,6 +35,10 @@
 //     given at AssignIdentifier. The new client is then served as if it had sent that identifier.
 //   - A Client Identifier longer than MaxClientIdentifierLength is answered with CONNACK 0x02 and the connection is closed (MQTT-3.1.3-9).
 //     The default of 23 bytes is the minimum a server MUST allow (MQTT-3.1.3-5), and the builder refuses a smaller maximum.
+//   - A Client Identifier that the client chose and that begins with "auto-" (assignedIdentifierPrefix) is answered with CONNACK 0x02 and the
+//     connection is closed (MQTT-3.1.3-9). The server MUST allow only identifiers of letters and digits (MQTT-3.1.3-5), and the hyphen puts
+//     these outside that set, so refusing them is allowed. The assigned identifiers are the broker's own namespace.
+//     An empty identifier still gets an assigned one, as below.
 //   - A CONNECT whose identifier is already held by a connected client closes that client's connection first, then the new one is
 //     accepted (MQTT-3.1.4-2). The closed client gets no packet. The takeover is not counted in Statistics.
 //   - A valid CONNECT is answered with CONNACK 0x00 (MQTT-3.1.4-4). Session Present is 0 in this part (see below).
@@ -53,7 +57,8 @@
 // The identifier that is assigned (AssignIdentifier): the text "auto-" followed by the decimal number of a counter that starts at 1 and is
 // increased by one for each try. A try whose text is the identifier of a connected client is skipped, and the next number is tried. The
 // counter is deterministic and uses no randomness. Two clients with a zero-byte identifier therefore get "auto-1" and "auto-2", and they
-// are unique among the connected clients. A client that later connects with an assigned text takes over, as any duplicate does.
+// are unique among the connected clients. A client cannot choose an identifier that begins with "auto-" (see the CONNECT rules above), so the
+// assigned text is never a client's own choice, and a connection can take over no client that holds an assigned identifier.
 // The text is at most 15 bytes ("auto-" and ten digits), within the 23-byte minimum.
 //
 // The keep-alive (MQTT 3.1.2.10). A Keep Alive of K seconds, with K above 0, closes the connection when no packet has arrived for 1.5 times
@@ -319,6 +324,11 @@ struct BrokerWillStorage<true, MaxTopicLength, MaxPayloadBytes> {
 	std::array<uint8, MaxPayloadBytes> payload{};
 	std::size_t payloadLength = 0U;
 };
+
+
+// The text that begins every Client Identifier the broker assigns (AssignIdentifier). A client may not choose an identifier that begins with it
+// (CONNACK 0x02, see the comment of the file), so an assigned identifier is never the one of a client that chose its own.
+inline constexpr std::string_view assignedIdentifierPrefix = "auto-";
 
 
 template <auto build>
@@ -764,6 +774,12 @@ private:
 
 			AssignIdentifier(index);
 		} else if (connect.clientIdentifier.size() > maxClientIdentifierLength) {
+			RefuseConnection(index, ConnectReturnCode::IdentifierRejected);
+			return;
+		} else if (connect.clientIdentifier.starts_with(assignedIdentifierPrefix)) {
+			// The namespace of the assigned identifiers is the broker's. A client that chooses one of them could take over the client that holds
+			// it, or get its namespace under TopicPrefixAuthorizer, so the server rejects the identifier (MQTT-3.1.3-9). The hyphen puts it outside
+			// the letters and digits that a server MUST allow (MQTT-3.1.3-5).
 			RefuseConnection(index, ConnectReturnCode::IdentifierRejected);
 			return;
 		} else {
@@ -1279,7 +1295,7 @@ private:
 	// Writes "auto-" and the decimal digits of number into target, and returns the length. The longest text is "auto-" and ten digits,
 	// 15 bytes, which fits in the 23 bytes that the builder requires.
 	static std::size_t WriteAssignedIdentifier(std::array<char, maxClientIdentifierLength>& target, uint32 number) {
-		constexpr std::string_view prefix = "auto-";
+		constexpr std::string_view prefix = assignedIdentifierPrefix;
 		std::array<char, 10U> digits{};
 		std::size_t digitCount = 0U;
 		uint32 rest = number;
