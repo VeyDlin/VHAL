@@ -220,16 +220,13 @@ vhal_test(TestClientReconnect.cpp
 
 # The client's explicit instantiation, template class Mqtt::Client<build>, for every module off, each module on alone (subscriptions, QoS 1,
 # QoS 2, the session store with QoS 1, reconnect) and everything on. The file must compile for each one; the check constructs the client with
-# every module off. The builders are named variables, so their lambdas are compiled even at -O0, and the Require calls in them then reach
-# CompileTimeError, which is declared and never defined (Utilities/CompileTime/Require.h). At -O1 those calls fold away and nothing links to it.
-# The checks are compile-time checks, so the level changes only the code the test links, not what it proves.
+# every module off. The builders are named variables, which link at any optimisation level since Require checks only in constant expressions
+# (#167).
 vhal_test(TestClientInstantiation.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
-    "${VHAL_ROOT}/Periphery"
-  OPTIONS
-    -O1)
+    "${VHAL_ROOT}/Periphery")
 
 # The broker core over FakeListener and a fake clock: the accept limit, the CONNACK codes and the CONNECT rules (level 3, the empty and the long
 # identifiers, the assigned identifiers, the takeover, a first or second packet that is wrong), the connect timeout, the keep-alive at 1.5 times
@@ -361,16 +358,13 @@ vhal_test(TestBrokerSubscriptionCap.cpp
 
 # The broker's explicit instantiation, template class Mqtt::Broker<build>, for every module off, each module on alone (the retained store, the will, QoS 1,
 # QoS 2, the authenticator, the authenticator with the authorizer, the session store, the session store with the session expiry) and everything on. The
-# file must compile for each one; the check constructs the broker with every module off. The builders are named variables, so their lambdas are compiled
-# even at -O0, and the Require calls in them then reach CompileTimeError, which is declared and never defined (Utilities/CompileTime/Require.h). At -O1
-# those calls fold away and nothing links to it. The checks are compile-time checks, so the level changes only the code the test links, not what it proves.
+# file must compile for each one; the check constructs the broker with every module off. The builders are named variables, which link at any
+# optimisation level since Require checks only in constant expressions (#167).
 vhal_test(TestBrokerInstantiation.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
-    "${VHAL_ROOT}/Periphery"
-  OPTIONS
-    -O1)
+    "${VHAL_ROOT}/Periphery")
 
 vhal_fail(BuilderErrors INCLUDES
   "${VHAL_ROOT}/Common"
