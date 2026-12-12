@@ -46,7 +46,7 @@ inline bool IsValidString(std::string_view text) {
 // Writes MQTT data into a packet buffer, from its first byte on. A method that does not fit in the rest of the buffer writes nothing
 // and returns bufferOverflow. A value or string that the spec does not allow is refused before anything is written: a string that
 // fails IsValidString returns invalidData, and a length or value above its limit returns outOfRange. GetSize is the number of bytes
-// written so far.
+// written so far, and GetFreeSize is the number of bytes left, for a caller that checks a whole packet before it writes any of it.
 class Writer {
 private:
 	std::span<uint8> output;
@@ -179,6 +179,26 @@ public:
 	}
 
 
+	// The number of bytes left in the buffer.
+	std::size_t GetFreeSize() const {
+		return output.size() - size;
+	}
+
+
+	// The number of bytes the Variable Byte Integer encoding of value takes: 1 for up to 127, 2 up to 16383, 3 up to 2097151,
+	// otherwise 4. The caller checks the value against MaxVariableByteInteger.
+	static std::size_t GetVariableByteSize(uint32 value) {
+		std::size_t count = 1;
+		uint32 limit = 128U;
+		while (count < 4 && value >= limit) {
+			count++;
+			limit *= 128U;
+		}
+
+		return count;
+	}
+
+
 private:
 	bool HasRoom(std::size_t count) const {
 		return output.size() - size >= count;
@@ -195,19 +215,6 @@ private:
 	void PutTwoBytes(uint16 value) {
 		PutByte(static_cast<uint8>(value >> 8U));
 		PutByte(static_cast<uint8>(value & 0xFFU));
-	}
-
-
-	// The number of bytes the encoding of value takes: 1 for up to 127, 2 up to 16383, 3 up to 2097151, otherwise 4.
-	static std::size_t GetVariableByteSize(uint32 value) {
-		std::size_t count = 1;
-		uint32 limit = 128U;
-		while (count < 4 && value >= limit) {
-			count++;
-			limit *= 128U;
-		}
-
-		return count;
 	}
 };
 

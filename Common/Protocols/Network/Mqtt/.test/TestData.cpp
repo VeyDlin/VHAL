@@ -666,6 +666,28 @@ static void ReaderRefusesAShortBytesReadWithoutMoving() {
 }
 
 
+static void WriterReportsTheFreeSpaceAsItFills() {
+	std::array<uint8, 4> buffer{};
+	Writer writer{ std::span<uint8>(buffer) };
+	VHAL_CHECK_EQ(writer.GetFreeSize(), 4);
+
+	VHAL_CHECK_EQ(writer.WriteTwoByteInteger(0x0102U), ResultStatus::ok);
+	VHAL_CHECK_EQ(writer.GetFreeSize(), 2);
+
+	// A binary value of one byte takes three bytes with its length, which do not fit in the two left: nothing is written.
+	std::array<uint8, 1> payload = { 0x07 };
+	VHAL_CHECK_EQ(writer.WriteBinary(std::span<const uint8>(payload)), ResultStatus::bufferOverflow);
+	VHAL_CHECK_EQ(writer.GetFreeSize(), 2);
+	VHAL_CHECK_EQ(writer.GetSize(), 2);
+
+	VHAL_CHECK_EQ(writer.WriteByte(0x09), ResultStatus::ok);
+	VHAL_CHECK_EQ(writer.WriteByte(0x0A), ResultStatus::ok);
+	VHAL_CHECK_EQ(writer.GetFreeSize(), 0);
+	VHAL_CHECK_EQ(writer.WriteByte(0x0B), ResultStatus::bufferOverflow);
+	VHAL_CHECK_EQ(writer.GetSize(), 4);
+}
+
+
 int main() {
 	WritesTwoAndFourByteIntegersAtTheirLimits();
 	ReadsTwoAndFourByteIntegersAtTheirLimits();
@@ -694,5 +716,6 @@ int main() {
 	WriterKeepsTheBytesOfTheWritesThatFitAtEveryBufferSize();
 	ReaderRunsShortAtEveryPacketLength();
 	ReaderRefusesAShortBytesReadWithoutMoving();
+	WriterReportsTheFreeSpaceAsItFills();
 	return VhalCheck::Finish("TestData");
 }
