@@ -1,7 +1,7 @@
 // The broker's explicit instantiation (issue #166): template class Mqtt::Broker<build> instantiates every non-template member, so each member
 // that names a module's field or helper must be constrained or guarded by that module. Each explicit instantiation below is one build: every
 // module off, each module on alone (the retained store, the will, QoS 1, QoS 2, the authenticator, the authenticator with the authorizer, the
-// session store, the session store with the session expiry) and everything on. The file must compile for each of them, and the check in main
+// session store, the session store with the session expiry, the per-client cap of the subscriptions with its guarantee) and everything on. The file must compile for each of them, and the check in main
 // constructs the broker with every module off. A member that breaks in one build fails this translation unit, whether or not any test calls it.
 #include "FakeListener.h"
 #include <VhalCheck.h>
@@ -99,10 +99,14 @@ static constexpr auto buildSessionExpiryOnly = +[] {
 		.SessionExpiry(1000U);
 };
 
+static constexpr auto buildSubscriptionCapOnly = +[] {
+	return Mqtt::BrokerBuilder().Listener<InstantiationListener>().Clock<&InstantiationNowMs>().Subscriptions(16U, 64U, 2U).GuaranteeRestore();
+};
+
 static constexpr auto buildEveryModuleOn = +[] {
 	return Mqtt::BrokerBuilder().Listener<InstantiationListener>().Clock<&InstantiationNowMs>().Retained<InstantiationRetainedStore>().Will()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce).Authenticator<InstantiationAuthenticator>().Authorizer<InstantiationAuthorizer>()
-		.SessionStore<InstantiationExpiryStore>().SessionExpiry(1000U);
+		.SessionStore<InstantiationExpiryStore>().SessionExpiry(1000U).Subscriptions(16U, 64U, 2U).GuaranteeRestore();
 };
 
 
@@ -115,6 +119,7 @@ template class Mqtt::Broker<buildAuthenticatorOnly>;
 template class Mqtt::Broker<buildAuthenticatorAndAuthorizer>;
 template class Mqtt::Broker<buildSessionStoreOnly>;
 template class Mqtt::Broker<buildSessionExpiryOnly>;
+template class Mqtt::Broker<buildSubscriptionCapOnly>;
 template class Mqtt::Broker<buildEveryModuleOn>;
 
 

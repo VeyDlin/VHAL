@@ -13,6 +13,10 @@
 // The pool has no notion of a client, only of a slot: the broker frees a slot's entries when the slot closes (RemoveSlot), and a client
 // that connects later starts with none. A Clean Session 0 connection with a session store (BrokerSessionStore.h) has its entries restored from
 // the store when it connects, and the store keeps them after the close, so the pool is then the routing source only while the client is connected.
+//
+// The per-client cap of Subscriptions() (BrokerBuilder.h) counts the entries of one slot with CountEntries, which walks the pool. The count is not
+// kept in a field, so the cap takes no RAM and needs no bookkeeping in Store, RemoveFilter or RemoveSlot. It costs one comparison per entry, and it
+// runs only for a new filter of a SUBSCRIBE and for each filter of a restore. Without the cap nothing calls it.
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/Topic.h>
 #include <Utilities/DataTypes.h>
@@ -88,6 +92,19 @@ public:
 		}
 
 		return nullptr;
+	}
+
+
+	// The number of entries in use by the slot. The per-client cap of the broker compares it with the cap (see the comment of the file).
+	std::size_t CountEntries(std::size_t slotIndex) const {
+		std::size_t count = 0U;
+		for (const Entry& entry : entries) {
+			if (entry.active && entry.slotIndex == slotIndex) {
+				count++;
+			}
+		}
+
+		return count;
 	}
 
 
@@ -175,6 +192,11 @@ public:
 
 	Entry* FindFreeEntry() {
 		return nullptr;
+	}
+
+
+	std::size_t CountEntries(std::size_t) const {
+		return 0U;
 	}
 
 
