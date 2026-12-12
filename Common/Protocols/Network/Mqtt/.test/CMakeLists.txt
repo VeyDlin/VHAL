@@ -13,7 +13,8 @@ vhal_declared(Test*.cpp
   TestClient.cpp
   TestClientSubscribe.cpp
   TestBroker.cpp
-  TestBrokerRoute.cpp)
+  TestBrokerRoute.cpp
+  TestRetainedStore.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -33,6 +34,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSubscriptions.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/RetainedStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryRetainedStore.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -141,6 +144,14 @@ vhal_test(TestBroker.cpp
 # an invalid Topic Name, the largest payload that fits, a failed write, the publisher closed by its own routing, freed entries, the message
 # handler, the application's Publish, a handler that publishes or polls, the statistics, and a broker with no subscriptions.
 vhal_test(TestBrokerRoute.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The retained store: the RetainedStore concept at compile time with a type that misses each member, MemoryRetainedStore with a store, a
+# replace and a delete that keep the indices dense, a full store, a topic and a payload one byte too large, Clear, and the views after a replace.
+vhal_test(TestRetainedStore.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
