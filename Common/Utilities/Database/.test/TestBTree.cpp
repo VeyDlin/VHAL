@@ -657,6 +657,124 @@ EBDB_TEST(FilledStoreCleansItselfWithoutWedging) {
 }
 
 
+// A full store whose cleaning victim holds more live pages than the batch has frames. The fill leaves the cleaner a victim that no single
+// commit can empty. Updates of a fifth of the rows then drive the usage table to maximumSegments entries. Deletes of the other rows, one
+// per commit, must still return ok, and the table must shrink below its peak.
+EBDB_TEST(FilledStoreWithLargeVictimKeepsDeletingAndFreeingSpace) {
+	FaultInjectingFileSystem fileSystem(31);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = 16U;
+	config.maximumValueBytes = 2400U;
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("victim", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	// Values of 2400 bytes sit in overflow pages, which stay live as long as their row does. With 1200-byte values the fill left the
+	// smallest victim at 9 live pages, which is not more than the 16 frames.
+	const std::string value(config.maximumValueBytes, 'v');
+	const std::string updated(config.maximumValueBytes, 'u');
+	RowMap model;
+	std::size_t peakEntries = 0;
+
+	// 1. Insert one row per commit until the first filled commit.
+	ResultStatus status = ResultStatus::ok;
+	std::size_t next = 0;
+	while (next < 4000) {
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		if (status != ResultStatus::ok) {
+			break;
+		}
+		model[key] = value;
+		next += 1;
+	}
+	EBDB_CHECK(status == ResultStatus::filled);
+	EBDB_CHECK(model.size() > 20);
+
+	// 2. The shape: the victim the cleaner picks under pressure (the segment with the fewest live pages, other than the one the store writes
+	// into) holds more live pages than the batch has frames.
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	peakEntries = core.usageCount;
+	std::size_t victimCandidates = 0;
+	uint32 victimLive = 0;
+	for (std::size_t index = 0; index < core.usageCount; index++) {
+		const EBDB::Storage::UsageEntry& entry = core.usageEntries[index];
+		if (entry.segmentSequence == core.store.CurrentSegmentSequence() || entry.liveCount == 0) {
+			continue;
+		}
+		if (victimCandidates == 0 || entry.liveCount < victimLive) {
+			victimLive = entry.liveCount;
+		}
+		victimCandidates += 1;
+	}
+	EBDB_CHECK(victimCandidates > 0);
+	EBDB_CHECK(victimLive > config.frameCount);
+
+	// 3. Update every fifth row, one per commit, for 1500 commits. The other rows stay where the fill put them. An update refused with filled
+	// is not checked: the model keeps only the updates that returned ok.
+	std::vector<std::string> keys;
+	for (const auto& [key, ignored] : model) {
+		keys.push_back(key);
+	}
+	std::vector<std::string> hot;
+	for (std::size_t index = 0; index < keys.size(); index++) {
+		if (index % 5 == 0) {
+			hot.push_back(keys[index]);
+		}
+	}
+	for (std::size_t step = 0; step < 1500; step++) {
+		const std::string key = hot[step % hot.size()];
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Update(tree, Bytes(key), Bytes(updated)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		peakEntries = std::max(peakEntries, core.usageCount);
+		if (status == ResultStatus::ok) {
+			model[key] = updated;
+		}
+	}
+
+	// 4. The shape: the table reached maximumSegments entries.
+	EBDB_CHECK(peakEntries == config.maximumSegments);
+
+	// 5. Delete the rows the updates did not touch, one per commit. Every delete must return ok, and the table must shrink below its peak.
+	std::size_t deleted = 0;
+	std::size_t deleteRefused = 0;
+	for (std::size_t index = 0; index < keys.size(); index++) {
+		if (index % 5 == 0) {
+			continue;
+		}
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Delete(tree, Bytes(keys[index])).IsOk());
+		status = CommitOrAbort(*created);
+		peakEntries = std::max(peakEntries, core.usageCount);
+		if (status == ResultStatus::ok) {
+			model.erase(keys[index]);
+			deleted += 1;
+		} else {
+			deleteRefused += 1;
+		}
+	}
+	EBDB_CHECK(deleteRefused == 0);
+	EBDB_CHECK(deleted > 0);
+	EBDB_CHECK(core.usageCount < peakEntries);
+	EBDB_CHECK(core.usageCount <= config.maximumSegments);
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
 // Values longer than the inline limit live in overflow pages. They are written, deleted and replaced like rows, cleaning moves their pages,
 // and they read back equal after a reopen. The store is small, so the fill reaches filled and the later steps clean under pressure.
 EBDB_TEST(OverflowValuesSurviveReplacementCleaningAndReopen) {
