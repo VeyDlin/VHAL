@@ -10,6 +10,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/WebSocket/WebSocketClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/WebSocket/WebSocketHandshake.h"
   "${VHAL_ROOT}/Common/Protocols/Network/WebSocket/WebSocketConnection.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/WebSocket/WebSocketServer.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/WebSocket/WebSocketRoute.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
