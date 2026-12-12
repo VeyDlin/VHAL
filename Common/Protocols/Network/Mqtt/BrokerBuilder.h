@@ -248,6 +248,8 @@ public:
 		Require<"MQTT: Listener<T>() is missing: give the listener class, for example .Listener<Mqtt::SocketListener<>>()">(
 			!std::is_void_v<ListenerKind>);
 		Require<"MQTT: Clock<&fn>() is missing: the broker reads its time from it, for example .Clock<&NowMs>()">(ClockFn != nullptr);
+		Require<"MQTT: Authorizer<TopicPrefixAuthorizer>() needs an authenticator that binds the Client Identifier, such as Authenticator<StaticCredentials<...>>(), since the prefix is the identifier the client chose (BrokerAuthentication.h)">(
+			!std::is_same_v<AuthorizerKind, TopicPrefixAuthorizer> || !std::is_same_v<AuthenticatorKind, NoAuthenticator>);
 		return true;
 	}
 };

@@ -1,6 +1,7 @@
 // The authentication and the authorization of the MQTT broker over FakeListener and a fake clock (MQTT 3.1.1 sections 3.1.4, 3.2.2.3, 3.3.5, 3.9.3
 // and 5.4). The concepts are checked at compile time. StaticCredentials decides each case of a login: a match, a wrong password, a password that is
-// a prefix of the stored one, a longer one, a missing user name and a missing password. TopicPrefixAuthorizer keeps a client to its own topics, and
+// a prefix of the stored one, a longer one, a missing user name and a missing password, and a Client Identifier that the entry does not bind to
+// the login. TopicPrefixAuthorizer keeps a client to its own topics, and
 // its wildcard filters. A CONNECT that is refused gets CONNACK 0x04 or 0x05 and is closed, and a refused client does not take over. A SUBSCRIBE gets
 // 0x80 for each refused filter and 0x00 for the others. A refused PUBLISH is acknowledged, and it is dropped: it is not routed, not stored and not
 // given to the handler. A will whose topic is refused is refused at CONNECT. The application's Publish is not checked. The statistics count each
@@ -36,9 +37,12 @@ static uint32 AuthNowMs() {
 }
 
 
-// The users of the tests: alice with secret, and bob with hunter2.
-inline constexpr std::array<Mqtt::Credential, 2U> authUsers{ { { "alice", "secret" }, { "bob", "hunter2" } } };
+// The users of the tests: alice with secret, and bob with hunter2, each bound to the Client Identifier of its user name (an empty identifier in the
+// entry). The device has an explicit Client Identifier, sensor-7, which is not its user name.
+inline constexpr std::array<Mqtt::Credential, 2U> authUsers{ { { "alice", "secret", "" }, { "bob", "hunter2", "" } } };
 using AuthCredentials = Mqtt::StaticCredentials<2U, authUsers>;
+inline constexpr std::array<Mqtt::Credential, 1U> deviceUsers{ { { "device", "token", "sensor-7" } } };
+using DeviceCredentials = Mqtt::StaticCredentials<1U, deviceUsers>;
 
 
 // An authenticator that answers a code that the spec does not list for a refusal (0x03), so the broker must send 0x05 instead.
@@ -273,14 +277,23 @@ static void Serve(BrokerType& broker) {
 }
 
 
-// The result of an authenticator for a login, with the password given as text when it is present.
-static Mqtt::ConnectReturnCode Login(AuthCredentials& credentials, std::optional<std::string_view> userName, std::optional<std::string_view> password) {
+// The result of an authenticator for a login with the Client Identifier given, and with the password given as text when it is present.
+template <typename CredentialsType>
+static Mqtt::ConnectReturnCode LoginAs(CredentialsType& credentials, std::string_view identifier, std::optional<std::string_view> userName,
+	std::optional<std::string_view> password) {
 	std::optional<std::span<const uint8>> bytes;
 	if (password.has_value()) {
 		bytes = AsBytes(*password);
 	}
 
-	return credentials.Authenticate("client", userName, bytes);
+	return credentials.Authenticate(identifier, userName, bytes);
+}
+
+
+// The result of an authenticator for a login whose Client Identifier is the user name, which is the one that the entries of AuthCredentials allow.
+// A login with no user name gets "client", which no entry allows.
+static Mqtt::ConnectReturnCode Login(AuthCredentials& credentials, std::optional<std::string_view> userName, std::optional<std::string_view> password) {
+	return LoginAs(credentials, userName.value_or("client"), userName, password);
 }
 
 
@@ -582,8 +595,92 @@ static void TestStatisticsCountEachPolicyOutcome() {
 }
 
 
+// The Client Identifier is bound to the entry. Alice logs in as "alice" only: with her password and the identifier "bob", the result is
+// BadUserNameOrPassword (0x04), as for a wrong password. An empty identifier, or one that the broker assigns, is not the user name either. An
+// entry with an explicit Client Identifier allows that identifier, and not its user name.
+static void TestClientIdentifierIsBoundToTheLogin() {
+	AuthCredentials credentials;
+	VHAL_CHECK(LoginAs(credentials, "alice", "alice", "secret") == Mqtt::ConnectReturnCode::Accepted);
+	VHAL_CHECK(LoginAs(credentials, "bob", "bob", "hunter2") == Mqtt::ConnectReturnCode::Accepted);
+	VHAL_CHECK(LoginAs(credentials, "bob", "alice", "secret") == Mqtt::ConnectReturnCode::BadUserNameOrPassword);
+	VHAL_CHECK(LoginAs(credentials, "alice", "bob", "hunter2") == Mqtt::ConnectReturnCode::BadUserNameOrPassword);
+	VHAL_CHECK(LoginAs(credentials, "auto-1", "alice", "secret") == Mqtt::ConnectReturnCode::BadUserNameOrPassword);
+	VHAL_CHECK(LoginAs(credentials, "", "alice", "secret") == Mqtt::ConnectReturnCode::BadUserNameOrPassword);
+
+	DeviceCredentials devices;
+	VHAL_CHECK(LoginAs(devices, "sensor-7", "device", "token") == Mqtt::ConnectReturnCode::Accepted);
+	VHAL_CHECK(LoginAs(devices, "device", "device", "token") == Mqtt::ConnectReturnCode::BadUserNameOrPassword);
+	VHAL_CHECK(LoginAs(devices, "sensor-7", "device", "wrong") == Mqtt::ConnectReturnCode::BadUserNameOrPassword);
+}
+
+
+// Alice's CONNECT with the identifier bob is refused with CONNACK 0x04 and closed. The connected client "bob" keeps its connection, since the
+// refused CONNECT takes nothing over, and bob gets no packet from it.
+static void TestAliceWithBobsIdentifierIsRefusedWithoutTakeover() {
+	authNowMs = 0U;
+	AuthListener listener;
+	AttachAuthClock(listener);
+	GuardedBroker broker(listener);
+
+	std::size_t bob = ConnectClient(listener, ConnectWith("bob", "bob", "hunter2"));
+	Serve(broker);
+	std::size_t alice = ConnectClient(listener, ConnectWith("bob", "alice", "secret"));
+	Serve(broker);
+
+	VHAL_CHECK(SameBytes(listener.connections[alice].written, Connack(0x04U)));
+	VHAL_CHECK(!listener.connections[alice].IsOpen());
+	VHAL_CHECK(SameBytes(listener.connections[bob].written, Connack(0x00U)));
+	VHAL_CHECK(listener.connections[bob].IsOpen());
+	VHAL_CHECK_EQ(listener.connections[bob].closeCount, 0);
+	VHAL_CHECK_EQ(broker.GetClientCount(), 1U);
+	VHAL_CHECK_EQ(broker.GetStatistics().authenticationRefusals, 1U);
+}
+
+
+// Alice logs in as alice, and she gets CONNACK 0x00. With TopicPrefixAuthorizer and StaticCredentials she reaches no topic of bob under any
+// identifier: under her own she gets 0x80 for bob's filters, and her PUBLISH to bob/x is dropped. Under "bob", and under an empty identifier that
+// the broker assigns as "auto-1", her login is refused with 0x04, since the identifier is not her user name.
+static void TestAliceReachesNoTopicOfBobUnderAnyIdentifier() {
+	authNowMs = 0U;
+	handlerCalls = 0U;
+	AuthListener listener;
+	AttachAuthClock(listener);
+	GuardedBroker broker(listener);
+	broker.SetMessageHandler(&RecordMessage);
+
+	std::size_t bob = ConnectClient(listener, ConnectWith("bob", "bob", "hunter2"));
+	Queue(listener, bob, Subscribe(2U, { "bob/#" }));
+	Serve(broker);
+
+	std::size_t alice = ConnectClient(listener, ConnectWith("alice", "alice", "secret"));
+	Queue(listener, alice, Subscribe(3U, { "bob/#", "bob/x" }));
+	Queue(listener, alice, PublishBytes(0x00U, "bob/x", 0U, "evil"));
+	Serve(broker);
+
+	std::size_t impostor = ConnectClient(listener, ConnectWith("bob", "alice", "secret"));
+	std::size_t anonymous = ConnectClient(listener, ConnectWith("", "alice", "secret"));
+	Serve(broker);
+
+	VHAL_CHECK(SameBytes(listener.connections[alice].written, Concat(Connack(0x00U), Suback(3U, { 0x80U, 0x80U }))));
+	VHAL_CHECK(SameBytes(listener.connections[bob].written, Concat(Connack(0x00U), Suback(2U, { 0x00U }))));
+	VHAL_CHECK(listener.connections[bob].IsOpen());
+	VHAL_CHECK(SameBytes(listener.connections[impostor].written, Connack(0x04U)));
+	VHAL_CHECK(!listener.connections[impostor].IsOpen());
+	VHAL_CHECK(SameBytes(listener.connections[anonymous].written, Connack(0x04U)));
+	VHAL_CHECK(!listener.connections[anonymous].IsOpen());
+	VHAL_CHECK_EQ(handlerCalls, 0U);
+	VHAL_CHECK_EQ(broker.GetStatistics().publishPolicyDrops, 1U);
+	VHAL_CHECK_EQ(broker.GetStatistics().subscribePolicyRefusals, 2U);
+	VHAL_CHECK_EQ(broker.GetStatistics().authenticationRefusals, 2U);
+	VHAL_CHECK_EQ(broker.GetClientCount(), 2U);
+}
+
+
 int main() {
 	TestStaticCredentialsDecideEachLogin();
+	TestClientIdentifierIsBoundToTheLogin();
+	TestAliceWithBobsIdentifierIsRefusedWithoutTakeover();
+	TestAliceReachesNoTopicOfBobUnderAnyIdentifier();
 	TestTopicPrefixAuthorizerKeepsEachClientToItsTopics();
 	TestRefusedLoginGetsCodeFourAndIsClosed();
 	TestRefusedClientDoesNotTakeOver();

@@ -87,11 +87,13 @@ class NoAuthorizer {
 };
 
 
-// One user name and its password, as StaticCredentials reads them. The views refer to text that the table keeps, which in a constant table is
-// read-only data.
+// One user name, its password and the Client Identifier that it is bound to, as StaticCredentials reads them. The views refer to text that the table
+// keeps, which in a constant table is read-only data. An empty clientIdentifier binds the entry to its user name, so the CONNECT must give the user
+// name as its Client Identifier. A non-empty clientIdentifier is the only Client Identifier that the entry allows.
 struct Credential {
 	std::string_view userName;
 	std::string_view password;
+	std::string_view clientIdentifier;
 };
 
 
@@ -103,21 +105,30 @@ struct Credential {
 //   inline constexpr std::array<Mqtt::Credential, 2U> users{ { { "alice", "secret" }, { "bob", "hunter2" } } };
 //   using Users = Mqtt::StaticCredentials<2U, users>;
 //
-// The result of Authenticate is Accepted when one entry has the user name and the password of the CONNECT. Any other case gives
-// BadUserNameOrPassword (0x04): a missing user name, a missing password, a wrong password, a password that is a prefix of the stored one, and a
-// password longer than the stored one. Every entry is compared, and the password is compared with ConstantTimeSame, which reads the stored length
-// of the password and never stops at the first byte that differs. The user name is compared with the ordinary comparison of string_view: a
+// The result of Authenticate is Accepted when one entry has the user name and the password of the CONNECT, and the entry allows the Client
+// Identifier of the CONNECT. Any other case gives BadUserNameOrPassword (0x04): a missing user name, a missing password, a wrong password, a
+// password that is a prefix of the stored one, a password longer than the stored one, and a Client Identifier that the entry does not allow.
+// Every entry is compared, and the password is compared with ConstantTimeSame, which reads the stored length of the password and never stops at
+// the first byte that differs. The password is compared before the identifier, and no comparison is skipped, so the answer of a right password
+// with a wrong identifier takes the same steps as a wrong password. The user name is compared with the ordinary comparison of string_view: a
 // user name is not a secret, and the rule protects the password, not the list of names.
+//
+// The Client Identifier is bound to the entry. With an empty clientIdentifier in the entry, the CONNECT must give the entry's user name as its
+// Client Identifier, so alice logs in as "alice" and not as "bob". With a non-empty clientIdentifier, the CONNECT must give that identifier. The
+// binding matters because TopicPrefixAuthorizer grants the topics under the Client Identifier: without it, a client that holds the password of
+// alice could choose "bob" and publish under "bob/". The refusal for a wrong identifier is 0x04, and not 0x05 (NotAuthorized): the password was
+// right in that case, so 0x05 would tell a client that holds a guess that the guess is correct. Every refusal of this wrapper is 0x04 for that reason.
 template <std::size_t Count, const std::array<Credential, Count>& Table>
 class StaticCredentials {
 public:
-	ConnectReturnCode Authenticate(std::string_view /*clientIdentifier*/, std::optional<std::string_view> userName,
+	ConnectReturnCode Authenticate(std::string_view clientIdentifier, std::optional<std::string_view> userName,
 		std::optional<std::span<const uint8>> password) {
 		bool found = false;
 		for (const Credential& credential : Table) {
 			bool userNameMatches = userName.has_value() && *userName == credential.userName;
 			bool passwordMatches = password.has_value() && ConstantTimeSame(credential.password, *password);
-			if (userNameMatches && passwordMatches) {
+			bool identifierMatches = IdentifierMatches(credential, clientIdentifier);
+			if (userNameMatches && passwordMatches && identifierMatches) {
 				found = true;
 			}
 		}
@@ -131,6 +142,18 @@ public:
 
 
 private:
+	// True when the Client Identifier of the CONNECT is the one that the entry allows: its user name when the entry has no identifier, and its
+	// identifier otherwise.
+	static bool IdentifierMatches(const Credential& credential, std::string_view clientIdentifier) {
+		if (credential.clientIdentifier.empty()) {
+			return clientIdentifier == credential.userName;
+		}
+
+		return clientIdentifier == credential.clientIdentifier;
+	}
+
+
+
 	// Compares the stored password with the given bytes, the same way for every byte of the stored password. A given password of another length
 	// is a difference too, and the loop still runs over the stored length, so the time does not depend on where the first difference is. The given
 	// bytes past their end are read as zero, and the length check decides the result for them.
@@ -167,6 +190,11 @@ private:
 // A Client Identifier that is empty, or that holds "/", "+" or "#", has no namespace of its own: "a/b" would share the namespace "a/" of the
 // client "a", and "+" would make the prefix "+/" a wildcard. Such a client is refused every topic and every filter. Section 5.4.2 lets the server
 // restrict access by the Client Identifier, and refusing is safer than a rule that the wildcards could bend.
+//
+// This authorizer is safe only together with an authenticator that binds the Client Identifier to the authenticated principal, such as
+// StaticCredentials. The prefix is the Client Identifier, which the client chooses. With no such binding, a client that has the password of
+// "alice" can send "bob" as its Client Identifier and be granted "bob/". The broker refuses this authorizer with NoAuthenticator when it is built
+// (BrokerBuilder::Check). It cannot tell that another authenticator leaves the identifier unbound, so that remains the policy's job.
 class TopicPrefixAuthorizer {
 public:
 	bool MayPublish(std::string_view clientIdentifier, std::string_view topic) {
