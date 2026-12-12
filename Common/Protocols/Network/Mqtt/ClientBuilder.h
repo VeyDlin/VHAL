@@ -54,6 +54,13 @@ struct ClientSettings {
 	// The number of entries of the outbound table of the QoS 1 and QoS 2 modules, and of the inbound table of QoS 2, and 0 when the QoS 1
 	// module is off.
 	std::size_t inFlightCount = 0U;
+
+	// True when the reconnect module is built (Reconnect()). Off by default, and then the client keeps none of the reconnect state.
+	bool reconnect = false;
+
+	// The first delay of the reconnect backoff and the largest one, in milliseconds. They are read only when reconnect is set.
+	uint32 reconnectInitialDelayMs = 1000U;
+	uint32 reconnectMaximumDelayMs = 60000U;
 };
 
 
@@ -152,6 +159,21 @@ public:
 		ClientBuilder next = *this;
 		next.settings.highestQuality = highest;
 		next.settings.inFlightCount = highest == Mqtt::QualityOfService::AtMostOnce ? 0U : inFlight;
+		return next;
+	}
+
+
+	// The reconnect module. After a connection that Connect made is lost without a Disconnect, Poll connects again with the arguments of the last
+	// Connect: the first attempt comes initialDelayMs after the loss, each failed attempt doubles the delay up to maximumDelayMs, and a successful
+	// attempt resets it to initialDelayMs. The delays are exact, with no jitter: the builder has no random source, and the attempt times are part of
+	// the contract that Poll gives. Off by default, and then the client keeps no copy of the arguments and no connection handler.
+	constexpr ClientBuilder Reconnect(uint32 initialDelayMs = 1000U, uint32 maximumDelayMs = 60000U) const {
+		Require<"MQTT: Reconnect() needs an initialDelayMs of at least 1 millisecond">(initialDelayMs >= 1U);
+		Require<"MQTT: Reconnect() needs a maximumDelayMs that is not below initialDelayMs">(maximumDelayMs >= initialDelayMs);
+		ClientBuilder next = *this;
+		next.settings.reconnect = true;
+		next.settings.reconnectInitialDelayMs = initialDelayMs;
+		next.settings.reconnectMaximumDelayMs = maximumDelayMs;
 		return next;
 	}
 

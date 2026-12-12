@@ -3,6 +3,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <VhalSystem.h>
 #include <algorithm>
 #include <cstddef>
 #include <deque>
@@ -17,6 +18,8 @@
 // makes Read() return noConnection once the queued chunks are read. It does not close the transport: the client must call Close(),
 // as it does with a real connection. With clockMs set to a fake clock, an empty read advances *clockMs by its timeout before it returns 0,
 // as a read that waits for the time would, so a client's wait loop on the fake clock ends. Without it, the clock is left as it is.
+// With advancesSystemClock set (and clockMs null), an empty read calls System::DelayMs(timeoutMs) instead, so the simulated system clock that
+// the client reads moves as it does on the target, where the reconnect wait uses the same clock.
 class FakeTransport {
 public:
 	std::deque<std::vector<uint8>> chunks;
@@ -28,6 +31,7 @@ public:
 	int writeCount = 0;
 	int readCount = 0;
 	bool peerClosed = false;
+	bool advancesSystemClock = false;
 	uint32* clockMs = nullptr;
 
 private:
@@ -128,6 +132,8 @@ public:
 
 			if (clockMs != nullptr) {
 				*clockMs += timeoutMs;
+			} else if (advancesSystemClock) {
+				System::DelayMs(timeoutMs);
 			}
 
 			return static_cast<uint32>(0);

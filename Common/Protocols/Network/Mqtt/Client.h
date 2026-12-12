@@ -10,6 +10,12 @@
 // keeps the session (MemorySessionStore.h) keeps it across a close with Clean Session 0, and Connect resumes it (MQTT 3.1.1 sections 3.2.2.2 and
 // 4.4). The will comes in a later part, with its own builder method.
 //
+// The reconnect module is the module of Reconnect(initialDelayMs, maximumDelayMs) (ClientBuilder.h). After a connection that Connect made is lost
+// without a Disconnect, Poll connects again with the arguments of the last Connect (see Connect, Poll and SetConnectionHandler). The client then keeps
+// a copy of the host, the port and the ConnectOptions, which are views: the caller keeps their strings alive while the client may reconnect. With the
+// module off it keeps none of it, and it has no connection handler. A server with no session gets the subscriptions again (MQTT 3.1.1 section
+// 3.2.2.2), and a server that resumed the session gets none, because it kept them.
+//
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
 // one task drives every call, as WebSocketClient is driven. It has no task of its own, so it runs with or without an RTOS. Time comes
@@ -39,6 +45,7 @@
 #include <Protocols/Network/Mqtt/SubscriptionTable.h>
 #include <Protocols/Network/Mqtt/Topic.h>
 #include <Protocols/Network/Mqtt/Transport.h>
+#include <System/System.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -54,6 +61,47 @@
 
 
 namespace Mqtt {
+
+
+// The events that the connection handler gets (Client::SetConnectionHandler). Connected follows a Connect that the server accepted, once the
+// resubscribe has finished, with the outcome of the connect. Lost comes when a connection that was up is closed, with the status of the close,
+// and Attempt comes before each automatic attempt, with noConnection.
+enum class ConnectionEvent : uint8 {
+	Connected,
+	Lost,
+	Attempt
+};
+
+
+// The connection handler of the reconnect module (see Client::SetConnectionHandler). With the module off it has no member.
+template <typename HandlerType, bool built>
+struct ConnectionHandlerField {
+	HandlerType handler{};
+};
+
+
+template <typename HandlerType>
+struct ConnectionHandlerField<HandlerType, false> {
+};
+
+
+// What the reconnect module keeps of the last Connect: the host, the port and the ConnectOptions, which Poll uses to connect again, and the backoff.
+// wanted is true from a successful Connect until Disconnect. nextDelayMs is the wait before the next attempt, and nextAttemptMs is the clock time of
+// that attempt. With the module off it has no members.
+template <typename OptionsType, bool built>
+struct ReconnectField {
+	const char* host = nullptr;
+	uint16 port = 0U;
+	OptionsType options{};
+	bool wanted = false;
+	uint32 nextDelayMs = 0U;
+	uint32 nextAttemptMs = 0U;
+};
+
+
+template <typename OptionsType>
+struct ReconnectField<OptionsType, false> {
+};
 
 
 // The delivery handler of the QoS 1 and QoS 2 modules (see Client::SetDeliveryHandler). With the modules off it has no member, so the client that
@@ -118,6 +166,9 @@ public:
 	// for one at QoS 2, and with noConnection for each PUBLISH, in either state, that a close leaves unacknowledged.
 	using DeliveryHandlerType = Callback::Function<void(uint16 packetIdentifier, ResultStatus status)>;
 
+	// The handler of the reconnect module's events (SetConnectionHandler). It has the reentrancy rules of the message handlers.
+	using ConnectionHandlerType = Callback::Function<void(ConnectionEvent event, ResultStatus status)>;
+
 
 private:
 	using BuilderType = decltype(build());
@@ -134,6 +185,11 @@ private:
 	static constexpr std::size_t subscriptionMaxFilterLength = settings.subscriptionMaxFilterLength;
 	static constexpr QualityOfService highestQuality = settings.highestQuality;
 	static constexpr std::size_t inFlightCount = settings.inFlightCount;
+
+	// True when the reconnect module is built. Every reconnect code of the client is under an if constexpr on this value.
+	static constexpr bool reconnectBuilt = settings.reconnect;
+	static constexpr uint32 reconnectInitialDelayMs = settings.reconnectInitialDelayMs;
+	static constexpr uint32 reconnectMaximumDelayMs = settings.reconnectMaximumDelayMs;
 
 	// True when the QoS 1 module is built. Every QoS 1 code of the client is under an if constexpr on this value.
 	static constexpr bool qualityOneBuilt = settings.highestQuality != QualityOfService::AtMostOnce;
@@ -155,7 +211,7 @@ private:
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
 
 	// One subscription slot of the table, with its handler and its filter.
-	using SlotType = SubscriptionSlot<HandlerType, subscriptionMaxFilterLength>;
+	using SlotType = SubscriptionSlot<HandlerType, subscriptionMaxFilterLength, reconnectBuilt>;
 
 	// The transport the client drives. It is not owned: the caller keeps it for the life of the client.
 	TransportType& transport;
@@ -189,7 +245,7 @@ private:
 
 	// The subscriptions and the acknowledgement that a Subscribe or an Unsubscribe waits for. With no Subscriptions() in the builder this is
 	// an empty class with no members, and it takes no space.
-	[[no_unique_address]] SubscriptionTable<HandlerType, subscriptionCount, subscriptionMaxFilterLength> subscriptions{};
+	[[no_unique_address]] SubscriptionTable<HandlerType, subscriptionCount, subscriptionMaxFilterLength, reconnectBuilt> subscriptions{};
 
 	// The handler of the QoS 1 and QoS 2 outcomes (SetDeliveryHandler). With the QoS 1 module off it has no member.
 	[[no_unique_address]] DeliveryHandlerField<DeliveryHandlerType, qualityOneBuilt> deliveryHandler{};
@@ -197,6 +253,10 @@ private:
 	// The session store: the state of the QoS 1 and QoS 2 messages in flight, and the inbound identifiers of QoS 2 (MQTT 3.1.1 section 4.3.3).
 	// With the default store and the modules off, it is an empty class.
 	[[no_unique_address]] SessionStoreType sessionStore{};
+
+	// The connection handler of the reconnect module, and the arguments of the last Connect that it keeps. With the module off both are empty.
+	[[no_unique_address]] ConnectionHandlerField<ConnectionHandlerType, reconnectBuilt> connectionHandler{};
+	[[no_unique_address]] ReconnectField<ConnectOptions, reconnectBuilt> reconnection{};
 
 
 public:
@@ -228,65 +288,35 @@ public:
 	//   0  the server has no session (MQTT-3.2.2-3). Section 3.2.2.2 lets the client choose to proceed with the session or to disconnect when
 	//      Session Present is not what it expects, and this client proceeds with a new session: each kept outbound entry is reported with
 	//      noConnection, the store is cleared, and the subscriptions are cleared, because the server holds none of them. The caller subscribes again.
+	//      With the reconnect module, an automatic attempt keeps the subscriptions and subscribes them again (see ResubscribeAll), and so does a
+	//      Clean Session 1 attempt, since the server has no session and the table is the client's only copy of the subscriptions.
+	//
+	// The reconnect module (Reconnect() in the builder). Each Connect by the caller keeps its host, port and options for Poll, as views: the caller
+	// keeps the host string, the Client Identifier, the User Name, the Password and the Will alive while the client may reconnect. A Connect by the
+	// caller resets the backoff. A successful Connect arms the module, and it stays armed until Disconnect: while it is armed and the client is not
+	// connected, Poll makes the next attempt. A Connect that fails leaves the client disconnected, and with the module armed the next attempt comes
+	// after the initial delay. A Connect that fails after its CONNACK does not arm the module.
 	ResultStatus Connect(const char* host, uint16 port, const ConnectOptions& options) {
 		if (dispatching || connected) {
 			return ResultStatus::busy;
 		}
 
-		ResultStatus status = transport.Open(host, port);
-		if (status != ResultStatus::ok) {
-			return status;
+		// A Connect by the caller is the connection that Poll repeats after a loss, and it resets the backoff (see Reconnect in ClientBuilder.h).
+		if constexpr (reconnectBuilt) {
+			reconnection.host = host;
+			reconnection.port = port;
+			reconnection.options = options;
+			reconnection.nextDelayMs = reconnectInitialDelayMs;
 		}
 
-		receiver.Reset();
-		pingOutstanding = false;
-		keepAliveSeconds = options.keepAliveSeconds;
-		connectionCleanSession = options.cleanSession;
-		// A kept session belongs to the server and the identity that made it. A Connect with Clean Session 0 to another server, or with another
-		// Client Identifier or User Name, does not resume it: its messages would go to a server or an identity that never had them. The store
-		// keeps the identity key, so a store that survives a reboot keeps it too.
-		bool otherIdentity = false;
-		uint32 identityKey = 0U;
-		if constexpr (SessionStoreType::keepsSession) {
-			identityKey = SessionKey(host, port, options.clientIdentifier, options.userName);
-			otherIdentity = identityKey != sessionStore.GetIdentity();
+		ResultStatus status = ConnectTo(host, port, options, false);
+		if constexpr (reconnectBuilt) {
+			if (status != ResultStatus::ok && reconnection.wanted) {
+				ScheduleAttempt();
+			}
 		}
 
-		if (options.cleanSession || otherIdentity) {
-			DiscardSession();
-		}
-
-		if constexpr (SessionStoreType::keepsSession) {
-			sessionStore.SetIdentity(identityKey);
-		}
-
-		ConnectPacket packet;
-		packet.cleanSession = options.cleanSession;
-		packet.keepAliveSeconds = options.keepAliveSeconds;
-		packet.clientIdentifier = options.clientIdentifier;
-		packet.userName = options.userName;
-		packet.password = options.password;
-		packet.will = options.will;
-
-		Writer writer{ std::span<uint8>(sendBuffer) };
-		status = packet.Encode(writer);
-		if (status != ResultStatus::ok) {
-			transport.Close();
-			return status;
-		}
-
-		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		bool sessionPresent = false;
-		status = WaitForConnectAcknowledge(options.cleanSession, options.timeoutMs, sessionPresent);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		return ResumeSession(options.cleanSession, sessionPresent);
+		return status;
 	}
 
 
@@ -427,6 +457,12 @@ public:
 	// Any other packet is refused as described in the header. A malformed packet (decoder error) and a packet larger than MaxPacketSize
 	// (PacketReceiver, outOfRange) also close the connection and return the error.
 	//
+	// Reconnect (the reconnect module). When the client is not connected and the module wants the connection back, Poll waits for the next attempt,
+	// and it returns noConnection when timeoutMs passes first. When the attempt is due within timeoutMs, Poll makes it: a blocking Connect with the kept
+	// options. Its result is the attempt's status, which is ok when the connection came back, and the attempt can take the kept timeoutMs longer than
+	// the timeoutMs of this call. While disconnected, the wait is System::DelayMs, as the platform gives it, since there is no transport read to wait
+	// in. A loss inside a receive step returns that step's status, and the next Poll starts the backoff. A call from a message handler returns busy.
+	//
 	// Keep-alive (MQTT 3.1.1 section 3.1.2.10). A Keep Alive of 0 sends no PINGREQ and never closes for inactivity. Otherwise a PINGREQ is sent
 	// when the Keep Alive time has passed since the last write, and no further PINGREQ is sent while one is outstanding. A PINGRESP that
 	// does not arrive within the Keep Alive time after the PINGREQ closes the connection and returns timeout. The spec says the client SHOULD
@@ -441,6 +477,12 @@ public:
 		}
 
 		if (!connected) {
+			if constexpr (reconnectBuilt) {
+				if (reconnection.wanted) {
+					return PollReconnect(timeoutMs);
+				}
+			}
+
 			return ResultStatus::noConnection;
 		}
 
@@ -460,6 +502,17 @@ public:
 				return ResultStatus::ok;
 			}
 		}
+	}
+
+
+	// Sets the connection handler of the reconnect module: it is called with Connected after a Connect that the server accepted, once the resubscribe
+	// has finished, with the outcome of the connect; with Lost when a connection that was up closes, with the status of the close; and with Attempt
+	// before each automatic attempt, with noConnection (see ConnectionEvent). A Lost that a resubscribe causes comes before its Connected. It has the
+	// reentrancy rules of the message handlers: Publish and Disconnect are allowed, and Connect, Subscribe, Poll and the rest return busy. An empty
+	// Callback::Function removes it. With the reconnect module off the call does not compile.
+	void SetConnectionHandler(ConnectionHandlerType handler) {
+		static_assert(reconnectBuilt, "MQTT: SetConnectionHandler() needs the reconnect module: give the builder .Reconnect()");
+		connectionHandler.handler = handler;
 	}
 
 
@@ -536,37 +589,20 @@ public:
 		}
 
 		uint16 identifier = TakePacketIdentifier();
-		std::array<Subscription, 1> entries{ Subscription{ filter, quality } };
-		SubscribePacket packet{ identifier, SubscriptionList(std::span<const Subscription>(entries)) };
-		Writer writer{ std::span<uint8>(sendBuffer) };
-		ResultStatus status = packet.Encode(version, writer);
+		std::size_t length = 0U;
+		ResultStatus status = EncodeSubscribe(identifier, filter, quality, length);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
+		// The slot takes the handler, and the quality for a resubscribe, before the packet is sent: a PUBLISH may come before the SUBACK.
 		subscriptions.Store(*slot, filter, handler);
-		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		status = WaitForAcknowledgement(PacketType::SubscribeAcknowledge, identifier, timeoutMs);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		SubscribeReturnCode code = static_cast<SubscribeReturnCode>(subscriptions.pending.returnCode);
-		if (code == SubscribeReturnCode::Failure) {
-			slot->active = false;
-			return ResultStatus::nack;
+		if constexpr (reconnectBuilt) {
+			slot->requested.quality = quality;
 		}
 
 		// The granted QoS is the code itself (0, 1 or 2), and it may be lower than the one requested, never higher (MQTT 3.8.4).
-		if (static_cast<uint8>(code) > static_cast<uint8>(quality)) {
-			return CloseConnection(ResultStatus::protocolError);
-		}
-
-		return ResultStatus::ok;
+		return SendSubscribe(*slot, quality, identifier, length, timeoutMs);
 	}
 
 
@@ -621,6 +657,11 @@ public:
 	// handler: the loop that delivered the message then returns noConnection, and does not read the reset receiver. It returns noConnection
 	// when the client is not connected, and the write's error otherwise.
 	ResultStatus Disconnect() {
+		// The reconnect module stops here, before the close, so the close is not a loss (see CloseConnection).
+		if constexpr (reconnectBuilt) {
+			reconnection.wanted = false;
+		}
+
 		if (!connected) {
 			return ResultStatus::noConnection;
 		}
@@ -642,6 +683,235 @@ public:
 
 
 private:
+	// Opens the transport and sends CONNECT, then waits for the CONNACK, and resumes the session (see Connect for the results). It is the body of
+	// Connect, and it is also the attempt of the reconnect module (automatic true). A caller's Connect discards the subscriptions with Clean
+	// Session 1, or with another identity, as Connect documents. An automatic attempt keeps them, because the attempt is for the same session.
+	// After an accepted CONNACK, the session is resumed; then, when the server has no session, the reconnect module resubscribes each slot
+	// (ResubscribeAll). The connected event is raised last, with the status (see ConnectionEvent). The client is armed for the reconnect module only
+	// when the connect succeeds, so a connect that fails after its CONNACK leaves the client disconnected and not wanted, with no automatic attempt.
+	ResultStatus ConnectTo(const char* host, uint16 port, const ConnectOptions& options, bool automatic) {
+		ResultStatus status = transport.Open(host, port);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		receiver.Reset();
+		pingOutstanding = false;
+		keepAliveSeconds = options.keepAliveSeconds;
+		connectionCleanSession = options.cleanSession;
+		// A kept session belongs to the server and the identity that made it. A Connect with Clean Session 0 to another server, or with another
+		// Client Identifier or User Name, does not resume it: its messages would go to a server or an identity that never had them. The store
+		// keeps the identity key, so a store that survives a reboot keeps it too.
+		bool otherIdentity = false;
+		uint32 identityKey = 0U;
+		if constexpr (SessionStoreType::keepsSession) {
+			identityKey = SessionKey(host, port, options.clientIdentifier, options.userName);
+			otherIdentity = identityKey != sessionStore.GetIdentity();
+		}
+
+		if (options.cleanSession || otherIdentity) {
+			DiscardSession(automatic);
+		}
+
+		if constexpr (SessionStoreType::keepsSession) {
+			sessionStore.SetIdentity(identityKey);
+		}
+
+		ConnectPacket packet;
+		packet.cleanSession = options.cleanSession;
+		packet.keepAliveSeconds = options.keepAliveSeconds;
+		packet.clientIdentifier = options.clientIdentifier;
+		packet.userName = options.userName;
+		packet.password = options.password;
+		packet.will = options.will;
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		status = packet.Encode(writer);
+		if (status != ResultStatus::ok) {
+			transport.Close();
+			return status;
+		}
+
+		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		bool sessionPresent = false;
+		status = WaitForConnectAcknowledge(options.cleanSession, options.timeoutMs, sessionPresent);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ResumeSession(options.cleanSession, sessionPresent, automatic);
+		if constexpr (reconnectBuilt) {
+			if constexpr (subscriptionCount > 0U) {
+				if (status == ResultStatus::ok && !sessionPresent) {
+					status = ResubscribeAll(options.timeoutMs);
+				}
+			}
+
+			if (status == ResultStatus::ok) {
+				reconnection.wanted = true;
+			}
+
+			NotifyConnection(ConnectionEvent::Connected, status);
+		}
+
+		return status;
+	}
+
+
+	// One automatic attempt, made by PollReconnect when its time has come. The Attempt event comes first, and a handler that called Disconnect
+	// ends the attempt without one. A successful attempt resets the delay to its first value. A failed one doubles the delay, up to the maximum,
+	// and schedules the next attempt after it. The backoff is the client's policy: MQTT 3.1.1 gives no delay for a reconnect.
+	ResultStatus AttemptReconnect() {
+		NotifyConnection(ConnectionEvent::Attempt, ResultStatus::noConnection);
+		if (!reconnection.wanted) {
+			return ResultStatus::noConnection;
+		}
+
+		ResultStatus status = ConnectTo(reconnection.host, reconnection.port, reconnection.options, true);
+		if (status == ResultStatus::ok) {
+			reconnection.nextDelayMs = reconnectInitialDelayMs;
+			return status;
+		}
+
+		reconnection.nextDelayMs = DoubledDelay(reconnection.nextDelayMs);
+		ScheduleAttempt();
+		return status;
+	}
+
+
+	// The waiting part of Poll while the client is not connected and the reconnect module is wanted. It waits until the next attempt is due or
+	// timeoutMs has passed, whichever is first, and makes the attempt when its time has come. Each wait is the time left to the nearer of the two,
+	// and it is at least 1 ms, so the loop does not spin. The clock is wrap-safe (Ticks.h). It returns noConnection when timeoutMs passes first, and
+	// the status of the attempt otherwise. The attempt is a blocking Connect with the kept options, so it can take their timeoutMs longer.
+	ResultStatus PollReconnect(uint32 timeoutMs) {
+		uint32 since = Now();
+		while (true) {
+			uint32 now = Now();
+			if (Ticks::Reached(now, reconnection.nextAttemptMs)) {
+				return AttemptReconnect();
+			}
+
+			if (Ticks::Elapsed(now, since, timeoutMs)) {
+				return ResultStatus::noConnection;
+			}
+
+			uint32 untilAttemptMs = reconnection.nextAttemptMs - now;
+			uint32 untilPollMs = timeoutMs - (now - since);
+			System::DelayMs(std::min(untilAttemptMs, untilPollMs));
+		}
+	}
+
+
+	// Sets the next attempt to fall the current delay after the current clock time.
+	void ScheduleAttempt() {
+		reconnection.nextAttemptMs = Now() + reconnection.nextDelayMs;
+	}
+
+
+	// The delay after a failed attempt: twice the given one, or the maximum when twice would pass it.
+	uint32 DoubledDelay(uint32 delayMs) const {
+		return delayMs > reconnectMaximumDelayMs / 2U ? reconnectMaximumDelayMs : delayMs * 2U;
+	}
+
+
+	// Calls the connection handler with an event and its status. It runs as the message handlers do (see HandlePublish): dispatching is set for the
+	// call, so Subscribe, Unsubscribe, Poll, Connect and Flush return busy, and Publish and Disconnect are allowed. The previous value is restored.
+	void NotifyConnection(ConnectionEvent event, ResultStatus status) {
+		if (!connectionHandler.handler) {
+			return;
+		}
+
+		bool previous = dispatching;
+		dispatching = true;
+		ConnectionHandlerType handler = connectionHandler.handler;
+		handler(event, status);
+		dispatching = previous;
+	}
+
+
+	// Whether the reconnect module wants the connection back: true from a successful Connect until Disconnect. With the module off it is false.
+	bool ReconnectWanted() const {
+		if constexpr (reconnectBuilt) {
+			return reconnection.wanted;
+		}
+
+		return false;
+	}
+
+
+	// Encodes the SUBSCRIBE of one filter at one quality into the send buffer, and returns its length (MQTT 3.1.1 section 3.8). The packet is sent
+	// by SendSubscribe, after the slot is stored.
+	ResultStatus EncodeSubscribe(uint16 identifier, std::string_view filter, QualityOfService quality, std::size_t& length) {
+		std::array<Subscription, 1> entries{ Subscription{ filter, quality } };
+		SubscribePacket packet{ identifier, SubscriptionList(std::span<const Subscription>(entries)) };
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.Encode(version, writer);
+		length = writer.GetSize();
+		return status;
+	}
+
+
+	// Sends the SUBSCRIBE that EncodeSubscribe put in the send buffer, and waits for its SUBACK as Subscribe does (sections 3.8.4 and 3.9.3). A return
+	// code of 0x80 frees the slot and returns nack. A grant above the requested quality closes the connection with protocolError.
+	ResultStatus SendSubscribe(SlotType& slot, QualityOfService quality, uint16 identifier, std::size_t length, uint32 timeoutMs) {
+		ResultStatus status = Send(std::span<const uint8>(sendBuffer.data(), length));
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = WaitForAcknowledgement(PacketType::SubscribeAcknowledge, identifier, timeoutMs);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		SubscribeReturnCode code = static_cast<SubscribeReturnCode>(subscriptions.pending.returnCode);
+		if (code == SubscribeReturnCode::Failure) {
+			slot.active = false;
+			return ResultStatus::nack;
+		}
+
+		if (static_cast<uint8>(code) > static_cast<uint8>(quality)) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// The resubscribe of the reconnect module, after a connection to a server with no session (MQTT 3.1.1 section 3.2.2.2): one SUBSCRIBE for each
+	// active slot, at the quality the slot asked for, each awaited as Subscribe awaits it. A slot the server refuses (0x80) is freed and the loop goes
+	// on. A write or a wait that fails stops the loop and returns its error, which has closed the connection.
+	ResultStatus ResubscribeAll(uint32 timeoutMs) {
+		for (SlotType& slot : subscriptions.slots) {
+			if (!slot.active) {
+				continue;
+			}
+
+			uint16 identifier = TakePacketIdentifier();
+			std::size_t length = 0U;
+			ResultStatus status = EncodeSubscribe(identifier, slot.Filter(), slot.requested.quality, length);
+			if (status != ResultStatus::ok) {
+				return CloseConnection(status);
+			}
+
+			status = SendSubscribe(slot, slot.requested.quality, identifier, length, timeoutMs);
+			if (status == ResultStatus::nack) {
+				continue;
+			}
+
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	// The time of the clock. Every time check takes the wrap-safe difference of two of its values (Ticks.h).
 	static uint32 Now() {
 		return clockFunction();
@@ -689,12 +959,16 @@ private:
 	// closed connection, and the store is cleared, the inbound identifiers too: a PUBLISH that the server sends after a reconnect is then a new
 	// message (MQTT 3.1.1 section 4.1). The default store does not keep the session, so with Clean Session 0 it reports and clears too.
 	ResultStatus CloseConnection(ResultStatus reason) {
+		// A close while the reconnect module wants the connection is kept for the attempts: the subscriptions stay, whatever the Clean Session flag,
+		// so the resubscribe of a server with no session has them. A close of a connection that was up is a loss (lost).
+		bool wanted = ReconnectWanted();
+		bool lost = connected && wanted;
 		transport.Close();
 		connected = false;
 		pingOutstanding = false;
 		receiver.Reset();
 		if constexpr (subscriptionCount > 0U) {
-			if (connectionCleanSession) {
+			if (connectionCleanSession && !wanted) {
 				subscriptions.Clear();
 			} else {
 				subscriptions.ClearPending();
@@ -709,17 +983,28 @@ private:
 			DropStoredSession();
 		}
 
+		if constexpr (reconnectBuilt) {
+			if (lost) {
+				reconnection.nextDelayMs = reconnectInitialDelayMs;
+				ScheduleAttempt();
+				NotifyConnection(ConnectionEvent::Lost, reason);
+			}
+		}
+
 		return reason;
 	}
 
 
-	// Discards the session that the client holds: the subscriptions are cleared, and the store is dropped (DropStoredSession). It is called by
-	// Connect with Clean Session 1, before CONNECT is sent (MQTT-3.1.2-6), and by Connect with Session Present 0 (MQTT 3.1.1 section 3.2.2.2).
-	// A store that does not keep the session is already empty while the client is disconnected, since every close dropped it, so the store is
-	// not called for it: its calls stay those of a close.
-	void DiscardSession() {
+	// Discards the session that the client holds: the subscriptions are cleared unless keepSubscriptions, and the store is dropped (DropStoredSession).
+	// It is called by Connect with Clean Session 1, before CONNECT is sent (MQTT-3.1.2-6), and by Connect with Session Present 0 (MQTT 3.1.1 section
+	// 3.2.2.2). An automatic attempt of the reconnect module passes keepSubscriptions: the store still goes, but the subscriptions are resubscribed
+	// after the CONNACK rather than discarded. A store that does not keep the session is already empty while the client is disconnected, since every
+	// close dropped it, so the store is not called for it: its calls stay those of a close.
+	void DiscardSession(bool keepSubscriptions) {
 		if constexpr (subscriptionCount > 0U) {
-			subscriptions.Clear();
+			if (!keepSubscriptions) {
+				subscriptions.Clear();
+			}
 		}
 
 		if constexpr (SessionStoreType::keepsSession) {
@@ -772,13 +1057,13 @@ private:
 
 	// What Connect does with the session once the CONNACK is accepted (see Connect). With Clean Session 1 there is no session to resume. With
 	// Clean Session 0 and Session Present 0 the held session is discarded. With Session Present 1 the kept entries are resent.
-	ResultStatus ResumeSession(bool cleanSession, bool sessionPresent) {
+	ResultStatus ResumeSession(bool cleanSession, bool sessionPresent, bool automatic) {
 		if (cleanSession) {
 			return ResultStatus::ok;
 		}
 
 		if (!sessionPresent) {
-			DiscardSession();
+			DiscardSession(automatic);
 			return ResultStatus::ok;
 		}
 
