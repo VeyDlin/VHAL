@@ -46,12 +46,29 @@
 namespace Mqtt {
 
 
+// The last-seen time of a session (BrokerSessionStore.h, rule 18). It is a field only when KeepsLastSeen is true, so a store without it has the size it
+// had before the time was kept. Without it the store keeps no time, and keepsLastSeen is false.
+template <bool Enabled>
+struct MemoryLastSeen {
+};
+
+
+template <>
+struct MemoryLastSeen<true> {
+	uint32 lastSeenMs = 0U;
+};
+
+
 template <std::size_t Sessions, std::size_t SubscriptionsPerSession, std::size_t MaxFilterLength, std::size_t InboundPerSession,
-	std::size_t MaxClientIdentifierLength = 23U, std::size_t MessagesPerSession = 8U, std::size_t MessageBytesPerSession = 512U>
+	std::size_t MaxClientIdentifierLength = 23U, std::size_t MessagesPerSession = 8U, std::size_t MessageBytesPerSession = 512U, bool KeepsLastSeen = false>
 class MemoryBrokerSessionStore {
 public:
 	// The sessions are kept across a close with Clean Session 0 (BrokerSessionStore.h, rule 1).
 	static constexpr bool keepsSession = true;
+
+	// The last-seen time is kept only when KeepsLastSeen is given (rule 18), which is what SessionExpiry() needs. Without it, the store has no
+	// time to give, and the broker refuses SessionExpiry().
+	static constexpr bool keepsLastSeen = KeepsLastSeen;
 
 
 private:
@@ -88,6 +105,7 @@ private:
 		std::size_t messageCount = 0U;
 		std::array<uint8, MessageBytesPerSession> messageBytes{};
 		std::size_t messageByteCount = 0U;
+		[[no_unique_address]] MemoryLastSeen<KeepsLastSeen> lastSeen{};
 	};
 
 
@@ -433,6 +451,36 @@ public:
 			if (sessions[index].active) {
 				visit(index, IdentifierOf(sessions[index]));
 			}
+		}
+	}
+
+
+	// The clock time that the session was last seen at (BrokerSessionStore.h, rule 18). Without KeepsLastSeen it is 0, and SetLastSeen keeps nothing.
+	uint32 GetLastSeen(std::size_t session) const {
+		const Session* entry = ActiveSession(session);
+		if constexpr (KeepsLastSeen) {
+			if (entry == nullptr) {
+				return 0U;
+			}
+
+			return entry->lastSeen.lastSeenMs;
+		} else {
+			static_cast<void>(entry);
+			return 0U;
+		}
+	}
+
+
+	// Sets the clock time that the session was last seen at. A handle that is not in use does nothing.
+	void SetLastSeen(std::size_t session, uint32 timeMs) {
+		if constexpr (KeepsLastSeen) {
+			Session* entry = ActiveSession(session);
+			if (entry != nullptr) {
+				entry->lastSeen.lastSeenMs = timeMs;
+			}
+		} else {
+			static_cast<void>(session);
+			static_cast<void>(timeMs);
 		}
 	}
 
