@@ -424,8 +424,7 @@ inline ResultStatus CleanBeforeBatch(DatabaseCore& core) {
 		if (!core.victimActive && !ChooseFewestLive(core)) {
 			break;
 		}
-		if (SnapshotKeepsSegment(core, core.victimSequence)) {
-			core.victimActive = false;
+		if (SnapshotKeepsVictim(core)) {
 			break;
 		}
 		core.batchOpen = true;
@@ -436,6 +435,9 @@ inline ResultStatus CleanBeforeBatch(DatabaseCore& core) {
 			if (core.batchOpen) {
 				AbortBatch(core);
 			}
+			// A cleaning commit is refused only when its table passes maximumSegments: it rolls into a new segment while the table is full and
+			// no segment retires in the same commit. Probes of the store at 4 to 8 segments, with inline and overflow values and frames of 16
+			// and 32, reached a table of maximumSegments entries, but no cleaning commit was refused. No test reaches this branch yet.
 			if (core.usable && committed.Error() == ResultStatus::filled) {
 				break;
 			}

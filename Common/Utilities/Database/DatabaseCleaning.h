@@ -59,6 +59,17 @@ inline bool SnapshotKeepsSegment(const DatabaseCore& core, uint64 segmentSequenc
 }
 
 
+// Gives up the active victim when an open snapshot keeps its segment, and returns true. The copies the cleaner would make could not retire
+// while the snapshot is open, so they would only eat the reserve. The cleaning before a batch and the cleaning of a commit both use this rule.
+inline bool SnapshotKeepsVictim(DatabaseCore& core) {
+	if (!SnapshotKeepsSegment(core, core.victimSequence)) {
+		return false;
+	}
+	core.victimActive = false;
+	return true;
+}
+
+
 // Whether the segment of the entry may be deleted. It holds no live page, lies before the newest anchor's start (so recovery never scans it),
 // is not the segment the store writes into, and no open snapshot reaches it. The rule is the same at every commit and does not depend on the
 // entries around it: a segment that is not retirable stays, and the holes it leaves are below the anchor's start.
@@ -404,8 +415,8 @@ inline void RestoreCleanerPlace(DatabaseCore& core, const CleanerPlace& place) {
 
 // Relocates the live pages of the victim, from its next slot: up to cleanPagesPerCommit of them outside pressure, and all of them under
 // pressure, where the victim is the one with the fewest live pages. The victim ends when its slots are done. A step that finds no room in the
-// cache stops the pass without failing the commit, and the cleaner keeps its place for the next commit. Cleaning runs under open snapshots too: a snapshot only
-// keeps the segments it reaches, and a relocated page frees its old segment once that segment is retired.
+// cache stops the pass without failing the commit, and the cleaner keeps its place for the next commit. A victim whose segment an open snapshot
+// keeps is given up before any page of it moves, as the cleaning before a batch does.
 inline Result<CleaningOutcome> CleanBeforeCommit(DatabaseCore& core) {
 	CleaningOutcome outcome;
 	// A victim that an earlier commit retired has no live page left and its file is gone, so the cleaner stops in it.
@@ -441,6 +452,9 @@ inline Result<CleaningOutcome> CleanBeforeCommit(DatabaseCore& core) {
 				break;
 			}
 			victimsTaken += 1;
+		}
+		if (SnapshotKeepsVictim(core)) {
+			break;
 		}
 		if (core.victimSlot >= slots) {
 			core.victimActive = false;

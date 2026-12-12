@@ -1080,6 +1080,72 @@ EBDB_TEST(BeginRetiresVictimLargerThanFrames) {
 }
 
 
+// Under pressure, a user commit with no change writes no commit while an open snapshot keeps the victim's segment. The fill runs with no
+// snapshot, so the store sits at its limit, and the snapshot then opens on the filled tree. Begin cleans nothing, because the snapshot keeps
+// the victim. The commit that follows has no change, so it writes a commit only when its cleaning relocates pages, and it must write none.
+EBDB_TEST(UserCommitUnderPressureRelocatesNothingForSnapshotKeptVictim) {
+	FaultInjectingFileSystem fileSystem(40);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = 16U;
+	config.maximumValueBytes = 2400U;
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("kept", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::string value(config.maximumValueBytes, 'v');
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	RowMap model;
+
+	// 1. Fill until the first filled commit, with no snapshot open. The store is then under pressure, with a victim to clean.
+	ResultStatus status = ResultStatus::ok;
+	std::size_t next = 0;
+	while (next < 4000) {
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		if (status != ResultStatus::ok) {
+			break;
+		}
+		model[key] = value;
+		next += 1;
+	}
+	EBDB_CHECK(status == ResultStatus::filled);
+	EBDB_CHECK(model.size() > 20);
+	EBDB_CHECK(EBDB::Detail::UnderPressure(core));
+	EBDB_CHECK(FewestLivePages(core).has_value());
+
+	// 2. The snapshot holds the filled tree. Begin cleans nothing, and the commit that follows changes nothing, so the store writes no commit.
+	Result<EBDB::Snapshot> opened = created->OpenSnapshot();
+	EBDB_CHECK(opened.IsOk());
+	if (!opened.IsOk()) {
+		return;
+	}
+	std::optional<EBDB::Snapshot> snapshot(std::move(*opened));
+	const uint64 beforeBegin = core.store.LastCommitSequence();
+	const std::size_t usageBefore = core.usageCount;
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(core.store.LastCommitSequence() == beforeBegin);
+	EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+	EBDB_CHECK(core.store.LastCommitSequence() == beforeBegin);
+	EBDB_CHECK(core.usageCount == usageBefore);
+
+	// 3. Close the snapshot. The rows read back as the model, and the storage checks pass.
+	snapshot.reset();
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
 // A store whose reserve is below two segments is refused at open, because cleaning would have no segment of its own.
 EBDB_TEST(ReservedSegmentsBelowTwoAreRefused) {
 	FaultInjectingFileSystem fileSystem(35);
