@@ -1,0 +1,312 @@
+# Broker
+
+The MQTT 3.1.1 broker of VHAL. It accepts client connections, runs their CONNECT handshake, takes their subscriptions, and routes their PUBLISH messages to the clients whose subscriptions match. It runs on one task, uses no heap, and has a fixed pool of clients and subscriptions. The broker is built from a `BrokerBuilder` chain, as the client is built from a `ClientBuilder` chain.
+
+Header: `#include <Protocols/Network/Mqtt/Broker.h>`, with `BrokerBuilder.h` for the builder and `BrokerSubscriptions.h` for the subscription pool. The listener comes from `SocketListener.h`, and the packets from the headers of [Packets](Packets.md).
+
+## Table of Contents
+
+- [What It Is](#what-it-is)
+- [Building a Broker](#building-a-broker)
+- [Poll](#poll)
+- [Connections](#connections)
+- [Subscriptions](#subscriptions)
+- [Routing](#routing)
+- [The Application Side](#the-application-side)
+- [Statistics](#statistics)
+- [A Complete Example](#a-complete-example)
+- [What Comes Next](#what-comes-next)
+
+## What It Is
+
+The broker implements the server side of the MQTT 3.1.1 core:
+
+- CONNECT and CONNACK, with assigned Client Identifiers, takeover of a duplicate identifier, and refusals.
+- The keep-alive, with PINGREQ and PINGRESP, and DISCONNECT.
+- SUBSCRIBE and UNSUBSCRIBE, with the `+` and `#` filters.
+- PUBLISH from clients at QoS 0 and QoS 1, routed to subscribers at QoS 0.
+
+It has no task of its own. The application calls `Poll` from one task, and the broker is not thread-safe. Time comes from the clock that the builder names, so the broker runs with or without an RTOS.
+
+Nothing is allocated. Each client slot holds a connection and a receive buffer of `MaxPacketSize` bytes, one send buffer of the same size is shared by all slots, and the subscriptions are an array sized by `Subscriptions()`. No exception is thrown.
+
+Retained messages, will messages, QoS 1 and QoS 2 to subscribers, session state and authentication are not built yet. [What Comes Next](#what-comes-next) lists them.
+
+## Building a Broker
+
+The broker is a template over a constant expression that returns the builder. The listener and the clock are required, and each other option has a default:
+
+```cpp
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using Broker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&MonotonicMs>()
+		.MaxClients(4U)
+		.MaxPacketSize(256U)
+		.WriteTimeout(1000U)
+		.ConnectTimeout(10000U)
+		.IdleWait(10U)
+		.Subscriptions(16U, 64U);
+}>;
+```
+
+| Call | Default | Sets |
+|------|---------|------|
+| `.Listener<T>()` | None: required | The listener class. `T` must satisfy `Mqtt::Listener` (see [Transports](Transports.md)). `SocketListener<>` is the socket wrapper. |
+| `.Clock<&Fn>()` | None: required | The function that returns the time in milliseconds as `uint32`. The broker takes wrap-safe differences of its values. |
+| `.MaxClients(count)` | 4 | The number of clients served at once. Each one takes a slot. At least 1. |
+| `.MaxPacketSize(bytes)` | 256 | The size of the receive buffer of each slot, and of the shared send buffer. A packet larger than the receive buffer is refused. It holds the whole packet, with its fixed header. |
+| `.WriteTimeout(ms)` | 1000 | The time that one write to a client may take. A write that fails or times out closes that client. |
+| `.ConnectTimeout(ms)` | 10000 | The time a new connection has to send its CONNECT. |
+| `.MaxClientIdentifierLength(bytes)` | 23 | The longest Client Identifier that the broker accepts. The slot stores it, so the size is fixed at compile time. |
+| `.IdleWait(ms)` | 10 | The longest wait of an idle pass of `Poll`. 0 makes an idle pass return at once. |
+| `.Subscriptions(count, maxFilterLength)` | `count` 16, `maxFilterLength` 64 | The subscriptions of all the clients together: `count` entries, each with room for a Topic Filter of `maxFilterLength` bytes. |
+
+The options are read at compile time, so the sizes of the broker are constants of its type. A builder method that is not called leaves its default.
+
+`Subscriptions(0)` gives an empty pool. The pool is then an empty class with no members, and the broker holds it as a `[[no_unique_address]]` member, so it takes no RAM for subscriptions. Every SUBSCRIBE filter is refused with 0x80, and no message matches. `BrokerSubscriptions.h` holds the pool, and `TestBrokerRoute.cpp` checks that an empty pool is an empty class.
+
+A mistake in the chain fails the build. Each message begins with `MQTT: `:
+
+| Mistake | Message |
+|---------|---------|
+| No `.Listener<T>()` | `MQTT: Listener<T>() is missing: give the listener class, for example .Listener<Mqtt::SocketListener<>>()` |
+| A `T` that is not a listener | `MQTT: Listener<T>() needs a type that satisfies Mqtt::Listener: ConnectionType, Accept(timeoutMs) and Close() with the signatures of Listener.h` |
+| No `.Clock<&fn>()` | `MQTT: Clock<&fn>() is missing: the broker reads its time from it, for example .Clock<&NowMs>()` |
+| `.MaxClients(0)` | `MQTT: MaxClients() is below 1: a broker serves at least one client` |
+| `.MaxPacketSize(bytes)` below the smallest CONNECT packet | `MQTT: MaxPacketSize() is below the smallest CONNECT packet, which is 14 bytes` |
+| `.MaxClientIdentifierLength(bytes)` below 23 | `MQTT: MaxClientIdentifierLength() is below 23, the shortest Client Identifier that a server MUST allow (MQTT 3.1.1 section 3.1.3.1)` |
+| `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
+
+The broker does not close its connections in its destructor. Call `Close()` first (see [Poll](#poll)).
+
+## Poll
+
+The application drives the broker by calling `Poll(timeoutMs)` in a loop. `Poll` runs passes until `timeoutMs` has passed on the clock. Each pass does this, in order:
+
+1. **Accept.** When a slot is free, the listener's `Accept` is called once. A connection that arrives takes the free slot, in the state "waiting for CONNECT", and its accept time is kept. With every slot taken, `Accept` is not called.
+2. **Receive.** Each occupied slot is read once, with a timeout of 0. A complete packet is handled, and then released. With no free slot, the first occupied slot's read takes the idle wait instead, so the first read waits.
+3. **Timers.** A slot that is still waiting for CONNECT after `ConnectTimeout` is closed. A connected slot whose keep-alive has run out is closed.
+
+A pass reports whether it handled anything: a connection, a packet or a close. An idle pass makes the next pass wait. The wait is the lesser of the time left in the `Poll` call and `IdleWait`, and it is spent in the listener's `Accept`, or in the first slot's read when no slot is free. An idle broker therefore waits on its listener or its connection instead of spinning. A busy pass does not wait. The first pass of each `Poll` waits only when the previous pass was idle.
+
+`Poll` returns:
+
+| Status | Meaning |
+|--------|---------|
+| `ok` | The time passed. |
+| `busy` | The call is made from the message handler. Nothing is done (see [The Application Side](#the-application-side)). |
+| The listener's error | The listener failed with an error other than timeout and busy, for example `noConnection` when the listener is closed. It is returned at the end of the pass that saw it. |
+
+An error of one client never reaches the caller. A malformed packet, a packet larger than `MaxPacketSize`, a read error, a peer close, a write error or timeout, and a timer that has run out each close only that client. The other clients stay connected, and each close is counted in [Statistics](#statistics).
+
+`Poll(0)` makes exactly one pass, and it does not wait. A loop that calls `Poll(timeoutMs)` needs no sleep, because `Poll` does the waiting itself.
+
+`Close()` closes every connection and the listener, and it returns the listener's status. It returns `busy` when called from the message handler.
+
+`GetClientCount()` returns the number of clients that are connected. A slot that is still waiting for its CONNECT is not a client yet.
+
+## Connections
+
+The rules of the CONNECT handshake follow MQTT 3.1.1 section 3.1, and the order of the checks follows section 3.1.4:
+
+- The first packet of a connection must be CONNECT. Any other first packet closes the connection with no CONNACK (MQTT-3.1.0-1, section 4.8).
+- A malformed CONNECT, a wrong protocol name, or a reserved flag closes the connection with no CONNACK (MQTT-3.1.4-1, section 4.8).
+- A protocol level other than 4 is answered with CONNACK 0x01, and the connection is closed (MQTT-3.1.2-2).
+- An empty Client Identifier with Clean Session 0 is answered with CONNACK 0x02, and the connection is closed (MQTT-3.1.3-8).
+- An empty Client Identifier with Clean Session 1 gets an identifier assigned by the broker (MQTT-3.1.3-6 and MQTT-3.1.3-7). The new client is then served as if it had sent that identifier.
+- A Client Identifier longer than `MaxClientIdentifierLength` is answered with CONNACK 0x02, and the connection is closed (MQTT-3.1.3-9). The default of 23 bytes is the minimum that a server MUST allow (MQTT-3.1.3-5), and the builder refuses a smaller maximum.
+- A CONNECT whose identifier is held by a connected client closes that client's connection first, and then the new connection is accepted (MQTT-3.1.4-2). The closed client gets no packet. The takeover is not counted as an error.
+- A valid CONNECT is answered with CONNACK 0x00 (MQTT-3.1.4-4).
+- A second CONNECT on a connected client is a protocol violation, and the connection is closed (MQTT-3.1.0-2).
+- Authentication is not built yet. Every user name and password is accepted, which section 3.1.4 allows as optional (step 3). A will is parsed, so a malformed one is refused, but no will is published when the connection ends.
+
+**Assigned identifiers.** The text is `auto-` followed by the decimal number of a counter, which starts at 1 and is increased by one for each try. A number whose text a connected client already holds is skipped. The counter is deterministic and uses no randomness. Two empty identifiers therefore get `auto-1` and `auto-2`. The text is at most 15 bytes, within the 23-byte minimum.
+
+**Session Present.** Session Present is 0 for every accepted connection in this part (section 3.2.2.2), and that includes a connection with Clean Session 0. The broker stores no session state, so it has nothing to report. The session store module changes this.
+
+**Connect timeout.** A connection that has not sent CONNECT within `ConnectTimeout` is closed. The spec says "a reasonable amount of time" and gives no number (section 3.1.4, step 1), so the default of 10 seconds is the broker's choice.
+
+**Keep-alive** (MQTT 3.1.2.10). A Keep Alive of K seconds, with K above 0, closes the connection when no complete packet has arrived for 1.5 times K seconds (MQTT-3.1.2-24). A PINGREQ counts as a packet, and it is answered with PINGRESP (section 3.12.4). A Keep Alive of 0 turns the keep-alive off, so the connection is not closed for inactivity.
+
+**DISCONNECT** (section 3.14.4) closes the connection, and nothing is sent. A malformed DISCONNECT is a protocol error.
+
+**Packets that close the connection.** A server must never receive a second CONNECT, CONNACK, PINGRESP, SUBACK or UNSUBACK (section 4.8, MQTT-4.8.0-1). The broker closes the connection when one arrives. It also closes the connection on PUBACK, PUBREC, PUBREL and PUBCOMP, because it sends no QoS 1 or 2 message that they could answer.
+
+## Subscriptions
+
+**SUBSCRIBE** (sections 3.8 and 3.9). The filters of one SUBSCRIBE are handled in order, and one SUBACK answers all of them with the packet identifier of the SUBSCRIBE (MQTT-3.8.4-1, MQTT-3.8.4-2 and MQTT-3.8.4-4). The SUBACK has one return code for each filter, in the same order (MQTT-3.9.3-1). Each code is one of these:
+
+| Code | When |
+|------|------|
+| 0x00 | The subscription is granted at QoS 0. |
+| 0x80 | The filter is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), or it is longer than `maxFilterLength`, or the pool has no free entry. Section 3.8.4 permits a failure code for a subscription (MQTT-3.8.4-5). |
+
+Every grant is QoS 0. Section 3.8.4 allows the server to grant a lower QoS than the one requested, so the broker grants QoS 0 whatever the request. Each refused filter counts once in `subscribeRefusals`.
+
+A filter that is identical to one of the client's own entries replaces that entry, and nothing else changes (MQTT-3.8.4-3). The SUBACK gives 0x00 for it, since the subscription is granted.
+
+**UNSUBSCRIBE** (sections 3.10 and 3.11). Each Topic Filter removes the entry of this client whose filter is equal to it, character by character (MQTT-3.10.4-1). The entries are removed before the UNSUBACK is sent, so no message is routed to a removed filter after it (MQTT-3.10.4-2). The UNSUBACK carries the packet identifier of the UNSUBSCRIBE, and it is sent even when no entry matched (MQTT-3.10.4-4 and MQTT-3.10.4-5). A Topic Filter that is not valid is a malformed packet, and it closes the connection.
+
+**Freeing the entries.** The entries of a client are freed when its slot closes, for any reason. A takeover frees them too, and a client that connects later starts with none.
+
+**Clean Session 0.** A Clean Session 0 connection has no stored session in this part, so its subscriptions live only while it is connected. Section 3.1.2.4 gives the rule that the session store module will implement: the state of a Clean Session 0 client is kept for a later connection. Until that module exists, the state is not kept.
+
+## Routing
+
+**Inbound PUBLISH** (sections 3.3 and 4.3). `PublishPacket::Decode` checks the Topic Name, which must not contain a wildcard and must not be empty (MQTT-3.3.2-2 and MQTT-4.7.3-1). A failure closes the publisher's connection as a protocol error. The message is then handled by its QoS:
+
+- QoS 0 is routed.
+- QoS 1 is acknowledged with a PUBACK that carries its packet identifier (section 4.3.2, MQTT-4.3.2-2). Once that PUBACK is written, the broker has taken ownership of the message, and the message is routed. A PUBACK that cannot be written closes the publisher, and the message is not routed.
+- QoS 2 closes the connection, and it is counted in `closedByQualityOfServiceTwo`. The QoS 2 module adds the PUBREC, PUBREL and PUBCOMP exchange.
+
+**Forwarding.** A message is routed to each matching client at the lower of its own QoS and the QoS granted to the subscription (MQTT-3.8.4-6). Since every grant is QoS 0, every forwarded message is QoS 0. A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+
+**Retained messages** are not stored yet. The RETAIN flag of an inbound message is ignored, and a retained message is routed as an ordinary one.
+
+**One copy per client.** A client that matches receives one copy of a message, even when several of its filters match (section 3.3.5 allows one copy for each matching subscription, and the broker sends one). The publisher is a client like the others. It receives its own message when one of its filters matches, since version 3.1.1 has no "no local" option. A filter that starts with a wildcard does not match a topic that starts with `$`, as the matcher of `Topic.h` gives.
+
+**Writes.** The head of the message, which is the fixed header and the topic, is encoded once into the shared send buffer. Each subscriber gets the head, and then the payload, which is written straight from the publisher's receive buffer. A write that fails or times out closes that subscriber only, and routing goes on for the rest. The publisher's buffer stays valid until routing is done, even when the publisher is itself closed by a failed write to its own subscription.
+
+**Size limit.** The whole packet, with its fixed header, is at most `MaxPacketSize` bytes. A larger inbound PUBLISH is refused by the receiver and closes its publisher as a protocol error. A larger message from the application is refused by `Publish` with `outOfRange`. With the default of 256 bytes, the largest payload of a PUBLISH to a topic of one byte is 250 bytes.
+
+## The Application Side
+
+**SetMessageHandler.** `SetMessageHandler(handler)` sets the handler that sees every PUBLISH a client sends. The handler is a `Callback::Function<void(const Broker::Message&)>`, with the same rules as the client's handlers: a function, or a lambda that captures no object that owns a resource. The handler is called after the PUBLISH is accepted and its PUBACK is written, and before the message is routed. An empty handler sees nothing.
+
+**Broker::Message** has these fields:
+
+| Field | Meaning |
+|-------|---------|
+| `topic` | The Topic Name, as a view into the publisher's receive buffer. |
+| `payload` | The payload, as a span of the same buffer. |
+| `quality` | The QoS of the PUBLISH that the client sent. |
+| `retain` | The RETAIN flag that the client sent. |
+| `clientIdentifier` | The Client Identifier of the publisher. |
+
+The views are valid only during the call. A handler that needs a message later copies its bytes.
+
+**Publish** sends a message from the application to every client with a matching subscription. It is sent at QoS 0 with RETAIN 0, and it is routed like a message from a client. The topic must be a Topic Name, and the whole packet must fit in `MaxPacketSize`. `Publish` returns `invalidData` for a topic that is not a Topic Name, and `outOfRange` for a packet that is too large. A subscriber whose write fails is closed, and the other subscribers still get the message, so the result is `ok` then.
+
+**Inside the handler.** While the handler runs, the broker is in dispatch:
+
+| Call from a handler | Result |
+|---------------------|--------|
+| `Publish` | Allowed. Its message is routed first, and the inbound message is routed after the handler returns. |
+| `SetMessageHandler` | Allowed. |
+| `Poll`, `Close` | `busy`. Nothing is closed and nothing is read. A `Poll` would read the publisher's held packet, and a `Close` would free the slot whose buffer the message is in. Both are allowed again after the handler. |
+
+## Statistics
+
+`GetStatistics()` returns a copy of the counts. Each outcome is counted once:
+
+| Counter | Counts |
+|---------|--------|
+| `accepted` | A CONNECT that got CONNACK 0x00. |
+| `refused` | A CONNECT that got a non-zero CONNACK, and was closed. |
+| `closedByProtocolError` | A protocol violation, a malformed or oversize packet, or an acknowledgement that this part does not take. |
+| `closedByTimeout` | The connect timeout, or the keep-alive timeout. |
+| `closedByPeer` | The peer closed the connection. |
+| `closedByTransportError` | A read error other than the above, or a write that failed or timed out. |
+| `closedByQualityOfServiceTwo` | A PUBLISH at QoS 2. |
+| `messagesReceived` | A PUBLISH from a client that was accepted, and routed. |
+| `messagesDelivered` | One message written in full to one subscriber. The publisher counts too, when it matches. |
+| `subscribeRefusals` | One Topic Filter of a SUBSCRIBE that got 0x80. |
+
+A DISCONNECT, the takeover of a duplicate identifier and `Close()` are not errors, and they are not counted. A message from the application is not counted in `messagesReceived`, but each subscriber it reaches is counted in `messagesDelivered`.
+
+## A Complete Example
+
+The example serves clients over TCP on port 1883. The adapter is the port's listener adapter, and the application owns it. The handler reacts to a setpoint topic, and the loop publishes one reading and then polls. The clock is a function the application writes, and it reads the system's millisecond count in the same way as the [client's example](Client.md#a-complete-example).
+
+```cpp
+#include <Adapter/SocketListenerAdapter.h>
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+// The clock of the broker, in milliseconds. System::GetMs() counts 64 bits, and the broker takes the low 32. The low 32 bits wrap about
+// every 49 days, and the broker's differences are wrap-safe.
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// The application's handling of a setpoint. Its definition belongs to the application.
+void ApplySetpoint(uint8 value);
+
+
+using Broker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&MonotonicMs>()
+		.MaxClients(4U)
+		.Subscriptions(4U, 32U);
+}>;
+
+
+// Binds the port, serves the clients, and publishes one reading per loop. It returns the first error, after the broker is closed.
+ResultStatus RunSensorBroker(SocketListenerAdapter& adapter) {
+	SocketListenerAdapter::Parameters parameters;
+	parameters.port = 1883U;
+	ResultStatus status = adapter.SetParameters(parameters);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	Mqtt::SocketListener<> listener(adapter);
+	Broker broker(listener);
+
+	// The handler captures nothing. Its message views are valid only during the call.
+	broker.SetMessageHandler([](const Broker::Message& message) {
+		if (message.topic == "sensor/kitchen/setpoint" && !message.payload.empty()) {
+			ApplySetpoint(message.payload[0]);
+		}
+	});
+
+	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
+	while (true) {
+		status = broker.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+		if (status == ResultStatus::ok) {
+			status = broker.Poll(1000U);
+		}
+
+		if (status != ResultStatus::ok) {
+			static_cast<void>(broker.Close());
+			return status;
+		}
+	}
+}
+```
+
+The handler does the reaction, and the application's `Publish` sends the reading. `Poll` waits up to 1000 ms per call, so the loop needs no sleep. Code that the library ships and that must run with or without an RTOS sleeps with `System::DelayMs`. RTOS-only code sleeps with `OS::RTOS::Sleep`, and never with `vTaskDelay`.
+
+## What Comes Next
+
+The broker core is the first part of issue #163. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
+
+- Retained messages.
+- Will messages.
+- QoS 1 and QoS 2 to subscribers, with the granted QoS.
+- The session store, with persistent sessions and the offline queue.
+- Authentication and authorization hooks.
+- MQTT 5.0 clients, and shared subscriptions.
+- `$SYS` statistics, a WebSocket listener and an EBDB session store.
