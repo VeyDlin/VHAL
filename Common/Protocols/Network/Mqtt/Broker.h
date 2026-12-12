@@ -36,7 +36,8 @@
 //   - A Client Identifier longer than MaxClientIdentifierLength is answered with CONNACK 0x02 and the connection is closed (MQTT-3.1.3-9).
 //     The default of 23 bytes is the minimum a server MUST allow (MQTT-3.1.3-5), and the builder refuses a smaller maximum.
 //   - A Client Identifier that the client chose and that begins with "auto-" (assignedIdentifierPrefix) is answered with CONNACK 0x02 and the
-//     connection is closed. Section 3.1.3.1 lets the server reject an identifier, and the assigned identifiers are the broker's own namespace.
+//     connection is closed (MQTT-3.1.3-9). The server MUST allow only identifiers of letters and digits (MQTT-3.1.3-5), and the hyphen puts
+//     these outside that set, so refusing them is allowed. The assigned identifiers are the broker's own namespace.
 //     An empty identifier still gets an assigned one, as below.
 //   - A CONNECT whose identifier is already held by a connected client closes that client's connection first, then the new one is
 //     accepted (MQTT-3.1.4-2). The closed client gets no packet. The takeover is not counted in Statistics.
@@ -777,7 +778,8 @@ private:
 			return;
 		} else if (connect.clientIdentifier.starts_with(assignedIdentifierPrefix)) {
 			// The namespace of the assigned identifiers is the broker's. A client that chooses one of them could take over the client that holds
-			// it, or get its namespace under TopicPrefixAuthorizer, so the server rejects the identifier (MQTT 3.1.1 section 3.1.3.1).
+			// it, or get its namespace under TopicPrefixAuthorizer, so the server rejects the identifier (MQTT-3.1.3-9). The hyphen puts it outside
+			// the letters and digits that a server MUST allow (MQTT-3.1.3-5).
 			RefuseConnection(index, ConnectReturnCode::IdentifierRejected);
 			return;
 		} else {
