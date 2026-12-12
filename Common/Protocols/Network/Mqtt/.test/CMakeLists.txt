@@ -10,7 +10,8 @@ vhal_declared(Test*.cpp
   TestSubscribePacket.cpp
   TestPacketReceiver.cpp
   TestListener.cpp
-  TestClient.cpp)
+  TestClient.cpp
+  TestBroker.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -27,6 +28,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -105,6 +107,16 @@ vhal_test(TestListener.cpp
 # refused, the keep-alive at its time and not before, PINGRESP and a missing PINGRESP, the clock wrapping during a keep-alive wait,
 # Disconnect, a peer close, a packet over MaxPacketSize, and the write timeout.
 vhal_test(TestClient.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker core over FakeListener and a fake clock: the accept limit, the CONNACK codes and the CONNECT rules (level 3, the empty and the long
+# identifiers, the assigned identifiers, the takeover, a first or second packet that is wrong), the connect timeout, the keep-alive at 1.5 times
+# its Keep Alive and not before, PINGREQ, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot, Poll(0), the idle wait as
+# the timeout of Accept and Read, the clock wrapping during a keep-alive, the statistics, Close(), and the write and read errors.
+vhal_test(TestBroker.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
