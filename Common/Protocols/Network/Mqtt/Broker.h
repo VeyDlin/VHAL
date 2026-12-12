@@ -81,6 +81,12 @@
 //   messagesReceived            a PUBLISH from a client that was accepted, and routed
 //   messagesDelivered           one message written to one subscriber in full (the publisher counts too, when it matches)
 //   subscribeRefusals           one Topic Filter of a SUBSCRIBE that got 0x80
+// With a store (RetainedStatistics), also:
+//   retainedStored              a retained message kept, new or replacing an older one of its topic
+//   retainedDeleted             a retained message removed by an empty payload
+//   retainedStoreMisses         a retained message the store refused (filled, outOfRange)
+//   retainedSent                a retained message written to a subscriber in full
+//   retainedSkipped             a retained message too large for MaxPacketSize, not sent
 // A DISCONNECT, the takeover of a duplicate identifier and Close() are not errors, and are not counted.
 //
 // Subscriptions (MQTT 3.1.1 sections 3.8, 3.9, 3.10 and 3.11). The pool (BrokerSubscriptions.h) holds the subscriptions of all the clients,
@@ -102,8 +108,14 @@
 // acknowledged with PUBACK, carrying its packet identifier (section 4.3.2, MQTT-4.3.2-2), and then routed: once the PUBACK is written, the
 // server has taken ownership of the message. A QoS 2 message closes the connection and is counted (closedByQualityOfServiceTwo).
 // The message is routed at the lower of its QoS and the QoS granted to each subscription (MQTT-3.8.4-6). With the grant at 0, that is
-// always QoS 0. The RETAIN flag is not stored: retained messages are a later module, so a retained message is routed as an ordinary one.
-// A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+// always QoS 0. A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+//
+// Retained messages (MQTT 3.1.1 section 3.3.1.3), when the builder has Retained<Store>(). A PUBLISH with RETAIN 1 is kept in the store, and it
+// replaces the older message of its topic (MQTT-3.3.1-5). An empty payload removes that message, and the PUBLISH is still routed
+// (MQTT-3.3.1-10 and MQTT-3.3.1-11). The store is filled before the handler is called. When a SUBSCRIBE is answered, each granted filter gets
+// the stored messages that match it, after its SUBACK, with RETAIN 1 (MQTT-3.3.1-6, MQTT-3.3.1-8, MQTT-3.8.4-3). A refused filter gets none.
+// A store that refuses a message counts it as a store miss (RetainedStore.h). A message that does not fit MaxPacketSize is skipped and counted.
+// Without a store, the RETAIN flag is ignored, and a retained message is routed as an ordinary one.
 //
 // Each client that matches receives one copy of a message, even when several of its filters match. MQTT-3.3.5-1 asks for delivery at the
 // maximum QoS of all the matching subscriptions, and section 3.3.5 allows one further copy for each additional matching subscription, so
@@ -132,6 +144,7 @@
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/PacketReceiver.h>
 #include <Protocols/Network/Mqtt/PublishPacket.h>
+#include <Protocols/Network/Mqtt/RetainedStore.h>
 #include <Protocols/Network/Mqtt/SubscribePacket.h>
 #include <Protocols/Network/Mqtt/Topic.h>
 #include <Utilities/Callback/Function.h>
@@ -145,18 +158,43 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 
 namespace Mqtt {
 
 
+// The counts of the retained messages (MQTT 3.1.1 section 3.3.1.3). They are in Statistics only when the broker has a store, so a broker without
+// one has the same size as before the module. BrokerRetainedStatistics picks the struct, and the empty one has no members.
+struct RetainedStatistics {
+	uint32 retainedStored = 0U;
+	uint32 retainedDeleted = 0U;
+	uint32 retainedStoreMisses = 0U;
+	uint32 retainedSent = 0U;
+	uint32 retainedSkipped = 0U;
+};
+
+
+struct NoRetainedStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerRetainedStatistics = std::conditional_t<Enabled, RetainedStatistics, NoRetainedStatistics>;
+
+
+// True when the builder of a broker has a retained store, that is, when Retained<Store>() was called.
+template <typename BuilderType>
+inline constexpr bool BrokerHasRetainedStore = !std::is_same_v<typename BuilderType::RetainedStoreType, NoRetainedStore>;
+
+
 template <auto build>
 class Broker {
 public:
 	// The counts of the outcomes of the connections, the messages and the subscriptions. Each close is counted once, as the comment of the
-	// file gives.
-	struct Statistics {
+	// file gives. With a retained store, the counts of the retained messages are added to these (RetainedStatistics).
+	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -186,6 +224,8 @@ private:
 	using BuilderType = decltype(build());
 	using ListenerType = typename BuilderType::ListenerType;
 	using ConnectionType = typename ListenerType::ConnectionType;
+	using RetainedStoreType = typename BuilderType::RetainedStoreType;
+	static constexpr bool retainedEnabled = BrokerHasRetainedStore<BuilderType>;
 
 	static constexpr BuilderType builder = build();
 	static constexpr bool checked = BuilderType::Check();
@@ -253,6 +293,9 @@ private:
 	// The subscriptions of all the clients (BrokerSubscriptions.h). Without Subscriptions() it is an empty class, and it takes no space.
 	[[no_unique_address]] SubscriptionPoolType subscriptions{};
 
+	// The retained messages (RetainedStore.h). Without Retained<Store>() it is the empty NoRetainedStore, and the broker never calls it.
+	[[no_unique_address]] RetainedStoreType retained{};
+
 	// The handler of SetMessageHandler, and whether it is running. Poll and Close return busy while it runs (see the comment of the file).
 	Callback::Function<void(const Message&)> messageHandler{};
 	bool dispatching = false;
@@ -277,9 +320,23 @@ public:
 	// Name (MQTT 3.3.2, MQTT-3.3.2-2), and the whole packet must fit in MaxPacketSize, as a message from a client does. Returns invalidData for a
 	// topic that is not a Topic Name, and outOfRange for a packet that is too large. A subscriber whose write fails is closed, and the others
 	// still get the message, so the result is ok then. The handler may call it, since the send buffer is free while a handler runs.
-	ResultStatus Publish(std::string_view topic, std::span<const uint8> payload) {
+	// With retain set and a retained store built in, the message is kept as the retained message of its topic, as a PUBLISH from a client with
+	// RETAIN 1 is (MQTT-3.3.1-5). An empty payload removes the topic's message (MQTT-3.3.1-10). The message is stored only when it fits, so a refused
+	// packet leaves the store as it was. A store that refuses the message counts a store miss, and the message is still routed.
+	ResultStatus Publish(std::string_view topic, std::span<const uint8> payload, bool retain = false) {
 		if (!Topic::IsValidName(topic)) {
 			return ResultStatus::invalidData;
+		}
+
+		ResultStatus fits = CheckMessageSize(topic, payload);
+		if (fits != ResultStatus::ok) {
+			return fits;
+		}
+
+		if constexpr (retainedEnabled) {
+			if (retain) {
+				StoreRetained(topic, payload, QualityOfService::AtMostOnce);
+			}
 		}
 
 		return RouteMessage(topic, payload);
@@ -656,7 +713,8 @@ private:
 	//   1: PUBACK with its packet identifier is written, which is the server taking ownership of the message (section 4.3.2), and then it is
 	//      routed. A PUBACK that cannot be written closes the publisher, and the message is not routed.
 	//   2: the connection is closed and counted. The QoS 2 module adds PUBREC, PUBREL and PUBCOMP here.
-	// The message is accepted once its PUBACK is written, and it is counted. The handler sees it before it is routed, so a Publish from the
+	// The message is accepted once its PUBACK is written, and it is counted. A retained message is stored at that point, before the handler, so
+	// the store holds the messages in the order they were accepted. The handler sees the message before it is routed, so a Publish from the
 	// handler is routed first. The publisher's receive buffer holds the topic and the payload until this returns.
 	void HandlePublish(std::size_t index) {
 		const Packet& packet = slots[index].receiver.GetPacket();
@@ -687,6 +745,12 @@ private:
 		}
 
 		statistics.messagesReceived++;
+		if constexpr (retainedEnabled) {
+			if (publish.retain) {
+				StoreRetained(publish.topic, publish.payload, publish.quality);
+			}
+		}
+
 		Message message;
 		message.topic = publish.topic;
 		message.payload = publish.payload;
@@ -719,19 +783,14 @@ private:
 	// that client only, and the routing goes on. The publisher is a client like the others. It returns outOfRange, and writes nothing, when the
 	// whole packet would be larger than MaxPacketSize.
 	ResultStatus RouteMessage(std::string_view topic, std::span<const uint8> payload) {
+		ResultStatus fits = CheckMessageSize(topic, payload);
+		if (fits != ResultStatus::ok) {
+			return fits;
+		}
+
 		PublishPacket outgoing;
 		outgoing.topic = topic;
 		outgoing.payload = payload;
-
-		Result<uint32> remainingLength = outgoing.GetRemainingLength(version);
-		if (remainingLength.IsErr()) {
-			return remainingLength.Error();
-		}
-
-		if (FixedHeader::GetEncodedSize(remainingLength.Value()) + static_cast<std::size_t>(remainingLength.Value()) > maxPacketSize) {
-			return ResultStatus::outOfRange;
-		}
-
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		ResultStatus status = outgoing.EncodeHead(version, writer);
 		if (status != ResultStatus::ok) {
@@ -758,6 +817,92 @@ private:
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+	// The whole packet of a message at QoS 0 is at most MaxPacketSize bytes, with its fixed header, so a subscriber takes it as the broker took it.
+	// It returns outOfRange for a larger message, and the error of GetRemainingLength for one that a packet cannot carry.
+	ResultStatus CheckMessageSize(std::string_view topic, std::span<const uint8> payload) const {
+		PublishPacket outgoing;
+		outgoing.topic = topic;
+		outgoing.payload = payload;
+		Result<uint32> remainingLength = outgoing.GetRemainingLength(version);
+		if (remainingLength.IsErr()) {
+			return remainingLength.Error();
+		}
+
+		if (FixedHeader::GetEncodedSize(remainingLength.Value()) + static_cast<std::size_t>(remainingLength.Value()) > maxPacketSize) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Keeps the retained message of a PUBLISH, or removes the topic's message when the payload is empty (MQTT-3.3.1-5, MQTT-3.3.1-10, and
+	// MQTT-3.3.1-11). A store that refuses the message counts a miss. The spec lets a server drop a QoS 0 message that it cannot keep, and the
+	// older message of the topic goes with it (MQTT-3.3.1-7). It does not let a server drop a QoS 1 message (MQTT-3.3.1-5), so a store must be
+	// sized for the QoS 1 messages that it gets (RetainedStore.h, rule 5). The message is routed in either case.
+	void StoreRetained(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) {
+		std::size_t countBefore = retained.GetCount();
+		ResultStatus status = retained.Store(topic, payload, quality);
+		if (status != ResultStatus::ok) {
+			statistics.retainedStoreMisses++;
+		} else if (payload.empty()) {
+			if (retained.GetCount() < countBefore) {
+				statistics.retainedDeleted++;
+			}
+		} else {
+			statistics.retainedStored++;
+		}
+	}
+
+
+	// Sends the retained messages that match a filter the slot was granted, in the order that the store holds them (MQTT-3.3.1-6 and
+	// MQTT-3.8.4-3). It returns false when a write failed, and the slot is then closed.
+	bool SendRetainedMatching(std::size_t index, std::string_view filter) {
+		std::size_t count = retained.GetCount();
+		for (std::size_t position = 0U; position < count; position++) {
+			RetainedMessage message = retained.Get(position);
+			if (Topic::Matches(filter, message.topic) && !SendRetainedMessage(index, message)) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+
+	// Sends one retained message to a slot. The message goes at QoS 0, since every grant is QoS 0 (MQTT-3.8.4-6), with RETAIN 1, since it is sent
+	// because of a new subscription (MQTT-3.3.1-8). A message whose whole packet does not fit MaxPacketSize is skipped and counted. A write that
+	// fails closes the slot, and the return value is false then.
+	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message) {
+		if (CheckMessageSize(message.topic, message.payload) != ResultStatus::ok) {
+			statistics.retainedSkipped++;
+			return true;
+		}
+
+		PublishPacket outgoing;
+		outgoing.topic = message.topic;
+		outgoing.payload = message.payload;
+		outgoing.retain = true;
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = outgoing.EncodeHead(version, writer);
+		if (status == ResultStatus::ok) {
+			status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		}
+
+		if (status == ResultStatus::ok && !message.payload.empty()) {
+			status = Send(index, message.payload);
+		}
+
+		if (status != ResultStatus::ok) {
+			CloseSlot(index, CloseCause::transportError);
+			return false;
+		}
+
+		statistics.retainedSent++;
+		return true;
 	}
 
 
@@ -802,6 +947,17 @@ private:
 
 		if (status != ResultStatus::ok) {
 			CloseSlot(index, CloseCause::transportError);
+			return;
+		}
+
+		// The retained messages follow the SUBACK (MQTT-3.8.4-3). A filter that was granted has an entry, and a refused one has none, so only the
+		// granted filters get their messages. The subscribe view is still valid: the packet is held until this handler returns.
+		if constexpr (retainedEnabled) {
+			for (Subscription subscription : subscribe.subscriptions) {
+				if (subscriptions.FindEntry(index, subscription.filter) != nullptr && !SendRetainedMatching(index, subscription.filter)) {
+					return;
+				}
+			}
 		}
 	}
 

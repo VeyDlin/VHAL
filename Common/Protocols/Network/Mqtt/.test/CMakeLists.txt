@@ -14,7 +14,8 @@ vhal_declared(Test*.cpp
   TestClientSubscribe.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
-  TestRetainedStore.cpp)
+  TestRetainedStore.cpp
+  TestBrokerRetained.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -152,6 +153,16 @@ vhal_test(TestBrokerRoute.cpp
 # The retained store: the RetainedStore concept at compile time with a type that misses each member, MemoryRetainedStore with a store, a
 # replace and a delete that keep the indices dense, a full store, a topic and a payload one byte too large, Clear, and the views after a replace.
 vhal_test(TestRetainedStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's retained messages over FakeListener and a fake clock with a RAM store: a retained PUBLISH stored and sent to a later subscriber
+# with RETAIN 1 (bytes checked), an established subscriber with RETAIN 0, an empty payload that deletes and is still routed, a wildcard, $SYS
+# that # does not get, a refused filter, a replaced subscription, a full store that routes and counts the miss, a message larger than
+# MaxPacketSize that is skipped, the application's Publish with retain, the statistics, a broker without a store, and the size of that broker.
+vhal_test(TestBrokerRetained.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

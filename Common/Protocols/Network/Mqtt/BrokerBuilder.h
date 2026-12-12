@@ -7,11 +7,17 @@
 // The listener changes the type of the builder, because the broker's connection type is a template argument. The clock is a function
 // pointer, which is a template argument too, so the broker's time source is known at compile time. The numbers are kept in BrokerSettings.
 //
-// A later module (QoS 1 and 2, retained messages, the will, a session store, authentication) is added the same way: one flag in BrokerSettings,
-// one builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
+// The retained store changes the type of the builder in the same way (Retained<Store>()). Without it the store is NoRetainedStore, an empty class,
+// and the broker keeps no retained messages. The store is held by value, and the broker builds it with no argument, so a user's store reaches
+// its storage through a static object. A store that must be given its storage at run time needs a constructor argument, and this form cannot
+// hold it: the broker would need a reference form, which is not built.
+//
+// A later module (QoS 1 and 2, the will, a session store, authentication) is added the same way: one flag in BrokerSettings or one type, one
+// builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
 #include <Protocols/Network/Mqtt/Listener.h>
+#include <Protocols/Network/Mqtt/RetainedStore.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
@@ -59,13 +65,17 @@ struct BrokerSettings {
 };
 
 
-// The builder itself. ListenerKind is void until Listener<T>() is called, and ClockFn is nullptr until Clock<Fn>() is called. Each method
-// returns the builder with one part changed, so a chain of calls is built at compile time and nothing is stored at run time.
-template <typename ListenerKind = void, uint32 (*ClockFn)() = nullptr>
+// The builder itself. ListenerKind is void until Listener<T>() is called, ClockFn is nullptr until Clock<Fn>() is called, and RetainedKind is
+// NoRetainedStore until Retained<Store>() is called. Each method returns the builder with one part changed, so a chain of calls is built at
+// compile time and nothing is stored at run time.
+template <typename ListenerKind = void, uint32 (*ClockFn)() = nullptr, typename RetainedKind = NoRetainedStore>
 class BrokerBuilder {
 public:
 	// The listener type that the broker accepts its connections from. void until Listener<T>() is called.
 	using ListenerType = ListenerKind;
+
+	// The store type of the retained messages. NoRetainedStore until Retained<Store>() is called.
+	using RetainedStoreType = RetainedKind;
 
 	// The clock that the broker reads its time from, in milliseconds. nullptr until Clock<Fn>() is called.
 	static constexpr uint32 (*clockFunction)() = ClockFn;
@@ -86,17 +96,27 @@ public:
 	// The listener class. Mqtt::Listener (Listener.h) names the members it needs: ConnectionType, Accept and Close, with the signatures of
 	// that file. A type that does not have them is refused here with the message below.
 	template <typename Type>
-	constexpr BrokerBuilder<Type, ClockFn> Listener() const {
+	constexpr BrokerBuilder<Type, ClockFn, RetainedKind> Listener() const {
 		Require<"MQTT: Listener<T>() needs a type that satisfies Mqtt::Listener: ConnectionType, Accept(timeoutMs) and Close() with the signatures of Listener.h">(
 			Mqtt::Listener<Type>);
-		return BrokerBuilder<Type, ClockFn>(settings);
+		return BrokerBuilder<Type, ClockFn, RetainedKind>(settings);
 	}
 
 
 	// The clock: a function that returns milliseconds as uint32. The broker takes wrap-safe differences of its values (Ticks.h). Required.
 	template <uint32 (*Fn)()>
-	constexpr BrokerBuilder<ListenerKind, Fn> Clock() const {
-		return BrokerBuilder<ListenerKind, Fn>(settings);
+	constexpr BrokerBuilder<ListenerKind, Fn, RetainedKind> Clock() const {
+		return BrokerBuilder<ListenerKind, Fn, RetainedKind>(settings);
+	}
+
+
+	// The retained messages (MQTT 3.1.1 section 3.3.1.3): the broker keeps them in Store, which is held by value. The type must satisfy
+	// Mqtt::RetainedStore (RetainedStore.h), and MemoryRetainedStore.h is the RAM store. Without this call the module is off.
+	template <typename Store>
+	constexpr BrokerBuilder<ListenerKind, ClockFn, Store> Retained() const {
+		Require<"MQTT: Retained<T>() needs a type that satisfies Mqtt::RetainedStore: Store, GetCount, Get and Clear with the signatures of RetainedStore.h">(
+			Mqtt::RetainedStore<Store>);
+		return BrokerBuilder<ListenerKind, ClockFn, Store>(settings);
 	}
 
 

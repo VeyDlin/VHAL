@@ -28,8 +28,8 @@
 //
 // The views of Get are valid until the next Store or Clear. A store that keeps the views' bytes elsewhere must copy them on each call.
 //
-// A user's store is a class with these members, written the same way as MemoryRetainedStore.h. Its state can be a reference to storage that
-// the user owns, such as a flash block shared with other code:
+// A user's store is a class with these members, written the same way as MemoryRetainedStore.h. The broker holds the store by value and builds
+// it with no argument, so the storage that the store uses is reached through a static object, not through a constructor argument:
 //
 //   class FlashRetainedStore {
 //   public:
