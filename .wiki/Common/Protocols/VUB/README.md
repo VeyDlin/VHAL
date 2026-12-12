@@ -522,21 +522,27 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| (a) packet link only | 388 | 444 | 388 | 444 |
+| (a) packet link only | 372 | 444 | 392 | 444 |
 | (b) stream link, COBS | 504 | 352 | 524 | 352 |
-| (c) (b) + CRC-16/MODBUS, default engine (bitwise) | 676 | 388 | 688 | 388 |
-| (b) with CRC-16, nothing else | 676 | 388 | 688 | 388 |
-| (b) with CRC-16, SendQueue(4) and CountDrops() | 888 | 560 | 1160 | 560 |
-| (d) (b) + CRC-16/MODBUS, table engine named | 1180 | 388 | 1192 | 388 |
-| (e) stream link, length prefix 1, CRC-8 bitwise | 604 | 400 | 616 | 400 |
-| (f) stream link, gap framing, CRC-16 table | 2292 | 1444 | 2108 | 1444 |
+| (c) (b) + CRC-16/MODBUS, default engine (bitwise) | 692 | 388 | 700 | 388 |
+| (b) with CRC-16, nothing else | 692 | 388 | 700 | 388 |
+| (b) with CRC-16, SendQueue(4) and CountDrops() | 904 | 560 | 1176 | 560 |
+| (d) (b) + CRC-16/MODBUS, table engine named | 1196 | 388 | 1204 | 388 |
+| (e) stream link, length prefix 1, CRC-8 bitwise | 792 | 400 | 804 | 400 |
+| (f) stream link, gap framing, CRC-16 table | 2288 | 1444 | 2120 | 1444 |
 | (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3340 | 780 | 3876 | 780 |
 | (h) (g) with the in-order option | 3616 | 920 | 4184 | 920 |
 | (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2796 | 572 | 3284 | 572 |
 | (i) sessionless, COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 1884 | 564 | 2272 | 564 |
-| breakdown of (i): the same without VUB::ReliableOf | 656 | 388 | 660 | 388 |
-| (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1400 | 456 | 1740 | 456 |
+| breakdown of (i): the same without VUB::ReliableOf | 672 | 388 | 672 | 388 |
+| (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1404 | 456 | 1748 | 456 |
 | (k) (g) + VUB::KeepAlive (default times) | 4192 | 808 | 4744 | 808 |
+
+The rows are built at `-Os`, where `CopyBytes` (`Utilities/Buffer/CopyBytes.h`) is a call to the C library's `memcpy`. A build at `-O2`
+or `-O3` gets its word copy instead, which is 160 to 180 bytes more text, once per image. Row (e) carries the span receive path of the
+length prefix: the drain hands each contiguous run of the ring to the framing, and the framing copies its payload runs in one block (see
+[LengthPrefix](Framing/LengthPrefix)). That path is about 190 bytes of text, and only a chain with the length prefix has it: row (b) and
+the COBS chains take the bytes one at a time, as before.
 
 The stage 4 rows Z1 to Z7 (design 10.3) are measured against the baseline named in each row: Z1 against the same link with no address
 (row (b) with CRC-16 and nothing else), Z2 against Z1, Z3 against Z2, Z4 against Z1 with width 1, Z5 against two single-link stacks of
@@ -547,13 +553,13 @@ time and a smaller table than the built-in block. The rows are `ConfigZ.cpp` wit
 
 | Stage 4 row | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| (Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS | 424 | 68 | 412 | 68 |
-| (Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000) | 288 | 32 | 344 | 32 |
-| (Z3) Z2 + ReliableOf<40,1,true,4> | 3040 | 676 | 3632 | 676 |
-| (Z4) width 12, Address<12,1> | 124 | 108 | 120 | 108 |
-| (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2696 | 924 | 3092 | 924 |
-| (Z6) block A of design 2.4 | 88 | -8 | 72 | -8 |
-| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1364 | 48 | 1652 | 48 |
+| (Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS | 428 | 68 | 412 | 68 |
+| (Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000) | 292 | 32 | 344 | 32 |
+| (Z3) Z2 + ReliableOf<40,1,true,4> | 3016 | 676 | 3620 | 676 |
+| (Z4) width 12, Address<12,1> | 128 | 108 | 120 | 108 |
+| (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2680 | 924 | 3080 | 924 |
+| (Z6) block A of design 2.4 | 76 | -8 | 72 | -8 |
+| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1336 | 48 | 1644 | 48 |
 
 On Cortex-M0+, the text of rows (g), (i) and (k) can move by 4 bytes with the link order of two functions. The functions themselves keep
 their sizes: the padding between two of them depends on the order the linker places them in.
@@ -600,8 +606,8 @@ link with the default ring of 256 bytes. A stack that sets `ReceiveRing` smaller
 stack built with `Sessionless()`, which drops the sync, the boot value, the resync requests and the tags: on the M4 it is 1884 bytes of
 text and 564 bytes of RAM, on the M0+ 2272 bytes of text and 564 bytes of RAM.
 
-The breakdown row shows where the text goes: without `VUB::ReliableOf`, configuration (i) is 656 bytes of text on the M4, and the layer
-adds 2140 bytes. The layer carries sequence numbers with sessions and a sync, a window, the owed acknowledgements, retries with timeouts,
+The breakdown row shows where the text goes: without `VUB::ReliableOf`, configuration (i) is 672 bytes of text on the M4, and the layer
+adds 2124 bytes. The layer carries sequence numbers with sessions and a sync, a window, the owed acknowledgements, retries with timeouts,
 and outcome reporting (see [VUB::Reliable](Layer/Reliable)). The measurement gives the size of the layer as a whole; it does not split
 the layer's code further.
 
