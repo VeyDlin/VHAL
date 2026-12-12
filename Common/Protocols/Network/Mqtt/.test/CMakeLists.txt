@@ -23,6 +23,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PacketReceiver.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Listener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -95,3 +96,9 @@ vhal_test(TestListener.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The client builder: a snippet per error (no transport, no clock, a type that is not a transport, a packet below the CONNECT minimum).
+vhal_fail(BuilderErrors INCLUDES
+  "${VHAL_ROOT}/Common"
+  "${VHAL_TEST_DIR}/shim"
+  "${VHAL_ROOT}/Periphery")
