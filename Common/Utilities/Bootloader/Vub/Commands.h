@@ -6,8 +6,8 @@
 #include <cstddef>
 
 
-// The bootloader's commands on VUB Requests: the ids, the bodies and the replies of the device and of the host. The command ids are the
-// codes of the packet protocol, so a command keeps its code. Every reply carries the core's BootloaderStatus (the wire values are kept).
+// The bootloader's commands on VUB Requests: the ids, the bodies and the replies of the device and of the host. The command ids are
+// fixed, so a command keeps its code. Every reply carries the core's BootloaderStatus (the wire values are kept).
 // The request and reply bodies are little-endian, as the VUB bodies are.
 namespace VubBootloader {
 
