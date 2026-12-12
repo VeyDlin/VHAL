@@ -1464,7 +1464,7 @@ private:
 
 
 	// The index of an identifier in the slot's in-flight table, or the count of the table when it is not there.
-	static std::size_t FindInFlight(const InFlightStorageType& table, uint16 identifier) {
+	static std::size_t FindInFlight(const InFlightStorageType& table, uint16 identifier) requires qualityOfServiceEnabled {
 		for (std::size_t position = 0U; position < table.count; position++) {
 			if (table.identifiers[position] == identifier) {
 				return position;
@@ -1501,7 +1501,7 @@ private:
 
 	// Frees the entry at position of the in-flight table. The last entry takes its place, so the order of the table is not kept, and nothing else
 	// depends on it. Its state moves with it.
-	static void RemoveInFlightAt(InFlightStorageType& table, std::size_t position) {
+	static void RemoveInFlightAt(InFlightStorageType& table, std::size_t position) requires qualityOfServiceEnabled {
 		table.count--;
 		table.identifiers[position] = table.identifiers[table.count];
 		SetStateOf(table, position, StateOf(table, table.count));
@@ -1512,7 +1512,7 @@ private:
 	// back to 1, and skips the identifiers still in flight. The caller has checked that the window has room, so a free identifier exists, and
 	// the identifier is put in the table, where it stays until its PUBACK or PUBCOMP, or the close of the slot. A QoS 1 entry starts as
 	// awaitingAcknowledge, and a QoS 2 entry as awaitingReceived (section 4.3.3).
-	uint16 TakePacketIdentifier(std::size_t index, QualityOfService quality) {
+	uint16 TakePacketIdentifier(std::size_t index, QualityOfService quality) requires qualityOfServiceEnabled {
 		InFlightStorageType& table = slots[index].inFlight;
 		uint16 candidate = table.nextIdentifier;
 		while (FindInFlight(table, candidate) != table.count) {
@@ -2159,7 +2159,7 @@ private:
 	// PUBREC is sent (the table bounds the messages that wait for their PUBREL, since section 3.1.1 has no receive maximum). A refused message is still
 	// stored and answered, so its resend is not routed either (MQTT-3.3.5-2). A close during routing (the publisher's own subscription failing) leaves
 	// no PUBREC, since the connection is no longer connected.
-	void HandleExactlyOncePublish(std::size_t index, const PublishPacket& publish) {
+	void HandleExactlyOncePublish(std::size_t index, const PublishPacket& publish) requires qualityOfServiceTwoEnabled {
 		uint16 identifier = publish.packetIdentifier;
 		if (FindInbound(index, identifier) == inFlightPerClient) {
 			std::size_t freePosition = FindFreeInbound(index);
@@ -2226,7 +2226,7 @@ private:
 
 
 	// The position of an identifier in the slot's inbound table, or inFlightPerClient when it is not there. Only the QoS 2 module calls it.
-	std::size_t FindInbound(std::size_t index, uint16 identifier) const {
+	std::size_t FindInbound(std::size_t index, uint16 identifier) const requires qualityOfServiceTwoEnabled {
 		const std::array<uint16, inFlightPerClient>& identifiers = slots[index].inbound.identifiers;
 		for (std::size_t position = 0U; position < inFlightPerClient; position++) {
 			if (identifiers[position] == identifier) {
@@ -2239,7 +2239,7 @@ private:
 
 
 	// The position of a free entry of the slot's inbound table, or inFlightPerClient when every entry is in use. A free entry is 0.
-	std::size_t FindFreeInbound(std::size_t index) const {
+	std::size_t FindFreeInbound(std::size_t index) const requires qualityOfServiceTwoEnabled {
 		const std::array<uint16, inFlightPerClient>& identifiers = slots[index].inbound.identifiers;
 		for (std::size_t position = 0U; position < inFlightPerClient; position++) {
 			if (identifiers[position] == 0U) {
@@ -2447,7 +2447,7 @@ private:
 	// MQTT-3.3.1-11). A store that refuses the message counts a miss. The spec lets a server drop a QoS 0 message that it cannot keep, and the
 	// older message of the topic goes with it (MQTT-3.3.1-7). It does not let a server drop a QoS 1 message (MQTT-3.3.1-5), so a store must be
 	// sized for the QoS 1 messages that it gets (RetainedStore.h, rule 5). The message is routed in either case.
-	void StoreRetained(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) {
+	void StoreRetained(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) requires retainedEnabled {
 		std::size_t countBefore = retained.GetCount();
 		ResultStatus status = retained.Store(topic, payload, quality);
 		if (status != ResultStatus::ok) {
@@ -2465,7 +2465,7 @@ private:
 	// Sends the retained messages that match a filter the slot was granted, in the order that the store holds them (MQTT-3.3.1-6 and
 	// MQTT-3.8.4-3). Each goes at the lower of its stored QoS and the grant of the filter. It returns false when a write failed, and the slot is
 	// then closed.
-	bool SendRetainedMatching(std::size_t index, std::string_view filter, QualityOfService granted) {
+	bool SendRetainedMatching(std::size_t index, std::string_view filter, QualityOfService granted) requires retainedEnabled {
 		std::size_t count = retained.GetCount();
 		for (std::size_t position = 0U; position < count; position++) {
 			RetainedMessage message = retained.Get(position);
@@ -2481,7 +2481,7 @@ private:
 	// Sends one retained message to a slot at the QoS it is due, with RETAIN 1, since it is sent because of a new subscription (MQTT-3.3.1-8). A
 	// message whose whole packet does not fit MaxPacketSize at that QoS is skipped and counted. A message that the window of the slot has no room
 	// for is not sent, and it is counted in messagesWindowFull. A write that fails closes the slot, and the return value is false then.
-	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message, QualityOfService quality) {
+	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message, QualityOfService quality) requires retainedEnabled {
 		if (CheckMessageSize(message.topic, message.payload, quality) != ResultStatus::ok) {
 			statistics.retainedSkipped++;
 			return true;
@@ -2772,7 +2772,7 @@ private:
 	// Decides what a closing slot does with its will (MQTT-3.1.2-8, MQTT-3.1.2-10, MQTT-3.14.4-3). A DISCONNECT discards the will, and it is
 	// counted. Close() drops it without a count, since the application's shutdown publishes nothing. Any other close keeps the will for its
 	// publication, and it returns true then. A slot without a will has nothing to settle.
-	bool SettleWill(std::size_t index, CloseCause cause) {
+	bool SettleWill(std::size_t index, CloseCause cause) requires willEnabled {
 		WillStorageType& storage = slots[index].will;
 		if (!storage.present) {
 			return false;
@@ -2831,7 +2831,7 @@ private:
 	// subscriber at the lower of the will's QoS and its grant.
 	// The slot is freed last, so the will's bytes stay valid during the handler and the routing. The routing cannot refuse the size: the will came
 	// in a CONNECT that fit MaxPacketSize, and a PUBLISH with the same topic and payload is shorter than that CONNECT.
-	void PublishWill(std::size_t index) {
+	void PublishWill(std::size_t index) requires willEnabled {
 		WillStorageType& storage = slots[index].will;
 		std::string_view topic(storage.topic.data(), storage.topicLength);
 		std::span<const uint8> payload(storage.payload.data(), storage.payloadLength);
@@ -2865,7 +2865,7 @@ private:
 
 	// Copies the will of an accepted CONNECT into the slot. The CONNECT's fields are views into the receive buffer, which is released after the
 	// packet, so they are copied here. The caller has checked that the will fits (WillFitsStorage).
-	void CopyWill(std::size_t index, const Will& will) {
+	void CopyWill(std::size_t index, const Will& will) requires willEnabled {
 		WillStorageType& storage = slots[index].will;
 		std::copy(will.topic.begin(), will.topic.end(), storage.topic.begin());
 		storage.topicLength = will.topic.size();
