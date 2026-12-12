@@ -6,12 +6,13 @@
 # byte-exact encodings, the round trips, the MUST rules of the connect flags and payload, the short and trailing bodies, and the
 # refusals. All run everywhere.
 
-vhal_declared(Test*.cpp TestData.cpp TestPacket.cpp TestConnectPacket.cpp TestTopic.cpp TestTransport.cpp)
+vhal_declared(Test*.cpp TestData.cpp TestPacket.cpp TestConnectPacket.cpp TestPublishPacket.cpp TestTopic.cpp TestTransport.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Packet.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectPacket.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PublishPacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Topic.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Transport.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketTransport.h"
@@ -33,6 +34,12 @@ vhal_test(TestPacket.cpp
     "${VHAL_ROOT}/Periphery")
 
 vhal_test(TestConnectPacket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+vhal_test(TestPublishPacket.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
