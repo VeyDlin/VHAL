@@ -481,7 +481,7 @@ A command whose response is lost can be sent again. Whether that is safe depends
 | Command | Safe to repeat | How |
 |-|-|-|
 | `Read` | Yes | The request carries its offset, so the same request returns the same bytes |
-| `Finalize` | Yes, on the same image | The image is checked and the header is written again. Flash that cannot be programmed twice may refuse the second write |
+| `Finalize` | Yes, on the same image | The image is checked again. A header already in flash that is the same is not programmed again, so flash that refuses a second program (G0, G4) answers `Success` |
 | `Erase` | Yes, but it restarts the upload | A repeated `Erase` restarts the write stream. Wait for the Erase's final, then send the whole image again |
 | `GetInfo`, `GetStatus`, `Verify` | Yes | Idempotent. Send again |
 
