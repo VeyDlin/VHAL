@@ -11,6 +11,7 @@ vhal_declared(Test*.cpp
   TestPacketReceiver.cpp
   TestListener.cpp
   TestClient.cpp
+  TestClientSubscribe.cpp
   TestBroker.cpp)
 
 vhal_headers(
@@ -26,6 +27,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Listener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscriptionTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
@@ -112,6 +114,16 @@ vhal_test(TestClient.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The client's subscriptions over FakeTransport and the fake clock: the SUBSCRIBE and UNSUBSCRIBE bytes, the SUBACK codes and the wrong
+# SUBACK, the timeout, a PUBLISH before the SUBACK, a repeated filter, a full table, the filter length and validity, the dispatch to
+# overlapping filters and to the catch-all, a PUBLISH between UNSUBSCRIBE and UNSUBACK, the table cleared by Disconnect and a peer close,
+# the reentrancy of handlers, the keep-alive during a long wait, and the size of a client without subscriptions.
+vhal_test(TestClientSubscribe.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
 # The broker core over FakeListener and a fake clock: the accept limit, the CONNACK codes and the CONNECT rules (level 3, the empty and the long
 # identifiers, the assigned identifiers, the takeover, a first or second packet that is wrong), the connect timeout, the keep-alive at 1.5 times
 # its Keep Alive and not before, PINGREQ, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot, Poll(0), the idle wait as
@@ -122,7 +134,7 @@ vhal_test(TestBroker.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
-# The client builder: a snippet per error (no transport, no clock, a type that is not a transport, a packet below the CONNECT minimum).
+# The builders: a snippet per compile-time error of ClientBuilder, BrokerBuilder and Subscribe without a table.
 vhal_fail(BuilderErrors INCLUDES
   "${VHAL_ROOT}/Common"
   "${VHAL_TEST_DIR}/shim"

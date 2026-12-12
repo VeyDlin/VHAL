@@ -10,6 +10,7 @@
 // A later module (QoS 1, a will, session resume, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
 // that sets it, and an if constexpr in the client that reads it. A module that is not chosen is not built into the client.
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
+#include <Protocols/Network/Mqtt/Data.h>
 #include <Protocols/Network/Mqtt/Transport.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
@@ -34,6 +35,12 @@ struct ClientSettings {
 
 	// The time one write may take, in milliseconds. The client closes the connection when a write fails or times out.
 	uint32 writeTimeoutMs = 1000U;
+
+	// The number of subscriptions the client can hold (Subscriptions() in the builder). 0 builds no subscription table.
+	std::size_t subscriptionCount = 0U;
+
+	// The largest Topic Filter that a subscription takes, in bytes. Each slot stores this many bytes for its filter.
+	std::size_t subscriptionMaxFilterLength = 64U;
 };
 
 
@@ -84,6 +91,19 @@ public:
 	constexpr ClientBuilder WriteTimeout(uint32 ms) const {
 		ClientBuilder next = *this;
 		next.settings.writeTimeoutMs = ms;
+		return next;
+	}
+
+
+	// The subscription table: room for count subscriptions, and a filter of at most maxFilterLength bytes in each. The default count of 0
+	// builds no table, and then Subscribe and Unsubscribe do not compile. maxFilterLength is from 1 to 65535 bytes, the longest UTF-8
+	// string that the protocol allows (MQTT 3.1.1 section 1.5.3).
+	constexpr ClientBuilder Subscriptions(std::size_t count, std::size_t maxFilterLength = 64U) const {
+		Require<"MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol">(
+			maxFilterLength >= 1U && maxFilterLength <= static_cast<std::size_t>(MaxStringBytes));
+		ClientBuilder next = *this;
+		next.settings.subscriptionCount = count;
+		next.settings.subscriptionMaxFilterLength = maxFilterLength;
 		return next;
 	}
 
