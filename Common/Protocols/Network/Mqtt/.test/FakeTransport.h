@@ -15,7 +15,8 @@
 // kept in written, and the timeout of each Write() call is kept in writeTimeouts (also for a refused write). A failure is set before
 // the call it should hit: FailOpen, FailWrite and FailRead apply to the next call of that kind and are then cleared. CloseFromPeer()
 // makes Read() return noConnection once the queued chunks are read. It does not close the transport: the client must call Close(),
-// as it does with a real connection.
+// as it does with a real connection. With clockMs set to a fake clock, an empty read advances *clockMs by its timeout before it returns 0,
+// as a read that waits for the time would, so a client's wait loop on the fake clock ends. Without it, the clock is left as it is.
 class FakeTransport {
 public:
 	std::deque<std::vector<uint8>> chunks;
@@ -27,6 +28,7 @@ public:
 	int writeCount = 0;
 	int readCount = 0;
 	bool peerClosed = false;
+	uint32* clockMs = nullptr;
 
 private:
 	bool open = false;
@@ -122,6 +124,10 @@ public:
 		if (chunks.empty()) {
 			if (peerClosed) {
 				return ResultStatus::noConnection;
+			}
+
+			if (clockMs != nullptr) {
+				*clockMs += timeoutMs;
 			}
 
 			return static_cast<uint32>(0);
