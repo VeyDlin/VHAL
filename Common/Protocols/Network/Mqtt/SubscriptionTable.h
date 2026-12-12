@@ -22,14 +22,29 @@
 namespace Mqtt {
 
 
+// The quality that a slot's SUBSCRIBE asked for, which the reconnect module resubscribes with (MQTT 3.1.1 section 3.8.3). It is kept only when
+// keeps is true, so a table without the reconnect module has no member for it.
+template <bool keeps>
+struct SlotQualityField {
+	QualityOfService quality = QualityOfService::AtMostOnce;
+};
+
+
+template <>
+struct SlotQualityField<false> {
+};
+
+
 // One subscription: the Topic Filter, which is stored in filter and has filterLength bytes, the handler, and whether the slot is in use.
-// A slot that is not active is free. The handler of an active slot is called for each message that matches its filter.
-template <typename HandlerType, std::size_t MaxFilterLength>
+// A slot that is not active is free. The handler of an active slot is called for each message that matches its filter. With keepsQuality the
+// slot also holds the quality it was subscribed with, and the reconnect module sends that SUBSCRIBE again.
+template <typename HandlerType, std::size_t MaxFilterLength, bool keepsQuality = false>
 struct SubscriptionSlot {
 	HandlerType handler{};
 	std::array<char, MaxFilterLength> filter{};
 	std::size_t filterLength = 0U;
 	bool active = false;
+	[[no_unique_address]] SlotQualityField<keepsQuality> requested{};
 
 
 	std::string_view Filter() const {
@@ -56,9 +71,9 @@ struct PendingAcknowledgement {
 // Clear drops every subscription. The client calls it at a close of a connection with Clean Session 1, and at a Connect with Clean Session 1
 // (MQTT 3.1.1 section 3.1.2.4, MQTT-3.1.2-6). At a close with Clean Session 0 the client calls ClearPending instead: the server keeps the
 // subscriptions of that session (MQTT-3.1.2-5), so the slots stay as they are, and only the acknowledgement that a call awaited is dropped.
-template <typename HandlerType, std::size_t Count, std::size_t MaxFilterLength>
+template <typename HandlerType, std::size_t Count, std::size_t MaxFilterLength, bool keepsQuality = false>
 struct SubscriptionTable {
-	using Slot = SubscriptionSlot<HandlerType, MaxFilterLength>;
+	using Slot = SubscriptionSlot<HandlerType, MaxFilterLength, keepsQuality>;
 
 	std::array<Slot, Count> slots{};
 	PendingAcknowledgement pending{};
@@ -117,8 +132,8 @@ struct SubscriptionTable {
 
 
 // The table of a client with no subscriptions. It has no members, so the client that holds it has the size of a client without the feature.
-template <typename HandlerType, std::size_t MaxFilterLength>
-struct SubscriptionTable<HandlerType, 0U, MaxFilterLength> {
+template <typename HandlerType, std::size_t MaxFilterLength, bool keepsQuality>
+struct SubscriptionTable<HandlerType, 0U, MaxFilterLength, keepsQuality> {
 };
 
 

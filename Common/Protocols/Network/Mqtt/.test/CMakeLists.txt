@@ -16,6 +16,7 @@ vhal_declared(Test*.cpp
   TestClientExactlyOnce.cpp
   TestClientSessionStore.cpp
   TestClientResume.cpp
+  TestClientReconnect.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
@@ -177,6 +178,17 @@ vhal_test(TestClientSessionStore.cpp
 # SUBSCRIBE that got no SUBACK, Disconnect with Clean Session 0, the default store with Clean Session 0, the inbound QoS 2 identifiers across a
 # reconnect, a write that fails during the resend, the identifiers after the wrap, and the size against the default store.
 vhal_test(TestClientResume.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's reconnect module over FakeTransport and the simulated clock: the first attempt at the initial delay and no sooner, failed attempts
+# doubling to the maximum and staying there, a success that resets the delay, Disconnect that stops it, a caller's Connect that resets it, a Poll that
+# waits no longer than the next attempt, the resubscribe after a Clean Session 1 loss (bytes checked), no resubscribe with Session Present 1, a 0x80
+# that frees its slot, the order of the connection events and a handler that publishes, the clock wrapping past 2^32 during the wait, a QoS 1 entry
+# that a store keeps and the reconnect resends, and the size with the module off and on.
+vhal_test(TestClientReconnect.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

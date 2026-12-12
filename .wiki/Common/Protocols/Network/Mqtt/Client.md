@@ -16,6 +16,7 @@ Header: `#include <Protocols/Network/Mqtt/Client.h>`, with `ClientBuilder.h` and
 - [Session Store](#session-store)
 - [Poll and Keep-Alive](#poll-and-keep-alive)
 - [Handlers](#handlers)
+- [Reconnect](#reconnect)
 - [A Complete Example](#a-complete-example)
 - [What Comes Next](#what-comes-next)
 
@@ -67,6 +68,7 @@ using Client = Mqtt::Client<+[] {
 | `.MaxPacketSize(bytes)` | 256 | The size of the receive buffer and the size of the send buffer, each. The receiver refuses a packet larger than the receive buffer. |
 | `.WriteTimeout(ms)` | 1000 | The time that one write may take, in milliseconds. |
 | `.Subscriptions(count, maxFilterLength)` | `count` 0 (off), `maxFilterLength` 64 | The subscription table: room for `count` subscriptions, each with a filter of at most `maxFilterLength` bytes. |
+| `.Reconnect(initialDelayMs, maximumDelayMs)` | Off; 1000 and 60000 ms when on | The reconnect module, which connects again after a loss, with a doubling backoff (see [Reconnect](#reconnect)). |
 | `.QualityOfService(quality, inFlight)` | `AtMostOnce` (off), `inFlight` 4 | The highest quality of service that the client builds. `AtMostOnce` builds no QoS 1 or QoS 2 code and no table. `AtLeastOnce` builds QoS 1 and an outbound table of `inFlight` entries, from 1 to 65534. `ExactlyOnce` builds QoS 2 too, and an inbound table of `inFlight` entries (see [Quality of Service 2](#quality-of-service-2)). |
 
 The options are read at compile time. The builder is evaluated as a constant expression, so the client's sizes and flags are constants of the type. A builder method that is not called leaves its default, and the feature that the default turns off is not compiled.
@@ -86,6 +88,8 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
 | `.QualityOfService(AtLeastOnce, inFlight)` with `inFlight` 0 or above 65534 | `MQTT: QualityOfService(AtLeastOnce) needs an inFlight from 1 to 65534 entries` |
 | `.QualityOfService(ExactlyOnce, inFlight)` with `inFlight` 0 or above 65534 | `MQTT: QualityOfService(ExactlyOnce) needs an inFlight from 1 to 65534 entries` |
+| `.Reconnect(initialDelayMs, maximumDelayMs)` with `initialDelayMs` 0 | `MQTT: Reconnect() needs an initialDelayMs of at least 1 millisecond` |
+| `.Reconnect(initialDelayMs, maximumDelayMs)` with `maximumDelayMs` below `initialDelayMs` | `MQTT: Reconnect() needs a maximumDelayMs that is not below initialDelayMs` |
 | `Subscribe()` with no table | `MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)` |
 | `Unsubscribe()` with no table | `MQTT: Unsubscribe() needs a subscription table: give the builder .Subscriptions(count)` |
 
@@ -572,7 +576,7 @@ Incoming packets are handled by `Poll(timeoutMs)`. The application calls it in a
 ```text
 loop:
 	status = client.Poll(timeoutMs)
-	if status is not ok: the connection is closed; the caller reconnects or stops
+	if status is not ok: the connection is closed; without the reconnect module, the caller reconnects or stops
 	repeat
 ```
 
@@ -583,7 +587,7 @@ loop:
 | Status | Meaning |
 |--------|---------|
 | `ok` | The time passed, or a packet was handled. |
-| `noConnection` | The client is not connected, or the peer closed the connection, or a handler called `Disconnect`. |
+| `noConnection` | The client is not connected and does not reconnect (see [Reconnect](#reconnect)), or the peer closed the connection, or a handler called `Disconnect`. With the reconnect module, the same status is also the wait of an attempt that is not yet due. |
 | `busy` | The call is made from a message handler. |
 | `timeout` | The keep-alive expired: the PINGRESP was overdue. The connection is closed. |
 | `protocolError`, `invalidData`, `outOfRange`, or the transport's error | The packet was refused, and the connection is closed. |
@@ -616,6 +620,105 @@ While a handler runs, the client is in dispatch:
 | `Disconnect` | Allowed. DISCONNECT is sent and the connection is closed. The dispatch stops, the loop returns `noConnection`, and the remaining packets stay unread in the transport. |
 | `SetMessageHandler` | Allowed. |
 | `Subscribe`, `Unsubscribe`, `Poll`, `Connect`, `Flush` | `busy`. Nothing is sent, and the connection and the table stay as they were. |
+
+## Reconnect
+
+The reconnect module makes the client connect again after a loss. It is the module of `Reconnect(initialDelayMs, maximumDelayMs)` in the builder. It is off by default: a client without it keeps none of the state below, and it has no connection handler.
+
+```text
+Mqtt::ClientBuilder().Transport<T>().Reconnect(1000U, 60000U).Clock<&fn>()
+```
+
+**The builder.** `Reconnect` takes the first delay and the largest one, in milliseconds. The defaults are 1000 and 60000. `initialDelayMs` must be at least 1, and `maximumDelayMs` must not be below `initialDelayMs`. Another value fails the build with a `MQTT: ` message.
+
+**What the client keeps.** Each `Connect` by the caller keeps the host pointer, the port and a copy of its `ConnectOptions`, so that the client can connect again with them. The copy holds views, not copies of the strings: the caller keeps the host string, the Client Identifier, the User Name, the Password and the Will alive while the client may reconnect. That is the price of no heap. On a 64-bit host the copy of the `ConnectOptions` is 128 bytes. The module as a whole adds 184 bytes to a client, which holds the copy, the port, the host pointer, the backoff state and the connection handler. The subscriptions add nothing more for it.
+
+**When it reconnects.** A connection that `Connect` made is lost when the peer closes it, when a write or a read fails, when the keep-alive expires, or when a protocol error closes it. A `Disconnect` is not a loss. The first attempt comes `initialDelayMs` after the loss, on the builder's clock. Each failed attempt doubles the delay, up to `maximumDelayMs`, and a successful attempt resets it to `initialDelayMs`. The delays are exact, with no jitter. The builder has no random source, and the attempt times are part of what `Poll` promises.
+
+**What `Poll` returns.** While the client is not connected and the module wants the connection back, `Poll(timeoutMs)` waits for the next attempt. It does not spin. It returns when the attempt falls due or when `timeoutMs` passes, whichever is first:
+
+| Status | Meaning |
+|--------|---------|
+| `noConnection` | `timeoutMs` passed before the attempt was due. Also the status of a client that does not want the connection back. |
+| `ok` | The attempt connected. |
+| the attempt's status | The attempt was made and failed, for example `timeout`, or the transport's error. |
+
+When the attempt is due within `timeoutMs`, `Poll` makes it: a blocking `Connect` with the kept options. That attempt can take the kept `timeoutMs` longer than the `Poll` call's own timeout, so the call can run that much longer. While the client waits, the wait is `System::DelayMs`, because there is no transport read to wait in.
+
+**`Disconnect` and `Connect`.** `Disconnect` stops the reconnecting until the caller's next `Connect`. A `Connect` by the caller resets the backoff to `initialDelayMs`. A `Connect` that fails leaves the client disconnected. With the module wanting the connection back, the next attempt then comes `initialDelayMs` later. A `Connect` that fails after its CONNACK does not arm the module.
+
+**Subscriptions after an automatic reconnect.** A loss keeps the subscription table, whatever the Clean Session flag. When the new CONNACK has Session Present 0, the server has no session, and the client sends one SUBSCRIBE for each slot at the quality the slot asked for. Each SUBACK is awaited as `Subscribe` awaits it. A filter that the server refuses with `0x80` frees its slot, and the other filters are still sent. When the server resumed the session (Clean Session 0 and Session Present 1), nothing is sent again, because the server kept the subscriptions (MQTT 3.1.1 section 3.2.2.2). A store that keeps the session resends its QoS 1 and QoS 2 entries on the same rules as a `Connect` by the caller (see [Session Store](#session-store)). A `Connect` by the caller does not resubscribe: with Clean Session 1 it discards the subscriptions, as before, and the caller subscribes again.
+
+**The connection handler.** `SetConnectionHandler` takes a `Callback::Function<void(Mqtt::ConnectionEvent, ResultStatus)>`. It gets three events:
+
+| Event | When | Status |
+|-------|------|--------|
+| `Connected` | After a `Connect` that the server accepted, by the caller or automatic, once the resubscribe has finished. | The outcome of the connect. |
+| `Lost` | When a connection that was up closes, other than by `Disconnect`. | The status of the close. |
+| `Attempt` | Before each automatic attempt. | `noConnection` |
+
+If a resubscribe closes the connection, `Lost` comes before the `Connected` that carries the error. The handler has the reentrancy rules of the message handlers. `Publish` and `Disconnect` are allowed, and `Connect`, `Subscribe`, `Unsubscribe`, `Poll` and `Flush` return `busy`.
+
+**Example.** The sensor below connects with a backoff of one second, doubling up to one minute. It subscribes to alarms, and it polls. A `Connected` event records the link state, and a `Connect` that fails is the application's to retry, since the module makes only the attempts after a loss.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+
+// The clock: the low 32 bits of the system's millisecond count, which the client's differences are right across.
+uint32 ReconnectNowMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using ReconnectClient = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Transport<Mqtt::SocketTransport<SocketAdapter>>()
+		.MaxPacketSize(256U)
+		.Subscriptions(4U, 64U)
+		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
+		.Reconnect(1000U, 60000U)
+		.Clock<&ReconnectNowMs>();
+}>;
+
+
+// The host is a view, so it is static: it lives as long as the client may reconnect.
+static const char brokerHost[] = "broker.local";
+static ResultStatus lastConnectedStatus = ResultStatus::noConnection;
+
+
+void OnAlarm(const ReconnectClient::Message& message) {
+	(void)message;
+}
+
+
+void OnConnection(Mqtt::ConnectionEvent event, ResultStatus status) {
+	if (event == Mqtt::ConnectionEvent::Connected) {
+		lastConnectedStatus = status;
+	}
+}
+
+
+void RunSensor(ReconnectClient& client) {
+	ReconnectClient::ConnectOptions options;
+	options.clientIdentifier = "sensor-7";
+	options.cleanSession = false;
+	client.SetConnectionHandler(&OnConnection);
+	if (client.Connect(brokerHost, 1883U, options) != ResultStatus::ok) {
+		return;
+	}
+
+	client.Subscribe("alarms/#", &OnAlarm, Mqtt::QualityOfService::AtLeastOnce, 1000U);
+	while (true) {
+		// While the link is down, Poll waits for the next attempt, and makes it when it is due.
+		(void)client.Poll(1000U);
+	}
+}
+```
 
 ## A Complete Example
 
@@ -696,7 +799,6 @@ Code that the library ships and that must run with or without an RTOS sleeps wit
 
 The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- Reconnect with backoff.
 - MQTT 5.0.
 - The WebSocket transport.
 - The EBDB store, which keeps the session across a reboot (see [Session Store](#session-store)). `MemorySessionStore` keeps it only while the client lives.
