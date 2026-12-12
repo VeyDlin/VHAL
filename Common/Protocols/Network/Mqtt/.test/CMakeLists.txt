@@ -17,7 +17,8 @@ vhal_declared(Test*.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
-  TestBrokerRetained.cpp)
+  TestBrokerRetained.cpp
+  TestBrokerWill.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -187,6 +188,16 @@ vhal_test(TestRetainedStore.cpp
 # that # does not get, a refused filter, a replaced subscription, a full store that routes and counts the miss, a message larger than
 # MaxPacketSize that is skipped, the application's Publish with retain, the statistics, a broker without a store, and the size of that broker.
 vhal_test(TestBrokerRetained.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's will messages over FakeListener and a fake clock with a RAM store: a will published on a peer close, a keep-alive timeout, a protocol
+# error and a takeover (bytes checked), no will after DISCONNECT or on Close, a retained will stored with its QoS, the handler's client identifier,
+# an invalid will topic with no CONNACK, a will too large with CONNACK 0x03, a will closed during routing that goes out after it, a chain of two
+# wills, the pending slots that hold their wills, the three counters, and a broker without Will() that accepts and ignores a will, with its size.
+vhal_test(TestBrokerWill.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
