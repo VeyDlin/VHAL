@@ -5,6 +5,7 @@
 #include <Utilities/Crypto/SHA/SHA1.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Encoding/Base/Base64.h>
+#include <Utilities/Encoding/Utf8/Utf8.h>
 #include <Utilities/Memory/IAllocator.h>
 #include <Utilities/TextNumber/Digits.h>
 #include <Utilities/Time/Ticks.h>
@@ -127,7 +128,7 @@ private:
 	WebSocketFrame::Opcode messageOpcode = WebSocketFrame::Opcode::continuation;
 	Memory::Handle messageHandle;
 	size_t messageLength = 0;
-	WebSocketFrame::Utf8Checker utf8;
+	Utf8::Validator utf8;
 
 
 public:
@@ -227,7 +228,7 @@ public:
 			return ResultStatus::noConnection;
 		}
 
-		if (!WebSocketFrame::IsValidUtf8(text)) {
+		if (!Utf8::IsValid(text)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -268,7 +269,7 @@ public:
 		}
 
 		if (code != 0) {
-			if (!WebSocketFrame::IsSendableCloseCode(code) || reason.size() > kMaxCloseReason || !WebSocketFrame::IsValidUtf8(reason)) {
+			if (!WebSocketFrame::IsSendableCloseCode(code) || reason.size() > kMaxCloseReason || !Utf8::IsValid(reason)) {
 				return ResultStatus::invalidParameter;
 			}
 		} else if (!reason.empty()) {
@@ -1197,7 +1198,7 @@ private:
 			if (frame.opcode != WebSocketFrame::Opcode::continuation) {
 				messageOpcode = frame.opcode;
 				messageLength = 0;
-				utf8 = WebSocketFrame::Utf8Checker();
+				utf8 = Utf8::Validator();
 			}
 
 			uint64 total = static_cast<uint64>(messageLength) + frame.payloadLength;
@@ -1376,7 +1377,7 @@ private:
 			}
 
 			reason = std::string_view(reinterpret_cast<const char*>(controlPayload.data() + 2), length - 2);
-			if (!WebSocketFrame::IsValidUtf8(reason)) {
+			if (!Utf8::IsValid(reason)) {
 				return Fail(1007, ResultStatus::invalidData);
 			}
 		}

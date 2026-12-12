@@ -213,61 +213,6 @@ public:
 	};
 
 
-	// Incremental UTF-8 check (RFC 3629 ranges). It resumes across fragments and across socket reads, so invalid text is found early.
-	struct Utf8Checker {
-		uint8 needed = 0;
-		uint8 lowest = 0x80;
-		uint8 highest = 0xBF;
-
-
-		bool Feed(uint8 byte) {
-			if (needed == 0) {
-				if (byte < 0x80) {
-					return true;
-				}
-
-				if (byte >= 0xC2 && byte <= 0xDF) {
-					needed = 1;
-				} else if (byte == 0xE0) {
-					needed = 2;
-					lowest = 0xA0;
-				} else if ((byte >= 0xE1 && byte <= 0xEC) || byte == 0xEE || byte == 0xEF) {
-					needed = 2;
-				} else if (byte == 0xED) {
-					needed = 2;
-					highest = 0x9F;
-				} else if (byte == 0xF0) {
-					needed = 3;
-					lowest = 0x90;
-				} else if (byte >= 0xF1 && byte <= 0xF3) {
-					needed = 3;
-				} else if (byte == 0xF4) {
-					needed = 3;
-					highest = 0x8F;
-				} else {
-					return false;
-				}
-
-				return true;
-			}
-
-			if (byte < lowest || byte > highest) {
-				return false;
-			}
-
-			needed--;
-			lowest = 0x80;
-			highest = 0xBF;
-			return true;
-		}
-
-
-		bool Complete() const {
-			return needed == 0;
-		}
-	};
-
-
 	// The length of a header for a payload of this size: 2, 4 or 10 bytes, plus the masking key when masked.
 	static size_t GetHeaderSize(uint64 payloadLength, bool masked) {
 		size_t lengthBytes = payloadLength < 126 ? 0 : (payloadLength <= 0xFFFF ? 2 : 8);
@@ -314,17 +259,5 @@ public:
 	// The close codes a peer may send (RFC 6455 7.4): the registered ones except 1004 to 1006 and 1015, and the private range.
 	static bool IsSendableCloseCode(uint16 code) {
 		return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999);
-	}
-
-
-	static bool IsValidUtf8(std::string_view text) {
-		Utf8Checker checker;
-		for (char c : text) {
-			if (!checker.Feed(static_cast<uint8>(c))) {
-				return false;
-			}
-		}
-
-		return checker.Complete();
 	}
 };
