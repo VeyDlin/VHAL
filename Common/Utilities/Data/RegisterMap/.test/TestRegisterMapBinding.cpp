@@ -98,6 +98,34 @@ using Gauge = RegisterMap<+[] {
 }>;
 
 
+// A write-only key: a protocol master may write it and never read it. Firmware reads it with Get, which the access mode does not restrict.
+uint16 keyStored = 0;
+uint32 keyReads = 0;
+
+
+uint16 ReadKey() {
+	keyReads++;
+	return keyStored;
+}
+
+
+ResultStatus SetKey(uint16 value) {
+	keyStored = value;
+	return ResultStatus::ok;
+}
+
+
+enum class Command : uint16 {
+	key = 0x0070
+};
+
+
+using Keys = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Command::key>(Computed(&ReadKey, &SetKey)).WriteOnly().Modbus(RegisterTable::Holding, 0x0070);
+}>;
+
+
 // An Atomic() value is copied in a critical section by each neutral read and write: Get, Set and ReadBytes. A batch takes one section
 // for the checks and the stores of its Atomic() records.
 void TestAtomicCopiesHoldSection() {
@@ -185,6 +213,23 @@ int main() {
 	SimCheck(Gauge::Set<Reading::level>(9) == ResultStatus::ok);
 	SimCheck(gaugeLevel == 9);
 	SimCheck(Gauge::Get<Reading::level>() == 9);
+
+	// A write-only key: a protocol read is accessError and calls no getter; a protocol write stores the value. Get reads it and Set
+	// stores it, since the access mode does not restrict firmware.
+	std::array<uint8, 2> keyOut{};
+	SimCheck(Keys::ReadBytes<ByteOrder::big>(0x0070, 0, keyOut) == ResultStatus::accessError);
+	SimCheck(keyReads == 0);
+	std::array<uint8, 2> keyIn{ 0x12, 0x34 };
+	SimCheck(Keys::WriteBytes<ByteOrder::big>(0x0070, 0, keyIn) == ResultStatus::ok);
+	SimCheck(keyStored == 0x1234);
+	SimCheck(Keys::Get<Command::key>() == 0x1234);
+	SimCheck(keyReads == 1);
+	SimCheck(Keys::Set<Command::key>(0x0042) == ResultStatus::ok);
+	SimCheck(keyStored == 0x0042);
+	std::array<ByteRecord, 1> keyRecord{ ByteRecord{ 0x0070, 0, keyIn } };
+	SimCheck(Keys::WriteBatch<ByteOrder::big>(std::span<const ByteRecord>(keyRecord)) == ResultStatus::ok);
+	SimCheck(keyStored == 0x1234);
+	SimCheck(Keys::InfoAt(0).access == RegisterAccess::Write);
 
 	// Read whole and part of a value, in both byte orders.
 	setpoint = 0x1234;
