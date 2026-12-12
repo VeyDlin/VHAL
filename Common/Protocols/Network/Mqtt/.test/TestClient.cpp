@@ -172,6 +172,32 @@ static void TestConnectSendsEveryOptionBytes() {
 }
 
 
+// A will at QoS 1 with the retain flag: the Will Flag, Will QoS and Will Retain bits, then the Will Topic and Will Message after the
+// Client Identifier (MQTT 3.1.1 sections 3.1.2.5 to 3.1.2.7, 3.1.3.2, 3.1.3.3).
+static void TestConnectSendsTheWill() {
+	fakeNowMs = 0U;
+	FakeTransport transport;
+	AttachClock(transport);
+	transport.Queue(Connack(0U, 0U));
+	TestClient client(transport);
+	std::array<uint8, 1> message{ 0x01U };
+
+	TestClient::ConnectOptions options = Options("x");
+	Mqtt::Will will;
+	will.topic = "w";
+	will.message = std::span<const uint8>(message);
+	will.quality = Mqtt::QualityOfService::AtLeastOnce;
+	will.retain = true;
+	options.will = will;
+
+	VHAL_CHECK_EQ(client.Connect("broker", 1883U, options), ResultStatus::ok);
+	std::vector<uint8> expected = Bytes({
+		0x10U, 0x13U, 0x00U, 0x04U, 'M', 'Q', 'T', 'T', 0x04U, 0x2EU, 0x00U, 0x3CU, 0x00U, 0x01U, 'x', 0x00U, 0x01U, 'w', 0x00U, 0x01U,
+		0x01U });
+	VHAL_CHECK(SameBytes(transport.written, expected));
+}
+
+
 // Each refused CONNACK return code maps to its status, and the connection is closed (MQTT 3.1.1 section 3.2.2.3, Table 3.1).
 static void TestRefusedConnackMapsEachCodeAndCloses() {
 	// The entry of code 0 is ok, the accepted code; the loop starts at code 1.
@@ -725,6 +751,7 @@ static void TestPollWhenNotConnectedIsNoConnection() {
 int main() {
 	TestConnectSendsDefaultOptionBytesAndIsAccepted();
 	TestConnectSendsEveryOptionBytes();
+	TestConnectSendsTheWill();
 	TestRefusedConnackMapsEachCodeAndCloses();
 	TestSessionPresentWithCleanSessionIsProtocolError();
 	TestConnectTimeoutWithNoConnack();

@@ -39,8 +39,9 @@
 //     accepted (MQTT-3.1.4-2). The closed client gets no packet. The takeover is not counted in Statistics.
 //   - A valid CONNECT is answered with CONNACK 0x00 (MQTT-3.1.4-4). Session Present is 0 in this part (see below).
 //   - A second CONNECT on a connected client is a protocol violation, and the connection is closed (MQTT-3.1.0-2).
-//   - Authentication is not yet built: every user name and password is accepted (section 3.1.4, step 3, which is optional). The will is
-//     parsed, so a malformed one is refused, and it is then ignored: no will is published when a connection ends (the will is a later part).
+//   - Authentication is not yet built: every user name and password is accepted (section 3.1.4, step 3, which is optional). A will is parsed,
+//     so a malformed one is refused. With Will() it is kept and published (see Will messages below). Without Will() it is ignored, so no
+//     will is published, and section 3.1.2.5 is not met. The module is off by default.
 //
 // Session Present is 0 for every accepted connection in this part (section 3.2.2.2). The server sets it to 1 only when it has stored session
 // state for the client ID (MQTT-3.2.2-2 and MQTT-3.2.2-3). This broker stores none: the session store is a later module. So with Clean
@@ -81,7 +82,18 @@
 //   messagesReceived            a PUBLISH from a client that was accepted, and routed
 //   messagesDelivered           one message written to one subscriber in full (the publisher counts too, when it matches)
 //   subscribeRefusals           one Topic Filter of a SUBSCRIBE that got 0x80
-// A DISCONNECT, the takeover of a duplicate identifier and Close() are not errors, and are not counted.
+// With a store (RetainedStatistics), also:
+//   retainedStored              a retained message kept, new or replacing an older one of its topic
+//   retainedDeleted             a retained message removed by an empty payload
+//   retainedStoreMisses         a retained message the store refused (filled, outOfRange)
+//   retainedSent                a retained message written to a subscriber in full
+//   retainedSkipped             a retained message too large for MaxPacketSize, not sent
+// With Will(), also:
+//   willsPublished              a will that was published (see Will messages)
+//   willsDiscarded              a will that a DISCONNECT discarded
+//   willsRefused                a CONNECT whose will was too large for the slot, answered with CONNACK 0x03 (it is also in refused)
+// A DISCONNECT, the takeover of a duplicate identifier and Close() are not errors, and are not counted, except that a DISCONNECT counts
+// willsDiscarded when it discards a will.
 //
 // Subscriptions (MQTT 3.1.1 sections 3.8, 3.9, 3.10 and 3.11). The pool (BrokerSubscriptions.h) holds the subscriptions of all the clients,
 // with the slot that owns each one. A SUBSCRIBE is handled as a sequence of single subscriptions, with one SUBACK (MQTT-3.8.4-4): each
@@ -102,8 +114,37 @@
 // acknowledged with PUBACK, carrying its packet identifier (section 4.3.2, MQTT-4.3.2-2), and then routed: once the PUBACK is written, the
 // server has taken ownership of the message. A QoS 2 message closes the connection and is counted (closedByQualityOfServiceTwo).
 // The message is routed at the lower of its QoS and the QoS granted to each subscription (MQTT-3.8.4-6). With the grant at 0, that is
-// always QoS 0. The RETAIN flag is not stored: retained messages are a later module, so a retained message is routed as an ordinary one.
-// A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+// always QoS 0. A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+//
+// Retained messages (MQTT 3.1.1 section 3.3.1.3), when the builder has Retained<Store>(). A PUBLISH with RETAIN 1 is kept in the store, and it
+// replaces the older message of its topic (MQTT-3.3.1-5). An empty payload removes that message, and the PUBLISH is still routed
+// (MQTT-3.3.1-10 and MQTT-3.3.1-11). The store is filled before the handler is called. When a SUBSCRIBE is answered, each granted filter gets
+// the stored messages that match it, after its SUBACK, with RETAIN 1 (MQTT-3.3.1-6, MQTT-3.3.1-8, MQTT-3.8.4-3). A refused filter gets none.
+// A store that refuses a message counts it as a store miss (RetainedStore.h). A message that does not fit MaxPacketSize is skipped and counted.
+// Without a store, the RETAIN flag is ignored, and a retained message is routed as an ordinary one.
+//
+// Will messages (MQTT 3.1.1 sections 3.1.2.5 to 3.1.2.7, 3.1.3.2, 3.1.3.3 and 3.14.4), when the builder has Will(). A CONNECT with the Will Flag
+// copies its will into the slot once the CONNACK 0x00 is written: the topic, the payload, the QoS and the retain flag. A will topic that is not a
+// Topic Name is refused by Decode, which closes the connection with no CONNACK (MQTT-3.1.3-10, MQTT-4.7.1-1 and MQTT-4.7.3-1: no wildcard, at least
+// one character). A will whose topic or payload is larger than the slot's storage is answered with CONNACK 0x03 (Server unavailable), and the
+// connection is closed and counted in willsRefused as well. Section 3.2.2.3 has no code for a will that is too large, so 0x03 is the closest one.
+// The will is published when the connection closes for any reason except a DISCONNECT (MQTT-3.1.2-8). The list of section 3.1.2.5 gives the
+// I/O error, the keep-alive failure, a close without DISCONNECT and a protocol error, and a takeover is one more case, since MQTT-3.1.4-2 closes
+// the old connection. So a peer close, a read or write error, the keep-alive timeout, a protocol error, an oversize packet and a takeover publish
+// the will. A DISCONNECT discards it without publishing (MQTT-3.1.2-10 and MQTT-3.14.4-3), and counts willsDiscarded. Close() publishes no will:
+// section 3.1.2.5 allows a server to defer wills at shutdown, and the spec's list does not name a shutdown, so this broker drops them (a choice).
+// A slot that never completed its CONNECT has no will.
+// A will is published as a PUBLISH from the client's identifier. It is stored when its RETAIN flag is set and the retained module is on
+// (MQTT-3.1.2-17), the handler sees it, and it is routed at QoS 0 with RETAIN 0. Its QoS is kept in the Message the handler gets. The closed
+// client does not get it, since its slot is no longer connected.
+//
+// Reentrancy of wills. A will is never published inside routing or inside a handler. A close during routing (a failed write, for example) leaves
+// the closed client's will in its slot, in SlotState::willPending. Such a slot holds no connection, but it keeps its identifier and its will, and
+// it is not free, so no connection takes it before the will is published. PublishPendingWills publishes the waiting wills at these safe points:
+// after each slot's receive, once that packet is released (no buffer is held any more); at the end of the timers of a pass; and after Publish,
+// when Publish is not called from the handler. Each will that is published may close other slots, whose wills then wait, and PublishPendingWills
+// repeats until none waits. It terminates: a slot becomes willPending only from connected, and only the receive step makes a connection, so no
+// connection is made during the repeat. Each repeat publishes one will and frees its slot, so at most one will per connected slot is published.
 //
 // Each client that matches receives one copy of a message, even when several of its filters match. MQTT-3.3.5-1 asks for delivery at the
 // maximum QoS of all the matching subscriptions, and section 3.3.5 allows one further copy for each additional matching subscription, so
@@ -132,6 +173,7 @@
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/PacketReceiver.h>
 #include <Protocols/Network/Mqtt/PublishPacket.h>
+#include <Protocols/Network/Mqtt/RetainedStore.h>
 #include <Protocols/Network/Mqtt/SubscribePacket.h>
 #include <Protocols/Network/Mqtt/Topic.h>
 #include <Utilities/Callback/Function.h>
@@ -145,18 +187,85 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 
 namespace Mqtt {
 
 
+// The counts of the retained messages (MQTT 3.1.1 section 3.3.1.3). They are in Statistics only when the broker has a store, so a broker without
+// one has the same size as before the module. BrokerRetainedStatistics picks the struct, and the empty one has no members.
+struct RetainedStatistics {
+	uint32 retainedStored = 0U;
+	uint32 retainedDeleted = 0U;
+	uint32 retainedStoreMisses = 0U;
+	uint32 retainedSent = 0U;
+	uint32 retainedSkipped = 0U;
+};
+
+
+struct NoRetainedStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerRetainedStatistics = std::conditional_t<Enabled, RetainedStatistics, NoRetainedStatistics>;
+
+
+// True when the builder of a broker has a retained store, that is, when Retained<Store>() was called.
+template <typename BuilderType>
+inline constexpr bool BrokerHasRetainedStore = !std::is_same_v<typename BuilderType::RetainedStoreType, NoRetainedStore>;
+
+
+// The counts of the will messages (MQTT 3.1.1 section 3.1.2.5). As with the retained counts, they are in Statistics only when the builder has
+// Will(), so a broker without the module is the same size as before it.
+struct WillStatistics {
+	uint32 willsPublished = 0U;
+	uint32 willsDiscarded = 0U;
+	uint32 willsRefused = 0U;
+};
+
+
+struct NoWillStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerWillStatistics = std::conditional_t<Enabled, WillStatistics, NoWillStatistics>;
+
+
+// True when the builder's settings turn the will module on, that is, when Will() was called.
+template <auto build>
+inline constexpr bool BrokerHasWill = build().GetSettings().willEnabled;
+
+
+// The will of a slot (MQTT 3.1.2.5 to 3.1.2.7): the topic, the payload, the QoS and the retain flag, copied out of the CONNECT, since the CONNECT's
+// fields are views into the receive buffer. present is true from the CONNECT that set the will until the will is published or discarded. Without
+// Will() the storage is the empty class below, which takes no space in a slot.
+template <bool Enabled, std::size_t MaxTopicLength, std::size_t MaxPayloadBytes>
+struct BrokerWillStorage {
+};
+
+
+template <std::size_t MaxTopicLength, std::size_t MaxPayloadBytes>
+struct BrokerWillStorage<true, MaxTopicLength, MaxPayloadBytes> {
+	bool present = false;
+	bool retain = false;
+	QualityOfService quality = QualityOfService::AtMostOnce;
+	std::array<char, MaxTopicLength> topic{};
+	std::size_t topicLength = 0U;
+	std::array<uint8, MaxPayloadBytes> payload{};
+	std::size_t payloadLength = 0U;
+};
+
+
 template <auto build>
 class Broker {
 public:
 	// The counts of the outcomes of the connections, the messages and the subscriptions. Each close is counted once, as the comment of the
-	// file gives.
-	struct Statistics {
+	// file gives. With a retained store, the counts of the retained messages are added to these (RetainedStatistics).
+	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -186,6 +295,8 @@ private:
 	using BuilderType = decltype(build());
 	using ListenerType = typename BuilderType::ListenerType;
 	using ConnectionType = typename ListenerType::ConnectionType;
+	using RetainedStoreType = typename BuilderType::RetainedStoreType;
+	static constexpr bool retainedEnabled = BrokerHasRetainedStore<BuilderType>;
 
 	static constexpr BuilderType builder = build();
 	static constexpr bool checked = BuilderType::Check();
@@ -200,19 +311,26 @@ private:
 	static constexpr uint32 idleWaitMs = settings.idleWaitMs;
 	static constexpr std::size_t subscriptionCount = settings.subscriptionCount;
 	static constexpr std::size_t subscriptionMaxFilterLength = settings.subscriptionMaxFilterLength;
+	static constexpr bool willEnabled = settings.willEnabled;
+	static constexpr std::size_t maxWillTopicLength = settings.maxWillTopicLength;
+	static constexpr std::size_t maxWillPayloadBytes = settings.maxWillPayloadBytes;
+	using WillStorageType = BrokerWillStorage<willEnabled, maxWillTopicLength, maxWillPayloadBytes>;
 	using SubscriptionPoolType = BrokerSubscriptionPool<subscriptionCount, subscriptionMaxFilterLength>;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
 
-	// Where a slot is in its life. A free slot holds nothing.
+	// Where a slot is in its life. A free slot holds nothing. A willPending slot holds no connection, but its client identifier and its will
+	// wait for the publication (PublishPendingWills), and it is not free until then.
 	enum class SlotState : uint8 {
 		free,
 		waitingForConnect,
-		connected
+		connected,
+		willPending
 	};
 
 
-	// Why a connection is closed. Each cause is counted in Statistics, except quiet.
+	// Why a connection is closed. Each cause is counted in Statistics, except disconnect, takeover and quiet. A disconnect discards the will,
+	// a takeover and a peer close publish it, and quiet (Close) drops it.
 	enum class CloseCause : uint8 {
 		refused,
 		protocolError,
@@ -220,6 +338,8 @@ private:
 		peer,
 		transportError,
 		qualityOfServiceTwo,
+		disconnect,
+		takeover,
 		quiet
 	};
 
@@ -236,6 +356,9 @@ private:
 		// differences (Ticks.h).
 		uint32 acceptedMs = 0U;
 		uint32 lastReceiveMs = 0U;
+
+		// The will of the connection (section 3.1.2.5). It takes no space without Will(), since the empty storage is a [[no_unique_address]] member.
+		[[no_unique_address]] WillStorageType will{};
 	};
 
 
@@ -252,6 +375,9 @@ private:
 
 	// The subscriptions of all the clients (BrokerSubscriptions.h). Without Subscriptions() it is an empty class, and it takes no space.
 	[[no_unique_address]] SubscriptionPoolType subscriptions{};
+
+	// The retained messages (RetainedStore.h). Without Retained<Store>() it is the empty NoRetainedStore, and the broker never calls it.
+	[[no_unique_address]] RetainedStoreType retained{};
 
 	// The handler of SetMessageHandler, and whether it is running. Poll and Close return busy while it runs (see the comment of the file).
 	Callback::Function<void(const Message&)> messageHandler{};
@@ -277,12 +403,32 @@ public:
 	// Name (MQTT 3.3.2, MQTT-3.3.2-2), and the whole packet must fit in MaxPacketSize, as a message from a client does. Returns invalidData for a
 	// topic that is not a Topic Name, and outOfRange for a packet that is too large. A subscriber whose write fails is closed, and the others
 	// still get the message, so the result is ok then. The handler may call it, since the send buffer is free while a handler runs.
-	ResultStatus Publish(std::string_view topic, std::span<const uint8> payload) {
+	// With retain set and a retained store built in, the message is kept as the retained message of its topic, as a PUBLISH from a client with
+	// RETAIN 1 is (MQTT-3.3.1-5). An empty payload removes the topic's message (MQTT-3.3.1-10). The message is stored only when it fits, so a refused
+	// packet leaves the store as it was. A store that refuses the message counts a store miss, and the message is still routed.
+	ResultStatus Publish(std::string_view topic, std::span<const uint8> payload, bool retain = false) {
 		if (!Topic::IsValidName(topic)) {
 			return ResultStatus::invalidData;
 		}
 
-		return RouteMessage(topic, payload);
+		ResultStatus fits = CheckMessageSize(topic, payload);
+		if (fits != ResultStatus::ok) {
+			return fits;
+		}
+
+		if constexpr (retainedEnabled) {
+			if (retain) {
+				StoreRetained(topic, payload, QualityOfService::AtMostOnce);
+			}
+		}
+
+		ResultStatus routed = RouteMessage(topic, payload);
+		if (!dispatching) {
+			// Outside a handler, no packet is held, so the wills that this routing closed are published here (see the comment of the file).
+			PublishPendingWills();
+		}
+
+		return routed;
 	}
 
 
@@ -324,14 +470,29 @@ public:
 	}
 
 
+	// The number of wills that wait for publication, that is, the slots in SlotState::willPending. It is zero when Poll and Publish return, since
+	// the wills are published before. Inside the handler of a will, it counts the wills that have not been published yet, the one that is being
+	// published included. Without Will() it is zero.
+	std::size_t GetPendingWillCount() const {
+		std::size_t count = 0U;
+		for (const Slot& slot : slots) {
+			if (slot.state == SlotState::willPending) {
+				count++;
+			}
+		}
+
+		return count;
+	}
+
+
 	Statistics GetStatistics() const {
 		return statistics;
 	}
 
 
-	// Closes every connection and the listener. The connections are closed without a packet, as a DISCONNECT would close them. It returns busy
-	// when called from the message handler, since the handler's message is held in a slot that this would free. The listener's status is
-	// returned otherwise.
+	// Closes every connection and the listener. The connections are closed without a packet, as a DISCONNECT would close them. No will is
+	// published, since this is the application's shutdown (a choice, see the comment of the file). It returns busy when called from the message
+	// handler, since the handler's message is held in a slot that this would free. The listener's status is returned otherwise.
 	ResultStatus Close() {
 		if (dispatching) {
 			return ResultStatus::busy;
@@ -377,7 +538,7 @@ private:
 		}
 
 		for (std::size_t index = 0U; index < maxClients; index++) {
-			if (slots[index].state == SlotState::free) {
+			if (!IsOccupied(index)) {
 				continue;
 			}
 
@@ -386,16 +547,21 @@ private:
 			if (ReceiveFromSlot(index, slotWaitMs)) {
 				handled = true;
 			}
+
+			// The packet of the slot is released now, so the wills that its work closed are published (safe point 1 of PublishPendingWills).
+			PublishPendingWills();
 		}
 
 		uint32 now = Now();
 		for (std::size_t index = 0U; index < maxClients; index++) {
-			if (slots[index].state != SlotState::free && IsTimedOut(index, now)) {
+			if (IsOccupied(index) && IsTimedOut(index, now)) {
 				CloseSlot(index, CloseCause::timeout);
 				handled = true;
 			}
 		}
 
+		// Safe point 2: the timers have run, and no packet is held.
+		PublishPendingWills();
 		idle = !handled;
 		return listenerStatus;
 	}
@@ -533,7 +699,18 @@ private:
 			CopyIdentifier(index, connect.clientIdentifier);
 		}
 
-		// The client that holds the identifier is closed before the CONNACK (MQTT-3.1.4-2). Its close is not an error, so it is not counted.
+		// A will that does not fit the slot is refused before the takeover, so a CONNECT that fails does not close the older connection. Section
+		// 3.2.2.3 has no code for a will that is too large, so Server unavailable (0x03) is the closest one. The refusal is counted in willsRefused.
+		if constexpr (willEnabled) {
+			if (connect.will.has_value() && !WillFitsStorage(*connect.will)) {
+				statistics.willsRefused++;
+				RefuseConnection(index, ConnectReturnCode::ServerUnavailable);
+				return;
+			}
+		}
+
+		// The client that holds the identifier is closed before the CONNACK (MQTT-3.1.4-2). The takeover is not an error, so it is not counted,
+		// and the old connection's will is kept for its publication.
 		CloseOlderConnection(index);
 
 		ResultStatus status = SendConnectAcknowledge(index, false, ConnectReturnCode::Accepted);
@@ -546,6 +723,13 @@ private:
 		slot.state = SlotState::connected;
 		slot.keepAliveSeconds = connect.keepAliveSeconds;
 		statistics.accepted++;
+
+		// The will is kept once the connection is accepted, so a CONNECT whose CONNACK failed leaves no will behind.
+		if constexpr (willEnabled) {
+			if (connect.will.has_value()) {
+				CopyWill(index, *connect.will);
+			}
+		}
 	}
 
 
@@ -629,7 +813,8 @@ private:
 	}
 
 
-	// A DISCONNECT closes the connection, and nothing is sent (section 3.14.4). A malformed DISCONNECT is a protocol error.
+	// A DISCONNECT closes the connection, and nothing is sent (section 3.14.4). The will of the connection is discarded, not published
+	// (MQTT-3.1.2-10, MQTT-3.14.4-3). A malformed DISCONNECT is a protocol error, and its will is published as for any other protocol error.
 	void HandleDisconnect(std::size_t index) {
 		const Packet& packet = slots[index].receiver.GetPacket();
 		Result<DisconnectPacket> disconnect = DisconnectPacket::Decode(version, packet.header.flags, packet.body);
@@ -638,7 +823,7 @@ private:
 			return;
 		}
 
-		CloseSlot(index, CloseCause::quiet);
+		CloseSlot(index, CloseCause::disconnect);
 	}
 
 
@@ -656,7 +841,8 @@ private:
 	//   1: PUBACK with its packet identifier is written, which is the server taking ownership of the message (section 4.3.2), and then it is
 	//      routed. A PUBACK that cannot be written closes the publisher, and the message is not routed.
 	//   2: the connection is closed and counted. The QoS 2 module adds PUBREC, PUBREL and PUBCOMP here.
-	// The message is accepted once its PUBACK is written, and it is counted. The handler sees it before it is routed, so a Publish from the
+	// The message is accepted once its PUBACK is written, and it is counted. A retained message is stored at that point, before the handler, so
+	// the store holds the messages in the order they were accepted. The handler sees the message before it is routed, so a Publish from the
 	// handler is routed first. The publisher's receive buffer holds the topic and the payload until this returns.
 	void HandlePublish(std::size_t index) {
 		const Packet& packet = slots[index].receiver.GetPacket();
@@ -687,6 +873,12 @@ private:
 		}
 
 		statistics.messagesReceived++;
+		if constexpr (retainedEnabled) {
+			if (publish.retain) {
+				StoreRetained(publish.topic, publish.payload, publish.quality);
+			}
+		}
+
 		Message message;
 		message.topic = publish.topic;
 		message.payload = publish.payload;
@@ -719,19 +911,14 @@ private:
 	// that client only, and the routing goes on. The publisher is a client like the others. It returns outOfRange, and writes nothing, when the
 	// whole packet would be larger than MaxPacketSize.
 	ResultStatus RouteMessage(std::string_view topic, std::span<const uint8> payload) {
+		ResultStatus fits = CheckMessageSize(topic, payload);
+		if (fits != ResultStatus::ok) {
+			return fits;
+		}
+
 		PublishPacket outgoing;
 		outgoing.topic = topic;
 		outgoing.payload = payload;
-
-		Result<uint32> remainingLength = outgoing.GetRemainingLength(version);
-		if (remainingLength.IsErr()) {
-			return remainingLength.Error();
-		}
-
-		if (FixedHeader::GetEncodedSize(remainingLength.Value()) + static_cast<std::size_t>(remainingLength.Value()) > maxPacketSize) {
-			return ResultStatus::outOfRange;
-		}
-
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		ResultStatus status = outgoing.EncodeHead(version, writer);
 		if (status != ResultStatus::ok) {
@@ -758,6 +945,92 @@ private:
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+	// The whole packet of a message at QoS 0 is at most MaxPacketSize bytes, with its fixed header, so a subscriber takes it as the broker took it.
+	// It returns outOfRange for a larger message, and the error of GetRemainingLength for one that a packet cannot carry.
+	ResultStatus CheckMessageSize(std::string_view topic, std::span<const uint8> payload) const {
+		PublishPacket outgoing;
+		outgoing.topic = topic;
+		outgoing.payload = payload;
+		Result<uint32> remainingLength = outgoing.GetRemainingLength(version);
+		if (remainingLength.IsErr()) {
+			return remainingLength.Error();
+		}
+
+		if (FixedHeader::GetEncodedSize(remainingLength.Value()) + static_cast<std::size_t>(remainingLength.Value()) > maxPacketSize) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Keeps the retained message of a PUBLISH, or removes the topic's message when the payload is empty (MQTT-3.3.1-5, MQTT-3.3.1-10, and
+	// MQTT-3.3.1-11). A store that refuses the message counts a miss. The spec lets a server drop a QoS 0 message that it cannot keep, and the
+	// older message of the topic goes with it (MQTT-3.3.1-7). It does not let a server drop a QoS 1 message (MQTT-3.3.1-5), so a store must be
+	// sized for the QoS 1 messages that it gets (RetainedStore.h, rule 5). The message is routed in either case.
+	void StoreRetained(std::string_view topic, std::span<const uint8> payload, QualityOfService quality) {
+		std::size_t countBefore = retained.GetCount();
+		ResultStatus status = retained.Store(topic, payload, quality);
+		if (status != ResultStatus::ok) {
+			statistics.retainedStoreMisses++;
+		} else if (payload.empty()) {
+			if (retained.GetCount() < countBefore) {
+				statistics.retainedDeleted++;
+			}
+		} else {
+			statistics.retainedStored++;
+		}
+	}
+
+
+	// Sends the retained messages that match a filter the slot was granted, in the order that the store holds them (MQTT-3.3.1-6 and
+	// MQTT-3.8.4-3). It returns false when a write failed, and the slot is then closed.
+	bool SendRetainedMatching(std::size_t index, std::string_view filter) {
+		std::size_t count = retained.GetCount();
+		for (std::size_t position = 0U; position < count; position++) {
+			RetainedMessage message = retained.Get(position);
+			if (Topic::Matches(filter, message.topic) && !SendRetainedMessage(index, message)) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+
+	// Sends one retained message to a slot. The message goes at QoS 0, since every grant is QoS 0 (MQTT-3.8.4-6), with RETAIN 1, since it is sent
+	// because of a new subscription (MQTT-3.3.1-8). A message whose whole packet does not fit MaxPacketSize is skipped and counted. A write that
+	// fails closes the slot, and the return value is false then.
+	bool SendRetainedMessage(std::size_t index, const RetainedMessage& message) {
+		if (CheckMessageSize(message.topic, message.payload) != ResultStatus::ok) {
+			statistics.retainedSkipped++;
+			return true;
+		}
+
+		PublishPacket outgoing;
+		outgoing.topic = message.topic;
+		outgoing.payload = message.payload;
+		outgoing.retain = true;
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = outgoing.EncodeHead(version, writer);
+		if (status == ResultStatus::ok) {
+			status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		}
+
+		if (status == ResultStatus::ok && !message.payload.empty()) {
+			status = Send(index, message.payload);
+		}
+
+		if (status != ResultStatus::ok) {
+			CloseSlot(index, CloseCause::transportError);
+			return false;
+		}
+
+		statistics.retainedSent++;
+		return true;
 	}
 
 
@@ -802,6 +1075,17 @@ private:
 
 		if (status != ResultStatus::ok) {
 			CloseSlot(index, CloseCause::transportError);
+			return;
+		}
+
+		// The retained messages follow the SUBACK (MQTT-3.8.4-3). A filter that was granted has an entry, and a refused one has none, so only the
+		// granted filters get their messages. The subscribe view is still valid: the packet is held until this handler returns.
+		if constexpr (retainedEnabled) {
+			for (Subscription subscription : subscribe.subscriptions) {
+				if (subscriptions.FindEntry(index, subscription.filter) != nullptr && !SendRetainedMatching(index, subscription.filter)) {
+					return;
+				}
+			}
 		}
 	}
 
@@ -930,13 +1214,14 @@ private:
 	void CloseOlderConnection(std::size_t index) {
 		for (std::size_t other = 0U; other < maxClients; other++) {
 			if (other != index && slots[other].state == SlotState::connected && IdentifierOf(other) == IdentifierOf(index)) {
-				CloseSlot(other, CloseCause::quiet);
+				CloseSlot(other, CloseCause::takeover);
 			}
 		}
 	}
 
 
-	// Closes a slot's connection and frees the slot. The cause is counted, as Statistics gives it.
+	// Closes a slot's connection. The cause is counted, as Statistics gives it. The slot is then free, unless its will has to be published: such a
+	// slot is willPending, and it keeps its client identifier and its will until PublishPendingWills has published them.
 	void CloseSlot(std::size_t index, CloseCause cause) {
 		Slot& slot = slots[index];
 		if (slot.connection.has_value()) {
@@ -950,10 +1235,124 @@ private:
 		}
 
 		subscriptions.RemoveSlot(index);
-		slot.state = SlotState::free;
-		slot.identifierLength = 0U;
 		slot.keepAliveSeconds = 0U;
 		CountClose(cause);
+		if constexpr (willEnabled) {
+			if (SettleWill(index, cause)) {
+				slot.state = SlotState::willPending;
+				return;
+			}
+		}
+
+		slot.state = SlotState::free;
+		slot.identifierLength = 0U;
+	}
+
+
+	// Decides what a closing slot does with its will (MQTT-3.1.2-8, MQTT-3.1.2-10, MQTT-3.14.4-3). A DISCONNECT discards the will, and it is
+	// counted. Close() drops it without a count, since the application's shutdown publishes nothing. Any other close keeps the will for its
+	// publication, and it returns true then. A slot without a will has nothing to settle.
+	bool SettleWill(std::size_t index, CloseCause cause) {
+		WillStorageType& storage = slots[index].will;
+		if (!storage.present) {
+			return false;
+		}
+
+		if (cause == CloseCause::disconnect) {
+			storage.present = false;
+			statistics.willsDiscarded++;
+			return false;
+		}
+
+		if (cause == CloseCause::quiet) {
+			storage.present = false;
+			return false;
+		}
+
+		return true;
+	}
+
+
+	// True when the slot holds a connection, that is, it waits for its CONNECT or it is connected. A willPending slot holds none.
+	bool IsOccupied(std::size_t index) const {
+		return slots[index].state == SlotState::waitingForConnect || slots[index].state == SlotState::connected;
+	}
+
+
+	// The first slot whose will waits for its publication, or maxClients when none does.
+	std::size_t FindPendingWill() const {
+		for (std::size_t index = 0U; index < maxClients; index++) {
+			if (slots[index].state == SlotState::willPending) {
+				return index;
+			}
+		}
+
+		return maxClients;
+	}
+
+
+	// Publishes the waiting wills, one after another, until none waits. A will published here may close other slots, and their wills then wait,
+	// so the loop goes on until the last one is out. It is called at the safe points of the pass (see the comment of the file), where no packet is
+	// held and no routing or handler is running, so the send buffer and the publisher's buffer are free. The loop terminates: PublishWill frees
+	// one pending slot, a slot becomes pending only from connected, and no connection is made in the loop.
+	void PublishPendingWills() {
+		if constexpr (willEnabled) {
+			std::size_t index = FindPendingWill();
+			while (index != maxClients) {
+				PublishWill(index);
+				index = FindPendingWill();
+			}
+		}
+	}
+
+
+	// Publishes the will of a willPending slot, as a PUBLISH from its client identifier (MQTT-3.1.2-8, MQTT-3.1.2-16 and MQTT-3.1.2-17). It is
+	// stored when its RETAIN flag is set and the retained module is on, the handler sees it, and it is routed at QoS 0 with RETAIN 0 (MQTT-3.3.1-9).
+	// The slot is freed last, so the will's bytes stay valid during the handler and the routing. The routing cannot refuse the size: the will came
+	// in a CONNECT that fit MaxPacketSize, and a PUBLISH with the same topic and payload is shorter than that CONNECT.
+	void PublishWill(std::size_t index) {
+		WillStorageType& storage = slots[index].will;
+		std::string_view topic(storage.topic.data(), storage.topicLength);
+		std::span<const uint8> payload(storage.payload.data(), storage.payloadLength);
+		if constexpr (retainedEnabled) {
+			if (storage.retain) {
+				StoreRetained(topic, payload, storage.quality);
+			}
+		}
+
+		Message message;
+		message.topic = topic;
+		message.payload = payload;
+		message.quality = storage.quality;
+		message.retain = storage.retain;
+		message.clientIdentifier = IdentifierOf(index);
+		CallMessageHandler(message);
+		static_cast<void>(RouteMessage(topic, payload));
+
+		statistics.willsPublished++;
+		storage.present = false;
+		slots[index].state = SlotState::free;
+		slots[index].identifierLength = 0U;
+	}
+
+
+	// True when the will of a CONNECT fits the slot's storage: the topic in maxWillTopicLength bytes and the payload in maxWillPayloadBytes bytes.
+	static bool WillFitsStorage(const Will& will) {
+		return will.topic.size() <= maxWillTopicLength && will.message.size() <= maxWillPayloadBytes;
+	}
+
+
+	// Copies the will of an accepted CONNECT into the slot. The CONNECT's fields are views into the receive buffer, which is released after the
+	// packet, so they are copied here. The caller has checked that the will fits (WillFitsStorage).
+	void CopyWill(std::size_t index, const Will& will) {
+		WillStorageType& storage = slots[index].will;
+		std::copy(will.topic.begin(), will.topic.end(), storage.topic.begin());
+		storage.topicLength = will.topic.size();
+		std::copy(will.message.begin(), will.message.end(), storage.payload.begin());
+		storage.payloadLength = will.message.size();
+		storage.quality = will.quality;
+		storage.retain = will.retain;
+		storage.present = true;
 	}
 
 

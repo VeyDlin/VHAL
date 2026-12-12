@@ -11,6 +11,8 @@ Header: `#include <Protocols/Network/Mqtt/Client.h>`, with `ClientBuilder.h` and
 - [Connecting](#connecting)
 - [Publishing](#publishing)
 - [Subscribing](#subscribing)
+- [Quality of Service 1](#quality-of-service-1)
+- [Quality of Service 2](#quality-of-service-2)
 - [Poll and Keep-Alive](#poll-and-keep-alive)
 - [Handlers](#handlers)
 - [A Complete Example](#a-complete-example)
@@ -21,8 +23,8 @@ Header: `#include <Protocols/Network/Mqtt/Client.h>`, with `ClientBuilder.h` and
 The client implements the MQTT 3.1.1 core:
 
 - CONNECT and CONNACK.
-- PUBLISH at QoS 0.
-- SUBSCRIBE and UNSUBSCRIBE at QoS 0, each filter with its own handler.
+- PUBLISH at QoS 0, at QoS 1 when the QoS 1 module is built (see [Quality of Service 1](#quality-of-service-1)), and at QoS 2 when the QoS 2 module is built (see [Quality of Service 2](#quality-of-service-2)).
+- SUBSCRIBE and UNSUBSCRIBE, each filter with its own handler. The subscriptions take QoS 0, QoS 1 or QoS 2, with the modules.
 - The keep-alive, with PINGREQ and PINGRESP.
 - DISCONNECT.
 
@@ -64,6 +66,7 @@ using Client = Mqtt::Client<+[] {
 | `.MaxPacketSize(bytes)` | 256 | The size of the receive buffer and the size of the send buffer, each. The receiver refuses a packet larger than the receive buffer. |
 | `.WriteTimeout(ms)` | 1000 | The time that one write may take, in milliseconds. |
 | `.Subscriptions(count, maxFilterLength)` | `count` 0 (off), `maxFilterLength` 64 | The subscription table: room for `count` subscriptions, each with a filter of at most `maxFilterLength` bytes. |
+| `.QualityOfService(quality, inFlight)` | `AtMostOnce` (off), `inFlight` 4 | The highest quality of service that the client builds. `AtMostOnce` builds no QoS 1 or QoS 2 code and no table. `AtLeastOnce` builds QoS 1 and an outbound table of `inFlight` entries, from 1 to 65534. `ExactlyOnce` builds QoS 2 too, and an inbound table of `inFlight` entries (see [Quality of Service 2](#quality-of-service-2)). |
 
 The options are read at compile time. The builder is evaluated as a constant expression, so the client's sizes and flags are constants of the type. A builder method that is not called leaves its default, and the feature that the default turns off is not compiled.
 
@@ -80,6 +83,8 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | A `T` that is not a transport | `MQTT: Transport<T>() needs a type that satisfies Mqtt::Transport: Open, Close, IsOpen, Write and Read with the signatures of Transport.h` |
 | `.MaxPacketSize(bytes)` below the smallest CONNECT packet | `MQTT: MaxPacketSize() is below the smallest CONNECT packet, which is 14 bytes` |
 | `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
+| `.QualityOfService(AtLeastOnce, inFlight)` with `inFlight` 0 or above 65534 | `MQTT: QualityOfService(AtLeastOnce) needs an inFlight from 1 to 65534 entries` |
+| `.QualityOfService(ExactlyOnce, inFlight)` with `inFlight` 0 or above 65534 | `MQTT: QualityOfService(ExactlyOnce) needs an inFlight from 1 to 65534 entries` |
 | `Subscribe()` with no table | `MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)` |
 | `Unsubscribe()` with no table | `MQTT: Unsubscribe() needs a subscription table: give the builder .Subscriptions(count)` |
 
@@ -94,6 +99,7 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | `keepAliveSeconds` | 60 | The Keep Alive in seconds (MQTT 3.1.2.10). 0 turns the keep-alive off. |
 | `userName` | None | The user name, when one is given. |
 | `password` | None | The password, when one is given. |
+| `will` | None | The Will Message (`Mqtt::Will`: topic, message, QoS, retain) that the server publishes when the connection ends without a DISCONNECT (MQTT 3.1.2.5). The CONNECT carries a copy, so the views need to stay valid only during `Connect`. Its QoS is the server's delivery QoS and does not need the client's QoS module. The whole CONNECT must fit `MaxPacketSize`. |
 | `timeoutMs` | 5000 | How long `Connect` waits for the CONNACK. |
 
 `Connect` returns:
@@ -167,6 +173,183 @@ A SUBSCRIBE for a filter that is already subscribed replaces that subscription. 
 
 **The table is cleared on every close.** Each path that ends the connection clears every subscription and the pending acknowledgement, so after a new `Connect` the table is empty and the caller subscribes again.
 
+## Quality of Service 1
+
+QoS 1 is a module. The builder turns it on with `.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, inFlight)`, and a client that does not name it has no QoS 1 code, no in-flight table and no delivery handler, so its size is the size of the core. The module costs the in-flight table of `inFlight` entries and the delivery handler.
+
+**Publishing.** `Publish(topic, payload, options)` takes a `Client::PublishOptions` with the `quality` and the `retain` flag, and it returns a `Result<uint16>` with the Packet Identifier. At QoS 0 the identifier is 0. At QoS 1 the call takes a free entry, and it returns `filled` when there is none. It takes a Packet Identifier that no entry holds, which is not reused while its exchange is open (MQTT 3.1.1 section 2.3.1), sends the PUBLISH as the QoS 0 path does, and returns the identifier (section 4.3.2).
+
+The payload is not copied. Within one connection nothing is resent: a PUBLISH is resent only after a reconnect with Clean Session 0 (section 4.4), and the session store of a later part keeps the payloads for that. A QoS 1 entry holds the identifier only. With the QoS 2 module, each entry also holds its state (see [Quality of Service 2](#quality-of-service-2)).
+
+A quality above the one the builder built returns `notSupported`, with nothing sent. The quality is a value of the call, so the refusal is at run time.
+
+**Acknowledgements.** A PUBACK for a QoS 1 entry in flight frees it, and the delivery handler is called with `ok`. A PUBACK for an identifier that is not in flight closes the connection with `protocolError`, and so does a PUBACK for a QoS 2 entry. The spec states no rule for that case. The client follows its rule for an acknowledgement that nothing awaits (section 4.8).
+
+**The delivery handler.** `SetDeliveryHandler(handler)` sets the handler of the outcomes. When a close comes, each entry still in flight is reported with `noConnection` and freed. The handler has the reentrancy of the message handlers: `Publish` and `Disconnect` are allowed, and `Subscribe`, `Unsubscribe`, `Poll`, `Connect` and `Flush` return `busy`.
+
+**Flush.** `Flush(timeoutMs)` receives until the in-flight table is empty. It returns:
+
+| Status | Meaning |
+|--------|---------|
+| `ok` | Every PUBLISH in flight has its PUBACK, or its PUBCOMP at QoS 2. |
+| `timeout` | The time passed with an entry still in flight. The connection stays open, and the entry stays in flight, because the acknowledgement may still come. |
+| `noConnection` | The client is not connected, or a close came while it waited. |
+| `busy` | The call is made from a message handler. |
+| The close's status | A protocol error or a transport error closed the connection. |
+
+**Subscribing at QoS 1.** `Subscribe(filter, handler, quality, timeoutMs)` requests the quality. A grant lower than the request is `ok`, and the messages then come at the lower quality. A grant above the request closes the connection with `protocolError`. The three-argument `Subscribe` is QoS 0.
+
+**Incoming messages.** A PUBLISH at QoS 1 is dispatched, and the PUBACK with its identifier is sent after the dispatch (section 4.3.2). A PUBLISH with the DUP flag set is dispatched too: after a PUBACK, a PUBLISH with the same identifier is a new publication, so a duplicate is at-least-once and is delivered again. If a message handler closes the connection, no PUBACK is sent. A PUBLISH at QoS 2 is a protocol error unless the QoS 2 module is built (see [Quality of Service 2](#quality-of-service-2)).
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+// The clock of the client, in milliseconds, from the low 32 bits of the system count.
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using Client = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Transport<Mqtt::SocketTransport<>>()
+		.Subscriptions(2U, 32U)
+		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
+		.Clock<&MonotonicMs>();
+}>;
+
+
+// The outcome of a QoS 1 PUBLISH: ok for its PUBACK, noConnection when a close left it unacknowledged. The application records it here.
+void OnDelivery(uint16 packetIdentifier, ResultStatus status) {
+	(void)packetIdentifier;
+	(void)status;
+}
+
+
+// Connects, publishes one reading at QoS 1, and waits up to 2 seconds for its PUBACK. The caller reconnects after an error.
+ResultStatus PublishReading(SocketAdapter& adapter) {
+	Mqtt::SocketTransport<> transport(adapter);
+	Client client(transport);
+
+	Client::ConnectOptions connectOptions;
+	connectOptions.clientIdentifier = "sensor-kitchen";
+	ResultStatus status = client.Connect("broker.example", 1883U, connectOptions);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	client.SetDeliveryHandler(&OnDelivery);
+
+	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
+	Client::PublishOptions publishOptions;
+	publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
+	Result<uint16> identifier = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading), publishOptions);
+	if (identifier.IsErr()) {
+		return identifier.Error();
+	}
+
+	return client.Flush(2000U);
+}
+```
+
+## Quality of Service 2
+
+QoS 2 is a module of its own, built on the QoS 1 module. The builder turns it on with `.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, inFlight)`. A client built with `AtLeastOnce` has no QoS 2 code and no inbound table, and a client that does not name a quality has neither table.
+
+The outbound table holds the QoS 1 and QoS 2 entries, so `inFlight` is the number of PUBLISH packets at QoS 1 or 2 that may wait for their acknowledgement at once. The inbound table holds the Packet Identifiers of the server's QoS 2 messages that wait for their PUBREL, and it has `inFlight` entries too. An outbound entry costs one byte of state. MQTT 3.1.1 has no receive maximum, so `inFlight` is the bound on the server's QoS 2 messages: the message that would take an entry beyond it closes the connection with `filled`.
+
+**Publishing.** `Publish(topic, payload, options)` with `quality` set to `ExactlyOnce` takes an entry and returns its Packet Identifier, as the QoS 1 call does, and it returns `filled` when no entry is free. The entry then waits for its PUBREC (MQTT 3.1.1 section 4.3.3).
+
+**The outbound flow.** A PUBREC for the entry makes the client send a PUBREL with the same Packet Identifier, and the entry then waits for its PUBCOMP. The PUBREL is not sent again, and the PUBLISH is not sent again after it (section 4.3.3). The PUBCOMP frees the entry and calls the delivery handler with `ok`. If the PUBREL cannot be written, the connection closes, as any failed write does.
+
+The spec gives no rule for these, so the client closes the connection with `protocolError`, as it does for an acknowledgement that nothing awaits (section 4.8):
+
+- a PUBREC for an identifier that is not in flight;
+- a PUBREC for a QoS 1 entry, which waits for its PUBACK;
+- a PUBREC for an entry that already waits for its PUBCOMP;
+- a PUBCOMP for an entry that does not wait for it;
+- a PUBACK for a QoS 2 entry: section 3.4 says a PUBACK answers a PUBLISH at QoS 1.
+
+Every close reports each entry still in flight, in either state, with `noConnection`.
+
+**Packet Identifiers.** An identifier in flight at either quality is skipped until its PUBACK or PUBCOMP (section 2.3.1). The identifiers of the server's messages are the server's own, so they do not block the client's.
+
+**Incoming messages.** A QoS 2 PUBLISH from the server is dispatched once. Its identifier is stored, the message goes to the handlers, and then a PUBREC with the same identifier is sent (section 4.3.3). An identifier that the inbound table already holds is a resend: the message is not dispatched again, and a PUBREC is sent again. The DUP flag does not decide this, the identifier does. A full inbound table closes the connection with `filled`, before anything is dispatched.
+
+A PUBREL frees its identifier when the table holds it, and it always gets a PUBCOMP with the same identifier, so a PUBREL for an identifier that is not held is answered too. After the PUBCOMP, a PUBLISH with that identifier is a new message. If a message handler closes the connection, no PUBREC is sent.
+
+Every close clears the inbound table. Without a session store nothing survives the connection, so after a reconnect the same identifier is a new message. The session store of a later part keeps the table across the connection.
+
+**Subscribing at QoS 2.** `Subscribe(filter, handler, Mqtt::QualityOfService::ExactlyOnce, timeoutMs)` requests QoS 2. A grant of 0, 1 or 2 up to the request is `ok`, and the messages come at the granted quality. A grant above the request closes the connection with `protocolError`.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+// The clock of the client, in milliseconds, from the low 32 bits of the system count.
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using Client = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Transport<Mqtt::SocketTransport<>>()
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.Clock<&MonotonicMs>();
+}>;
+
+
+// The outcome of a QoS 2 PUBLISH: ok for its PUBCOMP, noConnection when a close left it unacknowledged.
+void OnDelivery(uint16 packetIdentifier, ResultStatus status) {
+	(void)packetIdentifier;
+	(void)status;
+}
+
+
+// Connects, publishes one command at QoS 2, and waits up to 2 seconds for its PUBCOMP. The caller reconnects after an error.
+ResultStatus PublishCommand(SocketAdapter& adapter) {
+	Mqtt::SocketTransport<> transport(adapter);
+	Client client(transport);
+
+	Client::ConnectOptions connectOptions;
+	connectOptions.clientIdentifier = "dosing-pump";
+	ResultStatus status = client.Connect("broker.example", 1883U, connectOptions);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	client.SetDeliveryHandler(&OnDelivery);
+
+	const std::array<uint8, 2> command{ 0x31U, 0x30U };
+	Client::PublishOptions publishOptions;
+	publishOptions.quality = Mqtt::QualityOfService::ExactlyOnce;
+	Result<uint16> identifier = client.Publish("pump/command", std::span<const uint8>(command), publishOptions);
+	if (identifier.IsErr()) {
+		return identifier.Error();
+	}
+
+	return client.Flush(2000U);
+}
+```
+
 ## Poll and Keep-Alive
 
 Incoming packets are handled by `Poll(timeoutMs)`. The application calls it in a loop:
@@ -196,8 +379,9 @@ loop:
 
 - CONNECT, SUBSCRIBE, UNSUBSCRIBE, PINGREQ and DISCONNECT, which are client-to-server packets.
 - A second CONNACK.
-- PUBACK, PUBREC, PUBREL and PUBCOMP, because this core sends no QoS 1 or 2 message.
-- A PUBLISH at QoS 1 or 2.
+- PUBREC, PUBREL and PUBCOMP when the QoS 2 module is off. With the module, a PUBREC or a PUBCOMP that does not answer an entry in the state the spec requires also closes the connection (see [Quality of Service 2](#quality-of-service-2)).
+- A PUBACK when the QoS 1 module is off, for an identifier that is not in flight, or for a QoS 2 entry.
+- A PUBLISH at QoS 2 when the QoS 2 module is off, and a PUBLISH at QoS 1 when the QoS 1 module is off.
 - A SUBACK or UNSUBACK that nothing awaits, or one that does not match the Packet Identifier or the type that is awaited.
 - A reserved packet type.
 
@@ -216,7 +400,7 @@ While a handler runs, the client is in dispatch:
 | `Publish` | Allowed. The reply is sent while the message is still dispatched. |
 | `Disconnect` | Allowed. DISCONNECT is sent and the connection is closed. The dispatch stops, the loop returns `noConnection`, and the remaining packets stay unread in the transport. |
 | `SetMessageHandler` | Allowed. |
-| `Subscribe`, `Unsubscribe`, `Poll`, `Connect` | `busy`. Nothing is sent, and the connection and the table stay as they were. |
+| `Subscribe`, `Unsubscribe`, `Poll`, `Connect`, `Flush` | `busy`. Nothing is sent, and the connection and the table stay as they were. |
 
 ## A Complete Example
 
@@ -297,8 +481,6 @@ Code that the library ships and that must run with or without an RTOS sleeps wit
 
 The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- QoS 1 and QoS 2.
-- The will message.
-- The session store, with session resume.
+- The session store, which keeps the QoS 1 and QoS 2 state across a connection (see [Quality of Service 2](#quality-of-service-2)), with session resume.
 - Reconnect.
 - MQTT 5.0.

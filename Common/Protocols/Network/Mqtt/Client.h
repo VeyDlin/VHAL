@@ -1,8 +1,12 @@
 #pragma once
 // The MQTT client core, for MQTT 3.1.1 (sections 3.1, 3.2, 3.3, 3.12 to 3.14, and the rules of 4.1 to 4.4 and 4.8 that they use). It has
 // CONNECT and CONNACK, PUBLISH at QoS 0, the keep-alive with PINGREQ and PINGRESP, DISCONNECT, and the subscriptions of SUBSCRIBE and
-// UNSUBSCRIBE at QoS 0, each with its own handler. The subscriptions are built by Subscriptions() (ClientBuilder.h) and cost nothing
-// when they are not chosen. QoS 1 and 2, the will and the session store come in later parts, with their own builder methods.
+// UNSUBSCRIBE, each with its own handler. The subscriptions are built by Subscriptions() (ClientBuilder.h) and cost nothing when they are
+// not chosen. QoS 1 is the module of QualityOfService(AtLeastOnce, inFlight) (InFlightTable.h): the PUBLISH at QoS 1 with its PUBACK, the
+// subscriptions at QoS 1, the incoming QoS 1 messages, and Flush. With the module off it costs nothing. QoS 2 is the module of
+// QualityOfService(ExactlyOnce, inFlight) (MQTT 3.1.1 section 4.3.3): the PUBLISH at QoS 2 with its PUBREC, PUBREL and PUBCOMP, the
+// subscriptions at QoS 2, and the incoming QoS 2 messages with their inbound table. It is built on the QoS 1 module, and it costs nothing
+// without it. The will and the session store come in later parts, with their own builder methods.
 //
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
@@ -16,12 +20,15 @@
 //
 // The client refuses an inbound packet that the server must not send. These are the packets a client never receives (the direction
 // column of MQTT 3.1.1 Table 2.1: CONNECT, SUBSCRIBE, UNSUBSCRIBE, PINGREQ and DISCONNECT are client to server), a second CONNACK, and an
-// acknowledgement of a packet that this core has not sent (PUBACK, PUBREC, PUBREL, PUBCOMP). A SUBACK or an UNSUBACK is accepted only while
-// the Subscribe or Unsubscribe that sent its packet waits for it, and any other one is refused the same way. The PUBLISH at QoS 1 or 2 is
-// refused for the reason given at Poll.
+// acknowledgement of a packet that this core has not sent (PUBACK unless the QoS 1 module is built and the identifier is in flight, and PUBREC
+// and PUBCOMP unless the QoS 2 module is built and the identifier waits for it). A SUBACK or an UNSUBACK is accepted only while the Subscribe
+// or Unsubscribe that sent its packet waits for it, and any other one is refused the same way. A PUBREL is a request, not an acknowledgement,
+// so it is taken with the QoS 2 module and refused without it. The PUBLISH at QoS 2 is refused unless the QoS 2 module is built, and the one
+// at QoS 1 when the QoS 1 module is off.
 #include <Protocols/Network/Mqtt/ClientBuilder.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
+#include <Protocols/Network/Mqtt/InFlightTable.h>
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/PacketReceiver.h>
 #include <Protocols/Network/Mqtt/PublishPacket.h>
@@ -62,6 +69,11 @@ public:
 		std::optional<std::string_view> userName;
 		std::optional<std::span<const uint8>> password;
 
+		// The Will Message that the server publishes when the connection ends without a DISCONNECT (MQTT 3.1.2.5). Its views must stay valid
+		// during Connect only: the CONNECT carries a copy. Its QoS is the server's delivery QoS and does not need the client's QoS module.
+		// The whole CONNECT must fit MaxPacketSize, or Connect returns the Writer's error.
+		std::optional<Will> will;
+
 		// How long Connect waits for the CONNACK, in milliseconds.
 		uint32 timeoutMs = 5000U;
 	};
@@ -76,8 +88,18 @@ public:
 		bool duplicate = false;
 	};
 
+	// The arguments of the Publish overload that takes a quality. A quality above the one the builder built returns notSupported.
+	struct PublishOptions {
+		QualityOfService quality = QualityOfService::AtMostOnce;
+		bool retain = false;
+	};
+
 	// The handler that a message goes to: the handler of a subscription, or the catch-all of SetMessageHandler.
 	using HandlerType = Callback::Function<void(const Message&)>;
+
+	// The handler of the QoS 1 and QoS 2 outcomes (SetDeliveryHandler): called with ok when a PUBACK arrives for a PUBLISH at QoS 1, or a PUBCOMP
+	// for one at QoS 2, and with noConnection for each PUBLISH, in either state, that a close leaves unacknowledged.
+	using DeliveryHandlerType = Callback::Function<void(uint16 packetIdentifier, ResultStatus status)>;
 
 
 private:
@@ -93,6 +115,17 @@ private:
 	static constexpr uint32 writeTimeoutMs = settings.writeTimeoutMs;
 	static constexpr std::size_t subscriptionCount = settings.subscriptionCount;
 	static constexpr std::size_t subscriptionMaxFilterLength = settings.subscriptionMaxFilterLength;
+	static constexpr QualityOfService highestQuality = settings.highestQuality;
+	static constexpr std::size_t inFlightCount = settings.inFlightCount;
+
+	// True when the QoS 1 module is built. Every QoS 1 code of the client is under an if constexpr on this value.
+	static constexpr bool qualityOneBuilt = settings.highestQuality != QualityOfService::AtMostOnce;
+
+	// True when the QoS 2 module is built, which builds the QoS 1 module too. Every QoS 2 code is under an if constexpr on this value.
+	static constexpr bool qualityTwoBuilt = settings.highestQuality == QualityOfService::ExactlyOnce;
+
+	// The entries of the inbound table of QoS 2: one per outbound entry when the module is built, and none otherwise.
+	static constexpr std::size_t inboundCount = qualityTwoBuilt ? inFlightCount : 0U;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
 
@@ -117,7 +150,8 @@ private:
 	bool dispatching = false;
 	uint16 keepAliveSeconds = 0U;
 
-	// The next Packet Identifier (MQTT 3.1.1 section 2.3.1). It starts at 1 and skips 0 when it wraps. The SUBSCRIBE part uses it.
+	// The next Packet Identifier (MQTT 3.1.1 section 2.3.1). It starts at 1 and skips 0 when it wraps. The SUBSCRIBE part, and the QoS 1 part,
+	// use it, and each one skips an identifier that is in flight.
 	uint16 nextPacketIdentifier = 1U;
 
 	// The clock time at the end of the last write, and at the PINGREQ that is waiting for its PINGRESP.
@@ -127,6 +161,13 @@ private:
 	// The subscriptions and the acknowledgement that a Subscribe or an Unsubscribe waits for. With no Subscriptions() in the builder this is
 	// an empty class with no members, and it takes no space.
 	[[no_unique_address]] SubscriptionTable<HandlerType, subscriptionCount, subscriptionMaxFilterLength> subscriptions{};
+
+	// The outbound table of the QoS 1 and QoS 2 modules, with the delivery handler. With the modules off it is an empty class, as the table above is.
+	[[no_unique_address]] InFlightTable<DeliveryHandlerType, inFlightCount, qualityTwoBuilt> outbound{};
+
+	// The inbound table of QoS 2: the Packet Identifiers of the server's QoS 2 messages that wait for their PUBREL (MQTT 3.1.1 section 4.3.3).
+	// With the QoS 2 module off it is an empty class.
+	[[no_unique_address]] InboundTable<inboundCount> inbound{};
 
 
 public:
@@ -166,6 +207,7 @@ public:
 		packet.clientIdentifier = options.clientIdentifier;
 		packet.userName = options.userName;
 		packet.password = options.password;
+		packet.will = options.will;
 
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		status = packet.Encode(writer);
@@ -208,6 +250,104 @@ public:
 		}
 
 		return Send(payload);
+	}
+
+
+	// Sends one PUBLISH at the quality of options (MQTT 3.1.1 section 4.3). At QoS 0 this is the Publish above, and the result is 0, as a QoS 0
+	// PUBLISH has no Packet Identifier. At QoS 1 the call takes a free entry of the outbound table, and an identifier that no entry holds
+	// (section 2.3.1), sends the PUBLISH, and returns the identifier. The PUBACK of that identifier frees the entry and calls the delivery
+	// handler with ok (section 4.3.2). At QoS 2 the entry waits for the PUBREC, which the client answers with a PUBREL and then waits for the
+	// PUBCOMP, which frees the entry and calls the delivery handler with ok (section 4.3.3). The payload is not copied, so the caller's bytes must
+	// stay valid until the call returns. Within one connection nothing is resent: a PUBLISH is resent only after a reconnect with Clean Session 0
+	// (section 4.4), which the session store of a later part does. Until then, an entry that a close frees is reported with noConnection, in
+	// either state.
+	//
+	// It returns:
+	//   ok (with the identifier)  the PUBLISH was sent;
+	//   filled        QoS 1 or 2 and every entry of the outbound table is in use; nothing is sent;
+	//   notSupported  the quality is above the one the builder built (QualityOfService); nothing is sent;
+	//   noConnection  the client is not connected; nothing is sent;
+	//   otherwise     the write's error, and the connection is closed. The entry is not taken, so no delivery report follows this error.
+	// The quality is a value of the call, not of the type, so a quality above the built one is refused at run time, never at compile time.
+	// A Publish from a message handler is allowed, as the Publish above is.
+	Result<uint16> Publish(std::string_view topic, std::span<const uint8> payload, const PublishOptions& options) {
+		if (!connected) {
+			return ResultStatus::noConnection;
+		}
+
+		if (static_cast<uint8>(options.quality) > static_cast<uint8>(highestQuality)) {
+			return ResultStatus::notSupported;
+		}
+
+		if (options.quality == QualityOfService::AtMostOnce) {
+			ResultStatus status = Publish(topic, payload, options.retain);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			return static_cast<uint16>(0U);
+		}
+
+		if constexpr (qualityOneBuilt) {
+			return PublishInFlight(topic, payload, options.retain, options.quality);
+		}
+
+		return ResultStatus::notSupported;
+	}
+
+
+	// Sets the handler of the QoS 1 outcomes (see DeliveryHandlerType). An empty handler removes it. It may be called from a message handler, as
+	// SetMessageHandler may. With the QoS 1 module off the call does not compile.
+	void SetDeliveryHandler(DeliveryHandlerType handler) {
+		static_assert(qualityOneBuilt, "MQTT: SetDeliveryHandler() needs the QoS 1 module: give the builder .QualityOfService(QualityOfService::AtLeastOnce)");
+		outbound.deliveryHandler = handler;
+	}
+
+
+	// Receives and handles packets until the in-flight table is empty, or until timeoutMs has passed. The receive step is the one of Poll
+	// (ReceiveStep), so the keep-alive is served while it waits. It returns:
+	//   ok             every PUBLISH at QoS 1 has its PUBACK, and every PUBLISH at QoS 2 has its PUBCOMP, and each one reached the delivery
+	//                  handler with ok. The PUBREC and the PUBREL of a QoS 2 entry are taken on the way, as Poll takes them;
+	//   timeout        timeoutMs passed with an entry still in flight. The connection stays open and the entry stays in flight, because the
+	//                  acknowledgement may still come: the caller may call Flush or Poll again, or Disconnect;
+	//   noConnection   the client is not connected, or a close came while it waited (the close reported the entries with noConnection);
+	//   busy           it is called from a message handler (nothing is received);
+	//   otherwise      the error that closed the connection.
+	// With the QoS 1 module off the call does not compile.
+	ResultStatus Flush(uint32 timeoutMs) {
+		static_assert(qualityOneBuilt, "MQTT: Flush() needs the QoS 1 module: give the builder .QualityOfService(QualityOfService::AtLeastOnce)");
+		if (dispatching) {
+			return ResultStatus::busy;
+		}
+
+		if (!connected) {
+			return ResultStatus::noConnection;
+		}
+
+		if (outbound.IsEmpty()) {
+			return ResultStatus::ok;
+		}
+
+		uint32 since = Now();
+		while (true) {
+			bool expired = false;
+			ResultStatus status = ReceiveStep(since, timeoutMs, expired);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (!connected) {
+				return ResultStatus::noConnection;
+			}
+
+			if (outbound.IsEmpty()) {
+				return ResultStatus::ok;
+			}
+
+			if (expired) {
+				return ResultStatus::timeout;
+			}
+		}
 	}
 
 
@@ -265,9 +405,16 @@ public:
 	}
 
 
-	// Subscribes to a Topic Filter at QoS 0 (MQTT 3.1.1 section 3.8). The filter is checked (Topic::IsValidFilter), and its length against the
-	// builder's maxFilterLength: a filter that is invalid or has no handler returns invalidParameter, and a longer one outOfRange. These are
-	// returned with nothing sent. The filter is copied, so the caller's string need not outlive the call.
+	// Subscribes to a Topic Filter at QoS 0 (MQTT 3.1.1 section 3.8). It is the Subscribe with the quality below, at AtMostOnce.
+	ResultStatus Subscribe(std::string_view filter, HandlerType handler, uint32 timeoutMs = 5000U) {
+		return Subscribe(filter, handler, QualityOfService::AtMostOnce, timeoutMs);
+	}
+
+
+	// Subscribes to a Topic Filter at the quality requested (MQTT 3.1.1 section 3.8.3). The filter is checked (Topic::IsValidFilter), and its
+	// length against the builder's maxFilterLength: a filter that is invalid or has no handler returns invalidParameter, and a longer one
+	// outOfRange. A quality above the one the builder built returns notSupported. These are returned with nothing sent. The filter is copied,
+	// so the caller's string need not outlive the call.
 	//
 	// A SUBSCRIBE for a filter that is already subscribed replaces that subscription (section 3.8.4): the handler is replaced, and the packet
 	// is sent again. With no free slot the call returns filled, with nothing sent. Otherwise the slot is taken and its handler is active from
@@ -275,18 +422,19 @@ public:
 	// waits for the SUBACK with its Packet Identifier for timeoutMs, and it receives the other packets as Poll does.
 	//
 	// The SUBACK return code (section 3.9.3), one for the one Topic Filter sent:
-	//   0x00  ok: the slot stays subscribed.
+	//   0x00, 0x01, 0x02  ok: the slot stays subscribed. The server may grant a QoS lower than the one requested, and then the messages come
+	//         at the lower QoS (section 3.8.4). A grant above the requested QoS is a protocol error below.
 	//   0x80  nack: the server refused the filter. The slot is freed, and the connection stays open.
-	//   0x01, 0x02  protocolError: the server granted a QoS above the requested 0. The server may grant a lower QoS than the one requested,
-	//         and the QoS of a message is the lower of its own and the granted one (section 3.8.4, MQTT-3.8.4-5 and MQTT-3.8.4-6), so
-	//         a grant above the request is a violation; the connection is closed (section 4.8).
+	//   a code above the requested QoS  protocolError: the server granted a QoS above the requested one. The QoS of a message is the lower of
+	//         its own and the granted one (section 3.8.4, MQTT-3.8.4-5 and MQTT-3.8.4-6), so a grant above the request is a violation; the
+	//         connection is closed (section 4.8).
 	// A SUBACK with another Packet Identifier, or with a number of return codes that is not one, is protocolError and closes the connection
 	// (MQTT-3.8.4-2, MQTT-3.8.4-5). A timeout closes the connection and returns timeout. A late SUBACK would then be one that nothing awaits,
 	// which is a protocol error, and the server may keep the subscription; closing clears the table on both sides, so the connection is not
 	// left in an unknown state. The Keep Alive still runs during the wait, and its timeout returns timeout too.
 	//
 	// Not connected returns noConnection. Called from a message handler it returns busy. A write error closes the connection and returns it.
-	ResultStatus Subscribe(std::string_view filter, HandlerType handler, uint32 timeoutMs = 5000U) {
+	ResultStatus Subscribe(std::string_view filter, HandlerType handler, QualityOfService quality, uint32 timeoutMs = 5000U) {
 		static_assert(subscriptionCount > 0U, "MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)");
 		if (dispatching) {
 			return ResultStatus::busy;
@@ -308,6 +456,10 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
+		if (static_cast<uint8>(quality) > static_cast<uint8>(highestQuality)) {
+			return ResultStatus::notSupported;
+		}
+
 		// A repeated filter takes its own slot again, so its handler is replaced (MQTT 3.1.1 section 3.8.4).
 		SlotType* slot = subscriptions.FindFilter(filter);
 		if (slot == nullptr) {
@@ -318,7 +470,7 @@ public:
 		}
 
 		uint16 identifier = TakePacketIdentifier();
-		std::array<Subscription, 1> entries{ Subscription{ filter, QualityOfService::AtMostOnce } };
+		std::array<Subscription, 1> entries{ Subscription{ filter, quality } };
 		SubscribePacket packet{ identifier, SubscriptionList(std::span<const Subscription>(entries)) };
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		ResultStatus status = packet.Encode(version, writer);
@@ -343,7 +495,8 @@ public:
 			return ResultStatus::nack;
 		}
 
-		if (code != SubscribeReturnCode::MaximumQualityOfServiceZero) {
+		// The granted QoS is the code itself (0, 1 or 2), and it may be lower than the one requested, never higher (MQTT 3.8.4).
+		if (static_cast<uint8>(code) > static_cast<uint8>(quality)) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
 
@@ -448,7 +601,13 @@ private:
 
 
 	// Closes the transport, drops the connection state, the receive buffer and the subscriptions, and returns the reason. Every path that ends
-	// the connection goes through it, so the table is empty for every connection (the caller subscribes again after Connect).
+	// the connection goes through it, so the table is empty for every connection (the caller subscribes again after Connect). The QoS 1 and
+	// QoS 2 entries still in flight are then reported with noConnection and freed (ReportInFlight), because no PUBACK or PUBCOMP can come on a
+	// closed connection.
+	//
+	// The inbound table of QoS 2 is cleared too. Without a session store nothing survives the connection, so a PUBLISH that the server sends
+	// after a reconnect is a new message (MQTT 3.1.1 section 4.1). The session store of a later part keeps this table across the connection
+	// instead of clearing it here.
 	ResultStatus CloseConnection(ResultStatus reason) {
 		transport.Close();
 		connected = false;
@@ -456,6 +615,14 @@ private:
 		receiver.Reset();
 		if constexpr (subscriptionCount > 0U) {
 			subscriptions.Clear();
+		}
+
+		if constexpr (qualityTwoBuilt) {
+			inbound.Clear();
+		}
+
+		if constexpr (qualityOneBuilt) {
+			ReportInFlight();
 		}
 
 		return reason;
@@ -667,7 +834,9 @@ private:
 
 	// Handles one complete packet. A packet that this core does not expect closes the connection. A PUBLISH goes to HandlePublish. A PINGRESP
 	// clears the outstanding PINGREQ. A SUBACK or an UNSUBACK is taken by the wait that awaits it (HandleAcknowledgement); with no
-	// subscription table, or with nothing awaited, it is a protocol error (MQTT 3.1.1 section 4.8).
+	// subscription table, or with nothing awaited, it is a protocol error (MQTT 3.1.1 section 4.8). A PUBACK is taken by
+	// HandlePublishAcknowledge when the QoS 1 module is built, and it is a protocol error otherwise. The PUBREC, PUBREL and PUBCOMP packets of the
+	// QoS 2 module are taken by their handlers when that module is built, and they are protocol errors otherwise.
 	ResultStatus HandlePacket(const Packet& packet) {
 		if (packet.header.type == PacketType::Publish) {
 			return HandlePublish(packet);
@@ -686,6 +855,26 @@ private:
 		if constexpr (subscriptionCount > 0U) {
 			if (packet.header.type == PacketType::SubscribeAcknowledge || packet.header.type == PacketType::UnsubscribeAcknowledge) {
 				return HandleAcknowledgement(packet);
+			}
+		}
+
+		if constexpr (qualityOneBuilt) {
+			if (packet.header.type == PacketType::PublishAcknowledge) {
+				return HandlePublishAcknowledge(packet);
+			}
+		}
+
+		if constexpr (qualityTwoBuilt) {
+			if (packet.header.type == PacketType::PublishReceived) {
+				return HandlePublishReceived(packet);
+			}
+
+			if (packet.header.type == PacketType::PublishRelease) {
+				return HandlePublishRelease(packet);
+			}
+
+			if (packet.header.type == PacketType::PublishComplete) {
+				return HandlePublishComplete(packet);
 			}
 		}
 
@@ -732,14 +921,22 @@ private:
 	}
 
 
-	// A PUBLISH from the server, at QoS 0. The message goes to each active subscription whose filter matches its topic, once per
-	// subscription, and when none matches it goes to the catch-all (MQTT 3.1.1 section 3.3.5: where filters overlap, the server may send
-	// one copy per matching subscription, and each one is dispatched). The views of the message are valid during the call only: they
-	// point into the receive buffer, which the loop releases after this returns.
+	// A PUBLISH from the server, at QoS 0, or at QoS 1 when the QoS 1 module is built. The message goes to each active subscription whose filter
+	// matches its topic, once per subscription, and when none matches it goes to the catch-all (MQTT 3.1.1 section 3.3.5: where filters overlap,
+	// the server may send one copy per matching subscription, and each one is dispatched). The views of the message are valid during the call
+	// only: they point into the receive buffer, which the loop releases after this returns.
+	//
+	// A QoS 2 PUBLISH is handled by HandleExactlyOncePublish with the QoS 2 module built. Without it, a QoS 2 PUBLISH is refused, because the client
+	// never asks for QoS 2 then, and the server must not send above the granted QoS (MQTT-3.3.5-1). A QoS 1 PUBLISH with the module off is refused
+	// the same way, as it was before the module. A QoS 1 PUBLISH with the module built is
+	// dispatched even when its DUP flag is set: after the PUBACK, a PUBLISH with the same identifier is a new publication whatever its DUP flag
+	// (MQTT 3.1.1 section 4.3.2, MQTT-4.3.2-2), so the duplicate of an at-least-once message is delivered again. The PUBACK follows the dispatch
+	// (MQTT-4.3.2-2), and it is not sent when a message handler closed the connection.
 	//
 	// While the handlers run, dispatching is set, so Subscribe, Unsubscribe, Poll and Connect return busy. Publish is safe: it writes the
-	// send buffer, which this path does not use. Disconnect is safe: it resets the receiver, and the loop reads the closed state and returns
-	// before it reads again, and the walk over the subscriptions stops at once, since the close drops them. A close also skips the catch-all.
+	// send buffer, which this path does not use until the PUBACK. Disconnect is safe: it resets the receiver, and the loop reads the closed state
+	// and returns before it reads again, and the walk over the subscriptions stops at once, since the close drops them. A close also skips the
+	// catch-all.
 	ResultStatus HandlePublish(const Packet& packet) {
 		Result<PublishPacket> publish = PublishPacket::Decode(version, packet.header.flags, packet.body);
 		if (publish.IsErr()) {
@@ -747,11 +944,40 @@ private:
 		}
 
 		const PublishPacket& received = publish.Value();
-		if (received.quality != QualityOfService::AtMostOnce) {
-			return CloseConnection(ResultStatus::protocolError);
+		if constexpr (!qualityTwoBuilt) {
+			if (received.quality == QualityOfService::ExactlyOnce) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+		}
+
+		if constexpr (!qualityOneBuilt) {
+			if (received.quality != QualityOfService::AtMostOnce) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+		}
+
+		if constexpr (qualityTwoBuilt) {
+			if (received.quality == QualityOfService::ExactlyOnce) {
+				return HandleExactlyOncePublish(received);
+			}
 		}
 
 		Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
+		DispatchMessage(message);
+		if constexpr (qualityOneBuilt) {
+			if (received.quality == QualityOfService::AtLeastOnce && connected) {
+				return SendPublishResponse(PacketType::PublishAcknowledge, received.packetIdentifier);
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Calls the message handlers for one message: each active subscription whose filter matches its topic, and the catch-all when none does. A
+	// close from a handler stops the walk, since the close drops the subscriptions and the catch-all is skipped. While the handlers run, dispatching
+	// is set (see HandlePublish).
+	void DispatchMessage(const Message& message) {
 		bool matched = false;
 		dispatching = true;
 		if constexpr (subscriptionCount > 0U) {
@@ -760,7 +986,7 @@ private:
 					break;
 				}
 
-				if (slot.active && Topic::Matches(slot.Filter(), received.topic)) {
+				if (slot.active && Topic::Matches(slot.Filter(), message.topic)) {
 					matched = true;
 					HandlerType handler = slot.handler;
 					handler(message);
@@ -774,16 +1000,247 @@ private:
 		}
 
 		dispatching = false;
+	}
+
+
+	// The QoS 2 PUBLISH of the server, for a client built with QoS 2 (MQTT 3.1.1 section 4.3.3, the receiver's steps, MQTT-4.3.3-2). A Packet
+	// Identifier that the inbound table does not hold is a new message: it is stored, then dispatched, then answered with PUBREC. If the table is
+	// full, the connection closes with filled before anything is dispatched. 3.1.1 has no receive maximum, so inFlight is the bound: it is the
+	// number of the server's QoS 2 messages that may wait for their PUBREL. A Packet Identifier that the table holds is a resend: the message is
+	// not dispatched again, and PUBREC is sent again, as section 4.3.3 requires. The DUP flag does not decide this; the identifier does.
+	//
+	// A close from a handler sends no PUBREC, and the stored identifier does not outlive the close, since CloseConnection clears the table.
+	ResultStatus HandleExactlyOncePublish(const PublishPacket& received) {
+		uint16 identifier = received.packetIdentifier;
+		if (inbound.FindIdentifier(identifier) == inboundCount) {
+			std::size_t index = inbound.FindFreeEntry();
+			if (index == inboundCount) {
+				return CloseConnection(ResultStatus::filled);
+			}
+
+			inbound.identifiers[index] = identifier;
+			Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
+			DispatchMessage(message);
+		}
+
+		if (!connected) {
+			return ResultStatus::ok;
+		}
+
+		return SendPublishResponse(PacketType::PublishReceived, identifier);
+	}
+
+
+	// The PUBREL of the server (MQTT 3.1.1 section 3.6, and section 4.3.3). The identifier leaves the inbound table when the table holds it. The
+	// PUBCOMP with the same identifier is sent in either case: a PUBREL for an identifier that is not held still gets its PUBCOMP (MQTT-4.3.3-2).
+	// After the PUBCOMP the identifier is a new message if the server sends it again.
+	ResultStatus HandlePublishRelease(const Packet& packet) {
+		Result<PublishResponsePacket> release = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
+		if (release.IsErr()) {
+			return CloseConnection(release.Error());
+		}
+
+		uint16 identifier = release.Value().packetIdentifier;
+		std::size_t index = inbound.FindIdentifier(identifier);
+		if (index != inboundCount) {
+			inbound.Free(index);
+		}
+
+		return SendPublishResponse(PacketType::PublishComplete, identifier);
+	}
+
+
+	// Sends one of the four acknowledgements of a PUBLISH (PUBACK, PUBREC, PUBREL or PUBCOMP) with its Packet Identifier (MQTT 3.1.1 sections 3.4 to
+	// 3.7). The PUBACK of an incoming QoS 1 PUBLISH is sent after the dispatch, once the message handlers have accepted the message (MQTT-4.3.2-2). A
+	// packet that does not encode is a fault of the client, and it closes the connection. A write that fails closes it in Send.
+	ResultStatus SendPublishResponse(PacketType type, uint16 identifier) {
+		PublishResponsePacket acknowledgement{ type, identifier };
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = acknowledgement.Encode(version, writer);
+		if (status != ResultStatus::ok) {
+			return CloseConnection(status);
+		}
+
+		return Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+	}
+
+
+	// The PUBACK of a QoS 1 PUBLISH that this client sent (MQTT 3.1.1 sections 3.4 and 4.3.2). Its identifier must be one that is in flight, and
+	// the entry must be a QoS 1 entry: the entry is freed, and the delivery handler is called with ok. A PUBACK for an identifier that is not in
+	// flight closes the connection with protocolError. A PUBACK for an entry of QoS 2 closes it the same way: section 3.4 says a PUBACK answers a
+	// PUBLISH at QoS 1, so the answer of a QoS 2 entry is the PUBREC and the PUBCOMP (section 4.3.3). The spec states no rule for either case. The
+	// close is the core's rule for an acknowledgement that nothing awaits (MQTT 3.1.1 section 4.8, MQTT-4.8.0-1), the same rule that a SUBACK with
+	// no SUBSCRIBE waiting follows.
+	ResultStatus HandlePublishAcknowledge(const Packet& packet) {
+		Result<PublishResponsePacket> acknowledge = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
+		if (acknowledge.IsErr()) {
+			return CloseConnection(acknowledge.Error());
+		}
+
+		uint16 identifier = acknowledge.Value().packetIdentifier;
+		std::size_t index = outbound.FindIdentifier(identifier);
+		if (index == inFlightCount) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if constexpr (qualityTwoBuilt) {
+			if (outbound.states.Get(index) != InFlightState::AwaitingAcknowledge) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+		}
+
+		outbound.Free(index);
+		NotifyDelivery(identifier, ResultStatus::ok);
 		return ResultStatus::ok;
 	}
 
 
-	// The next Packet Identifier, from 1 to 65535: 0 is not a Packet Identifier (MQTT 3.1.1 section 2.3.1). Each SUBSCRIBE and UNSUBSCRIBE takes
-	// one, and it is free again after its acknowledgement, since only one is awaited at a time.
-	uint16 TakePacketIdentifier() {
-		uint16 identifier = nextPacketIdentifier;
-		nextPacketIdentifier = identifier == 0xFFFFU ? static_cast<uint16>(1U) : static_cast<uint16>(identifier + 1U);
+	// The PUBREC of a QoS 2 PUBLISH that this client sent (MQTT 3.1.1 sections 3.5 and 4.3.3). The entry that waits for it gets a PUBREL with the
+	// same Packet Identifier, and then waits for the PUBCOMP (MQTT-4.3.3-1: the PUBREL carries the identifier of the PUBLISH, and the PUBLISH is not
+	// sent again after it). If the PUBREL cannot be written, the connection closes, as any failed write does. A PUBREC closes the connection with
+	// protocolError in three cases, and the spec states no rule for them: its identifier is not in flight; its entry is a QoS 1 entry, which waits
+	// for a PUBACK; or its entry already waits for the PUBCOMP, which is a second PUBREC. The close is the same rule as for a PUBACK that nothing
+	// awaits (MQTT-4.8.0-1).
+	ResultStatus HandlePublishReceived(const Packet& packet) {
+		Result<PublishResponsePacket> received = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
+		if (received.IsErr()) {
+			return CloseConnection(received.Error());
+		}
+
+		uint16 identifier = received.Value().packetIdentifier;
+		std::size_t index = outbound.FindIdentifier(identifier);
+		if (index == inFlightCount) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if (outbound.states.Get(index) != InFlightState::AwaitingReceived) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		outbound.states.Set(index, InFlightState::AwaitingComplete);
+		return SendPublishResponse(PacketType::PublishRelease, identifier);
+	}
+
+
+	// The PUBCOMP of a QoS 2 PUBLISH that this client sent (MQTT 3.1.1 sections 3.7 and 4.3.3), the last packet of the exchange (MQTT-4.3.3-1). The
+	// entry must wait for it: it is freed, and the delivery handler is called with ok. A PUBCOMP for an identifier that is not in flight, or for an
+	// entry that does not wait for it (one that has no PUBREL sent yet, or a QoS 1 entry), closes the connection with protocolError, as a PUBREC
+	// does (the core's rule for an unexpected acknowledgement, MQTT-4.8.0-1; the spec states no rule for these cases).
+	ResultStatus HandlePublishComplete(const Packet& packet) {
+		Result<PublishResponsePacket> complete = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
+		if (complete.IsErr()) {
+			return CloseConnection(complete.Error());
+		}
+
+		uint16 identifier = complete.Value().packetIdentifier;
+		std::size_t index = outbound.FindIdentifier(identifier);
+		if (index == inFlightCount) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if (outbound.states.Get(index) != InFlightState::AwaitingComplete) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		outbound.Free(index);
+		NotifyDelivery(identifier, ResultStatus::ok);
+		return ResultStatus::ok;
+	}
+
+
+	// Sends one PUBLISH at QoS 1 or QoS 2 and takes an entry for it (MQTT 3.1.1 sections 4.3.2 and 4.3.3). The entry's state is AwaitingAcknowledge
+	// for QoS 1, and AwaitingReceived for QoS 2 (InFlightState). The entry is looked for first, so a full table returns filled
+	// before anything is written. The head is written as Publish writes it, then the payload, and the identifier is taken into the entry only when
+	// every write has gone out: a write that fails closes the connection, and the caller has the error, so no delivery report follows for it.
+	// The identifier is chosen by TakePacketIdentifier, so it is not one that is in flight (MQTT 3.1.1 section 2.3.1).
+	Result<uint16> PublishInFlight(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality) {
+		std::size_t index = outbound.FindFreeEntry();
+		if (index == inFlightCount) {
+			return ResultStatus::filled;
+		}
+
+		uint16 identifier = TakePacketIdentifier();
+		PublishPacket packet;
+		packet.topic = topic;
+		packet.payload = payload;
+		packet.quality = quality;
+		packet.retain = retain;
+		packet.packetIdentifier = identifier;
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.EncodeHead(version, writer);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!payload.empty()) {
+			status = Send(payload);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		outbound.identifiers[index] = identifier;
+		if constexpr (qualityTwoBuilt) {
+			outbound.states.Set(index, quality == QualityOfService::ExactlyOnce ? InFlightState::AwaitingReceived : InFlightState::AwaitingAcknowledge);
+		}
+
 		return identifier;
+	}
+
+
+	// Calls the delivery handler with an identifier and its status. It runs as a message handler does (see HandlePublish): dispatching is set for the
+	// call, so Subscribe, Unsubscribe, Poll, Connect and Flush return busy, and Publish and Disconnect are allowed. The previous value is restored,
+	// since a close can come from inside a message handler. The handler is copied first, so a SetDeliveryHandler inside it takes effect later.
+	void NotifyDelivery(uint16 identifier, ResultStatus status) {
+		if (!outbound.deliveryHandler) {
+			return;
+		}
+
+		bool previous = dispatching;
+		dispatching = true;
+		DeliveryHandlerType handler = outbound.deliveryHandler;
+		handler(identifier, status);
+		dispatching = previous;
+	}
+
+
+	// Frees every entry that is still in flight, in either state, and reports each one with noConnection (MQTT 3.1.1 sections 4.3.2 and 4.3.3). It
+	// is called by CloseConnection after the connection state is reset, so no PUBACK or PUBCOMP can arrive for these entries and a Publish from the
+	// handler gets noConnection.
+	void ReportInFlight() {
+		for (std::size_t index = 0U; index < inFlightCount; index++) {
+			uint16 identifier = outbound.identifiers[index];
+			if (identifier != 0U) {
+				outbound.Free(index);
+				NotifyDelivery(identifier, ResultStatus::noConnection);
+			}
+		}
+	}
+
+
+	// The next Packet Identifier, from 1 to 65535: 0 is not a Packet Identifier (MQTT 3.1.1 section 2.3.1). Each PUBLISH at QoS 1 or 2, SUBSCRIBE and
+	// UNSUBSCRIBE takes one. An identifier that is in flight is skipped, because it is not reused while its exchange is open: a QoS 1 identifier is
+	// free after its PUBACK, and a QoS 2 identifier after its PUBCOMP (MQTT 3.1.1 section 2.3.1, MQTT-2.3.1-2 and MQTT-2.3.1-3). Without the QoS 1
+	// module nothing is in flight, so none is skipped. The inbound identifiers of QoS 2 are not skipped: they are the server's numbers, and the
+	// server assigns its own with the same rule (MQTT-2.3.1-4).
+	uint16 TakePacketIdentifier() {
+		while (true) {
+			uint16 identifier = nextPacketIdentifier;
+			nextPacketIdentifier = identifier == 0xFFFFU ? static_cast<uint16>(1U) : static_cast<uint16>(identifier + 1U);
+			if constexpr (qualityOneBuilt) {
+				if (outbound.FindIdentifier(identifier) != inFlightCount) {
+					continue;
+				}
+			}
+
+			return identifier;
+		}
 	}
 };
 

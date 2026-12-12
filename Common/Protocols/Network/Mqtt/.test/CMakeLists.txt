@@ -12,8 +12,13 @@ vhal_declared(Test*.cpp
   TestListener.cpp
   TestClient.cpp
   TestClientSubscribe.cpp
+  TestClientQualityOfService.cpp
+  TestClientExactlyOnce.cpp
   TestBroker.cpp
-  TestBrokerRoute.cpp)
+  TestBrokerRoute.cpp
+  TestRetainedStore.cpp
+  TestBrokerRetained.cpp
+  TestBrokerWill.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -29,10 +34,13 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscriptionTable.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/InFlightTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSubscriptions.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/RetainedStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryRetainedStore.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -126,6 +134,27 @@ vhal_test(TestClientSubscribe.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The client's QoS 1 module over FakeTransport and a fake clock: the PUBLISH bytes and the identifier, the PUBACK and the delivery handler, a full
+# window, a PUBACK for an unknown identifier, Flush (acknowledged and timed out), a close that reports every entry, the identifier that skips
+# one in flight across the wrap, the SUBSCRIBE at QoS 1, the incoming QoS 1 PUBLISH with its PUBACK, the DUP flag, a Disconnect in a handler,
+# an incoming QoS 2 PUBLISH, the qualities above the built one, and the size of a client without the module.
+vhal_test(TestClientQualityOfService.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The client's QoS 2 module over FakeTransport and a fake clock: the PUBLISH, PUBREL and PUBCOMP bytes and the delivery handler, the PUBREC for an
+# unknown identifier, a PUBREC twice, a PUBCOMP before the PUBREC, a PUBACK for a QoS 2 entry, a PUBREC for a QoS 1 entry, a window of QoS 1 and
+# QoS 2 completed out of order, a close that reports both states, Flush through PUBREC and PUBCOMP, the inbound dispatch once with PUBREC, a
+# resend before the PUBREL, the PUBREL that frees an identifier, a PUBREL for an unknown identifier, a full inbound table, a Disconnect in a
+# handler, the inbound table cleared by a close, the SUBSCRIBE at QoS 2, and the sizes against the QoS 1 client.
+vhal_test(TestClientExactlyOnce.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
 # The broker core over FakeListener and a fake clock: the accept limit, the CONNACK codes and the CONNECT rules (level 3, the empty and the long
 # identifiers, the assigned identifiers, the takeover, a first or second packet that is wrong), the connect timeout, the keep-alive at 1.5 times
 # its Keep Alive and not before, PINGREQ, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot, Poll(0), the idle wait as
@@ -141,6 +170,34 @@ vhal_test(TestBroker.cpp
 # an invalid Topic Name, the largest payload that fits, a failed write, the publisher closed by its own routing, freed entries, the message
 # handler, the application's Publish, a handler that publishes or polls, the statistics, and a broker with no subscriptions.
 vhal_test(TestBrokerRoute.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The retained store: the RetainedStore concept at compile time with a type that misses each member, MemoryRetainedStore with a store, a
+# replace and a delete that keep the indices dense, a full store, a topic and a payload one byte too large, Clear, and the views after a replace.
+vhal_test(TestRetainedStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's retained messages over FakeListener and a fake clock with a RAM store: a retained PUBLISH stored and sent to a later subscriber
+# with RETAIN 1 (bytes checked), an established subscriber with RETAIN 0, an empty payload that deletes and is still routed, a wildcard, $SYS
+# that # does not get, a refused filter, a replaced subscription, a full store that routes and counts the miss, a message larger than
+# MaxPacketSize that is skipped, the application's Publish with retain, the statistics, a broker without a store, and the size of that broker.
+vhal_test(TestBrokerRetained.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's will messages over FakeListener and a fake clock with a RAM store: a will published on a peer close, a keep-alive timeout, a protocol
+# error and a takeover (bytes checked), no will after DISCONNECT or on Close, a retained will stored with its QoS, the handler's client identifier,
+# an invalid will topic with no CONNACK, a will too large with CONNACK 0x03, a will closed during routing that goes out after it, a chain of two
+# wills, the pending slots that hold their wills, the three counters, and a broker without Will() that accepts and ignores a will, with its size.
+vhal_test(TestBrokerWill.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -163,3 +220,6 @@ vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Com
 
 # The wiki snippet check of the client page: the builder chain, and a complete client that subscribes, publishes and polls.
 vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Client.md)
+
+# The wiki snippet check of the broker page: the builder chain, and a complete broker over the socket listener that polls and publishes.
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Broker.md)
