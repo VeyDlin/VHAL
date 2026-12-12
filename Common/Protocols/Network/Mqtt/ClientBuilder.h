@@ -7,10 +7,11 @@
 // The transport changes the type of the builder, because the client's connection type is a template argument. The clock is a function
 // pointer, which is a template argument too, so the client's time source is known at compile time. The numbers are kept in ClientSettings.
 //
-// A later module (QoS 1, a will, session resume, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
+// A later module (the QoS 1 module is one, a will, session resume, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
 // that sets it, and an if constexpr in the client that reads it. A module that is not chosen is not built into the client.
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
+#include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/Transport.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
@@ -24,6 +25,10 @@ namespace Mqtt {
 // The smallest CONNECT packet (MQTT 3.1.1 section 3.1): a fixed header of two bytes (the type, and a Remaining Length of 12 in one byte),
 // then the variable header of ten bytes, then an empty client identifier with its two bytes of length. MaxPacketSize is not below it.
 inline constexpr std::size_t MinimumConnectPacketSize = 2U + ConnectVariableHeaderLength + 2U;
+
+// The largest in-flight table of the QoS 1 module. The Packet Identifiers run from 1 to 65535 (MQTT 3.1.1 section 2.3.1), and one of them is
+// left free for a SUBSCRIBE or an UNSUBSCRIBE while the table is full.
+inline constexpr std::size_t MaximumInFlightEntries = 65534U;
 
 
 // The numbers that the client is built with. A module that a later part adds is a flag here, set by its builder method, and read by the
@@ -41,6 +46,12 @@ struct ClientSettings {
 
 	// The largest Topic Filter that a subscription takes, in bytes. Each slot stores this many bytes for its filter.
 	std::size_t subscriptionMaxFilterLength = 64U;
+
+	// The highest quality of service that the client builds (QualityOfService). AtMostOnce builds no QoS 1 code.
+	QualityOfService highestQuality = QualityOfService::AtMostOnce;
+
+	// The number of entries of the in-flight table of the QoS 1 module, and 0 when the module is off.
+	std::size_t inFlightCount = 0U;
 };
 
 
@@ -104,6 +115,21 @@ public:
 		ClientBuilder next = *this;
 		next.settings.subscriptionCount = count;
 		next.settings.subscriptionMaxFilterLength = maxFilterLength;
+		return next;
+	}
+
+
+	// The QoS 1 module (MQTT 3.1.1 section 4.3.2). The highest quality is the one the client builds. AtMostOnce, the default, builds no QoS 1
+	// code and no in-flight table, and the module costs nothing. AtLeastOnce builds the code and a table of inFlight Packet Identifiers, from 1
+	// to MaximumInFlightEntries, and inFlight is then the number of PUBLISH packets at QoS 1 that may wait for their PUBACK at once. The inFlight
+	// argument is ignored with AtMostOnce. ExactlyOnce is refused: QoS 2 is a later module.
+	constexpr ClientBuilder QualityOfService(Mqtt::QualityOfService highest, std::size_t inFlight = 4U) const {
+		Require<"MQTT: QualityOfService(ExactlyOnce) is not built: QoS 2 is a later module">(highest != Mqtt::QualityOfService::ExactlyOnce);
+		Require<"MQTT: QualityOfService(AtLeastOnce) needs an inFlight from 1 to 65534 entries">(
+			highest == Mqtt::QualityOfService::AtMostOnce || (inFlight >= 1U && inFlight <= MaximumInFlightEntries));
+		ClientBuilder next = *this;
+		next.settings.highestQuality = highest;
+		next.settings.inFlightCount = highest == Mqtt::QualityOfService::AtMostOnce ? 0U : inFlight;
 		return next;
 	}
 
