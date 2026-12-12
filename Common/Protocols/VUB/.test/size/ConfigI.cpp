@@ -1,4 +1,4 @@
-// Configuration (i): the properties CompactStreamingProtocol gives the bootloader, as a VUB stack. COBS framing, the CRC-8 with
+// Configuration (i): the bootloader's wire properties as a VUB stack. COBS framing, the CRC-8 with
 // polynomial 0x07 and initial value 0xFF (the bootloader's CRC) on the bitwise engine, VUB::ReliableOf with a window of 1 and 3 retries.
 #include "SizeWire.h"
 #include <Protocols/VUB/Framing/Cobs.h>

@@ -1,5 +1,4 @@
 #pragma once
-#include <Protocols/StreamingProtocol/CompactStreamingProtocol.h>
 #include <Protocols/VUB/LinkTraits.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Bootloader/ICommunication.h>
@@ -11,8 +10,8 @@
 // The stub links of the bootloader size programs. Bytes come in from a volatile input buffer and go out to a volatile output buffer,
 // so no code is folded away. There are no threads and no stdio, and nothing is run on the bytes: the programs measure the code.
 //
-// There are three layers. The packet link carries packets of 20 bytes and no protocol. The CSP adapter (SizeCspLink) is the BLE shape:
-// CompactStreamingProtocol<20, 4> on a packet link, behind ICommunication. The raw link is the USB shape: ICommunication with no protocol.
+// There are two links. The raw link is the USB shape: ICommunication with no protocol. The stream link is the stream end of the VUB
+// stack, which the VUB probes measure.
 
 
 constexpr std::size_t SizeBufferSize = 64;
@@ -59,142 +58,6 @@ void SizeRound(Target& target) {
 		target.Process();
 	}
 }
-
-
-// The packet link: 20-byte packets with no protocol on them. A packet is kept in the output buffer, and the input is handed to the
-// receive callback in the packets it arrived in. The bootloader's BLE shape puts CompactStreamingProtocol on it (SizeCspLink).
-class SizePacketLink {
-public:
-	bool SendPacket(std::span<const uint8> packet) {
-		if (packet.size() > 20) {
-			return false;
-		}
-
-		return SizeWriteOutput(packet);
-	}
-
-
-	void SetReceiveCallback(ICommunication::DataReceivedCallback callback) {
-		receiveCallback = callback;
-	}
-
-
-	void Process() {
-		std::size_t length = sizeInputLength;
-		if (length == 0) {
-			return;
-		}
-
-		std::array<uint8, SizeBufferSize> copy{};
-		for (std::size_t index = 0; index < length; index++) {
-			copy[index] = sizeInput[index];
-		}
-
-		sizeInputLength = 0;
-		if (receiveCallback) {
-			receiveCallback(std::span<const uint8>(copy.data(), length));
-		}
-	}
-
-
-private:
-	ICommunication::DataReceivedCallback receiveCallback;
-};
-
-
-// The BLE shape: CompactStreamingProtocol<20, 4> on a packet link, behind the ICommunication interface, as BLECommunication has it.
-// The packet link is not owned: it is the one the program measures in its baseline too.
-class SizeCspLink : public ICommunication {
-private:
-	using Protocol = CompactStreamingProtocol<20, 4>;
-
-	SizePacketLink& packetLink;
-	Protocol protocol;
-	DataReceivedCallback dataCallback;
-
-
-public:
-	explicit SizeCspLink(SizePacketLink& link) :
-		packetLink(link),
-		protocol(
-			[this](std::span<const uint8> data) -> bool {
-				return this->packetLink.SendPacket(data);
-			},
-			[this](uint8 /*fragmentIndex*/, std::span<const uint8> data) -> bool {
-				if (!data.empty() && this->dataCallback) {
-					this->dataCallback(data);
-				}
-
-				return true;
-			},
-			[this](Protocol::StreamResult result) -> void {
-				if (result != Protocol::StreamResult::Success && this->dataCallback) {
-					this->dataCallback(std::span<const uint8>());
-				}
-			},
-			[this]() -> void {
-				if (this->dataCallback) {
-					this->dataCallback(std::span<const uint8>());
-				}
-			}
-		)
-	{
-		packetLink.SetReceiveCallback(
-			[this](std::span<const uint8> data) -> void {
-				this->protocol.DataReceived(data);
-			}
-		);
-	}
-
-
-	virtual ~SizeCspLink() = default;
-
-
-	virtual ResultStatus Initialize() override {
-		return ResultStatus::ok;
-	}
-
-
-	virtual ResultStatus SendData(std::span<const uint8> data) override {
-		Protocol::SendResult result = protocol.Send(data);
-
-		if (result.status == Protocol::SendStatus::Success) {
-			return ResultStatus::ok;
-		}
-
-		if (result.status == Protocol::SendStatus::Busy) {
-			return ResultStatus::busy;
-		}
-
-		return ResultStatus::error;
-	}
-
-
-	virtual bool IsReadyToSend() const override {
-		return !protocol.IsTransmitting();
-	}
-
-
-	virtual bool IsConnected() const override {
-		return true;
-	}
-
-
-	virtual void SetDataReceivedCallback(DataReceivedCallback callback) override {
-		dataCallback = callback;
-	}
-
-
-	virtual size_t GetMaxPacketSize() const override {
-		return 20;
-	}
-
-
-	virtual void Process() override {
-		packetLink.Process();
-		protocol.Process();
-	}
-};
 
 
 // A transport with nothing on it, of the raw shape (USB): the bytes are carried as they are, with the MTU of 64 bytes. The baseline of
