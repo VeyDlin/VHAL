@@ -3,7 +3,6 @@
 #include <TestHelpers.h>
 #include <VHAL.h>
 #include <Utilities/Bootloader/Loader/AESFLASHBootloader.h>
-#include <Utilities/Bootloader/PacketProtocol.h>
 #include <Utilities/Crypto/AES/AES.h>
 #include <algorithm>
 #include <array>
@@ -21,32 +20,6 @@ constexpr uint32 kFlashBase = 0x08000000;
 constexpr uint32 kFlashSize = 0x4000;
 constexpr uint32 kHeaderAddress = kFlashBase + kFlashSize - 8;
 constexpr uint32 kEraseStep = 0x1000;
-
-// Wire values are written out literally: a changed constant in the library shows up as a failing test.
-constexpr uint8 kCmdPing = 0x01;
-constexpr uint8 kCmdGetInfo = 0x02;
-constexpr uint8 kCmdErase = 0x10;
-constexpr uint8 kCmdWrite = 0x11;
-constexpr uint8 kCmdRead = 0x12;
-constexpr uint8 kCmdVerify = 0x13;
-constexpr uint8 kCmdFinalize = 0x14;
-constexpr uint8 kCmdResetWritePos = 0x15;
-constexpr uint8 kCmdStart = 0x20;
-constexpr uint8 kCmdGetStatus = 0x30;
-constexpr uint8 kCmdReset = 0x21;
-constexpr uint8 kCmdUnlockDevice = 0x40;
-constexpr uint8 kCmdUserData = 0x50;
-constexpr uint8 kCmdSetIv = 0x18;
-
-constexpr uint8 kStatusSuccess = 0x00;
-constexpr uint8 kStatusError = 0x01;
-constexpr uint8 kStatusInvalidCommand = 0x02;
-constexpr uint8 kStatusBusy = 0x04;
-constexpr uint8 kStatusInvalidParameters = 0x03;
-constexpr uint8 kStatusProtected = 0x06;
-constexpr uint8 kStatusCryptoError = 0x07;
-constexpr uint8 kStatusEndOfData = 0x09;
-constexpr uint8 kStatusChecksumMismatch = 0x0A;
 
 
 namespace Harness {
@@ -126,230 +99,6 @@ inline void FillFlash(FakeFlash& flash, uint8 value) {
 }
 
 
-// Command packet on the wire: AA seq cmd len data...
-inline std::vector<uint8> BuildCommand(uint8 sequence, uint8 command, std::span<const uint8> data = {}) {
-	std::vector<uint8> packet;
-	packet.reserve(4 + data.size());
-	packet.push_back(0xAA);
-	packet.push_back(sequence);
-	packet.push_back(command);
-	packet.push_back(static_cast<uint8>(data.size()));
-	packet.insert(packet.end(), data.begin(), data.end());
-	return packet;
-}
-
-
-// Length byte 255 is above PacketDataMaxSize (240); the data bytes contain no 0xAA.
-inline std::vector<uint8> OversizedPacket(uint8 sequence) {
-	std::vector<uint8> packet = { 0xAA, sequence, kCmdPing, 0xFF };
-	packet.resize(4 + 255, 0x00);
-	return packet;
-}
-
-
-// Response packet on the wire: BB seq status len data...
-struct Reply {
-	bool valid = false;
-	uint8 sequence = 0;
-	uint8 status = 0xFF;
-	std::vector<uint8> data;
-};
-
-
-inline Reply ParseReply(const std::vector<uint8>& packet) {
-	Reply reply;
-
-	if (packet.size() < 4 || packet[0] != 0xBB || packet.size() != 4 + static_cast<size_t>(packet[3])) {
-		return reply;
-	}
-
-	reply.valid = true;
-	reply.sequence = packet[1];
-	reply.status = packet[2];
-	reply.data.assign(packet.begin() + 4, packet.end());
-	return reply;
-}
-
-
-// Records every packet the bootloader sends; busyResponses makes the next SendData calls return busy.
-class MockCommunication : public ICommunication {
-public:
-	int busyResponses = 0;
-	int busyCount = 0;
-	bool readyToSend = true;
-	std::vector<std::vector<uint8>> sentPackets;
-	size_t nextUnread = 0;
-
-
-	ResultStatus Initialize() override {
-		return ResultStatus::ok;
-	}
-
-
-	ResultStatus SendData(std::span<const uint8> data) override {
-		if (busyResponses > 0) {
-			busyResponses--;
-			busyCount++;
-			return ResultStatus::busy;
-		}
-
-		sentPackets.emplace_back(data.begin(), data.end());
-		return ResultStatus::ok;
-	}
-
-
-	bool IsReadyToSend() const override {
-		return readyToSend;
-	}
-
-
-	bool IsConnected() const override {
-		return true;
-	}
-
-
-	void SetDataReceivedCallback(DataReceivedCallback callback) override {
-		receivedCallback = std::move(callback);
-	}
-
-
-	size_t GetMaxPacketSize() const override {
-		return 240;
-	}
-
-
-	// Delivers bytes from the host to the bootloader, as the transport would.
-	void Feed(std::span<const uint8> data) {
-		if (receivedCallback) {
-			receivedCallback(data);
-		}
-	}
-
-
-	bool HasUnread() const {
-		return nextUnread < sentPackets.size();
-	}
-
-
-	Reply TakeReply() {
-		Reply reply = ParseReply(sentPackets[nextUnread]);
-		nextUnread++;
-		return reply;
-	}
-
-
-private:
-	DataReceivedCallback receivedCallback;
-};
-
-
-// Drives a bootloader like a host: sends commands, pumps Process() until the reply arrives.
-template<typename Protocol>
-class Client {
-public:
-	Client(Protocol& protocolRef, MockCommunication& commRef) : protocol(protocolRef), comm(commRef) { }
-
-
-	void Send(uint8 sequence, uint8 command, std::span<const uint8> data) {
-		std::vector<uint8> packet = BuildCommand(sequence, command, data);
-		comm.Feed(packet);
-		protocol.Process();
-	}
-
-
-	Reply CallWithSequence(uint8 sequence, uint8 command, std::span<const uint8> data = {}) {
-		Send(sequence, command, data);
-		return WaitReply();
-	}
-
-
-	Reply Call(uint8 command, std::span<const uint8> data = {}) {
-		return CallWithSequence(NextSequence(), command, data);
-	}
-
-
-	// Pumps Process() until a reply is available. Returns an invalid Reply if none arrives.
-	Reply WaitReply(uint32 maxSteps = 100000) {
-		for (uint32 step = 0; step < maxSteps; step++) {
-			if (comm.HasUnread()) {
-				return comm.TakeReply();
-			}
-
-			protocol.Process();
-		}
-
-		return Reply{};
-	}
-
-
-	bool Erase() {
-		Reply reply = Call(kCmdErase);
-		return reply.valid && reply.status == kStatusSuccess;
-	}
-
-
-	// Sends the image as Write commands with the given chunk sizes; sequence numbers go firstSequence, +1, ...
-	bool UploadChunks(std::span<const uint8> image, const std::vector<size_t>& sizes, uint8 firstSequence) {
-		size_t offset = 0;
-
-		for (size_t index = 0; index < sizes.size(); index++) {
-			if (offset + sizes[index] > image.size()) {
-				return false;
-			}
-
-			std::span<const uint8> chunk = image.subspan(offset, sizes[index]);
-			Reply reply = CallWithSequence(static_cast<uint8>(firstSequence + index), kCmdWrite, chunk);
-
-			if (!reply.valid || reply.status != kStatusSuccess) {
-				return false;
-			}
-
-			offset += sizes[index];
-		}
-
-		return offset == image.size();
-	}
-
-
-	bool Upload(std::span<const uint8> image, size_t chunkSize, uint8 firstSequence) {
-		std::vector<size_t> sizes;
-		size_t remaining = image.size();
-
-		while (remaining > 0) {
-			size_t part = std::min(chunkSize, remaining);
-			sizes.push_back(part);
-			remaining -= part;
-		}
-
-		return UploadChunks(image, sizes, firstSequence);
-	}
-
-
-	Reply FinalizeWith(uint32 crc, uint32 size) {
-		std::vector<uint8> header = FirmwareHeaderBytes(crc, size);
-		return Call(kCmdFinalize, header);
-	}
-
-
-	Reply Finalize(std::span<const uint8> image) {
-		return FinalizeWith(Crc32(image), static_cast<uint32>(image.size()));
-	}
-
-
-private:
-	Protocol& protocol;
-	MockCommunication& comm;
-	uint8 sequenceCounter = 1;
-
-
-	uint8 NextSequence() {
-		uint8 sequence = sequenceCounter;
-		sequenceCounter = static_cast<uint8>(sequenceCounter + 1);
-		return sequence;
-	}
-};
-
-
 // Test double for the abstract bootloader: no-op start, erase in 4 KB steps, optional forced erase status.
 template<typename Base>
 class TestBootloader : public Base {
@@ -401,23 +150,6 @@ using PlainBootloader = TestBootloader<FLASHBootloader<>>;
 using AesBootloader = TestBootloader<AESFLASHBootloader<AESKeySize::AES128>>;
 
 
-using PlainProtocol = PacketProtocol<PlainBootloader>;
-
-
-// Exposes ReadPacket() so a test can check that it never writes past the CommandPacket object.
-template<typename Core>
-class ProbeProtocol : public PacketProtocol<Core> {
-public:
-	template<typename... Args>
-	explicit ProbeProtocol(Args&&... args) : PacketProtocol<Core>(std::forward<Args>(args)...) { }
-
-
-	bool ReadPacketProbe(typename PacketProtocol<Core>::CommandPacket& packet) {
-		return this->ReadPacket(packet);
-	}
-};
-
-
 // Decryption hook that always fails, for the CryptoError path.
 class DecryptFailBootloader : public PlainBootloader {
 public:
@@ -429,38 +161,6 @@ protected:
 	std::span<uint8> OnDecryptData(std::span<uint8> data) override {
 		(void)data;
 		return std::span<uint8>();
-	}
-};
-
-
-struct GuardedPacket {
-	PlainProtocol::CommandPacket packet;
-	std::array<uint8, 64> guard;
-};
-
-
-// Flash, transport, bootloader and protocol wired together; constructor arguments after the flash go to the bootloader.
-template<typename Bootloader, typename Protocol = PacketProtocol<Bootloader>>
-struct Rig {
-	FakeFlash flash;
-	MockCommunication comm;
-	Bootloader bootloader;
-	Protocol protocol;
-	Client<Protocol> client;
-
-
-	template<typename... Args>
-	explicit Rig(Args&&... args)
-		: flash(kFlashBase, kFlashSize)
-		, comm()
-		, bootloader(flash, std::forward<Args>(args)...)
-		, protocol(comm, bootloader)
-		, client(protocol, comm) {
-	}
-
-
-	ResultStatus Init() {
-		return protocol.Initialize();
 	}
 };
 
