@@ -19,9 +19,10 @@ namespace Mqtt {
 // as Adapter (for example SocketAdapterESP) names the target of each call at compile time, and the compiler can then inline the
 // port's code when it can see the object's type.
 //
-// Read(buffer, timeoutMs) sets the adapter's I/O limit to timeoutMs and reads once. The adapter applies the limit to Write() as well,
-// so a Write() after a Read() uses the timeout of that Read(). A Read() with 0 does not wait, as SocketAdapter::SetIoTimeout() explains.
-// The limit is set on each Read() without a check of the last value, as WebSocketClient does: setting it costs one call per read.
+// Write(bytes, timeoutMs) and Read(buffer, timeoutMs) each set the adapter's I/O limit to their timeoutMs, then make one call, as
+// WebSocketConnection does. The limit is set on each call without a check of the last value, so it costs one call per operation.
+// A Read() with 0 does not wait. A Write() with 0 has no non-blocking form in the adapter: it waits up to
+// Parameters::connectTimeoutMs, as SocketAdapter::SetIoTimeout() explains, and this transport passes that on.
 //
 // The adapter's results map to the Connection contract this way:
 //   timeout          -> Ok(0): nothing arrived within the timeout
@@ -55,8 +56,10 @@ public:
 	}
 
 
-	// Sends all of bytes or returns the adapter's error. Bytes larger than the adapter's 32-bit size limit are refused, not cut short.
-	ResultStatus Write(std::span<const uint8> bytes) {
+	// Sends all of bytes within timeoutMs or returns the adapter's error. Bytes larger than the adapter's 32-bit size limit are
+	// refused, not cut short.
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs) {
+		adapter.SetIoTimeout(timeoutMs);
 		if (bytes.empty()) {
 			return ResultStatus::ok;
 		}

@@ -12,14 +12,16 @@
 
 // Scripted transport for the client tests. The incoming bytes are queued as chunks, and one Read() returns bytes of at most one
 // chunk, so a test splits the stream at any byte. An empty queue reads as a timeout (0 bytes, no wait). Every byte the client writes is
-// kept in written. A failure is set before the call it should hit: FailOpen, FailWrite and FailRead apply to the next call of that kind
-// and are then cleared. CloseFromPeer() makes Read() return noConnection once the queued chunks are read. It does not close the
-// transport: the client must call Close(), as it does with a real connection.
+// kept in written, and the timeout of each Write() call is kept in writeTimeouts (also for a refused write). A failure is set before
+// the call it should hit: FailOpen, FailWrite and FailRead apply to the next call of that kind and are then cleared. CloseFromPeer()
+// makes Read() return noConnection once the queued chunks are read. It does not close the transport: the client must call Close(),
+// as it does with a real connection.
 class FakeTransport {
 public:
 	std::deque<std::vector<uint8>> chunks;
 	std::vector<uint8> written;
 	std::vector<uint32> readTimeouts;
+	std::vector<uint32> writeTimeouts;
 	int openCount = 0;
 	int closeCount = 0;
 	int writeCount = 0;
@@ -86,8 +88,9 @@ public:
 	}
 
 
-	ResultStatus Write(std::span<const uint8> bytes) {
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs) {
 		writeCount++;
+		writeTimeouts.push_back(timeoutMs);
 		if (!open) {
 			return ResultStatus::noInit;
 		}

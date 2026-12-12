@@ -25,7 +25,7 @@ struct CompleteTransport {
 	ResultStatus Open(const char* host, uint16 port);
 	ResultStatus Close();
 	bool IsOpen() const;
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
@@ -34,7 +34,7 @@ struct CompleteTransport {
 struct WithoutOpen {
 	ResultStatus Close();
 	bool IsOpen() const;
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
@@ -44,7 +44,7 @@ struct WithoutRead {
 	ResultStatus Open(const char* host, uint16 port);
 	ResultStatus Close();
 	bool IsOpen() const;
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 };
 
 
@@ -61,7 +61,7 @@ struct WithoutWrite {
 struct WithoutClose {
 	ResultStatus Open(const char* host, uint16 port);
 	bool IsOpen() const;
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
@@ -70,7 +70,7 @@ struct WithoutClose {
 struct WithoutIsOpen {
 	ResultStatus Open(const char* host, uint16 port);
 	ResultStatus Close();
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
@@ -79,9 +79,19 @@ struct WithoutIsOpen {
 struct IsOpenNotConst {
 	ResultStatus Open(const char* host, uint16 port);
 	ResultStatus Close();
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 	bool IsOpen();
+};
+
+
+// Write() has no timeout parameter.
+struct WriteWithoutTimeout {
+	ResultStatus Open(const char* host, uint16 port);
+	ResultStatus Close();
+	bool IsOpen() const;
+	ResultStatus Write(std::span<const uint8> bytes);
+	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
 
@@ -90,7 +100,7 @@ struct ReadReturnsCount {
 	ResultStatus Open(const char* host, uint16 port);
 	ResultStatus Close();
 	bool IsOpen() const;
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	uint32 Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
@@ -100,7 +110,7 @@ struct ReadWithoutTimeout {
 	ResultStatus Open(const char* host, uint16 port);
 	ResultStatus Close();
 	bool IsOpen() const;
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer);
 };
 
@@ -110,7 +120,7 @@ struct WriteReturnsBool {
 	ResultStatus Open(const char* host, uint16 port);
 	ResultStatus Close();
 	bool IsOpen() const;
-	bool Write(std::span<const uint8> bytes);
+	bool Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
@@ -120,7 +130,7 @@ struct OpenReturnsBool {
 	bool Open(const char* host, uint16 port);
 	ResultStatus Close();
 	bool IsOpen() const;
-	ResultStatus Write(std::span<const uint8> bytes);
+	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs);
 	Result<uint32> Read(std::span<uint8> buffer, uint32 timeoutMs);
 };
 
@@ -141,6 +151,8 @@ static_assert(!Mqtt::Connection<WithoutClose>, "a type without Close() is not a 
 static_assert(!Mqtt::Connection<WithoutIsOpen>, "a type without IsOpen() is not a Connection");
 static_assert(!Mqtt::Connection<IsOpenNotConst>, "IsOpen() must be callable on a const object");
 static_assert(!Mqtt::Connection<WriteReturnsBool>, "Write() must return ResultStatus");
+static_assert(!Mqtt::Connection<WriteWithoutTimeout>, "Write() must take the timeout");
+static_assert(!Mqtt::Connection<WriteWithoutTimeout>, "Write() must take the timeout");
 static_assert(!Mqtt::Connection<ReadReturnsCount>, "Read() must return Result<uint32>");
 static_assert(!Mqtt::Connection<ReadWithoutTimeout>, "Read() must take the timeout");
 
@@ -156,6 +168,19 @@ namespace {
 struct SocketHarness {
 	ScriptedSocket socket;
 	Mqtt::SocketTransport<SocketAdapter> transport{ socket };
+};
+
+
+// A ScriptedSocket that records the I/O limit in force when each write reaches the socket.
+class LimitRecordingSocket : public ScriptedSocket {
+public:
+	std::vector<uint32> limitsAtWrite;
+
+
+	ResultStatus WriteByteArray(const uint8* buffer, uint32 size) override {
+		limitsAtWrite.push_back(ioTimeoutMs);
+		return ScriptedSocket::WriteByteArray(buffer, size);
+	}
 };
 
 
@@ -177,7 +202,7 @@ TEST_CASE(TransportOpenAndCloseReachTheAdapter) {
 TEST_CASE(TransportWriteSendsEveryByte) {
 	SocketHarness harness;
 	std::array<uint8, 5> payload = { 0x10, 0x00, 0x04, 0x4D, 0x51 };
-	CHECK_EQ(harness.transport.Write(payload), ResultStatus::ok);
+	CHECK_EQ(harness.transport.Write(payload, 500), ResultStatus::ok);
 	CHECK_EQ(harness.socket.written.size(), payload.size());
 	CHECK(harness.socket.written == std::vector<uint8>(payload.begin(), payload.end()));
 }
@@ -187,8 +212,23 @@ TEST_CASE(TransportWriteErrorIsPassedOn) {
 	SocketHarness harness;
 	harness.socket.failWriteCall = 1;
 	std::array<uint8, 2> payload = { 0xC0, 0x00 };
-	CHECK_EQ(harness.transport.Write(payload), ResultStatus::writeError);
+	CHECK_EQ(harness.transport.Write(payload, 500), ResultStatus::writeError);
 	CHECK(harness.socket.written.empty());
+}
+
+
+TEST_CASE(TransportWriteSetsItsLimitThenWrites) {
+	LimitRecordingSocket socket;
+	Mqtt::SocketTransport<LimitRecordingSocket> transport(socket);
+	std::array<uint8, 3> payload = { 7, 8, 9 };
+
+	CHECK_EQ(transport.Write(payload, 750), ResultStatus::ok);
+	CHECK_EQ(socket.limitsAtWrite.size(), 1);
+	CHECK_EQ(socket.limitsAtWrite.front(), 750);
+	CHECK_EQ(socket.written.size(), 3);
+
+	CHECK_EQ(transport.Write(payload, 0), ResultStatus::ok);
+	CHECK_EQ(socket.limitsAtWrite.back(), 0);
 }
 
 
@@ -290,6 +330,22 @@ TEST_CASE(FakeTransportSplitsChunksAndReportsPeerClose) {
 	Result<uint32> closed = transport.Read(buffer, 50);
 	CHECK(closed.IsErr());
 	CHECK_EQ(closed.Error(), ResultStatus::noConnection);
+}
+
+
+TEST_CASE(FakeTransportRecordsEveryWriteTimeout) {
+	FakeTransport transport;
+	CHECK_EQ(transport.Open("broker.example", 1883), ResultStatus::ok);
+	std::array<uint8, 2> payload = { 0xE0, 0x00 };
+
+	CHECK_EQ(transport.Write(payload, 300), ResultStatus::ok);
+	transport.FailWrite(ResultStatus::timeout);
+	CHECK_EQ(transport.Write(payload, 0), ResultStatus::timeout);
+
+	CHECK_EQ(transport.writeTimeouts.size(), 2);
+	CHECK_EQ(transport.writeTimeouts[0], 300);
+	CHECK_EQ(transport.writeTimeouts[1], 0);
+	CHECK_EQ(transport.written.size(), 2);
 }
 
 
