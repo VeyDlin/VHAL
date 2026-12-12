@@ -654,12 +654,12 @@ transport. The probes link the loaders with a stub flash and stub transports. Ru
 
 | Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|
-| FLASHBootloader over VUB over BleLink, default options, sessionless | VUB transport over BleLink | 10408 | 964 | 10960 | 964 |
-| FLASHBootloader over VUB, default options | VUB transport | 10632 | 968 | 11256 | 968 |
-| FLASHBootloader over VUB, all commands | VUB transport | 14316 | 1768 | 15044 | 1768 |
-| FLASHBootloader over VUB, default options, whole image | raw link | 12044 | 2952 | 13092 | 2952 |
+| FLASHBootloader over VUB over BleLink, default options, sessionless | VUB transport over BleLink | 10408 | 964 | 10964 | 964 |
+| FLASHBootloader over VUB, default options | VUB transport | 10600 | 968 | 11232 | 968 |
+| FLASHBootloader over VUB, all commands | VUB transport | 14288 | 1768 | 15020 | 1768 |
+| FLASHBootloader over VUB, default options, whole image | raw link | 11848 | 2952 | 12896 | 2952 |
 
-The stream rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable (`Sessionless()`, so no sync, boot value or tag), CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10632 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3684 bytes of M4 text and 800 bytes of RAM more, and 3788 bytes more of M0+ text.
+The stream rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable (`Sessionless()`, so no sync, boot value or tag), CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10600 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3688 bytes of M4 text and 800 bytes of RAM more, and 3788 bytes more of M0+ text.
 
 The whole-image row is the default image against `SizeBaselineRaw`, the raw link with nothing on it, so the transport counts: the COBS, CRC-16 and Reliable code, with the Requests layer and the bootloader. It is the figure for the whole VUB image.
 

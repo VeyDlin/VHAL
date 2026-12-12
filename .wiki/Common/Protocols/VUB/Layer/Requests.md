@@ -1137,21 +1137,21 @@ transform, and `VUB::ReliableOf<40, 4>` over the CRC and COBS.
 
 | Layer on the chain | Role | Send sites | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|---:|
-| CRC-16/MODBUS over COBS | responder: one command, `Tickets(1)`, `Refusals(2)` | 0 | 1368 | 84 | 1384 | 84 |
-| CRC-16/MODBUS over COBS | requester: `Open(2)` | 1 | 1512 | 84 | 1536 | 84 |
-| CRC-16/MODBUS over COBS | requester: `Open(2)` | 4 | 1940 | 84 | 1968 | 84 |
-| CRC-16/MODBUS over COBS | both: `Open(2)`, `Tickets(1)`, `Refusals(2)` | 1 | 2424 | 120 | 2464 | 120 |
-| COBS over a stream link | responder | 0 | 1356 | 80 | 1344 | 80 |
-| COBS over a stream link | requester | 1 | 1460 | 80 | 1484 | 80 |
-| COBS over a stream link | both | 1 | 2364 | 116 | 2384 | 116 |
-| `ReliableOf<40, 4>` over CRC and COBS | responder | 0 | 1584 | 44 | 1572 | 44 |
-| `ReliableOf<40, 4>` over CRC and COBS | requester | 1 | 1960 | 44 | 1960 | 44 |
-| `ReliableOf<40, 4>` over CRC and COBS | both | 1 | 2856 | 84 | 2848 | 84 |
+| CRC-16/MODBUS over COBS | responder: one command, `Tickets(1)`, `Refusals(2)` | 0 | 1312 | 80 | 1260 | 80 |
+| CRC-16/MODBUS over COBS | requester: `Open(2)` | 1 | 1348 | 84 | 1592 | 84 |
+| CRC-16/MODBUS over COBS | requester: `Open(2)` | 4 | 1808 | 84 | 2084 | 84 |
+| CRC-16/MODBUS over COBS | both: `Open(2)`, `Tickets(1)`, `Refusals(2)` | 1 | 2296 | 116 | 2568 | 116 |
+| COBS over a stream link | responder | 0 | 1316 | 76 | 1264 | 76 |
+| COBS over a stream link | requester | 1 | 1316 | 80 | 1580 | 80 |
+| COBS over a stream link | both | 1 | 2264 | 112 | 2528 | 112 |
+| `ReliableOf<40, 4>` over CRC and COBS | responder | 0 | 1444 | 40 | 1384 | 40 |
+| `ReliableOf<40, 4>` over CRC and COBS | requester | 1 | 1864 | 44 | 1812 | 44 |
+| `ReliableOf<40, 4>` over CRC and COBS | both | 1 | 2800 | 80 | 2744 | 80 |
 
 With no cancellable command in the set, the three chains keep the values of the table above in each role. The RAM of each role is the same on
-Cortex-M4 and Cortex-M0+. The text is larger on Cortex-M0+ in the CRC-16/MODBUS roles and in the COBS requester and both roles. In the COBS responder and the
-`ReliableOf` responder and both roles the text is smaller on Cortex-M0+ (1356 against 1344, 1584 against 1572, 2856 against 2848), and in the
-`ReliableOf` requester it is the same on both (1960).
+Cortex-M4 and Cortex-M0+. The text is larger on Cortex-M0+ in the requester and both roles of the CRC-16/MODBUS and COBS chains. It is
+smaller on Cortex-M0+ in the three responder roles (1312 against 1260, 1316 against 1264, 1444 against 1384) and in the `ReliableOf`
+requester and both roles (1864 against 1812, 2800 against 2744).
 
 ### Transfer CRC
 
@@ -1160,12 +1160,12 @@ rows are measured against the same baseline as T2 and T3.
 
 | Row | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| (T2) download requester, no CRC | 3520 | 196 | 3984 | 196 |
-| (T2 CRC) download requester, `TransferCrc()` | 4100 | 224 | 4748 | 224 |
-| (T3) upload responder, no CRC | 4188 | 500 | 4376 | 500 |
-| (T5) upload responder, `TransferCrc()`, sink with `ReadBack` | 4716 | 528 | 5008 | 528 |
+| (T2) download requester, no CRC | 3564 | 196 | 4076 | 196 |
+| (T2 CRC) download requester, `TransferCrc()` | 4140 | 224 | 4812 | 224 |
+| (T3) upload responder, no CRC | 4236 | 500 | 4452 | 500 |
+| (T5) upload responder, `TransferCrc()`, sink with `ReadBack` | 4772 | 528 | 5084 | 528 |
 
-The option costs 580 (M4) and 764 (M0+) bytes of text for the download requester, and 528 and 632 for the upload responder. Its RAM is 28
+The option costs 576 (M4) and 736 (M0+) bytes of text for the download requester, and 536 and 632 for the upload responder. Its RAM is 28
 bytes in each role.
 
 ### Cancel
@@ -1236,13 +1236,13 @@ named.
 
 | Health, next to ping and the served command | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| asks: `.Health<HealthBody>()` | +276 | +0 | +272 | +0 |
-| answers: `.AnswerHealth<HealthBody, &Fill>()` | +604 | +12 | +528 | +12 |
-| both | +788 | +12 | +704 | +12 |
+| asks: `.Health<HealthBody>()` | +280 | +0 | +272 | +0 |
+| answers: `.AnswerHealth<HealthBody, &Fill>()` | +576 | +12 | +488 | +12 |
+| both | +760 | +12 | +664 | +12 |
 
 A program with no requester has no send path for a built-in request. Its first built-in request pays for that path: the slots of `Open(2)`,
 the queue and send of a built-in request, and the encoding of the request. Measured on a served command with the counters, asking for health
-is +1156 bytes of text and +40 bytes of RAM on M4 (+1224 and +40 on M0+). The rows above already include that path in a program that sends
+is +1264 bytes of text and +40 bytes of RAM on M4 (+1260 and +40 on M0+). The rows above already include that path in a program that sends
 pings.
 
 ### Concurrent
@@ -1253,11 +1253,11 @@ tick and RTOS handle of the port. The base of each row is the same program with 
 
 | Program (difference to no layer) | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| requester, `Open(2)`, plain | 1644 | 84 | 1644 | 84 |
-| requester, `Open(2)`, `Pending(4)`, `Awaitable()`, `Concurrent()` | 2164 | 148 | 2248 | 148 |
-| responder, `Tickets(1)`, `Refusals(2)`, plain | 1444 | 84 | 1440 | 84 |
-| responder, the same, `Pending(4)`, `Awaitable()`, `Concurrent()` | 1664 | 92 | 1664 | 92 |
-| `Await` of one request: the requester with the call, minus the requester without it | 460 | 4 | 460 | 4 |
+| requester, `Open(2)`, plain | 1452 | 84 | 1736 | 84 |
+| requester, `Open(2)`, `Pending(4)`, `Awaitable()`, `Concurrent()` | 2004 | 140 | 2084 | 140 |
+| responder, `Tickets(1)`, `Refusals(2)`, plain | 1432 | 80 | 1360 | 80 |
+| responder, the same, `Pending(4)`, `Awaitable()`, `Concurrent()` | 1648 | 88 | 1584 | 88 |
+| `Await` of one request: the requester with the call, minus the requester without it | 488 | 4 | 480 | 4 |
 
 The concurrent rows have `Concurrent()` but no staging ring: the requests go through the layer's handle, and the program does not call `Send`
 from another task. A stack that also takes `Send` from another task adds `StageQueue(n)` and its ring (see
