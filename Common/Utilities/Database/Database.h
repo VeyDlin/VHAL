@@ -233,7 +233,8 @@ inline Result<Database> Database::Create(
 		return catalogRoot.Error();
 	}
 	core->catalogRoot = *catalogRoot;
-	Result<CommitReceipt> committed = Detail::CommitBatch(*core);
+	Detail::CleaningOutcome cleaning;
+	Result<CommitReceipt> committed = Detail::CommitBatch(*core, Detail::CommitKind::user, cleaning);
 	if (!committed) {
 		return committed.Error();
 	}
@@ -309,6 +310,11 @@ inline ResultStatus Database::Begin() {
 	if (core->batchOpen) {
 		return ResultStatus::tooManyTransactions;
 	}
+	// Under pressure the store empties its cleaning victim first, in commits of their own, so that the batch opens with every frame free.
+	const ResultStatus cleaned = Detail::CleanBeforeBatch(*core);
+	if (cleaned != ResultStatus::ok) {
+		return cleaned;
+	}
 	core->batchOpen = true;
 	Detail::BeginLedger(*core);
 	return ResultStatus::ok;
@@ -324,7 +330,8 @@ inline Result<CommitReceipt> Database::Commit() {
 	if (!core->batchOpen) {
 		return ResultStatus::invalidArgument;
 	}
-	return Detail::CommitBatch(*core);
+	Detail::CleaningOutcome cleaning;
+	return Detail::CommitBatch(*core, Detail::CommitKind::user, cleaning);
 }
 
 

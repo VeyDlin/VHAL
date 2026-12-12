@@ -47,6 +47,18 @@ inline bool SnapshotReaches(const DatabaseCore& core, const Storage::UsageEntry&
 }
 
 
+// Whether an open snapshot keeps the segment once it is emptied. A segment that is emptied by a later commit is reached by every snapshot
+// opened in that segment or a later one, so such a snapshot keeps the segment whatever its live pages are now.
+inline bool SnapshotKeepsSegment(const DatabaseCore& core, uint64 segmentSequence) {
+	for (const SnapshotMark& mark : core.snapshotMarks) {
+		if (mark.open && segmentSequence <= mark.segmentSequence) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
 // Whether the segment of the entry may be deleted. It holds no live page, lies before the newest anchor's start (so recovery never scans it),
 // is not the segment the store writes into, and no open snapshot reaches it. The rule is the same at every commit and does not depend on the
 // entries around it: a segment that is not retirable stays, and the holes it leaves are below the anchor's start.
@@ -80,6 +92,15 @@ inline std::size_t RetainedCount(const DatabaseCore& core) {
 		}
 	}
 	return kept;
+}
+
+
+// Whether the store is under pressure: at most reservedSegments + 1 segments are free after the retirable entries are counted. Under pressure
+// the cleaner empties one victim whole, and Begin cleans before a batch opens.
+inline bool UnderPressure(const DatabaseCore& core) {
+	const std::size_t tracked = RetainedCount(core);
+	const std::size_t free = core.config.maximumSegments > tracked ? core.config.maximumSegments - tracked : 0;
+	return free <= core.config.reservedSegments + 1;
 }
 
 
@@ -395,7 +416,7 @@ inline Result<CleaningOutcome> CleanBeforeCommit(DatabaseCore& core) {
 	const std::size_t free = core.config.maximumSegments > tracked ? core.config.maximumSegments - tracked : 0;
 	// Under pressure the store is at its reserve. The commit then cleans one victim, the one with the fewest live pages, and relocates all of
 	// its live pages in this commit, so that the victim empties and retires right after it.
-	const bool pressure = free <= core.config.reservedSegments + 1;
+	const bool pressure = UnderPressure(core);
 	if (!core.victimActive && !pressure && free >= core.config.cleanThreshold) {
 		return outcome;
 	}

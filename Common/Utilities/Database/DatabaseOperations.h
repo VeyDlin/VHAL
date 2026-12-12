@@ -164,7 +164,9 @@ inline std::optional<Layout> LayoutFor(const Config& config) {
 	if (segments < config.reservedSegments + 2U || segments > Storage::UsageCapacity(payloadBytes)) {
 		return std::nullopt;
 	}
-	if (config.reservedSegments + 2U > segments || config.cleanThreshold > segments || config.cleanPagesPerCommit == 0) {
+	// A user commit that deletes may use the first reserved segment, and the rest are kept for cleaning. Fewer than two reserved segments
+	// leave cleaning no segment of its own, so the store could not empty a victim once the user commits have filled the table.
+	if (config.reservedSegments < 2U || config.reservedSegments + 2U > segments || config.cleanThreshold > segments || config.cleanPagesPerCommit == 0) {
 		return std::nullopt;
 	}
 	if (config.maximumSnapshots == 0) {

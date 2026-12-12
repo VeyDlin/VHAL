@@ -34,8 +34,9 @@ struct Config {
 	uint32 maximumOverflowPagesPerBatch = 8U;
 	// Segment files the store keeps at once, the open one included. The segment usage table holds one entry for each.
 	uint32 maximumSegments = 32U;
-	// Segments kept free for cleaning. A commit that adds live pages must leave this many free, after the segments it retires are counted.
-	// A commit that adds none (a delete, an update in place) may use them.
+	// Segments kept free for cleaning, at least 2. A user commit that adds live pages must leave this many free, after the segments it
+	// retires are counted. A user commit that adds none (a delete, an update in place) may use all but the last of them, and cleaning
+	// commits may use all of them.
 	uint32 reservedSegments = 2U;
 	// Cleaning runs in a commit when fewer segments than this are free.
 	uint32 cleanThreshold = 4U;
