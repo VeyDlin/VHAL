@@ -12,6 +12,7 @@ Header: `#include <Protocols/Network/Mqtt/Broker.h>`, with `BrokerBuilder.h` for
 - [Connections](#connections)
 - [Subscriptions](#subscriptions)
 - [Routing](#routing)
+- [Quality of Service](#quality-of-service)
 - [Retained Messages](#retained-messages)
 - [Will Messages](#will-messages)
 - [Authentication and Authorization](#authentication-and-authorization)
@@ -27,13 +28,13 @@ The broker implements the server side of the MQTT 3.1.1 core:
 - CONNECT and CONNACK, with assigned Client Identifiers, takeover of a duplicate identifier, and refusals.
 - The keep-alive, with PINGREQ and PINGRESP, and DISCONNECT.
 - SUBSCRIBE and UNSUBSCRIBE, with the `+` and `#` filters.
-- PUBLISH from clients at QoS 0 and QoS 1, routed to subscribers at QoS 0.
+- PUBLISH from clients at QoS 0, QoS 1 and QoS 2, routed to subscribers at QoS 0, or at QoS 1 when the builder has `QualityOfService(AtLeastOnce)`, or at QoS 2 when it has `QualityOfService(ExactlyOnce)`.
 
 It has no task of its own. The application calls `Poll` from one task, and the broker is not thread-safe. Time comes from the clock that the builder names, so the broker runs with or without an RTOS.
 
 Nothing is allocated. Each client slot holds a connection and a receive buffer of `MaxPacketSize` bytes, one send buffer of the same size is shared by all slots, and the subscriptions are an array sized by `Subscriptions()`. No exception is thrown.
 
-Will messages are built when the builder has `Will()`, as [Will Messages](#will-messages) describes, and retained messages when it has a store, as [Retained Messages](#retained-messages) describes. QoS 1 and QoS 2 to subscribers and session state are not built yet. [What Comes Next](#what-comes-next) lists the rest.
+Will messages are built when the builder has `Will()`, as [Will Messages](#will-messages) describes, and retained messages when it has a store, as [Retained Messages](#retained-messages) describes. QoS 1 and QoS 2 to subscribers are built with `QualityOfService()`, as [Quality of Service](#quality-of-service) describes. Session state is not built yet. [What Comes Next](#what-comes-next) lists the rest.
 
 ## Building a Broker
 
@@ -78,6 +79,7 @@ using Broker = Mqtt::Broker<+[] {
 | `.Subscriptions(count, maxFilterLength)` | `count` 16, `maxFilterLength` 64 | The subscriptions of all the clients together: `count` entries, each with room for a Topic Filter of `maxFilterLength` bytes. |
 | `.Retained<Store>()` | None: the module is off | The store of the retained messages. `Store` must satisfy `Mqtt::RetainedStore`, and [Retained Messages](#retained-messages) describes it. |
 | `.Will(maxTopicLength, maxPayloadBytes)` | None: the module is off | Each slot keeps one will, with a topic of up to `maxTopicLength` bytes and a payload of up to `maxPayloadBytes` bytes. The defaults are 64 and 128. [Will Messages](#will-messages) describes it. |
+| `.QualityOfService(highest, inFlightPerClient)` | `AtMostOnce`, 4 | The highest QoS that is granted and sent at. `AtLeastOnce` builds the QoS 1 module, and `inFlightPerClient` is the window of messages in flight to each client, from 1 to 65535. `ExactlyOnce` builds the QoS 2 module too. [Quality of Service](#quality-of-service) describes it. |
 
 The options are read at compile time, so the sizes of the broker are constants of its type. A builder method that is not called leaves its default.
 
@@ -96,6 +98,8 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
 | `.Retained<T>()` with a `T` that is not a store | `MQTT: Retained<T>() needs a type that satisfies Mqtt::RetainedStore: Store, GetCount, Get and Clear with the signatures of RetainedStore.h` |
 | `.Will(0)` for the topic length | `MQTT: Will() needs a maxTopicLength of at least 1 byte, since a Topic Name has at least one character (MQTT-4.7.3-1)` |
+| `.QualityOfService(static_cast<Mqtt::QualityOfService>(3))`, a QoS above 2 | `MQTT: QualityOfService() needs a QoS of 0, 1 or 2` |
+| `.QualityOfService()` with an `inFlightPerClient` of 0, or above 65535 | `MQTT: QualityOfService() needs an inFlightPerClient from 1 to 65535 messages` |
 | `.Authorizer<Mqtt::TopicPrefixAuthorizer>()` with no `.Authenticator<T>()` | `MQTT: Authorizer<TopicPrefixAuthorizer>() needs an authenticator that binds the Client Identifier, such as Authenticator<StaticCredentials<...>>(), since the prefix is the identifier the client chose (BrokerAuthentication.h)` |
 
 The broker does not close its connections in its destructor. Call `Close()` first (see [Poll](#poll)).
@@ -152,7 +156,7 @@ The rules of the CONNECT handshake follow MQTT 3.1.1 section 3.1, and the order 
 
 **DISCONNECT** (section 3.14.4) closes the connection, and nothing is sent. A malformed DISCONNECT is a protocol error.
 
-**Packets that close the connection.** A server must never receive a second CONNECT, CONNACK, PINGRESP, SUBACK or UNSUBACK (section 4.8, MQTT-4.8.0-1). The broker closes the connection when one arrives. It also closes the connection on PUBACK, PUBREC, PUBREL and PUBCOMP, because it sends no QoS 1 or 2 message that they could answer.
+**Packets that close the connection.** A server must never receive a second CONNECT, CONNACK, PINGRESP, SUBACK or UNSUBACK (section 4.8, MQTT-4.8.0-1). The broker closes the connection when one arrives. With the QoS 2 module, PUBREC and PUBCOMP answer the broker's QoS 2 messages, and PUBREL is answered with PUBCOMP. Without it, the broker closes the connection on PUBREC, PUBREL and PUBCOMP. A PUBACK closes it too, unless the QoS 1 module is built, and then only a PUBACK that answers no message in flight does (see [Quality of Service](#quality-of-service)).
 
 ## Subscriptions
 
@@ -161,11 +165,13 @@ The rules of the CONNECT handshake follow MQTT 3.1.1 section 3.1, and the order 
 | Code | When |
 |------|------|
 | 0x00 | The subscription is granted at QoS 0. |
+| 0x01 | The subscription is granted at QoS 1, when the builder has `QualityOfService(AtLeastOnce)` and the request is 1 or 2. |
+| 0x02 | The subscription is granted at QoS 2, when the builder has `QualityOfService(ExactlyOnce)` and the request is 2. |
 | 0x80 | The filter is not a valid Topic Filter (MQTT 4.7.1 and 4.7.3), or it is longer than `maxFilterLength`, or the pool has no free entry. Section 3.8.4 permits a failure code for a subscription (MQTT-3.8.4-5). |
 
-Every grant is QoS 0. Section 3.8.4 allows the server to grant a lower QoS than the one requested, so the broker grants QoS 0 whatever the request. Each refused filter counts once in `subscribeRefusals`.
+Each granted filter gets the lower of its requested QoS and the QoS the builder allows (sections 3.8.4 and 3.9.3). Without `QualityOfService(AtLeastOnce)` that is QoS 0 whatever the request, with it a request of 2 is granted 1, and with `QualityOfService(ExactlyOnce)` it is granted 2 ([Quality of Service](#quality-of-service) describes the rule). Each refused filter counts once in `subscribeRefusals`.
 
-A filter that is identical to one of the client's own entries replaces that entry, and nothing else changes (MQTT-3.8.4-3). The SUBACK gives 0x00 for it, since the subscription is granted.
+A filter that is identical to one of the client's own entries replaces that entry, with the grant of the new SUBSCRIBE (MQTT-3.8.4-3). The SUBACK gives that grant for it.
 
 **UNSUBSCRIBE** (sections 3.10 and 3.11). Each Topic Filter removes the entry of this client whose filter is equal to it, character by character (MQTT-3.10.4-1). The entries are removed before the UNSUBACK is sent, so no message is routed to a removed filter after it (MQTT-3.10.4-2). The UNSUBACK carries the packet identifier of the UNSUBSCRIBE, and it is sent even when no entry matched (MQTT-3.10.4-4 and MQTT-3.10.4-5). A Topic Filter that is not valid is a malformed packet, and it closes the connection.
 
@@ -179,17 +185,107 @@ A filter that is identical to one of the client's own entries replaces that entr
 
 - QoS 0 is routed.
 - QoS 1 is acknowledged with a PUBACK that carries its packet identifier (section 4.3.2, MQTT-4.3.2-2). Once that PUBACK is written, the broker has taken ownership of the message, and the message is routed. A PUBACK that cannot be written closes the publisher, and the message is not routed.
-- QoS 2 closes the connection, and it is counted in `closedByQualityOfServiceTwo`. The QoS 2 module adds the PUBREC, PUBREL and PUBCOMP exchange.
+- QoS 2 is handled by the QoS 2 module, when the builder has `QualityOfService(ExactlyOnce)` ([Quality of Service](#quality-of-service) describes it). Without the module, the connection is closed and counted in `closedByQualityOfServiceTwo`.
 
-**Forwarding.** A message is routed to each matching client at the lower of its own QoS and the QoS granted to the subscription (MQTT-3.8.4-6). Since every grant is QoS 0, every forwarded message is QoS 0. A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
+**Forwarding.** A message is routed to each matching client at the lower of its own QoS and the QoS granted to it (MQTT-3.8.4-6, and [Quality of Service](#quality-of-service)). Without the QoS 1 module every grant is QoS 0, so every forwarded message is QoS 0. A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
 
 **Retained messages.** A PUBLISH with RETAIN 1 is routed as above, after it is stored when the builder has a store (see [Retained Messages](#retained-messages)). Without a store, the RETAIN flag is ignored.
 
 **One copy per client.** A client that matches receives one copy of a message, even when several of its filters match (section 3.3.5 allows one copy for each matching subscription, and the broker sends one). The publisher is a client like the others. It receives its own message when one of its filters matches, since version 3.1.1 has no "no local" option. A filter that starts with a wildcard does not match a topic that starts with `$`, as the matcher of `Topic.h` gives.
 
-**Writes.** The head of the message, which is the fixed header and the topic, is encoded once into the shared send buffer. Each subscriber gets the head, and then the payload, which is written straight from the publisher's receive buffer. A write that fails or times out closes that subscriber only, and routing goes on for the rest. The publisher's buffer stays valid until routing is done, even when the publisher is itself closed by a failed write to its own subscription.
+**Writes.** The head of the message, which is the fixed header and the topic, is encoded into the shared send buffer for each subscriber, since a QoS 1 head has the subscriber's own Packet Identifier. Each subscriber gets the head, and then the payload, which is written straight from the publisher's receive buffer. A write that fails or times out closes that subscriber only, and routing goes on for the rest. The publisher's buffer stays valid until routing is done, even when the publisher is itself closed by a failed write to its own subscription.
 
 **Size limit.** The whole packet, with its fixed header, is at most `MaxPacketSize` bytes. A larger inbound PUBLISH is refused by the receiver and closes its publisher as a protocol error. A larger message from the application is refused by `Publish` with `outOfRange`. With the default of 256 bytes, the largest payload of a PUBLISH to a topic of one byte is 250 bytes.
+
+## Quality of Service
+
+The QoS 1 and QoS 2 modules are built by `.QualityOfService(highest, inFlightPerClient)`. The default, `QualityOfService(Mqtt::QualityOfService::AtMostOnce)`, builds nothing: every grant is QoS 0, nothing is sent at QoS 1 or QoS 2, and the broker is the same size as before the modules. `AtLeastOnce` builds the QoS 1 module. `ExactlyOnce` builds the QoS 1 module and the QoS 2 module. With `AtLeastOnce`, the QoS 2 inbound table and the QoS 2 state of each entry take no RAM. A `highest` above 2 is refused at compile time.
+
+**The grant** (sections 3.8.4 and 3.9.3). Each SUBSCRIBE filter is granted the lower of its requested QoS and the built QoS, and its return code is that QoS. A filter that replaces an identical one of the same client takes the new grant (MQTT-3.8.4-3). Without the module, the grant takes no RAM: the entry of the subscription pool has no field for it.
+
+**The delivery** (sections 3.3.5 and 3.8.4). A message goes to a subscriber at the lower of its own QoS and the QoS granted to it (MQTT-3.8.4-6). When several filters of one client match the topic, the client gets one copy, at the highest grant among them (MQTT-3.3.5-1). A QoS 0 message is sent at QoS 0 to everyone. The application's `Publish`, a will, and a retained message sent after SUBACK follow the same rule (MQTT-3.3.1-6 and MQTT-3.3.1-8).
+
+**The identifiers** (section 2.3.1). A PUBLISH at QoS 1 carries a Packet Identifier that the broker takes for its subscriber. The identifiers are kept per client, start at 1, go up to 65535 and wrap to 1, never use 0, and skip the identifiers that are still in flight to that client.
+
+**The window.** The broker keeps the identifiers of a client's messages at QoS 1 and QoS 2 that are not yet acknowledged (a PUBACK for QoS 1, a PUBCOMP for QoS 2), up to `inFlightPerClient`, which is 4 by default. When a subscriber's window is full, the message is not sent to that subscriber, and `messagesWindowFull` counts it. The other subscribers still get it. Section 3.1.1 has no flow control, so the window is a limit of this broker and not a rule of the protocol. The broker does not send the message at QoS 0 instead, since that would break the delivery rule above.
+
+**Acknowledgements** (sections 3.4, 4.3.2 and 4.8). A PUBACK whose identifier is in flight frees it, and `acknowledgementsReceived` counts it (MQTT-2.3.1-3). A PUBACK for an identifier that is not in flight closes the connection as a protocol error, since a PUBACK must answer a PUBLISH that the server sent (MQTT-2.3.1-6, and MQTT-4.8.0-1 for the close). Without the module, every PUBACK closes the connection, as before.
+
+**Outbound QoS 2** (sections 3.5 to 3.7 and 4.3.3). With `ExactlyOnce`, a message to a subscriber granted 2 is sent at QoS 2, with the subscriber's next identifier, and its entry waits for the subscriber's PUBREC. The broker answers the PUBREC with a PUBREL that has the same identifier, and the entry then waits for the PUBCOMP, which frees it (MQTT-4.3.3-1). A subscriber granted 1 gets the message at QoS 1, and one granted 0 at QoS 0. The broker closes the subscriber's connection as a protocol error (MQTT-4.8.0-1) when the subscriber sends a PUBREC for an identifier that is not in flight, or for a QoS 1 entry, or a second PUBREC for an entry, or a PUBCOMP before the PUBREC of its entry, or a PUBCOMP for an identifier that is not in flight, or a PUBACK for a QoS 2 entry. A message whose subscriber's window is full is not sent to it, and `messagesWindowFull` counts it, as at QoS 1.
+
+**Inbound QoS 2** (section 4.3.3). With `ExactlyOnce`, a PUBLISH at QoS 2 from a client follows the receiver's steps of section 4.3.3. When its identifier is new, the identifier is stored in the client's inbound table, the message is routed once (the authorizer, the retained store, the handler and the delivery at the lower QoS, as above), and then PUBREC is sent with the identifier. When the identifier is already in the table, the message is a resend: it is answered with PUBREC again and it is not routed, since the identifier decides this and not the DUP flag (MQTT-4.3.3-2). A PUBREL frees its identifier and is answered with PUBCOMP, even when the identifier was not held. The inbound table has `inFlightPerClient` entries. Section 3.1.1 has no receive maximum, so the table is the bound on the messages that wait for their PUBREL. When it is full, the connection is closed before the message is routed, and `closedByInboundFull` counts the close. A message that the authorizer refuses is answered with PUBREC and PUBCOMP as usual (MQTT-3.3.5-2), and it is not routed.
+
+**No resend within a connection.** A message in flight is not sent again while the connection lives. Section 4.4 asks for a resend only when a Clean Session 0 client reconnects (MQTT-4.4.0-1), and that needs the session store, which is not built yet. Every close of the connection clears its window and its inbound identifiers, and the messages in flight are dropped with it.
+
+**The application.** `Publish(topic, payload, options)` takes a `Mqtt::PublishOptions` with the `quality` and the `retain` flag. A quality above the built one returns `notSupported`, and nothing is sent. The `Publish` that takes a `bool` sends at QoS 0.
+
+```cpp
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/Packet.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <span>
+
+
+inline uint32 QualityMonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using QualityBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&QualityMonotonicMs>()
+		.Subscriptions(16U, 64U)
+		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U);
+}>;
+
+
+// Sends a reading at QoS 1. A subscriber granted 0 gets it at QoS 0. A quality above the built QoS would return notSupported.
+inline ResultStatus PublishReading(QualityBroker& broker, std::span<const uint8> reading) {
+	Mqtt::PublishOptions options;
+	options.quality = Mqtt::QualityOfService::AtLeastOnce;
+	return broker.Publish("sensor/temperature", reading, options);
+}
+```
+
+With `ExactlyOnce` the same builder takes the QoS 2 module, and a command sent at QoS 2 reaches each subscriber granted 2 once:
+
+```cpp
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/Packet.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <span>
+
+
+inline uint32 CommandMonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using CommandBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&CommandMonotonicMs>()
+		.Subscriptions(16U, 64U)
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U);
+}>;
+
+
+// Sends a command at QoS 2. A subscriber granted 1 gets it at QoS 1, and one granted 0 at QoS 0.
+inline ResultStatus PublishCommand(CommandBroker& broker, std::span<const uint8> command) {
+	Mqtt::PublishOptions options;
+	options.quality = Mqtt::QualityOfService::ExactlyOnce;
+	return broker.Publish("device/command", command, options);
+}
+```
 
 ## Retained Messages
 
@@ -235,7 +331,7 @@ A store must satisfy `Mqtt::RetainedStore` (`RetainedStore.h`), which has these 
 
 - A PUBLISH from a client with RETAIN 1 is stored, and then it is routed as an ordinary message. It goes at RETAIN 0 to the subscriptions that already exist (MQTT-3.3.1-9). A zero-byte message is routed too (MQTT-3.3.1-10).
 - After the SUBACK of a SUBSCRIBE, each granted filter gets the stored messages that match it, with RETAIN 1 (MQTT-3.3.1-6 and MQTT-3.3.1-8). A filter that replaces an identical one gets them again (MQTT-3.8.4-3). A filter that got 0x80 gets none.
-- Those messages go at QoS 0, since every grant is QoS 0 (MQTT-3.8.4-6).
+- Each one goes at the lower of its stored QoS and the grant of the filter (MQTT-3.8.4-6). Without the QoS 1 module that is QoS 0.
 - A store that refuses a message (`filled` or `outOfRange`) does not stop the routing: the message is routed, and `retainedStoreMisses` counts the miss. A QoS 1 message that the store refuses breaks MQTT-3.3.1-5, which requires the store to keep it, so size the store for the QoS 1 retained messages.
 - A stored message whose whole packet is larger than `MaxPacketSize` is skipped and counted in `retainedSkipped`. A broker that receives a message takes only messages that fit, so such a message comes only from a store filled from outside the broker.
 - `Publish(topic, payload, true)` stores the message in the same way, at QoS 0.
@@ -348,7 +444,7 @@ With the module off, the broker parses a will in CONNECT and ignores it, so no w
 
 A DISCONNECT discards the will without publishing it (MQTT-3.1.2-10 and MQTT-3.14.4-3), and it counts `willsDiscarded`. A slot whose CONNECT did not complete has no will. `Close()` publishes no will. Section 3.1.2.5 allows a server to defer wills at shutdown, and the list of that section does not name a shutdown, so the broker drops them on purpose.
 
-**How a will is published.** The will goes out as a PUBLISH from the client's identifier. When its RETAIN flag is set and the builder has a store, it is kept as the retained message of its topic (MQTT-3.1.2-17). The handler of `SetMessageHandler` sees it, with its QoS, its RETAIN flag and the client identifier. It is then routed to the matching subscribers at QoS 0 with RETAIN 0. The closed client gets nothing, since its connection is gone.
+**How a will is published.** The will goes out as a PUBLISH from the client's identifier. When its RETAIN flag is set and the builder has a store, it is kept as the retained message of its topic (MQTT-3.1.2-17). The handler of `SetMessageHandler` sees it, with its QoS, its RETAIN flag and the client identifier. It is then routed with RETAIN 0 to the matching subscribers, each at the lower of the will's QoS and its grant (see [Quality of Service](#quality-of-service)). The closed client gets nothing, since its connection is gone.
 
 **Wills during routing.** A close can happen while a message is being routed, when a subscriber's write fails. A will is never published inside the routing or inside a handler, since those hold the buffers. Its will waits in its slot instead, and the slot is not free until the will is out. The waiting wills are published at these points: after each slot's receive, once that packet is released; at the end of the timers of each pass; and after `Publish`, when it is not called from the handler. A will that is published can close another subscriber, whose will then waits too, and the publishing goes on until no will waits. Each client's will is published once, so this ends. `GetPendingWillCount()` returns the number of wills that wait, which is zero whenever `Poll` and `Publish` return.
 
@@ -362,7 +458,7 @@ The broker checks the logins and the topics with two policies (MQTT 3.1.1 sectio
 The rules of the broker's use of them:
 
 - **Authenticate** runs after the identifier rules and before the takeover. A refusal is answered with its CONNACK, and the connection is closed (section 3.1.4, step 3). A refused client does not take over a connected client with the same identifier, since the takeover follows only a CONNECT that is accepted (MQTT-3.1.4-2).
-- **MayPublish** is checked for each PUBLISH from a client. A refused QoS 1 message still gets its PUBACK, since section 3.3.5 allows a positive acknowledgement for a message the server does not authorize (MQTT-3.3.5-2). The message is then dropped: it is not routed, not stored as a retained message, and not given to the handler. It is counted in `publishPolicyDrops`.
+- **MayPublish** is checked for each PUBLISH from a client. A refused QoS 1 message still gets its PUBACK, and a refused QoS 2 message its PUBREC and then its PUBCOMP, since section 3.3.5 allows a positive acknowledgement for a message the server does not authorize (MQTT-3.3.5-2). The message is then dropped: it is not routed, not stored as a retained message, and not given to the handler. It is counted in `publishPolicyDrops`.
 - **MaySubscribe** is checked for each filter of a SUBSCRIBE. A refused filter gets 0x80 (section 3.9.3), and the other filters are handled as usual. It is counted in `subscribePolicyRefusals`, not in `subscribeRefusals`.
 - **Will.** The topic of a will is checked once, at CONNECT, with MayPublish. A refused topic gets CONNACK 0x05 and the connection is closed, since section 3.1.4, step 3 allows the authorization checks at CONNECT. The will is not checked again when it is published.
 - **Publish from the application** is not checked, since the application is trusted.
@@ -449,7 +545,7 @@ A user's own policy is a class with the members of its concept, and it is checke
 
 The views are valid only during the call. A handler that needs a message later copies its bytes.
 
-**Publish** `(topic, payload, retain = false)` sends a message from the application to every client with a matching subscription. It is sent at QoS 0 with RETAIN 0, and it is routed like a message from a client. The topic must be a Topic Name, and the whole packet must fit in `MaxPacketSize`. `Publish` returns `invalidData` for a topic that is not a Topic Name, and `outOfRange` for a packet that is too large. A subscriber whose write fails is closed, and the other subscribers still get the message, so the result is `ok` then. With `retain` set and a store built in, the message is also kept as the retained message of its topic, as [Retained Messages](#retained-messages) describes.
+**Publish** `(topic, payload, retain = false)` sends a message from the application to every client with a matching subscription. It is sent at QoS 0 with RETAIN 0, and it is routed like a message from a client. **Publish** `(topic, payload, options)` does the same with a `Mqtt::PublishOptions`, whose `quality` and `retain` fields set the QoS and the RETAIN flag. A quality above the built QoS returns `notSupported`, and nothing is sent ([Quality of Service](#quality-of-service)). The topic must be a Topic Name, and the whole packet must fit in `MaxPacketSize`. `Publish` returns `invalidData` for a topic that is not a Topic Name, and `outOfRange` for a packet that is too large. A subscriber whose write fails is closed, and the other subscribers still get the message, so the result is `ok` then. With `retain` set and a store built in, the message is also kept as the retained message of its topic, as [Retained Messages](#retained-messages) describes.
 
 **Inside the handler.** While the handler runs, the broker is in dispatch:
 
@@ -467,11 +563,11 @@ The views are valid only during the call. A handler that needs a message later c
 |---------|--------|
 | `accepted` | A CONNECT that got CONNACK 0x00. |
 | `refused` | A CONNECT that got a non-zero CONNACK, and was closed. |
-| `closedByProtocolError` | A protocol violation, a malformed or oversize packet, or an acknowledgement that this part does not take. |
+| `closedByProtocolError` | A protocol violation, a malformed or oversize packet, a PUBACK that is not in flight, or a packet that the broker does not take. |
 | `closedByTimeout` | The connect timeout, or the keep-alive timeout. |
 | `closedByPeer` | The peer closed the connection. |
 | `closedByTransportError` | A read error other than the above, or a write that failed or timed out. |
-| `closedByQualityOfServiceTwo` | A PUBLISH at QoS 2. |
+| `closedByQualityOfServiceTwo` | A PUBLISH at QoS 2, when the QoS 2 module is not built. With the module it stays at 0. |
 | `messagesReceived` | A PUBLISH from a client that was accepted, and routed. |
 | `messagesDelivered` | One message written in full to one subscriber. The publisher counts too, when it matches. |
 | `subscribeRefusals` | One Topic Filter of a SUBSCRIBE that got 0x80. |
@@ -507,6 +603,24 @@ With `Authorizer<T>()`, the broker also counts the three outcomes of the authori
 | `subscribePolicyRefusals` | One Topic Filter of a SUBSCRIBE that the authorizer refused, with 0x80. It is not in `subscribeRefusals`. |
 | `publishPolicyDrops` | A PUBLISH from a client that the authorizer refused. It is acknowledged and dropped, and it is not in `messagesReceived`. |
 | `willPolicyRefusals` | A CONNECT whose will topic the authorizer refused, answered with CONNACK 0x05. It is also in `refused`. |
+
+With `QualityOfService(AtLeastOnce)`, the broker also counts the QoS 1 module. Without it, these three counters do not exist:
+
+| Counter | Counts |
+|---------|--------|
+| `messagesSentAtQualityOne` | A PUBLISH written in full at QoS 1 to a subscriber, forwarded, retained or a will. It is also in `messagesDelivered` or `retainedSent`. |
+| `acknowledgementsReceived` | A PUBACK that freed an identifier in flight. |
+| `messagesWindowFull` | A message not sent to a subscriber whose window was full. It is not in `messagesDelivered`. |
+
+With `QualityOfService(ExactlyOnce)`, the broker also counts the QoS 2 module. Without it, these five counters do not exist:
+
+| Counter | Counts |
+|---------|--------|
+| `messagesSentAtQualityTwo` | A PUBLISH written in full at QoS 2 to a subscriber, forwarded, retained or a will. It is also in `messagesDelivered` or `retainedSent`. |
+| `pubcompsReceived` | A PUBCOMP that freed an identifier in flight. |
+| `messagesAcceptedAtQualityTwo` | A QoS 2 PUBLISH from a client whose identifier was new, accepted and routed. It is also in `messagesReceived`. |
+| `duplicatesNotRouted` | A QoS 2 PUBLISH from a client whose identifier was in the inbound table. It is answered with PUBREC, and not routed. |
+| `closedByInboundFull` | A connection closed because its inbound table was full. No other close counter includes it. |
 
 A DISCONNECT, the takeover of a duplicate identifier and `Close()` are not errors, and they are not counted, except that a DISCONNECT counts `willsDiscarded` when it discards a will. A message from the application is not counted in `messagesReceived`, but each subscriber it reaches is counted in `messagesDelivered`. A will is not counted in `messagesReceived` either, but each subscriber that gets it is counted in `messagesDelivered`.
 
@@ -586,7 +700,7 @@ The handler does the reaction, and the application's `Publish` sends the reading
 
 The broker core is the first part of issue #163. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- QoS 1 and QoS 2 to subscribers, with the granted QoS.
+- QoS 1 and QoS 2 across a reconnect: the resend of section 4.4 for a Clean Session 0 client, which needs the session store below. Within one connection, a message in flight is not sent again, as [Quality of Service](#quality-of-service) describes.
 - The session store, with persistent sessions and the offline queue.
 - MQTT 5.0 clients, and shared subscriptions.
 - `$SYS` statistics, a WebSocket listener and an EBDB session store.

@@ -16,12 +16,15 @@ vhal_declared(Test*.cpp
   TestClientExactlyOnce.cpp
   TestClientSessionStore.cpp
   TestClientResume.cpp
+  TestClientReconnect.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
   TestBrokerRetained.cpp
   TestBrokerWill.cpp
-  TestBrokerAuthentication.cpp)
+  TestBrokerAuthentication.cpp
+  TestBrokerQualityOfService.cpp
+  TestBrokerExactlyOnce.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -182,6 +185,17 @@ vhal_test(TestClientResume.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The client's reconnect module over FakeTransport and the simulated clock: the first attempt at the initial delay and no sooner, failed attempts
+# doubling to the maximum and staying there, a success that resets the delay, Disconnect that stops it, a caller's Connect that resets it, a Poll that
+# waits no longer than the next attempt, the resubscribe after a Clean Session 1 loss (bytes checked), no resubscribe with Session Present 1, a 0x80
+# that frees its slot, the order of the connection events and a handler that publishes, the clock wrapping past 2^32 during the wait, a QoS 1 entry
+# that a store keeps and the reconnect resends, and the size with the module off and on.
+vhal_test(TestClientReconnect.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
 # The broker core over FakeListener and a fake clock: the accept limit, the CONNACK codes and the CONNECT rules (level 3, the empty and the long
 # identifiers, the assigned identifiers, the takeover, a first or second packet that is wrong), the connect timeout, the keep-alive at 1.5 times
 # its Keep Alive and not before, PINGREQ, DISCONNECT, a peer close, a malformed and an oversize packet, a freed slot, Poll(0), the idle wait as
@@ -235,6 +249,26 @@ vhal_test(TestBrokerWill.cpp
 # over, a SUBSCRIBE with granted and refused filters, a refused PUBLISH that is acknowledged and dropped, the will refused at CONNECT and an allowed
 # will published, the application's Publish not checked, the statistics, and a broker with the policies off with its size.
 vhal_test(TestBrokerAuthentication.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's outbound QoS 1 module over FakeListener and a fake clock: the SUBACK grants, a message at the lower of its QoS and the grant, one copy
+# at the highest grant, the PUBACK that frees an identifier and the one that closes, a full window that skips only its subscriber, the identifiers
+# across the wrap, a close that clears the table, a retained and a will message at QoS 1, the application's Publish with its cap, and the module off
+# with its size and its PUBACK that closes.
+vhal_test(TestBrokerQualityOfService.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's QoS 2 module over FakeListener and a fake clock: an inbound PUBLISH routed once and answered with PUBREC, a resend that is answered and not
+# routed, PUBREL answered with PUBCOMP and freeing its identifier, a full inbound table that closes, the outbound flow to a subscriber granted 2 with
+# its PUBREL and PUBCOMP, a grant of 1 that sends at QoS 1, the protocol errors of the outbound flow, a mixed window, a retained and a will message at
+# QoS 2, a refused publish that is answered and not routed, a close that clears both tables, the statistics, and the sizes with and without the modules.
+vhal_test(TestBrokerExactlyOnce.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
