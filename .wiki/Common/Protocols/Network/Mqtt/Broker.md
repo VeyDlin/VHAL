@@ -12,6 +12,7 @@ Header: `#include <Protocols/Network/Mqtt/Broker.h>`, with `BrokerBuilder.h` for
 - [Connections](#connections)
 - [Subscriptions](#subscriptions)
 - [Routing](#routing)
+- [Retained Messages](#retained-messages)
 - [The Application Side](#the-application-side)
 - [Statistics](#statistics)
 - [A Complete Example](#a-complete-example)
@@ -30,7 +31,7 @@ It has no task of its own. The application calls `Poll` from one task, and the b
 
 Nothing is allocated. Each client slot holds a connection and a receive buffer of `MaxPacketSize` bytes, one send buffer of the same size is shared by all slots, and the subscriptions are an array sized by `Subscriptions()`. No exception is thrown.
 
-Retained messages, will messages, QoS 1 and QoS 2 to subscribers, session state and authentication are not built yet. [What Comes Next](#what-comes-next) lists them.
+Will messages, QoS 1 and QoS 2 to subscribers, session state and authentication are not built yet. Retained messages are built when the builder has a store, as [Retained Messages](#retained-messages) describes. [What Comes Next](#what-comes-next) lists the rest.
 
 ## Building a Broker
 
@@ -73,6 +74,7 @@ using Broker = Mqtt::Broker<+[] {
 | `.MaxClientIdentifierLength(bytes)` | 23 | The longest Client Identifier that the broker accepts. The slot stores it, so the size is fixed at compile time. |
 | `.IdleWait(ms)` | 10 | The longest wait of an idle pass of `Poll`. 0 makes an idle pass return at once. |
 | `.Subscriptions(count, maxFilterLength)` | `count` 16, `maxFilterLength` 64 | The subscriptions of all the clients together: `count` entries, each with room for a Topic Filter of `maxFilterLength` bytes. |
+| `.Retained<Store>()` | None: the module is off | The store of the retained messages. `Store` must satisfy `Mqtt::RetainedStore`, and [Retained Messages](#retained-messages) describes it. |
 
 The options are read at compile time, so the sizes of the broker are constants of its type. A builder method that is not called leaves its default.
 
@@ -89,6 +91,7 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | `.MaxPacketSize(bytes)` below the smallest CONNECT packet | `MQTT: MaxPacketSize() is below the smallest CONNECT packet, which is 14 bytes` |
 | `.MaxClientIdentifierLength(bytes)` below 23 | `MQTT: MaxClientIdentifierLength() is below 23, the shortest Client Identifier that a server MUST allow (MQTT 3.1.1 section 3.1.3.1)` |
 | `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
+| `.Retained<T>()` with a `T` that is not a store | `MQTT: Retained<T>() needs a type that satisfies Mqtt::RetainedStore: Store, GetCount, Get and Clear with the signatures of RetainedStore.h` |
 
 The broker does not close its connections in its destructor. Call `Close()` first (see [Poll](#poll)).
 
@@ -174,13 +177,111 @@ A filter that is identical to one of the client's own entries replaces that entr
 
 **Forwarding.** A message is routed to each matching client at the lower of its own QoS and the QoS granted to the subscription (MQTT-3.8.4-6). Since every grant is QoS 0, every forwarded message is QoS 0. A forwarded message always has RETAIN 0 (MQTT-3.3.1-9).
 
-**Retained messages** are not stored yet. The RETAIN flag of an inbound message is ignored, and a retained message is routed as an ordinary one.
+**Retained messages.** A PUBLISH with RETAIN 1 is routed as above, after it is stored when the builder has a store (see [Retained Messages](#retained-messages)). Without a store, the RETAIN flag is ignored.
 
 **One copy per client.** A client that matches receives one copy of a message, even when several of its filters match (section 3.3.5 allows one copy for each matching subscription, and the broker sends one). The publisher is a client like the others. It receives its own message when one of its filters matches, since version 3.1.1 has no "no local" option. A filter that starts with a wildcard does not match a topic that starts with `$`, as the matcher of `Topic.h` gives.
 
 **Writes.** The head of the message, which is the fixed header and the topic, is encoded once into the shared send buffer. Each subscriber gets the head, and then the payload, which is written straight from the publisher's receive buffer. A write that fails or times out closes that subscriber only, and routing goes on for the rest. The publisher's buffer stays valid until routing is done, even when the publisher is itself closed by a failed write to its own subscription.
 
 **Size limit.** The whole packet, with its fixed header, is at most `MaxPacketSize` bytes. A larger inbound PUBLISH is refused by the receiver and closes its publisher as a protocol error. A larger message from the application is refused by `Publish` with `outOfRange`. With the default of 256 bytes, the largest payload of a PUBLISH to a topic of one byte is 250 bytes.
+
+## Retained Messages
+
+A retained message (MQTT 3.1.1 section 3.3.1.3) is the last message that a client published to a topic with RETAIN 1. The broker keeps it, so a client that subscribes later still gets it. The module is built only when the builder has a store, with `.Retained<Store>()`, and the store is held by value:
+
+```cpp
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/MemoryRetainedStore.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// The RAM store of 16 retained messages, each with a topic of up to 64 bytes and a payload of up to 256 bytes.
+using RetainedBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&MonotonicMs>()
+		.Retained<Mqtt::MemoryRetainedStore<16U, 64U, 256U>>();
+}>;
+```
+
+`MemoryRetainedStore<Count, MaxTopicLength, MaxPayloadBytes>` (`MemoryRetainedStore.h`) holds `Count` messages in one fixed array. It uses RAM for `Count` entries of `MaxTopicLength` plus `MaxPayloadBytes` bytes each, with a little bookkeeping, and no heap. When a message is deleted, the last message moves into its place, so the messages stay at indices 0 to `GetCount()` minus 1 with no hole.
+
+A store must satisfy `Mqtt::RetainedStore` (`RetainedStore.h`), which has these rules:
+
+- `Store(topic, payload, quality)` keeps one message for each topic. A `Store` for a topic that has a message replaces it (MQTT-3.3.1-5).
+- An empty payload removes the topic's message and returns `ok`, whether or not there was one. A zero-byte message is never kept (MQTT-3.3.1-10 and MQTT-3.3.1-11).
+- A new topic with no room returns `filled` and keeps nothing.
+- A topic or payload larger than the store holds returns `outOfRange` and keeps nothing.
+- A `Store` that fails also removes the topic's older message. The spec lets a server drop a QoS 0 retained message, and then the older one must go too (MQTT-3.3.1-7). It does not let a server drop a QoS 1 retained message (MQTT-3.3.1-5), so a store must be sized for the QoS 1 retained messages that clients send.
+- `GetCount() const` returns the number of messages. `Get(index) const` returns a `RetainedMessage` with the topic, the payload and the quality, for each index below that count.
+- `Clear()` removes every message.
+- The views that `Get` returns are valid until the next `Store` or `Clear`.
+
+**The broker's rules.** Each one is in the section of the spec that it follows:
+
+- A PUBLISH from a client with RETAIN 1 is stored, and then it is routed as an ordinary message. It goes at RETAIN 0 to the subscriptions that already exist (MQTT-3.3.1-9). A zero-byte message is routed too (MQTT-3.3.1-10).
+- After the SUBACK of a SUBSCRIBE, each granted filter gets the stored messages that match it, with RETAIN 1 (MQTT-3.3.1-6 and MQTT-3.3.1-8). A filter that replaces an identical one gets them again (MQTT-3.8.4-3). A filter that got 0x80 gets none.
+- Those messages go at QoS 0, since every grant is QoS 0 (MQTT-3.8.4-6).
+- A store that refuses a message (`filled` or `outOfRange`) does not stop the routing: the message is routed, and `retainedStoreMisses` counts the miss. A QoS 1 message that the store refuses breaks MQTT-3.3.1-5, which requires the store to keep it, so size the store for the QoS 1 retained messages.
+- A stored message whose whole packet is larger than `MaxPacketSize` is skipped and counted in `retainedSkipped`. A broker that receives a message takes only messages that fit, so such a message comes only from a store filled from outside the broker.
+- `Publish(topic, payload, true)` stores the message in the same way, at QoS 0.
+
+**A store of your own.** A user's store satisfies the same concept. The broker builds the store with no argument, so the storage that the store uses is a static object, which the store type names. This example forwards to a RAM store that lives in a static object, so the messages outlive the broker:
+
+```cpp
+#include <Protocols/Network/Mqtt/MemoryRetainedStore.h>
+#include <Protocols/Network/Mqtt/Packet.h>
+#include <Protocols/Network/Mqtt/RetainedStore.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cstddef>
+#include <span>
+#include <string_view>
+
+
+// A store of the application's own. Its messages are kept in a static RAM store of 8 messages, each with a topic of 64 bytes and a payload of
+// 256 bytes.
+class ForwardingRetainedStore {
+public:
+	ResultStatus Store(std::string_view topic, std::span<const uint8> payload, Mqtt::QualityOfService quality) {
+		return Shared().Store(topic, payload, quality);
+	}
+
+
+	std::size_t GetCount() const {
+		return Shared().GetCount();
+	}
+
+
+	Mqtt::RetainedMessage Get(std::size_t index) const {
+		return Shared().Get(index);
+	}
+
+
+	void Clear() {
+		Shared().Clear();
+	}
+
+
+private:
+	static Mqtt::MemoryRetainedStore<8U, 64U, 256U>& Shared() {
+		static Mqtt::MemoryRetainedStore<8U, 64U, 256U> store;
+		return store;
+	}
+};
+
+
+static_assert(Mqtt::RetainedStore<ForwardingRetainedStore>, "ForwardingRetainedStore must satisfy Mqtt::RetainedStore");
+```
+
+The builder takes it the same way, as `.Retained<ForwardingRetainedStore>()`. A store that must be given its storage at run time, through a constructor argument, does not fit this form, because the broker builds the store with no argument.
 
 ## The Application Side
 
@@ -198,7 +299,7 @@ A filter that is identical to one of the client's own entries replaces that entr
 
 The views are valid only during the call. A handler that needs a message later copies its bytes.
 
-**Publish** sends a message from the application to every client with a matching subscription. It is sent at QoS 0 with RETAIN 0, and it is routed like a message from a client. The topic must be a Topic Name, and the whole packet must fit in `MaxPacketSize`. `Publish` returns `invalidData` for a topic that is not a Topic Name, and `outOfRange` for a packet that is too large. A subscriber whose write fails is closed, and the other subscribers still get the message, so the result is `ok` then.
+**Publish** `(topic, payload, retain = false)` sends a message from the application to every client with a matching subscription. It is sent at QoS 0 with RETAIN 0, and it is routed like a message from a client. The topic must be a Topic Name, and the whole packet must fit in `MaxPacketSize`. `Publish` returns `invalidData` for a topic that is not a Topic Name, and `outOfRange` for a packet that is too large. A subscriber whose write fails is closed, and the other subscribers still get the message, so the result is `ok` then. With `retain` set and a store built in, the message is also kept as the retained message of its topic, as [Retained Messages](#retained-messages) describes.
 
 **Inside the handler.** While the handler runs, the broker is in dispatch:
 
@@ -224,6 +325,16 @@ The views are valid only during the call. A handler that needs a message later c
 | `messagesReceived` | A PUBLISH from a client that was accepted, and routed. |
 | `messagesDelivered` | One message written in full to one subscriber. The publisher counts too, when it matches. |
 | `subscribeRefusals` | One Topic Filter of a SUBSCRIBE that got 0x80. |
+
+With a store built in, the broker also counts the retained messages. Without one, these five counters do not exist, and the broker is the same size as before the module:
+
+| Counter | Counts |
+|---------|--------|
+| `retainedStored` | A retained message that the store kept, new or replacing an older one. |
+| `retainedDeleted` | A retained message that an empty payload removed. |
+| `retainedStoreMisses` | A retained message that the store refused. The message is still routed. |
+| `retainedSent` | A retained message written in full to a subscriber. |
+| `retainedSkipped` | A stored message whose packet is larger than `MaxPacketSize`, so it was not sent. |
 
 A DISCONNECT, the takeover of a duplicate identifier and `Close()` are not errors, and they are not counted. A message from the application is not counted in `messagesReceived`, but each subscriber it reaches is counted in `messagesDelivered`.
 
@@ -303,7 +414,6 @@ The handler does the reaction, and the application's `Publish` sends the reading
 
 The broker core is the first part of issue #163. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- Retained messages.
 - Will messages.
 - QoS 1 and QoS 2 to subscribers, with the granted QoS.
 - The session store, with persistent sessions and the offline queue.
