@@ -99,6 +99,7 @@ A mistake in the chain fails the build. Each message begins with `MQTT: `:
 | `keepAliveSeconds` | 60 | The Keep Alive in seconds (MQTT 3.1.2.10). 0 turns the keep-alive off. |
 | `userName` | None | The user name, when one is given. |
 | `password` | None | The password, when one is given. |
+| `will` | None | The Will Message (`Mqtt::Will`: topic, message, QoS, retain) that the server publishes when the connection ends without a DISCONNECT (MQTT 3.1.2.5). The CONNECT carries a copy, so the views need to stay valid only during `Connect`. Its QoS is the server's delivery QoS and does not need the client's QoS module. The whole CONNECT must fit `MaxPacketSize`. |
 | `timeoutMs` | 5000 | How long `Connect` waits for the CONNACK. |
 
 `Connect` returns:
@@ -480,8 +481,6 @@ Code that the library ships and that must run with or without an RTOS sleeps wit
 
 The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- The session store, which keeps the QoS 1 and QoS 2 state across a connection (see [Quality of Service 2](#quality-of-service-2)).
-- The will message.
-- The session store, with session resume.
+- The session store, which keeps the QoS 1 and QoS 2 state across a connection (see [Quality of Service 2](#quality-of-service-2)), with session resume.
 - Reconnect.
 - MQTT 5.0.

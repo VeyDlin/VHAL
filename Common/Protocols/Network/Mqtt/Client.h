@@ -69,6 +69,11 @@ public:
 		std::optional<std::string_view> userName;
 		std::optional<std::span<const uint8>> password;
 
+		// The Will Message that the server publishes when the connection ends without a DISCONNECT (MQTT 3.1.2.5). Its views must stay valid
+		// during Connect only: the CONNECT carries a copy. Its QoS is the server's delivery QoS and does not need the client's QoS module.
+		// The whole CONNECT must fit MaxPacketSize, or Connect returns the Writer's error.
+		std::optional<Will> will;
+
 		// How long Connect waits for the CONNACK, in milliseconds.
 		uint32 timeoutMs = 5000U;
 	};
@@ -202,6 +207,7 @@ public:
 		packet.clientIdentifier = options.clientIdentifier;
 		packet.userName = options.userName;
 		packet.password = options.password;
+		packet.will = options.will;
 
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		status = packet.Encode(writer);
