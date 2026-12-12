@@ -1,11 +1,11 @@
 #pragma once
 #include <Utilities/Data/ByteConverter.h>
-#include <Utilities/Database/BTree/Node.h>
-#include <Utilities/Database/BTree/Overflow.h>
-#include <Utilities/Database/BTree/PageCache.h>
-#include <Utilities/Database/BTree/ReleaseLedger.h>
-#include <Utilities/Database/Storage/SegmentStore.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/BTree/Node.h>
+#include <Utilities/Database/EBDB/BTree/Overflow.h>
+#include <Utilities/Database/EBDB/BTree/PageCache.h>
+#include <Utilities/Database/EBDB/BTree/ReleaseLedger.h>
+#include <Utilities/Database/EBDB/Storage/SegmentStore.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>

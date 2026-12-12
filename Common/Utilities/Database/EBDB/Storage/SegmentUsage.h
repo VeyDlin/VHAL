@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <span>
 
-#include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
 
 
 // The segment usage table, as one page. Every commit writes a usage page into its own segment, after its data pages, and the root payload

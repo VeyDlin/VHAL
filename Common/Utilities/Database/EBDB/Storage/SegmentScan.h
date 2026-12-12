@@ -1,10 +1,10 @@
 #pragma once
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
-#include <Utilities/Database/Storage/FileAccess.h>
-#include <Utilities/Database/Storage/FileNames.h>
-#include <Utilities/Database/Storage/Format.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/FileAccess.h>
+#include <Utilities/Database/EBDB/Storage/FileNames.h>
+#include <Utilities/Database/EBDB/Storage/Format.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>

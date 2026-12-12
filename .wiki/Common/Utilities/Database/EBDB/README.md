@@ -4,8 +4,8 @@ An embedded database for VHAL: ordered trees of byte keys and values, stored in 
 implements `IFileSystem`. It is header-only, in the namespace `EBDB`, and it never allocates: every buffer is an arena or a span the
 caller gives. Every failure is a `ResultStatus`.
 
-The on-disk format is described in [Format.md](Format.md). The source is in `Common/Utilities/Database/`, and the tests are in its
-`.test` folder under the label `Database`.
+The on-disk format is described in [Format.md](Format.md). The source is in `Common/Utilities/Database/EBDB/`, and the tests are in its
+`.test` folder under the label `EBDB`.
 
 > Status: host-tested only. The headers compile with `-Wall -Wextra -Werror -Wconversion` and run under the test runner. No target build
 > or device port exists yet.
@@ -30,7 +30,7 @@ The on-disk format is described in [Format.md](Format.md). The source is in `Com
 ## Quick Start
 
 ```cpp
-#include <Utilities/Database/Database.h>
+#include <Utilities/Database/EBDB/Database.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 
 using EBDB::Config;
@@ -212,7 +212,7 @@ The crash sweep in `.test/TestBTreeCrashHarness.cpp` cuts power at every I/O ste
 
 ## Tests
 
-The tests are in `Common/Utilities/Database/.test/` and run as the label `Database`. Each `Test*.cpp` file is one executable with its own
+The tests are in `Common/Utilities/Database/EBDB/.test/` and run as the label `EBDB`. Each `Test*.cpp` file is one executable with its own
 `main`, and runs its checks in a fixed order.
 
 | File | Checks | Time (gate build) |

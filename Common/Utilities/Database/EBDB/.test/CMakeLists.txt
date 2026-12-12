@@ -1,5 +1,5 @@
 # Host tests of the embedded database: the CRC of the format, the file names, the segment store (with its crash sweep), the B-tree
-# (unit, model, corruption and crash sweep). Each Test*.cpp is one executable; the label is Database.
+# (unit, model, corruption and crash sweep). Each Test*.cpp is one executable; the label is EBDB.
 
 vhal_test(
   GLOB Test*.cpp
