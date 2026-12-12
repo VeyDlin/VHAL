@@ -226,5 +226,5 @@ The tests are in `Common/Utilities/Database/EBDB/.test/` and run as the label `E
 | `TestCrashHarness.cpp` | Segment store power-cut sweep, 12 seeds | 24.77 s |
 | `TestBTreeCrashHarness.cpp` | Database power-cut sweep, 4 seeds, one value in four overflow-sized | 7.09 s |
 
-The support headers are `DatabaseTest.h` (runner and checks), `DatabaseSupport.h` (geometry, random source, full tree read) and
+The support headers are `EBDBTestRunner.h` (runner and checks), `TestSupport.h` (geometry, random source, full tree read) and
 `FaultInjectingFileSystem.h` (an `IFileSystem` in RAM with power-cut injection).

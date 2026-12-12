@@ -12,10 +12,10 @@ vhal_test(
 vhal_headers(
   ../Config.h
   ../Database.h
-  ../DatabaseCleaning.h
-  ../DatabaseCommit.h
-  ../DatabaseCore.h
-  ../DatabaseOperations.h
+  ../Cleaning.h
+  ../Commit.h
+  ../Core.h
+  ../Operations.h
   ../BTree/Node.h
   ../BTree/Overflow.h
   ../BTree/PageCache.h

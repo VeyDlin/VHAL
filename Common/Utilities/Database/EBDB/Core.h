@@ -25,8 +25,8 @@ struct SnapshotMark {
 
 
 // The state of one open database. It is placed in the arena at open; Database refers to it by pointer. The fields of the catalog and the
-// batch are described where they are used in DatabaseOperations.h, and the usage table and the cleaner in DatabaseCommit.h.
-struct DatabaseCore {
+// batch are described where they are used in Operations.h, and the usage table and the cleaner in Commit.h.
+struct Core {
 	Config config {};
 	SegmentStore store;
 	BTree::PageCache cache;

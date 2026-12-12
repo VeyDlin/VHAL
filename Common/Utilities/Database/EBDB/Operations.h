@@ -6,7 +6,7 @@
 #include <Utilities/Database/EBDB/BTree/ReleaseLedger.h>
 #include <Utilities/Database/EBDB/BTree/Tree.h>
 #include <Utilities/Database/EBDB/Config.h>
-#include <Utilities/Database/EBDB/DatabaseCore.h>
+#include <Utilities/Database/EBDB/Core.h>
 #include <Utilities/Database/EBDB/Storage/Format.h>
 #include <Utilities/Database/EBDB/Storage/SegmentStore.h>
 #include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
@@ -25,7 +25,7 @@
 
 
 // The operations of the database on its core: layout of the arena, the catalog, the write and read paths of a batch. The commit, the usage
-// table and the cleaner are in DatabaseCommit.h and DatabaseCleaning.h. Database.h is the public face.
+// table and the cleaner are in Commit.h and Cleaning.h. Database.h is the public face.
 
 
 namespace EBDB::Detail {
@@ -190,7 +190,7 @@ inline std::optional<Layout> LayoutFor(const Config& config) {
 	layout.stagingBytes = 2 * payloadBytes + keyBytes + BTree::NodeHeaderBytes;
 
 	std::size_t cursor = 0;
-	layout.coreOffset = Reserve(cursor, sizeof(DatabaseCore));
+	layout.coreOffset = Reserve(cursor, sizeof(Core));
 	layout.storeOffset = Reserve(cursor, storeBytes);
 	layout.frameStateOffset = Reserve(cursor, frames * sizeof(FrameState));
 	layout.payloadOffset = Reserve(cursor, frames * payloadBytes);
@@ -216,7 +216,7 @@ inline std::optional<Layout> LayoutFor(const Config& config) {
 
 
 // Places the state of a database in the arena: the frame bookkeeping, the page inputs, the overflow table, the usage table and the core.
-inline DatabaseCore* PlaceCore(std::span<uint8> arena, const Layout& layout, const Config& config, SegmentStore&& store) {
+inline Core* PlaceCore(std::span<uint8> arena, const Layout& layout, const Config& config, SegmentStore&& store) {
 	const std::size_t frames = config.frameCount;
 	const std::size_t overflowPages = config.maximumOverflowPagesPerBatch;
 	const std::size_t payloadBytes = layout.framePayloadBytes;
@@ -273,8 +273,8 @@ inline DatabaseCore* PlaceCore(std::span<uint8> arena, const Layout& layout, con
 		reinterpret_cast<uint32*>(arena.data() + layout.releaseOffset),
 		segments));
 	return std::construct_at(
-		reinterpret_cast<DatabaseCore*>(arena.data() + layout.coreOffset),
-		DatabaseCore {
+		reinterpret_cast<Core*>(arena.data() + layout.coreOffset),
+		Core {
 			.config = config,
 			.store = std::move(store),
 			.cache = std::move(cache),
@@ -303,12 +303,12 @@ inline bool CatalogRowIsCommitted(std::span<const uint8> key, std::span<const ui
 
 
 // Starts the release ledger of a batch over the entries of the committed usage table.
-inline void BeginLedger(DatabaseCore& core) {
+inline void BeginLedger(Core& core) {
 	core.ledger.Begin(core.usageEntries.first(core.usageCount));
 }
 
 
-inline BTree::TreeContext ContextFor(DatabaseCore& core, uint32 objectId) {
+inline BTree::TreeContext ContextFor(Core& core, uint32 objectId) {
 	return BTree::TreeContext {
 		.store = core.store,
 		.cache = core.cache,
@@ -385,7 +385,7 @@ inline std::optional<CatalogEntry> DecodeCatalogEntry(std::span<const uint8> val
 // Address a pending reference of the batch takes once the commit assigns addresses. A reference below the frame count names a dirty frame,
 // whose batch position gives its page slot after the first slot of the commit. A reference past it names an overflow entry, which has a
 // position only while it is live. Anything else is corrupted, not an index to follow.
-inline Result<PageReference> Resolved(DatabaseCore& core, PageAddress first, const PageReference& reference) {
+inline Result<PageReference> Resolved(Core& core, PageAddress first, const PageReference& reference) {
 	if (!reference.pending) {
 		return reference;
 	}
@@ -409,7 +409,7 @@ inline Result<PageReference> Resolved(DatabaseCore& core, PageAddress first, con
 
 
 // Replaces the pending reference stored at offset with the address it resolves to.
-inline ResultStatus RewriteReference(std::span<uint8> payload, std::size_t offset, DatabaseCore& core, PageAddress first)
+inline ResultStatus RewriteReference(std::span<uint8> payload, std::size_t offset, Core& core, PageAddress first)
 {
 	const std::span<uint8> value = payload.subspan(offset, ReferenceBytes);
 	const PageReference reference = BTree::ReadReference(value);
@@ -430,7 +430,7 @@ inline ResultStatus RewriteReference(std::span<uint8> payload, std::size_t offse
 inline ResultStatus ResolveNodeReferences(
 	std::span<uint8> payload,
 	const FrameState& state,
-	DatabaseCore& core,
+	Core& core,
 	PageAddress first)
 {
 	const std::span<const uint8> view = payload;
@@ -481,7 +481,7 @@ inline bool CatalogRowIsCommitted(std::span<const uint8> key, std::span<const ui
 }
 
 
-inline ResultStatus CheckWritable(const DatabaseCore& core) {
+inline ResultStatus CheckWritable(const Core& core) {
 	if (!core.usable) {
 		return ResultStatus::ioError;
 	}
@@ -494,7 +494,7 @@ inline ResultStatus CheckWritable(const DatabaseCore& core) {
 
 // Checks that the next step fits the cache: dirtyFrames new dirty frames and pinnedFrames pinned ones, beside the dirty frames already
 // held. A shortage returns outOfMemory before the step changes anything.
-inline ResultStatus Admit(const DatabaseCore& core, std::size_t dirtyFrames, std::size_t pinnedFrames) {
+inline ResultStatus Admit(const Core& core, std::size_t dirtyFrames, std::size_t pinnedFrames) {
 	if (!core.cache.HasRoom(dirtyFrames, pinnedFrames)) {
 		return ResultStatus::outOfMemory;
 	}
@@ -504,14 +504,14 @@ inline ResultStatus Admit(const DatabaseCore& core, std::size_t dirtyFrames, std
 
 // A change to a tree and the catalog update that follows it. Each walks its tree once: a path copy of 2 frames per level plus one for a
 // split at the root, and the same again for the catalog.
-inline ResultStatus AdmitMutation(const DatabaseCore& core, std::size_t treeLevels, std::size_t catalogLevels) {
+inline ResultStatus AdmitMutation(const Core& core, std::size_t treeLevels, std::size_t catalogLevels) {
 	const std::size_t dirty = 2 * (treeLevels + catalogLevels) + 2;
 	const std::size_t pinned = std::max(treeLevels, catalogLevels) + 1;
 	return Admit(core, dirty, pinned);
 }
 
 
-inline Result<CatalogEntry> LookUpEntryAt(DatabaseCore& core, const PageReference& catalogRoot, TreeId tree) {
+inline Result<CatalogEntry> LookUpEntryAt(Core& core, const PageReference& catalogRoot, TreeId tree) {
 	const std::array<uint8, CatalogKeyBytes> key = CatalogKeyOf(tree);
 	Result<std::size_t> length = BTree::Lookup(ContextFor(core, CatalogObjectId), catalogRoot, key, core.lookupValue);
 	if (!length) {
@@ -530,14 +530,14 @@ inline Result<CatalogEntry> LookUpEntryAt(DatabaseCore& core, const PageReferenc
 
 
 // The entry as the batch sees it.
-inline Result<CatalogEntry> LookUpEntry(DatabaseCore& core, TreeId tree) {
+inline Result<CatalogEntry> LookUpEntry(Core& core, TreeId tree) {
 	return LookUpEntryAt(core, core.catalogRoot, tree);
 }
 
 
 // Stores the catalog entry of a tree with the given root. The name must not alias entryValue.
 inline ResultStatus StoreCatalogEntry(
-	DatabaseCore& core,
+	Core& core,
 	TreeId tree,
 	TreeKind kind,
 	std::span<const uint8> name,
@@ -561,7 +561,7 @@ inline ResultStatus StoreCatalogEntry(
 
 
 // The tree with the given name in the catalog at catalogRoot, if there is one.
-inline Result<std::optional<TreeId>> FindTreeByNameAt(DatabaseCore& core, const PageReference& catalogRoot, std::string_view name) {
+inline Result<std::optional<TreeId>> FindTreeByNameAt(Core& core, const PageReference& catalogRoot, std::string_view name) {
 	std::array<uint8, CatalogKeyBytes> position {};
 	std::span<const uint8> startKey {};
 	bool strict = false;
@@ -595,7 +595,7 @@ inline Result<std::optional<TreeId>> FindTreeByNameAt(DatabaseCore& core, const 
 
 
 // The tree with the given name in the batch's catalog, if there is one.
-inline Result<std::optional<TreeId>> FindTreeByName(DatabaseCore& core, std::string_view name) {
+inline Result<std::optional<TreeId>> FindTreeByName(Core& core, std::string_view name) {
 	return FindTreeByNameAt(core, core.catalogRoot, name);
 }
 
@@ -603,7 +603,7 @@ inline Result<std::optional<TreeId>> FindTreeByName(DatabaseCore& core, std::str
 // Copies the bytes of an overflow value into the chain's pages of the batch, which the chain's entries already name. Each page holds its owner
 // key, a placeholder next reference that the commit writes, its chunk length and the chunk. The entries are linked in chain order.
 inline void WriteChain(
-	DatabaseCore& core,
+	Core& core,
 	TreeId tree,
 	std::span<const uint8> key,
 	std::span<const uint8> value,
@@ -630,7 +630,7 @@ inline void WriteChain(
 // Adds (or, when replaceExisting, sets) a row, and points the catalog at the tree's new root when the root changed. A value above the inline
 // limit is written to a chain of overflow pages first, and the leaf holds its descriptor.
 inline ResultStatus WriteRow(
-	DatabaseCore& core,
+	Core& core,
 	TreeId tree,
 	std::span<const uint8> key,
 	std::span<const uint8> value,
@@ -722,7 +722,7 @@ inline ResultStatus WriteRow(
 
 
 // Removes a row and reports whether it existed. The chain of an overflow value is released first.
-inline Result<bool> RemoveRow(DatabaseCore& core, TreeId tree, std::span<const uint8> key) {
+inline Result<bool> RemoveRow(Core& core, TreeId tree, std::span<const uint8> key) {
 	ResultStatus writable = CheckWritable(core);
 	if (writable != ResultStatus::ok) {
 		return writable;
@@ -784,7 +784,7 @@ inline Result<bool> RemoveRow(DatabaseCore& core, TreeId tree, std::span<const u
 }
 
 
-inline Result<TreeId> CreateTreeIn(DatabaseCore& core, std::string_view name, TreeKind kind) {
+inline Result<TreeId> CreateTreeIn(Core& core, std::string_view name, TreeKind kind) {
 	ResultStatus writable = CheckWritable(core);
 	if (writable != ResultStatus::ok) {
 		return writable;
@@ -826,7 +826,7 @@ inline Result<TreeId> CreateTreeIn(DatabaseCore& core, std::string_view name, Tr
 
 // Looks a key up in a tree of the catalog at catalogRoot. The usability and key checks are the caller's.
 inline Result<std::size_t> FindValueAt(
-	DatabaseCore& core,
+	Core& core,
 	const PageReference& catalogRoot,
 	TreeId tree,
 	std::span<const uint8> key,
@@ -842,7 +842,7 @@ inline Result<std::size_t> FindValueAt(
 
 // Discards every dirty frame and returns the catalog, the tree-id counter and the overflow table to the committed state. The releases the
 // batch counted are dropped with it.
-inline void AbortBatch(DatabaseCore& core) {
+inline void AbortBatch(Core& core) {
 	std::span<FrameState> frames = core.cache.Frames();
 	for (std::size_t index = 0; index < frames.size(); index++) {
 		if (frames[index].dirty) {

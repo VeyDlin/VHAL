@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-#include "DatabaseTest.h"
+#include "EBDBTestRunner.h"
 #include "FaultInjectingFileSystem.h"
 
 

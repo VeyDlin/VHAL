@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include "DatabaseTest.h"
+#include "EBDBTestRunner.h"
 
 
 // The CRC-32C the database uses is VHAL's Checksum::Crc32C. These checks hold the properties the store relies on: the check value,

@@ -12,8 +12,8 @@
 #include <string>
 #include <vector>
 
-#include "DatabaseSupport.h"
-#include "DatabaseTest.h"
+#include "TestSupport.h"
+#include "EBDBTestRunner.h"
 #include "FaultInjectingFileSystem.h"
 
 
