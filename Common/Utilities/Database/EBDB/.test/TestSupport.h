@@ -1,12 +1,12 @@
 #pragma once
 #include <Utilities/Data/ByteConverter.h>
-#include <Utilities/Database/BTree/Node.h>
-#include <Utilities/Database/BTree/Overflow.h>
-#include <Utilities/Database/Config.h>
-#include <Utilities/Database/Database.h>
-#include <Utilities/Database/DatabaseOperations.h>
-#include <Utilities/Database/Storage/FileNames.h>
-#include <Utilities/Database/Storage/Format.h>
+#include <Utilities/Database/EBDB/BTree/Node.h>
+#include <Utilities/Database/EBDB/BTree/Overflow.h>
+#include <Utilities/Database/EBDB/Config.h>
+#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/EBDB/Operations.h>
+#include <Utilities/Database/EBDB/Storage/FileNames.h>
+#include <Utilities/Database/EBDB/Storage/Format.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/FileSystemTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "DatabaseTest.h"
+#include "EBDBTestRunner.h"
 
 
 // Helpers shared by the database tests: a small geometry, byte and text conversion, a seeded random source that gives the same
@@ -38,7 +38,7 @@ namespace EBDB {
 
 // Test access to the core of an open database. Database declares it a friend, so only the tests can reach the usage table.
 struct DatabaseTestAccess {
-	static inline DatabaseCore& CoreOf(Database& database) {
+	static inline Core& CoreOf(Database& database) {
 		return *database.core;
 	}
 };
@@ -169,7 +169,7 @@ inline Result<RowMap> ReadAllRows(Database& database, TreeId tree, const Config&
 // usage page. Each page is counted once in its segment, so the counts are the live pages of every segment.
 class LivePageWalk {
 private:
-	EBDB::DatabaseCore* core = nullptr;
+	EBDB::Core* core = nullptr;
 	std::vector<uint8> payload;
 	std::map<uint64, uint32> liveBySegment;
 	std::set<std::pair<uint64, uint32>> visited;
@@ -251,7 +251,7 @@ private:
 
 
 public:
-	inline explicit LivePageWalk(EBDB::DatabaseCore& coreObject) :
+	inline explicit LivePageWalk(EBDB::Core& coreObject) :
 		core(&coreObject),
 		payload(coreObject.config.segmentStore.pageSize)
 	{
@@ -276,7 +276,7 @@ public:
 // its live count, and no segment without one. The segment files on the file system must be the segments of the table plus the open one.
 // The anchor files are not segments and are skipped.
 inline void VerifyStorage(Database& database, IFileSystem& fileSystem) {
-	EBDB::DatabaseCore& core = DatabaseTestAccess::CoreOf(database);
+	EBDB::Core& core = DatabaseTestAccess::CoreOf(database);
 	LivePageWalk walk(core);
 	walk.Run();
 

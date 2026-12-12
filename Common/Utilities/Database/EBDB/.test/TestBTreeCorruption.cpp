@@ -1,11 +1,11 @@
-#include <Utilities/Database/BTree/Node.h>
-#include <Utilities/Database/BTree/Overflow.h>
-#include <Utilities/Database/Config.h>
-#include <Utilities/Database/DatabaseCleaning.h>
-#include <Utilities/Database/Database.h>
-#include <Utilities/Database/Storage/FileAccess.h>
-#include <Utilities/Database/Storage/FileNames.h>
-#include <Utilities/Database/Storage/Format.h>
+#include <Utilities/Database/EBDB/BTree/Node.h>
+#include <Utilities/Database/EBDB/BTree/Overflow.h>
+#include <Utilities/Database/EBDB/Config.h>
+#include <Utilities/Database/EBDB/Cleaning.h>
+#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/EBDB/Storage/FileAccess.h>
+#include <Utilities/Database/EBDB/Storage/FileNames.h>
+#include <Utilities/Database/EBDB/Storage/Format.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/FileSystemTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
@@ -19,8 +19,8 @@
 #include <string_view>
 #include <vector>
 
-#include "DatabaseSupport.h"
-#include "DatabaseTest.h"
+#include "TestSupport.h"
+#include "EBDBTestRunner.h"
 #include "FaultInjectingFileSystem.h"
 
 
@@ -776,7 +776,7 @@ EBDB_TEST(OversizedDescriptorIsCorruptedWhenRelocated) {
 	if (!reopened.IsOk()) {
 		return;
 	}
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*reopened);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*reopened);
 	const EBDB::PageAddress address = btree::DescriptorFirst(descriptor).address;
 	Result<EBDB::SlotInspection> inspection = core.store.InspectSlot(address, core.staging);
 	EBDB_CHECK(inspection.IsOk());

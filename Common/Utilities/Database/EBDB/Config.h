@@ -1,5 +1,5 @@
 #pragma once
-#include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
 #include <Utilities/DataTypes.h>
 
 

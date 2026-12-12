@@ -1,12 +1,12 @@
 #pragma once
-#include <Utilities/Database/BTree/Node.h>
-#include <Utilities/Database/BTree/Overflow.h>
-#include <Utilities/Database/BTree/Tree.h>
-#include <Utilities/Database/DatabaseCore.h>
-#include <Utilities/Database/DatabaseOperations.h>
-#include <Utilities/Database/Storage/SegmentStore.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
-#include <Utilities/Database/Storage/SegmentUsage.h>
+#include <Utilities/Database/EBDB/BTree/Node.h>
+#include <Utilities/Database/EBDB/BTree/Overflow.h>
+#include <Utilities/Database/EBDB/BTree/Tree.h>
+#include <Utilities/Database/EBDB/Core.h>
+#include <Utilities/Database/EBDB/Operations.h>
+#include <Utilities/Database/EBDB/Storage/SegmentStore.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/SegmentUsage.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -34,7 +34,7 @@ namespace EBDB::Detail {
 
 // Whether an open snapshot can still read the segment of the entry. A snapshot reaches a segment that is not newer than the segment it was
 // opened in, when the segment still holds pages or was emptied after the snapshot's commit. A segment born after a snapshot is never reached.
-inline bool SnapshotReaches(const DatabaseCore& core, const Storage::UsageEntry& entry) {
+inline bool SnapshotReaches(const Core& core, const Storage::UsageEntry& entry) {
 	for (const SnapshotMark& mark : core.snapshotMarks) {
 		if (!mark.open || entry.segmentSequence > mark.segmentSequence) {
 			continue;
@@ -49,7 +49,7 @@ inline bool SnapshotReaches(const DatabaseCore& core, const Storage::UsageEntry&
 
 // Whether an open snapshot keeps the segment once it is emptied. A segment that is emptied by a later commit is reached by every snapshot
 // opened in that segment or a later one, so such a snapshot keeps the segment whatever its live pages are now.
-inline bool SnapshotKeepsSegment(const DatabaseCore& core, uint64 segmentSequence) {
+inline bool SnapshotKeepsSegment(const Core& core, uint64 segmentSequence) {
 	for (const SnapshotMark& mark : core.snapshotMarks) {
 		if (mark.open && segmentSequence <= mark.segmentSequence) {
 			return true;
@@ -61,7 +61,7 @@ inline bool SnapshotKeepsSegment(const DatabaseCore& core, uint64 segmentSequenc
 
 // Gives up the active victim when an open snapshot keeps its segment, and returns true. The copies the cleaner would make could not retire
 // while the snapshot is open, so they would only eat the reserve. The cleaning before a batch and the cleaning of a commit both use this rule.
-inline bool SnapshotKeepsVictim(DatabaseCore& core) {
+inline bool SnapshotKeepsVictim(Core& core) {
 	if (!SnapshotKeepsSegment(core, core.victimSequence)) {
 		return false;
 	}
@@ -73,7 +73,7 @@ inline bool SnapshotKeepsVictim(DatabaseCore& core) {
 // Whether the segment of the entry may be deleted. It holds no live page, lies before the newest anchor's start (so recovery never scans it),
 // is not the segment the store writes into, and no open snapshot reaches it. The rule is the same at every commit and does not depend on the
 // entries around it: a segment that is not retirable stays, and the holes it leaves are below the anchor's start.
-inline bool Retirable(const DatabaseCore& core, const Storage::UsageEntry& entry, uint64 anchorStart, uint64 currentSegment) {
+inline bool Retirable(const Core& core, const Storage::UsageEntry& entry, uint64 anchorStart, uint64 currentSegment) {
 	return entry.liveCount == 0
 		&& entry.segmentSequence < anchorStart
 		&& entry.segmentSequence != currentSegment
@@ -82,7 +82,7 @@ inline bool Retirable(const DatabaseCore& core, const Storage::UsageEntry& entry
 
 
 // Whether the committed usage table holds an entry for the segment.
-inline bool TableHolds(const DatabaseCore& core, uint64 segmentSequence) {
+inline bool TableHolds(const Core& core, uint64 segmentSequence) {
 	for (std::size_t index = 0; index < core.usageCount; index++) {
 		if (core.usageEntries[index].segmentSequence == segmentSequence) {
 			return true;
@@ -93,7 +93,7 @@ inline bool TableHolds(const DatabaseCore& core, uint64 segmentSequence) {
 
 
 // The entries the table keeps, judged against the newest anchor as it stands. Used before a commit, to know how much room the store has.
-inline std::size_t RetainedCount(const DatabaseCore& core) {
+inline std::size_t RetainedCount(const Core& core) {
 	const uint64 anchorStart = core.store.NewestAnchorStartSequence();
 	const uint64 current = core.store.CurrentSegmentSequence();
 	std::size_t kept = 0;
@@ -108,7 +108,7 @@ inline std::size_t RetainedCount(const DatabaseCore& core) {
 
 // Whether the store is under pressure: at most reservedSegments + 1 segments are free after the retirable entries are counted. Under pressure
 // the cleaner empties one victim whole, and Begin cleans before a batch opens.
-inline bool UnderPressure(const DatabaseCore& core) {
+inline bool UnderPressure(const Core& core) {
 	const std::size_t tracked = RetainedCount(core);
 	const std::size_t free = core.config.maximumSegments > tracked ? core.config.maximumSegments - tracked : 0;
 	return free <= core.config.reservedSegments + 1;
@@ -118,7 +118,7 @@ inline bool UnderPressure(const DatabaseCore& core) {
 // Drops the retirable entries from the table and keeps the order of the others. The kept entries take the front of the table, and their
 // number is returned. The holes this leaves are below the anchor's start, so they are normal.
 inline std::size_t DropRetirable(
-	const DatabaseCore& core,
+	const Core& core,
 	std::span<Storage::UsageEntry> table,
 	uint64 anchorStart,
 	uint64 currentSegment)
@@ -137,7 +137,7 @@ inline std::size_t DropRetirable(
 
 // The live pages of the entry at a table position once this batch's releases are counted: the table's count less the pages the batch has
 // released from it. A victim that the batch has already emptied is therefore not chosen again before the commit publishes the table.
-inline uint64 EffectiveLive(const DatabaseCore& core, std::size_t position) {
+inline uint64 EffectiveLive(const Core& core, std::size_t position) {
 	const std::span<const uint32> counts = core.ledger.Counts();
 	const uint64 live = core.usageEntries[position].liveCount;
 	const uint64 released = position < counts.size() ? counts[position] : 0;
@@ -148,7 +148,7 @@ inline uint64 EffectiveLive(const DatabaseCore& core, std::size_t position) {
 // The victim with the highest score among the segments that hold live pages, are not the current one, and that no open snapshot keeps. A kept
 // segment is never a candidate, because the cleaner would give it up before it moved a page. Ties keep the older segment. Returns false when
 // no segment qualifies. The comparison is in integers: (slots - live) * age / (slots + live) is compared by cross-multiplying.
-inline bool ChooseVictim(DatabaseCore& core) {
+inline bool ChooseVictim(Core& core) {
 	const uint64 current = core.store.CurrentSegmentSequence();
 	const uint64 slots = core.store.SlotCount();
 	bool found = false;
@@ -184,7 +184,7 @@ inline bool ChooseVictim(DatabaseCore& core) {
 
 // The victim under pressure: the segment with the fewest live pages, among the segments that hold live pages, are not the current one, and that
 // no open snapshot keeps. Entries are in sequence order, so a tie keeps the older segment. Returns false when no segment qualifies.
-inline bool ChooseFewestLive(DatabaseCore& core) {
+inline bool ChooseFewestLive(Core& core) {
 	const uint64 current = core.store.CurrentSegmentSequence();
 	const uint64 slots = core.store.SlotCount();
 	bool found = false;
@@ -261,7 +261,7 @@ enum class RelocationStatus : uint8 {
 
 
 // Relocates a committed node of the victim if a search reaches it.
-inline Result<RelocationStatus> RelocateNodeOf(DatabaseCore& core, PageAddress address, const PageInfo& info) {
+inline Result<RelocationStatus> RelocateNodeOf(Core& core, PageAddress address, const PageInfo& info) {
 	const bool catalog = info.objectId == CatalogObjectId;
 	PageReference root = core.catalogRoot;
 	std::optional<CatalogEntry> entry;
@@ -312,7 +312,7 @@ inline Result<RelocationStatus> RelocateNodeOf(DatabaseCore& core, PageAddress a
 
 // Relocates a committed overflow page of the victim when its row still names it: the value is read and written again, which copies the
 // whole chain. The key is copied into cleaningKey first, because the value is read through buffers the write reuses.
-inline Result<RelocationStatus> RelocateOverflowOf(DatabaseCore& core, PageAddress address, const PageInfo& info, std::span<const uint8> page) {
+inline Result<RelocationStatus> RelocateOverflowOf(Core& core, PageAddress address, const PageInfo& info, std::span<const uint8> page) {
 	const std::size_t keyLength = ByteConverter::Get<uint16, ByteOrder::little>(page, 0);
 	if (keyLength == 0 || keyLength > core.config.maximumKeyBytes || page.size() < BTree::OverflowChunkOffset(keyLength)) {
 		return ResultStatus::dataCorrupted;
@@ -397,7 +397,7 @@ struct CleanerPlace {
 };
 
 
-inline CleanerPlace SaveCleanerPlace(const DatabaseCore& core) {
+inline CleanerPlace SaveCleanerPlace(const Core& core) {
 	CleanerPlace place;
 	place.active = core.victimActive;
 	place.sequence = core.victimSequence;
@@ -406,7 +406,7 @@ inline CleanerPlace SaveCleanerPlace(const DatabaseCore& core) {
 }
 
 
-inline void RestoreCleanerPlace(DatabaseCore& core, const CleanerPlace& place) {
+inline void RestoreCleanerPlace(Core& core, const CleanerPlace& place) {
 	core.victimActive = place.active;
 	core.victimSequence = place.sequence;
 	core.victimSlot = place.slot;
@@ -418,7 +418,7 @@ inline void RestoreCleanerPlace(DatabaseCore& core, const CleanerPlace& place) {
 // cache stops the pass without failing the commit, and the cleaner keeps its place for the next commit. The victim choice never picks a segment
 // an open snapshot keeps, so a victim is given up here only when it was chosen before the snapshot opened. Such a victim is given up before
 // any page of it moves, as the cleaning before a batch does.
-inline Result<CleaningOutcome> CleanBeforeCommit(DatabaseCore& core) {
+inline Result<CleaningOutcome> CleanBeforeCommit(Core& core) {
 	CleaningOutcome outcome;
 	// A victim that an earlier commit retired has no live page left and its file is gone, so the cleaner stops in it.
 	if (core.victimActive && !TableHolds(core, core.victimSequence)) {

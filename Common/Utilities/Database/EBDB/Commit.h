@@ -1,15 +1,15 @@
 #pragma once
 #include <Utilities/Data/ByteConverter.h>
-#include <Utilities/Database/BTree/Node.h>
-#include <Utilities/Database/BTree/Overflow.h>
-#include <Utilities/Database/BTree/ReleaseLedger.h>
-#include <Utilities/Database/DatabaseCleaning.h>
-#include <Utilities/Database/DatabaseCore.h>
-#include <Utilities/Database/DatabaseOperations.h>
-#include <Utilities/Database/Storage/Format.h>
-#include <Utilities/Database/Storage/SegmentStore.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
-#include <Utilities/Database/Storage/SegmentUsage.h>
+#include <Utilities/Database/EBDB/BTree/Node.h>
+#include <Utilities/Database/EBDB/BTree/Overflow.h>
+#include <Utilities/Database/EBDB/BTree/ReleaseLedger.h>
+#include <Utilities/Database/EBDB/Cleaning.h>
+#include <Utilities/Database/EBDB/Core.h>
+#include <Utilities/Database/EBDB/Operations.h>
+#include <Utilities/Database/EBDB/Storage/Format.h>
+#include <Utilities/Database/EBDB/Storage/SegmentStore.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/SegmentUsage.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -29,7 +29,7 @@ namespace EBDB::Detail {
 // Live pages of the segments after a commit, oldest first, applied from the ledger and the new commit. The usage page the last commit wrote
 // is released, and the commit's own pages are added to its segment. Returns the number of entries written into usageNext.
 inline Result<std::size_t> BuildUsageTable(
-	DatabaseCore& core,
+	Core& core,
 	uint64 commitSegment,
 	uint64 commitSequence,
 	std::size_t newPages)
@@ -105,7 +105,7 @@ inline Result<std::size_t> BuildUsageTable(
 // Deletes the segment files that the committed table holds and the commit's table drops. Runs after the commit is durable and the anchor that
 // makes those segments retirable is written. A segment that is missing already is not an error. Any other failure is returned, and the
 // file stays until the next open removes it (see SweepSegments): the commit is durable, so the store stays usable.
-inline ResultStatus RetireSegments(DatabaseCore& core, std::span<const Storage::UsageEntry> nextTable) {
+inline ResultStatus RetireSegments(Core& core, std::span<const Storage::UsageEntry> nextTable) {
 	for (std::size_t index = 0; index < core.usageCount; index++) {
 		const uint64 sequence = core.usageEntries[index].segmentSequence;
 		bool kept = false;
@@ -135,7 +135,7 @@ inline uint64 OldestFileOf(std::span<const Storage::UsageEntry> table, uint64 op
 // Deletes the segment files below the segment where recovery starts that the committed table does not list. Those are the files that
 // retirement could not remove before a cut or a failed removal. Runs at open, after the usage table is adopted. A removal that fails is
 // returned to the caller. Files from the start on are left alone: a hole there would stop the next recovery's scan.
-inline ResultStatus SweepSegments(DatabaseCore& core) {
+inline ResultStatus SweepSegments(Core& core) {
 	const uint64 recoveryStart = core.store.NewestAnchorStartSequence();
 	for (uint64 sequence = core.store.OldestSegmentSequence(); sequence < recoveryStart; sequence++) {
 		if (TableHolds(core, sequence)) {
@@ -151,7 +151,7 @@ inline ResultStatus SweepSegments(DatabaseCore& core) {
 
 
 // Positions the pages of the commit in the order they are written: dirty frames first, then the live overflow pages, then the usage page.
-inline void AssignPositions(DatabaseCore& core, uint32& dirtyCount, uint32& overflowCount) {
+inline void AssignPositions(Core& core, uint32& dirtyCount, uint32& overflowCount) {
 	std::span<FrameState> frames = core.cache.Frames();
 	uint32 position = 0;
 	for (FrameState& state : frames) {
@@ -173,7 +173,7 @@ inline void AssignPositions(DatabaseCore& core, uint32& dirtyCount, uint32& over
 
 
 // Rewrites the references of the live overflow pages: each names the next page of its chain by address, and the last page names no page.
-inline ResultStatus ResolveOverflowLinks(DatabaseCore& core, PageAddress first) {
+inline ResultStatus ResolveOverflowLinks(Core& core, PageAddress first) {
 	for (BTree::OverflowIndex index = 0; index < core.overflows.Capacity(); index++) {
 		const BTree::OverflowEntry& entry = core.overflows.Entry(index);
 		if (!entry.live) {
@@ -212,7 +212,7 @@ enum class CommitKind : uint8 {
 // Commits the batch. Cleaning runs first, so that its relocations are part of the batch. Failures before the commit record is written leave
 // the batch open, so the caller may abort it. A failure at or after the record leaves the store unusable. The cleaning outcome is returned
 // through cleaning, so that the caller sees how many pages the pass moved.
-inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core, CommitKind kind, CleaningOutcome& cleaning) {
+inline Result<CommitReceipt> CommitBatchPass(Core& core, CommitKind kind, CleaningOutcome& cleaning) {
 	if (!core.usable) {
 		return ResultStatus::ioError;
 	}
@@ -397,7 +397,7 @@ inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core, CommitKind kind
 
 // Commits the batch. A commit that is refused gives back the relocations of its cleaning, so the cleaner's place is restored with them: the
 // next attempt cleans the same pages, instead of skipping them.
-inline Result<CommitReceipt> CommitBatch(DatabaseCore& core, CommitKind kind, CleaningOutcome& cleaning) {
+inline Result<CommitReceipt> CommitBatch(Core& core, CommitKind kind, CleaningOutcome& cleaning) {
 	const CleanerPlace place = SaveCleanerPlace(core);
 	Result<CommitReceipt> receipt = CommitBatchPass(core, kind, cleaning);
 	if (!receipt) {
@@ -414,7 +414,7 @@ inline Result<CommitReceipt> CommitBatch(DatabaseCore& core, CommitKind kind, Cl
 // no page, when the victim finishes but its segment is still in the table, or after maximumSegments commits. A cleaning commit that admission
 // refuses with filled wrote nothing, so the loop ends and Begin goes on. A commit that fails after it has written anything is returned, and
 // the store is unusable.
-inline ResultStatus CleanBeforeBatch(DatabaseCore& core) {
+inline ResultStatus CleanBeforeBatch(Core& core) {
 	for (std::size_t commits = 0; commits < core.config.maximumSegments; commits++) {
 		if (!UnderPressure(core)) {
 			break;
@@ -457,7 +457,7 @@ inline ResultStatus CleanBeforeBatch(DatabaseCore& core) {
 
 // Reads the usage table that the usage reference of the root names, and checks it against the store (see DecodeUsagePayload). Used at open,
 // before any batch.
-inline ResultStatus RestoreUsage(DatabaseCore& core, const PageReference& usageRoot) {
+inline ResultStatus RestoreUsage(Core& core, const PageReference& usageRoot) {
 	if (usageRoot.pending) {
 		return ResultStatus::dataCorrupted;
 	}

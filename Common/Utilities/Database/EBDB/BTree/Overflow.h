@@ -1,7 +1,7 @@
 #pragma once
 #include <Utilities/Data/ByteConverter.h>
-#include <Utilities/Database/BTree/Node.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/BTree/Node.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
 #include <Utilities/DataTypes.h>
 #include <algorithm>
 #include <cstddef>

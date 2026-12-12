@@ -1,12 +1,12 @@
 #pragma once
-#include <Utilities/Database/BTree/Node.h>
-#include <Utilities/Database/BTree/Overflow.h>
-#include <Utilities/Database/BTree/PageCache.h>
-#include <Utilities/Database/BTree/ReleaseLedger.h>
-#include <Utilities/Database/Config.h>
-#include <Utilities/Database/Storage/SegmentStore.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
-#include <Utilities/Database/Storage/SegmentUsage.h>
+#include <Utilities/Database/EBDB/BTree/Node.h>
+#include <Utilities/Database/EBDB/BTree/Overflow.h>
+#include <Utilities/Database/EBDB/BTree/PageCache.h>
+#include <Utilities/Database/EBDB/BTree/ReleaseLedger.h>
+#include <Utilities/Database/EBDB/Config.h>
+#include <Utilities/Database/EBDB/Storage/SegmentStore.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/SegmentUsage.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>
@@ -25,8 +25,8 @@ struct SnapshotMark {
 
 
 // The state of one open database. It is placed in the arena at open; Database refers to it by pointer. The fields of the catalog and the
-// batch are described where they are used in DatabaseOperations.h, and the usage table and the cleaner in DatabaseCommit.h.
-struct DatabaseCore {
+// batch are described where they are used in Operations.h, and the usage table and the cleaner in Commit.h.
+struct Core {
 	Config config {};
 	SegmentStore store;
 	BTree::PageCache cache;

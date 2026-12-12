@@ -1,11 +1,11 @@
 #pragma once
-#include <Utilities/Database/BTree/Tree.h>
-#include <Utilities/Database/Config.h>
-#include <Utilities/Database/DatabaseCommit.h>
-#include <Utilities/Database/DatabaseCore.h>
-#include <Utilities/Database/DatabaseOperations.h>
-#include <Utilities/Database/Storage/SegmentStore.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/BTree/Tree.h>
+#include <Utilities/Database/EBDB/Config.h>
+#include <Utilities/Database/EBDB/Commit.h>
+#include <Utilities/Database/EBDB/Core.h>
+#include <Utilities/Database/EBDB/Operations.h>
+#include <Utilities/Database/EBDB/Storage/SegmentStore.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 #include <Utilities/Result/Result.h>
@@ -73,12 +73,12 @@ public:
 // the pages it reads stay in the store while other segments are reclaimed. A snapshot is move-only and closes when it is destroyed.
 class Snapshot {
 private:
-	DatabaseCore* core = nullptr;
+	Core* core = nullptr;
 	PageReference catalogRoot {};
 	std::size_t markIndex = 0;
 
 
-	inline Snapshot(DatabaseCore* coreObject, std::size_t index, const PageReference& root);
+	inline Snapshot(Core* coreObject, std::size_t index, const PageReference& root);
 
 	inline void Close();
 
@@ -104,10 +104,10 @@ public:
 // Database::RequiredArenaBytes gives the arena it needs.
 class Database {
 private:
-	DatabaseCore* core = nullptr;
+	Core* core = nullptr;
 
 
-	inline explicit Database(DatabaseCore* coreObject);
+	inline explicit Database(Core* coreObject);
 
 	static inline Result<std::optional<CursorRow>> NextRow(Cursor& cursor, std::span<uint8> keyOut, std::span<uint8> valueOut);
 
@@ -184,7 +184,7 @@ public:
 };
 
 
-inline Database::Database(DatabaseCore* coreObject) :
+inline Database::Database(Core* coreObject) :
 	core(coreObject)
 {
 }
@@ -223,7 +223,7 @@ inline Result<Database> Database::Create(
 	if (!store) {
 		return store.Error();
 	}
-	DatabaseCore* core = Detail::PlaceCore(arena, *layout, config, std::move(*store));
+	Core* core = Detail::PlaceCore(arena, *layout, config, std::move(*store));
 
 	// The first commit publishes the empty catalog, so that every open finds a catalog root.
 	core->batchOpen = true;
@@ -278,7 +278,7 @@ inline Result<Database> Database::Open(
 		return ResultStatus::dataCorrupted;
 	}
 
-	DatabaseCore* core = Detail::PlaceCore(arena, *layout, config, std::move(*store));
+	Core* core = Detail::PlaceCore(arena, *layout, config, std::move(*store));
 	// The usage table is read from the store before anything else is changed, so a damaged table fails the open.
 	ResultStatus restored = Detail::RestoreUsage(*core, usageRoot);
 	if (restored != ResultStatus::ok) {
@@ -409,7 +409,7 @@ inline Result<Snapshot> Database::OpenSnapshot() {
 }
 
 
-inline Snapshot::Snapshot(DatabaseCore* coreObject, std::size_t index, const PageReference& root) :
+inline Snapshot::Snapshot(Core* coreObject, std::size_t index, const PageReference& root) :
 	core(coreObject),
 	catalogRoot(root),
 	markIndex(index)
@@ -533,7 +533,7 @@ inline Result<std::optional<CursorRow>> Database::NextRow(
 	std::span<uint8> keyOut,
 	std::span<uint8> valueOut)
 {
-	DatabaseCore& state = *cursor.database->core;
+	Core& state = *cursor.database->core;
 	if (cursor.finished) {
 		return std::optional<CursorRow> {};
 	}

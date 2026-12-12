@@ -1,5 +1,5 @@
-#include <Utilities/Database/Config.h>
-#include <Utilities/Database/Database.h>
+#include <Utilities/Database/EBDB/Config.h>
+#include <Utilities/Database/EBDB/Database.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -12,8 +12,8 @@
 #include <string>
 #include <vector>
 
-#include "DatabaseSupport.h"
-#include "DatabaseTest.h"
+#include "TestSupport.h"
+#include "EBDBTestRunner.h"
 #include "FaultInjectingFileSystem.h"
 
 

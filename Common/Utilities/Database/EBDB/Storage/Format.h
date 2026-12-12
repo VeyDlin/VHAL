@@ -3,7 +3,7 @@
 #include <Utilities/Checksum/CRC/Preset/Crc32C.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
-#include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>

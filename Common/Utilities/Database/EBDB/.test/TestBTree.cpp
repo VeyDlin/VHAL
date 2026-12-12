@@ -1,5 +1,5 @@
-#include <Utilities/Database/Database.h>
-#include <Utilities/Database/Config.h>
+#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/EBDB/Config.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 #include <Utilities/Result/Result.h>
@@ -15,8 +15,8 @@
 #include <utility>
 #include <vector>
 
-#include "DatabaseSupport.h"
-#include "DatabaseTest.h"
+#include "TestSupport.h"
+#include "EBDBTestRunner.h"
 #include "FaultInjectingFileSystem.h"
 
 
@@ -659,7 +659,7 @@ EBDB_TEST(FilledStoreCleansItselfWithoutWedging) {
 
 
 // Begins a batch and returns how many cleaning commits the Begin ran. Each commit takes one sequence number, and a Begin commits nothing else.
-uint64 BeginCountingCleaning(Database& database, const EBDB::DatabaseCore& core) {
+uint64 BeginCountingCleaning(Database& database, const EBDB::Core& core) {
 	const uint64 before = core.store.LastCommitSequence();
 	EBDB_CHECK(database.Begin() == ResultStatus::ok);
 	return core.store.LastCommitSequence() - before;
@@ -711,7 +711,7 @@ void RunFilledStoreWorkload(uint32 reservedSegments) {
 	EBDB_CHECK(model.size() > 20);
 
 	// 2. The table is checked after the fill. Its usage never exceeds the user limit, and the cleaning of Begin is what keeps the fill going.
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	EBDB::Test::VerifyStorage(*created, fileSystem);
 	const std::size_t limit = config.maximumSegments - config.reservedSegments + 1;
 	peakEntries = core.usageCount;
@@ -807,7 +807,7 @@ EBDB_TEST(SnapshotHeldVictimRefusesGrowthThenRetires) {
 
 	const std::size_t limit = config.maximumSegments - config.reservedSegments + 1;
 	const std::string value(config.maximumValueBytes, 'v');
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	RowMap model;
 	std::size_t peakEntries = 0;
 
@@ -910,7 +910,7 @@ EBDB_TEST(CleaningCommitRefusedByAdmissionLeavesStoreUsable) {
 	EBDB_CHECK(created->Commit().IsOk());
 
 	const std::string value(config.maximumValueBytes, 'v');
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	RowMap model;
 
 	// 1. Fill until the first filled commit, with no snapshot open.
@@ -986,7 +986,7 @@ EBDB_TEST(CleaningCommitRefusedByAdmissionLeavesStoreUsable) {
 
 // The fewest live pages of a segment other than the one the store writes into, which is the victim the cleaner picks under pressure. Empty when
 // no other segment holds a live page.
-std::optional<uint32> FewestLivePages(const EBDB::DatabaseCore& core) {
+std::optional<uint32> FewestLivePages(const EBDB::Core& core) {
 	std::optional<uint32> fewest;
 	for (std::size_t index = 0; index < core.usageCount; index++) {
 		const EBDB::Storage::UsageEntry& entry = core.usageEntries[index];
@@ -1023,7 +1023,7 @@ EBDB_TEST(BeginRetiresVictimLargerThanFrames) {
 	EBDB_CHECK(created->Commit().IsOk());
 
 	const std::string value(config.maximumValueBytes, 'v');
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	RowMap model;
 	std::size_t peakEntries = 0;
 
@@ -1101,7 +1101,7 @@ EBDB_TEST(UserCommitUnderPressureRelocatesNothingForSnapshotKeptVictim) {
 	EBDB_CHECK(created->Commit().IsOk());
 
 	const std::string value(config.maximumValueBytes, 'v');
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	RowMap model;
 
 	// 1. Fill until the first filled commit, with no snapshot open. The store is then under pressure, with a victim to clean.
@@ -1147,7 +1147,7 @@ EBDB_TEST(UserCommitUnderPressureRelocatesNothingForSnapshotKeptVictim) {
 
 
 // The live pages the usage table records for the segment, or nothing when the table holds no entry for it.
-std::optional<uint32> UsageLivePages(const EBDB::DatabaseCore& core, uint64 segmentSequence) {
+std::optional<uint32> UsageLivePages(const EBDB::Core& core, uint64 segmentSequence) {
 	for (std::size_t index = 0; index < core.usageCount; index++) {
 		const EBDB::Storage::UsageEntry& entry = core.usageEntries[index];
 		if (entry.segmentSequence == segmentSequence) {
@@ -1181,7 +1181,7 @@ EBDB_TEST(CommitCleansLaterSegmentWhileSnapshotKeepsEarlierOne) {
 	EBDB_CHECK(created->Commit().IsOk());
 
 	const std::string value(config.maximumValueBytes, 'v');
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	RowMap model;
 
 	// 1. One early row, then the snapshot on the segment that holds it.
@@ -1253,7 +1253,7 @@ EBDB_TEST(BeginCleansLaterSegmentUnderPressureWhileSnapshotKeepsEarlierOne) {
 	EBDB_CHECK(created->Commit().IsOk());
 
 	const std::string value(config.maximumValueBytes, 'v');
-	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	EBDB::Core& core = EBDB::DatabaseTestAccess::CoreOf(*created);
 	RowMap model;
 
 	// 1. One early row, then the snapshot on the segment that holds it.

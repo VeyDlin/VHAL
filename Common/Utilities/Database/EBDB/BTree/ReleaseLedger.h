@@ -1,6 +1,6 @@
 #pragma once
-#include <Utilities/Database/Storage/SegmentTypes.h>
-#include <Utilities/Database/Storage/SegmentUsage.h>
+#include <Utilities/Database/EBDB/Storage/SegmentTypes.h>
+#include <Utilities/Database/EBDB/Storage/SegmentUsage.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
