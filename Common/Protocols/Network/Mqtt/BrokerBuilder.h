@@ -12,8 +12,13 @@
 // its storage through a static object. A store that must be given its storage at run time needs a constructor argument, and this form cannot
 // hold it: the broker would need a reference form, which is not built.
 //
-// A later module (QoS 1 and 2, a session store, authentication) is added the same way: one flag in BrokerSettings or one type, one
+// The authenticator and the authorizer change the type of the builder in the same way (Authenticator<T>() and Authorizer<T>()). Without them the
+// policies are NoAuthenticator and NoAuthorizer, which are empty classes: every CONNECT is accepted and every PUBLISH and SUBSCRIBE is allowed, and
+// the broker never calls the policies. The policies are held by value, as the store is.
+//
+// A later module (QoS 1 and 2, a session store) is added the same way: one flag in BrokerSettings or one type, one
 // builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
+#include <Protocols/Network/Mqtt/BrokerAuthentication.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
 #include <Protocols/Network/Mqtt/Listener.h>
@@ -72,10 +77,12 @@ struct BrokerSettings {
 };
 
 
-// The builder itself. ListenerKind is void until Listener<T>() is called, ClockFn is nullptr until Clock<Fn>() is called, and RetainedKind is
-// NoRetainedStore until Retained<Store>() is called. Each method returns the builder with one part changed, so a chain of calls is built at
+// The builder itself. ListenerKind is void until Listener<T>() is called, ClockFn is nullptr until Clock<Fn>() is called, RetainedKind is
+// NoRetainedStore until Retained<Store>() is called, and AuthenticatorKind and AuthorizerKind are NoAuthenticator and NoAuthorizer until
+// Authenticator<T>() and Authorizer<T>() are called. Each method returns the builder with one part changed, so a chain of calls is built at
 // compile time and nothing is stored at run time.
-template <typename ListenerKind = void, uint32 (*ClockFn)() = nullptr, typename RetainedKind = NoRetainedStore>
+template <typename ListenerKind = void, uint32 (*ClockFn)() = nullptr, typename RetainedKind = NoRetainedStore,
+	typename AuthenticatorKind = NoAuthenticator, typename AuthorizerKind = NoAuthorizer>
 class BrokerBuilder {
 public:
 	// The listener type that the broker accepts its connections from. void until Listener<T>() is called.
@@ -83,6 +90,10 @@ public:
 
 	// The store type of the retained messages. NoRetainedStore until Retained<Store>() is called.
 	using RetainedStoreType = RetainedKind;
+
+	// The policy types. NoAuthenticator and NoAuthorizer until Authenticator<T>() and Authorizer<T>() are called.
+	using AuthenticatorType = AuthenticatorKind;
+	using AuthorizerType = AuthorizerKind;
 
 	// The clock that the broker reads its time from, in milliseconds. nullptr until Clock<Fn>() is called.
 	static constexpr uint32 (*clockFunction)() = ClockFn;
@@ -103,27 +114,47 @@ public:
 	// The listener class. Mqtt::Listener (Listener.h) names the members it needs: ConnectionType, Accept and Close, with the signatures of
 	// that file. A type that does not have them is refused here with the message below.
 	template <typename Type>
-	constexpr BrokerBuilder<Type, ClockFn, RetainedKind> Listener() const {
+	constexpr BrokerBuilder<Type, ClockFn, RetainedKind, AuthenticatorKind, AuthorizerKind> Listener() const {
 		Require<"MQTT: Listener<T>() needs a type that satisfies Mqtt::Listener: ConnectionType, Accept(timeoutMs) and Close() with the signatures of Listener.h">(
 			Mqtt::Listener<Type>);
-		return BrokerBuilder<Type, ClockFn, RetainedKind>(settings);
+		return BrokerBuilder<Type, ClockFn, RetainedKind, AuthenticatorKind, AuthorizerKind>(settings);
 	}
 
 
 	// The clock: a function that returns milliseconds as uint32. The broker takes wrap-safe differences of its values (Ticks.h). Required.
 	template <uint32 (*Fn)()>
-	constexpr BrokerBuilder<ListenerKind, Fn, RetainedKind> Clock() const {
-		return BrokerBuilder<ListenerKind, Fn, RetainedKind>(settings);
+	constexpr BrokerBuilder<ListenerKind, Fn, RetainedKind, AuthenticatorKind, AuthorizerKind> Clock() const {
+		return BrokerBuilder<ListenerKind, Fn, RetainedKind, AuthenticatorKind, AuthorizerKind>(settings);
 	}
 
 
 	// The retained messages (MQTT 3.1.1 section 3.3.1.3): the broker keeps them in Store, which is held by value. The type must satisfy
 	// Mqtt::RetainedStore (RetainedStore.h), and MemoryRetainedStore.h is the RAM store. Without this call the module is off.
 	template <typename Store>
-	constexpr BrokerBuilder<ListenerKind, ClockFn, Store> Retained() const {
+	constexpr BrokerBuilder<ListenerKind, ClockFn, Store, AuthenticatorKind, AuthorizerKind> Retained() const {
 		Require<"MQTT: Retained<T>() needs a type that satisfies Mqtt::RetainedStore: Store, GetCount, Get and Clear with the signatures of RetainedStore.h">(
 			Mqtt::RetainedStore<Store>);
-		return BrokerBuilder<ListenerKind, ClockFn, Store>(settings);
+		return BrokerBuilder<ListenerKind, ClockFn, Store, AuthenticatorKind, AuthorizerKind>(settings);
+	}
+
+
+	// The authenticator (MQTT 3.1.1 section 3.1.4, step 3): the broker holds it by value, and it checks each CONNECT before the takeover. The type must
+	// satisfy Mqtt::Authenticator (BrokerAuthentication.h). Without this call every CONNECT is accepted.
+	template <typename Type>
+	constexpr BrokerBuilder<ListenerKind, ClockFn, RetainedKind, Type, AuthorizerKind> Authenticator() const {
+		Require<"MQTT: Authenticator<T>() needs a type that satisfies Mqtt::Authenticator: Authenticate with the signature of BrokerAuthentication.h">(
+			Mqtt::Authenticator<Type>);
+		return BrokerBuilder<ListenerKind, ClockFn, RetainedKind, Type, AuthorizerKind>(settings);
+	}
+
+
+	// The authorizer (MQTT 3.1.1 sections 3.3.5, 3.9.3 and 5.4.2): the broker holds it by value, and it checks each client's PUBLISH, SUBSCRIBE filter
+	// and will. The type must satisfy Mqtt::Authorizer (BrokerAuthentication.h). Without this call every PUBLISH and SUBSCRIBE is allowed.
+	template <typename Type>
+	constexpr BrokerBuilder<ListenerKind, ClockFn, RetainedKind, AuthenticatorKind, Type> Authorizer() const {
+		Require<"MQTT: Authorizer<T>() needs a type that satisfies Mqtt::Authorizer: MayPublish and MaySubscribe with the signatures of BrokerAuthentication.h">(
+			Mqtt::Authorizer<Type>);
+		return BrokerBuilder<ListenerKind, ClockFn, RetainedKind, AuthenticatorKind, Type>(settings);
 	}
 
 

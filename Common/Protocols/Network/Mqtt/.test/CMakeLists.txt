@@ -19,7 +19,8 @@ vhal_declared(Test*.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
   TestBrokerRetained.cpp
-  TestBrokerWill.cpp)
+  TestBrokerWill.cpp
+  TestBrokerAuthentication.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
@@ -43,6 +44,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSubscriptions.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/RetainedStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryRetainedStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerAuthentication.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -210,6 +212,16 @@ vhal_test(TestBrokerRetained.cpp
 # an invalid will topic with no CONNACK, a will too large with CONNACK 0x03, a will closed during routing that goes out after it, a chain of two
 # wills, the pending slots that hold their wills, the three counters, and a broker without Will() that accepts and ignores a will, with its size.
 vhal_test(TestBrokerWill.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The broker's authentication and authorization over FakeListener and a fake clock: the concepts at compile time, StaticCredentials for each login
+# case, TopicPrefixAuthorizer with its wildcard filters, a refused CONNECT with CONNACK 4 and 5 and its close, a refused client that does not take
+# over, a SUBSCRIBE with granted and refused filters, a refused PUBLISH that is acknowledged and dropped, the will refused at CONNECT and an allowed
+# will published, the application's Publish not checked, the statistics, and a broker with the policies off with its size.
+vhal_test(TestBrokerAuthentication.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
