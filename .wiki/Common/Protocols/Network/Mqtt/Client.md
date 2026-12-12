@@ -1,0 +1,304 @@
+# Client
+
+The MQTT 3.1.1 client of VHAL. It connects to a server, publishes, subscribes, and receives messages, with one task, no heap, and buffers that are sized at compile time. The client is built from a `ClientBuilder` chain, and every option that the chain does not name is left out of the code.
+
+Header: `#include <Protocols/Network/Mqtt/Client.h>`, with `ClientBuilder.h` and `SubscriptionTable.h` for the builder and the subscription table. The transport comes from `SocketTransport.h`, and the packets from the headers of [Packets](Packets.md).
+
+## Table of Contents
+
+- [What It Is](#what-it-is)
+- [Building a Client](#building-a-client)
+- [Connecting](#connecting)
+- [Publishing](#publishing)
+- [Subscribing](#subscribing)
+- [Poll and Keep-Alive](#poll-and-keep-alive)
+- [Handlers](#handlers)
+- [A Complete Example](#a-complete-example)
+- [What Comes Next](#what-comes-next)
+
+## What It Is
+
+The client implements the MQTT 3.1.1 core:
+
+- CONNECT and CONNACK.
+- PUBLISH at QoS 0.
+- SUBSCRIBE and UNSUBSCRIBE at QoS 0, each filter with its own handler.
+- The keep-alive, with PINGREQ and PINGRESP.
+- DISCONNECT.
+
+It has no task of its own. The application calls `Connect`, `Publish`, `Subscribe`, `Unsubscribe`, `Poll` and `Disconnect` from one task. The client is not thread-safe. Time comes from the clock that the builder names, so the client runs with or without an RTOS.
+
+Nothing is allocated. The receive buffer and the send buffer are `std::array`s whose size is `MaxPacketSize`, and the subscription table, if it is built, is an array of `Subscriptions(count, maxFilterLength)` slots. No exception is thrown.
+
+## Building a Client
+
+The client is a template over a constant expression that returns the builder. The clock is a function that the application writes (see [A Complete Example](#a-complete-example) for the one used there):
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using Client = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Transport<Mqtt::SocketTransport<>>()
+		.MaxPacketSize(256U)
+		.WriteTimeout(1000U)
+		.Subscriptions(4U, 64U)
+		.Clock<&MonotonicMs>();
+}>;
+```
+
+| Call | Default | Sets |
+|------|---------|------|
+| `.Transport<T>()` | None: required | The transport class that the client drives. `T` must satisfy `Mqtt::Transport` (see [Transports](Transports.md)). |
+| `.Clock<&Fn>()` | None: required | The function that returns the time in milliseconds as `uint32`. The client takes wrap-safe differences of its values. |
+| `.MaxPacketSize(bytes)` | 256 | The size of the receive buffer and the size of the send buffer, each. The receiver refuses a packet larger than the receive buffer. |
+| `.WriteTimeout(ms)` | 1000 | The time that one write may take, in milliseconds. |
+| `.Subscriptions(count, maxFilterLength)` | `count` 0 (off), `maxFilterLength` 64 | The subscription table: room for `count` subscriptions, each with a filter of at most `maxFilterLength` bytes. |
+
+The options are read at compile time. The builder is evaluated as a constant expression, so the client's sizes and flags are constants of the type. A builder method that is not called leaves its default, and the feature that the default turns off is not compiled.
+
+`Subscriptions()` is opt-in. With the default count of 0, the subscription table has no members, `Subscribe` and `Unsubscribe` do not compile, and the client holds no table and no filter buffer. A client that only publishes does not pay for the subscriptions.
+
+The size of a client with no subscriptions is pinned by `TestClientSubscribe.cpp`. On a 64-bit host, its `sizeof` is 608 bytes, measured with GCC 15.2 at the commit named in that test. The test asserts that a table of four slots with 64-byte filters costs at least 256 bytes more than that. The exact figure of a given build is the one the compiler gives. On a 32-bit host the test does not check the 608 bytes.
+
+A mistake in the chain fails the build. Each message begins with `MQTT: `:
+
+| Mistake | Message |
+|---------|---------|
+| No `.Transport<T>()` | `MQTT: Transport<T>() is missing: give the transport class, for example .Transport<Mqtt::SocketTransport<>>()` |
+| No `.Clock<&fn>()` | `MQTT: Clock<&fn>() is missing: the client reads its time from it, for example .Clock<&NowMs>()` |
+| A `T` that is not a transport | `MQTT: Transport<T>() needs a type that satisfies Mqtt::Transport: Open, Close, IsOpen, Write and Read with the signatures of Transport.h` |
+| `.MaxPacketSize(bytes)` below the smallest CONNECT packet | `MQTT: MaxPacketSize() is below the smallest CONNECT packet, which is 14 bytes` |
+| `.Subscriptions()` with a filter length outside 1 to 65535 | `MQTT: Subscriptions() needs a maxFilterLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol` |
+| `Subscribe()` with no table | `MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)` |
+| `Unsubscribe()` with no table | `MQTT: Unsubscribe() needs a subscription table: give the builder .Subscriptions(count)` |
+
+## Connecting
+
+`Connect(host, port, options)` opens the transport to `host` and `port`, sends CONNECT, and waits for the CONNACK. `ConnectOptions` has these fields:
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `clientIdentifier` | Empty | The Client Identifier. Its bytes must be a UTF-8 string of at most 65535 bytes, or `Connect` returns `invalidData`. |
+| `cleanSession` | `true` | The Clean Session flag (MQTT 3.1.2.4). |
+| `keepAliveSeconds` | 60 | The Keep Alive in seconds (MQTT 3.1.2.10). 0 turns the keep-alive off. |
+| `userName` | None | The user name, when one is given. |
+| `password` | None | The password, when one is given. |
+| `timeoutMs` | 5000 | How long `Connect` waits for the CONNACK. |
+
+`Connect` returns:
+
+| Status | Meaning |
+|--------|---------|
+| `ok` | The server accepted the connection (CONNACK code 0). |
+| `busy` | The client is already connected, or the call is made from a message handler. Nothing is sent. |
+| `timeout` | No CONNACK arrived in time. |
+| `protocolError` | The first packet was not a CONNACK, or the CONNACK breaks a MUST: a Session Present with a non-zero code, or a Session Present with Clean Session set (MQTT-3.2.2-1). A reserved code also returns it. |
+| `notSupported`, `invalidParameter`, `serviceUnavailable`, `authenticationFailed`, `authorizationFailed` | The server refused the connection with the code of the table below. |
+| Any other | The transport's error, or the error of the packet decoder. |
+
+The CONNACK return codes map to the statuses as follows (MQTT 3.1.1 section 3.2.2.3, Table 3.1):
+
+| Code | Status |
+|------|--------|
+| 0 | `ok` |
+| 1, unacceptable protocol level | `notSupported` |
+| 2, identifier rejected | `invalidParameter` |
+| 3, server unavailable | `serviceUnavailable` |
+| 4, bad user name or password | `authenticationFailed` |
+| 5, not authorized | `authorizationFailed` |
+| 6 to 255, reserved | `protocolError` |
+
+A refused connection, and every error after the transport opened, closes the transport. A CONNECT that does not fit the send buffer returns `bufferOverflow`, and the transport is closed. A transport that fails to open returns its error, and nothing is sent.
+
+`IsConnected()` is true from a successful `Connect` until the connection closes.
+
+## Publishing
+
+`Publish(topic, payload, retain)` sends one PUBLISH at QoS 0. `retain` is `false` by default.
+
+- The head, which is the fixed header and the topic, is written into the send buffer. The payload is written from the caller's span with a second write. A payload larger than `MaxPacketSize` is therefore sent in full, in two writes.
+- An empty payload is not written. Only the head goes out.
+- A head that does not fit the send buffer returns the encoder's error, and nothing is sent.
+- A write that fails closes the connection and returns the error.
+- A call when the client is not connected returns `noConnection`.
+
+The payload's bytes must stay valid until `Publish` returns.
+
+## Subscribing
+
+`Subscribe(filter, handler, timeoutMs)` subscribes to a Topic Filter at QoS 0 (MQTT 3.1.1 section 3.8). `Unsubscribe(filter, timeoutMs)` removes it (section 3.10). The timeout is 5000 ms by default. Both need the subscription table: without `Subscriptions()` in the builder they do not compile.
+
+`Subscribe` waits for the SUBACK with its Packet Identifier. While it waits, the client receives the other packets as `Poll` does. The slot is active from the moment the SUBSCRIBE is sent, because the server may send matching PUBLISH packets before the SUBACK (section 3.8.4). The filter is copied into the slot, so the caller's string need not outlive the call.
+
+`Subscribe` returns:
+
+| Status | Meaning |
+|--------|---------|
+| `ok` | The SUBACK granted QoS 0. The slot stays subscribed. |
+| `nack` | The SUBACK returned 0x80: the server refused the filter. The slot is freed, and the connection stays open. |
+| `protocolError` | The SUBACK granted QoS 1 or 2 to a request for QoS 0, which the client does not accept (MQTT-3.8.4-5 and MQTT-3.8.4-6). A SUBACK with another Packet Identifier, or with a number of return codes other than one, is also a protocol error (MQTT-3.8.4-2 and MQTT-3.8.4-5). The connection is closed in each case. |
+| `timeout` | No SUBACK arrived in time. The connection is closed. |
+| `invalidParameter` | The filter is not a valid Topic Filter, or the handler is empty. Nothing is sent. |
+| `outOfRange` | The filter is longer than `maxFilterLength`. Nothing is sent. |
+| `filled` | Every slot is in use. Nothing is sent. |
+| `noConnection` | The client is not connected. |
+| `busy` | The call is made from a message handler. |
+
+An error of the wait closes the connection too. The table is then cleared, and the caller subscribes again after the next `Connect`.
+
+A SUBSCRIBE for a filter that is already subscribed replaces that subscription. The handler is replaced, and the packet is sent again (section 3.8.4).
+
+`Unsubscribe` checks the filter against the subscribed ones, character by character. A filter that is not subscribed returns `notFound`, and nothing is sent. Otherwise it sends UNSUBSCRIBE and waits for the UNSUBACK for `timeoutMs`, and it returns `ok` when the UNSUBACK arrives. A timeout closes the connection and returns `timeout`. Its other statuses are `noConnection`, `busy` and the write errors. The slot stays active until the UNSUBACK arrives, because the server may still deliver messages until then (section 3.10.4). A message in between reaches the handler.
+
+**Dispatch.** An incoming PUBLISH goes to each active subscription whose filter matches its topic, and each one is called once. Where filters overlap, for example `a/+` and `a/#` for the topic `a/b`, each matching handler is called once. The catch-all handler of `SetMessageHandler` is called only when no subscription matches. Without a catch-all, such a message is dropped, and the connection stays open.
+
+**The catch-all.** `SetMessageHandler(handler)` sets it. An empty handler removes it. The catch-all works without any subscriptions.
+
+**The table is cleared on every close.** Each path that ends the connection clears every subscription and the pending acknowledgement, so after a new `Connect` the table is empty and the caller subscribes again.
+
+## Poll and Keep-Alive
+
+Incoming packets are handled by `Poll(timeoutMs)`. The application calls it in a loop:
+
+```text
+loop:
+	status = client.Poll(timeoutMs)
+	if status is not ok: the connection is closed; the caller reconnects or stops
+	repeat
+```
+
+`Poll` waits up to `timeoutMs` on the clock. It handles each packet that arrives: a PUBLISH goes to the handlers, a PINGRESP clears the outstanding PINGREQ, and a SUBACK or UNSUBACK goes to the wait that awaits it. When the time passes with no packet, `Poll` returns `ok`. `Poll(0)` takes what is readable at once and returns, without waiting. A loop that calls `Poll` needs no sleep, because `Poll` waits for the packets itself.
+
+`Poll` returns:
+
+| Status | Meaning |
+|--------|---------|
+| `ok` | The time passed, or a packet was handled. |
+| `noConnection` | The client is not connected, or the peer closed the connection, or a handler called `Disconnect`. |
+| `busy` | The call is made from a message handler. |
+| `timeout` | The keep-alive expired: the PINGRESP was overdue. The connection is closed. |
+| `protocolError`, `invalidData`, `outOfRange`, or the transport's error | The packet was refused, and the connection is closed. |
+
+**Keep-alive** (MQTT 3.1.2.10). A Keep Alive of 0 sends no PINGREQ and never closes the connection for inactivity. Otherwise a PINGREQ is sent once the Keep Alive time has passed since the last write. While a PINGREQ is outstanding, no other is sent. A PINGRESP that does not arrive within the Keep Alive time after the PINGREQ closes the connection. The spec says the client SHOULD close the network connection in that case and does not give a time, so the Keep Alive time is used.
+
+**Packets that close the connection.** The client refuses an inbound packet that the server must not send, and closes the connection with `protocolError` (MQTT 3.1.1 section 4.8):
+
+- CONNECT, SUBSCRIBE, UNSUBSCRIBE, PINGREQ and DISCONNECT, which are client-to-server packets.
+- A second CONNACK.
+- PUBACK, PUBREC, PUBREL and PUBCOMP, because this core sends no QoS 1 or 2 message.
+- A PUBLISH at QoS 1 or 2.
+- A SUBACK or UNSUBACK that nothing awaits, or one that does not match the Packet Identifier or the type that is awaited.
+- A reserved packet type.
+
+A malformed packet, and a packet larger than `MaxPacketSize`, also close the connection. A PINGRESP with nothing outstanding is accepted, and the connection stays open.
+
+## Handlers
+
+A handler is a `Callback::Function<void(const Message&)>`. It can be a function, a captureless lambda, or a lambda that captures pointers or references. A `Callback::Function` stores its callable in two pointers' worth of bytes (16 bytes on a 64-bit host, 8 on a 32-bit one), and the callable must be trivially copyable. A lambda that holds an object that owns a resource does not compile.
+
+The `Message` fields are `topic`, `payload`, `quality`, `retain` and `duplicate`. Its `topic` and `payload` are views into the receive buffer. They are valid only during the call of the handler. A handler that needs a message later copies its bytes.
+
+While a handler runs, the client is in dispatch:
+
+| Call from a handler | Result |
+|---------------------|--------|
+| `Publish` | Allowed. The reply is sent while the message is still dispatched. |
+| `Disconnect` | Allowed. DISCONNECT is sent and the connection is closed. The dispatch stops, the loop returns `noConnection`, and the remaining packets stay unread in the transport. |
+| `SetMessageHandler` | Allowed. |
+| `Subscribe`, `Unsubscribe`, `Poll`, `Connect` | `busy`. Nothing is sent, and the connection and the table stay as they were. |
+
+## A Complete Example
+
+The example connects over TCP to a broker, subscribes with a lambda handler, publishes one reading, and runs a `Poll` loop. The adapter is the port's socket adapter, and the application sets its parameters before the call. The clock is a function the application writes. It reads the system's millisecond count, which is the same clock the WebSocket page uses with `System::GetMs()`. The count is 64-bit, so the function takes its low 32 bits, and the client's differences are wrap-safe.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+// The clock of the client, in milliseconds. System::GetMs() counts 64 bits, and the client takes the low 32. The low 32 bits wrap about
+// every 49 days, and the client's differences are wrap-safe.
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// The application's handling of a setpoint. Its definition belongs to the application.
+void ApplySetpoint(uint8 value);
+
+
+using Client = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Transport<Mqtt::SocketTransport<>>()
+		.Subscriptions(2U, 32U)
+		.Clock<&MonotonicMs>();
+}>;
+
+
+// Connects, subscribes, publishes one reading, and polls until the connection closes. The caller reconnects after an error.
+ResultStatus RunSensorClient(SocketAdapter& adapter) {
+	Mqtt::SocketTransport<> transport(adapter);
+	Client client(transport);
+
+	Client::ConnectOptions options;
+	options.clientIdentifier = "sensor-kitchen";
+	options.keepAliveSeconds = 30U;
+	ResultStatus status = client.Connect("broker.example", 1883U, options);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	// The handler captures nothing. Its message views are valid only during the call.
+	status = client.Subscribe("sensor/kitchen/#", [](const Client::Message& message) {
+		if (message.topic == "sensor/kitchen/setpoint" && !message.payload.empty()) {
+			ApplySetpoint(message.payload[0]);
+		}
+	});
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
+	status = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	// Poll waits up to 1000 ms per call, so the loop needs no sleep. It returns when the connection closes.
+	while (true) {
+		status = client.Poll(1000U);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+	}
+}
+```
+
+Code that the library ships and that must run with or without an RTOS sleeps with `System::DelayMs`. RTOS-only code sleeps with `OS::RTOS::Sleep`, and never with `vTaskDelay`. The example needs no sleep, because `Poll` does the waiting.
+
+## What Comes Next
+
+The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
+
+- QoS 1 and QoS 2.
+- The will message.
+- The session store, with session resume.
+- Reconnect.
+- MQTT 5.0.

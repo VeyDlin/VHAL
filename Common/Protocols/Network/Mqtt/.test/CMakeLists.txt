@@ -148,3 +148,6 @@ vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Com
 
 # The wiki snippet check of the packets page: the PUBLISH round trip and the packet receiver.
 vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Packets.md)
+
+# The wiki snippet check of the client page: the builder chain, and a complete client that subscribes, publishes and polls.
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Client.md)
