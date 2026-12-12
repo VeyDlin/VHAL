@@ -391,6 +391,17 @@ struct RegisterMapChain {
 	}
 
 
+	// The access is Write: a value a master may write and never read, such as a key or a command. The value is read by firmware with
+	// Get. A source with no set function cannot take a write, so the entry is a compile error.
+	constexpr auto WriteOnly() const {
+		using Source = typename LastEntry::Source;
+		Require<"RegisterMap: a write-only value needs a source with a set function">(Source::kWritable);
+		return Edit([](auto& entry) {
+			entry.access = RegisterAccess::Write;
+		});
+	}
+
+
 	// The values from min to max are accepted by a write, each element of the value. The literals must fit the value's element type.
 	template<typename Low, typename High>
 	constexpr auto Range(Low low, High high) const {
