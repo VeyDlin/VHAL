@@ -1,26 +1,26 @@
-# Host tests of MQTT. TestData checks the integers, the Variable Byte Integer table, the stream decoder, the UTF-8 string rules and
-# the Writer and Reader at every buffer and packet length. TestTopic checks the Topic Name and Topic Filter rules and the matcher,
-# with the examples of the spec. TestTransport checks the transport concepts at compile time and runs SocketTransport over the
-# scripted socket shared in .test/include. TestPacket checks the fixed header: the first byte of every type, the flags table, the
-# Remaining Length boundaries and the Encode refusals. TestConnectPacket checks CONNECT, CONNACK, PINGREQ, PINGRESP and DISCONNECT: the
-# byte-exact encodings, the round trips, the MUST rules of the connect flags and payload, the short and trailing bodies, and the
-# refusals. TestPublishPacket checks PUBLISH and its four acknowledgements: the byte-exact encodings at each QoS, EncodeHead against
-# Encode, the round trips, the MUST rules in Decode and Encode, the body cut at every length, and the refusals. TestSubscribePacket
-# checks SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK: the byte-exact examples of the spec, the decoded lists, the round trips, the
-# MUST rules in Decode and Encode, the body cut at every length, and the refusals. TestListener checks the Listener concept at compile
-# time, and SocketListener over a fake SocketListenerAdapter, and FakeListener on its own. All run everywhere.
+# Host tests of MQTT. Each test is described above its vhal_test. All run everywhere; none needs a socket.
 
-vhal_declared(Test*.cpp TestData.cpp TestPacket.cpp TestConnectPacket.cpp TestPublishPacket.cpp TestSubscribePacket.cpp TestTopic.cpp TestTransport.cpp TestListener.cpp)
+vhal_declared(Test*.cpp
+  TestData.cpp
+  TestTopic.cpp
+  TestTransport.cpp
+  TestPacket.cpp
+  TestConnectPacket.cpp
+  TestPublishPacket.cpp
+  TestSubscribePacket.cpp
+  TestPacketReceiver.cpp
+  TestListener.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Data.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Topic.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Transport.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketTransport.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Packet.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectPacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PublishPacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscribePacket.h"
-  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Topic.h"
-  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Transport.h"
-  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketTransport.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PacketReceiver.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Listener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   INCLUDES
@@ -28,48 +28,68 @@ vhal_headers(
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The integers, the Variable Byte Integer table, the stream decoder, the UTF-8 string rules, and the Writer and Reader at every buffer
+# and packet length.
 vhal_test(TestData.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
-vhal_test(TestPacket.cpp
-  INCLUDES
-    "${VHAL_ROOT}/Common"
-    "${VHAL_TEST_DIR}/shim"
-    "${VHAL_ROOT}/Periphery")
-
-vhal_test(TestConnectPacket.cpp
-  INCLUDES
-    "${VHAL_ROOT}/Common"
-    "${VHAL_TEST_DIR}/shim"
-    "${VHAL_ROOT}/Periphery")
-
-vhal_test(TestPublishPacket.cpp
-  INCLUDES
-    "${VHAL_ROOT}/Common"
-    "${VHAL_TEST_DIR}/shim"
-    "${VHAL_ROOT}/Periphery")
-
-vhal_test(TestSubscribePacket.cpp
-  INCLUDES
-    "${VHAL_ROOT}/Common"
-    "${VHAL_TEST_DIR}/shim"
-    "${VHAL_ROOT}/Periphery")
-
+# The Topic Name and Topic Filter rules and the matcher, with the examples of the spec.
 vhal_test(TestTopic.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The transport concepts at compile time, and SocketTransport over the scripted socket shared in .test/include.
 vhal_test(TestTransport.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The fixed header: the first byte of every type, the flags table, the Remaining Length boundaries and the Encode refusals.
+vhal_test(TestPacket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# CONNECT, CONNACK, PINGREQ, PINGRESP and DISCONNECT: the byte-exact encodings, the round trips, the MUST rules of the connect flags and
+# payload, the short and trailing bodies, and the refusals.
+vhal_test(TestConnectPacket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# PUBLISH and its four acknowledgements: the byte-exact encodings at each QoS, EncodeHead against Encode, the round trips, the MUST
+# rules in Decode and Encode, the body cut at every length, and the refusals.
+vhal_test(TestPublishPacket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK: the byte-exact examples of the spec, the decoded lists, the round trips, the MUST rules
+# in Decode and Encode, the body cut at every length, and the refusals.
+vhal_test(TestSubscribePacket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The packet receiver over the fake transport: the split at every byte, the release of several packets, the size limit, the Remaining
+# Length and fixed header refusals, the timeouts, the peer close, Reset, and a Receive while a packet is held.
+vhal_test(TestPacketReceiver.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The Listener concept at compile time, SocketListener over a fake SocketListenerAdapter, and FakeListener on its own.
 vhal_test(TestListener.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
