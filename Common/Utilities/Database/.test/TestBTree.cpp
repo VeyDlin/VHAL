@@ -1146,6 +1146,163 @@ EBDB_TEST(UserCommitUnderPressureRelocatesNothingForSnapshotKeptVictim) {
 }
 
 
+// The live pages the usage table records for the segment, or nothing when the table holds no entry for it.
+std::optional<uint32> UsageLivePages(const EBDB::DatabaseCore& core, uint64 segmentSequence) {
+	for (std::size_t index = 0; index < core.usageCount; index++) {
+		const EBDB::Storage::UsageEntry& entry = core.usageEntries[index];
+		if (entry.segmentSequence == segmentSequence) {
+			return entry.liveCount;
+		}
+	}
+	return std::nullopt;
+}
+
+
+// A snapshot keeps the segment of the rows it was opened on, and the victim choice must pass that segment by. The row written before the
+// snapshot sits in the kept segment, which has few live pages, so the old choice would pick it. The store then moves on to two later segments,
+// all full of live pages. The cleaning threshold is raised, so a user commit cleans before the store is under pressure, and that commit must
+// relocate pages out of a later segment: it writes a commit, the kept segment keeps its live pages, and the snapshot still reads its row.
+EBDB_TEST(CommitCleansLaterSegmentWhileSnapshotKeepsEarlierOne) {
+	FaultInjectingFileSystem fileSystem(41);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = 16U;
+	config.maximumValueBytes = 2400U;
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	config.cleanThreshold = 6U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("later", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::string value(config.maximumValueBytes, 'v');
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	RowMap model;
+
+	// 1. One early row, then the snapshot on the segment that holds it.
+	const std::string earlyKey = Padded(0, config.maximumKeyBytes);
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(tree, Bytes(earlyKey), Bytes(value)) == ResultStatus::ok);
+	EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+	model[earlyKey] = value;
+	const uint64 keptSequence = core.store.CurrentSegmentSequence();
+	Result<EBDB::Snapshot> opened = created->OpenSnapshot();
+	EBDB_CHECK(opened.IsOk());
+	if (!opened.IsOk()) {
+		return;
+	}
+	std::optional<EBDB::Snapshot> snapshot(std::move(*opened));
+	EBDB_CHECK(UsageLivePages(core, keptSequence).has_value());
+
+	// 2. Inserts under the snapshot until the store has moved two segments past the kept one.
+	std::size_t next = 1;
+	while (core.store.CurrentSegmentSequence() < keptSequence + 2) {
+		EBDB_CHECK(next < 4000);
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+		model[key] = value;
+		next += 1;
+	}
+	const std::optional<uint32> keptLive = UsageLivePages(core, keptSequence);
+	EBDB_CHECK(keptLive.has_value());
+
+	// 3. A user commit with no change. Its cleaning must move pages out of a later segment, which writes a commit.
+	const uint64 beforeCommit = core.store.LastCommitSequence();
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+	EBDB_CHECK(core.store.LastCommitSequence() > beforeCommit);
+	EBDB_CHECK(UsageLivePages(core, keptSequence) == keptLive);
+	EBDB_CHECK(EBDB::Detail::TableHolds(core, keptSequence));
+
+	// 4. The snapshot still reads its row, and after it closes the rows match the model.
+	std::vector<uint8> readBack(config.maximumValueBytes);
+	Result<std::size_t> readLength = snapshot->Find(tree, Bytes(earlyKey), readBack);
+	EBDB_CHECK(readLength.IsOk() && *readLength == config.maximumValueBytes);
+	snapshot.reset();
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
+// The same snapshot, but the store reaches pressure, so Begin cleans before the batch opens and picks the victim with the fewest live pages.
+// The kept segment has the fewest, so the old choice picks it and gives it up. The first Begin under pressure must run a cleaning commit that
+// relocates pages out of a later segment, and the kept segment must keep its live pages.
+EBDB_TEST(BeginCleansLaterSegmentUnderPressureWhileSnapshotKeepsEarlierOne) {
+	FaultInjectingFileSystem fileSystem(42);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = 16U;
+	config.maximumValueBytes = 2400U;
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("pressure", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::string value(config.maximumValueBytes, 'v');
+	EBDB::DatabaseCore& core = EBDB::DatabaseTestAccess::CoreOf(*created);
+	RowMap model;
+
+	// 1. One early row, then the snapshot on the segment that holds it.
+	const std::string earlyKey = Padded(0, config.maximumKeyBytes);
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(tree, Bytes(earlyKey), Bytes(value)) == ResultStatus::ok);
+	EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+	model[earlyKey] = value;
+	const uint64 keptSequence = core.store.CurrentSegmentSequence();
+	Result<EBDB::Snapshot> opened = created->OpenSnapshot();
+	EBDB_CHECK(opened.IsOk());
+	if (!opened.IsOk()) {
+		return;
+	}
+	std::optional<EBDB::Snapshot> snapshot(std::move(*opened));
+
+	// 2. Inserts under the snapshot until the store has moved four segments past the kept one. Then the store holds five segments, and it is
+	// under pressure: the next Begin cleans.
+	std::size_t next = 1;
+	while (core.store.CurrentSegmentSequence() < keptSequence + 4) {
+		EBDB_CHECK(next < 4000);
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+		model[key] = value;
+		next += 1;
+	}
+	EBDB_CHECK(EBDB::Detail::UnderPressure(core));
+	const std::optional<uint32> keptLive = UsageLivePages(core, keptSequence);
+	EBDB_CHECK(keptLive.has_value());
+
+	// 3. The first Begin under pressure runs cleaning commits, and the kept segment keeps its live pages.
+	EBDB_CHECK(BeginCountingCleaning(*created, core) > 0);
+	EBDB_CHECK(UsageLivePages(core, keptSequence) == keptLive);
+	EBDB_CHECK(EBDB::Detail::TableHolds(core, keptSequence));
+	EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+
+	// 4. The snapshot still reads its row, and after it closes the rows match the model.
+	std::vector<uint8> readBack(config.maximumValueBytes);
+	Result<std::size_t> readLength = snapshot->Find(tree, Bytes(earlyKey), readBack);
+	EBDB_CHECK(readLength.IsOk() && *readLength == config.maximumValueBytes);
+	snapshot.reset();
+	EBDB::Test::VerifyStorage(*created, fileSystem);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
 // A store whose reserve is below two segments is refused at open, because cleaning would have no segment of its own.
 EBDB_TEST(ReservedSegmentsBelowTwoAreRefused) {
 	FaultInjectingFileSystem fileSystem(35);
