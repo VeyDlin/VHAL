@@ -1,14 +1,16 @@
 #pragma once
 // The MQTT broker core, for MQTT 3.1.1 (sections 3.1, 3.2, 3.3, 3.8 to 3.14, 4.3, and the rules of 3.1.4 and 4.8 that they use). It accepts
 // connections, runs the CONNECT handshake, serves the keep-alive, answers PINGREQ, closes on DISCONNECT, takes SUBSCRIBE and UNSUBSCRIBE
-// into one subscription pool, and routes PUBLISH at QoS 0 to the matching clients, and at QoS 1 too when QualityOfService() chooses it (the
-// outbound QoS 1 module, see Quality of service below). QoS 2 closes the connection (see HandlePublish). The subscriptions are described at
-// HandleSubscribe, the routing at RouteMessage, and the application's side at Publish and SetMessageHandler.
+// into one subscription pool, and routes PUBLISH at QoS 0 to the matching clients, and at QoS 1 and QoS 2 too when QualityOfService() chooses them
+// (the QoS 1 and QoS 2 modules, see Quality of service below). With AtLeastOnce, a QoS 2 PUBLISH from a client closes the connection (see
+// HandlePublish). The subscriptions are described at HandleSubscribe, the routing at RouteMessage, and the application's side at Publish and
+// SetMessageHandler.
 //
 // The broker is built by BrokerBuilder, as Broker<+[] { return Mqtt::BrokerBuilder().Listener<L>().Clock<&fn>().MaxClients(4U); }>. Nothing
 // is allocated and no exception is thrown. The broker has one slot per client: the connection, a PacketReceiver of MaxPacketSize bytes, the
 // state, the Client Identifier in fixed storage, the Keep Alive and the times of the accept and of the last packet. All slots share one
-// send buffer, since one task drives the broker. The broker is not thread-safe, and it has no task of its own: one task calls Poll.
+// send buffer, since one task drives the broker. The broker is not thread-safe, and it has no task of its own: one task calls Poll. With the
+// QoS 2 module, each slot also has the inbound table of QoS 2 identifiers, and its outbound entries have a state (see Quality of service).
 //
 // The listener is the Mqtt::Listener concept of Listener.h, and the connections are the Mqtt::Connection concept of Transport.h. Every
 // call goes through the type's own members, with no virtual call. The destructor does not close the connections: call Close() first.
@@ -72,8 +74,10 @@
 // Packets a server must never receive close the connection (section 4.8, MQTT-4.8.0-1). These are CONNECT after the first packet, CONNACK,
 // PINGRESP, SUBACK and UNSUBACK. Their direction is server to client in the table of section 2.2.1 (Table 2.1). The packets a client may
 // send and that this part handles are PUBLISH (HandlePublish), SUBSCRIBE and UNSUBSCRIBE. The acknowledgements PUBACK, PUBREC, PUBREL and
-// PUBCOMP answer a PUBLISH that the server sent at QoS 1 or 2. Without the QoS 1 module the server sends none, so each one closes the
-// connection (section 4.8). With it, PUBACK is taken (HandlePublishAcknowledgement), and the other three still close.
+// PUBCOMP answer a PUBLISH that the server sent at QoS 1 or 2, or, for PUBREL, a PUBREC that the server sent. Without the QoS 1 module the
+// server sends none, so each one closes the connection (section 4.8). With it, PUBACK is taken (HandlePublishAcknowledgement). With the QoS 2
+// module, PUBREC and PUBCOMP answer the server's QoS 2 messages, and PUBREL is answered with PUBCOMP (HandlePublishReceived, HandlePublishComplete
+// and HandlePublishRelease). Without it, the other three close the connection.
 //
 // Errors close the connection of the client that caused them, and the other clients stay connected. These close it: a malformed packet
 // (decoder error, or a fixed header that the flags table refuses), a packet larger than MaxPacketSize (PacketReceiver, outOfRange), a read
@@ -84,9 +88,10 @@
 //   - A CONNECT that the authenticator refuses gets CONNACK 0x04 or 0x05, and the connection is closed. The check comes after the identifier rules
 //     and before the takeover, so the refused client does not close the connection of a client that holds its identifier. A will whose topic the
 //     authorizer refuses for the client is refused the same way, with CONNACK 0x05, when the CONNECT is checked (section 3.1.4, step 3).
-//   - A PUBLISH from a client that the authorizer refuses is acknowledged as usual: a QoS 1 message gets its PUBACK (MQTT-3.3.5-2 allows this). Then
-//     it is dropped. It is not routed, not stored as a retained message (so an empty payload does not delete the topic's message either), and
-//     not given to the handler. It is not counted in messagesReceived.
+//   - A PUBLISH from a client that the authorizer refuses is acknowledged as usual: a QoS 1 message gets its PUBACK, and a QoS 2 message gets its
+//     PUBREC and then its PUBCOMP (MQTT-3.3.5-2 allows this). Then it is dropped. It is not routed, not stored as a retained message (so an empty
+//     payload does not delete the topic's message either), and not given to the handler. It is not counted in messagesReceived. A refused QoS 2
+//     identifier is still kept in the inbound table, so that a resend of it is not routed either (see Quality of service).
 //   - Each filter of a SUBSCRIBE that the authorizer refuses gets 0x80 (section 3.9.3), and the other filters are handled as usual. A filter that the
 //     policy refuses is not counted in subscribeRefusals. Its retained messages are sent only when the client holds an entry for it, so a refused
 //     filter gets none when it has no earlier grant (see GrantSubscription).
@@ -98,7 +103,7 @@
 //   closedByTimeout             the connect timeout, or the keep-alive timeout
 //   closedByPeer                the peer closed the connection (noConnection on read)
 //   closedByTransportError      a read error other than the above, or a write that failed
-//   closedByQualityOfServiceTwo a PUBLISH at QoS 2, which this part does not take (the QoS 2 module adds PUBREC, PUBREL and PUBCOMP)
+//   closedByQualityOfServiceTwo a PUBLISH at QoS 2 without the QoS 2 module. With the module it counts nothing, since a QoS 2 PUBLISH is taken
 //   messagesReceived            a PUBLISH from a client that was accepted, and routed
 //   messagesDelivered           one message written to one subscriber in full (the publisher counts too, when it matches)
 //   subscribeRefusals           one Topic Filter of a SUBSCRIBE that got 0x80 for being invalid, too long, or without a free entry
@@ -118,10 +123,16 @@
 //   subscribePolicyRefusals     one Topic Filter of a SUBSCRIBE that the authorizer refused, got 0x80 (not in subscribeRefusals)
 //   publishPolicyDrops          a PUBLISH from a client that the authorizer refused, acknowledged and dropped
 //   willPolicyRefusals          a CONNECT whose will topic the authorizer refused, answered with CONNACK 0x05 (it is also in refused)
-// With QualityOfService() at AtLeastOnce, also:
+// With QualityOfService() at AtLeastOnce or ExactlyOnce, also:
 //   messagesSentAtQualityOne    a message written at QoS 1 to a subscriber, forwarded or retained (it is also in messagesDelivered or retainedSent)
 //   acknowledgementsReceived    a PUBACK from a client that freed an identifier in flight
-//   messagesWindowFull          a message not sent to a subscriber whose window of QoS 1 messages in flight was full (not counted as delivered)
+//   messagesWindowFull          a message not sent to a subscriber whose window of messages in flight was full (not counted as delivered)
+// With QualityOfService() at ExactlyOnce, also:
+//   messagesSentAtQualityTwo         a message written at QoS 2 to a subscriber, forwarded or retained (it is also in messagesDelivered or retainedSent)
+//   pubcompsReceived                 a PUBCOMP from a client that freed an identifier in flight
+//   messagesAcceptedAtQualityTwo     a QoS 2 PUBLISH from a client that was accepted and routed, once, with its identifier new (it is also in messagesReceived)
+//   duplicatesNotRouted              a QoS 2 PUBLISH from a client whose identifier was in the inbound table, answered with PUBREC and not routed
+//   closedByInboundFull              a connection closed because its inbound table of QoS 2 identifiers was full (no other close count includes it)
 // A DISCONNECT, the takeover of a duplicate identifier and Close() are not errors, and are not counted, except that a DISCONNECT counts
 // willsDiscarded when it discards a will.
 //
@@ -142,7 +153,8 @@
 // Routing (MQTT 3.1.1 sections 3.3 and 4.3). A PUBLISH from a client is checked by Decode (MQTT-3.3.2-2 and MQTT-4.7.3-1: a Topic Name
 // with no wildcard and not empty, otherwise a protocolError that closes the connection). A QoS 0 message is routed. A QoS 1 message is
 // acknowledged with PUBACK, carrying its packet identifier (section 4.3.2, MQTT-4.3.2-2), and then routed: once the PUBACK is written, the
-// server has taken ownership of the message. A QoS 2 message closes the connection and is counted (closedByQualityOfServiceTwo).
+// server has taken ownership of the message. A QoS 2 message is handled by HandleExactlyOncePublish when the QoS 2 module is built (section
+// 4.3.3). Without it, it closes the connection and is counted (closedByQualityOfServiceTwo).
 // Each subscriber gets the message at the lower of its QoS and the QoS granted to it (MQTT-3.8.4-6, see Quality of service below). A forwarded
 // message always has RETAIN 0 (MQTT-3.3.1-9).
 //
@@ -182,28 +194,60 @@
 // one copy at the QoS that is granted here is a valid choice. The publisher is a client like the others: it receives its own message when
 // one of its filters matches, since version 3.1.1 has no "no local" option.
 //
-// Quality of service (MQTT 3.1.1 sections 2.3.1, 3.3.5, 3.8.4, 3.9.3, 4.3.2, 4.4 and 4.8), when the builder has QualityOfService(AtLeastOnce).
-// The default, QualityOfService(AtMostOnce), builds none of this, and every grant is QoS 0 as before.
-//   The grant. A SUBSCRIBE filter is granted the lower of its Requested QoS and the built QoS (MQTT 3.8.4 and 3.9.3). Its return code is that QoS.
+// Quality of service (MQTT 3.1.1 sections 2.3.1, 3.3.5, 3.8.4, 3.9.3, 4.3.2, 4.3.3, 4.4, 4.6 and 4.8), when the builder has QualityOfService(AtLeastOnce)
+// for the QoS 1 module, or QualityOfService(ExactlyOnce) for the QoS 1 and QoS 2 modules. The default, QualityOfService(AtMostOnce), builds none of
+// this, and every grant is QoS 0 as before.
+//   The grant. A SUBSCRIBE filter is granted the lower of its Requested QoS and the built QoS (MQTT 3.8.4 and 3.9.3). Its return code is that QoS, 0, 1
+//     or 2.
 //   The delivery. A message goes to a subscriber at the lower of its own QoS and the grant. When several entries of the subscriber match, the
 //     grant used is the highest of them, and the subscriber gets one copy, as MQTT-3.3.5-1 asks for the maximum QoS of all the matching
 //     subscriptions (section 3.3.5 allows more copies, and the broker sends one). A QoS 0 message is sent at QoS 0 whatever the grant.
-//   The identifiers. A PUBLISH at QoS 1 takes the next Packet Identifier of its subscriber. The identifiers are per slot, start at 1, go up to
-//     65535 and wrap to 1, never use 0, and skip the identifiers still in flight (MQTT-2.3.1-2, MQTT-2.3.1-4).
-//   The window. Each slot has a table of inFlightPerClient identifiers. The identifier is kept there until a PUBACK with it arrives. When the
-//     table is full, the message is not sent to that subscriber, and messagesWindowFull counts it. The other subscribers still get it. The
-//     broker does not downgrade it to QoS 0, since that would break the rule of the delivery. Section 3.1.1 has no flow control, so the window
-//     is the broker's own limit, and it is the one place where a subscriber can miss a message at its granted QoS.
-//   The acknowledgements. A PUBACK whose identifier is in flight frees it (MQTT-2.3.1-3), and is counted in acknowledgementsReceived. A PUBACK
+//   The identifiers. A PUBLISH at QoS 1 or QoS 2 takes the next Packet Identifier of its subscriber. The identifiers are per slot, start at 1, go up
+//     to 65535 and wrap to 1, never use 0, and skip the identifiers still in flight (MQTT-2.3.1-2, MQTT-2.3.1-4). The identifier of a QoS 2
+//     message is free again only after its PUBCOMP (MQTT-2.3.1-3).
+//   The window. Each slot has a table of inFlightPerClient entries for the messages at QoS 1 and QoS 2 that are in flight. Each entry keeps its
+//     identifier and its state, which is the only thing a QoS 2 entry needs (see Outbound QoS 2 below). An entry is freed by its PUBACK (QoS 1) or
+//     its PUBCOMP (QoS 2). When the table is full, the message is not sent to that subscriber, and messagesWindowFull counts it. The other
+//     subscribers still get it. The broker does not downgrade it to QoS 0, since that would break the rule of the delivery. Section 3.1.1 has no
+//     flow control, so the window is the broker's own limit, and it is the one place where a subscriber can miss a message at its granted QoS.
+//   The acknowledgements. A PUBACK whose identifier is in flight at QoS 1 frees it (MQTT-2.3.1-3), and is counted in acknowledgementsReceived. A PUBACK
 //     whose identifier is not in flight closes the connection as a protocol error (MQTT-4.8.0-1). The spec does not name this case, but a
 //     PUBACK that matches no PUBLISH is a packet a client must not send, and the broker closes the connection in the same way for the other
-//     packets that it must not receive (section 4.8). With the module off, every PUBACK closes the connection, as before.
+//     packets that it must not receive (section 4.8). A PUBACK for a QoS 2 entry closes the connection too, since that entry waits for a PUBREC.
+//     With the module off, every PUBACK closes the connection, as before.
 //   The payload. The payload is not copied. It is written from the publisher's receive buffer, as at QoS 0, since a PUBLISH is not resent
 //     within a connection: section 4.4 asks for a resend only when a Clean Session 0 client reconnects (MQTT-4.4.0-1), and that needs the
-//     session store, which is a later module. So a message in flight is forgotten when its slot closes, and the table is cleared then.
+//     session store, which is a later module. So a message in flight is forgotten when its slot closes, and both tables are cleared then.
 //   The retained messages and the will. A retained message sent after SUBACK, and a will, are routed by the same rule: the lower of the message's
-//     stored QoS and the grant (MQTT-3.3.1-6 and MQTT-3.3.1-8). A stored QoS 1 message is sent at QoS 1 to a subscriber granted 1.
+//     stored QoS and the grant (MQTT-3.3.1-6 and MQTT-3.3.1-8). A stored QoS 1 message is sent at QoS 1 to a subscriber granted 1, and a stored
+//     QoS 2 message at QoS 2 to a subscriber granted 2.
 //   The application's Publish takes a PublishOptions quality. A quality above the built one returns notSupported, and the message is not sent.
+//
+// Outbound QoS 2 (section 4.3.3, MQTT-4.3.3-1), with the QoS 2 module. A message at QoS 2 is written with a Packet Identifier of its slot, and its
+// entry is in the state awaitingReceived. A PUBREC with that identifier moves it to awaitingComplete, and the broker sends a PUBREL with the same
+// identifier (MQTT-2.3.1-6, section 3.6.4). A PUBCOMP with that identifier frees the entry (section 3.7.4). Nothing is sent again within a
+// connection (MQTT-4.3.3-1), so a PUBLISH is not repeated after its PUBREL. The state is one byte per entry. The following close the connection as a
+// protocol error (MQTT-4.8.0-1), each counted in closedByProtocolError:
+//   a PUBREC for an identifier that is not in flight, or for a QoS 0 or QoS 1 entry (the entry must be awaitingReceived);
+//   a PUBREC for an entry that already has its PUBREL (awaitingComplete), which is a second PUBREC;
+//   a PUBCOMP for an identifier that is not in flight, or for an entry still awaiting its PUBREC (awaitingReceived), or for a QoS 1 entry;
+//   a PUBACK for a QoS 2 entry.
+// A full table skips the subscriber of the message, as at QoS 1, and messagesWindowFull counts it.
+//
+// Inbound QoS 2 (section 4.3.3, the receiver's steps of MQTT-4.3.3-2), with the QoS 2 module. The inbound table of a slot holds the identifiers of
+// the client's QoS 2 PUBLISH messages that were answered with PUBREC and whose PUBREL has not come. It has inFlightPerClient entries, which is the
+// bound of this part: section 3.1.1 has no receive maximum, so a client that has more QoS 2 messages waiting for their PUBREL than that is refused.
+//   A PUBLISH with an identifier that is not in the table is a new message. The identifier is stored in a free entry, and the message is routed with
+//     the rules of the rest of this comment (authorization, retained, handler, delivery at the lower QoS), and then PUBREC is sent with the same
+//     identifier. If the table has no free entry, the connection is closed and counted in closedByInboundFull, before anything is routed, so the
+//     message is not routed and no PUBREC is sent.
+//   A PUBLISH with an identifier that the table holds is a resend. The message is not routed again, and PUBREC is sent with the identifier. The
+//     identifier decides this, not the DUP flag (MQTT-4.3.3-2: the receiver MUST NOT cause duplicate messages to be delivered).
+//   A PUBREL frees its identifier if the table holds it, and it is always answered with PUBCOMP with the same identifier, even when the identifier
+//     is not held (MQTT-4.3.3-2). After the PUBCOMP, the same identifier is a new message if it comes again.
+//   A PUBLISH that the authorizer refuses still gets its PUBREC and PUBCOMP (MQTT-3.3.5-2), and it is not routed. Its identifier is stored all the
+//     same, so a resend of it is not routed either.
+//   Without the QoS 2 module, a QoS 2 PUBLISH closes the connection and is counted in closedByQualityOfServiceTwo, as with AtLeastOnce.
 //
 // The routing and the receive buffer. ReceiveFromSlot reads the publisher's PUBLISH from its PacketReceiver. The head (fixed header
 // and topic) is encoded once into the shared send buffer, and each subscriber gets the head from there and then the payload written
@@ -357,6 +401,30 @@ template <auto build>
 inline constexpr bool BrokerHasQualityOfService = build().GetSettings().highestQualityOfService != QualityOfService::AtMostOnce;
 
 
+// The counts of the QoS 2 module (MQTT 3.1.1 section 4.3.3). They are in Statistics only when QualityOfService() chose ExactlyOnce, so a broker
+// with AtLeastOnce or AtMostOnce is the same size as before the module.
+struct QualityOfServiceTwoStatistics {
+	uint32 messagesSentAtQualityTwo = 0U;
+	uint32 pubcompsReceived = 0U;
+	uint32 messagesAcceptedAtQualityTwo = 0U;
+	uint32 duplicatesNotRouted = 0U;
+	uint32 closedByInboundFull = 0U;
+};
+
+
+struct NoQualityOfServiceTwoStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerQualityOfServiceTwoStatistics = std::conditional_t<Enabled, QualityOfServiceTwoStatistics, NoQualityOfServiceTwoStatistics>;
+
+
+// True when the builder's settings turn the QoS 2 module on, that is, when QualityOfService() was called with ExactlyOnce.
+template <auto build>
+inline constexpr bool BrokerHasQualityOfServiceTwo = build().GetSettings().highestQualityOfService == QualityOfService::ExactlyOnce;
+
+
 // The will of a slot (MQTT 3.1.2.5 to 3.1.2.7): the topic, the payload, the QoS and the retain flag, copied out of the CONNECT, since the CONNECT's
 // fields are views into the receive buffer. present is true from the CONNECT that set the will until the will is published or discarded. Without
 // Will() the storage is the empty class below, which takes no space in a slot.
@@ -382,18 +450,53 @@ struct BrokerWillStorage<true, MaxTopicLength, MaxPayloadBytes> {
 inline constexpr std::string_view assignedIdentifierPrefix = "auto-";
 
 
-// The window of QoS 1 messages in flight to one client (MQTT 3.1.1 section 2.3.1). It holds the identifiers of the messages not yet acknowledged,
-// and the next identifier to try. Without the QoS 1 module it is an empty class, and the slot takes no space for it.
-template <bool Enabled, std::size_t InFlightCapacity>
-struct BrokerInFlightStorage {
+// The state of an entry of the outbound window (MQTT 3.1.1 sections 4.3.2 and 4.3.3). A QoS 1 entry is awaitingAcknowledge until its PUBACK. A QoS 2
+// entry is awaitingReceived until its PUBREC, and then awaitingComplete until its PUBCOMP. The enum is one byte, as the state array needs.
+enum class BrokerOutboundState : uint8 {
+	awaitingAcknowledge,
+	awaitingReceived,
+	awaitingComplete
+};
+
+
+// The states of the entries of the outbound window, one per entry. They are built only with the QoS 2 module (StatesBuilt). Without it every entry
+// is a QoS 1 entry, which is awaitingAcknowledge, so the state takes no RAM.
+template <bool StatesBuilt, std::size_t InFlightCapacity>
+struct BrokerOutboundStates {
 };
 
 
 template <std::size_t InFlightCapacity>
-struct BrokerInFlightStorage<true, InFlightCapacity> {
+struct BrokerOutboundStates<true, InFlightCapacity> {
+	std::array<BrokerOutboundState, InFlightCapacity> states{};
+};
+
+
+// The window of the messages in flight to one client (MQTT 3.1.1 section 2.3.1): the identifiers of the messages not yet acknowledged, the next
+// identifier to try, and with the QoS 2 module the state of each entry. Without the QoS 1 module it is an empty class, and the slot takes no space.
+template <bool Enabled, bool StatesBuilt, std::size_t InFlightCapacity>
+struct BrokerInFlightStorage {
+};
+
+
+template <bool StatesBuilt, std::size_t InFlightCapacity>
+struct BrokerInFlightStorage<true, StatesBuilt, InFlightCapacity> : BrokerOutboundStates<StatesBuilt, InFlightCapacity> {
 	std::array<uint16, InFlightCapacity> identifiers{};
 	std::size_t count = 0U;
 	uint16 nextIdentifier = 1U;
+};
+
+
+// The inbound identifiers of QoS 2 (MQTT 3.1.1 section 4.3.3): the Packet Identifiers of a client's PUBLISH messages that were answered with PUBREC,
+// and whose PUBREL has not come. A free entry is 0. It has as many entries as the outbound window, and without the QoS 2 module it is an empty class.
+template <bool Enabled, std::size_t InboundCapacity>
+struct BrokerInboundStorage {
+};
+
+
+template <std::size_t InboundCapacity>
+struct BrokerInboundStorage<true, InboundCapacity> {
+	std::array<uint16, InboundCapacity> identifiers{};
 };
 
 
@@ -412,7 +515,7 @@ public:
 	// file gives. With a retained store, the counts of the retained messages are added to these (RetainedStatistics).
 	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>>,
 		BrokerAuthenticationStatistics<BrokerHasAuthenticator<decltype(build())>>, BrokerAuthorizationStatistics<BrokerHasAuthorizer<decltype(build())>>,
-		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>> {
+		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>>, BrokerQualityOfServiceTwoStatistics<BrokerHasQualityOfServiceTwo<build>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -467,9 +570,11 @@ private:
 	static constexpr std::size_t maxWillPayloadBytes = settings.maxWillPayloadBytes;
 	using WillStorageType = BrokerWillStorage<willEnabled, maxWillTopicLength, maxWillPayloadBytes>;
 	static constexpr bool qualityOfServiceEnabled = BrokerHasQualityOfService<build>;
+	static constexpr bool qualityOfServiceTwoEnabled = BrokerHasQualityOfServiceTwo<build>;
 	static constexpr QualityOfService highestQualityOfService = settings.highestQualityOfService;
 	static constexpr std::size_t inFlightPerClient = settings.inFlightPerClient;
-	using InFlightStorageType = BrokerInFlightStorage<qualityOfServiceEnabled, inFlightPerClient>;
+	using InFlightStorageType = BrokerInFlightStorage<qualityOfServiceEnabled, qualityOfServiceTwoEnabled, inFlightPerClient>;
+	using InboundStorageType = BrokerInboundStorage<qualityOfServiceTwoEnabled, inFlightPerClient>;
 	using SubscriptionPoolType = BrokerSubscriptionPool<subscriptionCount, subscriptionMaxFilterLength, qualityOfServiceEnabled>;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
@@ -493,6 +598,7 @@ private:
 		peer,
 		transportError,
 		qualityOfServiceTwo,
+		inboundFull,
 		disconnect,
 		takeover,
 		quiet
@@ -515,8 +621,11 @@ private:
 		// The will of the connection (section 3.1.2.5). It takes no space without Will(), since the empty storage is a [[no_unique_address]] member.
 		[[no_unique_address]] WillStorageType will{};
 
-		// The QoS 1 messages in flight to the client (section 2.3.1). It takes no space without the QoS 1 module.
+		// The messages in flight to the client at QoS 1 and QoS 2 (section 2.3.1). It takes no space without the QoS 1 module.
 		[[no_unique_address]] InFlightStorageType inFlight{};
+
+		// The QoS 2 identifiers that the client's PUBLISH messages hold until their PUBREL (section 4.3.3). It takes no space without the QoS 2 module.
+		[[no_unique_address]] InboundStorageType inbound{};
 	};
 
 
@@ -988,6 +1097,12 @@ private:
 			HandleUnsubscribe(index);
 		} else if (type == PacketType::PublishAcknowledge) {
 			HandlePublishAcknowledgement(index);
+		} else if (type == PacketType::PublishReceived) {
+			HandlePublishReceived(index);
+		} else if (type == PacketType::PublishRelease) {
+			HandlePublishRelease(index);
+		} else if (type == PacketType::PublishComplete) {
+			HandlePublishComplete(index);
 		} else {
 			CloseSlot(index, CloseCause::protocolError);
 		}
@@ -1039,20 +1154,88 @@ private:
 
 
 	// PUBACK answers a PUBLISH that the server sent at QoS 1 (section 3.4). Its Packet Identifier must be one that is in flight to this client
-	// (MQTT-2.3.1-6). A PUBACK for an identifier that is not in flight closes the connection as a protocol error (MQTT-4.8.0-1, section 4.8):
-	// a client must not send a packet that answers nothing, and the broker has no other way to tell it. A matching PUBACK frees the identifier,
-	// and it is counted. Without the QoS 1 module the broker sends no PUBLISH at QoS 1, so every PUBACK closes the connection, as before.
-	// PUBREC, PUBREL and PUBCOMP close the connection in HandleConnectedPacket, since the QoS 2 module is not built.
+	// (MQTT-2.3.1-6), and the entry must be a QoS 1 entry, which is awaitingAcknowledge. A PUBACK for an identifier that is not in flight, or for a
+	// QoS 2 entry, closes the connection as a protocol error (MQTT-4.8.0-1, section 4.8): a client must not send a packet that answers nothing, and the
+	// broker has no other way to tell it. A matching PUBACK frees the identifier, and it is counted. Without the QoS 1 module the broker sends no
+	// PUBLISH at QoS 1, so every PUBACK closes the connection, as before.
 	void HandlePublishAcknowledgement(std::size_t index) {
 		if constexpr (qualityOfServiceEnabled) {
 			const Packet& packet = slots[index].receiver.GetPacket();
 			Result<PublishResponsePacket> acknowledge = PublishResponsePacket::Decode(version, PacketType::PublishAcknowledge, packet.header.flags, packet.body);
-			if (acknowledge.IsErr() || !ReleaseInFlight(index, acknowledge.Value().packetIdentifier)) {
+			if (acknowledge.IsErr()) {
 				CloseSlot(index, CloseCause::protocolError);
 				return;
 			}
 
+			InFlightStorageType& table = slots[index].inFlight;
+			std::size_t position = FindInFlight(table, acknowledge.Value().packetIdentifier);
+			if (position == table.count || StateOf(table, position) != BrokerOutboundState::awaitingAcknowledge) {
+				CloseSlot(index, CloseCause::protocolError);
+				return;
+			}
+
+			RemoveInFlightAt(table, position);
 			statistics.acknowledgementsReceived++;
+		} else {
+			CloseSlot(index, CloseCause::protocolError);
+		}
+	}
+
+
+	// PUBREC answers a QoS 2 PUBLISH that the server sent (section 3.5, and section 4.3.3, MQTT-4.3.3-1). Its identifier must be an entry in flight,
+	// and the entry must be awaitingReceived: a PUBREC for an identifier that is not in flight, for a QoS 1 entry, or for an entry that already had its
+	// PUBREC (a second one) closes the connection as a protocol error (MQTT-4.8.0-1). The entry then waits for its PUBCOMP, and the broker sends PUBREL
+	// with the same identifier (MQTT-2.3.1-6, section 3.6). Without the QoS 2 module the broker sends no QoS 2 PUBLISH, so the connection is closed.
+	void HandlePublishReceived(std::size_t index) {
+		if constexpr (qualityOfServiceTwoEnabled) {
+			const Packet& packet = slots[index].receiver.GetPacket();
+			Result<PublishResponsePacket> received = PublishResponsePacket::Decode(version, PacketType::PublishReceived, packet.header.flags, packet.body);
+			if (received.IsErr()) {
+				CloseSlot(index, CloseCause::protocolError);
+				return;
+			}
+
+			uint16 identifier = received.Value().packetIdentifier;
+			InFlightStorageType& table = slots[index].inFlight;
+			std::size_t position = FindInFlight(table, identifier);
+			if (position == table.count || StateOf(table, position) != BrokerOutboundState::awaitingReceived) {
+				CloseSlot(index, CloseCause::protocolError);
+				return;
+			}
+
+			SetStateOf(table, position, BrokerOutboundState::awaitingComplete);
+			ResultStatus status = SendPublishResponse(index, PacketType::PublishRelease, identifier);
+			if (status != ResultStatus::ok) {
+				CloseSlot(index, CloseCause::transportError);
+			}
+		} else {
+			CloseSlot(index, CloseCause::protocolError);
+		}
+	}
+
+
+	// PUBCOMP ends a QoS 2 message that the server sent (section 3.7, and section 4.3.3, MQTT-4.3.3-1). Its identifier must be an entry in the state
+	// awaitingComplete, which is after its PUBREC and PUBREL. A PUBCOMP for an identifier that is not in flight, for an entry that still awaits its
+	// PUBREC (awaitingReceived), or for a QoS 1 entry closes the connection as a protocol error (MQTT-4.8.0-1). A matching PUBCOMP frees the entry,
+	// and the identifier is then free for reuse (MQTT-2.3.1-3). It is counted in pubcompsReceived.
+	void HandlePublishComplete(std::size_t index) {
+		if constexpr (qualityOfServiceTwoEnabled) {
+			const Packet& packet = slots[index].receiver.GetPacket();
+			Result<PublishResponsePacket> complete = PublishResponsePacket::Decode(version, PacketType::PublishComplete, packet.header.flags, packet.body);
+			if (complete.IsErr()) {
+				CloseSlot(index, CloseCause::protocolError);
+				return;
+			}
+
+			InFlightStorageType& table = slots[index].inFlight;
+			std::size_t position = FindInFlight(table, complete.Value().packetIdentifier);
+			if (position == table.count || StateOf(table, position) != BrokerOutboundState::awaitingComplete) {
+				CloseSlot(index, CloseCause::protocolError);
+				return;
+			}
+
+			RemoveInFlightAt(table, position);
+			statistics.pubcompsReceived++;
 		} else {
 			CloseSlot(index, CloseCause::protocolError);
 		}
@@ -1071,25 +1254,44 @@ private:
 	}
 
 
-	// Frees an identifier of the slot's in-flight table, and returns false when it is not in flight. The last entry takes its place, so the
-	// order of the table is not kept, and nothing else depends on it.
-	bool ReleaseInFlight(std::size_t index, uint16 identifier) {
-		InFlightStorageType& table = slots[index].inFlight;
-		std::size_t position = FindInFlight(table, identifier);
-		if (position == table.count) {
-			return false;
+	// The state of the entry at position. Without the QoS 2 module every entry is a QoS 1 entry, so the state is awaitingAcknowledge.
+	static BrokerOutboundState StateOf(const InFlightStorageType& table, std::size_t position) {
+		if constexpr (qualityOfServiceTwoEnabled) {
+			return table.states[position];
+		} else {
+			static_cast<void>(table);
+			static_cast<void>(position);
+			return BrokerOutboundState::awaitingAcknowledge;
 		}
-
-		table.count--;
-		table.identifiers[position] = table.identifiers[table.count];
-		return true;
 	}
 
 
-	// Takes the next Packet Identifier of a slot for a PUBLISH at QoS 1 (section 2.3.1, MQTT-2.3.1-2). It starts at 1, skips 0, goes from 65535
+	// Sets the state of the entry at position. Without the QoS 2 module there is no state to keep, so nothing is stored.
+	static void SetStateOf(InFlightStorageType& table, std::size_t position, BrokerOutboundState state) {
+		if constexpr (qualityOfServiceTwoEnabled) {
+			table.states[position] = state;
+		} else {
+			static_cast<void>(table);
+			static_cast<void>(position);
+			static_cast<void>(state);
+		}
+	}
+
+
+	// Frees the entry at position of the in-flight table. The last entry takes its place, so the order of the table is not kept, and nothing else
+	// depends on it. Its state moves with it.
+	static void RemoveInFlightAt(InFlightStorageType& table, std::size_t position) {
+		table.count--;
+		table.identifiers[position] = table.identifiers[table.count];
+		SetStateOf(table, position, StateOf(table, table.count));
+	}
+
+
+	// Takes the next Packet Identifier of a slot for a PUBLISH at QoS 1 or QoS 2 (section 2.3.1, MQTT-2.3.1-2). It starts at 1, skips 0, goes from 65535
 	// back to 1, and skips the identifiers still in flight. The caller has checked that the window has room, so a free identifier exists, and
-	// the identifier is put in the table, where it stays until its PUBACK or the close of the slot.
-	uint16 TakePacketIdentifier(std::size_t index) {
+	// the identifier is put in the table, where it stays until its PUBACK or PUBCOMP, or the close of the slot. A QoS 1 entry starts as
+	// awaitingAcknowledge, and a QoS 2 entry as awaitingReceived (section 4.3.3).
+	uint16 TakePacketIdentifier(std::size_t index, QualityOfService quality) {
 		InFlightStorageType& table = slots[index].inFlight;
 		uint16 candidate = table.nextIdentifier;
 		while (FindInFlight(table, candidate) != table.count) {
@@ -1098,6 +1300,12 @@ private:
 
 		table.nextIdentifier = NextPacketIdentifier(candidate);
 		table.identifiers[table.count] = candidate;
+		if (quality == QualityOfService::ExactlyOnce) {
+			SetStateOf(table, table.count, BrokerOutboundState::awaitingReceived);
+		} else {
+			SetStateOf(table, table.count, BrokerOutboundState::awaitingAcknowledge);
+		}
+
 		table.count++;
 		return candidate;
 	}
@@ -1124,12 +1332,21 @@ private:
 	}
 
 
-	// True when a message at the given QoS may be sent to the slot now. At QoS 1 the window must have room, which is a free identifier. A
+	// Empties the inbound table of a slot. It runs at every close, since this part keeps no session: the QoS 2 identifiers of a closed connection are
+	// not kept for the client's next connection, so a PUBLISH that comes with one of them after a reconnect is a new message (MQTT-4.3.3-2).
+	void ClearInbound(std::size_t index) {
+		if constexpr (qualityOfServiceTwoEnabled) {
+			slots[index].inbound.identifiers.fill(0U);
+		}
+	}
+
+
+	// True when a message at the given QoS may be sent to the slot now. At QoS 1 or QoS 2 the window must have room, which is a free identifier. A
 	// message that does not fit the window is not sent to the slot, and it is counted in messagesWindowFull (section 2.3.1: the identifiers in
 	// flight are the window). A QoS 0 message always may be sent. The broker does not downgrade it, since that breaks the rule of the delivery.
 	bool HasWindowRoom(std::size_t index, QualityOfService quality) {
 		if constexpr (qualityOfServiceEnabled) {
-			if (quality == QualityOfService::AtLeastOnce && slots[index].inFlight.count >= inFlightPerClient) {
+			if (quality != QualityOfService::AtMostOnce && slots[index].inFlight.count >= inFlightPerClient) {
 				statistics.messagesWindowFull++;
 				return false;
 			}
@@ -1145,10 +1362,11 @@ private:
 	//   0: it is routed.
 	//   1: PUBACK with its packet identifier is written, which is the server taking ownership of the message (section 4.3.2), and then it is
 	//      routed. A PUBACK that cannot be written closes the publisher, and the message is not routed.
-	//   2: the connection is closed and counted. The QoS 2 module adds PUBREC, PUBREL and PUBCOMP here.
-	// The message is accepted once its PUBACK is written, and it is counted. A retained message is stored at that point, before the handler, so
-	// the store holds the messages in the order they were accepted. The handler sees the message before it is routed, so a Publish from the
-	// handler is routed first. The publisher's receive buffer holds the topic and the payload until this returns.
+	//   2: with the QoS 2 module, it is taken by HandleExactlyOncePublish, which answers with PUBREC. Without the module the connection is closed and
+	//      counted (closedByQualityOfServiceTwo).
+	// The message is accepted once its acknowledgement is written (AcceptPublish), and it is counted. A retained message is stored at that point, before
+	// the handler, so the store holds the messages in the order they were accepted. The handler sees the message before it is routed, so a Publish from
+	// the handler is routed first. The publisher's receive buffer holds the topic and the payload until this returns.
 	void HandlePublish(std::size_t index) {
 		const Packet& packet = slots[index].receiver.GetPacket();
 		Result<PublishPacket> decoded = PublishPacket::Decode(version, packet.header.flags, packet.body);
@@ -1159,30 +1377,139 @@ private:
 
 		PublishPacket publish = decoded.Value();
 		if (publish.quality == QualityOfService::ExactlyOnce) {
-			CloseSlot(index, CloseCause::qualityOfServiceTwo);
+			if constexpr (qualityOfServiceTwoEnabled) {
+				HandleExactlyOncePublish(index, publish);
+			} else {
+				CloseSlot(index, CloseCause::qualityOfServiceTwo);
+			}
+
 			return;
 		}
 
 		if (publish.quality == QualityOfService::AtLeastOnce) {
-			PublishResponsePacket acknowledge{ PacketType::PublishAcknowledge, publish.packetIdentifier };
-			Writer writer{ std::span<uint8>(sendBuffer) };
-			ResultStatus status = acknowledge.Encode(version, writer);
-			if (status == ResultStatus::ok) {
-				status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
-			}
-
+			ResultStatus status = SendPublishResponse(index, PacketType::PublishAcknowledge, publish.packetIdentifier);
 			if (status != ResultStatus::ok) {
 				CloseSlot(index, CloseCause::transportError);
 				return;
 			}
 		}
 
-		// The authorizer (section 3.3.5). The PUBACK above has been written, so the acknowledgement is as usual (MQTT-3.3.5-2). A refused message is
-		// dropped here: it is not counted as received, it is not stored, not given to the handler and not routed.
+		AcceptPublish(index, publish);
+	}
+
+
+	// The steps of a QoS 2 PUBLISH from a client (MQTT 3.1.1 section 4.3.3, the receiver's rules of MQTT-4.3.3-2). An identifier that the inbound table
+	// does not hold is a new message: it is stored, the message is accepted and routed (AcceptPublish), and then PUBREC is sent with the identifier
+	// (MQTT-4.3.3-2: PUBREC, having accepted ownership). An identifier that the table holds is a resend: the message is not routed again, and PUBREC
+	// is sent again, since the identifier decides this and not the DUP flag. A full table closes the connection before anything is routed, and no
+	// PUBREC is sent (the table bounds the messages that wait for their PUBREL, since section 3.1.1 has no receive maximum). A refused message is still
+	// stored and answered, so its resend is not routed either (MQTT-3.3.5-2). A close during routing (the publisher's own subscription failing) leaves
+	// no PUBREC, since the connection is no longer connected.
+	void HandleExactlyOncePublish(std::size_t index, const PublishPacket& publish) {
+		uint16 identifier = publish.packetIdentifier;
+		if (FindInbound(index, identifier) == inFlightPerClient) {
+			std::size_t freePosition = FindFreeInbound(index);
+			if (freePosition == inFlightPerClient) {
+				CloseSlot(index, CloseCause::inboundFull);
+				return;
+			}
+
+			slots[index].inbound.identifiers[freePosition] = identifier;
+			if (AcceptPublish(index, publish)) {
+				statistics.messagesAcceptedAtQualityTwo++;
+			}
+		} else {
+			statistics.duplicatesNotRouted++;
+		}
+
+		if (slots[index].state != SlotState::connected) {
+			return;
+		}
+
+		ResultStatus status = SendPublishResponse(index, PacketType::PublishReceived, identifier);
+		if (status != ResultStatus::ok) {
+			CloseSlot(index, CloseCause::transportError);
+		}
+	}
+
+
+	// The PUBREL of a client (MQTT 3.1.1 section 3.6 and section 4.3.3, MQTT-4.3.3-2). Its identifier leaves the inbound table when the table holds it.
+	// The PUBCOMP with the same identifier is sent in either case, so a PUBREL for an identifier that is not held still gets its answer. After the
+	// PUBCOMP the identifier is a new message if the client sends it again. Without the QoS 2 module the connection is closed, as before.
+	void HandlePublishRelease(std::size_t index) {
+		if constexpr (qualityOfServiceTwoEnabled) {
+			const Packet& packet = slots[index].receiver.GetPacket();
+			Result<PublishResponsePacket> release = PublishResponsePacket::Decode(version, PacketType::PublishRelease, packet.header.flags, packet.body);
+			if (release.IsErr()) {
+				CloseSlot(index, CloseCause::protocolError);
+				return;
+			}
+
+			uint16 identifier = release.Value().packetIdentifier;
+			std::size_t position = FindInbound(index, identifier);
+			if (position != inFlightPerClient) {
+				slots[index].inbound.identifiers[position] = 0U;
+			}
+
+			ResultStatus status = SendPublishResponse(index, PacketType::PublishComplete, identifier);
+			if (status != ResultStatus::ok) {
+				CloseSlot(index, CloseCause::transportError);
+			}
+		} else {
+			CloseSlot(index, CloseCause::protocolError);
+		}
+	}
+
+
+	// The position of an identifier in the slot's inbound table, or inFlightPerClient when it is not there. Only the QoS 2 module calls it.
+	std::size_t FindInbound(std::size_t index, uint16 identifier) const {
+		const std::array<uint16, inFlightPerClient>& identifiers = slots[index].inbound.identifiers;
+		for (std::size_t position = 0U; position < inFlightPerClient; position++) {
+			if (identifiers[position] == identifier) {
+				return position;
+			}
+		}
+
+		return inFlightPerClient;
+	}
+
+
+	// The position of a free entry of the slot's inbound table, or inFlightPerClient when every entry is in use. A free entry is 0.
+	std::size_t FindFreeInbound(std::size_t index) const {
+		const std::array<uint16, inFlightPerClient>& identifiers = slots[index].inbound.identifiers;
+		for (std::size_t position = 0U; position < inFlightPerClient; position++) {
+			if (identifiers[position] == 0U) {
+				return position;
+			}
+		}
+
+		return inFlightPerClient;
+	}
+
+
+	// Writes one of the four acknowledgements of a PUBLISH to a slot, with its identifier: PUBACK, PUBREC, PUBREL or PUBCOMP (sections 3.4 to 3.7).
+	// It returns the first error of the encode or the write.
+	ResultStatus SendPublishResponse(std::size_t index, PacketType type, uint16 identifier) {
+		PublishResponsePacket packet{ type, identifier };
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.Encode(version, writer);
+		if (status == ResultStatus::ok) {
+			status = Send(index, std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		}
+
+		return status;
+	}
+
+
+	// Accepts a PUBLISH from a client once its acknowledgement is due (MQTT 3.1.1 sections 3.3.5, 4.3.2 and 4.3.3). The authorizer checks it first: a
+	// refused message is dropped here, not counted as received, not stored, not given to the handler and not routed (MQTT-3.3.5-2 allows the
+	// acknowledgement that was sent). An accepted one is counted, stored when retained, given to the handler and routed. It returns false when the
+	// authorizer refused the message.
+	bool AcceptPublish(std::size_t index, const PublishPacket& publish) {
 		if constexpr (authorizationEnabled) {
 			if (!authorizer.MayPublish(IdentifierOf(index), publish.topic)) {
 				statistics.publishPolicyDrops++;
-				return;
+				return false;
 			}
 		}
 
@@ -1203,6 +1530,7 @@ private:
 
 		// The head of a message that was received fits the send buffer, which is as large as the receive buffer, so RouteMessage cannot fail here.
 		static_cast<void>(RouteMessage(publish.topic, publish.payload, publish.quality));
+		return true;
 	}
 
 
@@ -1274,7 +1602,7 @@ private:
 		outgoing.retain = retain;
 		if constexpr (qualityOfServiceEnabled) {
 			if (quality != QualityOfService::AtMostOnce) {
-				outgoing.packetIdentifier = TakePacketIdentifier(index);
+				outgoing.packetIdentifier = TakePacketIdentifier(index, quality);
 			}
 		}
 
@@ -1292,11 +1620,17 @@ private:
 	}
 
 
-	// Counts a PUBLISH written at QoS 1, forwarded or retained. Without the QoS 1 module nothing is sent at QoS 1, so nothing is counted.
+	// Counts a PUBLISH written at QoS 1 or QoS 2, forwarded or retained. Without the module for that QoS nothing is sent at it, so nothing is counted.
 	void CountSentAtQuality(QualityOfService quality) {
 		if constexpr (qualityOfServiceEnabled) {
 			if (quality == QualityOfService::AtLeastOnce) {
 				statistics.messagesSentAtQualityOne++;
+			}
+		}
+
+		if constexpr (qualityOfServiceTwoEnabled) {
+			if (quality == QualityOfService::ExactlyOnce) {
+				statistics.messagesSentAtQualityTwo++;
 			}
 		}
 	}
@@ -1604,6 +1938,7 @@ private:
 
 		subscriptions.RemoveSlot(index);
 		ClearInFlight(index);
+		ClearInbound(index);
 		slot.keepAliveSeconds = 0U;
 		CountClose(cause);
 		if constexpr (willEnabled) {
@@ -1739,6 +2074,12 @@ private:
 			statistics.closedByTransportError++;
 		} else if (cause == CloseCause::qualityOfServiceTwo) {
 			statistics.closedByQualityOfServiceTwo++;
+		}
+
+		if constexpr (qualityOfServiceTwoEnabled) {
+			if (cause == CloseCause::inboundFull) {
+				statistics.closedByInboundFull++;
+			}
 		}
 	}
 };
