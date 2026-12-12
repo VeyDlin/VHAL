@@ -1,0 +1,164 @@
+#pragma once
+// The builder of the MQTT broker, in the ClientBuilder style: every method returns a modified copy, and the broker takes the whole chain as
+// one constant expression, as in Mqtt::Broker<+[] { return Mqtt::BrokerBuilder()...; }>. The listener and the clock are required. The other
+// settings have defaults. A missing required part fails the build with a Require message that starts with "MQTT: " (Utilities/CompileTime/
+// Require.h), and so does a value that the protocol does not allow.
+//
+// The listener changes the type of the builder, because the broker's connection type is a template argument. The clock is a function
+// pointer, which is a template argument too, so the broker's time source is known at compile time. The numbers are kept in BrokerSettings.
+//
+// A later module (QoS 1 and 2, retained messages, the will, a session store, authentication) is added the same way: one flag in BrokerSettings,
+// one builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
+#include <Protocols/Network/Mqtt/ConnectPacket.h>
+#include <Protocols/Network/Mqtt/Listener.h>
+#include <Utilities/CompileTime/Require.h>
+#include <Utilities/DataTypes.h>
+#include <cstddef>
+#include <type_traits>
+
+
+namespace Mqtt {
+
+
+// The shortest Client Identifier that a server MUST allow: 1 to 23 UTF-8 encoded bytes (MQTT 3.1.1 section 3.1.3.1, MQTT-3.1.3-5). A server
+// MAY allow a longer one, but not a shorter one, so MaxClientIdentifierLength is not below this value.
+inline constexpr std::size_t MinimumClientIdentifierLength = 23U;
+
+
+// The numbers that the broker is built with. Each one is read by the broker at compile time, and none of them is a run-time variable.
+struct BrokerSettings {
+	// The number of clients the broker serves at once. Each one takes a slot, with its connection and its receive buffer. Default 4, at least 1.
+	std::size_t maxClients = 4U;
+
+	// The size of the receive buffer of each slot, and of the one send buffer that the broker shares, in bytes. A packet larger than it is
+	// refused (PacketReceiver). Default 256, not below the smallest CONNECT packet (14 bytes).
+	std::size_t maxPacketSize = 256U;
+
+	// The time one write may take, in milliseconds. A write that fails or times out closes that client's connection. Default 1000.
+	uint32 writeTimeoutMs = 1000U;
+
+	// The time a new connection has to send its CONNECT packet, in milliseconds. MQTT 3.1.1 section 3.1.4, step 1: the server SHOULD close a
+	// connection that has not sent CONNECT within a reasonable amount of time. The spec gives no number, so this one is a default. Default 10000.
+	uint32 connectTimeoutMs = 10000U;
+
+	// The longest Client Identifier that the broker accepts, in bytes. The slot stores it, so it is fixed at compile time. Default 23, the
+	// minimum that the spec requires (section 3.1.3.1).
+	std::size_t maxClientIdentifierLength = MinimumClientIdentifierLength;
+
+	// The longest the broker waits in one call of its listener or of a connection when a pass of Poll handled nothing, in milliseconds. It
+	// keeps an idle broker from spinning (see Broker::Poll). Default 10.
+	uint32 idleWaitMs = 10U;
+};
+
+
+// The builder itself. ListenerKind is void until Listener<T>() is called, and ClockFn is nullptr until Clock<Fn>() is called. Each method
+// returns the builder with one part changed, so a chain of calls is built at compile time and nothing is stored at run time.
+template <typename ListenerKind = void, uint32 (*ClockFn)() = nullptr>
+class BrokerBuilder {
+public:
+	// The listener type that the broker accepts its connections from. void until Listener<T>() is called.
+	using ListenerType = ListenerKind;
+
+	// The clock that the broker reads its time from, in milliseconds. nullptr until Clock<Fn>() is called.
+	static constexpr uint32 (*clockFunction)() = ClockFn;
+
+
+private:
+	BrokerSettings settings{};
+
+
+public:
+	constexpr BrokerBuilder() = default;
+
+
+	explicit constexpr BrokerBuilder(const BrokerSettings& given) : settings(given) {
+	}
+
+
+	// The listener class. Mqtt::Listener (Listener.h) names the members it needs: ConnectionType, Accept and Close, with the signatures of
+	// that file. A type that does not have them is refused here with the message below.
+	template <typename Type>
+	constexpr BrokerBuilder<Type, ClockFn> Listener() const {
+		Require<"MQTT: Listener<T>() needs a type that satisfies Mqtt::Listener: ConnectionType, Accept(timeoutMs) and Close() with the signatures of Listener.h">(
+			Mqtt::Listener<Type>);
+		return BrokerBuilder<Type, ClockFn>(settings);
+	}
+
+
+	// The clock: a function that returns milliseconds as uint32. The broker takes wrap-safe differences of its values (Ticks.h). Required.
+	template <uint32 (*Fn)()>
+	constexpr BrokerBuilder<ListenerKind, Fn> Clock() const {
+		return BrokerBuilder<ListenerKind, Fn>(settings);
+	}
+
+
+	// The number of clients the broker serves at once. Default 4, at least 1.
+	constexpr BrokerBuilder MaxClients(std::size_t count) const {
+		Require<"MQTT: MaxClients() is below 1: a broker serves at least one client">(count >= 1U);
+		BrokerBuilder next = *this;
+		next.settings.maxClients = count;
+		return next;
+	}
+
+
+	// The size of the receive buffer of each slot, and of the shared send buffer. Default 256. It must hold the smallest CONNECT packet:
+	// a fixed header of two bytes, the ten bytes of the variable header, and the two bytes of an empty Client Identifier, 14 bytes in all.
+	constexpr BrokerBuilder MaxPacketSize(std::size_t bytes) const {
+		Require<"MQTT: MaxPacketSize() is below the smallest CONNECT packet, which is 14 bytes">(bytes >= 2U + ConnectVariableHeaderLength + 2U);
+		BrokerBuilder next = *this;
+		next.settings.maxPacketSize = bytes;
+		return next;
+	}
+
+
+	// The time one write may take, in milliseconds. Default 1000.
+	constexpr BrokerBuilder WriteTimeout(uint32 ms) const {
+		BrokerBuilder next = *this;
+		next.settings.writeTimeoutMs = ms;
+		return next;
+	}
+
+
+	// The time a new connection has to send its CONNECT, in milliseconds. Default 10000.
+	constexpr BrokerBuilder ConnectTimeout(uint32 ms) const {
+		BrokerBuilder next = *this;
+		next.settings.connectTimeoutMs = ms;
+		return next;
+	}
+
+
+	// The longest Client Identifier the broker accepts, in bytes. Default 23. The spec requires a server to allow 23 bytes (MQTT 3.1.1
+	// section 3.1.3.1, MQTT-3.1.3-5), so a smaller value is refused here.
+	constexpr BrokerBuilder MaxClientIdentifierLength(std::size_t bytes) const {
+		Require<"MQTT: MaxClientIdentifierLength() is below 23, the shortest Client Identifier that a server MUST allow (MQTT 3.1.1 section 3.1.3.1)">(
+			bytes >= MinimumClientIdentifierLength);
+		BrokerBuilder next = *this;
+		next.settings.maxClientIdentifierLength = bytes;
+		return next;
+	}
+
+
+	// The longest wait of an idle pass of Poll, in milliseconds. Default 10. 0 makes an idle pass return at once.
+	constexpr BrokerBuilder IdleWait(uint32 ms) const {
+		BrokerBuilder next = *this;
+		next.settings.idleWaitMs = ms;
+		return next;
+	}
+
+
+	constexpr BrokerSettings GetSettings() const {
+		return settings;
+	}
+
+
+	// Calls Require for each required part that is missing. The broker calls it in a constant expression, so a missing part fails the build.
+	static constexpr bool Check() {
+		Require<"MQTT: Listener<T>() is missing: give the listener class, for example .Listener<Mqtt::SocketListener<>>()">(
+			!std::is_void_v<ListenerKind>);
+		Require<"MQTT: Clock<&fn>() is missing: the broker reads its time from it, for example .Clock<&NowMs>()">(ClockFn != nullptr);
+		return true;
+	}
+};
+
+
+}

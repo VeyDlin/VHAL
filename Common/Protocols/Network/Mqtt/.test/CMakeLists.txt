@@ -26,6 +26,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SocketListener.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
