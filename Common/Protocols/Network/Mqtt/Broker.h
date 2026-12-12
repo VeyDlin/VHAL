@@ -43,7 +43,7 @@
 //     An empty identifier still gets an assigned one, as below.
 //   - A CONNECT whose identifier is already held by a connected client closes that client's connection first, then the new one is
 //     accepted (MQTT-3.1.4-2). The closed client gets no packet. The takeover is not counted in Statistics.
-//   - A valid CONNECT is answered with CONNACK 0x00 (MQTT-3.1.4-4). Session Present is 0 in this part (see below).
+//   - A valid CONNECT is answered with CONNACK 0x00 (MQTT-3.1.4-4). Session Present is 0 unless a session store keeps the session (see Sessions).
 //   - A second CONNECT on a connected client is a protocol violation, and the connection is closed (MQTT-3.1.0-2).
 //   - With Authenticator<T>(), the policy checks the CONNECT after the identifier rules and before the takeover (section 3.1.4, step 3). Its
 //     refusal is answered with CONNACK 0x04 or 0x05, and the connection is closed. The refused client takes over nothing (see Authentication
@@ -51,10 +51,9 @@
 //   - A will is parsed, so a malformed one is refused. With Will() it is kept and published (see Will messages below). Without Will() it is
 //     ignored, so no will is published, and section 3.1.2.5 is not met. The module is off by default.
 //
-// Session Present is 0 for every accepted connection in this part (section 3.2.2.2). The server sets it to 1 only when it has stored session
-// state for the client ID (MQTT-3.2.2-2 and MQTT-3.2.2-3). This broker stores none: the session store is a later module. So with Clean
-// Session 0 the spec's answer is 0 too, since the server has no stored session state to report. The client rule MQTT-3.2.2-1 is checked
-// by the client, which refuses Session Present with Clean Session 1.
+// Session Present (section 3.2.2.2) is 0 for every accepted connection without a session store, which is the default: the server has no stored
+// session state to report, so MQTT-3.2.2-2 and MQTT-3.2.2-3 are not met by a value of 1. With a store that keeps sessions it is set as Sessions
+// below describes. The client rule MQTT-3.2.2-1 is checked by the client, which refuses Session Present with Clean Session 1.
 //
 // The identifier that is assigned (AssignIdentifier): the text "auto-" followed by the decimal number of a counter that starts at 1 and is
 // increased by one for each try. A try whose text is the identifier of a connected client is skipped, and the next number is tried. The
@@ -123,6 +122,11 @@
 //   subscribePolicyRefusals     one Topic Filter of a SUBSCRIBE that the authorizer refused, got 0x80 (not in subscribeRefusals)
 //   publishPolicyDrops          a PUBLISH from a client that the authorizer refused, acknowledged and dropped
 //   willPolicyRefusals          a CONNECT whose will topic the authorizer refused, answered with CONNACK 0x05 (it is also in refused)
+// With a session store that keeps sessions (Sessions), also:
+//   sessionsResumed             a CONNECT with Clean Session 0 whose stored session was restored, answered with Session Present 1
+//   sessionsCreated             a CONNECT with Clean Session 0 that created an empty session
+//   sessionsDiscarded           a stored session that a CONNECT with Clean Session 1 discarded
+//   sessionsRefused             a CONNECT whose stored session could not be restored, or could not be created, answered with CONNACK 0x03 (it is also in refused)
 // With QualityOfService() at AtLeastOnce or ExactlyOnce, also:
 //   messagesSentAtQualityOne    a message written at QoS 1 to a subscriber, forwarded or retained (it is also in messagesDelivered or retainedSent)
 //   acknowledgementsReceived    a PUBACK from a client that freed an identifier in flight
@@ -147,8 +151,8 @@
 // An UNSUBSCRIBE removes the entries of its client whose filter is equal to each Topic Filter, character by character (MQTT-3.10.4-1), and
 // answers with an UNSUBACK that has the same packet identifier even when nothing matched (MQTT-3.10.4-4, MQTT-3.10.4-5). A Topic Filter
 // of an UNSUBSCRIBE is decoded by the strict Decode, so an invalid one is a malformed packet and closes the connection.
-// A slot that closes frees its entries (RemoveSlot). A Clean Session 0 connection has no stored session in this part, so it lives only
-// while it is connected. Section 3.1.2.4 names the rule that the session store module will meet: the state is kept for a later connection.
+// A slot that closes frees its entries (RemoveSlot). Without a session store, a Clean Session 0 connection has no stored session, so its
+// subscriptions live only while it is connected. With a store that keeps sessions, they are kept for the next connection (Sessions below).
 //
 // Routing (MQTT 3.1.1 sections 3.3 and 4.3). A PUBLISH from a client is checked by Decode (MQTT-3.3.2-2 and MQTT-4.7.3-1: a Topic Name
 // with no wildcard and not empty, otherwise a protocolError that closes the connection). A QoS 0 message is routed. A QoS 1 message is
@@ -217,7 +221,8 @@
 //     With the module off, every PUBACK closes the connection, as before.
 //   The payload. The payload is not copied. It is written from the publisher's receive buffer, as at QoS 0, since a PUBLISH is not resent
 //     within a connection: section 4.4 asks for a resend only when a Clean Session 0 client reconnects (MQTT-4.4.0-1), and that needs the
-//     session store, which is a later module. So a message in flight is forgotten when its slot closes, and both tables are cleared then.
+//     message members of the session store, which are part B (BrokerSessionStore.h). So a message in flight is forgotten when its slot closes,
+//     and the in-flight table is cleared then.
 //   The retained messages and the will. A retained message sent after SUBACK, and a will, are routed by the same rule: the lower of the message's
 //     stored QoS and the grant (MQTT-3.3.1-6 and MQTT-3.3.1-8). A stored QoS 1 message is sent at QoS 1 to a subscriber granted 1, and a stored
 //     QoS 2 message at QoS 2 to a subscriber granted 2.
@@ -249,6 +254,37 @@
 //     same, so a resend of it is not routed either.
 //   Without the QoS 2 module, a QoS 2 PUBLISH closes the connection and is counted in closedByQualityOfServiceTwo, as with AtLeastOnce.
 //
+// Sessions (MQTT 3.1.1 sections 3.1.2.4, 3.2.2.2, 4.1 and 4.3.3), when the builder has SessionStore<Store>() with a store that keeps sessions
+// (BrokerSessionStore.h). Without one, a Clean Session 0 connection lives only while it is connected, and Session Present is 0. The store holds the
+// state of the Clean Session 0 clients between their connections: their subscriptions with the QoS granted, and the QoS 2 identifiers they hold. It
+// is keyed by Client Identifier. While a client is connected, the pool is still the routing source, and the store mirrors it.
+//   The CONNECT. The checks of section 3.1.4 come first, as above, and the takeover follows (MQTT-3.1.4-2). Then the session is attached:
+//     Clean Session 1: a stored session of the identifier is discarded (MQTT-3.1.2-6), and Session Present is 0 (MQTT-3.2.2-1).
+//     Clean Session 0 with a stored session: its subscriptions go to the pool with their grants, and its held QoS 2 identifiers to the slot's
+//       inbound table (with the QoS 2 module). Session Present is 1 (MQTT-3.2.2-2).
+//     Clean Session 0 without one: an empty session is created, and Session Present is 0 (MQTT-3.2.2-3).
+//     The identifier of an assigned one has no stored session, since the store never holds one.
+//   The refusal. When the pool or the inbound table cannot hold the stored session, or the store cannot create one, CONNACK 0x03 is sent and the
+//     connection is closed. The pool entries that the restore made are freed, the stored session is kept as it was (the store is only read), and the
+//     refusal is counted in sessionsRefused and in refused. The takeover came first, so an older connection of the identifier is already closed.
+//   While connected. A SUBSCRIBE grant of a Clean Session 0 connection is also added to its stored session, and an UNSUBSCRIBE removes it there. A store
+//     that refuses a grant makes that filter 0x80, removes it from the pool and from the store, and counts it in subscribeRefusals. A QoS 2 identifier
+//     is held in the store when the slot takes it, and released there at its PUBREL. A store that is full for a held identifier closes the connection,
+//     counted in closedByInboundFull, before the message is routed.
+//   The close. A Clean Session 0 connection frees its pool entries, as at any close, and its stored session stays (MQTT-3.1.2-4). A Clean Session 1
+//     connection stores nothing, since its state lives only while it is connected.
+//   The CONNECT matrix, with a store that keeps sessions:
+//     Clean Session   stored session     result                                     Session Present
+//     1               none               accepted                                   0
+//     1               yes                accepted, the stored session discarded     0
+//     0               yes                accepted, the session resumed              1
+//     0               none               accepted, an empty session created         0
+//     0               yes, no room       refused with 0x03, the session kept        (no CONNACK 0x00)
+//     0               none, no room      refused with 0x03, nothing created         (no CONNACK 0x00)
+//   An empty Client Identifier with Clean Session 0 is still refused with 0x02 before any of this (MQTT-3.1.3-8).
+//   The application reaches the store with GetSessionStore, for example to persist it. It changes the store only while no Clean Session 0 connection
+//   is up, since the broker's mirror of a connected client is not updated by such a change.
+//
 // The routing and the receive buffer. ReceiveFromSlot reads the publisher's PUBLISH from its PacketReceiver. The head (fixed header
 // and topic) is encoded once into the shared send buffer, and each subscriber gets the head from there and then the payload written
 // straight from the publisher's receive buffer. The buffer is held until HandleReceivedPacket returns, and ReceiveFromSlot releases the
@@ -265,6 +301,7 @@
 // the publisher's held packet, and a Close would free the slot whose buffer the message is in. Both are allowed again after the handler.
 #include <Protocols/Network/Mqtt/BrokerAuthentication.h>
 #include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/BrokerSessionStore.h>
 #include <Protocols/Network/Mqtt/BrokerSubscriptions.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
@@ -425,6 +462,43 @@ template <auto build>
 inline constexpr bool BrokerHasQualityOfServiceTwo = build().GetSettings().highestQualityOfService == QualityOfService::ExactlyOnce;
 
 
+// The counts of the sessions (MQTT 3.1.1 sections 3.1.2.4, 3.2.2.2 and 4.1). They are in Statistics only when the builder's store keeps sessions, so a
+// broker without one is the same size as before the module.
+struct SessionStatistics {
+	uint32 sessionsResumed = 0U;
+	uint32 sessionsCreated = 0U;
+	uint32 sessionsDiscarded = 0U;
+	uint32 sessionsRefused = 0U;
+};
+
+
+struct NoSessionStatistics {
+};
+
+
+template <bool Enabled>
+using BrokerSessionStatistics = std::conditional_t<Enabled, SessionStatistics, NoSessionStatistics>;
+
+
+// True when the session store of a builder keeps sessions (BrokerSessionStore.h, rule 1). A store that does not keep them is never called.
+template <typename BuilderType>
+inline constexpr bool BrokerKeepsSessions = BuilderType::SessionStoreType::keepsSession;
+
+
+// The stored session of a connection: the handle that the store gave, and whether the connection is attached to it. It is attached while a Clean
+// Session 0 connection is up, and the store keeps the session after the close. Without a store that keeps sessions it is an empty class.
+template <bool Enabled>
+struct BrokerSessionAttachment {
+};
+
+
+template <>
+struct BrokerSessionAttachment<true> {
+	std::size_t handle = 0U;
+	bool attached = false;
+};
+
+
 // The will of a slot (MQTT 3.1.2.5 to 3.1.2.7): the topic, the payload, the QoS and the retain flag, copied out of the CONNECT, since the CONNECT's
 // fields are views into the receive buffer. present is true from the CONNECT that set the will until the will is published or discarded. Without
 // Will() the storage is the empty class below, which takes no space in a slot.
@@ -515,7 +589,7 @@ public:
 	// file gives. With a retained store, the counts of the retained messages are added to these (RetainedStatistics).
 	struct Statistics : BrokerRetainedStatistics<BrokerHasRetainedStore<decltype(build())>>, BrokerWillStatistics<BrokerHasWill<build>>,
 		BrokerAuthenticationStatistics<BrokerHasAuthenticator<decltype(build())>>, BrokerAuthorizationStatistics<BrokerHasAuthorizer<decltype(build())>>,
-		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>>, BrokerQualityOfServiceTwoStatistics<BrokerHasQualityOfServiceTwo<build>> {
+		BrokerQualityOfServiceStatistics<BrokerHasQualityOfService<build>>, BrokerQualityOfServiceTwoStatistics<BrokerHasQualityOfServiceTwo<build>>, BrokerSessionStatistics<BrokerKeepsSessions<decltype(build())>> {
 		uint32 accepted = 0U;
 		uint32 refused = 0U;
 		uint32 closedByProtocolError = 0U;
@@ -551,6 +625,8 @@ private:
 	using AuthorizerType = typename BuilderType::AuthorizerType;
 	static constexpr bool authenticationEnabled = BrokerHasAuthenticator<BuilderType>;
 	static constexpr bool authorizationEnabled = BrokerHasAuthorizer<BuilderType>;
+	using SessionStoreType = typename BuilderType::SessionStoreType;
+	static constexpr bool sessionEnabled = BrokerKeepsSessions<BuilderType>;
 
 	static constexpr BuilderType builder = build();
 	static constexpr bool checked = BuilderType::Check();
@@ -626,6 +702,9 @@ private:
 
 		// The QoS 2 identifiers that the client's PUBLISH messages hold until their PUBREL (section 4.3.3). It takes no space without the QoS 2 module.
 		[[no_unique_address]] InboundStorageType inbound{};
+
+		// The stored session of the connection, when the broker keeps sessions (see Sessions). It takes no space without such a store.
+		[[no_unique_address]] BrokerSessionAttachment<sessionEnabled> attachment{};
 	};
 
 
@@ -650,6 +729,9 @@ private:
 	// NoAuthenticator and NoAuthorizer, which the broker never calls.
 	[[no_unique_address]] AuthenticatorType authenticator{};
 	[[no_unique_address]] AuthorizerType authorizer{};
+
+	// The sessions of the Clean Session 0 clients (BrokerSessionStore.h). Without SessionStore<Store>() it is the empty NoBrokerSessionStore.
+	[[no_unique_address]] SessionStoreType sessionStore{};
 
 	// The handler of SetMessageHandler, and whether it is running. Poll and Close return busy while it runs (see the comment of the file).
 	Callback::Function<void(const Message&)> messageHandler{};
@@ -772,6 +854,17 @@ public:
 
 	Statistics GetStatistics() const {
 		return statistics;
+	}
+
+
+	// The session store of the broker, for the application: for example, to persist it (BrokerSessionStore.h). See Sessions for when it is changed.
+	SessionStoreType& GetSessionStore() {
+		return sessionStore;
+	}
+
+
+	const SessionStoreType& GetSessionStore() const {
+		return sessionStore;
 	}
 
 
@@ -1031,7 +1124,18 @@ private:
 		// and the old connection's will is kept for its publication.
 		CloseOlderConnection(index);
 
-		ResultStatus status = SendConnectAcknowledge(index, false, ConnectReturnCode::Accepted);
+		// The session of the identifier (sections 3.1.2.4 and 3.2.2.2, see Sessions). It comes after the takeover, so the older connection's pool entries
+		// are freed before the restore. Without a store that keeps sessions, Session Present is 0, as before.
+		bool sessionPresent = false;
+		if constexpr (sessionEnabled) {
+			ConnectReturnCode sessionVerdict = AttachSession(index, connect.cleanSession, sessionPresent);
+			if (sessionVerdict != ConnectReturnCode::Accepted) {
+				RefuseConnection(index, sessionVerdict);
+				return;
+			}
+		}
+
+		ResultStatus status = SendConnectAcknowledge(index, sessionPresent, ConnectReturnCode::Accepted);
 		if (status != ResultStatus::ok) {
 			CloseSlot(index, CloseCause::transportError);
 			return;
@@ -1332,11 +1436,173 @@ private:
 	}
 
 
-	// Empties the inbound table of a slot. It runs at every close, since this part keeps no session: the QoS 2 identifiers of a closed connection are
-	// not kept for the client's next connection, so a PUBLISH that comes with one of them after a reconnect is a new message (MQTT-4.3.3-2).
+	// Empties the inbound table of a slot. It runs at every close. Without a session store the QoS 2 identifiers of a closed connection are not kept, so a
+	// PUBLISH that comes with one of them after a reconnect is a new message (MQTT-4.3.3-2). With a store that keeps the session, the identifiers are kept
+	// there, and AttachSession restores them into the table of the next Clean Session 0 connection (see Sessions).
 	void ClearInbound(std::size_t index) {
 		if constexpr (qualityOfServiceTwoEnabled) {
 			slots[index].inbound.identifiers.fill(0U);
+		}
+	}
+
+
+	// Attaches the connection of a slot to the session of its identifier (sections 3.1.2.4, 3.2.2.2 and 4.1, MQTT-3.1.2-6, MQTT-3.2.2-1, MQTT-3.2.2-2 and
+	// MQTT-3.2.2-3). A CONNECT with Clean Session 1 discards the stored session. With Clean Session 0 it resumes the stored session, with its
+	// subscriptions and its held QoS 2 identifiers restored, and Session Present is 1; without one it creates an empty session, and Session Present is
+	// 0. An identifier that is assigned has no stored session. A restore or a creation that fails returns Server unavailable (0x03), and the stored
+	// session is left as it was (see Sessions). It is counted in sessionsRefused, and the caller refuses the connection.
+	ConnectReturnCode AttachSession(std::size_t index, bool cleanSession, bool& sessionPresent) requires sessionEnabled {
+		BrokerSessionAttachment<sessionEnabled>& attachment = slots[index].attachment;
+		std::string_view identifier = IdentifierOf(index);
+		std::optional<std::size_t> stored = sessionStore.Find(identifier);
+		sessionPresent = false;
+		if (cleanSession) {
+			if (stored.has_value()) {
+				sessionStore.Discard(*stored);
+				statistics.sessionsDiscarded++;
+			}
+
+			attachment.attached = false;
+			return ConnectReturnCode::Accepted;
+		}
+
+		if (stored.has_value()) {
+			if (!RestoreSession(index, *stored)) {
+				statistics.sessionsRefused++;
+				return ConnectReturnCode::ServerUnavailable;
+			}
+
+			attachment.handle = *stored;
+			attachment.attached = true;
+			sessionPresent = true;
+			statistics.sessionsResumed++;
+			return ConnectReturnCode::Accepted;
+		}
+
+		Result<std::size_t> created = sessionStore.Create(identifier);
+		if (created.IsErr()) {
+			statistics.sessionsRefused++;
+			return ConnectReturnCode::ServerUnavailable;
+		}
+
+		attachment.handle = created.Value();
+		attachment.attached = true;
+		statistics.sessionsCreated++;
+		return ConnectReturnCode::Accepted;
+	}
+
+
+	// Restores a stored session into a slot: its subscriptions go to the pool with their grants, and its held QoS 2 identifiers to the inbound table. When
+	// either cannot hold it, the restore is rolled back, and the stored session is left as it was, since the store is only read.
+	bool RestoreSession(std::size_t index, std::size_t handle) requires sessionEnabled {
+		bool restored = RestoreSubscriptions(index, handle) && RestoreInbound(index, handle);
+		if (!restored) {
+			RollbackSession(index);
+		}
+
+		return restored;
+	}
+
+
+	// Puts each stored subscription in a free entry of the pool for the slot. A filter longer than the pool's filter, or no free entry, fails the restore.
+	bool RestoreSubscriptions(std::size_t index, std::size_t handle) requires sessionEnabled {
+		bool restored = true;
+		sessionStore.ForEachSubscription(handle, [this, index, &restored](std::string_view filter, QualityOfService granted) {
+			if (!restored) {
+				return;
+			}
+
+			typename SubscriptionPoolType::Entry* entry = subscriptions.FindFreeEntry();
+			if (entry == nullptr || filter.size() > subscriptionMaxFilterLength) {
+				restored = false;
+				return;
+			}
+
+			subscriptions.Store(*entry, index, filter, granted);
+		});
+		return restored;
+	}
+
+
+	// Puts each held QoS 2 identifier of the stored session in a free entry of the slot's inbound table. A full table fails the restore. Without the QoS 2
+	// module there are no such identifiers, so nothing is restored.
+	bool RestoreInbound(std::size_t index, std::size_t handle) requires sessionEnabled {
+		bool restored = true;
+		if constexpr (qualityOfServiceTwoEnabled) {
+			sessionStore.ForEachInbound(handle, [this, index, &restored](uint16 packetIdentifier) {
+				if (!restored) {
+					return;
+				}
+
+				std::size_t position = FindFreeInbound(index);
+				if (position == inFlightPerClient) {
+					restored = false;
+					return;
+				}
+
+				slots[index].inbound.identifiers[position] = packetIdentifier;
+			});
+		}
+
+		return restored;
+	}
+
+
+	// Frees what a restore put in a slot: its pool entries and its inbound identifiers. The slot's own tables are the ones of the connection.
+	void RollbackSession(std::size_t index) requires sessionEnabled {
+		subscriptions.RemoveSlot(index);
+		ClearInbound(index);
+	}
+
+
+	// Stores a subscription of a connection that is attached to a session, or replaces its grant (MQTT-3.8.4-3). A connection with no stored session
+	// has nothing to store, so it returns true. It returns false when the store refuses, and the caller then gives the filter 0x80.
+	bool StoreSubscription(std::size_t index, std::string_view filter, QualityOfService granted) requires sessionEnabled {
+		const BrokerSessionAttachment<sessionEnabled>& attachment = slots[index].attachment;
+		if (!attachment.attached) {
+			return true;
+		}
+
+		return sessionStore.AddSubscription(attachment.handle, filter, granted) == ResultStatus::ok;
+	}
+
+
+	// A filter that the store refused gets 0x80 (section 3.8.4). It is removed from the pool and from the store, so the two agree, and it is counted in
+	// subscribeRefusals. The filter may have an entry from an earlier grant, which the store may still hold, so both are removed.
+	uint8 RefuseStoredSubscription(std::size_t index, std::string_view filter) requires sessionEnabled {
+		statistics.subscribeRefusals++;
+		subscriptions.RemoveFilter(index, filter);
+		RemoveStoredSubscription(index, filter);
+		return static_cast<uint8>(SubscribeReturnCode::Failure);
+	}
+
+
+	// Removes a subscription from the stored session of an attached connection.
+	void RemoveStoredSubscription(std::size_t index, std::string_view filter) requires sessionEnabled {
+		const BrokerSessionAttachment<sessionEnabled>& attachment = slots[index].attachment;
+		if (attachment.attached) {
+			sessionStore.RemoveSubscription(attachment.handle, filter);
+		}
+	}
+
+
+	// Holds a new QoS 2 identifier of an attached connection in the store (BrokerSessionStore.h, rule 8). It returns false when the store is full, and the
+	// caller closes the connection as a full inbound table is closed, before anything is routed.
+	bool HoldStoredInbound(std::size_t index, uint16 packetIdentifier) requires sessionEnabled {
+		const BrokerSessionAttachment<sessionEnabled>& attachment = slots[index].attachment;
+		if (!attachment.attached) {
+			return true;
+		}
+
+		return sessionStore.HoldInbound(attachment.handle, packetIdentifier) == ResultStatus::ok;
+	}
+
+
+	// Releases a QoS 2 identifier of an attached connection, when its PUBREL frees it.
+	void ReleaseStoredInbound(std::size_t index, uint16 packetIdentifier) requires sessionEnabled {
+		const BrokerSessionAttachment<sessionEnabled>& attachment = slots[index].attachment;
+		if (attachment.attached) {
+			sessionStore.ReleaseInbound(attachment.handle, packetIdentifier);
 		}
 	}
 
@@ -1414,6 +1680,13 @@ private:
 				return;
 			}
 
+			if constexpr (sessionEnabled) {
+				if (!HoldStoredInbound(index, identifier)) {
+					CloseSlot(index, CloseCause::inboundFull);
+					return;
+				}
+			}
+
 			slots[index].inbound.identifiers[freePosition] = identifier;
 			if (AcceptPublish(index, publish)) {
 				statistics.messagesAcceptedAtQualityTwo++;
@@ -1449,6 +1722,9 @@ private:
 			std::size_t position = FindInbound(index, identifier);
 			if (position != inFlightPerClient) {
 				slots[index].inbound.identifiers[position] = 0U;
+				if constexpr (sessionEnabled) {
+					ReleaseStoredInbound(index, identifier);
+				}
 			}
 
 			ResultStatus status = SendPublishResponse(index, PacketType::PublishComplete, identifier);
@@ -1802,6 +2078,12 @@ private:
 
 		typename SubscriptionPoolType::Entry* existing = subscriptions.FindEntry(index, filter);
 		if (existing != nullptr) {
+			if constexpr (sessionEnabled) {
+				if (!StoreSubscription(index, filter, granted)) {
+					return RefuseStoredSubscription(index, filter);
+				}
+			}
+
 			subscriptions.SetGranted(*existing, granted);
 			return static_cast<uint8>(granted);
 		}
@@ -1810,6 +2092,13 @@ private:
 		if (entry == nullptr) {
 			statistics.subscribeRefusals++;
 			return static_cast<uint8>(SubscribeReturnCode::Failure);
+		}
+
+		if constexpr (sessionEnabled) {
+			if (!StoreSubscription(index, filter, granted)) {
+				statistics.subscribeRefusals++;
+				return static_cast<uint8>(SubscribeReturnCode::Failure);
+			}
 		}
 
 		subscriptions.Store(*entry, index, filter, granted);
@@ -1832,6 +2121,9 @@ private:
 		UnsubscribePacket unsubscribe = decoded.Value();
 		for (std::string_view filter : unsubscribe.filters) {
 			subscriptions.RemoveFilter(index, filter);
+			if constexpr (sessionEnabled) {
+				RemoveStoredSubscription(index, filter);
+			}
 		}
 
 		UnsubscribeAcknowledgePacket acknowledge{ unsubscribe.packetIdentifier };
@@ -1937,6 +2229,11 @@ private:
 		}
 
 		subscriptions.RemoveSlot(index);
+		if constexpr (sessionEnabled) {
+			// The store keeps the session of a Clean Session 0 connection after the close (MQTT-3.1.2-4). Only the attachment is dropped here.
+			slot.attachment.attached = false;
+		}
+
 		ClearInFlight(index);
 		ClearInbound(index);
 		slot.keepAliveSeconds = 0U;

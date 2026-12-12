@@ -16,6 +16,7 @@ Header: `#include <Protocols/Network/Mqtt/Broker.h>`, with `BrokerBuilder.h` for
 - [Retained Messages](#retained-messages)
 - [Will Messages](#will-messages)
 - [Authentication and Authorization](#authentication-and-authorization)
+- [Sessions](#sessions)
 - [The Application Side](#the-application-side)
 - [Statistics](#statistics)
 - [A Complete Example](#a-complete-example)
@@ -148,7 +149,7 @@ The rules of the CONNECT handshake follow MQTT 3.1.1 section 3.1, and the order 
 
 **Assigned identifiers.** The text is `auto-` followed by the decimal number of a counter, which starts at 1 and is increased by one for each try. A number whose text a connected client already holds is skipped. The counter is deterministic and uses no randomness. Two empty identifiers therefore get `auto-1` and `auto-2`. The text is at most 15 bytes, within the 23-byte minimum. A client cannot choose an identifier that begins with `auto-` (see the CONNECT rules), so no client takes over an assigned one or gets its namespace under `TopicPrefixAuthorizer`.
 
-**Session Present.** Session Present is 0 for every accepted connection in this part (section 3.2.2.2), and that includes a connection with Clean Session 0. The broker stores no session state, so it has nothing to report. The session store module changes this.
+**Session Present.** Session Present is 0 for every accepted connection of a broker without `SessionStore<Store>()`, and that includes a connection with Clean Session 0: the broker stores no session state, so it has nothing to report (section 3.2.2.2). With a session store that keeps sessions, the rule is the one of [Sessions](#sessions).
 
 **Connect timeout.** A connection that has not sent CONNECT within `ConnectTimeout` is closed. The spec says "a reasonable amount of time" and gives no number (section 3.1.4, step 1), so the default of 10 seconds is the broker's choice.
 
@@ -177,7 +178,7 @@ A filter that is identical to one of the client's own entries replaces that entr
 
 **Freeing the entries.** The entries of a client are freed when its slot closes, for any reason. A takeover frees them too, and a client that connects later starts with none.
 
-**Clean Session 0.** A Clean Session 0 connection has no stored session in this part, so its subscriptions live only while it is connected. Section 3.1.2.4 gives the rule that the session store module will implement: the state of a Clean Session 0 client is kept for a later connection. Until that module exists, the state is not kept.
+**Clean Session 0.** Without a session store, a Clean Session 0 connection has no stored session, so its subscriptions live only while it is connected. With a store that keeps sessions, the subscriptions are kept for the next connection (see [Sessions](#sessions)).
 
 ## Routing
 
@@ -529,6 +530,94 @@ using Broker = Mqtt::Broker<+[] {
 
 A user's own policy is a class with the members of its concept, and it is checked with `static_assert`, as the example above does. The statistics of the two modules are in the table of [Statistics](#statistics).
 
+## Sessions
+
+A session store keeps the state of the Clean Session 0 clients between their connections (MQTT 3.1.1 sections 3.1.2.4, 3.2.2.2, 4.1 and 4.3.3). It is a concept of its own, in `BrokerSessionStore.h`, and the broker holds it by value, as it holds the retained store. The default is `NoBrokerSessionStore`, which keeps nothing and costs nothing. `SessionStore<Store>()` chooses a store that keeps sessions. `MemoryBrokerSessionStore.h` is the RAM store.
+
+**The concept.** A store is a type with `static constexpr bool keepsSession`. With `keepsSession` true, it also has these members. A session is named by a handle, which is valid until its `Discard`:
+
+- `Find(clientIdentifier)`, the handle of the session of an identifier, or nothing.
+- `Create(clientIdentifier)`, an empty session. It returns `filled` when the store is full.
+- `Discard(session)`, which frees the session and everything it holds.
+- `AddSubscription(session, filter, granted)` and `RemoveSubscription(session, filter)`, with `ForEachSubscription(session, visit)` to read them back.
+- `HoldInbound(session, packetIdentifier)`, `ReleaseInbound(session, packetIdentifier)`, `IsInboundHeld(session, packetIdentifier)` and `ForEachInbound(session, visit)` for the QoS 2 identifiers that were received and whose PUBREL has not come (section 4.3.3).
+
+The rules are numbered in `BrokerSessionStore.h`. The main ones are these. A session is kept per Client Identifier, and `Create` never returns a handle that is in use. A replacement of a filter keeps its place in the order of `ForEachSubscription`. A store that survives a reboot keeps everything above, and the broker finds each session again with `Find`. `ForEachInbound` is one member more than the list of issue #163, since the broker restores the held identifiers with it.
+
+**`MemoryBrokerSessionStore`** keeps its sessions in fixed arrays, with no heap and no exception:
+
+The template is `MemoryBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength>`, where the last argument is 23 when it is left out.
+
+Its size, in bytes, on a 64-bit host with GCC 15:
+
+| Store | Size |
+|-------|------|
+| `MemoryBrokerSessionStore<1U, 1U, 8U, 1U>` | 72 |
+| `MemoryBrokerSessionStore<2U, 4U, 32U, 2U>` | 480 |
+| `MemoryBrokerSessionStore<4U, 8U, 32U, 2U>` | 1728 |
+
+A broker with a store that keeps sessions is 16 bytes larger per slot, for the attachment of its connection, and 16 bytes larger in `Statistics`. A broker without one is the same size as before the module.
+
+**The CONNECT matrix.** The checks of section 3.1.4 come first, as in [Connections](#connections), and the takeover follows (MQTT-3.1.4-2). Then the session is attached:
+
+| Clean Session | Stored session | Result | Session Present |
+|---------------|----------------|--------|-----------------|
+| 1 | none | accepted | 0 (MQTT-3.2.2-1) |
+| 1 | yes | accepted, and the stored session is discarded (MQTT-3.1.2-6) | 0 |
+| 0 | yes | accepted, the subscriptions and held QoS 2 identifiers are restored | 1 (MQTT-3.2.2-2) |
+| 0 | none | accepted, an empty session is created | 0 (MQTT-3.2.2-3) |
+| 0 | yes, the pool or the inbound table has no room | CONNACK 0x03, the stored session is kept | not sent |
+| 0 | none, the store is full | CONNACK 0x03, nothing is created | not sent |
+
+A refused restore frees the pool entries that it made, and the store is only read, so the stored session is unchanged. It counts in `sessionsRefused` and in `refused`. An empty Client Identifier with Clean Session 0 is still CONNACK 0x02, before the store is looked at (MQTT-3.1.3-8).
+
+**While connected.** The pool is still the routing source. The store mirrors it for a Clean Session 0 client: a SUBSCRIBE grant is added to the stored session, and an UNSUBSCRIBE removes the filter there. A store that refuses a grant gives that filter 0x80, and removes it from the pool and from the store, so the two agree. A QoS 2 identifier is held in the store as the slot takes it, and released at its PUBREL. A store that is full for a held identifier closes the connection, counted in `closedByInboundFull`, before anything is routed.
+
+**Close.** A Clean Session 0 connection frees its pool entries as at any close, and its stored session stays (MQTT-3.1.2-4). A Clean Session 1 connection stores nothing. A DISCONNECT and a takeover are not errors, and the session behaves as in the table above.
+
+**Statistics.** With a store that keeps sessions: `sessionsResumed`, `sessionsCreated`, `sessionsDiscarded` and `sessionsRefused`, as the comment of `Broker.h` gives them.
+
+**The application** reaches the store with `GetSessionStore()`, for example to persist it. It changes the store only while no Clean Session 0 connection is up, since the broker's mirror of a connected client is not updated by such a change.
+
+**What part B adds.** Part A keeps the sessions' subscriptions and QoS 2 identifiers, and no message. Part B adds the messages of the session: an offline queue for a Clean Session 0 client while it is away, copies of the payloads, and the resend of section 4.4 (MQTT-4.4.0-1). Until then, a QoS 1 or QoS 2 message in flight is forgotten when its connection closes.
+
+**Example.** A broker that keeps the sessions of its Clean Session 0 clients, and a check that a client has one:
+
+```cpp
+#include <Adapter/SocketListenerAdapter.h>
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/MemoryBrokerSessionStore.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <string_view>
+
+
+// The clock of the broker, in milliseconds, as in the example above.
+inline uint32 SessionMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// Four sessions, each with up to eight subscriptions of 32 bytes and two held QoS 2 identifiers.
+using Broker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&SessionMs>()
+		.MaxClients(4U)
+		.Subscriptions(8U, 32U)
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 2U)
+		.SessionStore<Mqtt::MemoryBrokerSessionStore<4U, 8U, 32U, 2U>>();
+}>;
+
+
+// Whether the client has a stored session, which a Clean Session 0 client keeps across its connections.
+inline bool HasStoredSession(Broker& broker, std::string_view clientIdentifier) {
+	return broker.GetSessionStore().Find(clientIdentifier).has_value();
+}
+```
+
 ## The Application Side
 
 **SetMessageHandler.** `SetMessageHandler(handler)` sets the handler that sees every PUBLISH a client sends. The handler is a `Callback::Function<void(const Broker::Message&)>`, with the same rules as the client's handlers: a function, or a lambda that captures no object that owns a resource. The handler is called after the PUBLISH is accepted and its PUBACK is written, and before the message is routed. An empty handler sees nothing.
@@ -700,7 +789,7 @@ The handler does the reaction, and the application's `Publish` sends the reading
 
 The broker core is the first part of issue #163. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- QoS 1 and QoS 2 across a reconnect: the resend of section 4.4 for a Clean Session 0 client, which needs the session store below. Within one connection, a message in flight is not sent again, as [Quality of Service](#quality-of-service) describes.
-- The session store, with persistent sessions and the offline queue.
+- Part B of the session store: the offline queue of a Clean Session 0 client, the copies of the payloads, and the resend of section 4.4 across a reconnect. Part A, the subscriptions and the QoS 2 identifiers that a session keeps, is done ([Sessions](#sessions)). Within one connection, a message in flight is not sent again, as [Quality of Service](#quality-of-service) describes.
+- A store of the sessions in flash, which a user writes against `BrokerSessionStore.h`, and the persistence of the store across a reboot.
 - MQTT 5.0 clients, and shared subscriptions.
 - `$SYS` statistics, a WebSocket listener and an EBDB session store.
