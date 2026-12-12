@@ -6,8 +6,8 @@
 // QoS 1, the incoming QoS 1 messages, and Flush. With the module off it costs nothing. QoS 2 is the module of QualityOfService(ExactlyOnce,
 // inFlight) (MQTT 3.1.1 section 4.3.3): the PUBLISH at QoS 2 with its PUBREC, PUBREL and PUBCOMP, the subscriptions at QoS 2, and the incoming
 // QoS 2 messages. It is built on the QoS 1 module, and it costs nothing without it. The state of the QoS 1 and QoS 2 messages is kept through
-// the session store of ClientSessionStore.h, which is ConnectionSessionStore for now. The will and the session resume come in later parts, with
-// their own builder methods.
+// the session store of ClientSessionStore.h: ConnectionSessionStore by default, or the caller's own store (SessionStore<Store>()). The will and
+// the session resume come in later parts, with their own builder methods.
 //
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
@@ -49,6 +49,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 
 namespace Mqtt {
@@ -122,7 +123,7 @@ private:
 	using TransportType = typename BuilderType::TransportType;
 
 	static constexpr BuilderType builder = build();
-	static constexpr bool checked = BuilderType::Check();
+	static constexpr bool checked = builder.Check();
 	static_assert(checked, "MQTT: the client builder was not checked");
 
 	static constexpr ClientSettings settings = builder.GetSettings();
@@ -143,9 +144,10 @@ private:
 	// default store only.
 	static constexpr std::size_t inboundCount = qualityTwoBuilt ? inFlightCount : 0U;
 
-	// The session store of the client, sized from the QualityOfService. A store that keeps the session is refused until the session resume is
-	// built, since this client does not resume a session yet.
-	using SessionStoreType = ConnectionSessionStore<inFlightCount, inboundCount>;
+	// The session store of the client: the caller's own (SessionStore<Store>()), or else the default, sized from the QualityOfService. A store
+	// that keeps the session is refused until the session resume is built, since this client does not resume a session yet.
+	using SessionStoreType = std::conditional_t<std::is_void_v<typename BuilderType::SessionStoreType>, ConnectionSessionStore<inFlightCount, inboundCount>,
+		typename BuilderType::SessionStoreType>;
 	static_assert(ClientSessionStore<SessionStoreType>, "MQTT: the session store must satisfy Mqtt::ClientSessionStore");
 	static_assert(!SessionStoreType::keepsSession, "MQTT: a session store that keeps the session needs the session resume, which a later part adds");
 

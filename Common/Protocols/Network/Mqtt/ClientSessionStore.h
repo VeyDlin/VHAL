@@ -60,6 +60,10 @@
 //   };
 //
 //   static_assert(Mqtt::ClientSessionStore<FlashSessionStore>);
+//
+// The store is given to the client by the builder's SessionStore<Store>() (ClientBuilder.h). With a store of its own, the builder's
+// QualityOfService() inFlight argument is ignored: the store's own capacity rules apply. A store of its own is used only by the QoS 1 and
+// QoS 2 modules, so QualityOfService() must be above AtMostOnce, or the build fails.
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
