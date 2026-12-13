@@ -5,6 +5,8 @@
 #include <DemoRingStore/DemoRingStore.h>
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 #include <DemoRingStoreDownload/DemoRingStoreDownload.h>
+#elif defined(VHAL_TIMING_TEST)
+#include <DemoTimingTest/DemoTimingTest.h>
 #else
 #include <DemoNor/DemoNor.h>
 #endif
@@ -26,6 +28,9 @@ void Application::Init() {
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 	// The ring store download runs until the board is reset.
 	DemoRingStoreDownload::Run();
+#elif defined(VHAL_TIMING_TEST)
+	// The timing self-test runs once. With VHAL_TIMING_TEST_WDT it ends in a watchdog reset.
+	DemoTimingTest::Run();
 #else
 	DemoNor::Run();
 #endif
