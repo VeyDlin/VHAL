@@ -1,11 +1,12 @@
 #include <Application.h>
-#include <DemoNor/DemoNor.h>
 #if defined(VHAL_BENCH_USB)
 #include <DemoUsbBench/DemoUsbBench.h>
-#elif defined(VHAL_RECORD_LOG)
-#include <DemoRecordLog/DemoRecordLog.h>
-#elif defined(VHAL_LOG_DOWNLOAD)
-#include <DemoLogDownload/DemoLogDownload.h>
+#elif defined(VHAL_RING_STORE)
+#include <DemoRingStore/DemoRingStore.h>
+#elif defined(VHAL_RING_STORE_DOWNLOAD)
+#include <DemoRingStoreDownload/DemoRingStoreDownload.h>
+#else
+#include <DemoNor/DemoNor.h>
 #endif
 
 
@@ -19,12 +20,12 @@ void Application::Init() {
 #if defined(VHAL_BENCH_USB)
 	// The USB bench runs until the board is reset; its main loop sleeps when there is no work.
 	DemoUsbBench::Run(status);
-#elif defined(VHAL_RECORD_LOG)
-	// The record log target runs its phases once.
-	DemoRecordLog::Run();
-#elif defined(VHAL_LOG_DOWNLOAD)
-	// The log download runs until the board is reset.
-	DemoLogDownload::Run();
+#elif defined(VHAL_RING_STORE)
+	// The ring store target runs its phases once.
+	DemoRingStore::Run();
+#elif defined(VHAL_RING_STORE_DOWNLOAD)
+	// The ring store download runs until the board is reset.
+	DemoRingStoreDownload::Run();
 #else
 	DemoNor::Run();
 #endif

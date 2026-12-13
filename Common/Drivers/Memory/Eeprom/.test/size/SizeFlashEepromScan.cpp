@@ -3,10 +3,10 @@
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>
-#include "../../../FlashLog/.test/size/SizeAdapter.h"
+#include "../../../../../Utilities/Database/KeyValueStore/.test/size/SizeAdapter.h"
 
-// FlashEeprom with the scan lookup, over the flash log over the internal flash: Init, a write that merges a chunk, and a read. The
-// emulation's cost is this probe minus the log probe.
+// FlashEeprom with the scan lookup, over the key-value store over the internal flash: Init, a write that merges a chunk, and a read. The
+// emulation's cost is this probe minus the store probe.
 
 
 uint64 SizeRun(const uint8* data, std::size_t length) {

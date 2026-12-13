@@ -1,6 +1,6 @@
-# Measures what FlashEeprom costs over the flash log over the MCU flash on a Cortex-M0+ and a Cortex-M4 at -Os, in bytes of text and RAM.
-# The internal flash alone is the base. The log row is the log's probe minus that base, and the two emulation rows are each probe minus
-# the log probe, so each shows the cost of the emulation on top of the log: scan keeps no RAM, mirror keeps Capacity bytes.
+# Measures what FlashEeprom costs over the key-value store over the MCU flash on a Cortex-M0+ and a Cortex-M4 at -Os, in bytes of text and RAM.
+# The internal flash alone is the base. The store row is the store's probe minus that base, and the two emulation rows are each probe minus
+# the store probe, so each shows the cost of the emulation on top of the store: scan keeps no RAM, mirror keeps Capacity bytes.
 #
 # The script prints a markdown table and the toolchain. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent or
 # older than GCC 14. It fails when a program does not build. The adapter is a stub, so the probes need no vendor HAL.
@@ -18,22 +18,22 @@ endif()
 file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
-# The shim of the flash log probes comes first, so the umbrella header is the stand-in of that folder and not the port's.
+# The shim of the key-value store probes comes first, so the umbrella header is the stand-in of that folder and not the port's.
 set(vhalSizeIncludes
-  -I "${VHAL_ROOT}/Common/Drivers/Memory/FlashLog/.test/size/shim"
+  -I "${VHAL_ROOT}/Common/Utilities/Database/KeyValueStore/.test/size/shim"
   -I "${VHAL_ROOT}/Common"
   -I "${VHAL_ROOT}/Periphery")
 
 set(flashEepromCpus cortex-m4 cortex-m0plus)
-set(flashEepromProbes SizeInternal SizeFlashEepromLog SizeFlashEepromScan SizeFlashEepromMirror)
+set(flashEepromProbes SizeInternal SizeFlashEepromStore SizeFlashEepromScan SizeFlashEepromMirror)
 set(flashEepromRows
-  "SizeFlashEepromLog|SizeInternal|FlashGroupLog<8> over InternalFlash, on top of the flash"
-  "SizeFlashEepromScan|SizeFlashEepromLog|FlashEeprom scan, on top of the log"
-  "SizeFlashEepromMirror|SizeFlashEepromLog|FlashEeprom mirror, on top of the log")
+  "SizeFlashEepromStore|SizeInternal|KeyValueStore<8> over InternalFlash, on top of the flash"
+  "SizeFlashEepromScan|SizeFlashEepromStore|FlashEeprom scan, on top of the store"
+  "SizeFlashEepromMirror|SizeFlashEepromStore|FlashEeprom mirror, on top of the store")
 
 vhalSizeTable(
   "FlashEeprom"
-  "The cost of the flash EEPROM over the flash log at -Os, in bytes."
+  "The cost of the flash EEPROM over the key-value store at -Os, in bytes."
   "${flashEepromCpus}"
   "${flashEepromProbes}"
   "${flashEepromRows}"

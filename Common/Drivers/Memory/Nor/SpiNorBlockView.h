@@ -6,13 +6,13 @@
 
 
 // A view of a SPI NOR whose erase unit is a 32 KB or a 64 KB block. The part keeps its 4 KB sector and its block erases; the view
-// reports blockBytes as the eraseSize, so a user of IRawFlash (the record log, for one) lays its erase units on the blocks. Erase
+// reports blockBytes as the eraseSize, so a user of IRawFlash (the ring store, for one) lays its erase units on the blocks. Erase
 // starts the block erase of the part (EraseBlock32 or EraseBlock64) and needs the address to start a block. Every other call forwards
 // to the part unchanged, so its results, and its refusals, are the part's.
 //
 //   SpiNor<Address3> flash(bus, config);
 //   SpiNorBlockView<SpiNor<Address3>, 65536> view(flash);
-//   RecordLog::Log<Sample, SampleTime> log(view, RecordLog::Region{ 0, 16 });
+//   RingStore::Store<Sample, SampleTime> store(view, RingStore::Region{ 0, 16 });
 template <class Nor, uint32 blockBytes>
 class SpiNorBlockView : public IRawFlash {
 	static_assert(blockBytes == 32768U || blockBytes == 65536U, "SpiNorBlockView: blockBytes must be 32768 or 65536");

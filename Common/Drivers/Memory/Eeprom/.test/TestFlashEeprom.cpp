@@ -1,5 +1,5 @@
 #include <Drivers/Memory/Eeprom/FlashEeprom.h>
-#include <Drivers/Memory/FlashLog/FlashGroupLog.h>
+#include <Utilities/Database/KeyValueStore/KeyValueStore.h>
 #include <Drivers/Memory/RandomAccess/BumpAllocator.h>
 #include <Drivers/Memory/RandomAccess/Record.h>
 #include "PowerCutFlash.h"
@@ -11,7 +11,7 @@
 #include <vector>
 
 
-// Host tests of FlashEeprom over FlashGroupLog over the power-cut model. The Record<T> body of RecordTests.h runs on it, for chunk sizes 4,
+// Host tests of FlashEeprom over KeyValueStore over the power-cut model. The Record<T> body of RecordTests.h runs on it, for chunk sizes 4,
 // 8 and 64 and both lookups. A power cut at every byte of a Record<T> write leaves the value old or new. Cross-chunk writes match a
 // reference copy, the live set fits exactly at the bound of Init and no further, and the refusals hold before Init and out of range.
 
@@ -201,7 +201,7 @@ void SweepAllRules(uint32 compactingClear, uint32 compactingOnce) {
 
 
 // Writes that cross chunk edges, checked against a reference copy after every tenth write and after a reboot. The writes fill the
-// device, so the log compacts many times.
+// device, so the store compacts many times.
 template<uint32 ChunkSize, Lookup lookup>
 void TestCrossChunkWrites() {
 	PowerCutFlash flash = MakePart(RewriteRule::clearBits, 1);
@@ -297,7 +297,7 @@ void TestRefusals() {
 	FE_CHECK(eeprom.GetCapacity() == 0);
 	flash.OverrideGeometry(original);
 
-	// A part with no erase unit cannot hold a log, so Init refuses it before it writes anything.
+	// A part with no erase unit cannot hold a store, so Init refuses it before it writes anything.
 	RawFlashGeometry noErase = original;
 	noErase.eraseSize = 0;
 	flash.OverrideGeometry(noErase);
@@ -494,7 +494,7 @@ void TestSplitWrite() {
 }
 
 
-// A device whose log holds another layout refuses Init with invalidData, and writes nothing. Format then empties the log, and the device
+// A device whose store holds another layout refuses Init with invalidData, and writes nothing. Format then empties the store, and the device
 // works, and reads back after a reboot.
 template<Lookup lookup>
 void CheckForeignRefused(PowerCutFlash& flash) {
@@ -533,7 +533,7 @@ template<Lookup lookup>
 void TestForeignLayout() {
 	PowerCutFlash lengthFlash = MakePart(RewriteRule::clearBits, 1);
 	{
-		FlashGroupLog<4> foreign;
+		KeyValueStore<4> foreign;
 		FE_STATUS(foreign.Init(lengthFlash), ResultStatus::ok);
 		Bytes four(4, 0x61);
 		FE_STATUS(foreign.Write(1, std::span<const uint8>(four)), ResultStatus::ok);
@@ -542,7 +542,7 @@ void TestForeignLayout() {
 
 	PowerCutFlash keyFlash = MakePart(RewriteRule::clearBits, 1);
 	{
-		FlashGroupLog<8> foreign;
+		KeyValueStore<8> foreign;
 		FE_STATUS(foreign.Init(keyFlash), ResultStatus::ok);
 		Bytes eight(8, 0x62);
 		FE_STATUS(foreign.Write(9, std::span<const uint8>(eight)), ResultStatus::ok);

@@ -104,7 +104,7 @@ A record is the persistent data of a firmware: settings that survive power-off. 
 MRAM when those drivers exist, with no change. A PSRAM works too, and costs nothing, but it does not survive power-off.
 
 NOR flash is not a target. A write to NOR flash can clear bits but not set them, so a record needs an erase first, and the erase unit
-is larger than the record. Records in flash come from the flash log store of #24, not from `Record<T>`.
+is larger than the record. Records in flash come from the key-value store of #24, not from `Record<T>`.
 
 ## Layout
 

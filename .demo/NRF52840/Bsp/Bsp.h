@@ -2,7 +2,7 @@
 #include <VHAL.h>
 #include <Adapter/Port/Nordic/NRF52/GpioAdapterNRF52.h>
 #include <Adapter/Port/Nordic/NRF52/SpiAdapterNRF52.h>
-#if defined(VHAL_BENCH_USB) || defined(VHAL_LOG_DOWNLOAD)
+#if defined(VHAL_BENCH_USB) || defined(VHAL_RING_STORE_DOWNLOAD)
 	#include <Adapter/Port/Nordic/NRF52/UsbDeviceAdapterNRF52.h>
 #endif
 
@@ -26,7 +26,7 @@ public:
 	static GpioAdapterNRF52 flashChipSelect;
 	static SpiAdapterNRF52 flashSpi;
 	static GpioAdapterNRF52 railEnable;
-#if defined(VHAL_BENCH_USB) || defined(VHAL_LOG_DOWNLOAD)
+#if defined(VHAL_BENCH_USB) || defined(VHAL_RING_STORE_DOWNLOAD)
 	// The USB device controller. The USB demos set its events through their device core; InitUsb() starts it.
 	static AUsb usbAdapter;
 #endif
@@ -40,7 +40,7 @@ public:
 	// The result of Init(). Before Init() it is noInit.
 	static ResultStatus GetInitStatus();
 
-#if defined(VHAL_BENCH_USB) || defined(VHAL_LOG_DOWNLOAD)
+#if defined(VHAL_BENCH_USB) || defined(VHAL_RING_STORE_DOWNLOAD)
 	// Enables the USBD and POWER interrupt lines and starts the USB adapter with the endpoint numbers the USB demos use. Called after Init(),
 	// before the USB device starts.
 	static ResultStatus InitUsb();
