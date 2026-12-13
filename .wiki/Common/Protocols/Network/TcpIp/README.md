@@ -379,7 +379,9 @@ A broadcast destination, the limited broadcast or the directed broadcast of the 
 
 - **Destination.** A frame whose destination MAC is neither ours nor the broadcast address is dropped. Multicast is dropped too. The check is in one function, so the UDP multicast of stage 1b-2 extends it there.
 - **EtherType.** ARP (0x0806) and IPv4 (0x0800) are handled. Any other EtherType is counted as unsupported.
-- **ARP (RFC 826).** An ARP packet whose sender pair is in the cache updates that entry, whoever the packet is for. A pair that is not in the cache is added only when the packet is for this interface. A request for our address gets a reply. A packet whose sender address is 0.0.0.0 teaches nothing.
+- **ARP (RFC 826).** An ARP packet whose sender pair is in the cache updates that entry, whoever the packet is for. A pair that is not in the cache is added only when the packet is for this interface. A request for our address gets a reply.
+- **ARP sender check (RFC 826, RFC 5227 sections 2.1.1 and 2.4).** Before any of that, a packet is dropped and counted in `arpBadSender` when its sender MAC address is a group address, the broadcast address included, or its sender address is one that no sender may claim: the limited broadcast, the directed broadcast of our subnet, multicast, class E or loopback. Such a packet is not learned and gets no reply. A sender address of 0.0.0.0 is an ARP probe (RFC 5227 section 2.1.1): it is not learned and not answered here, and it is not counted. Answering probes for our address is left to the RFC 5227 module of a later stage. A packet whose sender address is ours is an address conflict (RFC 5227 section 2.4): it is counted in `arpAddressConflicts`, and it is neither learned nor answered. The defence against a conflict is the RFC 5227 module of a later stage.
+- **ARP sender MAC.** The sender MAC of an ARP packet is not required to equal the Ethernet source MAC, because proxy ARP and bridges may differ. RFC 826 does not require it, so the reply goes to the sender MAC of the packet.
 - **IPv4 (RFC 791, RFC 1122 section 3.2.1.3).** A datagram is accepted for our address, for the limited broadcast and for the directed broadcast of our subnet. A fragment is dropped and counted, whether it is the first one or a later one.
 - **Source (RFC 1122 section 3.2.1.3).** A datagram whose source is the limited broadcast, the directed broadcast of our subnet, 0.0.0.0, multicast (224.0.0.0/4), class E (240.0.0.0/4) or loopback (127.0.0.0/8) is dropped before any protocol sees it, and counted in `framesBadSource`. So a spoofed broadcast source cannot draw a reply from the whole subnet. 0.0.0.0 is refused for now: RFC 1122 permits it only for a host learning its own address, which is the DHCP client of stage 1c, and that client will accept it for its own exchange and no other datagram.
 - **ICMP (RFC 792, RFC 1122 section 3.2.2.6).** An Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our address to the source MAC address of the request's frame. An Echo Request to a broadcast address is not answered, as RFC 1122 section 3.2.2.6 allows, and neither is one from a broadcast or multicast source MAC. An Echo Reply that reaches the host is counted as ignored. Any other ICMP type is counted as ignored.
@@ -398,7 +400,7 @@ A frame or packet that fails its codec is counted by its cause: a bad checksum, 
 
 ### Statistics
 
-With `Statistics()`, the interface counts 14 events in an `InterfaceStatistics`: `framesReceived`, `framesNotForUs`, `framesMalformed`, `framesBadChecksum`, `framesFragment`, `framesUnsupported`, `framesBadSource`, `arpRequestsSent`, `arpRepliesSent`, `arpRequestsReceived`, `arpRepliesReceived`, `echoRepliesSent`, `icmpIgnored` and `pendingPacketsDropped`. The gratuitous ARP of `SetAddress()` counts in `arpRequestsSent`.
+With `Statistics()`, the interface counts 16 events in an `InterfaceStatistics`: `framesReceived`, `framesNotForUs`, `framesMalformed`, `framesBadChecksum`, `framesFragment`, `framesUnsupported`, `framesBadSource`, `arpRequestsSent`, `arpRepliesSent`, `arpRequestsReceived`, `arpRepliesReceived`, `arpBadSender`, `arpAddressConflicts`, `echoRepliesSent`, `icmpIgnored` and `pendingPacketsDropped`. The gratuitous ARP of `SetAddress()` counts in `arpRequestsSent`.
 
 ### Size
 
@@ -406,9 +408,9 @@ The interface holds one transmit-sized buffer, `frameBuffer`, and one copy of th
 
 | Target | Interface without Statistics() | Statistics() adds | With Statistics() |
 |--------|-------------------------------|-------------------|-------------------|
-| 64-bit host (`TestInterfaceStatistics`) | 3176 bytes | 56 bytes | 3232 bytes |
-| Cortex-M4 (`size/Size.cmake`) | RAM 3160 bytes, text 3682 bytes | RAM 56 bytes, text 228 bytes | RAM 3216 bytes, text 3910 bytes |
-| Cortex-M0+ (`size/Size.cmake`) | RAM 3160 bytes, text 4058 bytes | RAM 56 bytes, text 256 bytes | RAM 3216 bytes, text 4314 bytes |
+| 64-bit host (`TestInterfaceStatistics`) | 3176 bytes | 64 bytes | 3240 bytes |
+| Cortex-M4 (`size/Size.cmake`) | RAM 3160 bytes, text 3746 bytes | RAM 64 bytes, text 236 bytes | RAM 3224 bytes, text 3982 bytes |
+| Cortex-M0+ (`size/Size.cmake`) | RAM 3160 bytes, text 4118 bytes | RAM 64 bytes, text 260 bytes | RAM 3224 bytes, text 4378 bytes |
 
 The text is the cost of the interface over a baseline that drives the same fake link with no interface, at `-Os` with the ARM compiler; the RAM is the data and bss of the interface object, which the size programs hold as a global. The host sizes are pinned by `TestInterfaceStatistics`, and the Cortex sizes are the limits of `size/Size.cmake`, so a change that grows either one fails the test.
 
@@ -534,5 +536,6 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, and a transmit buffer outside its range |
 | `TestInterfaceSource` | Each forbidden source class (limited and directed broadcast, 0.0.0.0, multicast, class E, loopback) dropped and counted, and a unicast source still answered |
 | `TestInterfaceReplies` | An echo from a host outside the cache answered at once to its MAC, with no ARP and no pending slot, and the replies not displacing the queued sends |
+| `TestInterfaceArpSender` | Each ARP sender drop (group and broadcast MAC, the bad source classes, an address conflict, a probe) with no reply, no learning and one counter, and a valid request still answered and learned |
 | `TestHeaderEncoders` | The `EncodeHeader()` of Ethernet, IPv4, ICMP and UDP against the captured and hand-written vectors, byte-exact, and their refusals that write nothing |
 | `size` | The interface's text and RAM on a Cortex-M4 and a Cortex-M0+, without and with Statistics(), as its cost over a baseline with the same fake link |

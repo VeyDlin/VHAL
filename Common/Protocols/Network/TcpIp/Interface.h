@@ -12,6 +12,10 @@
 //   cache is added only when the packet is for this interface, the target protocol address being ours. A request for our address is answered
 //   with a reply (RFC 826, the ARP packet generation). A packet whose sender address is 0.0.0.0 teaches nothing. A learned pair releases the
 //   packets that wait for it.
+//   A packet is dropped before any of that, and counted in arpBadSender, when its sender MAC is a group address (the broadcast included), or its
+//   sender address is one that no sender may claim (the source classes of RFC 1122 section 3.2.1.3). A sender address that is ours is an
+//   address conflict (RFC 5227 section 2.4): it is counted in arpAddressConflicts and neither learned nor answered. The sender MAC is not
+//   required to equal the Ethernet source MAC, since proxy ARP and bridges may differ, and RFC 826 does not require it.
 // - IPv4 (RFC 791, RFC 1122 section 3.2.1.3): a datagram whose source is a broadcast, 0.0.0.0, multicast, class E or loopback is dropped and
 //   counted in framesBadSource, before any protocol sees it. A datagram is then accepted for our address, for the limited broadcast 255.255.255.255,
 //   and for the directed broadcast of our subnet. A fragment, a datagram with MF set or a non-zero offset (RFC 791 section 3.2), is dropped and counted.
@@ -86,6 +90,8 @@ struct InterfaceStatistics {
 	uint32 arpRepliesSent = 0U;
 	uint32 arpRequestsReceived = 0U;
 	uint32 arpRepliesReceived = 0U;
+	uint32 arpBadSender = 0U;
+	uint32 arpAddressConflicts = 0U;
 	uint32 echoRepliesSent = 0U;
 	uint32 icmpIgnored = 0U;
 	uint32 pendingPacketsDropped = 0U;
@@ -421,7 +427,28 @@ private:
 			CountStatistic(&InterfaceStatistics::arpRepliesReceived);
 		}
 
+		// A sender MAC that is a group address, the broadcast address included, is no station (RFC 826 names a unicast sender).
+		if (IsMulticast(arp.senderMacAddress)) {
+			CountStatistic(&InterfaceStatistics::arpBadSender);
+			return;
+		}
+
+		// A sender address of 0.0.0.0 is an ARP probe (RFC 5227 section 2.1.1): it teaches nothing. Answering probes for our address is
+		// the RFC 5227 module of a later stage.
 		if (arp.senderAddress.IsZero()) {
+			return;
+		}
+
+		// Another host that claims our address is an address conflict (RFC 5227 section 2.4). It is neither learned nor answered here:
+		// the conflict defence is the RFC 5227 module of a later stage.
+		if (hasAddress && arp.senderAddress == address) {
+			CountStatistic(&InterfaceStatistics::arpAddressConflicts);
+			return;
+		}
+
+		// The source classes of RFC 1122 section 3.2.1.3 that no sender may claim, as for a datagram's source.
+		if (IsBadSourceAddress(arp.senderAddress)) {
+			CountStatistic(&InterfaceStatistics::arpBadSender);
 			return;
 		}
 
