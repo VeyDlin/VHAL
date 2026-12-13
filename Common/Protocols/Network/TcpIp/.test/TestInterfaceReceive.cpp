@@ -46,8 +46,13 @@ static void BroadcastEchoRequestsAreNotAnswered() {
 
 	VHAL_CHECK_EQ(link.Inject(TcpIpInterfaceVectors::limitedBroadcastRequestToA), ResultStatus::ok);
 	host.Poll();
+	// The request is unicast at the IP layer, so A answers it. The reply goes straight to the request's source MAC, with no ARP request first
+	// (replies never use the pending queue): an Echo Reply (ICMP type 0) in IPv4 to B's MAC.
 	VHAL_CHECK_EQ(link.SentCount(), 2U);
-	ExpectSent("ARP request of A for B, which holds the reply", link, 1, TcpIpInterfaceVectors::arpRequestForB);
+	VHAL_CHECK_EQ(EtherTypeOf(link.SentFrame(1)), 0x0800U);
+	VHAL_CHECK(DestinationOf(link.SentFrame(1)) == macB);
+	VHAL_CHECK(link.SentFrame(1)[23] == 1U);
+	VHAL_CHECK(link.SentFrame(1)[34] == 0U);
 }
 
 
