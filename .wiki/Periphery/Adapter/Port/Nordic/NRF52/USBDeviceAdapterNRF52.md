@@ -77,6 +77,8 @@ An OUT DMA starts only after the host's data has arrived. Arming a transfer alon
 | 1 to 7 | EPDATA, with the endpoint's OUT bit in EPDATASTATUS (bit 16 + n) |
 | 0 | EP0DATADONE, while the last SETUP was host to device and the endpoint 0 OUT transfer is armed |
 
+An OUT endpoint of 1 to 7 takes its first packet only after `SIZE.EPOUT[n]` has been written. The port writes it when it opens the endpoint, and when it clears a halt the endpoint had, as nrfx does (`nrfx_usbd_transfer_out_drop`). Each OUT DMA moves the bytes the packet brought, which `SIZE.EPOUT[n]` holds.
+
 The arrival is kept as a flag per OUT slot. The data can arrive before the transfer is armed, and the flag waits for it. A DMA uses the flag and clears it. The flag is cleared by a bus reset, by a new SETUP (endpoint 0), by `CloseEndpoint()` and by the disable of USBD.
 
 The endpoint 0 data stage still starts with `TASKS_EP0RCVOUT`, and again after each packet while more is expected. The port expects each further packet of the stage to wait for its own EP0DATADONE (see Open Items).
@@ -127,11 +129,17 @@ No anomaly of the USBD block is named in the MDK's `nrf52_erratas.h`. The list a
 | Speed | Full |
 | Packet memory | None: OUT packets go through a 64-byte bounce buffer per endpoint (512 bytes), and an IN packet from flash through one shared 64-byte IN bounce buffer (64 bytes) |
 
+## Verified on the Board
+
+These were checked on an nRF52840 (QIAA, build code D0) with the USB benchmark firmware (`.demo/NRF52840`, target `NRF52840UsbBench`):
+
+- **Enumeration on Windows.** This covers:
+  - the multi-packet IN data stages of the descriptors, which are sent from flash through the IN bounce buffer;
+  - the status stages, completed without an event after `TASKS_EP0STATUS`;
+  - the SET_ADDRESS status, which the hardware runs.
+- **Bulk IN and OUT,** with no data error over 16 MB each way. Loopback and both directions at once also ran without error.
+
 ## Open Items for Hardware Verification
 
-The sequences above follow the nrfx driver and the register names of the MDK. The following are not verified on the board yet:
-
-- The EP0 data-stage choreography, in particular whether EP0DATADONE is raised per packet on a multi-packet IN data stage, and per packet on a multi-packet OUT data stage (the port waits for it before each OUT DMA after the first).
-- The status stages: the port completes them without waiting for an event after `TASKS_EP0STATUS`, as the nrfx driver does.
+- A multi-packet OUT data stage on endpoint 0 (the port waits for EP0DATADONE before each OUT DMA after the first). The benchmark's control OUT requests carry no data stage.
 - The remote wakeup end: the port ends the resume at the next start-of-frame.
-- The SET_ADDRESS status: the USBD writes USBADDR and runs the status stage itself. The port relies on that.

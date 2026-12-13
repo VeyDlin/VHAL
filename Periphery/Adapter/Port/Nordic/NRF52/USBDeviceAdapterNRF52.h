@@ -256,6 +256,10 @@ public:
 		slots[slot].maxPacketSize = config.maxPacketSize;
 		SetEndpointEnable(config.address, true);
 		ResetDataToggle(config.address);
+		if (!USBEndpoint::IsIn(config.address)) {
+			AcceptOut(number);
+		}
+
 		System::CriticalSection(false);
 		return ResultStatus::ok;
 	}
@@ -454,9 +458,14 @@ public:
 			return ResultStatus::notExist;
 		}
 
+		bool wasStalled = slots[slot].stalled;
 		slots[slot].stalled = false;
 		WriteEndpointStall(endpointAddress, false);
 		ResetDataToggle(endpointAddress);
+		if (wasStalled && !USBEndpoint::IsIn(endpointAddress)) {
+			AcceptOut(number);
+		}
+
 		System::CriticalSection(false);
 		return ResultStatus::ok;
 	}
@@ -763,6 +772,14 @@ private:
 	}
 
 
+	// An OUT endpoint of 1 to 7 takes its first packet only after SIZE.EPOUT[n] is written, as nrfx does when it enables an OUT
+	// endpoint or clears its halt (nrfx_usbd_transfer_out_drop). The read-back makes sure the write has reached the peripheral.
+	static void AcceptOut(uint8 number) {
+		NRF_USBD->SIZE.EPOUT[number] = 0U;
+		static_cast<void>(NRF_USBD->SIZE.EPOUT[number]);
+	}
+
+
 	// Sets or clears the halt of one endpoint in the hardware. Endpoint 0 uses TASKS_EP0STALL instead.
 	static void WriteEndpointStall(uint8 endpointAddress, bool stall) {
 		uint32 ioBit = USBEndpoint::IsIn(endpointAddress) ? USBD_EPSTALL_IO_In : USBD_EPSTALL_IO_Out;
@@ -881,7 +898,9 @@ private:
 		state.dataReady = false;
 		dmaLength = 0U;
 		NRF_USBD->EPOUT[number].PTR = static_cast<uint32>(reinterpret_cast<uintptr_t>(outBounce[number]));
-		NRF_USBD->EPOUT[number].MAXCNT = state.maxPacketSize;
+		// The DMA moves the bytes the packet brought, which SIZE.EPOUT[n] holds, as nrfx does (nrfx_usbd_epout_size_get).
+		uint32 received = NRF_USBD->SIZE.EPOUT[number];
+		NRF_USBD->EPOUT[number].MAXCNT = received < state.maxPacketSize ? received : state.maxPacketSize;
 		NRF_USBD->TASKS_STARTEPOUT[number] = USBD_TASKS_STARTEPOUT_TASKS_STARTEPOUT_Trigger;
 	}
 
