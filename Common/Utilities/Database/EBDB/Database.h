@@ -134,6 +134,10 @@ public:
 	// Bytes of workspace that OpenCursor needs.
 	inline std::size_t CursorWorkspaceBytes() const;
 
+	// The longest key and the longest value that the configuration allows (Config::maximumKeyBytes and Config::maximumValueBytes).
+	inline std::size_t MaximumKeyBytes() const;
+	inline std::size_t MaximumValueBytes() const;
+
 	// A snapshot of the last commit. Fails with ioError after a failed commit.
 	inline Result<Snapshot> OpenSnapshot();
 
@@ -300,6 +304,16 @@ inline Result<Database> Database::Open(
 
 inline std::size_t Database::CursorWorkspaceBytes() const {
 	return 2 * core->config.maximumKeyBytes;
+}
+
+
+inline std::size_t Database::MaximumKeyBytes() const {
+	return core->config.maximumKeyBytes;
+}
+
+
+inline std::size_t Database::MaximumValueBytes() const {
+	return core->config.maximumValueBytes;
 }
 
 

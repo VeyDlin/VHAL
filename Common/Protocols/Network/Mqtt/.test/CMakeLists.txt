@@ -32,6 +32,7 @@ vhal_declared(Test*.cpp
   TestBrokerSession.cpp
   TestBrokerSessionQueue.cpp
   TestBrokerSessionGuard.cpp
+  TestBrokerEbdbSessionStore.cpp
   TestBrokerSubscriptionCap.cpp
   TestBrokerInstantiation.cpp)
 
@@ -64,6 +65,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryBrokerSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/NoBrokerSessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/EbdbBrokerSessionStore.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -361,6 +363,18 @@ vhal_test(TestBrokerSessionGuard.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The broker's session store on EBDB (EbdbBrokerSessionStore.h) over an EBDB database on the fault-injecting file system: the concept at compile time, every
+# change persisted and reloaded by a second store (sessions, subscriptions, held identifiers, messages in order, last-seen times), a reboot that resumes
+# a Clean Session 0 subscriber with its subscription and its queued messages in order and Session Present 1, a reboot that resends a PUBREL for a QoS 2
+# message that waits for its PUBCOMP, a failed create that leaves no session, a failed message add that leaves RAM as it was, a failed state change that
+# sets the persistence status, a key over the database's limit and a record over its value limit, both outOfRange, and nothing written before Load.
+vhal_test(TestBrokerEbdbSessionStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common/Utilities/Database/EBDB/.test")
 
 # The per-client cap on the broker's subscription pool over FakeListener and a fake clock: a SUBSCRIBE over the cap gets 0x80 for its extra filter, an
 # identical filter replaces at the cap, an UNSUBSCRIBE frees room, each client reaches its own cap, one client at its cap does not fail another's SUBSCRIBE

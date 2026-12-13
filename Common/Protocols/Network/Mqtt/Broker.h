@@ -868,7 +868,16 @@ private:
 
 
 public:
-	explicit Broker(ListenerType& listenerRef) : listener(listenerRef) {
+	explicit Broker(ListenerType& listenerRef) requires std::is_default_constructible_v<SessionStoreType> : listener(listenerRef) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
+	}
+
+
+	// The broker with a session store of the caller's own, given by value, for a store that needs an argument to be built, such as the EBDB store
+	// (EbdbBrokerSessionStore.h). The caller loads the store first, and the broker keeps the moved store for its life, as Client does.
+	explicit Broker(ListenerType& listenerRef, SessionStoreType&& store) : listener(listenerRef), sessionStore(std::move(store)) {
 		if constexpr (sessionExpiryEnabled) {
 			expiry.lastScanMs = Now();
 		}

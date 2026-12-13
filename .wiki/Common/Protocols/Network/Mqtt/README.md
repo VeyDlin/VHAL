@@ -35,7 +35,7 @@ What exists:
 What comes next:
 
 - The rest of the client, in issue #162: MQTT 5.0. [Client](Client.md) lists it. The EBDB session store, which keeps the session across a reboot, is done ([Session Store](Client.md#session-store)).
-- The rest of the broker, in issue #163: part B of the session store (the offline queue, the payload copies and the resend of section 4.4), MQTT 5.0 clients and shared subscriptions, `$SYS` statistics, a WebSocket listener and an EBDB session store. [Broker](Broker.md) lists them.
+- The rest of the broker, in issue #163: part B of the session store (the offline queue, the payload copies and the resend of section 4.4), MQTT 5.0 clients and shared subscriptions, `$SYS` statistics, and a WebSocket listener. The EBDB session store, which keeps the sessions across a reboot, is done ([Sessions](Broker.md#sessions)). [Broker](Broker.md) lists them.
 
 Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`.
 
@@ -63,6 +63,7 @@ Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`
 | `BrokerSubscriptions.h` | The subscription pool of the broker, shared by its clients |
 | `BrokerSessionStore.h` | The `BrokerSessionStore` concept, the session store of the broker's Clean Session 0 clients |
 | `NoBrokerSessionStore.h` | `NoBrokerSessionStore`, the default store, which keeps no session |
+| `EbdbBrokerSessionStore.h` | `EbdbBrokerSessionStore`, the broker's session store on an EBDB tree, which keeps the sessions across a reboot. It includes EBDB, so only a program that names it includes EBDB |
 | `MemoryBrokerSessionStore.h` | `MemoryBrokerSessionStore`, the RAM session store with fixed arrays |
 | `Broker.h` | `Broker<build>`, the MQTT 3.1.1 broker, with its `Statistics` and `Message` |
 | `.test/` | The host tests (`Test*.cpp`) and two fakes: `FakeTransport.h` and `FakeListener.h` |
