@@ -143,7 +143,7 @@ Open `Bsp/VHALConfig.h` and configure the defines for your project. Example for 
 |---------|---------|---------|---------|
 | `VHAL_STM32_F4_UART` | `VHAL_STM32_G0_UART` | `VHAL_STM32_G4_UART` | AUART |
 | `VHAL_STM32_F4_SPI` | — | — | ASPI |
-| `VHAL_STM32_F4_I2C` | `VHAL_STM32_G0_I2C` | — | AI2C |
+| `VHAL_STM32_F4_I2C` | `VHAL_STM32_G0_I2C` | — | AI2c |
 | `VHAL_STM32_F4_TIM` | `VHAL_STM32_G0_TIM` | `VHAL_STM32_G4_TIM` | ATIM |
 | `VHAL_STM32_F4_ADC` | `VHAL_STM32_G0_ADC` | `VHAL_STM32_G4_ADC` | AADC |
 | `VHAL_STM32_F4_DAC` | `VHAL_STM32_G0_DAC` | `VHAL_STM32_G4_DAC` | ADAC |

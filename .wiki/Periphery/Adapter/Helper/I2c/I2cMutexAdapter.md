@@ -7,7 +7,7 @@ Header: `#include <Adapter/Helper/I2c/I2cMutexAdapter.h>`
 ## Usage
 
 ```cpp
-I2cMutexAdapter<AI2C> sharedI2C(&hi2c1, 100000);
+I2cMutexAdapter<AI2c> sharedI2C(&hi2c1, 100000);
 
 sharedI2C.onMutex = [](bool lock) {
     if (lock) {
@@ -67,7 +67,7 @@ When multiple RTOS threads share a single I2C bus, wrap the adapter with `I2cMut
 
 ```cpp
 // Bsp
-I2cMutexAdapter<AI2C> i2c1;
+I2cMutexAdapter<AI2c> i2c1;
 
 // Application init
 OS::Mutex i2cMutex;
