@@ -391,3 +391,8 @@ vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Com
 
 # The wiki snippet check of the broker page: the builder chain, and a complete broker over the socket listener that polls and publishes.
 vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Broker.md)
+
+# The size rows of the client and the broker, on the Cortex-M4 and the Cortex-M0+, at -Os: each row is a program over the fake transport or the
+# fake listener, minus its baseline with no MQTT. A module that is off is the core row of its kind. The limits are the measured costs, and the
+# script fails when a row grows past one, or when a row links abort or an exception (__throw_*).
+vhal_size(size/Size.cmake FORBID abort "__throw_*")
