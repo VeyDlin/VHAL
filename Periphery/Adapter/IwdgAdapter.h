@@ -5,7 +5,7 @@
 
 
 template<typename HandleType>
-class IWdgAdapter: public IAdapter {
+class IwdgAdapter: public IAdapter {
 public:
 	struct Parameters {
 		uint32 minDeadlineMs = 1000;
@@ -20,8 +20,8 @@ protected:
 
 
 public:
-	IWdgAdapter() = default;
-	IWdgAdapter(HandleType *iwdg, uint32 busClockHz): iwdgHandle(iwdg), inputBusClockHz(busClockHz) { }
+	IwdgAdapter() = default;
+	IwdgAdapter(HandleType *iwdg, uint32 busClockHz): iwdgHandle(iwdg), inputBusClockHz(busClockHz) { }
 
 
 

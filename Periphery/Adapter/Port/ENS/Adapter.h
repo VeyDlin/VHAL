@@ -29,7 +29,7 @@
 	#endif
 
 	#ifdef VHAL_ENS_001_IWDG
-		#include <Adapter/Port/ENS/001/IWdgAdapter001.h>
+		#include <Adapter/Port/ENS/001/IwdgAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_WAVEGEN

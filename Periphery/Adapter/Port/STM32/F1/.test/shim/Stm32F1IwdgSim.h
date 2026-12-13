@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the independent watchdog (IWDG) of the STM32F1 for the host tests. It has the register layout of RM0008
-// section 19.4 and the LL functions that IWdgAdapterF1.h reaches, and nothing else. Each write to the key register is recorded in
+// section 19.4 and the LL functions that IwdgAdapterF1.h reaches, and nothing else. Each write to the key register is recorded in
 // simKeyWrites, so a test can check the order of the start, reload and write-access keys. The status register is always ready
 // unless a test sets its update flags.
 #include <System/System.h>

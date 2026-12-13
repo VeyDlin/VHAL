@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/IWdgAdapter001.h>
+#include <Adapter/Port/ENS/001/IwdgAdapter001.h>
 
 
 namespace {
@@ -23,7 +23,7 @@ void ResetRegisters() {
 // deadline it was started with is still in force.
 void TestDeinitializationIsNotSupported() {
 	ResetRegisters();
-	IWdgAdapter001 wdg(CMSDK_WATCHDOG, busClockHz);
+	IwdgAdapter001 wdg(CMSDK_WATCHDOG, busClockHz);
 	VHAL_CHECK(wdg.SetParameters({ 1000 }) == ResultStatus::ok);
 	int hookCalls = 0;
 	wdg.beforePeripheryDeinitialization = [&]() -> ResultStatus { hookCalls++; return ResultStatus::ok; };
@@ -40,7 +40,7 @@ void TestDeinitializationIsNotSupported() {
 // After the refused Deinitialization, Reset still reloads the counter and SetParameters still works.
 void TestResetStillWorksAfterRefusal() {
 	ResetRegisters();
-	IWdgAdapter001 wdg(CMSDK_WATCHDOG, busClockHz);
+	IwdgAdapter001 wdg(CMSDK_WATCHDOG, busClockHz);
 	VHAL_CHECK(wdg.SetParameters({ 1000 }) == ResultStatus::ok);
 	VHAL_CHECK(wdg.Deinitialization() == ResultStatus::notSupported);
 
@@ -56,7 +56,7 @@ void TestResetStillWorksAfterRefusal() {
 void TestDestructorLeavesWatchdogArmed() {
 	ResetRegisters();
 	{
-		IWdgAdapter001 wdg(CMSDK_WATCHDOG, busClockHz);
+		IwdgAdapter001 wdg(CMSDK_WATCHDOG, busClockHz);
 		VHAL_CHECK(wdg.SetParameters({ 1000 }) == ResultStatus::ok);
 	}
 

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0IwdgSim.h>
-#include <Adapter/Port/STM32/G0/IWdgAdapterG0.h>
+#include <Adapter/Port/STM32/G0/IwdgAdapterG0.h>
 #include <cstdio>
 
 
@@ -38,7 +38,7 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 // The default configuration is the 4 divider with the reload 4095 on the 32 kHz clock: 4 x 4096 / 32000 s = 512 ms.
 void TestDefaultDeadlineIs512Ms() {
 	IWDG_TypeDef regs{};
-	IWdgAdapterG0 iwdg(&regs, 32000);
+	IwdgAdapterG0 iwdg(&regs, 32000);
 
 	EXPECT_EQ(iwdg.GetDeadlineMs(), 512);
 }
@@ -48,7 +48,7 @@ void TestDefaultDeadlineIs512Ms() {
 void TestStartWritesStartKeyThenReload() {
 	IWDG_TypeDef regs{};
 	simKeyWrites.clear();
-	IWdgAdapterG0 iwdg(&regs, 32000);
+	IwdgAdapterG0 iwdg(&regs, 32000);
 
 	iwdg.Start();
 	EXPECT(simKeyWrites.size() == 2);
@@ -59,9 +59,9 @@ void TestStartWritesStartKeyThenReload() {
 
 // The watchdog cannot be stopped. Deinitialization() returns notSupported, runs neither hook, keeps the state, and the
 // counter still runs: a reload after the call writes the reload key as before.
-class IwdgProbe : public IWdgAdapterG0 {
+class IwdgProbe : public IwdgAdapterG0 {
 public:
-	IwdgProbe(IWDG_TypeDef *iwdg, uint32 busClockHz): IWdgAdapterG0(iwdg, busClockHz) { }
+	IwdgProbe(IWDG_TypeDef *iwdg, uint32 busClockHz): IwdgAdapterG0(iwdg, busClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;

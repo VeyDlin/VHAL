@@ -1,11 +1,11 @@
 #pragma once
-#include <Adapter/IWdgAdapter.h>
+#include <Adapter/IwdgAdapter.h>
 
 
-using AIwdg = class IWdgAdapter001;
+using AIwdg = class IwdgAdapter001;
 
 
-class IWdgAdapter001 : public IWdgAdapter<CMSDK_WDT_TypeDef> {
+class IwdgAdapter001 : public IwdgAdapter<CMSDK_WDT_TypeDef> {
 private:
 	static constexpr uint32 unlockValue = 0x1ACCE551;
 	uint32 loadValue = 0;
@@ -13,8 +13,8 @@ private:
 
 
 public:
-	IWdgAdapter001() { }
-	IWdgAdapter001(CMSDK_WDT_TypeDef *wdt, uint32 busClockHz = 0):IWdgAdapter(wdt, busClockHz) { }
+	IwdgAdapter001() { }
+	IwdgAdapter001(CMSDK_WDT_TypeDef *wdt, uint32 busClockHz = 0):IwdgAdapter(wdt, busClockHz) { }
 
 
 

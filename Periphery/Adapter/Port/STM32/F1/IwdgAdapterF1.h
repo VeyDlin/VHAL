@@ -1,16 +1,16 @@
 #pragma once
-#include <Adapter/IWdgAdapter.h>
+#include <Adapter/IwdgAdapter.h>
 
 
 
-using AIwdg = class IWdgAdapterF1;
+using AIwdg = class IwdgAdapterF1;
 
 
 // The independent watchdog of the STM32F1, clocked by its 40 kHz low-speed oscillator by default (RM0008, section 7.2 and section 19).
 // The timeout is 4 x 2^PR x (RL + 1) / f (RM0008 section 19.4 and Table 96).
 // SetParameters() takes the smallest prescaler whose table maximum reaches minDeadlineMs, then the smallest reload that reaches it.
 // A minimum above the largest timeout (PR 6, RL 4095) is refused with invalidParameter and no register is written.
-class IWdgAdapterF1: public IWdgAdapter<IWDG_TypeDef> {
+class IwdgAdapterF1: public IwdgAdapter<IWDG_TypeDef> {
 private:
 	// Register values: PR selects the divider 4 x 2^PR (0 to 6), RL is the reload value (0 to 4095).
 	static constexpr uint32 maxPrescaler = 6;
@@ -23,8 +23,8 @@ private:
 
 
 public:
-	IWdgAdapterF1() { }
-	IWdgAdapterF1(IWDG_TypeDef *iwdg, uint32 busClockHz = 40000):IWdgAdapter(iwdg, busClockHz) { }
+	IwdgAdapterF1() { }
+	IwdgAdapterF1(IWDG_TypeDef *iwdg, uint32 busClockHz = 40000):IwdgAdapter(iwdg, busClockHz) { }
 
 
 

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4IwdgSim.h>
-#include <Adapter/Port/STM32/G4/IWdgAdapterG4.h>
+#include <Adapter/Port/STM32/G4/IwdgAdapterG4.h>
 #include <cstdio>
 
 
@@ -38,7 +38,7 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 // The default configuration is the 4 divider with the reload 4095 on the 32 kHz clock: 4 x 4096 / 32000 s = 512 ms.
 void TestDefaultDeadlineIs512Ms() {
 	IWDG_TypeDef regs{};
-	IWdgAdapterG4 iwdg(&regs, 32000);
+	IwdgAdapterG4 iwdg(&regs, 32000);
 
 	EXPECT_EQ(iwdg.GetDeadlineMs(), 512);
 }
@@ -48,7 +48,7 @@ void TestDefaultDeadlineIs512Ms() {
 void TestStartWritesStartKeyThenReload() {
 	IWDG_TypeDef regs{};
 	simKeyWrites.clear();
-	IWdgAdapterG4 iwdg(&regs, 32000);
+	IwdgAdapterG4 iwdg(&regs, 32000);
 
 	iwdg.Start();
 	EXPECT(simKeyWrites.size() == 2);
@@ -58,9 +58,9 @@ void TestStartWritesStartKeyThenReload() {
 
 
 // The state is readable by a derived class only: the test reads it through this probe.
-class IwdgStateProbe: public IWdgAdapterG4 {
+class IwdgStateProbe: public IwdgAdapterG4 {
 public:
-	IwdgStateProbe(IWDG_TypeDef *iwdg, uint32 busClockHz): IWdgAdapterG4(iwdg, busClockHz) { }
+	IwdgStateProbe(IWDG_TypeDef *iwdg, uint32 busClockHz): IwdgAdapterG4(iwdg, busClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;

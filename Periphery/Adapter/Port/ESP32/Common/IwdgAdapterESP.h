@@ -1,17 +1,17 @@
 #pragma once
-#include <Adapter/IWdgAdapter.h>
+#include <Adapter/IwdgAdapter.h>
 
 
-using AIwdg = class IWdgAdapterESP;
+using AIwdg = class IwdgAdapterESP;
 
 
 // IWDG interface over the ESP-IDF task watchdog (TWDT). The deadline is the TWDT timeout. Start subscribes the
 // calling task, so Reset must be called from that same task. A missed deadline triggers a panic and a reset.
-class IWdgAdapterESP : public IWdgAdapter<void> {
+class IwdgAdapterESP : public IwdgAdapter<void> {
 public:
-	IWdgAdapterESP() = default;
+	IwdgAdapterESP() = default;
 
-	~IWdgAdapterESP() {
+	~IwdgAdapterESP() {
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

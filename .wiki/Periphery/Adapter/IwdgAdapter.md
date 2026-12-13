@@ -2,13 +2,13 @@
 
 Abstract adapter for Independent Watchdog (IWDG) peripherals. Provides a hardware watchdog timer that resets the MCU if not periodically refreshed, protecting against software lockups.
 
-Header: `#include <Adapter/IWdgAdapter.h>`
+Header: `#include <Adapter/IwdgAdapter.h>`
 
 ## Template Parameter
 
 ```cpp
 template<typename HandleType>
-class IWdgAdapter : public IAdapter;
+class IwdgAdapter : public IAdapter;
 ```
 
 ## Parameters
@@ -47,7 +47,7 @@ The ENS 001 port returns `notSupported` from `Deinitialization()`. The watchdog 
 
 ## ESP32 Port
 
-`AIwdg` is `IWdgAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/IWdgAdapterESP.h`). It is not a hardware IWDG: it uses the ESP-IDF task watchdog (TWDT). `HandleType` is `void`, so the BSP declares it as `static AIwdg mcuWatchDog;` and passes no peripheral.
+`AIwdg` is `IwdgAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/IwdgAdapterESP.h`). It is not a hardware IWDG: it uses the ESP-IDF task watchdog (TWDT). `HandleType` is `void`, so the BSP declares it as `static AIwdg mcuWatchDog;` and passes no peripheral.
 
 - `SetParameters()` sets the TWDT timeout to `minDeadlineMs` and watches the idle task of every core, so a task that starves the CPU also trips it. A missed deadline panics, which resets the chip.
 - `GetDeadlineMs()` returns `minDeadlineMs` unchanged. The TWDT has no prescaler, so there is no rounding.

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1IwdgSim.h>
-#include <Adapter/Port/STM32/F1/IWdgAdapterF1.h>
+#include <Adapter/Port/STM32/F1/IwdgAdapterF1.h>
 #include <cstdio>
 
 
@@ -32,9 +32,9 @@ IWDG_TypeDef regs;
 void TestDeinitializationIsNotSupportedAndKeepsRunning() {
 	regs = IWDG_TypeDef{};
 	simKeyWrites.clear();
-	IWdgAdapterF1 iwdg(&regs);
+	IwdgAdapterF1 iwdg(&regs);
 
-	IWdgAdapterF1::Parameters parameters;
+	IwdgAdapterF1::Parameters parameters;
 	parameters.minDeadlineMs = 1000;
 	EXPECT(iwdg.SetParameters(parameters) == ResultStatus::ok);
 	iwdg.Start();

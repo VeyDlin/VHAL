@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <esp_task_wdt.h>
-#include <Adapter/Port/ESP32/Common/IWdgAdapterESP.h>
+#include <Adapter/Port/ESP32/Common/IwdgAdapterESP.h>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -63,17 +63,17 @@ bool CallsAre(const std::vector<std::string>& expected) {
 
 
 // Exposes the state the adapter keeps for its own checks.
-class IWdgProbe : public IWdgAdapterESP {
+class IwdgProbe : public IwdgAdapterESP {
 public:
-	IWdgAdapter::PeripheryState State() const {
+	IwdgAdapter::PeripheryState State() const {
 		return peripheryState;
 	}
 };
 
 
 // Brings the adapter up with the default deadline, and subscribes the running task through Start().
-void SetUpStarted(IWdgProbe& iwdg) {
-	iwdg.SetParameters(IWdgAdapter<void>::Parameters());
+void SetUpStarted(IwdgProbe& iwdg) {
+	iwdg.SetParameters(IwdgAdapter<void>::Parameters());
 	iwdg.Start();
 }
 
@@ -81,14 +81,14 @@ void SetUpStarted(IWdgProbe& iwdg) {
 // Subscribes task 0, then releases it. The watchdog stays running and the subscription is gone.
 void TestDeinitializationReleasesTheSubscribedTask() {
 	ResetDriver();
-	IWdgProbe iwdg;
+	IwdgProbe iwdg;
 	SetUpStarted(iwdg);
 	IWDG_TRUE(taskWdtStubRegistry.subscribed.size() == 1);
 	ClearCalls();
 
 	IWDG_TRUE(iwdg.Deinitialization() == ResultStatus::ok);
 	IWDG_TRUE(taskWdtStubRegistry.subscribed.empty());
-	IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::deinitialized);
+	IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::deinitialized);
 	IWDG_TRUE(taskWdtStubRegistry.running);
 	IWDG_TRUE(CallsAre({ "delete" }));
 }
@@ -97,7 +97,7 @@ void TestDeinitializationReleasesTheSubscribedTask() {
 // The release names the subscribed task, not the task that calls Deinitialization().
 void TestReleasesTheSubscribedTaskNotTheCaller() {
 	ResetDriver();
-	IWdgProbe iwdg;
+	IwdgProbe iwdg;
 	SetUpStarted(iwdg);
 	freertosCurrentTask = TaskOf(1);
 	ClearCalls();
@@ -112,17 +112,17 @@ void TestReleasesTheSubscribedTaskNotTheCaller() {
 // The before-hook runs first, with the subscription still held. The after-hook runs last, with the state already deinitialized.
 void TestHooksRunInOrder() {
 	ResetDriver();
-	IWdgProbe iwdg;
+	IwdgProbe iwdg;
 	SetUpStarted(iwdg);
 
 	iwdg.beforePeripheryDeinitialization = [&iwdg]() -> ResultStatus {
 		hookLog.push_back(taskWdtStubRegistry.subscribed.size() == 1 ? "before:held" : "before:released");
-		IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::initialized);
+		IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::initialized);
 		return ResultStatus::ok;
 	};
 	iwdg.afterPeripheryDeinitialization = [&iwdg]() -> ResultStatus {
 		hookLog.push_back(taskWdtStubRegistry.subscribed.empty() ? "after:released" : "after:held");
-		IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::deinitialized);
+		IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::deinitialized);
 		return ResultStatus::ok;
 	};
 
@@ -136,7 +136,7 @@ void TestHooksRunInOrder() {
 // A failing before-hook returns its status with the subscription and the state unchanged.
 void TestBeforeHookFailureChangesNothing() {
 	ResetDriver();
-	IWdgProbe iwdg;
+	IwdgProbe iwdg;
 	SetUpStarted(iwdg);
 	iwdg.beforePeripheryDeinitialization = []() -> ResultStatus {
 		return ResultStatus::error;
@@ -146,15 +146,15 @@ void TestBeforeHookFailureChangesNothing() {
 	IWDG_TRUE(iwdg.Deinitialization() == ResultStatus::error);
 	IWDG_TRUE(taskWdtStubRegistry.subscribed.size() == 1);
 	IWDG_TRUE(taskWdtStubRegistry.calls.empty());
-	IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::initialized);
+	IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::initialized);
 }
 
 
 // Without a Start() the adapter has no subscription to undo: notSupported, no hook, and no state change.
 void TestNotStartedReturnsNotSupported() {
 	ResetDriver();
-	IWdgProbe iwdg;
-	iwdg.SetParameters(IWdgAdapter<void>::Parameters());
+	IwdgProbe iwdg;
+	iwdg.SetParameters(IwdgAdapter<void>::Parameters());
 	iwdg.beforePeripheryDeinitialization = []() -> ResultStatus {
 		hookLog.push_back("before");
 		return ResultStatus::ok;
@@ -164,14 +164,14 @@ void TestNotStartedReturnsNotSupported() {
 	IWDG_TRUE(iwdg.Deinitialization() == ResultStatus::notSupported);
 	IWDG_TRUE(hookLog.empty());
 	IWDG_TRUE(taskWdtStubRegistry.calls.empty());
-	IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::initialized);
+	IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::initialized);
 }
 
 
 // A failed release returns error with the subscription and the state kept, so a second call finishes the job.
 void TestFailedReleaseKeepsTheSubscription() {
 	ResetDriver();
-	IWdgProbe iwdg;
+	IwdgProbe iwdg;
 	SetUpStarted(iwdg);
 	bool afterRan = false;
 	iwdg.afterPeripheryDeinitialization = [&afterRan]() -> ResultStatus {
@@ -182,12 +182,12 @@ void TestFailedReleaseKeepsTheSubscription() {
 
 	IWDG_TRUE(iwdg.Deinitialization() == ResultStatus::error);
 	IWDG_TRUE(taskWdtStubRegistry.subscribed.size() == 1);
-	IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::initialized);
+	IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::initialized);
 	IWDG_TRUE(!afterRan);
 
 	IWDG_TRUE(iwdg.Deinitialization() == ResultStatus::ok);
 	IWDG_TRUE(taskWdtStubRegistry.subscribed.empty());
-	IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::deinitialized);
+	IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::deinitialized);
 	IWDG_TRUE(afterRan);
 }
 
@@ -195,13 +195,13 @@ void TestFailedReleaseKeepsTheSubscription() {
 // SetParameters() after a release brings the adapter back, and a new Start() subscribes again.
 void TestSetParametersAfterDeinitializationWorks() {
 	ResetDriver();
-	IWdgProbe iwdg;
+	IwdgProbe iwdg;
 	SetUpStarted(iwdg);
 	IWDG_TRUE(iwdg.Deinitialization() == ResultStatus::ok);
 	ClearCalls();
 
-	IWDG_TRUE(iwdg.SetParameters(IWdgAdapter<void>::Parameters()) == ResultStatus::ok);
-	IWDG_TRUE(iwdg.State() == IWdgAdapter<void>::PeripheryState::initialized);
+	IWDG_TRUE(iwdg.SetParameters(IwdgAdapter<void>::Parameters()) == ResultStatus::ok);
+	IWDG_TRUE(iwdg.State() == IwdgAdapter<void>::PeripheryState::initialized);
 	IWDG_TRUE(taskWdtStubRegistry.running);
 	IWDG_TRUE(CallsAre({ "reconfigure" }));
 
@@ -214,14 +214,14 @@ void TestSetParametersAfterDeinitializationWorks() {
 // before Start(), and after Deinitialization().
 void TestResetWithoutSubscriptionDoesNotFeed() {
 	ResetDriver();
-	IWdgProbe notStarted;
-	notStarted.SetParameters(IWdgAdapter<void>::Parameters());
+	IwdgProbe notStarted;
+	notStarted.SetParameters(IwdgAdapter<void>::Parameters());
 	ClearCalls();
 	notStarted.Reset();
 	IWDG_TRUE(taskWdtStubRegistry.calls.empty());
 
 	ResetDriver();
-	IWdgProbe released;
+	IwdgProbe released;
 	SetUpStarted(released);
 	IWDG_TRUE(released.Deinitialization() == ResultStatus::ok);
 	ClearCalls();
@@ -234,14 +234,14 @@ void TestResetWithoutSubscriptionDoesNotFeed() {
 void TestDestructorReleasesOnlyAnInitializedAdapter() {
 	ResetDriver();
 	{
-		IWdgProbe started;
+		IwdgProbe started;
 		SetUpStarted(started);
 	}
 	IWDG_TRUE(taskWdtStubRegistry.subscribed.empty());
 
 	ResetDriver();
 	{
-		IWdgProbe neverInitialized;
+		IwdgProbe neverInitialized;
 		ClearCalls();
 	}
 	IWDG_TRUE(taskWdtStubRegistry.calls.empty());

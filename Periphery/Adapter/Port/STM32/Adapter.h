@@ -16,7 +16,7 @@
 	#endif
 
 	#ifdef VHAL_STM32_F1_IWDG
-		#include <Adapter/Port/STM32/F1/IWdgAdapterF1.h>
+		#include <Adapter/Port/STM32/F1/IwdgAdapterF1.h>
 	#endif
 
 	#ifdef VHAL_STM32_F1_I2C
@@ -94,7 +94,7 @@
 	#endif
 
 	#ifdef VHAL_STM32_F4_IWDG
-		#include <Adapter/Port/STM32/F4/IWdgAdapterF4.h>
+		#include <Adapter/Port/STM32/F4/IwdgAdapterF4.h>
 	#endif
 
 	#ifdef VHAL_STM32_F4_FLASH
@@ -160,7 +160,7 @@
 	#endif
 
 	#ifdef VHAL_STM32_G0_IWDG
-		#include <Adapter/Port/STM32/G0/IWdgAdapterG0.h>
+		#include <Adapter/Port/STM32/G0/IwdgAdapterG0.h>
 	#endif
 
 	#ifdef VHAL_STM32_G0_RNG
@@ -230,7 +230,7 @@
 	#endif
 
 	#ifdef VHAL_STM32_G4_IWDG
-		#include <Adapter/Port/STM32/G4/IWdgAdapterG4.h>
+		#include <Adapter/Port/STM32/G4/IwdgAdapterG4.h>
 	#endif
 
 	#ifdef VHAL_STM32_G4_RNG

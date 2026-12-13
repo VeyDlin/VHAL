@@ -2,9 +2,9 @@
 
 The [IWDG adapter](../../../IWDGAdapter.md) on the STM32F1 independent watchdog.
 
-Header: `#include <Adapter/Port/STM32/F1/IWdgAdapterF1.h>`
+Header: `#include <Adapter/Port/STM32/F1/IwdgAdapterF1.h>`
 
-Class: `IWdgAdapterF1`. Alias: `AIwdg`. The constructor takes the IWDG instance and the clock of its low-speed oscillator in Hz (default 40000).
+Class: `IwdgAdapterF1`. Alias: `AIwdg`. The constructor takes the IWDG instance and the clock of its low-speed oscillator in Hz (default 40000).
 
 The class is a standalone adapter: it has its own copy of the code, and the F4 adapter has its own copy too (the families are kept apart on purpose). The register map and the LL functions are the same on both families, but each copy is edited on its own.
 

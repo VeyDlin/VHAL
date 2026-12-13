@@ -35,7 +35,7 @@
 #endif
 
 #ifdef VHAL_ESP32_IWDG
-	#include <Adapter/Port/ESP32/Common/IWdgAdapterESP.h>
+	#include <Adapter/Port/ESP32/Common/IwdgAdapterESP.h>
 #endif
 
 #ifdef VHAL_ESP32_LEDC
