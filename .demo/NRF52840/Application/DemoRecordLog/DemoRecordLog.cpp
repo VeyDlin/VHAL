@@ -1,5 +1,5 @@
 #include <DemoRecordLog/DemoRecordLog.h>
-#include <BSP.h>
+#include <Bsp.h>
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include <Drivers/Memory/Nor/IC/W25Q128JV.h>
 #include <Drivers/Memory/Nor/SpiNor.h>
@@ -26,7 +26,7 @@ RttChannel<1024, 64> rtt;
 
 
 // The flash of the module: the same chip and bus as the NOR test.
-SpiFlashBus<SpiAdapterNRF52> bus(BSP::flashSpi);
+SpiFlashBus<SpiAdapterNRF52> bus(Bsp::flashSpi);
 SpiNor<Address3> flash(bus, SpiNor<Address3>::Config{ .busyTimeoutMs = 0, .chipIndex = 0, .part = &SpiNorIC::W25Q128JV });
 
 
@@ -538,8 +538,8 @@ void Run() {
 
 	SpiAdapterNRF52::Parameters parameters;
 	parameters.maxSpeedHz = flashClockMhz * 1000000U;
-	parameters.chipSelectPin = &BSP::flashChipSelect;
-	Result<uint32> set = BSP::flashSpi.SetParameters(parameters);
+	parameters.chipSelectPin = &Bsp::flashChipSelect;
+	Result<uint32> set = Bsp::flashSpi.SetParameters(parameters);
 	if (!set.IsOk()) {
 		Out() << "spi setup failed, no phase can run" << Console::endl;
 		Out() << "done" << Console::endl;

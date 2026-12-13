@@ -124,10 +124,10 @@ endif()
 vhal_target(NRF52840RecordLog
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application/DemoRecordLog
     INCLUDES
-        BSP
+        Bsp
         Application
 )
 
