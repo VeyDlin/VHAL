@@ -126,7 +126,7 @@ function runCipher(
 
 function readToolVersion(): string {
     const text: string = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
-    const parsed: unknown = Json.parse(text);
+    const parsed: unknown = JSON.parse(text);
     if (typeof parsed === "object" && parsed !== null && "version" in parsed && typeof parsed.version === "string") {
         return parsed.version;
     }

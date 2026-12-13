@@ -28,7 +28,7 @@ interface GoldenRecord {
 
 // The GetInfo answer of the C++ device with every option on (golden record 4: the FINAL of GetInfo, status 0, and its body)
 function goldenBody(index: number): Uint8Array {
-    const file: { records: GoldenRecord[] } = Json.parse(
+    const file: { records: GoldenRecord[] } = JSON.parse(
         readFileSync(path.join(import.meta.dirname, "vectors", "bootloader.json"), "utf8")
     );
     const record: GoldenRecord | undefined = file.records[index];

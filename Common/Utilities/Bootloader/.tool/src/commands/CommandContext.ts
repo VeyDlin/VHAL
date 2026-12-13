@@ -33,7 +33,7 @@ export type DeviceBody = (client: BootloaderClient, log: Log) => Promise<void>;
 
 export function toolVersion(): string {
     const text: string = readFileSync(join(import.meta.dirname, "..", "..", "package.json"), "utf8");
-    const manifest: { version: string } = Json.parse(text);
+    const manifest: { version: string } = JSON.parse(text);
 
     return manifest.version;
 }

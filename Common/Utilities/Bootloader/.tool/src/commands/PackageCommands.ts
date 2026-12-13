@@ -87,7 +87,7 @@ function addInspectCommand(program: Command): void {
             await runCommand(command, async (): Promise<void> => {
                 const pkg: FirmwarePackage = decodePackage(await readFile(file));
                 if (options.json === true) {
-                    console.log(Json.stringify(pkg.manifest, null, 4));
+                    console.log(JSON.stringify(pkg.manifest, null, 4));
                     return;
                 }
 
