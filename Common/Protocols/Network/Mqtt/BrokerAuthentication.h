@@ -219,7 +219,7 @@ private:
 			return false;
 		}
 
-		return topicOrFilter.substr(0U, prefixLength) == clientIdentifier;
+		return topicOrFilter.starts_with(clientIdentifier);
 	}
 };
 

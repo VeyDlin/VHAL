@@ -62,7 +62,9 @@ public:
 				filterEnd = filter.size();
 			}
 
-			std::string_view filterLevel = filter.substr(filterStart, filterEnd - filterStart);
+			// Built from data() and not with substr: with -fno-exceptions, substr links __throw_out_of_range_fmt, which links abort.
+			// filterStart is at most filterEnd, and filterEnd is at most size(), by the find above.
+			std::string_view filterLevel(filter.data() + filterStart, filterEnd - filterStart);
 			if (filterLevel == "#") {
 				return true;
 			}
@@ -76,7 +78,7 @@ public:
 				nameEnd = name.size();
 			}
 
-			std::string_view nameLevel = name.substr(nameStart, nameEnd - nameStart);
+			std::string_view nameLevel(name.data() + nameStart, nameEnd - nameStart);
 			if (filterLevel != "+" && filterLevel != nameLevel) {
 				return false;
 			}
@@ -108,7 +110,7 @@ private:
 				levelEnd = filter.size();
 			}
 
-			std::string_view level = filter.substr(levelStart, levelEnd - levelStart);
+			std::string_view level(filter.data() + levelStart, levelEnd - levelStart);
 			if (level.find('#') != std::string_view::npos && (level != "#" || !lastLevel)) {
 				return false;
 			}
