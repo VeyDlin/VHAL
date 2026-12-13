@@ -7,6 +7,8 @@ vhal_declared(Test*.cpp
   TestWebSocketTransport.cpp
   TestPacket.cpp
   TestConnectPacket.cpp
+  TestVersion5Properties.cpp
+  TestVersion5ConnectPackets.cpp
   TestPublishPacket.cpp
   TestSubscribePacket.cpp
   TestPacketReceiver.cpp
@@ -45,6 +47,9 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/WebSocketTransport.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Packet.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectPacket.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/ReasonCode.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/Properties.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/ConnectPackets.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PublishPacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscribePacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PacketReceiver.h"
@@ -115,6 +120,22 @@ vhal_test(TestPacket.cpp
 # CONNECT, CONNACK, PINGREQ, PINGRESP and DISCONNECT: the byte-exact encodings, the round trips, the MUST rules of the connect flags and
 # payload, the short and trailing bodies, and the refusals.
 vhal_test(TestConnectPacket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The MQTT 5.0 property codec: each data type written and read byte for byte, the Variable Byte Integer at its boundaries and the forms
+# that are refused, the validation of a property block by packet, the repeats, the cursors, the User Property view and the writer's refusals.
+vhal_test(TestVersion5Properties.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The MQTT 5.0 CONNECT, CONNACK, DISCONNECT and AUTH packets: the full packets byte for byte and back, the short forms, each value rule with
+# its status, the body cut at every length, the Encode refusals, the reason codes of each packet, and PINGREQ and PINGRESP.
+vhal_test(TestVersion5ConnectPackets.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
