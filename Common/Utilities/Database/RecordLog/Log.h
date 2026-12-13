@@ -443,7 +443,7 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
-		return ReadBytes(AddressOf(IndexOfSequence(TailSequence() + sequenceIndex), 0), sector);
+		return ReadSectorBytes(IndexOfSequence(TailSequence() + sequenceIndex), 0, sector);
 	}
 
 
@@ -549,7 +549,27 @@ private:
 
 
 	ResultStatus ReadSlot(uint32 index, uint32 slot, std::span<uint8> bytes) {
-		return ReadBytes(AddressOf(index, sectorHeaderBytes + slot * slotBytes), bytes);
+		return ReadSectorBytes(index, sectorHeaderBytes + slot * slotBytes, bytes);
+	}
+
+
+	// Reads bytes of a sector at an offset, as the log has them: the part's bytes, with the head's bytes that are still in the page
+	// buffer laid over them. Append has accepted those, and they are on the part only after the page is programmed.
+	ResultStatus ReadSectorBytes(uint32 index, uint32 offset, std::span<uint8> bytes) {
+		ResultStatus status = ReadBytes(AddressOf(index, offset), bytes);
+		if (status != ResultStatus::ok || bufferFill == 0 || index != headIndex) {
+			return status;
+		}
+
+		uint32 length = static_cast<uint32>(bytes.size());
+		uint32 begin = offset > bufferOffset ? offset : bufferOffset;
+		uint32 bufferEnd = bufferOffset + bufferFill;
+		uint32 end = offset + length < bufferEnd ? offset + length : bufferEnd;
+		if (begin < end) {
+			std::memcpy(bytes.data() + (begin - offset), pageBuffer.data() + (begin - bufferOffset), end - begin);
+		}
+
+		return ResultStatus::ok;
 	}
 
 

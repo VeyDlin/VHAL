@@ -150,6 +150,8 @@ The erase ahead is the one place where records are dropped early. When the log i
 
 `Find(fromTime, cursor)` sets a cursor to the first record whose time is at or after `fromTime`. It is a binary search over the sectors by their first times, then over the slots of the sector. An empty log gives a cursor at the end.
 
+A cursor reads what `Append` has accepted, flushed or not. The head's slots that are still in the RAM page buffer (see [Write Path](#write-path)) are read from there, and the rest of each slot from the part. A slot that straddles the start of the buffer is read partly from each. `Find` and the cursor read the head the same way, and so does `ReadSectorRaw`. Mount reads the part only, because its buffer is empty.
+
 `Cursor::Next(record)` returns:
 
 - `ok` with the record, and moves past it;
@@ -190,6 +192,7 @@ The tests are in `Common/Utilities/Database/RecordLog/.test/`, label `RecordLog`
 | `TestRecordLogFormat` | The header bytes against hand-written bytes and the reference CRC, the refusals of the header, the erased rule, the concept and the slot arithmetic |
 | `TestRecordLogWrite` | Append and read back, `Find` at, before, between and after the records, the decreasing-time refusal, the page split of a slot, the wrap-around with the dropped records counted, the raw sector reads, `Poll`, and `Format` |
 | `TestRecordLogRecovery` | `Mount` after a clean `Flush`; a power cut before each write command of a short run, and inside the program of each one; a torn slot; a damaged header |
+| `TestRecordLogPendingRead` | The cursor and `Find` read the head's records still in the page buffer: a slot straddling a page, a slot wholly in RAM, a run ending on a page boundary, each before and after `Flush`; a cursor continued after more appends |
 | `TestRecordLogTiming` | The timing of a small script by hand, and the erase-ahead overlap over 1 MB of records, paced and back to back |
 
 The power-cut sweep cuts the power before every write command of the script, and inside the program of each one at 3 byte counts. After each cut the log mounts, the records it reads are a prefix of the script that holds every record a `Flush` returned, and the log takes new records.
@@ -200,5 +203,5 @@ The power-cut sweep cuts the power before every write command of the script, and
 
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| Log, no statistics | 3916 | 404 | 4468 | 404 |
-| Log with statistics | 4264 | 452 | 4884 | 452 |
+| Log, no statistics | 3988 | 404 | 4540 | 404 |
+| Log with statistics | 4360 | 452 | 4968 | 452 |

@@ -22,10 +22,10 @@ set(vhalSizeIncludes
   -I "${VHAL_ROOT}/Common"
   -I "${VHAL_ROOT}/Periphery")
 
-set(recordLogLimit_ConfigLog_cortex-m4 3916)
-set(recordLogLimit_ConfigLog_cortex-m0plus 4468)
-set(recordLogLimit_ConfigLogStatistics_cortex-m4 4264)
-set(recordLogLimit_ConfigLogStatistics_cortex-m0plus 4884)
+set(recordLogLimit_ConfigLog_cortex-m4 3988)
+set(recordLogLimit_ConfigLog_cortex-m0plus 4540)
+set(recordLogLimit_ConfigLogStatistics_cortex-m4 4360)
+set(recordLogLimit_ConfigLogStatistics_cortex-m0plus 4968)
 
 vhalSizeTable(
   RecordLog
