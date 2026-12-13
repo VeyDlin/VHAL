@@ -26,7 +26,7 @@ const compilerArgs: string[] = [
     "-I",
     path.join(vhalDir, "Periphery"),
     path.join(simDir, "main.cpp"),
-    path.join(vhalDir, "Common", "Utilities", "Crypto", "AES", "AES.cpp"),
+    path.join(vhalDir, "Common", "Utilities", "Crypto", "Aes", "Aes.cpp"),
     "-o",
     exePath
 ];

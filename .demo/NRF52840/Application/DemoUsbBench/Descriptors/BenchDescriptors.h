@@ -1,11 +1,11 @@
 #pragma once
 #include <BenchProtocol.h>
 #include <DemoProducts.h>
-#include <Protocols/USB/Class/Vendor/UsbVendorBuilder.h>
-#include <Protocols/USB/Descriptor/Builder/UsbConfigurationBuilder.h>
-#include <Protocols/USB/Descriptor/Builder/UsbDescriptors.h>
-#include <Protocols/USB/Descriptor/MsOs20/UsbMsOs20DescriptorSet.h>
-#include <Protocols/USB/Descriptor/UsbDescriptorComposition.h>
+#include <Protocols/Usb/Class/Vendor/UsbVendorBuilder.h>
+#include <Protocols/Usb/Descriptor/Builder/UsbConfigurationBuilder.h>
+#include <Protocols/Usb/Descriptor/Builder/UsbDescriptors.h>
+#include <Protocols/Usb/Descriptor/MsOs20/UsbMsOs20DescriptorSet.h>
+#include <Protocols/Usb/Descriptor/UsbDescriptorComposition.h>
 
 
 // The descriptors of the benchmark device, written with the fluent builder. The chain runs at compile time and every array lives in

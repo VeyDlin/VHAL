@@ -195,7 +195,7 @@ The check needs the lease, so it runs after the board has been plugged in and Wi
 
 ### audio
 
-USBAudio (`1209:0006`) is a [USB Audio 1.0](../../Class/Audio/README.md) device: Windows shows a recording device and a playback device for it, bound by the
+USBAudio (`1209:0006`) is a [USB Audio 1.0](../../Class/Audio/Readme.md) device: Windows shows a recording device and a playback device for it, bound by the
 in-box driver, with no WinUSB and no INF. The steps run in order. The tone is `DemoProducts::AudioToneFrequency` (1 kHz) and the
 loopback test tone is 440 Hz, which is not in `DemoProducts` because only this check needs it.
 

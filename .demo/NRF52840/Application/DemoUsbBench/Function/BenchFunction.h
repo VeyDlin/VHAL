@@ -1,9 +1,9 @@
 #pragma once
 #include <BenchProtocol.h>
 #include <DemoUsbBench/Flash/BenchFlash.h>
-#include <Protocols/USB/Class/Vendor/VendorBulkStreamFunction.h>
-#include <Protocols/USB/Device/UsbFunction.h>
-#include <Protocols/USB/UsbProtocol.h>
+#include <Protocols/Usb/Class/Vendor/VendorBulkStreamFunction.h>
+#include <Protocols/Usb/Device/UsbFunction.h>
+#include <Protocols/Usb/UsbProtocol.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <System/System.h>
 #include <algorithm>

@@ -136,7 +136,7 @@ The alternate-setting rule for a class builder:
 
 `UsbVendorBuilder` is the vendor bulk class: one interface of class 0xFF with a bulk IN and a bulk OUT endpoint, 64-byte packets, interval 0.
 
-Each class brings its own builder, described on its page: `UsbHidBuilder` ([HID](../Class/Hid/README.md)), `UsbCdcAcmBuilder` ([CDC](../Class/Cdc/Readme.md)), `UsbMidiBuilder` ([MIDI](../Class/Midi/README.md)), `UsbMscBuilder` ([MSC](../Class/Msc/README.md)) and `UsbDfuBuilder` ([DFU](../Class/Dfu/README.md)).
+Each class brings its own builder, described on its page: `UsbHidBuilder` ([HID](../Class/Hid/Readme.md)), `UsbCdcAcmBuilder` ([CDC](../Class/Cdc/Readme.md)), `UsbMidiBuilder` ([MIDI](../Class/Midi/Readme.md)), `UsbMscBuilder` ([MSC](../Class/Msc/Readme.md)) and `UsbDfuBuilder` ([DFU](../Class/Dfu/Readme.md)).
 
 | Method | Description |
 |--------|-------------|
@@ -183,7 +183,7 @@ A function asks for WinUSB with `WinUsb()` or `WinUsb(guid)`. The builder then w
 - With more interfaces, each WinUSB function gets its own function subset, at its first interface. Only the WinUSB interfaces bind to WinUSB; the others keep their own drivers.
 - A GUID given with `WinUsb(guid)` is written as the `DeviceInterfaceGUIDs` property. Without a GUID, only the compatible ID is written.
 
-Other hosts ignore the MS OS 2.0 descriptors. See [Descriptor/MsOs20](MsOs20/README.md) for the byte layout.
+Other hosts ignore the MS OS 2.0 descriptors. See [Descriptor/MsOs20](MsOs20/Readme.md) for the byte layout.
 
 ### Runtime Serial Number
 
@@ -376,7 +376,7 @@ The fluent builder writes the USB 2.0 extension only when the chain calls `Usb2E
 
 ### Positional Example
 
-This is the descriptor set of the vendor bulk example, written with the positional builders. It has one vendor interface with a bulk IN endpoint `0x81` and a bulk OUT endpoint `0x02`, and a BOS with the Microsoft OS 2.0 platform capability. The MS OS 2.0 part is explained on the [Descriptor/MsOs20](MsOs20/README.md) page.
+This is the descriptor set of the vendor bulk example, written with the positional builders. It has one vendor interface with a bulk IN endpoint `0x81` and a bulk OUT endpoint `0x02`, and a BOS with the Microsoft OS 2.0 platform capability. The MS OS 2.0 part is explained on the [Descriptor/MsOs20](MsOs20/Readme.md) page.
 
 The example takes its VID and PID from the application, not from the library. A product uses its own VID and PID, strings and GUID. The test pair used by the bench tools is in `.tool/common/BenchProtocol.h`, for tests only. The GUID in this example is a placeholder. Generate a real one for a product.
 

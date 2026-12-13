@@ -70,7 +70,7 @@ bool Fit() {
 
 ## Measurements
 
-Cortex-M0+ and Cortex-M4F, `-Os`, text and RAM of a linked program minus the same program with no string (see the [Memory page](README.md) for the link line):
+Cortex-M0+ and Cortex-M4F, `-Os`, text and RAM of a linked program minus the same program with no string (see the [Memory page](Readme.md) for the link line):
 
 | Program | M0+ text | M0+ RAM | M4F text | M4F RAM |
 |---|---|---|---|---|

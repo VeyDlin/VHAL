@@ -1,6 +1,6 @@
 # Mass Storage Class
 
-A mass storage function: one logical unit of a block device (a RAM disk, flash, an SD card) on a USB host through the Bulk-Only Transport and the SCSI transparent command set. Windows, Linux and macOS bind their in-box drivers to the interface, so the device needs no driver of its own, and the host mounts the volume like a removable disk. The stack is tested in the host simulator only; no hardware measurement is recorded for mass storage yet (see [Host Support](../../README.md#host-support)).
+A mass storage function: one logical unit of a block device (a RAM disk, flash, an SD card) on a USB host through the Bulk-Only Transport and the SCSI transparent command set. Windows, Linux and macOS bind their in-box drivers to the interface, so the device needs no driver of its own, and the host mounts the volume like a removable disk. The stack is tested in the host simulator only; no hardware measurement is recorded for mass storage yet (see [Host Support](../../Readme.md#host-support)).
 
 Headers:
 

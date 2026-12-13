@@ -46,11 +46,11 @@ Out-of-range values are not errors: a value too large becomes infinity and one t
 
 `ParseFloat<T>` gives the correctly rounded value (round half to even) for any number of significant digits, for `float` and `double`. A text with more than 19 digits is first rounded from its first 19 digits and the next larger mantissa. When those two candidates round to the same float, that float is the result. When they do not, the text is compared exactly with the midpoint between them, so a digit far out can still decide the rounding.
 
-The exact comparison uses no heap and is `constexpr`. With GCC 15.2 its stack depth for `double` is 752 bytes at `-O2` (a 320-byte caller frame and 432 bytes in `CompareWithMidpoint`) and 784 bytes at `-Os`, measured with `-fstack-usage`. Other compilers and inlining choices give other figures. See the [README](README.md#accuracy).
+The exact comparison uses no heap and is `constexpr`. With GCC 15.2 its stack depth for `double` is 752 bytes at `-O2` (a 320-byte caller frame and 432 bytes in `CompareWithMidpoint`) and 784 bytes at `-Os`, measured with `-fstack-usage`. Other compilers and inlining choices give other figures. See the [README](Readme.md#accuracy).
 
 ### Streaming
 
-`FloatParser<T>` keeps 19 significant digits and drops the rest. A mantissa of at most 19 digits gives the correctly rounded value. A longer text is within 2 ulp of the correctly rounded value, and the largest distance seen in the tests is 1 ulp. See the [README](README.md#accuracy).
+`FloatParser<T>` keeps 19 significant digits and drops the rest. A mantissa of at most 19 digits gives the correctly rounded value. A longer text is within 2 ulp of the correctly rounded value, and the largest distance seen in the tests is 1 ulp. See the [README](Readme.md#accuracy).
 
 ---
 

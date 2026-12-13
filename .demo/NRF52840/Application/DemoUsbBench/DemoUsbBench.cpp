@@ -6,8 +6,8 @@
 #include <Drivers/Memory/Nor/IC/W25Q128JV.h>
 #include <Drivers/Memory/Nor/SpiNor.h>
 #include <Protocols/Rtt/RttChannel.h>
-#include <Protocols/USB/Descriptor/UsbSerialNumber.h>
-#include <Protocols/USB/Device/UsbDevice.h>
+#include <Protocols/Usb/Descriptor/UsbSerialNumber.h>
+#include <Protocols/Usb/Device/UsbDevice.h>
 #include <array>
 
 

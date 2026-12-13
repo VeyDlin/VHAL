@@ -1,6 +1,6 @@
 # Vendor Bulk Function
 
-A vendor-class function with one bulk IN and one bulk OUT endpoint. It is the data path for raw data between the MCU and a PC. It should need no class driver on hosts with a generic USB API (libusb, IOKit, the Android USB host API). It is verified on Windows 11 and on Linux (see [Measured Results](../../README.md#measured-results)); macOS and Android are untested. On Windows it needs the optional [MS OS 2.0 component](../../Descriptor/MsOs20/README.md) to bind WinUSB.
+A vendor-class function with one bulk IN and one bulk OUT endpoint. It is the data path for raw data between the MCU and a PC. It should need no class driver on hosts with a generic USB API (libusb, IOKit, the Android USB host API). It is verified on Windows 11 and on Linux (see [Measured Results](../../Readme.md#measured-results)); macOS and Android are untested. On Windows it needs the optional [MS OS 2.0 component](../../Descriptor/MsOs20/Readme.md) to bind WinUSB.
 
 Headers:
 
@@ -24,7 +24,7 @@ The function checks these when the host configures the device. `OnConfigured()` 
 
 Each endpoint opens with one buffer first, then is reopened with double buffering. Both single-buffered opens must succeed: any failure fails `OnConfigured()` and closes what was opened. Only the upgrade to double buffering accepts `notSupported`, which keeps the single buffer, so configuration succeeds on a port that cannot give double buffering.
 
-The fluent builder writes these descriptors with `UsbVendorBuilder` (see [Descriptor](../../Descriptor/README.md#class-builders)). The function is then built from the layout of the same chain, so its interface and endpoints cannot differ from the descriptors:
+The fluent builder writes these descriptors with `UsbVendorBuilder` (see [Descriptor](../../Descriptor/Readme.md#class-builders)). The function is then built from the layout of the same chain, so its interface and endpoints cannot differ from the descriptors:
 
 ```cpp
 using AppUsb = UsbDescriptors<[] {
@@ -44,7 +44,7 @@ The span constructor, `VendorBulkFunction(interfaces, endpoints)`, is the form f
 
 ## Packets and Transfers
 
-- A packet is 64 bytes at full speed and 512 bytes at high speed. The session takes the size from the speed the device enumerated at (`UsbDeviceContext::Speed()`). The constants are `VendorBulkFunctionBase::FullSpeedPacketSize` and `VendorBulkFunctionBase::HighSpeedPacketSize`. The rules are on the [bulk engine page](../Common/README.md#packet-size-per-speed).
+- A packet is 64 bytes at full speed and 512 bytes at high speed. The session takes the size from the speed the device enumerated at (`UsbDeviceContext::Speed()`). The constants are `VendorBulkFunctionBase::FullSpeedPacketSize` and `VendorBulkFunctionBase::HighSpeedPacketSize`. The rules are on the [bulk engine page](../Common/Readme.md#packet-size-per-speed).
 - Template units. `PacketsPerTransfer` and `OutPacketsPerTransfer` count units of 64 bytes, not packets. At full speed a transfer is that many 64-byte packets. At high speed it is that many divided by eight 512-byte packets, so the value must be a multiple of 8 for the session to open.
 - An IN transfer is `PacketsPerTransfer` units. The default is 8, which is 512 bytes, one high-speed packet, or eight full-speed packets. The template takes the value.
 - An OUT transfer is `OutPacketsPerTransfer` units of 64 bytes, and the default is one. At high speed the default is refused, because a 64-byte OUT buffer cannot take a 512-byte packet: set `OutPacketsPerTransfer` to 8 for high speed. With the default, each packet the host sends completes its own transfer, and the endpoint is armed again for the next one. A short packet completes a transfer as well, so a host write of any length reaches `Read()` whole, with or without a zero-length packet after it. With more than one packet, the host must end each write with a short packet or a zero-length packet, or the bytes wait in the transfer. See the rule below.
@@ -57,7 +57,7 @@ The span constructor, `VendorBulkFunction(interfaces, endpoints)`, is the form f
 
 ## Buffered Mode
 
-`VendorBulkFunction<TxBufferSize, RxBufferSize, PacketsPerTransfer = 8, OutPacketsPerTransfer = 1, RingCopyBytes = 64, StageAlignment = 1>` keeps two ISR-safe rings. The application writes into the TX ring and reads from the RX ring. The function moves the bytes between the rings and the bus. `RingCopyBytes` is the copy size of one ring call, and so the length of one critical section: 64 bytes (a full-speed packet) by default. A high-speed device may set it to 512 or to its stage size, for fewer, longer sections (see [Copy Chunks](../Common/README.md#copy-chunks)). `StageAlignment` is the alignment of the stage buffers, and it is a power of two. A DMA port moves an aligned stage without a copy, so the ESP32-P4 buffer DMA family sets it to 64, its cache line (see [Stage Alignment](../Common/README.md#stage-alignment)).
+`VendorBulkFunction<TxBufferSize, RxBufferSize, PacketsPerTransfer = 8, OutPacketsPerTransfer = 1, RingCopyBytes = 64, StageAlignment = 1>` keeps two ISR-safe rings. The application writes into the TX ring and reads from the RX ring. The function moves the bytes between the rings and the bus. `RingCopyBytes` is the copy size of one ring call, and so the length of one critical section: 64 bytes (a full-speed packet) by default. A high-speed device may set it to 512 or to its stage size, for fewer, longer sections (see [Copy Chunks](../Common/Readme.md#copy-chunks)). `StageAlignment` is the alignment of the stage buffers, and it is a power of two. A DMA port moves an aligned stage without a copy, so the ESP32-P4 buffer DMA family sets it to 64, its cache line (see [Stage Alignment](../Common/Readme.md#stage-alignment)).
 
 ```cpp
 VendorBulkFunction<4096, 4096> vendor(AppUsb::Function(0));
@@ -169,7 +169,7 @@ One exception: a bus reset or a configuration clears the TX and RX rings (`Reset
 
 ## Benchmark
 
-The benchmark firmware (`.demo/STM32G4`) uses this function. Its protocol, endpoints and vendor requests are in `.tool/common/BenchProtocol.h`. See the [Tests and tools](../../README.md#tests-and-tools) section.
+The benchmark firmware (`.demo/STM32G4`) uses this function. Its protocol, endpoints and vendor requests are in `.tool/common/BenchProtocol.h`. See the [Tests and tools](../../Readme.md#tests-and-tools) section.
 
 ## Limits
 

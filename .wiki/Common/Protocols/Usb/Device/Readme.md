@@ -58,7 +58,7 @@ The state is `Detached` until the first bus reset.
 
 ### Serial Number
 
-`SetSerialNumber()` gives the device a serial number string that is known only at run time, such as the MCU's unique ID. The set reserves the string with `SerialNumberAtRuntime()` in the [fluent builder](../Descriptor/README.md#runtime-serial-number). Then:
+`SetSerialNumber()` gives the device a serial number string that is known only at run time, such as the MCU's unique ID. The set reserves the string with `SerialNumberAtRuntime()` in the [fluent builder](../Descriptor/Readme.md#runtime-serial-number). Then:
 
 | Result | Cause |
 |--------|-------|
@@ -84,7 +84,7 @@ A set that does not reserve the serial number does not need the call. If it is c
 
 ### Run-Time Strings
 
-A class reserves a run-time string in the [fluent builder](../Descriptor/README.md#run-time-strings) (`RuntimeStringCount()`, `RawWithRuntimeString()`), and the set lists its index in `runtimeStringIndexes`. Then:
+A class reserves a run-time string in the [fluent builder](../Descriptor/Readme.md#run-time-strings) (`RuntimeStringCount()`, `RawWithRuntimeString()`), and the set lists its index in `runtimeStringIndexes`. Then:
 
 | Result | Cause |
 |--------|-------|

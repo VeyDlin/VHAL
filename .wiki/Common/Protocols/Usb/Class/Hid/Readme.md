@@ -1,6 +1,6 @@
 # HID Class
 
-A Human Interface Device function: an interface with an interrupt IN endpoint, and optionally an interrupt OUT endpoint, that carries reports to and from a host. Keyboards, mice and a vendor-defined raw channel use it. A keyboard or a mouse is taken by the host's in-box HID driver, so it needs no driver of its own. The vendor raw report is reached through the system's HID API. The stack is tested in the host simulator and on the USBComposite demo: on Windows 11 both HID interfaces start with the zero-size-free report descriptors described below (see [Host Support](../../README.md#host-support)).
+A Human Interface Device function: an interface with an interrupt IN endpoint, and optionally an interrupt OUT endpoint, that carries reports to and from a host. Keyboards, mice and a vendor-defined raw channel use it. A keyboard or a mouse is taken by the host's in-box HID driver, so it needs no driver of its own. The vendor raw report is reached through the system's HID API. The stack is tested in the host simulator and on the USBComposite demo: on Windows 11 both HID interfaces start with the zero-size-free report descriptors described below (see [Host Support](../../Readme.md#host-support)).
 
 Headers:
 
@@ -11,7 +11,7 @@ Headers:
 
 ## Report Descriptors
 
-`UsbHidReportBuilder` writes a report descriptor at compile time with the same technique as the device descriptors (see [Descriptor](../../Descriptor/README.md)). The chain is written in a captureless lambda. `UsbHidReportDescriptor` gives the bytes and the report table of the built chain:
+`UsbHidReportBuilder` writes a report descriptor at compile time with the same technique as the device descriptors (see [Descriptor](../../Descriptor/Readme.md)). The chain is written in a captureless lambda. `UsbHidReportDescriptor` gives the bytes and the report table of the built chain:
 
 ```cpp
 using KeyboardReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::BootKeyboard(); }>;
@@ -46,7 +46,7 @@ Rules. A violated rule is a compile error with its message:
 
 ## Class Builder
 
-`UsbHidBuilder` plugs into `UsbConfigurationBuilder::Function()` (see [Descriptor](../../Descriptor/README.md#class-builders)). It writes one interface of class 0x03 and the HID descriptor between the interface and its endpoints. The HID descriptor is `bcdHID` 0x0111, country code 0 and one report descriptor, whose length is the length of `Info.descriptor`.
+`UsbHidBuilder` plugs into `UsbConfigurationBuilder::Function()` (see [Descriptor](../../Descriptor/Readme.md#class-builders)). It writes one interface of class 0x03 and the HID descriptor between the interface and its endpoints. The HID descriptor is `bcdHID` 0x0111, country code 0 and one report descriptor, whose length is the length of `Info.descriptor`.
 
 | Method | Description |
 |--------|-------------|

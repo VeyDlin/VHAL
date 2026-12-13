@@ -51,7 +51,7 @@ The part's answers pass through, so `accessError` (a block in the protected regi
 - **Only whole blocks.** The view erases one block at a time. The record log's `Region` counts erase units of the view, that is blocks of the part, so a log over the view starts on a block boundary.
 - **Block erase time.** The W25Q128JV's 64 KB erase takes up to 2000 ms, and its 32 KB erase up to 1600 ms (9.6, the `tBE` maxima). `WaitReady` needs a bound of that size, or the caller polls with `IsBusy()`.
 - **No 32 KB erase on a 4-byte part.** `SpiNor<Address4>` has no 32 KB opcode, so `Erase` on a 32 KB view returns `notSupported` there. The 64 KB view uses DCh on that part.
-- **The part's limits remain.** A stacked part with a protection bit set, or a part with CMP set, refuses the erase in the part's own way (see [SPI NOR Flash](README.md)).
+- **The part's limits remain.** A stacked part with a protection bit set, or a part with CMP set, refuses the erase in the part's own way (see [SPI NOR Flash](Readme.md)).
 
 ## Tests
 

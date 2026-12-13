@@ -2,7 +2,7 @@
 
 Header-only SHA-1 hash function (FIPS 180-4) producing a 160-bit (20-byte) digest. The header is `Utilities/Crypto/Sha/Sha1.h`, and the class is `Sha1Hasher`.
 
-**SHA-1 is for protocol use, not for security.** Its use here is the WebSocket handshake (RFC 6455 section 4.2.2), where the hash only proves that the server read the key. Collisions are practical, so do not use SHA-1 for signatures, certificates, message authentication or password storage. Use SHA-256 ([SHA256](SHA256.md)) for those.
+**SHA-1 is for protocol use, not for security.** Its use here is the WebSocket handshake (RFC 6455 section 4.2.2), where the hash only proves that the server read the key. Collisions are practical, so do not use SHA-1 for signatures, certificates, message authentication or password storage. Use SHA-256 ([SHA256](Sha256.md)) for those.
 
 The class is not named `SHA1`: the ESP-IDF ROM header declares an unscoped enumerator `SHA1` in the global namespace, which clashes with a global class of that name on the ESP32 port.
 

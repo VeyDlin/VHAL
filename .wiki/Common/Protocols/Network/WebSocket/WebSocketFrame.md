@@ -1,6 +1,6 @@
 # WebSocketFrame
 
-The frame codec of RFC 6455 section 5. The client ([WebSocketClient](README.md)) and the server side of a connection ([WebSocketServer](WebSocketServer.md)) both use it, so each frame rule is written once.
+The frame codec of RFC 6455 section 5. The client ([WebSocketClient](Readme.md)) and the server side of a connection ([WebSocketServer](WebSocketServer.md)) both use it, so each frame rule is written once.
 
 Header: `#include <Protocols/Network/WebSocket/WebSocketFrame.h>`
 

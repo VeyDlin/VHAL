@@ -1,6 +1,6 @@
 # Mapped Memory
 
-A random-access memory over a span the caller owns: memory the CPU addresses directly, such as internal RAM, or a PSRAM that the cache maps into the address space. A read or a write is a range check and a copy, so no driver and no bus are involved. A consumer of `IRandomAccessMemory` (see [Random Access Memory](README.md)) works on it the same way as on a PSRAM driver or an EEPROM.
+A random-access memory over a span the caller owns: memory the CPU addresses directly, such as internal RAM, or a PSRAM that the cache maps into the address space. A read or a write is a range check and a copy, so no driver and no bus are involved. A consumer of `IRandomAccessMemory` (see [Random Access Memory](Readme.md)) works on it the same way as on a PSRAM driver or an EEPROM.
 
 Header:
 

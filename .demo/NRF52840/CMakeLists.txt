@@ -62,7 +62,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SO
 # --- USB bench ---
 # The demo identities (DemoProducts.h) and the benchmark protocol (BenchProtocol.h) are shared with the PC tools, so they stay in the USB tool
 # folder and the bench includes them from there.
-get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/USB/.tool/common" ABSOLUTE)
+get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/Usb/.tool/common" ABSOLUTE)
 
 # The SPIM3 clock of the flash in the bench: 8 MHz by default. 16 and 32 MHz rely on the errata 198 workaround of SpiAdapterNRF52.h.
 set(VHAL_BENCH_SPIM_MHZ 8 CACHE STRING "SPIM3 clock of the USB bench in MHz: 8, 16 or 32")

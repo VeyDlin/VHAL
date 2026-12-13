@@ -2,7 +2,7 @@
 
 Driver for the ST7789V2 colour panel over a transmit-only SPI bus, with a data/command line and a reset line. Portable: it uses only the VHAL adapters `ASpi` and `AGpio`, so the same code runs on any port that provides them.
 
-The class implements the [`IDisplay`](../README.md) interface, so a renderer depends on the interface and not on this driver. The methods that implement it are marked in the API reference below.
+The class implements the [`IDisplay`](../Readme.md) interface, so a renderer depends on the interface and not on this driver. The methods that implement it are marked in the API reference below.
 
 ---
 

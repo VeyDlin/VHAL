@@ -6,7 +6,7 @@ health requests. A device serves commands with handlers. A requester sends them,
 
 The layer sits above [Vub::Reliable](Reliable) for delivery, or directly above a transform, a framing or a link. Its packets are the
 payloads of the block below. A body is one packet: the layer does not carry large data, addressing or subscriptions (see the
-[status in the README](../README.md#status)).
+[status in the README](../Readme.md#status)).
 
 ## Example
 
@@ -1261,7 +1261,7 @@ tick and RTOS handle of the port. The base of each row is the same program with 
 
 The concurrent rows have `Concurrent()` but no staging ring: the requests go through the layer's handle, and the program does not call `Send`
 from another task. A stack that also takes `Send` from another task adds `StageQueue(n)` and its ring (see
-[Concurrent](../README.md#concurrent-the-concurrent-option-and-the-concurrent-flag)).
+[Concurrent](../Readme.md#concurrent-the-concurrent-option-and-the-concurrent-flag)).
 
 ## Sources and tests
 

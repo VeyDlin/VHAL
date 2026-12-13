@@ -2,7 +2,7 @@
 
 The bulk transfer engine moves a byte stream over one bulk IN and one bulk OUT endpoint. It is shared by the vendor bulk function (`Class/Vendor`) and the CDC-ACM data interface (`Class/Cdc`). The engine is `BulkEndpointEngine` in `Class/Common/BulkEndpointEngine.h`, and `BufferedBulkChannel` in `Class/Common/BufferedBulkChannel.h` is its ring-buffered data path.
 
-The owning function gives the engine its two addresses at each session, and the two IN transfer buffers and the OUT buffer at construction. The functions' own pages are [Class/Vendor](../Vendor/README.md) and [Class/Cdc](../Cdc/Readme.md).
+The owning function gives the engine its two addresses at each session, and the two IN transfer buffers and the OUT buffer at construction. The functions' own pages are [Class/Vendor](../Vendor/Readme.md) and [Class/Cdc](../Cdc/Readme.md).
 
 ## Packet Size per Speed
 
@@ -22,7 +22,7 @@ At high speed, `BeginSession()` returns `notSupported` before it opens any endpo
 - An OUT stage smaller than 512 bytes, or not a multiple of 512, cannot receive a full packet, so the session is refused.
 - An IN stage that is not a multiple of 512 is refused too, because a stage that cannot carry a whole packet is refused by the rule above. The full-speed path never checks its stages, since the templates make them whole 64-byte packets.
 
-A function whose buffers cannot take a 512-byte packet is refused at high speed rather than growing its RAM. The [stream function](../Vendor/README.md#streaming-mode) and the [CDC-ACM function](../Cdc/Readme.md) have a 64-byte OUT buffer and are refused. The buffered vendor function is accepted at high speed when its IN and OUT buffers are whole 512-byte packets: `PacketsPerTransfer` and `OutPacketsPerTransfer` both multiples of 8.
+A function whose buffers cannot take a 512-byte packet is refused at high speed rather than growing its RAM. The [stream function](../Vendor/Readme.md#streaming-mode) and the [CDC-ACM function](../Cdc/Readme.md) have a 64-byte OUT buffer and are refused. The buffered vendor function is accepted at high speed when its IN and OUT buffers are whole 512-byte packets: `PacketsPerTransfer` and `OutPacketsPerTransfer` both multiples of 8.
 
 ## Template Units
 

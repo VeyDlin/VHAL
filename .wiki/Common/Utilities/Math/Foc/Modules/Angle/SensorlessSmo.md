@@ -253,7 +253,7 @@ constant-speed form `B0 + S |held - w|` does not apply there: the speed loop's s
 
 ## Cost
 
-The size rows are in the table of the [FOC page](../../README.md#blocks-from-simple-to-complex): the space vector current loop with
+The size rows are in the table of the [FOC page](../../Readme.md#blocks-from-simple-to-complex): the space vector current loop with
 the module in float and IQ<24, 64>, against the same loop with `AbsoluteSensor`. Each row is the loop minus the baseline, in bytes at
 `-Os`; the M4 rows are hard float.
 

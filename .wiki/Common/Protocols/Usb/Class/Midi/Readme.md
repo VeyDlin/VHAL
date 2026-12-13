@@ -1,6 +1,6 @@
 # MIDI Class
 
-A USB-MIDI 1.0 function: an Audio Control interface and a MIDIStreaming interface with one bulk OUT and one bulk IN endpoint, carrying 4-byte event packets. Each cable has an embedded and an external IN jack and an embedded and an external OUT jack. The descriptors are written to the USB-MIDI 1.0 and Audio 1.0 layouts, so Windows, Linux, macOS, iOS and Android are expected to bind the device to their in-box class drivers without a driver of its own. This is not yet tested on hardware: the stack is tested in the host simulator only, and no hardware measurement is recorded for MIDI (see [Host Support](../../README.md#host-support)).
+A USB-MIDI 1.0 function: an Audio Control interface and a MIDIStreaming interface with one bulk OUT and one bulk IN endpoint, carrying 4-byte event packets. Each cable has an embedded and an external IN jack and an embedded and an external OUT jack. The descriptors are written to the USB-MIDI 1.0 and Audio 1.0 layouts, so Windows, Linux, macOS, iOS and Android are expected to bind the device to their in-box class drivers without a driver of its own. This is not yet tested on hardware: the stack is tested in the host simulator only, and no hardware measurement is recorded for MIDI (see [Host Support](../../Readme.md#host-support)).
 
 Headers:
 
@@ -9,7 +9,7 @@ Headers:
 
 ## Class Builder
 
-`UsbMidiBuilder` plugs into `UsbConfigurationBuilder::Function()` (see [Descriptor](../../Descriptor/README.md)). It writes the two interfaces, the interface association over both, the class-specific descriptors and the two endpoints. The layout it gives the function lists the Audio Control interface first, then the MIDIStreaming interface, and the bulk OUT endpoint first, then the bulk IN endpoint.
+`UsbMidiBuilder` plugs into `UsbConfigurationBuilder::Function()` (see [Descriptor](../../Descriptor/Readme.md)). It writes the two interfaces, the interface association over both, the class-specific descriptors and the two endpoints. The layout it gives the function lists the Audio Control interface first, then the MIDIStreaming interface, and the bulk OUT endpoint first, then the bulk IN endpoint.
 
 ```cpp
 using AppUsb = UsbDescriptors<+[] {

@@ -4,7 +4,7 @@ CDC-NCM (USB CDC Subclass Specification for Network Control Model Devices 1.0) m
 
 The function is an [EthernetLink](../../../Network/EthernetLink.md): code written against that contract sends and receives frames, reads the link state and its MAC, and runs over NCM as it does over a MAC with a PHY or a Wi-Fi chip. The USBNetwork demo uses the contract. VHAL has no TCP/IP stack on STM32 yet, so [SocketAdapter](../../../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../../../Network/Http/Readme.md) do not run over it; until the stack of #14 step 2 exists, the demo answers DHCP, ARP and ping with its own small responder in `.demo/STM32G4/Application/DemoUsbNetwork/Network`.
 
-The serial port, CDC-ACM, is on the [CDC Class page](README.md).
+The serial port, CDC-ACM, is on the [CDC Class page](Readme.md).
 
 Headers:
 
@@ -133,7 +133,7 @@ A bus reset and a deconfiguration end the session the same way, without the noti
 
 Receive. The host's NTB is taken into the OUT buffer. `Process()` checks it and queues its frames, then arms the OUT endpoint again. The endpoint NAKs the host until the buffer is parsed. An arm the endpoint refuses (busy, or halted) is tried again by every `Process()` until it takes. A block with any broken rule delivers nothing, and is counted by its rule (`GetMalformedCount()`). A frame that does not fit the receive queue is dropped and counted. A block the host sent in a session that has ended (alternate 0, a bus reset, a deconfiguration, or a new alternate 1 before `Process()`) is dropped and counted as dropped stale (`ntbsDroppedStale`), not as received. The frames a block queued before its session ended are counted as dropped on receive. The OUT endpoint is armed again in the new session at once.
 
-Send. `Process()` packs the queued frames into one IN block, no larger than the host's NTB input size, and starts it when the IN endpoint is idle. Frames queued while a block is in flight wait for the next block, so they batch naturally. A block that is a whole number of 64-byte packets and smaller than the host's input size ends with a zero-length packet. A block of exactly the host's input size gets none: the host reads up to that size, so its read ends with the block. The block's sequence number counts from 0 in each session. The NCM block rule is kept as it is; the bulk pair of the other classes uses the rule of the [Vendor page](../Vendor/README.md#packets-and-transfers).
+Send. `Process()` packs the queued frames into one IN block, no larger than the host's NTB input size, and starts it when the IN endpoint is idle. Frames queued while a block is in flight wait for the next block, so they batch naturally. A block that is a whole number of 64-byte packets and smaller than the host's input size ends with a zero-length packet. A block of exactly the host's input size gets none: the host reads up to that size, so its read ends with the block. The block's sequence number counts from 0 in each session. The NCM block rule is kept as it is; the bulk pair of the other classes uses the rule of the [Vendor page](../Vendor/Readme.md#packets-and-transfers).
 
 A block is built in `Process()`, not in the interrupt. Its frames leave the queue when the block is committed, and the input size and datagram limit are read with the session together, so a change of either during the build is seen. The block is committed only if the session is the same and the block fits the limits the host holds at that moment. A committed block that the endpoint has not taken yet (its endpoint halted, or the start was refused) is checked again before it starts. If the host lowered its input size under it, it is withdrawn: its frames are counted in `framesDroppedSend`, and its sequence number is given back. A block withdrawn by the end of a session is counted the same way, and so is a block the session ends while it is in flight: the endpoint abandons it with no completion, so the host never takes it.
 
@@ -162,7 +162,7 @@ Not tested on hardware or on a real host. The intended drivers are the in-box on
 
 ## Tests
 
-The host tests are in `.test` and run with `./test.cmd USB`. The serial port's tests, the bootloader transport and the CDC builder errors are on the [CDC Class page](README.md#tests).
+The host tests are in `.test` and run with `./test.cmd USB`. The serial port's tests, the bootloader transport and the CDC builder errors are on the [CDC Class page](Readme.md#tests).
 
 - `TestNcmDescriptors.cpp`: the NCM device and configuration bytes with automatic and explicit addresses and a 4 ms interval, the functional descriptors, the MAC string from the helper, and the notification helpers, against arrays written by hand from NCM 1.0 and ECM 1.2.
 - `TestNcmRequests.cpp`: each NCM request with its bytes, the NTB input size limits in both forms, the packet filter, the stalls and the lengths.

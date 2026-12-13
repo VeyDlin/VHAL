@@ -20,13 +20,13 @@ Status: the core, the descriptor builders, WebUSB, the built-in classes (vendor 
 | Full-speed device on the STM32G4 `fsdev` controller, see [UsbDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) | Host role |
 | Control pipe, standard requests, SET_ADDRESS, one configuration with interface alternate settings | - |
 | High-speed descriptors: the high-speed configuration, the other-speed configurations and the device qualifier, with `HighSpeed()` and a port with a high-speed PHY | Isochronous endpoints at high speed (refused by the builder for now) |
-| Class and vendor requests, routed to the function that owns the interface or endpoint | USB Audio 2.0, and a speaker with a feedback endpoint (the USB Audio 1.0 speaker is adaptive, see [Class/Audio](Class/Audio/README.md)) |
-| USB Audio 1.0: a microphone and a speaker on isochronous endpoints, with mute, volume and sampling rates, see [Class/Audio](Class/Audio/README.md) | - |
+| Class and vendor requests, routed to the function that owns the interface or endpoint | USB Audio 2.0, and a speaker with a feedback endpoint (the USB Audio 1.0 speaker is adaptive, see [Class/Audio](Class/Audio/Readme.md)) |
+| USB Audio 1.0: a microphone and a speaker on isochronous endpoints, with mute, volume and sampling rates, see [Class/Audio](Class/Audio/Readme.md) | - |
 | Descriptor builders that run at compile time and check their input | USB Power Delivery, Link Power Management, battery charging detection |
 | Built-in classes, each for one job: vendor bulk (a program's own protocol, in buffered and streaming modes), CDC-ACM (a serial port), CDC-NCM (a network adapter, Ethernet over USB with NTB-16), HID (keyboard, mouse and raw reports), MIDI 1.0 (music messages), mass storage (a disk, Bulk-Only with SCSI) and DFU 1.1 (firmware update, run-time and mode) | - |
 | Optional Microsoft OS 2.0 component, which lets Windows bind WinUSB without an INF file, and the optional WebUSB landing page | Any identity or host-specific default |
 
-Isochronous endpoints are in the adapter and the G4 port: one packet per frame, with no handshake and no halt. On fsdev the DTOG bit selects the packet buffer; it is not a USB data toggle. They are the base of USB Audio 1.0, see [Class/Audio](Class/Audio/README.md). The contract is in [UsbDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints).
+Isochronous endpoints are in the adapter and the G4 port: one packet per frame, with no handshake and no halt. On fsdev the DTOG bit selects the packet buffer; it is not a USB data toggle. They are the base of USB Audio 1.0, see [Class/Audio](Class/Audio/Readme.md). The contract is in [UsbDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints).
 
 The STM32F103 `fsdev` port is in the tree too, see [UsbDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md). It cannot run together with bxCAN, which shares its packet memory, and its D+ pull-up is external, so `Connect()` and `Disconnect()` report `notSupported`. The STM32F105 and F107 OTG FS are not ported yet.
 
@@ -56,20 +56,20 @@ A device built with this stack is written to work with any standard host; only t
 | STM32G4 controller port (`fsdev`) | `Periphery/Adapter/Port/STM32/Common/UsbFsdev.h`, `Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.h` | [UsbDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) |
 | STM32F103 controller port (`fsdev`, its own copy of the G4 register code) | `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1.h`, `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1Limits.h`, `Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.h` | [UsbDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md) |
 | STM32F411 controller port (OTG FS, `dwc2`) | `Periphery/Adapter/Port/STM32/Common/UsbDwc2.h`, `Periphery/Adapter/Port/STM32/Common/PortBlockSearch.h`, `Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.h` | [UsbDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.md) |
-| Chapter 9 values and setup packet | `Common/Protocols/Usb/UsbProtocol.h` | [Device](Device/README.md) |
-| Device core and function base | `Common/Protocols/Usb/Device/UsbDevice.h`, `Common/Protocols/Usb/Device/UsbFunction.h` | [Device](Device/README.md) |
-| Descriptor builders: fluent (`Descriptor/Builder/`) and positional (`Descriptor/*.h`) | `Common/Protocols/Usb/Descriptor/` | [Descriptor](Descriptor/README.md) |
-| Microsoft OS 2.0 (optional) | `Common/Protocols/Usb/Descriptor/MsOs20/*.h` | [Descriptor/MsOs20](Descriptor/MsOs20/README.md) |
-| Vendor bulk function | `Common/Protocols/Usb/Class/Vendor/*.h` | [Class/Vendor](Class/Vendor/README.md) |
-| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/Usb/Class/Common/*.h` | [Class/Common](Class/Common/README.md) (packet size per speed), with [Class/Cdc](Class/Cdc/Readme.md) and [Class/Vendor](Class/Vendor/README.md) |
+| Chapter 9 values and setup packet | `Common/Protocols/Usb/UsbProtocol.h` | [Device](Device/Readme.md) |
+| Device core and function base | `Common/Protocols/Usb/Device/UsbDevice.h`, `Common/Protocols/Usb/Device/UsbFunction.h` | [Device](Device/Readme.md) |
+| Descriptor builders: fluent (`Descriptor/Builder/`) and positional (`Descriptor/*.h`) | `Common/Protocols/Usb/Descriptor/` | [Descriptor](Descriptor/Readme.md) |
+| Microsoft OS 2.0 (optional) | `Common/Protocols/Usb/Descriptor/MsOs20/*.h` | [Descriptor/MsOs20](Descriptor/MsOs20/Readme.md) |
+| Vendor bulk function | `Common/Protocols/Usb/Class/Vendor/*.h` | [Class/Vendor](Class/Vendor/Readme.md) |
+| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/Usb/Class/Common/*.h` | [Class/Common](Class/Common/Readme.md) (packet size per speed), with [Class/Cdc](Class/Cdc/Readme.md) and [Class/Vendor](Class/Vendor/Readme.md) |
 | CDC-ACM serial port | `Common/Protocols/Usb/Class/Cdc/*.h` | [Class/Cdc](Class/Cdc/Readme.md) |
 | CDC-NCM network adapter and NTB-16 codec | `Common/Protocols/Usb/Class/Cdc/NcmFunction.h`, `NcmNtb16.h`, `UsbCdcNcmBuilder.h` | [Class/Cdc/NcmFunction](Class/Cdc/NcmFunction.md) |
-| HID: report descriptors, keyboard, mouse, raw reports | `Common/Protocols/Usb/Class/Hid/*.h` | [Class/Hid](Class/Hid/README.md) |
-| USB-MIDI 1.0 | `Common/Protocols/Usb/Class/Midi/*.h` | [Class/Midi](Class/Midi/README.md) |
-| USB Audio 1.0 microphone and speaker | `Common/Protocols/Usb/Class/Audio/*.h` | [Class/Audio](Class/Audio/README.md) |
-| Mass storage (Bulk-Only, SCSI) | `Common/Protocols/Usb/Class/Msc/*.h` | [Class/Msc](Class/Msc/README.md) |
-| DFU 1.1: run-time and mode functions, memory target | `Common/Protocols/Usb/Class/Dfu/*.h` | [Class/Dfu](Class/Dfu/README.md) |
-| WebUSB landing page (optional) | `Common/Protocols/Usb/Descriptor/WebUsb/*.h` | [Descriptor/WebUsb](Descriptor/WebUsb/README.md) |
+| HID: report descriptors, keyboard, mouse, raw reports | `Common/Protocols/Usb/Class/Hid/*.h` | [Class/Hid](Class/Hid/Readme.md) |
+| USB-MIDI 1.0 | `Common/Protocols/Usb/Class/Midi/*.h` | [Class/Midi](Class/Midi/Readme.md) |
+| USB Audio 1.0 microphone and speaker | `Common/Protocols/Usb/Class/Audio/*.h` | [Class/Audio](Class/Audio/Readme.md) |
+| Mass storage (Bulk-Only, SCSI) | `Common/Protocols/Usb/Class/Msc/*.h` | [Class/Msc](Class/Msc/Readme.md) |
+| DFU 1.1: run-time and mode functions, memory target | `Common/Protocols/Usb/Class/Dfu/*.h` | [Class/Dfu](Class/Dfu/Readme.md) |
+| WebUSB landing page (optional) | `Common/Protocols/Usb/Descriptor/WebUsb/*.h` | [Descriptor/WebUsb](Descriptor/WebUsb/Readme.md) |
 | VUB links over CDC-ACM or vendor bulk, which the bootloader uses | `Common/Protocols/Vub/Link/CdcLink.h`, `Common/Protocols/Vub/Link/BulkLink.h` | [Bootloader](../../Utilities/Bootloader/Readme.md#links) |
 | Host tests, test firmware, `usbbench` and test identities | `Common/Protocols/Usb/.tool/` (the pages write it as `.tool/`) | [Tests and tools](#tests-and-tools) |
 
@@ -156,7 +156,7 @@ using AppUsb = UsbDescriptors<[] {
 }>;
 ```
 
-`VendorId`, `ProductId` and `InterfaceGuid` are the product's own values; the builder has no defaults for them. The full chain, with its rules, is on the [Descriptor](Descriptor/README.md) page. The Microsoft OS 2.0 part is on the [Descriptor/MsOs20](Descriptor/MsOs20/README.md) page, and the descriptor bytes are in the Descriptor page's positional example.
+`VendorId`, `ProductId` and `InterfaceGuid` are the product's own values; the builder has no defaults for them. The full chain, with its rules, is on the [Descriptor](Descriptor/Readme.md) page. The Microsoft OS 2.0 part is on the [Descriptor/MsOs20](Descriptor/MsOs20/Readme.md) page, and the descriptor bytes are in the Descriptor page's positional example.
 
 ### 4. Functions
 
@@ -181,7 +181,7 @@ Put these at file scope, or in `main()` where they live until the program ends.
 
 ### 6. Start, Process and Stop
 
-`Start()` checks the descriptor set and the functions. It gives the adapter the highest endpoint number of the configuration (`SetHighestEndpointNumber()`), applies the adapter parameters, subscribes to the events and connects the pull-up. After it returns `ok`, the host can see the device. It returns `invalidParameter` when the adapter refuses that highest number. On a port with a buffer table sized from it, that is an endpoint number of 8 to 15 named by any interface or alternate setting, which the port could never open. `Process()` runs the deferred work of each function. Call it from the main loop. The set here reserves the serial number (`SerialNumberAtRuntime()`), so the string is given with `SetSerialNumber()` before the first `Start()`; see [Serial Number](Device/README.md#serial-number):
+`Start()` checks the descriptor set and the functions. It gives the adapter the highest endpoint number of the configuration (`SetHighestEndpointNumber()`), applies the adapter parameters, subscribes to the events and connects the pull-up. After it returns `ok`, the host can see the device. It returns `invalidParameter` when the adapter refuses that highest number. On a port with a buffer table sized from it, that is an endpoint number of 8 to 15 named by any interface or alternate setting, which the port could never open. `Process()` runs the deferred work of each function. Call it from the main loop. The set here reserves the serial number (`SerialNumberAtRuntime()`), so the string is given with `SetSerialNumber()` before the first `Start()`; see [Serial Number](Device/Readme.md#serial-number):
 
 ```cpp
 int main() {
@@ -256,7 +256,7 @@ Run them from the repository root:
 - Each `Test*.cpp` is built with `-std=c++23 -Wall -Wextra -Werror` and run. The runner exits non-zero when a test does not build or a check fails.
 - Build output goes to `.test-build`, which is git-ignored.
 
-`./test.cmd USB -L host` builds and runs the 60 test files (`Test*.cpp`), and `./test.cmd USB -L fail` runs the 92 builder error snippets in `.test/BuilderErrors/`. Each snippet is a compile-error check with its expected message. The MS OS 2.0 check is covered on its [page](Descriptor/MsOs20/README.md).
+`./test.cmd USB -L host` builds and runs the 60 test files (`Test*.cpp`), and `./test.cmd USB -L fail` runs the 92 builder error snippets in `.test/BuilderErrors/`. Each snippet is a compile-error check with its expected message. The MS OS 2.0 check is covered on its [page](Descriptor/MsOs20/Readme.md).
 
 The tools have offline tests too, and `./test.cmd USB -L tool` runs them. `usbbench` runs its five offline tests (lane scheduling,
 command line rules, verdict and totals, device selection, and the start gate of a `--all` run). They need neither libusb nor a
@@ -279,9 +279,9 @@ The tests cover:
 
 ### Benchmark firmware and `usbbench`
 
-The G431 firmware is in `.demo/STM32G4` (the STM32G4 demo, which is the USB benchmark for now) and [`usbbench`](.tool/usbbench/README.md) is in `.tool/usbbench`. Their protocol is in `.tool/common/BenchProtocol.h`, which both sides include. The header holds the test identities. They are for tests only. A product must use its own.
+The G431 firmware is in `.demo/STM32G4` (the STM32G4 demo, which is the USB benchmark for now) and [`usbbench`](.tool/usbbench/Readme.md) is in `.tool/usbbench`. Their protocol is in `.tool/common/BenchProtocol.h`, which both sides include. The header holds the test identities. They are for tests only. A product must use its own.
 
-- Endpoints: bulk IN `0x81`, bulk OUT `0x02`, 64-byte packets, interface 0. `0x02` and not `0x01`, so both endpoints get double buffering on fsdev (see [Class/Vendor](Class/Vendor/README.md))
+- Endpoints: bulk IN `0x81`, bulk OUT `0x02`, 64-byte packets, interface 0. `0x02` and not `0x01`, so both endpoints get double buffering on fsdev (see [Class/Vendor](Class/Vendor/Readme.md))
 - Vendor requests to the interface: `bmRequestType` `0x41` (OUT) or `0xC1` (IN). The codes are `SetMode` (`0x01`), `GetCounters` (`0x02`, 32 bytes), `ResetCounters` (`0x03`) and `Reconnect` (`0x04`)
 - Modes: Idle, Source, Sink, SourceAndSink and Loopback
 - The data pattern is an xorshift32 stream from seed `0x12345678`. The receiver checks it byte by byte
@@ -292,7 +292,7 @@ Several boards on one PC: each board reports its MCU unique ID as its USB serial
 
 ### Class check: `usbclasscheck`
 
-`usbclasscheck` in `.tool/usbclasscheck` checks the USB classes of the STM32G4 demos on a real board, end to end: the composite's serial port, keyboard, mouse and vendor channel, the storage demo's disk, the DFU demo's download and upload, the network demo's adapter, DHCP lease, echoes and ARP entry, and the audio demo's microphone tone and speaker loopback (the endpoints are found in Windows audio by their USB device, and a 440 Hz test tone plays into the board's speaker for a second; no default device or volume is changed). It prints PASS or FAIL for each step, and it exits non-zero on a failure. The download overwrites the DFU region, the keyboard check moves the pointer briefly, and the audio check is audible on the board's speaker. Its [page](.tool/usbclasscheck/README.md) has the build, the usage and what each check changes.
+`usbclasscheck` in `.tool/usbclasscheck` checks the USB classes of the STM32G4 demos on a real board, end to end: the composite's serial port, keyboard, mouse and vendor channel, the storage demo's disk, the DFU demo's download and upload, the network demo's adapter, DHCP lease, echoes and ARP entry, and the audio demo's microphone tone and speaker loopback (the endpoints are found in Windows audio by their USB device, and a 440 Hz test tone plays into the board's speaker for a second; no default device or volume is changed). It prints PASS or FAIL for each step, and it exits non-zero on a failure. The download overwrites the DFU region, the keyboard check moves the pointer briefly, and the audio check is audible on the board's speaker. Its [page](.tool/usbclasscheck/Readme.md) has the build, the usage and what each check changes.
 
 ### Measured Results
 
@@ -329,9 +329,9 @@ The three host tools have a page each. Each tool folder has a short README that 
 
 | Tool | Page | What it does |
 |------|------|--------------|
-| test | [.test](.test/README.md) | Host tests of the device stack on a software controller. No board |
-| usbbench | [.tool/usbbench](.tool/usbbench/README.md) | Throughput and data check of the benchmark firmware, on libusb or WinUSB |
-| usbclasscheck | [.tool/usbclasscheck](.tool/usbclasscheck/README.md) | End-to-end class check of the demo boards. Runs on a real board and changes some state on the PC and the board |
+| test | [.test](.test/Readme.md) | Host tests of the device stack on a software controller. No board |
+| usbbench | [.tool/usbbench](.tool/usbbench/Readme.md) | Throughput and data check of the benchmark firmware, on libusb or WinUSB |
+| usbclasscheck | [.tool/usbclasscheck](.tool/usbclasscheck/Readme.md) | End-to-end class check of the demo boards. Runs on a real board and changes some state on the PC and the board |
 | overview | [.tool](.tool/Readme.md) | The three tools, their folders and the test identities they share |
 
 ## Pages
@@ -339,15 +339,15 @@ The three host tools have a page each. Each tool folder has a short README that 
 - [UsbDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md): the controller contract
 - [UsbDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md): the STM32G4 port
 - [UsbDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md): the STM32F103 port (`fsdev`, 512 bytes shared with bxCAN, external pull-up)
-- [Device](Device/README.md): the device core, states, control stages and functions
-- [Descriptor](Descriptor/README.md): the descriptor builders, fluent (`Descriptor/Builder/`) and positional
-- [Descriptor/MsOs20](Descriptor/MsOs20/README.md): the Microsoft OS 2.0 component
-- [Descriptor/WebUsb](Descriptor/WebUsb/README.md): the WebUSB landing page, an optional BOS capability
-- [Class/Vendor](Class/Vendor/README.md): the vendor bulk function
+- [Device](Device/Readme.md): the device core, states, control stages and functions
+- [Descriptor](Descriptor/Readme.md): the descriptor builders, fluent (`Descriptor/Builder/`) and positional
+- [Descriptor/MsOs20](Descriptor/MsOs20/Readme.md): the Microsoft OS 2.0 component
+- [Descriptor/WebUsb](Descriptor/WebUsb/Readme.md): the WebUSB landing page, an optional BOS capability
+- [Class/Vendor](Class/Vendor/Readme.md): the vendor bulk function
 - [Class/Cdc](Class/Cdc/Readme.md): the CDC class, with the CDC-ACM serial port
 - [Class/Cdc/NcmFunction](Class/Cdc/NcmFunction.md): the CDC-NCM network adapter
-- [Class/Hid](Class/Hid/README.md): the HID class: report descriptors, the function, keyboard and mouse
-- [Class/Midi](Class/Midi/README.md): the USB-MIDI 1.0 function
-- [Class/Audio](Class/Audio/README.md): the USB Audio 1.0 microphone and speaker function, on isochronous endpoints
-- [Class/Msc](Class/Msc/README.md): the mass storage class, Bulk-Only Transport and SCSI
-- [Class/Dfu](Class/Dfu/README.md): the DFU 1.1 run-time and mode functions, with the memory target
+- [Class/Hid](Class/Hid/Readme.md): the HID class: report descriptors, the function, keyboard and mouse
+- [Class/Midi](Class/Midi/Readme.md): the USB-MIDI 1.0 function
+- [Class/Audio](Class/Audio/Readme.md): the USB Audio 1.0 microphone and speaker function, on isochronous endpoints
+- [Class/Msc](Class/Msc/Readme.md): the mass storage class, Bulk-Only Transport and SCSI
+- [Class/Dfu](Class/Dfu/Readme.md): the DFU 1.1 run-time and mode functions, with the memory target

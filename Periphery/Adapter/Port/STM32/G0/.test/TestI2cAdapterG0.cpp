@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0I2cSim.h>
-#include <I2CV2TimingSpec.h>
+#include <I2cV2TimingSpec.h>
 #include <Adapter/Port/STM32/G0/I2cAdapterG0.h>
 #include <cstdint>
 #include <cstdio>
@@ -435,7 +435,7 @@ void TestWriteLongerThan255UsesReload() {
 }
 
 
-// The G0 analog filter delay tAF is the STM32G071 datasheet value: 50 ns to 260 ns. The bus limits are in I2CV2TimingSpec.h.
+// The G0 analog filter delay tAF is the STM32G071 datasheet value: 50 ns to 260 ns. The bus limits are in I2cV2TimingSpec.h.
 const std::int64_t G0AnalogMinNs = 50;
 const std::int64_t G0AnalogMaxNs = 260;
 

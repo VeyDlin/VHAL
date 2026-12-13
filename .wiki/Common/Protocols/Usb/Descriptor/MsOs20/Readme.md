@@ -43,7 +43,7 @@ Each element checks its own length field when it is appended. A length that does
 
 ## Example
 
-The MS OS 2.0 part of the example set. The full set, with the device, configuration and strings, is on the [Descriptor](../README.md#positional-example) page. That device is not composite: its device class is `0x00` and it has one vendor interface, so the features sit directly under the set header:
+The MS OS 2.0 part of the example set. The full set, with the device, configuration and strings, is on the [Descriptor](../Readme.md#positional-example) page. That device is not composite: its device class is `0x00` and it has one vendor interface, so the features sit directly under the set header:
 
 ```cpp
 inline constexpr std::array<uint8, 20> MsOsCompatibleId = MakeMsOs20CompatibleId("WINUSB", "");

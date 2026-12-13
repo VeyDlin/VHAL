@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4I2cSim.h>
-#include <I2CV2TimingSpec.h>
+#include <I2cV2TimingSpec.h>
 #include <Adapter/Port/STM32/G4/I2cAdapterG4.h>
 #include <cstdint>
 #include <cstdio>
