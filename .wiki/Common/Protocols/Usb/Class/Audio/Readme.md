@@ -8,7 +8,7 @@ Headers:
 - `#include <Protocols/Usb/Class/Audio/AudioFunction.h>`: the function, the rings and the events
 - `#include <Protocols/Usb/Class/Audio/AudioLayout.h>`: the parser the function reads its formats with (the application does not need it)
 
-The function is built on the isochronous endpoints of the adapter (see [USBDeviceAdapter](../../../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints)). The STM32G4 port's packet memory and its limits are on the [USBDeviceAdapterG4](../../../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) page.
+The function is built on the isochronous endpoints of the adapter (see [UsbDeviceAdapter](../../../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints)). The STM32G4 port's packet memory and its limits are on the [UsbDeviceAdapterG4](../../../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) page.
 
 ## Class Builder
 
@@ -126,7 +126,7 @@ The function needs no start-of-frame event. Its packets are armed by the alterna
 
 `SET_INTERFACE` alternate 1 opens the IN endpoint and arms its first packet: rate / 1000 frames from the ring. The application cannot write before that, since `WriteSamples()` returns 0 while the stream is not running, so the first packet is silence and counts as an underrun.
 
-That first packet is pending, not sent. The arming rule of the adapter applies (see [USBDeviceAdapter](../../../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints)): a packet armed from inside its endpoint's completion callback goes out at the next host frame, and a packet armed from anywhere else, such as a `SET_INTERFACE`, goes out at the frame after that. On the port the first frame is answered with a zero-length packet and the packet goes out at the second frame. The simulator does the same.
+That first packet is pending, not sent. The arming rule of the adapter applies (see [UsbDeviceAdapter](../../../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints)): a packet armed from inside its endpoint's completion callback goes out at the next host frame, and a packet armed from anywhere else, such as a `SET_INTERFACE`, goes out at the frame after that. On the port the first frame is answered with a zero-length packet and the packet goes out at the second frame. The simulator does the same.
 
 Each completion, when the host has taken a packet, arms the next one from the ring. That packet goes out at the next frame, so it is ready before the host's next frame.
 

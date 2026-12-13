@@ -1,4 +1,4 @@
-# ADCAdapterF1
+# AdcAdapterF1
 
 The [ADC adapter](../../../ADCAdapter.md) on the STM32F1 ADC (RM0008 section 11). The regular group, the injected group, the analog watchdog and the calibration are supported. The F1 converts 12 bits only, so the other resolutions are refused.
 

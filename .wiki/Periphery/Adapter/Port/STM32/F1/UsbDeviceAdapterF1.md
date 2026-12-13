@@ -1,6 +1,6 @@
-# USBDeviceAdapterF1
+# UsbDeviceAdapterF1
 
-The [USB device adapter](../../../USBDeviceAdapter.md) on the STM32F103 full-speed USB peripheral, `fsdev`. The F1 has its own copy of the register code: `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1.h`. It is not shared with the G4 file, so a fix in one family is not in the other. The F1 code follows the G4 port's behaviour where the hardware is the same, and it differs where the F1 is not the same (512 bytes of packet memory on a 32-bit stride, shared with bxCAN, no `BCDR`, and an external pull-up).
+The [USB device adapter](../../../UsbDeviceAdapter.md) on the STM32F103 full-speed USB peripheral, `fsdev`. The F1 has its own copy of the register code: `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1.h`. It is not shared with the G4 file, so a fix in one family is not in the other. The F1 code follows the G4 port's behaviour where the hardware is the same, and it differs where the F1 is not the same (512 bytes of packet memory on a 32-bit stride, shared with bxCAN, no `BCDR`, and an external pull-up).
 
 Header: `#include <Adapter/Port/STM32/F1/UsbDeviceAdapterF1.h>`
 
@@ -165,7 +165,7 @@ The F1 errata for suspend change the port's flow, so they are handled in the por
 
 ## Isochronous Endpoints
 
-The F1 port carries isochronous endpoints with the same register model as the G4 port (see [USBDeviceAdapterG4](../G4/UsbDeviceAdapterG4.md#isochronous-endpoints)): `EP_TYPE` is `ISO`, `STAT` stays `VALID`, `SW_BUF` is never written, and each completion zeroes the count of the buffer it no longer selects. The packet memory is the 512-byte pool, so an isochronous endpoint of 196 bytes takes 392 or 448 bytes, and two of them do not fit beside the table. The isochronous behaviour rules of the host tests run on this port. The budget rules of `AdapterMemoryRules.h` are written for the G4's 1024 bytes, so a fixture declares `SupportsIsochronousBudget = false` to skip them, and the F1 checks the 512-byte bounds itself in `TestIsochronousBudget`, derived from `UsbFsdevF1Limits.h`. An IN endpoint takes two blocks of its even size: 160 bytes fill the 320 bytes left after the table of eight numbers and endpoint 0, and 162 is refused (the second block would end at 518). An OUT endpoint takes two blocks rounded to 32 bytes above 62: 160 fits and 161 is refused.
+The F1 port carries isochronous endpoints with the same register model as the G4 port (see [UsbDeviceAdapterG4](../G4/UsbDeviceAdapterG4.md#isochronous-endpoints)): `EP_TYPE` is `ISO`, `STAT` stays `VALID`, `SW_BUF` is never written, and each completion zeroes the count of the buffer it no longer selects. The packet memory is the 512-byte pool, so an isochronous endpoint of 196 bytes takes 392 or 448 bytes, and two of them do not fit beside the table. The isochronous behaviour rules of the host tests run on this port. The budget rules of `AdapterMemoryRules.h` are written for the G4's 1024 bytes, so a fixture declares `SupportsIsochronousBudget = false` to skip them, and the F1 checks the 512-byte bounds itself in `TestIsochronousBudget`, derived from `UsbFsdevF1Limits.h`. An IN endpoint takes two blocks of its even size: 160 bytes fill the 320 bytes left after the table of eight numbers and endpoint 0, and 162 is refused (the second block would end at 518). An OUT endpoint takes two blocks rounded to 32 bytes above 62: 160 fits and 161 is refused.
 
 ## Limits
 
@@ -173,7 +173,7 @@ The F1 port carries isochronous endpoints with the same register model as the G4
 |------|-------|
 | Endpoint numbers | 1 to 7 can be opened (`endpointCount` up to 8, endpoint 0 included). A number above the highest one set by `SetHighestEndpointNumber()` is `invalidParameter` |
 | Default `endpointCount` | 4 |
-| Packet memory | 512 bytes, shared with bxCAN. The USB refuses to start while the CAN clock is on (`busy`), and the CAN refuses while the USB clock is on (see [CANAdapterF1](CANAdapterF1.md#shared-sram-with-usb-stm32f103xb-and-xe)) |
+| Packet memory | 512 bytes, shared with bxCAN. The USB refuses to start while the CAN clock is on (`busy`), and the CAN refuses while the USB clock is on (see [CanAdapterF1](CanAdapterF1.md#shared-sram-with-usb-stm32f103xb-and-xe)) |
 | Endpoint 0 packet memory | 128 bytes |
 | Buffer table | 8 bytes per endpoint number up to the highest one in use: 64 bytes by default, 24 bytes for numbers 0 to 2 |
 | Bulk packet size | 8, 16, 32, 64 |

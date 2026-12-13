@@ -16,7 +16,7 @@ Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) and o
   - [States](#states)
   - [Status Codes](#status-codes)
 - [FLASHBootloader -- Flash Memory Bootloader](#flashbootloader----flash-memory-bootloader)
-- [AESFLASHBootloader -- Encrypted Bootloader](#aesflashbootloader----encrypted-bootloader)
+- [AesFlashBootloader -- Encrypted Bootloader](#aesflashbootloader----encrypted-bootloader)
 - [Host Tool (vboot)](#host-tool-vboot)
 - [On VUB](#on-vub)
   - [Links](#links)
@@ -211,7 +211,7 @@ The destructor is protected: the core is not deleted through a base pointer.
 | `GetWriteAlignment()` | `1` | Required alignment of write addresses and of all chunks except the last one (see [Write Stream](#write-stream)) |
 | `OnStreamReset()` | No-op | Called when the write stream restarts (`Erase`, `SetInitializationVector`). Restore per-image state such as a decryption chain |
 | `OnSetInitializationVector(iv)` | `InvalidCommand` | Stores the IV of the next image for the `SetIV` command. `AesFlashBootloader` overrides it. Returns `Success` when the write stream restarted |
-| `GetCipherId()` | `0` | Cipher reported in the `cipher` byte of `GetInfo`: `0` none/unknown, `1` AES-ECB, `2` AES-CBC, `3` AES-CTR. AESFLASHBootloader overrides it |
+| `GetCipherId()` | `0` | Cipher reported in the `cipher` byte of `GetInfo`: `0` none/unknown, `1` AES-ECB, `2` AES-CBC, `3` AES-CTR. AesFlashBootloader overrides it |
 | `OnEncryptData(data)` | Passthrough | Encrypt data for Read responses |
 | `OnDecryptData(data)` | Passthrough | Decrypt data from Write commands. Return an empty span on failure |
 | `OnHasEnoughData(buffer)` | `size > 0` | Check if buffer has enough for processing |
@@ -379,7 +379,7 @@ protected:
 
 On STM32, removing read-out protection (RDP level 1 to 0) mass-erases the flash. The host must expect this after a successful unlock.
 
-## AESFLASHBootloader -- Encrypted Bootloader
+## AesFlashBootloader -- Encrypted Bootloader
 
 Adds transparent AES encryption/decryption to `FlashBootloader`. Supports AES-128, AES-192, and AES-256 with ECB, CBC, and CTR modes.
 

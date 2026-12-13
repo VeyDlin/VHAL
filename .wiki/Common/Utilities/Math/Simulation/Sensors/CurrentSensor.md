@@ -1,4 +1,4 @@
-# CurrentSense
+# CurrentSensor
 
 Phase-current sensing with an offset and a gain error on each phase: the measured current is `(1 + g) i + o`. The true phase
 currents come from the dq currents and the electrical angle `thetaE` (radians), through the inverse of the amplitude-invariant

@@ -1,6 +1,6 @@
-# COMPAdapterG4
+# CompAdapterG4
 
-The [COMP adapter](../../../COMPAdapter.md) on the STM32G4 comparators. COMP1 to COMP3 exist on the STM32G411. COMP1 to COMP4 exist on the STM32G414, G473, G474, G483 and G484. COMP5 to COMP7 exist on the same five chips.
+The [COMP adapter](../../../CompAdapter.md) on the STM32G4 comparators. COMP1 to COMP3 exist on the STM32G411. COMP1 to COMP4 exist on the STM32G414, G473, G474, G483 and G484. COMP5 to COMP7 exist on the same five chips.
 
 Header: `#include <Adapter/Port/STM32/G4/CompAdapterG4.h>`
 

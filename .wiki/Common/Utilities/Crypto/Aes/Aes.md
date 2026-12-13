@@ -153,7 +153,7 @@ aes.Decrypt(std::span(data), AesMode::Cbc);
 
 Static utility methods for PKCS7 padding, useful with ECB and CBC modes where data must be block-aligned.
 
-### AddPKCS7Padding
+### AddPkcs7Padding
 
 Adds padding bytes to fill the last block. Returns the new data size, or 0 on error.
 
@@ -168,7 +168,7 @@ size_t paddedSize = Aes128::AddPkcs7Padding(std::span(buffer), 20);
 // paddedSize == 32
 ```
 
-### RemovePKCS7Padding
+### RemovePkcs7Padding
 
 Returns the original data size by reading and validating padding bytes. Returns the original span size if padding is invalid.
 

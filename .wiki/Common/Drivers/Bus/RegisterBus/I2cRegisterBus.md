@@ -1,4 +1,4 @@
-# I2CRegisterBus
+# I2cRegisterBus
 
 Header: `#include <Drivers/Bus/RegisterBus/I2cRegisterBus.h>`
 

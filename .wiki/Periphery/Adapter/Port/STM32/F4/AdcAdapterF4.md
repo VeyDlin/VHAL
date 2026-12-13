@@ -1,4 +1,4 @@
-# ADCAdapterF4
+# AdcAdapterF4
 
 The [ADC adapter](../../../ADCAdapter.md) on the STM32F4 ADC. The regular group, the injected group and the analog watchdog 1 are supported; calibration is not.
 

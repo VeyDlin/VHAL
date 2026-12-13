@@ -1,4 +1,4 @@
-# PMUAdapter
+# PmuAdapter
 
 Abstract adapter for the ENS-family Power Management Unit (PMU). Provides Low Voltage Detection (LVD), temperature protection, and bandgap reference management.
 

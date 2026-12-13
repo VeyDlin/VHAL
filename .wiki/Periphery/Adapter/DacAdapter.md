@@ -1,4 +1,4 @@
-# DACAdapter
+# DacAdapter
 
 Abstract adapter for DAC (Digital-to-Analog Converter) peripherals. Supports single-shot and continuous (DMA-driven) output with configurable buffer, trigger source, and output connection.
 

@@ -1,4 +1,4 @@
-# LDOAdapter
+# LdoAdapter
 
 Abstract adapter for ESP32 LDO (Low Dropout) voltage regulator channels. Provides control over on-chip LDO regulators for powering peripherals like MIPI DSI PHY, camera interfaces, etc.
 

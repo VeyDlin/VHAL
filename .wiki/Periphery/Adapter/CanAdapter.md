@@ -1,4 +1,4 @@
-# CANAdapter
+# CanAdapter
 
 Abstract adapter for CAN controllers. Classic CAN 2.0A and 2.0B run on every port. CAN FD runs on the FDCAN ports (STM32 G0 and G4) only. The port derives the bit timing from the kernel clock given to the constructor, the bit rate and the sample point. Received frames go to a hardware FIFO, or to `onReceive` when that callback is set. The application calls `IrqHandler()` from each interrupt vector of the controller.
 
@@ -177,7 +177,7 @@ The adapter never configures the RCC clock tree or the NVIC, and it never select
 
 ### F1 (bxCAN)
 
-`Deinitialization()` aborts the pending transmit requests, requests initialization mode, then requests sleep mode and waits for the acknowledge. It clears the interrupt enable register, so no interrupt of the controller stays on, and it resets the cached bus state to `Stopped`. The filter banks, the bit timing and the APB1 clock are not written. The call returns `notReady` with nothing changed when the APB1 clock is off. It returns `timeout` when the sleep request is not acknowledged in time. The interrupts are then still on, and the call can be repeated. The after-hook runs only on success. See [CANAdapterF1](Port/STM32/F1/CanAdapterF1.md).
+`Deinitialization()` aborts the pending transmit requests, requests initialization mode, then requests sleep mode and waits for the acknowledge. It clears the interrupt enable register, so no interrupt of the controller stays on, and it resets the cached bus state to `Stopped`. The filter banks, the bit timing and the APB1 clock are not written. The call returns `notReady` with nothing changed when the APB1 clock is off. It returns `timeout` when the sleep request is not acknowledged in time. The interrupts are then still on, and the call can be repeated. The after-hook runs only on success. See [CanAdapterF1](Port/STM32/F1/CanAdapterF1.md).
 
 ### F4 (bxCAN)
 
@@ -193,7 +193,7 @@ The message RAM is not written, so the filters and the element words of the othe
 
 | Family | Controller | Port page |
 |--------|-----------|-----------|
-| STM32 F1 | bxCAN, CAN1 on every part and CAN2 on the connectivity line | [CANAdapterF1](Port/STM32/F1/CanAdapterF1.md) |
+| STM32 F1 | bxCAN, CAN1 on every part and CAN2 on the connectivity line | [CanAdapterF1](Port/STM32/F1/CanAdapterF1.md) |
 | STM32 F4 | bxCAN, CAN1 and CAN2 share 28 filter banks | No port page yet |
 | STM32 G0 | FDCAN1, classic CAN and CAN FD | No port page yet |
 | STM32 G4 | FDCAN, classic CAN and CAN FD | No port page yet |

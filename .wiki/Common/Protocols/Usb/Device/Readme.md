@@ -10,7 +10,7 @@ Headers:
 
 The core is header-only. It takes the adapter by reference, so it does not depend on a vendor port.
 
-## USBDevice
+## UsbDevice
 
 ```cpp
 UsbDevice(UsbDeviceAdapter& adapter, const UsbDescriptorSet& descriptors, std::span<UsbFunction* const> functions);
@@ -219,7 +219,7 @@ A class or vendor request whose recipient is an interface or endpoint goes to th
 - `ok`: the function started a data stage with `ControlSendData()` or `ControlReceiveData()`, or the request has no data and gets a status stage.
 - Anything else: the core stalls the request.
 
-## USBFunction
+## UsbFunction
 
 A function is a class with the virtual methods below. A composite configuration holds several functions. Each owns its interfaces and endpoints.
 
@@ -269,7 +269,7 @@ private:
 
 `OnEndpointHaltChanged()` tells the function that a stalled endpoint lost its transfer. A stall abandons the transfer without an event.
 
-## USBDeviceContext
+## UsbDeviceContext
 
 The core passes this to every callback that may use it. A function keeps no pointer to it.
 

@@ -1,6 +1,6 @@
-# CANAdapterF1
+# CanAdapterF1
 
-The [CAN adapter](../../../CANAdapter.md) on the STM32F1 bxCAN: classic CAN 2.0A and 2.0B. The controller is CAN1 on every F1 part that has CAN, and CAN2 on the connectivity line (STM32F107xC).
+The [CAN adapter](../../../CanAdapter.md) on the STM32F1 bxCAN: classic CAN 2.0A and 2.0B. The controller is CAN1 on every F1 part that has CAN, and CAN2 on the connectivity line (STM32F107xC).
 
 Header: `#include <Adapter/Port/STM32/F1/CanAdapterF1.h>`, enabled by `VHAL_STM32_F1_CAN` with `CAN1` defined.
 

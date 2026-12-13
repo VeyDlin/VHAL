@@ -117,7 +117,7 @@ LED blinking on GPIO6 with a 1-second period.
 | Peripheral | GPIO |
 
 
-### DemoUART
+### DemoUart
 
 Initializes UART0 (GPIO2 RX, GPIO3 TX), sends a greeting, and operates in echo mode — returns all received bytes.
 
@@ -141,7 +141,7 @@ Generates a sinusoidal stimulation signal via WaveGen. 64-point sine wave with b
 | Peripheral | WaveGen |
 
 
-### DemoBoostADC
+### DemoBoostAdc
 
 Enables the boost DC-DC converter at 11 V and reads the ADC (12-bit, channel 1) every 100 ms.
 

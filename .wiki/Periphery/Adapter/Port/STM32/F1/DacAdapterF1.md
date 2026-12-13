@@ -1,6 +1,6 @@
-# DACAdapterF1
+# DacAdapterF1
 
-The [DAC adapter](../../../DACAdapter.md) on the STM32F1 DAC (RM0008 section 12), one channel per adapter object. The DAC is on the high-density, XL-density and connectivity-line parts only. The adapter is compiled only where `VHAL_STM32_F1_DAC` and the `DAC` macro of the part are both defined, so on the medium-density part (STM32F103xB) it is absent.
+The [DAC adapter](../../../DacAdapter.md) on the STM32F1 DAC (RM0008 section 12), one channel per adapter object. The DAC is on the high-density, XL-density and connectivity-line parts only. The adapter is compiled only where `VHAL_STM32_F1_DAC` and the `DAC` macro of the part are both defined, so on the medium-density part (STM32F103xB) it is absent.
 
 Header: `#include <Adapter/Port/STM32/F1/DacAdapterF1.h>`
 

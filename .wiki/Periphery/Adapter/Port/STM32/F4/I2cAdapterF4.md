@@ -1,4 +1,4 @@
-# I2CAdapterF4
+# I2cAdapterF4
 
 The [I2C adapter](../../../I2CAdapter.md) on the STM32F4 I2C peripheral. It is an I2C master: blocking and interrupt-driven register reads and writes, and a bus scan. Slave mode is not implemented.
 

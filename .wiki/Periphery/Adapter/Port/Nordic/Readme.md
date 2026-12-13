@@ -43,8 +43,8 @@ A pin is given by its number, `port * 32 + pin`: P0.02 is `2`, P1.15 is `47`. Th
 
 | Part | Page | Notes |
 |------|------|-------|
-| GPIO | [GPIOAdapterNRF52](NRF52/GPIOAdapterNRF52) | Output, input, the pulls, drive strength and analog |
-| SPI | [SPIAdapterNRF52](NRF52/SPIAdapterNRF52) | SPIM with EasyDMA, blocking transfers, modes 0 to 3 |
+| GPIO | [GpioAdapterNRF52](NRF52/GpioAdapterNRF52) | Output, input, the pulls, drive strength and analog |
+| SPI | [SpiAdapterNRF52](NRF52/SpiAdapterNRF52) | SPIM with EasyDMA, blocking transfers, modes 0 to 3 |
 
 ## Not in this port yet
 

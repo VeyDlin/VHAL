@@ -1,4 +1,4 @@
-# RTCAdapter
+# RtcAdapter
 
 Abstract adapter for the real-time clock: the calendar, the alarms, a periodic wakeup and the backup registers. The calendar, the alarms and the backup registers keep their values while the core sleeps. The BSP selects and starts the clock source, such as the 32.768 kHz crystal or the internal low-speed oscillator. The constructor takes the frequency of that source, and the port sets its prescalers from it.
 
@@ -183,13 +183,13 @@ The before-hook runs first. The port then calls the same three steps as F4. Each
 
 ### F1
 
-`Deinitialization()` clears `ALRIE` in the RTC control register and the alarm flag. The port enables no other RTC interrupt, so it has no other interrupt to clear. The counter, the prescaler, the alarm value, the time marker and the other backup registers keep their values, and the clock source stays selected. The call returns `notReady` without the PWR and BKP clocks, with nothing changed. It returns `timeout` when a write to the RTC does not complete in time, and a second call is safe. See [RTCAdapterF1](Port/STM32/F1/RtcAdapterF1.md).
+`Deinitialization()` clears `ALRIE` in the RTC control register and the alarm flag. The port enables no other RTC interrupt, so it has no other interrupt to clear. The counter, the prescaler, the alarm value, the time marker and the other backup registers keep their values, and the clock source stays selected. The call returns `notReady` without the PWR and BKP clocks, with nothing changed. It returns `timeout` when a write to the RTC does not complete in time, and a second call is safe. See [RtcAdapterF1](Port/STM32/F1/RtcAdapterF1.md).
 
 ## Ports
 
 | Family | Port page | Notes |
 |--------|-----------|-------|
-| STM32 F1 | [RTCAdapterF1](Port/STM32/F1/RtcAdapterF1.md) | The F1 counter counts seconds, so the port maps the calendar onto it. One alarm, no wakeup timer, no calibration |
+| STM32 F1 | [RtcAdapterF1](Port/STM32/F1/RtcAdapterF1.md) | The F1 counter counts seconds, so the port maps the calendar onto it. One alarm, no wakeup timer, no calibration |
 | STM32 F4 | No port page yet | RTC v2. Two alarms, a wakeup timer and a smooth calibration of about -487 ppm to +488 ppm. The alarms have a resolution of one second. 20 backup registers |
 | STM32 G0 | No port page yet | RTC v3 with TAMP. Two alarms and the wakeup timer share EXTI line 19. 5 backup registers |
 | STM32 G4 | No port page yet | RTC v3 with TAMP. Alarms on EXTI line 17, wakeup on EXTI line 20. 16 or 32 backup registers, by chip |

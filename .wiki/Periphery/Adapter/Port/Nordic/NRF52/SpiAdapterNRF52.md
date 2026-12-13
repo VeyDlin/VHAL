@@ -1,4 +1,4 @@
-# SPIAdapterNRF52
+# SpiAdapterNRF52
 
 The [SPI adapter](../../../SPIAdapter.md) on the nRF52840 SPIM peripheral (SPI master with EasyDMA), blocking transfers.
 
@@ -10,7 +10,7 @@ Class: `SpiAdapterNRF52`. Alias: `ASpi`. The constructor takes the peripheral (`
 SpiAdapterNRF52 spi(NRF_SPIM3, SpiAdapterNRF52::Pins{ .sck = 47, .mosi = 43, .miso = 45 });
 ```
 
-SCK and MOSI are configured as outputs, and MISO as an input, when `SetParameters()` runs. The chip select is a GPIO of the [GPIO adapter](GPIOAdapterNRF52), given in `Parameters::chipSelectPin` and driven by the base class in software. The hardware CSN pin is not used, so one chip-select window can hold several transfers (`Continuous(true)`).
+SCK and MOSI are configured as outputs, and MISO as an input, when `SetParameters()` runs. The chip select is a GPIO of the [GPIO adapter](GpioAdapterNRF52), given in `Parameters::chipSelectPin` and driven by the base class in software. The hardware CSN pin is not used, so one chip-select window can hold several transfers (`Continuous(true)`).
 
 ## Clocks
 

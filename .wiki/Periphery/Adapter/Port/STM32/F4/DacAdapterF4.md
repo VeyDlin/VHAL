@@ -1,6 +1,6 @@
-# DACAdapterF4
+# DacAdapterF4
 
-The [DAC adapter](../../../DACAdapter.md) on the STM32F4 DAC, one channel per adapter object.
+The [DAC adapter](../../../DacAdapter.md) on the STM32F4 DAC, one channel per adapter object.
 
 Header: `#include <Adapter/Port/STM32/F4/DacAdapterF4.h>`
 

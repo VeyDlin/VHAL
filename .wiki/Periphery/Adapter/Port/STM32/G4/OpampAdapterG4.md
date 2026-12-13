@@ -1,4 +1,4 @@
-# OPAMPAdapterG4
+# OpampAdapterG4
 
 The on-chip operational amplifier on the STM32G4 (OPAMP1 to OPAMP6, depending on the chip). The shared contract is the `OpampAdapter` template in `Periphery/Adapter/OpampAdapter.h`.
 

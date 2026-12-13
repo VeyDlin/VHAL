@@ -1,6 +1,6 @@
-# GPIOAdapterF1
+# GpioAdapterF1
 
-The [GPIO adapter](../../../GPIOAdapter.md) on the STM32F1 GPIO ports (GPIOA to GPIOG, as the part has them).
+The [GPIO adapter](../../../GpioAdapter.md) on the STM32F1 GPIO ports (GPIOA to GPIOG, as the part has them).
 
 Header: `#include <Adapter/Port/STM32/F1/GpioAdapterF1.h>`
 

@@ -5,7 +5,7 @@ concept, so the same `Read`, `Write` and `Modify` templates work on every bus. A
 
 | Header | Bus | Page |
 |---|---|---|
-| `I2cRegisterBus.h` | `I2cAdapter`, through its `ReadArray` and `WriteArray` | [I2CRegisterBus](I2CRegisterBus) |
+| `I2cRegisterBus.h` | `I2cAdapter`, through its `ReadArray` and `WriteArray` | [I2cRegisterBus](I2cRegisterBus) |
 | `SpiRegisterBus.h` | `SpiAdapter`, through `Continuous`, `WriteArray` and `ReadArray` | [SpiRegisterBus](SpiRegisterBus) |
 | `RegisterScriptRun.h` | any `RegisterBus`: the interpreter of a constexpr register script | [RegisterScriptRun](RegisterScriptRun) |
 

@@ -17,7 +17,7 @@ Status: the core, the descriptor builders, WebUSB, the built-in classes (vendor 
 
 | In | Out |
 |----|-----|
-| Full-speed device on the STM32G4 `fsdev` controller, see [USBDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) | Host role |
+| Full-speed device on the STM32G4 `fsdev` controller, see [UsbDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) | Host role |
 | Control pipe, standard requests, SET_ADDRESS, one configuration with interface alternate settings | - |
 | High-speed descriptors: the high-speed configuration, the other-speed configurations and the device qualifier, with `HighSpeed()` and a port with a high-speed PHY | Isochronous endpoints at high speed (refused by the builder for now) |
 | Class and vendor requests, routed to the function that owns the interface or endpoint | USB Audio 2.0, and a speaker with a feedback endpoint (the USB Audio 1.0 speaker is adaptive, see [Class/Audio](Class/Audio/README.md)) |
@@ -26,11 +26,11 @@ Status: the core, the descriptor builders, WebUSB, the built-in classes (vendor 
 | Built-in classes, each for one job: vendor bulk (a program's own protocol, in buffered and streaming modes), CDC-ACM (a serial port), CDC-NCM (a network adapter, Ethernet over USB with NTB-16), HID (keyboard, mouse and raw reports), MIDI 1.0 (music messages), mass storage (a disk, Bulk-Only with SCSI) and DFU 1.1 (firmware update, run-time and mode) | - |
 | Optional Microsoft OS 2.0 component, which lets Windows bind WinUSB without an INF file, and the optional WebUSB landing page | Any identity or host-specific default |
 
-Isochronous endpoints are in the adapter and the G4 port: one packet per frame, with no handshake and no halt. On fsdev the DTOG bit selects the packet buffer; it is not a USB data toggle. They are the base of USB Audio 1.0, see [Class/Audio](Class/Audio/README.md). The contract is in [USBDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints).
+Isochronous endpoints are in the adapter and the G4 port: one packet per frame, with no handshake and no halt. On fsdev the DTOG bit selects the packet buffer; it is not a USB data toggle. They are the base of USB Audio 1.0, see [Class/Audio](Class/Audio/README.md). The contract is in [UsbDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md#isochronous-endpoints).
 
-The STM32F103 `fsdev` port is in the tree too, see [USBDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md). It cannot run together with bxCAN, which shares its packet memory, and its D+ pull-up is external, so `Connect()` and `Disconnect()` report `notSupported`. The STM32F105 and F107 OTG FS are not ported yet.
+The STM32F103 `fsdev` port is in the tree too, see [UsbDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md). It cannot run together with bxCAN, which shares its packet memory, and its D+ pull-up is external, so `Connect()` and `Disconnect()` report `notSupported`. The STM32F105 and F107 OTG FS are not ported yet.
 
-The STM32F411 OTG FS port (`dwc2`) is in the tree, see [USBDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.md). Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only), which has no USB adapter yet.
+The STM32F411 OTG FS port (`dwc2`) is in the tree, see [UsbDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.md). Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only), which has no USB adapter yet.
 
 CDC-NCM, the network adapter, carries Ethernet frames and implements the [EthernetLink](../Network/EthernetLink.md) contract (see [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md)). VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/Readme.md) do not run over it. The USBNetwork demo talks to the link through the contract and answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUsbNetwork`.
 
@@ -51,11 +51,11 @@ A device built with this stack is written to work with any standard host; only t
 
 | Layer | Source | Page |
 |-------|--------|------|
-| Controller interface | `Periphery/Adapter/UsbDeviceAdapter.h` | [USBDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md) |
-| Shared types (endpoint type, speed, setup bytes, endpoint addresses) | `Periphery/Adapter/Utilities/UsbTypes.h` | [USBDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md#shared-types) |
-| STM32G4 controller port (`fsdev`) | `Periphery/Adapter/Port/STM32/Common/UsbFsdev.h`, `Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.h` | [USBDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) |
-| STM32F103 controller port (`fsdev`, its own copy of the G4 register code) | `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1.h`, `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1Limits.h`, `Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.h` | [USBDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md) |
-| STM32F411 controller port (OTG FS, `dwc2`) | `Periphery/Adapter/Port/STM32/Common/UsbDwc2.h`, `Periphery/Adapter/Port/STM32/Common/PortBlockSearch.h`, `Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.h` | [USBDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.md) |
+| Controller interface | `Periphery/Adapter/UsbDeviceAdapter.h` | [UsbDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md) |
+| Shared types (endpoint type, speed, setup bytes, endpoint addresses) | `Periphery/Adapter/Utilities/UsbTypes.h` | [UsbDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md#shared-types) |
+| STM32G4 controller port (`fsdev`) | `Periphery/Adapter/Port/STM32/Common/UsbFsdev.h`, `Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.h` | [UsbDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md) |
+| STM32F103 controller port (`fsdev`, its own copy of the G4 register code) | `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1.h`, `Periphery/Adapter/Port/STM32/F1/UsbFsdevF1Limits.h`, `Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.h` | [UsbDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md) |
+| STM32F411 controller port (OTG FS, `dwc2`) | `Periphery/Adapter/Port/STM32/Common/UsbDwc2.h`, `Periphery/Adapter/Port/STM32/Common/PortBlockSearch.h`, `Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.h` | [UsbDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.md) |
 | Chapter 9 values and setup packet | `Common/Protocols/Usb/UsbProtocol.h` | [Device](Device/README.md) |
 | Device core and function base | `Common/Protocols/Usb/Device/UsbDevice.h`, `Common/Protocols/Usb/Device/UsbFunction.h` | [Device](Device/README.md) |
 | Descriptor builders: fluent (`Descriptor/Builder/`) and positional (`Descriptor/*.h`) | `Common/Protocols/Usb/Descriptor/` | [Descriptor](Descriptor/README.md) |
@@ -336,9 +336,9 @@ The three host tools have a page each. Each tool folder has a short README that 
 
 ## Pages
 
-- [USBDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md): the controller contract
-- [USBDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md): the STM32G4 port
-- [USBDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md): the STM32F103 port (`fsdev`, 512 bytes shared with bxCAN, external pull-up)
+- [UsbDeviceAdapter](../../../Periphery/Adapter/UsbDeviceAdapter.md): the controller contract
+- [UsbDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/UsbDeviceAdapterG4.md): the STM32G4 port
+- [UsbDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/UsbDeviceAdapterF1.md): the STM32F103 port (`fsdev`, 512 bytes shared with bxCAN, external pull-up)
 - [Device](Device/README.md): the device core, states, control stages and functions
 - [Descriptor](Descriptor/README.md): the descriptor builders, fluent (`Descriptor/Builder/`) and positional
 - [Descriptor/MsOs20](Descriptor/MsOs20/README.md): the Microsoft OS 2.0 component

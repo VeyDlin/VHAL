@@ -1,6 +1,6 @@
-# GPIOAdapterNRF52
+# GpioAdapterNRF52
 
-The [GPIO adapter](../../../GPIOAdapter.md) on the nRF52840 GPIO peripheral (P0 and P1).
+The [GPIO adapter](../../../GpioAdapter.md) on the nRF52840 GPIO peripheral (P0 and P1).
 
 Header: `#include <Adapter/Port/Nordic/NRF52/GpioAdapterNRF52.h>`
 

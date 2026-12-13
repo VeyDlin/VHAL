@@ -1,4 +1,4 @@
-# PPAAdapter
+# PpaAdapter
 
 Abstract adapter for ESP32 Pixel Processing Accelerator (PPA). Provides hardware-accelerated fill, blend, and scale/rotate/mirror operations on image buffers using DMA, without loading the CPU.
 

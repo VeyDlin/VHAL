@@ -1,6 +1,6 @@
-# USBDeviceAdapterG4
+# UsbDeviceAdapterG4
 
-The [USB device adapter](../../../USBDeviceAdapter.md) on the STM32G431, G441 and G471 full-speed USB peripheral, `fsdev`. The register code is shared with the other `fsdev` families and lives in `Port/STM32/Common/UsbFsdev.h`. The G4 file only gives the family constants.
+The [USB device adapter](../../../UsbDeviceAdapter.md) on the STM32G431, G441 and G471 full-speed USB peripheral, `fsdev`. The register code is shared with the other `fsdev` families and lives in `Port/STM32/Common/UsbFsdev.h`. The G4 file only gives the family constants.
 
 Header: `#include <Adapter/Port/STM32/G4/UsbDeviceAdapterG4.h>`
 
@@ -130,7 +130,7 @@ The NVIC is not touched. The BSP enables the line.
 
 ## Isochronous Endpoints
 
-The fsdev port carries isochronous endpoints as the [adapter contract](../../../USBDeviceAdapter.md#isochronous-endpoints) describes them. This section is the register side. The model it follows is settled from three sources, and the hardware run at the end of this section confirms its streaming path.
+The fsdev port carries isochronous endpoints as the [adapter contract](../../../UsbDeviceAdapter.md#isochronous-endpoints) describes them. This section is the register side. The model it follows is settled from three sources, and the hardware run at the end of this section confirms its streaming path.
 
 - ST's G4 driver in this repository (`Periphery/Adapter/Port/STM32/G4/Drivers/HAL/Src/stm32g4xx_ll_usb.c`, about lines 305-313 and 535-557, and `stm32g4xx_hal_pcd.c`, about lines 1785-1810 and 1842-1856). It clears `EP_KIND` for an isochronous endpoint, writes an isochronous IN packet into the buffer `DTOG_TX` selects and never writes `SW_BUF` for it, and zeroes the `COUNT` of the buffer it has just sent.
 - ChromeOS EC's `chip/stm32/usb_isochronous.c`, a production fsdev isochronous IN driver. It sets `STAT_TX` to VALID once and never changes it, never writes `SW_BUF`, and zeroes the count of each buffer after it is sent, "so we do not transmit the data twice".

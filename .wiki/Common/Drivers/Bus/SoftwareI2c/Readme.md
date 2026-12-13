@@ -1,4 +1,4 @@
-# SoftwareI2C
+# SoftwareI2c
 
 `SoftwareI2c` is a synchronous, master-mode I2C implementation that drives SDA and SCL through GPIO pins. Include `Drivers/Bus/SoftwareI2c/SoftwareI2c.h`, provide the two `AGpio::IO` pin descriptions, and set the bus speed in kHz:
 

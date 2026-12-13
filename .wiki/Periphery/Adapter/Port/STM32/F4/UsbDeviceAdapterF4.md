@@ -1,6 +1,6 @@
-# USBDeviceAdapterF4
+# UsbDeviceAdapterF4
 
-The [USB device adapter](../../../USBDeviceAdapter.md) on the STM32F411 USB OTG FS controller, a Synopsys DesignWare core in device mode (DWC2, RM0383 section 22). The register code is shared with the other DWC2 families and lives in `Port/STM32/Common/UsbDwc2.h`. The F4 file gives the family constants and the register accesses, and `Port/STM32/Common/PortBlockSearch.h` gives the first-fit FIFO allocation.
+The [USB device adapter](../../../UsbDeviceAdapter.md) on the STM32F411 USB OTG FS controller, a Synopsys DesignWare core in device mode (DWC2, RM0383 section 22). The register code is shared with the other DWC2 families and lives in `Port/STM32/Common/UsbDwc2.h`. The F4 file gives the family constants and the register accesses, and `Port/STM32/Common/PortBlockSearch.h` gives the first-fit FIFO allocation.
 
 Header: `#include <Adapter/Port/STM32/F4/UsbDeviceAdapterF4.h>`
 

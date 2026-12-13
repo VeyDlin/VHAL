@@ -1,6 +1,6 @@
-# COMPAdapterG0
+# CompAdapterG0
 
-The [COMP adapter](../../../COMPAdapter.md) on the STM32G0 comparators. COMP1 and COMP2 exist on the STM32G051, G061, G071, G081, G0B1 and G0C1. COMP3 exists on the STM32G0B1 and G0C1.
+The [COMP adapter](../../../CompAdapter.md) on the STM32G0 comparators. COMP1 and COMP2 exist on the STM32G051, G061, G071, G081, G0B1 and G0C1. COMP3 exists on the STM32G0B1 and G0C1.
 
 Header: `#include <Adapter/Port/STM32/G0/CompAdapterG0.h>`
 

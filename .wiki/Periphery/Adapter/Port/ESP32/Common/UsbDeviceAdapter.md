@@ -1,4 +1,4 @@
-# USBDeviceAdapter (ESP32-P4)
+# UsbDeviceAdapter (ESP32-P4)
 
 The USB device adapter on the ESP32-P4 OTG HS core (Synopsys DWC2 4.00a), through the UTMI PHY. It runs at high speed when `parameters.highSpeed` is set, and at full speed otherwise. The shared USB device stack ([Common/Protocols/Usb](../../../../../Common/Protocols/Usb/Readme.md)) runs on it unchanged.
 

@@ -1,6 +1,6 @@
-# IWDGAdapterF1
+# IWdgAdapterF1
 
-The [IWDG adapter](../../../IWDGAdapter.md) on the STM32F1 independent watchdog.
+The [IWDG adapter](../../../IWdgAdapter.md) on the STM32F1 independent watchdog.
 
 Header: `#include <Adapter/Port/STM32/F1/IwdgAdapterF1.h>`
 

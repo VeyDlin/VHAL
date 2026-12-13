@@ -55,7 +55,7 @@ Keys `0xFFF0` to `0xFFFF` are reserved. Any other key is valid.
 
 ## Layout
 
-The unit header and the record header are those of the [flash log](README.md#layout), and the record marker is:
+The unit header and the record header are those of the the plain log, and the record marker is:
 
 - `0xA55A` for the last record of a group, and for a single `Write`. It commits the group.
 - `0x5AA5` for every other record of a group, the member marker.
@@ -76,18 +76,18 @@ A group never spans a compaction. It goes into the active unit whole, or the log
 
 ## Costs
 
-These are for a record of payload `n` bytes, on a write unit `w`. The per-record costs are those of the [flash log](README.md#costs).
+These are for a record of payload `n` bytes, on a write unit `w`. The per-record costs are those of the the plain log.
 
 - **Bytes per record:** `8 + n`, padded up to a multiple of `w`. A group costs the sum of its records, with no extra bytes for the commit.
 - **Group room:** a group of records of `8 + n` bytes each fits in one unit only when its padded total is at most `FlashGroupLog<MaxPayload>::UnitRoom(geometry)`, the unit less its header and copy-complete record. `RecordBytes(n, w)` gives the padded size of one record.
-- **Code:** measured at -Os with the stub adapter of the size probe, over `InternalFlash`. `FlashGroupLog<32>` with `WriteGroup` called adds 4168 bytes of text on a Cortex-M4 and 3896 on a Cortex-M0+. The plain [flash log](README.md#costs) of the same payload adds 3396 and 3188, so the groups cost 772 and 708 bytes more. Both add no static RAM, on top of the `InternalFlash` probe itself.
+- **Code:** measured at -Os with the stub adapter of the size probe, over `InternalFlash`. `FlashGroupLog<32>` with `WriteGroup` called adds 4168 bytes of text on a Cortex-M4 and 3896 on a Cortex-M0+. The plain the plain log of the same payload adds 3396 and 3188, so the groups cost 772 and 708 bytes more. Both add no static RAM, on top of the `InternalFlash` probe itself.
 
-The other costs, the erases per byte written, the blocking time of a write that compacts and the RAM, are those of the [flash log](README.md#costs).
+The other costs, the erases per byte written, the blocking time of a write that compacts and the RAM, are those of the the plain log.
 
 ## Single-bank flash
 
-See the [flash log](README.md#single-bank-flash). The group log is thread context only, like the plain log.
+See the the plain log. The group log is thread context only, like the plain log.
 
 ## Rewrite rules
 
-See the [flash log](README.md#rewrite-rules). The group log programs each write unit once after its erase, as the plain log does.
+See the the plain log. The group log programs each write unit once after its erase, as the plain log does.

@@ -1,6 +1,6 @@
-# DACAdapterG0
+# DacAdapterG0
 
-The [DAC adapter](../../../DACAdapter.md) on the STM32G0 DAC1, channels 1 and 2. The adapter is `DacAdapter<DAC_TypeDef, ADma>`, so the DMA is the `DmaAdapterG0` attached with `SetDma()`.
+The [DAC adapter](../../../DacAdapter.md) on the STM32G0 DAC1, channels 1 and 2. The adapter is `DacAdapter<DAC_TypeDef, ADma>`, so the DMA is the `DmaAdapterG0` attached with `SetDma()`.
 
 Header: `#include <Adapter/Port/STM32/G0/DacAdapterG0.h>`
 

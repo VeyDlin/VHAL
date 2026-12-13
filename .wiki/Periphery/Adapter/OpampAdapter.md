@@ -1,4 +1,4 @@
-# OPAMPAdapter
+# OpampAdapter
 
 Abstract adapter for on-chip operational amplifiers. It runs the amplifier as a voltage follower, as a standalone amplifier, or as a programmable gain amplifier. The inputs, the gains and the output routes differ from chip to chip, so each port names them as its own option constants. The contract has no interrupt and no callbacks.
 
@@ -114,7 +114,7 @@ The port does not mask an interrupt, because the amplifier has no interrupt line
 
 | Family | Class | Port page |
 |--------|-------|-----------|
-| STM32 G4 | `OpampAdapterG4` | [OPAMPAdapterG4](Port/STM32/G4/OpampAdapterG4.md) |
+| STM32 G4 | `OpampAdapterG4` | [OpampAdapterG4](Port/STM32/G4/OpampAdapterG4.md) |
 
 The G4 port needs these from the BSP:
 

@@ -1,4 +1,4 @@
-# I2SAdapter
+# I2sAdapter
 
 Abstract adapter for I2S (Inter-IC Sound) audio peripherals. Supports master/slave modes, standard audio formats (Philips, MSB, LSB, PCM, PDM), multiple data widths, and DMA-based circular streaming for continuous audio playback/capture.
 

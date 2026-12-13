@@ -1,4 +1,4 @@
-# GPIOAdapter
+# GpioAdapter
 
 Abstract adapter for GPIO (General Purpose I/O) pins. Supports input, output, open-drain, alternate function, analog, interrupt, and event modes. Provides logic inversion, chainable API, and static helper methods for pin initialization.
 

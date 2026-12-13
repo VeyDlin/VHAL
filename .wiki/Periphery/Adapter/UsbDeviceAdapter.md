@@ -1,10 +1,10 @@
-# USBDeviceAdapter
+# UsbDeviceAdapter
 
 The device-side USB controller interface. It describes what the hardware does: endpoints, transfers, the pull-up, the address and the interrupt. It knows nothing about USB requests. The [device core](../../Common/Protocols/Usb/Device/Readme.md) reads the packets the adapter reports and decides what they mean.
 
 Header: `#include <Adapter/UsbDeviceAdapter.h>`
 
-The class is not a template, like [SocketAdapter](SocketAdapter.md). The core takes it by reference and never sees the vendor handle. A port derives from it and keeps the handle. The STM32G4 port is [USBDeviceAdapterG4](Port/STM32/G4/UsbDeviceAdapterG4.md).
+The class is not a template, like [SocketAdapter](SocketAdapter.md). The core takes it by reference and never sees the vendor handle. A port derives from it and keeps the handle. The STM32G4 port is [UsbDeviceAdapterG4](Port/STM32/G4/UsbDeviceAdapterG4.md).
 
 Endpoint addresses are USB addresses. `0x81` is endpoint 1 IN. `0x01` is endpoint 1 OUT.
 
@@ -199,7 +199,7 @@ The device core takes the highest endpoint number from the endpoint descriptors 
 
 ## Isochronous Endpoints
 
-An isochronous endpoint moves one packet per frame (USB 2.0 section 5.6.4). It has no handshake, no retry, no NAK and no halt. Every frame's token is answered, so a frame with nothing armed is still a packet on the wire: a zero-length one for IN. The model below is the one the fsdev ports follow (see [USBFsdev.h](../../../Periphery/Adapter/Port/STM32/Common/UsbFsdev.h) and the [G4 port](Port/STM32/G4/UsbDeviceAdapterG4.md#isochronous-endpoints)).
+An isochronous endpoint moves one packet per frame (USB 2.0 section 5.6.4). It has no handshake, no retry, no NAK and no halt. Every frame's token is answered, so a frame with nothing armed is still a packet on the wire: a zero-length one for IN. The model below is the one the fsdev ports follow (see [UsbFsdev.h](../../../Periphery/Adapter/Port/STM32/Common/UsbFsdev.h) and the [G4 port](Port/STM32/G4/UsbDeviceAdapterG4.md#isochronous-endpoints)).
 
 | Item | Rule |
 |------|------|
@@ -237,7 +237,7 @@ Sizes and limits:
 
 | Port | Class | Status |
 |------|-------|--------|
-| STM32G4, `fsdev` | [USBDeviceAdapterG4](Port/STM32/G4/UsbDeviceAdapterG4.md), `AUsb` | In the tree |
+| STM32G4, `fsdev` | [UsbDeviceAdapterG4](Port/STM32/G4/UsbDeviceAdapterG4.md), `AUsb` | In the tree |
 | STM32G0 `fsdev` (G0B1, G0C1) | Not yet | Planned |
-| STM32F4, OTG FS (`dwc2`) | [USBDeviceAdapterF4](Port/STM32/F4/UsbDeviceAdapterF4.md), `AUsb` | In the tree |
+| STM32F4, OTG FS (`dwc2`) | [UsbDeviceAdapterF4](Port/STM32/F4/UsbDeviceAdapterF4.md), `AUsb` | In the tree |
 | ESP32-S3 and P4 (`dwc2`) | Not yet | Later |

@@ -1,4 +1,4 @@
-# ITIMHelper
+# ITimHelper
 
 Base helper class for working with a single timer channel. Provides convenience methods for channel control, frequency calculation, and prescaler/period/compare manipulation.
 

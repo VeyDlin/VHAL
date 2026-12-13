@@ -1,4 +1,4 @@
-# SPIAdapterF1
+# SpiAdapterF1
 
 The [SPI adapter](../../../SPIAdapter.md) on the STM32F1 SPI1, SPI2 and SPI3 peripherals (SPI v1), master or slave, 8-bit frames.
 
@@ -15,7 +15,7 @@ Class: `SpiAdapterF1`. Alias: `ASpi`. The class is standalone: it has its own co
 
 ## What works
 
-The methods are `SetParameters()`, the blocking and asynchronous writes, reads and full-duplex transfers, continuous receive, the aborts and the error callback. Each is as on the F4 (see SPIAdapterF4.md). The error flags are `OVR` and `MODF`, and `CRCERR` is cleared without a report.
+The methods are `SetParameters()`, the blocking and asynchronous writes, reads and full-duplex transfers, continuous receive, the aborts and the error callback. Each is as on the F4 (see SpiAdapterF4.md). The error flags are `OVR` and `MODF`, and `CRCERR` is cleared without a report.
 
 ## Deinitialization
 

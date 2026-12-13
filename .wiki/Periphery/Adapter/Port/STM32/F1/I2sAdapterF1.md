@@ -1,6 +1,6 @@
-# I2SAdapterF1
+# I2sAdapterF1
 
-The [I2S adapter](../../../I2SAdapter.md) on the STM32F1 I2S block (RM0008 section 25). The I2S block is the SPI2 or SPI3 block in I2S mode, so one instance serves either the I2S adapter or the SPI adapter, never both at once (see "Sharing the SPI block" below). The block exists on the high-density and connectivity-line parts only. The adapter is compiled only where `VHAL_STM32_F1_I2S` and the `SPI_I2S_SUPPORT` macro of the part are both defined, so a part without the block does not get it.
+The [I2S adapter](../../../I2sAdapter.md) on the STM32F1 I2S block (RM0008 section 25). The I2S block is the SPI2 or SPI3 block in I2S mode, so one instance serves either the I2S adapter or the SPI adapter, never both at once (see "Sharing the SPI block" below). The block exists on the high-density and connectivity-line parts only. The adapter is compiled only where `VHAL_STM32_F1_I2S` and the `SPI_I2S_SUPPORT` macro of the part are both defined, so a part without the block does not get it.
 
 Header: `#include <Adapter/Port/STM32/F1/I2sAdapterF1.h>`
 

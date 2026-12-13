@@ -1,4 +1,4 @@
-# PGAAdapter
+# PgaAdapter
 
 Abstract adapter for the ENS-family Programmable Gain Amplifier (PGA). Provides configurable input selection, gain control, and output routing for analog signal conditioning in sensor applications.
 

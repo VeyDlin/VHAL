@@ -1,4 +1,4 @@
-# TIMAdapterF1
+# TimAdapterF1
 
 The [TIM adapter](../../../TIMAdapter.md) on the STM32F1 timers: the advanced timers TIM1 and TIM8, the general purpose timers TIM2 to TIM5, and the basic timers TIM6 and TIM7.
 

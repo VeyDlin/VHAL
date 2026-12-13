@@ -1,4 +1,4 @@
-# MCPWMAdapter
+# McpwmAdapter
 
 Abstract adapter for the ESP32 MCPWM (Motor Control PWM) peripheral. Provides advanced PWM with multiple comparators, generators, dead-time insertion, and brake support. Designed for motor control, H-bridge drivers, and power converter applications.
 

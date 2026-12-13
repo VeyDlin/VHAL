@@ -2,7 +2,7 @@
 
 `Common/Protocols/Ble/Hid/`: HID over GATT over [BLEAdapter](../../../../Periphery/Adapter/BLEAdapter). A keyboard, a mouse and a consumer
 control, in any combination, on one HID service (0x1812). The report maps are the USB report descriptors of
-[USBHidReportBuilder](../Usb/Class/Hid/USBHidReportBuilder), so a device has the same reports on USB and on BLE. The helpers are headers
+[UsbHidReportBuilder](../Usb/Class/Hid/UsbHidReportBuilder), so a device has the same reports on USB and on BLE. The helpers are headers
 and cost nothing until they are used. See the [BLE helpers](README).
 
 Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.

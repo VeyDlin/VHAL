@@ -1,4 +1,4 @@
-# RTCAdapterF1
+# RtcAdapterF1
 
 STM32F1 port of the RTC adapter: calendar, one alarm, and backup registers, with the F1 seconds counter mapped onto the contract's DateTime.
 

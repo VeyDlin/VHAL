@@ -13,7 +13,7 @@ fixed-step classic Runge-Kutta of order four with a substep count chosen by the 
 - Mechanics: [Rotor](Mechanics/Rotor.md), [TwoMassShaft](Mechanics/TwoMassShaft.md), [RoadLoad](Mechanics/RoadLoad.md),
   [Loads](Mechanics/Loads.md), [MassSpringDamper](Mechanics/MassSpringDamper.md), [CartPendulum](Mechanics/CartPendulum.md)
 - Electrical: [Inverter](Electrical/Inverter.md)
-- Sensors: [Encoder](Sensors/Encoder.md), [MagneticSensor](Sensors/MagneticSensor.md), [CurrentSense](Sensors/CurrentSensor.md)
+- Sensors: [Encoder](Sensors/Encoder.md), [MagneticSensor](Sensors/MagneticSensor.md), [CurrentSensor](Sensors/CurrentSensor.md)
 - Thermal: [FirstOrderThermal](Thermal/FirstOrderThermal.md), [DelayLine](Thermal/DelayLine.md)
 
 ## Blocks
@@ -30,7 +30,7 @@ fixed-step classic Runge-Kutta of order four with a substep count chosen by the 
 | `Inverter` | 0 | 1 | voltage | [Inverter](Electrical/Inverter.md) |
 | `Encoder` | 0 | 2 | thetaM | [Encoder](Sensors/Encoder.md) |
 | `MagneticSensor` | 0 | 2 | thetaE (needs a PMSM) | [MagneticSensor](Sensors/MagneticSensor.md) |
-| `CurrentSensor` | 0 | 2 | currents, thetaE (needs a PMSM) | [CurrentSense](Sensors/CurrentSensor.md) |
+| `CurrentSensor` | 0 | 2 | currents, thetaE (needs a PMSM) | [CurrentSensor](Sensors/CurrentSensor.md) |
 | `FirstOrderThermal` | 1: rise | 0 | none | [FirstOrderThermal](Thermal/FirstOrderThermal.md) |
 | `MassSpringDamper` | 2 | 0 | none | [MassSpringDamper](Mechanics/MassSpringDamper.md) |
 | `CartPendulum` | 4 | 0 | none | [CartPendulum](Mechanics/CartPendulum.md) |

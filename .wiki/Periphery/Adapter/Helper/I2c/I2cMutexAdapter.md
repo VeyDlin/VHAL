@@ -1,4 +1,4 @@
-# I2CMutexAdapter
+# I2cMutexAdapter
 
 Template wrapper that adds mutex protection around every I2C operation. Wraps any I2C adapter class, calling a user-provided `onMutex` callback before and after each bus transaction.
 

@@ -1,4 +1,4 @@
-# LEDCAdapter
+# LedcAdapter
 
 Adapter for the ESP32 LEDC (LED Control) PWM peripheral. Provides multi-channel PWM generation with configurable frequency, duty resolution, and hardware fade support. Ideal for LED dimming and simple motor control.
 

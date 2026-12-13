@@ -1,4 +1,4 @@
-# TIMOutputCompareHelper
+# TimOutputCompareHelper
 
 Extends `ITimHelper` with output compare features: set frequency and duty cycle independently, tune prescaler for a specific frequency, and read back current frequency/duty info. Primary use case — PWM generation with runtime control.
 

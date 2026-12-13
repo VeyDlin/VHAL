@@ -1,4 +1,4 @@
-# SPIAdapterF4
+# SpiAdapterF4
 
 The [SPI adapter](../../../SPIAdapter.md) on the STM32F4 SPI peripheral, master or slave, 8-bit frames.
 

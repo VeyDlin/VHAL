@@ -1,4 +1,4 @@
-# IWDGAdapter
+# IWdgAdapter
 
 Abstract adapter for Independent Watchdog (IWDG) peripherals. Provides a hardware watchdog timer that resets the MCU if not periodically refreshed, protecting against software lockups.
 

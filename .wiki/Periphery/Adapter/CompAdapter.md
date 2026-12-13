@@ -1,4 +1,4 @@
-# COMPAdapter
+# CompAdapter
 
 Abstract adapter for analog comparator peripherals. Compares two analog inputs and produces a digital output. Supports configurable hysteresis, output blanking, polarity inversion, and interrupt/event trigger modes.
 

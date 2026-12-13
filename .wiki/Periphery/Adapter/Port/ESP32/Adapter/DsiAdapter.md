@@ -1,4 +1,4 @@
-# DSIAdapter
+# DsiAdapter
 
 Abstract adapter for MIPI DSI (Display Serial Interface) peripherals on ESP32. Supports video and command modes for driving LCD panels via DSI lanes with configurable timing, color format, frame buffers, and DCS command interface.
 
