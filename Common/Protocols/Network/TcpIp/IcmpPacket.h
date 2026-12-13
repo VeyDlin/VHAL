@@ -96,11 +96,18 @@ struct IcmpPacket {
 	}
 
 
-	// Writes the message and computes its checksum. Returns the number of bytes written. A buffer too short for the message returns
-	// bufferOverflow and writes nothing.
-	Result<std::size_t> Encode(std::span<uint8> buffer) const {
-		std::size_t dataOffset = HasEightByteHeader(type) ? echoHeaderSize : headerSize;
-		std::size_t messageSize = dataOffset + data.size();
+	// The offset of the data in the message: 8 for the echoes and Destination Unreachable, 4 for the other types.
+	std::size_t DataOffset() const {
+		return HasEightByteHeader(type) ? echoHeaderSize : headerSize;
+	}
+
+
+	// Writes the header of the message at the start of buffer, for dataLength bytes of data that are already in place at DataOffset(), and
+	// computes the checksum over the whole message. The data is not touched. Returns the message's length. A buffer too short for the message
+	// returns bufferOverflow and writes nothing.
+	Result<std::size_t> EncodeHeader(std::span<uint8> buffer, std::size_t dataLength) const {
+		std::size_t dataOffset = DataOffset();
+		std::size_t messageSize = dataOffset + dataLength;
 		if (buffer.size() < messageSize) {
 			return ResultStatus::bufferOverflow;
 		}
@@ -119,12 +126,24 @@ struct IcmpPacket {
 			buffer[7] = 0U;
 		}
 
-		CopyBytes(buffer.data() + dataOffset, data.data(), data.size());
-
 		InternetChecksum checksum;
 		checksum.Add(buffer.first(messageSize));
 		ByteOrderCodec::Put<uint16, ByteOrder::big>(buffer, 2, checksum.Finish());
 		return messageSize;
+	}
+
+
+	// Writes the message and computes its checksum. Returns the number of bytes written. A buffer too short for the message returns
+	// bufferOverflow and writes nothing.
+	Result<std::size_t> Encode(std::span<uint8> buffer) const {
+		std::size_t dataOffset = DataOffset();
+		std::size_t messageSize = dataOffset + data.size();
+		if (buffer.size() < messageSize) {
+			return ResultStatus::bufferOverflow;
+		}
+
+		CopyBytes(buffer.data() + dataOffset, data.data(), data.size());
+		return EncodeHeader(buffer, data.size());
 	}
 };
 

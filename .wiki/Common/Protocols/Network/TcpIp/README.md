@@ -37,6 +37,7 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 - **Network byte order.** Every multi-byte field is read and written with `ByteOrderCodec` and `ByteOrder::big`, from `Common/Utilities/Data/ByteOrderCodec.h`. No byte-order helper was added to this folder.
 - **Decode** takes a `std::span<const uint8>` and returns `Result<T>`. A check that fails returns a status and leaves nothing half-filled.
 - **Encode** takes a `std::span<uint8>` and returns `Result<std::size_t>`, the number of bytes written. A packet that does not fit writes nothing and returns `bufferOverflow`.
+- **EncodeHeader** is the in-place form of Encode, for the codecs whose header depends on the payload: Ethernet, IPv4, ICMP and UDP. It writes the header in front of a payload that is already in the buffer, at the offset the payload has in the packet, and leaves the payload alone. The Ethernet one also writes the zero padding after the payload. The UDP and ICMP checksums are computed over the bytes that are in place. Encode is EncodeHeader plus a copy of the payload, so the two give the same bytes; the tests of `TestHeaderEncoders` compare EncodeHeader with the same vectors.
 - Each codec's header comment cites the RFC section for its rules.
 
 ## Files
@@ -364,7 +365,7 @@ inline ResultStatus RunStack(EthernetLink& link) {
 - `HasAddress()`, `GetAddress()`, `GetNetmask()` and `GetGateway()` read the configuration.
 - `GetStatistics()` returns the counters of `InterfaceStatistics`.
 
-The send path is `SendIpv4(destination, protocol, payload)`, which is protected in this stage. The sockets of stage 1b-2 are its callers. It returns:
+The send path is protected in this stage, and the sockets of stage 1b-2 are its callers. An upper layer writes its message into `IpPayloadArea()`, the bytes of the frame buffer where an IPv4 payload goes, and calls `SendIpv4InPlace(destination, protocol, payloadLength)`: the IPv4 and Ethernet headers are written in front of it, in place. `SendIpv4(destination, protocol, payload)` copies a payload into that area first and then does the same. Both return:
 
 - `notReady` when there is no address.
 - `messageTooLong` when the datagram is larger than the link's MTU.
@@ -399,7 +400,15 @@ With `Statistics()`, the interface counts 13 events in an `InterfaceStatistics`:
 
 ### Size
 
-On the 64-bit host the interface is 6200 bytes with the default options: four ARP entries, one pending packet and 1514-byte buffers. The statistics add 56 bytes. These are host sizes, pinned by `TestInterfaceStatistics`; a 32-bit target has its own, which is not measured here. The frame buffers are the largest part: three transmit-sized buffers, plus one for each pending slot. The send path needs them because `CopyBytes` forbids overlapping ranges, so a frame cannot be built in place.
+The interface holds one transmit-sized buffer, `frameBuffer`, and one copy of the frame for each pending slot. Each frame is built in place in that buffer, so the cost is `transmitBufferSize * (1 + ArpPending)` plus the state of the interface. With the defaults, one 1514-byte buffer and one pending slot, the sizes are:
+
+| Target | Interface without Statistics() | Statistics() adds | With Statistics() |
+|--------|-------------------------------|-------------------|-------------------|
+| 64-bit host (`TestInterfaceStatistics`) | 3176 bytes | 48 bytes | 3224 bytes |
+| Cortex-M4 (`size/Size.cmake`) | RAM 3160 bytes, text 3574 bytes | RAM 52 bytes, text 224 bytes | RAM 3212 bytes, text 3798 bytes |
+| Cortex-M0+ (`size/Size.cmake`) | RAM 3160 bytes, text 3906 bytes | RAM 52 bytes, text 256 bytes | RAM 3212 bytes, text 4162 bytes |
+
+The text is the cost of the interface over a baseline that drives the same fake link with no interface, at `-Os` with the ARM compiler; the RAM is the data and bss of the interface object, which the size programs hold as a global. The host sizes are pinned by `TestInterfaceStatistics`, and the Cortex sizes are the limits of `size/Size.cmake`, so a change that grows either one fails the test.
 
 ## Status Values
 
@@ -521,3 +530,5 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `TestInterfaceCapture` | A desktop's ARP request and echo request as captured on the wire, answered byte-exact |
 | `TestInterfaceStatistics` | Each counter after one frame of each kind, and the sizes of the interface with and without the counters |
 | `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, and a transmit buffer outside its range |
+| `TestHeaderEncoders` | The `EncodeHeader()` of Ethernet, IPv4, ICMP and UDP against the captured and hand-written vectors, byte-exact, and their refusals that write nothing |
+| `size` | The interface's text and RAM on a Cortex-M4 and a Cortex-M0+, without and with Statistics(), as its cost over a baseline with the same fake link |

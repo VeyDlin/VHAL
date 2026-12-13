@@ -124,10 +124,9 @@ struct Ipv4Packet {
 	}
 
 
-	// Writes the header and the payload, with IHL 5 and the checksum computed. Returns the number of bytes written. Options that are
-	// set return notSupported. A payload that makes the datagram longer than 65535 bytes returns outOfRange, and a buffer too short
-	// for the datagram returns bufferOverflow; neither writes anything. A fragmentOffset above 0x1FFF returns outOfRange.
-	Result<std::size_t> Encode(std::span<uint8> buffer) const {
+	// Checks the fields that the header is built from, for a payload of payloadLength bytes. Options that are set return notSupported, a
+	// fragment offset above 0x1FFF and a datagram above 65535 bytes return outOfRange.
+	ResultStatus CheckHeader(std::size_t payloadLength) const {
 		if (!options.empty()) {
 			return ResultStatus::notSupported;
 		}
@@ -136,15 +135,28 @@ struct Ipv4Packet {
 			return ResultStatus::outOfRange;
 		}
 
-		std::size_t totalLength = minimumHeaderSize + payload.size();
-		if (totalLength > maximumTotalSize) {
+		if (minimumHeaderSize + payloadLength > maximumTotalSize) {
 			return ResultStatus::outOfRange;
 		}
 
-		if (buffer.size() < totalLength) {
+		return ResultStatus::ok;
+	}
+
+
+	// Writes the 20-byte header at the start of buffer, for a payload of payloadLength bytes that is already in place right after it. The
+	// payload is not touched, and the caller checks that the datagram fits its buffer. Returns minimumHeaderSize. A buffer shorter than the
+	// header returns bufferOverflow and writes nothing.
+	Result<std::size_t> EncodeHeader(std::span<uint8> buffer, std::size_t payloadLength) const {
+		ResultStatus status = CheckHeader(payloadLength);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (buffer.size() < minimumHeaderSize) {
 			return ResultStatus::bufferOverflow;
 		}
 
+		std::size_t totalLength = minimumHeaderSize + payloadLength;
 		uint16 flagsAndOffset = fragmentOffset;
 		if (dontFragment) {
 			flagsAndOffset = static_cast<uint16>(flagsAndOffset | dontFragmentFlag);
@@ -169,6 +181,28 @@ struct Ipv4Packet {
 		InternetChecksum headerChecksum;
 		headerChecksum.Add(buffer.first(minimumHeaderSize));
 		ByteOrderCodec::Put<uint16, ByteOrder::big>(buffer, 10, headerChecksum.Finish());
+		return minimumHeaderSize;
+	}
+
+
+	// Writes the header and the payload, with IHL 5 and the checksum computed. Returns the number of bytes written. Options that are
+	// set return notSupported. A payload that makes the datagram longer than 65535 bytes returns outOfRange, and a buffer too short
+	// for the datagram returns bufferOverflow; neither writes anything. A fragmentOffset above 0x1FFF returns outOfRange.
+	Result<std::size_t> Encode(std::span<uint8> buffer) const {
+		ResultStatus status = CheckHeader(payload.size());
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		std::size_t totalLength = minimumHeaderSize + payload.size();
+		if (buffer.size() < totalLength) {
+			return ResultStatus::bufferOverflow;
+		}
+
+		Result<std::size_t> header = EncodeHeader(buffer, payload.size());
+		if (header.IsErr()) {
+			return header.Error();
+		}
 
 		CopyBytes(buffer.data() + minimumHeaderSize, payload.data(), payload.size());
 		return totalLength;

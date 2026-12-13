@@ -41,9 +41,10 @@
 // the ARP cache. With no address the interface sends nothing, and answers nothing: ARP that is about another address updates a cache entry
 // if one is live, and no entry is added, since no packet is for us.
 //
-// Buffers. Three transmit-sized buffers, all in the object: the payload of a message (an echo reply is built there), the IPv4 datagram, and
-// the frame. Each waiting frame of the pending table is a fourth. Each step reads the buffer of the step before and writes its own: the codecs
-// copy, so no buffer is both source and destination of one call.
+// Buffers. One transmit-sized buffer, frameBuffer, holds every outgoing frame, built in place: the upper layer writes its message at
+// IpPayloadArea(), the IPv4 header goes in front of it, and the Ethernet header in front of that, with the padding after. ARP packets are
+// built there too. Each waiting frame of the pending table is a copy of the finished frame, so the table takes one transmit-sized buffer per
+// slot. A message is never built from a buffer that is also its destination, since the codecs copy and the copies do not overlap.
 //
 // Statistics (InterfaceStatistics) are kept only when the builder has Statistics(). Without it the member is empty and the counting code is
 // not built.
@@ -145,8 +146,6 @@ private:
 	uint32 pendingSequence = 0U;
 	ArpCacheTable<arpCacheEntries> arpCache{};
 	std::array<PendingPacket, arpPendingFrames> pending{};
-	std::array<uint8, transmitBufferSize> payloadBuffer{};
-	std::array<uint8, transmitBufferSize> datagramBuffer{};
 	std::array<uint8, transmitBufferSize> frameBuffer{};
 	[[no_unique_address]] StatisticsType statistics{};
 
@@ -227,17 +226,48 @@ public:
 
 
 protected:
-	// Sends one IPv4 datagram to destination, with protocol and payload, by the routing of the send path above. The payload is copied into the
-	// datagram before any frame is sent, so the caller may build it in payloadBuffer; the stack's own buffers are not otherwise an input.
-	// Returns ok when the frame was sent or queued for its ARP reply, or the status that refused it.
+	// The offset of the IPv4 payload in frameBuffer: after the Ethernet header and the IPv4 header, which has no options.
+	static constexpr std::size_t ipPayloadOffset = EthernetFrame::headerSize + Ipv4Packet::minimumHeaderSize;
+
+	// The bytes of frameBuffer where an IPv4 payload goes. An upper layer writes its message here, from the start, and sends it with
+	// SendIpv4InPlace(). The span is at most transmitBufferSize - ipPayloadOffset bytes long.
+	std::span<uint8> IpPayloadArea() {
+		return std::span<uint8>(frameBuffer).subspan(ipPayloadOffset);
+	}
+
+
+	// Sends one IPv4 datagram to destination, with protocol and payload, by the routing of the send path. The payload is copied into the frame
+	// first, so it may be any span that is not inside frameBuffer. Returns ok when the frame was sent or queued for its ARP reply, or the status
+	// that refused it.
 	ResultStatus SendIpv4(Ipv4Address destination, uint8 protocol, std::span<const uint8> payload) {
+		if (Ipv4Packet::minimumHeaderSize + payload.size() > link.GetMtu()) {
+			return ResultStatus::messageTooLong;
+		}
+
+		if (ipPayloadOffset + payload.size() > frameBuffer.size()) {
+			return ResultStatus::bufferOverflow;
+		}
+
+		CopyBytes(frameBuffer.data() + ipPayloadOffset, payload.data(), payload.size());
+		return SendIpv4InPlace(destination, protocol, payload.size());
+	}
+
+
+	// Sends the payload that is already in IpPayloadArea(), payloadLength bytes long: the IPv4 header is written in front of it and the Ethernet
+	// header in front of that, with the padding after. The routing is that of SendIpv4(). Returns ok when the frame was sent or queued for its
+	// ARP reply, or the status that refused it.
+	ResultStatus SendIpv4InPlace(Ipv4Address destination, uint8 protocol, std::size_t payloadLength) {
 		if (!hasAddress) {
 			return ResultStatus::notReady;
 		}
 
-		std::size_t datagramLength = Ipv4Packet::minimumHeaderSize + payload.size();
+		std::size_t datagramLength = Ipv4Packet::minimumHeaderSize + payloadLength;
 		if (datagramLength > link.GetMtu()) {
 			return ResultStatus::messageTooLong;
+		}
+
+		if (ipPayloadOffset + payloadLength > frameBuffer.size()) {
+			return ResultStatus::bufferOverflow;
 		}
 
 		bool broadcast = IsBroadcastAddress(destination);
@@ -250,22 +280,29 @@ protected:
 			nextHop = gateway;
 		}
 
-		Result<std::size_t> encoded = BuildDatagram(destination, protocol, payload);
-		if (encoded.IsErr()) {
-			return encoded.Error();
+		Ipv4Packet datagram;
+		datagram.identification = NextIdentification();
+		datagram.dontFragment = true;
+		datagram.timeToLive = defaultTimeToLive;
+		datagram.protocol = protocol;
+		datagram.source = address;
+		datagram.destination = destination;
+		Result<std::size_t> header = datagram.EncodeHeader(std::span<uint8>(frameBuffer).subspan(EthernetFrame::headerSize), payloadLength);
+		if (header.IsErr()) {
+			return header.Error();
 		}
 
 		if (broadcast) {
-			return TransmitFrame(broadcastMac, encoded.Value());
+			return TransmitFrame(broadcastMac, datagramLength);
 		}
 
 		uint32 now = clockFunction();
 		MacAddress nextHopMac;
 		if (arpCache.Lookup(nextHop, now, nextHopMac)) {
-			return TransmitFrame(nextHopMac, encoded.Value());
+			return TransmitFrame(nextHopMac, datagramLength);
 		}
 
-		return QueuePending(nextHop, encoded.Value(), now);
+		return QueuePending(nextHop, datagramLength, now);
 	}
 
 
@@ -415,50 +452,47 @@ private:
 	}
 
 
-	// The reply of RFC 1122 section 3.2.2.6: the same identifier, sequence number and data, from our address. The reply is built in
-	// payloadBuffer, which is what SendIpv4 takes its payload from.
+	// The reply of RFC 1122 section 3.2.2.6: the same identifier, sequence number and data, from our address. The request's data is copied from
+	// the received frame into the IPv4 payload area of frameBuffer, after the echo header, and the header is written in front of it.
 	void SendEchoReply(Ipv4Address destination, const IcmpPacket& request) {
+		std::span<uint8> area = IpPayloadArea();
+		std::size_t dataOffset = IcmpPacket::echoHeaderSize;
+		if (dataOffset + request.data.size() > area.size()) {
+			return;
+		}
+
+		CopyBytes(area.data() + dataOffset, request.data.data(), request.data.size());
+
 		IcmpPacket reply;
 		reply.type = IcmpPacket::typeEchoReply;
 		reply.code = 0U;
 		reply.identifier = request.identifier;
 		reply.sequenceNumber = request.sequenceNumber;
-		reply.data = request.data;
 
-		Result<std::size_t> size = reply.Encode(payloadBuffer);
+		Result<std::size_t> size = reply.EncodeHeader(area, request.data.size());
 		if (size.IsErr()) {
 			return;
 		}
 
-		if (SendIpv4(destination, protocolIcmp, std::span<const uint8>(payloadBuffer.data(), size.Value())) == ResultStatus::ok) {
+		if (SendIpv4InPlace(destination, protocolIcmp, size.Value()) == ResultStatus::ok) {
 			CountStatistic(&InterfaceStatistics::echoRepliesSent);
 		}
 	}
 
 
-	// Encodes the datagram into datagramBuffer, with the header fields of the send path. Returns its length.
-	Result<std::size_t> BuildDatagram(Ipv4Address destination, uint8 protocol, std::span<const uint8> payload) {
-		Ipv4Packet datagram;
-		datagram.identification = NextIdentification();
-		datagram.dontFragment = true;
-		datagram.timeToLive = defaultTimeToLive;
-		datagram.protocol = protocol;
-		datagram.source = address;
-		datagram.destination = destination;
-		datagram.payload = payload;
-		return datagram.Encode(datagramBuffer);
-	}
-
-
-	// Frames the datagram in datagramBuffer for destinationMac, and sends it.
-	ResultStatus TransmitFrame(const MacAddress& destinationMac, std::size_t datagramLength) {
+	// Writes the Ethernet header in front of the IPv4 datagram that is in frameBuffer, for destinationMac, and returns the frame's length.
+	Result<std::size_t> FrameDatagram(const MacAddress& destinationMac, std::size_t datagramLength) {
 		EthernetFrame frame;
 		frame.destination = destinationMac;
 		frame.source = link.GetMacAddress();
 		frame.etherType = EthernetFrame::etherTypeIpv4;
-		frame.payload = std::span<const uint8>(datagramBuffer.data(), datagramLength);
+		return frame.EncodeHeader(frameBuffer, datagramLength);
+	}
 
-		Result<std::size_t> framed = frame.Encode(frameBuffer);
+
+	// Frames the datagram in frameBuffer for destinationMac, and sends it.
+	ResultStatus TransmitFrame(const MacAddress& destinationMac, std::size_t datagramLength) {
+		Result<std::size_t> framed = FrameDatagram(destinationMac, datagramLength);
 		if (framed.IsErr()) {
 			return framed.Error();
 		}
@@ -475,16 +509,14 @@ private:
 			return ResultStatus::busy;
 		}
 
-		EthernetFrame frame;
-		frame.source = link.GetMacAddress();
-		frame.etherType = EthernetFrame::etherTypeIpv4;
-		frame.payload = std::span<const uint8>(datagramBuffer.data(), datagramLength);
-
-		Result<std::size_t> framed = frame.Encode(slot->frame);
+		// The frame is built with a zero destination, which FlushPending fills in when the reply comes. It is copied into the slot before the ARP
+		// request below is built in the same buffer.
+		Result<std::size_t> framed = FrameDatagram(MacAddress(), datagramLength);
 		if (framed.IsErr()) {
 			return framed.Error();
 		}
 
+		CopyBytes(slot->frame.data(), frameBuffer.data(), framed.Value());
 		PendingPacket* sharing = FindPendingFor(nextHop);
 		slot->nextHop = nextHop;
 		slot->frameLength = framed.Value();
@@ -605,7 +637,7 @@ private:
 		packet.targetMacAddress = targetMac;
 		packet.targetAddress = targetAddress;
 
-		Result<std::size_t> packetSize = packet.Encode(payloadBuffer);
+		Result<std::size_t> packetSize = packet.Encode(std::span<uint8>(frameBuffer).subspan(EthernetFrame::headerSize));
 		if (packetSize.IsErr()) {
 			return packetSize.Error();
 		}
@@ -614,9 +646,8 @@ private:
 		frame.destination = destinationMac;
 		frame.source = link.GetMacAddress();
 		frame.etherType = EthernetFrame::etherTypeArp;
-		frame.payload = std::span<const uint8>(payloadBuffer.data(), packetSize.Value());
 
-		Result<std::size_t> framed = frame.Encode(frameBuffer);
+		Result<std::size_t> framed = frame.EncodeHeader(frameBuffer, packetSize.Value());
 		if (framed.IsErr()) {
 			return framed.Error();
 		}

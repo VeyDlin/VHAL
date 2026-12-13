@@ -14,7 +14,8 @@ vhal_declared(Test*.cpp
   TestInterfaceReceive.cpp
   TestInterfaceAddress.cpp
   TestInterfaceCapture.cpp
-  TestInterfaceStatistics.cpp)
+  TestInterfaceStatistics.cpp
+  TestHeaderEncoders.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -133,12 +134,23 @@ vhal_test(TestInterfaceStatistics.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# The header-only encoders of the codecs: each one writes a header in front of a payload that is already in place, and the result is compared
+# byte for byte with the hand-written vectors. A refused call writes nothing.
+vhal_test(TestHeaderEncoders.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
 # The builder's compile-time checks: the clock is required, the cache and the pending table need one entry, and the transmit buffer lies
 # between the 60-byte minimum frame and the largest Ethernet frame.
 vhal_fail(BuilderErrors INCLUDES
   "${VHAL_ROOT}/Common"
   "${VHAL_TEST_DIR}/shim"
   "${VHAL_ROOT}/Periphery")
+
+# The interface's size on a Cortex-M4 and a Cortex-M0+: its cost over a baseline with the same fake link, without and with Statistics().
+vhal_size(size/Size.cmake FORBID abort "__throw_*")
 
 # The wiki snippet check of the TCP/IP page: every C++ block compiles as its own translation unit.
 vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/README.md)
