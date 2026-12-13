@@ -199,7 +199,7 @@ Available modes are organized by stimulation type in `Modes/`:
 
 | File | Modes |
 |---|---|
-| `IFTModes.h` | PainRelief, MuscleStim, Circulation |
+| `IftModes.h` | PainRelief, MuscleStim, Circulation |
 
 \* — modes with `burstMode = true`, require a separate driver implementation.
 
