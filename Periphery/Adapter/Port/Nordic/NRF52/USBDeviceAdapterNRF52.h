@@ -18,10 +18,13 @@ using AUSB = class USBDeviceAdapterNRF52;
 // endpoints (OpenEndpoint() returns notSupported), double-buffered endpoints (notSupported), high speed (SetParameters() returns
 // notSupported), and remote wakeup from a non-suspended bus. See the wiki page USBDeviceAdapterNRF52.md for the sequences.
 //
-// EasyDMA: one transfer runs at a time, for any endpoint. An IN span must lie in RAM (the EasyDMA address range of the nRF52840),
-// and StartInTransfer() returns invalidParameter otherwise. An OUT packet is received into a 64-byte RAM bounce buffer of its
-// endpoint and copied to the caller's buffer by the CPU, so the caller's buffer may be anywhere. Every bulk packet is one DMA of at
-// most 64 bytes.
+// EasyDMA: one transfer runs at a time, for any endpoint. An IN span may lie anywhere: a span in RAM is sent by DMA from its own
+// memory, and a packet of a span outside RAM (flash) is copied by the CPU into one 64-byte RAM bounce buffer first. An OUT packet
+// is received into a 64-byte RAM bounce buffer of its endpoint and copied to the caller's buffer by the CPU, so the caller's buffer
+// may be anywhere. Every packet is one DMA of at most 64 bytes.
+//
+// An OUT DMA starts only once the host's data has arrived: EPDATA with the endpoint's OUT bit (endpoints 1 to 7), or EP0DATADONE
+// for a host-to-device control request (endpoint 0). The arrival is kept until the transfer is armed.
 //
 // Power: the port follows POWER's USBDETECTED, USBPWRRDY and USBREMOVED. USBD is enabled only after the VBUS detect (USBDETECTED,
 // or VBUSDETECT already set when the port starts), and the pull-up is set only after USBPWRRDY and the USBD READY event.
@@ -47,6 +50,9 @@ public:
 
 	// The DMA slot of none.
 	static constexpr uint8 noDmaSlot = 0xFFU;
+
+	// The EPDATASTATUS bit of IN endpoint n is n, and of OUT endpoint n is epDataOutBit + n.
+	static constexpr uint8 epDataOutBit = 16U;
 
 	// The largest packet of the full speed bulk, interrupt and control endpoints, and the size of an OUT bounce buffer.
 	static constexpr uint16 maxPacketSizeBytes = 64U;
@@ -84,7 +90,9 @@ private:
 		bool armed = false;
 		// IN: the packet is in the endpoint's buffer, waiting for the host's acknowledgement.
 		bool awaitingAck = false;
-		// Endpoint 0 IN with no data: the status stage is started by TASKS_EP0STATUS, and completes on EP0DATADONE.
+		// OUT: the host's data has arrived (EPDATA, or EP0DATADONE on endpoint 0), so the DMA may start. Kept until a DMA uses it.
+		bool dataReady = false;
+		// Endpoint 0 status stage (IN or OUT, no data): started, and its completion is reported by the next IrqHandler().
 		bool statusPending = false;
 		// IN: a zero-length packet follows the data (an empty span, or a span that is a multiple of the packet size with the flag).
 		bool zeroLengthRequired = false;
@@ -102,10 +110,15 @@ private:
 	bool dmaAbandoned = false;
 	uint32 dmaLength = 0;
 	alignas(4) uint8 outBounce[hardwareEndpointCount][maxPacketSizeBytes]{};
+	// One IN bounce buffer for a packet whose source lies outside RAM (flash). One DMA runs at a time, so one buffer is enough.
+	alignas(4) uint8 inBounce[maxPacketSizeBytes]{};
 
 	uint8 address = 0;
 	bool hasPendingAddress = false;
 	uint8 pendingAddress = 0;
+	// The last SETUP was host to device, and it was SET_ADDRESS. The USBD runs the status stage of SET_ADDRESS itself.
+	bool setupHostToDevice = false;
+	bool setAddressSetup = false;
 
 	bool connectRequested = false;
 	bool pullUpApplied = false;
@@ -268,6 +281,7 @@ public:
 		AbandonSlot(slot);
 		slots[slot].open = false;
 		slots[slot].stalled = false;
+		slots[slot].dataReady = false;
 		SetEndpointEnable(endpointAddress, false);
 		System::CriticalSection(false);
 		return ResultStatus::ok;
@@ -282,8 +296,8 @@ public:
 	}
 
 
-	// The data must lie in RAM, because EasyDMA reads it. An empty span on endpoint 0 is the status stage: TASKS_EP0STATUS sends the
-	// zero-length packet, and EP0DATADONE completes it.
+	// The data may lie anywhere: a packet from RAM is DMA'd from the span, and a packet from flash is copied to a RAM bounce buffer
+	// first (see StartDma()). An empty span on endpoint 0 is the status stage (see StartEp0Status()).
 	virtual ResultStatus StartInTransfer(uint8 endpointAddress, std::span<const uint8> data, bool sendZeroLengthPacket) override {
 		if (!USBEndpoint::IsIn(endpointAddress)) {
 			return ResultStatus::invalidParameter;
@@ -314,11 +328,6 @@ public:
 			return ResultStatus::busy;
 		}
 
-		if (!IsInRam(data)) {
-			System::CriticalSection(false);
-			return ResultStatus::invalidParameter;
-		}
-
 		Slot& state = slots[slot];
 		state.armed = true;
 		state.awaitingAck = false;
@@ -330,8 +339,7 @@ public:
 		state.zeroLengthRequired = (state.total == 0U) || (sendZeroLengthPacket && (state.total % state.maxPacketSize) == 0U);
 
 		if (number == 0U && state.total == 0U) {
-			state.statusPending = true;
-			NRF_USBD->TASKS_EP0STATUS = USBD_TASKS_EP0STATUS_TASKS_EP0STATUS_Trigger;
+			StartEp0Status(slot);
 		} else {
 			ServiceDma();
 		}
@@ -381,11 +389,15 @@ public:
 		state.offset = 0;
 		state.total = static_cast<uint32>(buffer.size());
 
-		if (number == 0U) {
-			NRF_USBD->TASKS_EP0RCVOUT = USBD_TASKS_EP0RCVOUT_TASKS_EP0RCVOUT_Trigger;
-		}
+		if (number == 0U && state.total == 0U) {
+			StartEp0Status(slot);
+		} else {
+			if (number == 0U) {
+				NRF_USBD->TASKS_EP0RCVOUT = USBD_TASKS_EP0RCVOUT_TASKS_EP0RCVOUT_Trigger;
+			}
 
-		ServiceDma();
+			ServiceDma();
+		}
 		System::CriticalSection(false);
 		return ResultStatus::ok;
 	}
@@ -534,6 +546,7 @@ public:
 			HandleStartOfFrame();
 		}
 
+		ReportStatusCompletion();
 		ServiceDma();
 
 		if (NRF_USBD->EVENTS_EP0SETUP != 0U) {
@@ -604,6 +617,8 @@ protected:
 		dmaSlot = noDmaSlot;
 		dmaAbandoned = false;
 		hasPendingAddress = false;
+		setupHostToDevice = false;
+		setAddressSetup = false;
 		address = 0U;
 		connectRequested = false;
 		pullUpApplied = false;
@@ -816,15 +831,15 @@ private:
 
 	bool CanStartDma(uint8 slot) const {
 		const Slot& state = slots[slot];
-		if (!state.armed) {
+		if (!state.armed || state.statusPending) {
 			return false;
 		}
 
 		if (slot >= outSlotBase) {
-			return true;
+			return state.dataReady;
 		}
 
-		if (state.awaitingAck || state.statusPending) {
+		if (state.awaitingAck) {
 			return false;
 		}
 
@@ -845,14 +860,25 @@ private:
 		if (slot < outSlotBase) {
 			uint32 remaining = state.total - state.offset;
 			uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
+			const uint8* source = state.inData + state.offset;
 			dmaLength = length;
-			NRF_USBD->EPIN[slot].PTR = static_cast<uint32>(reinterpret_cast<uintptr_t>(state.inData + state.offset));
+			// A packet outside RAM (flash) is copied to the bounce buffer, and the DMA reads the copy.
+			if (!IsInRam(std::span<const uint8>(source, length))) {
+				for (uint32 index = 0U; index < length; index++) {
+					inBounce[index] = source[index];
+				}
+
+				source = inBounce;
+			}
+
+			NRF_USBD->EPIN[slot].PTR = static_cast<uint32>(reinterpret_cast<uintptr_t>(source));
 			NRF_USBD->EPIN[slot].MAXCNT = length;
 			NRF_USBD->TASKS_STARTEPIN[slot] = USBD_TASKS_STARTEPIN_TASKS_STARTEPIN_Trigger;
 			return;
 		}
 
 		uint8 number = static_cast<uint8>(slot - outSlotBase);
+		state.dataReady = false;
 		dmaLength = 0U;
 		NRF_USBD->EPOUT[number].PTR = static_cast<uint32>(reinterpret_cast<uintptr_t>(outBounce[number]));
 		NRF_USBD->EPOUT[number].MAXCNT = state.maxPacketSize;
@@ -932,12 +958,17 @@ private:
 	}
 
 
-	// The host acknowledged an IN packet of endpoints 1 to 7. The DMA's end is served first when it has not been, which the nrfx
-	// driver does too for the same race.
+	// EPDATA for endpoints 1 to 7. An IN bit is the host's acknowledgement of an IN packet: the DMA's end is served first when it has
+	// not been, which the nrfx driver does too for the same race. An OUT bit means the host's data has arrived, so that endpoint's
+	// OUT slot may start its DMA. The flag is kept until a DMA uses it, because the data can arrive before the transfer is armed.
 	void HandleEpData() {
 		uint32 status = NRF_USBD->EPDATASTATUS;
 		NRF_USBD->EPDATASTATUS = status;
 		for (uint8 number = 1U; number < hardwareEndpointCount; number++) {
+			if ((status & (1UL << (epDataOutBit + number))) != 0U) {
+				slots[outSlotBase + number].dataReady = true;
+			}
+
 			if ((status & (1UL << number)) == 0U) {
 				continue;
 			}
@@ -968,19 +999,13 @@ private:
 	}
 
 
-	// EP0DATADONE: the host acknowledged endpoint 0's IN packet. A zero-length status stage completes here too. The SET_ADDRESS
-	// status is the one where the address takes effect, before the completion is reported.
+	// EP0DATADONE. For a host-to-device control request it is the host's data of the OUT stage: the OUT slot is ready for its DMA
+	// (a data stage that is not armed yet keeps no flag, as the port does not wait for it). Otherwise it is the acknowledgement of
+	// an IN packet. A status stage does not wait for this event: its completion comes from ReportStatusCompletion().
 	void HandleEp0DataDone() {
-		Slot& state = slots[0];
-		if (state.statusPending) {
-			state.statusPending = false;
-			state.armed = false;
-			if (hasPendingAddress) {
-				address = pendingAddress;
-				hasPendingAddress = false;
-			}
-
-			CallTransferComplete(USBEndpoint::MakeIn(0U), 0U);
+		Slot& outState = slots[outSlotBase];
+		if (setupHostToDevice && outState.armed) {
+			outState.dataReady = true;
 			return;
 		}
 
@@ -993,6 +1018,7 @@ private:
 		AbandonSlot(outSlotBase);
 		slots[0].stalled = false;
 		slots[outSlotBase].stalled = false;
+		slots[outSlotBase].dataReady = false;
 		hasPendingAddress = false;
 
 		USBSetupBytes setup{};
@@ -1004,7 +1030,50 @@ private:
 		setup.bytes[5] = static_cast<uint8>(NRF_USBD->WINDEXH);
 		setup.bytes[6] = static_cast<uint8>(NRF_USBD->WLENGTHL);
 		setup.bytes[7] = static_cast<uint8>(NRF_USBD->WLENGTHH);
+
+		// SET_ADDRESS is bmRequestType 0x00 and bRequest 0x05. The USBD runs its status stage itself (see StartEp0Status()).
+		setupHostToDevice = (setup.bytes[0] & 0x80U) == 0U;
+		setAddressSetup = setup.bytes[0] == 0x00U && setup.bytes[1] == 0x05U;
 		CallSetup(setup);
+	}
+
+
+	// Starts the endpoint 0 status stage of the slot (0 for IN, outSlotBase for OUT). The stage is sent by TASKS_EP0STATUS, except for
+	// SET_ADDRESS: the USBD writes USBADDR for SET_ADDRESS and runs that request's status stage in hardware, which TinyUSB and Zephyr's
+	// nRF driver also rely on, and the lead verified it on the board. The completion is not reported here: the interrupt is pended,
+	// and ReportStatusCompletion() reports it, so the stack is never re-entered from its own call.
+	void StartEp0Status(uint8 slot) {
+		slots[slot].statusPending = true;
+		if (!setAddressSetup) {
+			NRF_USBD->TASKS_EP0STATUS = USBD_TASKS_EP0STATUS_TASKS_EP0STATUS_Trigger;
+		}
+
+		NVIC_SetPendingIRQ(USBD_IRQn);
+	}
+
+
+	// Reports the status stage that StartEp0Status() started, as a zero-length transfer on 0x80 or 0x00. A status IN applies the SET_ADDRESS
+	// address first, so the address is current when the completion is reported. A SETUP drops a pending status (AbandonSlot()).
+	void ReportStatusCompletion() {
+		Slot& inState = slots[0];
+		if (inState.statusPending) {
+			inState.statusPending = false;
+			inState.armed = false;
+			if (hasPendingAddress) {
+				address = pendingAddress;
+				hasPendingAddress = false;
+			}
+
+			CallTransferComplete(USBEndpoint::MakeIn(0U), 0U);
+			return;
+		}
+
+		Slot& outState = slots[outSlotBase];
+		if (outState.statusPending) {
+			outState.statusPending = false;
+			outState.armed = false;
+			CallTransferComplete(USBEndpoint::MakeOut(0U), 0U);
+		}
 	}
 
 
@@ -1015,10 +1084,12 @@ private:
 			slots[number].stalled = false;
 			slots[outSlotBase + number].open = false;
 			slots[outSlotBase + number].stalled = false;
+			slots[outSlotBase + number].dataReady = false;
 		}
 
 		slots[0].stalled = false;
 		slots[outSlotBase].stalled = false;
+		slots[outSlotBase].dataReady = false;
 		NRF_USBD->EPINEN = 1U;
 		NRF_USBD->EPOUTEN = 1U;
 		address = 0U;
@@ -1183,6 +1254,10 @@ private:
 		}
 
 		AbandonAllSlots();
+		for (uint8 slot = outSlotBase; slot < slotCount; slot++) {
+			slots[slot].dataReady = false;
+		}
+
 		NRF_USBD->ENABLE = USBD_ENABLE_ENABLE_Disabled;
 		if (nrf52_errata_211()) {
 			End187211();

@@ -61,11 +61,25 @@ The port does not touch the clock, the NVIC enable, or the pins. The BSP owns th
 
 The hardware has one EasyDMA channel per direction and endpoint, but the port allows one transfer at a time, for any endpoint. The rules are:
 
-- An IN span must lie in RAM, the EasyDMA range of the nRF52840 (`0x20000000` to `0x3FFFFFFF`, the RAM of the chip is `0x20000000` to `0x2003FFFF`). `StartInTransfer()` returns `invalidParameter` for a span outside RAM.
+- An IN span may lie anywhere. A packet whose source is in RAM (the EasyDMA range of the nRF52840, `0x20000000` to `0x3FFFFFFF`, and the chip's RAM is `0x20000000` to `0x2003FFFF`) is sent by DMA straight from the span, with no copy.
+- A packet whose source is outside RAM, such as a descriptor in flash, is copied by the CPU into one 64-byte RAM IN bounce buffer, and the DMA reads the copy. The copy is one packet, so one buffer serves every endpoint: only one DMA runs at a time, and once ENDEPIN has run the packet is in the USBD's own endpoint buffer.
 - An OUT packet is received into a 64-byte RAM bounce buffer of its endpoint, then the CPU copies it to the caller's buffer. The caller's buffer can be anywhere.
 - Each packet is one DMA, at most 64 bytes. The next IN packet starts only after the host acknowledged the previous one (EPDATA, or EP0DATADONE on endpoint 0).
 - An OUT packet that does not fit the room left is dropped whole with `Error::DataOverrun`. The transfer completes with the bytes stored before it.
 - An OUT endpoint NAKs while no transfer is armed, because its DMA is not started. No data is dropped.
+
+## OUT Data Flow
+
+An OUT DMA starts only after the host's data has arrived. Arming a transfer alone does not start it:
+
+| Endpoint | The arrival that sets the OUT slot ready |
+|----------|-------------------------------------------|
+| 1 to 7 | EPDATA, with the endpoint's OUT bit in EPDATASTATUS (bit 16 + n) |
+| 0 | EP0DATADONE, while the last SETUP was host to device and the endpoint 0 OUT transfer is armed |
+
+The arrival is kept as a flag per OUT slot. The data can arrive before the transfer is armed, and the flag waits for it. A DMA uses the flag and clears it. The flag is cleared by a bus reset, by a new SETUP (endpoint 0), by `CloseEndpoint()` and by the disable of USBD.
+
+The endpoint 0 data stage still starts with `TASKS_EP0RCVOUT`, and again after each packet while more is expected. The port expects each further packet of the stage to wait for its own EP0DATADONE (see Open Items).
 
 The data toggle is reset to DATA0 on open and on `ClearStall()`.
 
@@ -73,13 +87,16 @@ The data toggle is reset to DATA0 on open and on `ClearStall()`.
 
 | Stage | Port action |
 |-------|-------------|
-| SETUP | The eight bytes of `BMREQUESTTYPE`..`WLENGTHH` are passed to `onSetup`. A transfer in flight on endpoint 0 is abandoned without an event, the halt is cleared, and a pending SET_ADDRESS is discarded |
-| IN, data | One DMA per packet from RAM. Each packet's acknowledgement (EP0DATADONE) starts the next |
-| IN, status (empty span) | `TASKS_EP0STATUS` sends the zero-length packet. EP0DATADONE completes it |
-| OUT, data or status | `TASKS_EP0RCVOUT` accepts the stage. Each packet is one DMA into the bounce buffer (ENDEPOUT0) |
+| SETUP | The eight bytes of `BMREQUESTTYPE`..`WLENGTHH` are passed to `onSetup`. A transfer in flight on endpoint 0 is abandoned without an event, the halt is cleared, the OUT data flag is cleared, and a pending SET_ADDRESS is discarded. A status completion that is still pending is dropped |
+| IN, data | One DMA per packet. Each packet's acknowledgement (EP0DATADONE) starts the next |
+| IN, status (empty span) | `TASKS_EP0STATUS` starts the zero-length packet. No DMA. The completion (0x80, length 0) is reported by the next `IrqHandler()` |
+| OUT, data | `TASKS_EP0RCVOUT` accepts the stage. Each packet is one DMA into the bounce buffer (ENDEPOUT0), once EP0DATADONE has marked it ready |
+| OUT, status (empty span) | `TASKS_EP0STATUS` starts the stage. No DMA. The completion (0x00, length 0) is reported by the next `IrqHandler()` |
 | STALL | `TASKS_EP0STALL` halts endpoint 0. The hardware keeps the halt until the next SETUP, which the port clears |
 
-SET_ADDRESS: the core calls `SetAddress()`, the address is recorded as pending, and the core starts the status stage on 0x80. The hardware writes USBADDR for SET_ADDRESS itself, since the register is read-only to software. The port applies the pending address to its own state at the status stage's completion, before that completion is reported. A SETUP before the status discards it.
+A status stage is never completed from inside `StartInTransfer()` or `StartOutTransfer()`. The port records the completion, pends `USBD_IRQn` with `NVIC_SetPendingIRQ()`, and `IrqHandler()` reports it, before it serves a new SETUP. The stack is therefore never re-entered from its own call.
+
+SET_ADDRESS (bmRequestType 0x00, bRequest 0x05): the core calls `SetAddress()`, which records the address as pending, and then starts the status stage on 0x80. The USBD writes USBADDR for SET_ADDRESS itself, and it runs that request's status stage in hardware. So for this request the port does not trigger `TASKS_EP0STATUS`. It records and pends the completion only. The port applies the pending address to its own state when that completion is reported, before the completion goes to the stack. A SETUP before the status discards it.
 
 ## Errata
 
@@ -108,12 +125,13 @@ No anomaly of the USBD block is named in the MDK's `nrf52_erratas.h`. The list a
 | Interrupt packet size | 1 to 64 |
 | Control packet size | 64 (`ControlMaxPacketSize`) |
 | Speed | Full |
-| Packet memory | None: the transfers read from RAM and OUT packets go through a 64-byte bounce buffer per endpoint, 512 bytes in all |
+| Packet memory | None: OUT packets go through a 64-byte bounce buffer per endpoint (512 bytes), and an IN packet from flash through one shared 64-byte IN bounce buffer (64 bytes) |
 
 ## Open Items for Hardware Verification
 
 The sequences above follow the nrfx driver and the register names of the MDK. The following are not verified on the board yet:
 
-- The EP0 data-stage choreography, in particular whether EP0DATADONE is raised per packet on a multi-packet IN data stage, and whether a status OUT needs EP0RCVOUT before its DMA.
+- The EP0 data-stage choreography, in particular whether EP0DATADONE is raised per packet on a multi-packet IN data stage, and per packet on a multi-packet OUT data stage (the port waits for it before each OUT DMA after the first).
+- The status stages: the port completes them without waiting for an event after `TASKS_EP0STATUS`, as the nrfx driver does.
 - The remote wakeup end: the port ends the resume at the next start-of-frame.
-- The SET_ADDRESS status: the hardware writes USBADDR; the port relies on that.
+- The SET_ADDRESS status: the USBD writes USBADDR and runs the status stage itself. The port relies on that.
