@@ -3,9 +3,6 @@
 #include <Utilities/Time/Ticks.h>
 
 
-using ASi2c = class SoftwareI2c;
-
-
 class SoftwareI2c : public I2cAdapter<void> {
 private:
 	enum class Line:uint8 { High = 1, Low = 0 };
