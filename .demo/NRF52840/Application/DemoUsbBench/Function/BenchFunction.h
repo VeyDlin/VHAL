@@ -102,6 +102,10 @@ namespace DemoUsbBench {
 		std::array<FlashStage, flashStageCount> flashStages{};
 		uint32 consumeAddress = 0;
 		uint32 readAddress = 0;
+		// The stages form a ring: the main loop loads them in turn and the producer takes them in the same turn, so the stream stays in
+		// flash order. Taking the first ready stage by index would send a newer stage before an older one.
+		uint8 loadStage = 0;
+		uint8 consumeStage = 0;
 		// The last vendor request that changes the bench, for the main loop's log. Set in the request handler and taken by the main loop.
 		bool requestPending = false;
 		uint8 lastRequest = 0;
@@ -184,9 +188,9 @@ namespace DemoUsbBench {
 		// true when a read ran; status is the result of that read.
 		bool ReadFlashStage(ResultStatus& status) {
 			status = ResultStatus::ok;
-			uint8 index = 0;
 			System::CriticalSection(true);
-			if (source != BenchProtocol::Source::Flash || !FindFlashStage(FlashStageState::Free, index)) {
+			uint8 index = loadStage;
+			if (source != BenchProtocol::Source::Flash || flashStages[index].state != FlashStageState::Free) {
 				System::CriticalSection(false);
 				return false;
 			}
@@ -223,6 +227,7 @@ namespace DemoUsbBench {
 				flashStages[index].readOffset = 0;
 				flashStages[index].state = FlashStageState::Ready;
 				readAddress = address;
+				loadStage = static_cast<uint8>((index + 1U) % flashStageCount);
 			} else {
 				flashStages[index].state = FlashStageState::Free;
 			}
@@ -442,21 +447,10 @@ namespace DemoUsbBench {
 				flashStages[index].readOffset = 0;
 			}
 
+			loadStage = 0;
+			consumeStage = 0;
 			producerGeneration++;
 			System::CriticalSection(false);
-		}
-
-
-		// The caller holds the critical section. Returns true and the index of the first stage in the state.
-		bool FindFlashStage(FlashStageState wanted, uint8& index) const {
-			for (uint8 candidate = 0; candidate < flashStageCount; candidate++) {
-				if (flashStages[candidate].state == wanted) {
-					index = candidate;
-					return true;
-				}
-			}
-
-			return false;
 		}
 
 
@@ -474,9 +468,9 @@ namespace DemoUsbBench {
 		// The producer's IN bytes from the flash: the next packet of the ready stage, copied into the base's stage. The copy runs outside
 		// the section, and the stage is committed only when no rollback ran during it.
 		size_t TakeFlash(std::span<uint8> packets) {
-			uint8 index = 0;
 			System::CriticalSection(true);
-			if (!FindFlashStage(FlashStageState::Ready, index)) {
+			uint8 index = consumeStage;
+			if (flashStages[index].state != FlashStageState::Ready) {
 				System::CriticalSection(false);
 				return 0;
 			}
@@ -499,6 +493,7 @@ namespace DemoUsbBench {
 				flashStages[index].readOffset += count;
 				if (flashStages[index].readOffset == flashStageBytes) {
 					flashStages[index].state = FlashStageState::Free;
+					consumeStage = static_cast<uint8>((index + 1U) % flashStageCount);
 				}
 
 				consumeAddress = AdvanceFlashAddress(start, count);
@@ -548,6 +543,8 @@ namespace DemoUsbBench {
 				flashStages[index].readOffset = 0;
 			}
 
+			loadStage = 0;
+			consumeStage = 0;
 			producerGeneration++;
 			System::CriticalSection(false);
 
