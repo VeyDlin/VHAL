@@ -58,6 +58,7 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 
 namespace Mqtt {
@@ -263,7 +264,14 @@ private:
 
 
 public:
-	explicit Client(TransportType& transportRef) : transport(transportRef) {
+	explicit Client(TransportType& transportRef) requires std::is_default_constructible_v<SessionStoreType> : transport(transportRef) {
+	}
+
+
+	// The client with a session store of the caller's own (SessionStore<Store>()), given by value. The store is moved into the client, so the
+	// caller builds it and loads it first (an EBDB store needs its Load() before the first Connect, see EbdbSessionStore.h). The client keeps the
+	// moved store for its life. A move copies the store's RAM, so the store is built once, before the client.
+	explicit Client(TransportType& transportRef, SessionStoreType&& store) : transport(transportRef), sessionStore(std::move(store)) {
 	}
 
 
@@ -689,6 +697,18 @@ public:
 
 	bool IsConnected() const {
 		return connected;
+	}
+
+
+	// The session store of the client, for the application: for example, to read the persistence status of an EBDB store
+	// (EbdbSessionStore.h). The application does not change the store while the client may use it.
+	SessionStoreType& GetSessionStore() {
+		return sessionStore;
+	}
+
+
+	const SessionStoreType& GetSessionStore() const {
+		return sessionStore;
 	}
 
 

@@ -529,7 +529,113 @@ static_assert(Mqtt::ClientSessionStore<SmallSessionStore>, "SmallSessionStore mu
 
 Pass it to the builder as `Mqtt::ClientBuilder().Transport<Mqtt::SocketTransport<>>().QualityOfService(Mqtt::QualityOfService::ExactlyOnce).SessionStore<SmallSessionStore>().Clock<&NowMs>()`.
 
-**The RAM store that keeps the session** is `MemorySessionStore<outbound, inbound, maxTopic, maxPayload>` (`MemorySessionStore.h`), with `keepsSession` true. It copies each outbound topic and payload into its own RAM, so a resend after a reconnect sends the same PUBLISH again, and it allocates nothing. Its four template arguments are its whole RAM: each outbound entry holds up to `maxTopic` bytes of topic and `maxPayload` bytes of payload, plus a few bytes of state, and each inbound identifier takes 2 bytes. A topic or payload longer than its bound returns `outOfRange`, and nothing is kept. The store lives in the client object, so it survives a reconnect while the client lives. It does not survive a reboot: a store that does is the EBDB store, a later part.
+**The RAM store that keeps the session** is `MemorySessionStore<outbound, inbound, maxTopic, maxPayload>` (`MemorySessionStore.h`), with `keepsSession` true. It copies each outbound topic and payload into its own RAM, so a resend after a reconnect sends the same PUBLISH again, and it allocates nothing. Its four template arguments are its whole RAM: each outbound entry holds up to `maxTopic` bytes of topic and `maxPayload` bytes of payload, plus a few bytes of state, and each inbound identifier takes 2 bytes. A topic or payload longer than its bound returns `outOfRange`, and nothing is kept. The store lives in the client object, so it survives a reconnect while the client lives. It does not survive a reboot: for that, the EBDB store below keeps the same state in flash.
+
+**The EBDB store** is `EbdbSessionStore<outbound, messageBytes, inbound>` (`EbdbSessionStore.h`). It keeps the session in an EBDB tree (`Utilities/Database/EBDB`), so a resume after a reboot sends the same PUBLISH packets again. The header includes EBDB, so only a program that names the store in `SessionStore<EbdbSessionStore<...>>()` compiles it, and the MQTT headers do not include EBDB.
+
+- **The RAM mirror and the write-through.** The store holds a `MemorySessionStore` with the same capacities, and serves every read from it, so the views of `GetOutbound` follow the same rules. Each change is also written to the tree in one batch before the call returns: `AddOutbound`, `SetOutboundState`, `RemoveOutbound`, `AddInbound`, `RemoveInbound`, `Clear` and `SetIdentity`. The store keeps the session, so `keepsSession` is true.
+- **`Load()` before `Connect`.** The application calls `Load()` after it opens the database, and before the client's first `Connect`. `Load` reads the identity key, the outbound entries in their order, and the inbound identifiers into the RAM mirror. A tree that does not exist yet is an empty session. Before a `Load` that succeeds, every change is refused with `noInit`, so the store never writes over a tree it has not read.
+- **The store is given to the client by value.** Build the store, call `Load()`, and then pass `std::move(store)` to the client's constructor. The client keeps the moved store for its life. A move copies the store's RAM mirror, so the store is built once, before the client.
+- **`GetPersistenceStatus()`.** The `void` members cannot report a failed write. A failure sets the persistence status, which keeps the status of the first failed write until the next `Load()`, and the RAM state stays correct for this boot. `AddOutbound` and `AddInbound` return their status instead. A failed write removes the entry from RAM again, so `Publish` returns the error and nothing is sent: the message was not stored, so it is not sent without its record. The store is moved into the client, so the application reads the status through the client: `client.GetSessionStore().GetPersistenceStatus()`, for example after each `Poll` or before a shutdown. If one of those writes is lost, the entry comes back in its earlier state after a reboot, and its PUBLISH is resent with DUP 1, which MQTT allows.
+- **The record layout (format version 1).** Keys are bytes, and integers are big-endian. Key `0x00` is the identity, 4 bytes, absent until the first `SetIdentity`. Key `0x01` followed by a 4-byte sequence number is an outbound entry. Its value holds the packet identifier (2 bytes), the QoS (1), the state (1), the retain flag (1), the topic length (2), the topic, and the payload. Key `0x02` followed by a 2-byte identifier is an inbound QoS 2 identifier, with an empty value. Key `0x03` is the format version, 1. The sequence number grows with each `AddOutbound`, so the keys keep the order of the entries. `Load` sets the next number to the highest one found plus 1, so a number is not used twice in a session.
+- **Sizes.** A record takes at most `maximumRecordBytes`, which is 7 plus two times `messageBytes`. The database's `maximumValueBytes` must be at least that. A topic and a payload are each at most `messageBytes` long, and a longer one returns `outOfRange` before anything is written. The database keeps a longer record in overflow pages, so the inline limit does not bound the store. Keys take 5 bytes, so `maximumKeyBytes` must be at least 5.
+- **The flash cost.** Each change is one batch and one commit. A QoS 1 publish costs two batches: its `AddOutbound` when it is sent, and its `RemoveOutbound` when its PUBACK arrives. A QoS 2 publish costs three: its `AddOutbound`, its `SetOutboundState` when its PUBREC arrives, and its `RemoveOutbound` when its PUBCOMP arrives. An inbound QoS 2 message costs two: its `AddInbound`, and its `RemoveInbound` when its PUBREL arrives. `Clear` is one batch for all its keys.
+
+The example opens the database on the device's `IFileSystem`, creates it on the first boot, loads the store and connects with Clean Session 0. The arena is `EBDB::Database::RequiredArenaBytes(config)` bytes, aligned for 16 bytes, and the cursor workspace is `2 * maximumKeyBytes` bytes. Both must outlive the client.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/EbdbSessionStore.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/FileSystem/Contract/IFileSystem.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+#include <utility>
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// The store of the session: four outbound entries, each with a topic and a payload of up to 64 bytes, and four inbound QoS 2 identifiers.
+using PersistentStore = Mqtt::EbdbSessionStore<4U, 64U, 4U>;
+
+
+// A client with QoS 2 whose session survives a reboot.
+using PersistentClient = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Transport<Mqtt::SocketTransport<>>()
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.SessionStore<PersistentStore>()
+		.Clock<&MonotonicMs>();
+}>;
+
+
+// The database's configuration. Its maximumValueBytes reaches PersistentStore::maximumRecordBytes (135 bytes).
+inline EBDB::Config PersistentConfig() {
+	EBDB::Config config;
+	config.maximumKeyBytes = 16U;
+	config.maximumValueBytes = 256U;
+	return config;
+}
+
+
+// Opens the database, or creates it on the first boot.
+inline Result<EBDB::Database> OpenOrCreate(IFileSystem& fileSystem, std::span<uint8> arena) {
+	const EBDB::Config config = PersistentConfig();
+	Result<EBDB::Database> opened = EBDB::Database::Open(fileSystem, "MQTT", config, arena);
+	if (opened.IsOk() || opened.Error() != ResultStatus::noSuchFileOrDirectory) {
+		return opened;
+	}
+
+	return EBDB::Database::Create(fileSystem, "MQTT", config, 0x4D515454U, arena);
+}
+
+
+// Loads the session and connects with Clean Session 0. The session of the last boot is resent by Connect, when the server has it.
+ResultStatus RunPersistentSession(IFileSystem& fileSystem, std::span<uint8> arena, std::span<uint8> workspace,
+	Mqtt::SocketTransport<>& transport)
+{
+	Result<EBDB::Database> database = OpenOrCreate(fileSystem, arena);
+	if (!database.IsOk()) {
+		return database.Error();
+	}
+
+	PersistentStore store(database.Value(), "sessions", workspace);
+	const ResultStatus loaded = store.Load();
+	if (loaded != ResultStatus::ok) {
+		return loaded;
+	}
+
+	PersistentClient client(transport, std::move(store));
+	PersistentClient::ConnectOptions options;
+	options.clientIdentifier = "device-7";
+	options.cleanSession = false;
+	const ResultStatus connected = client.Connect("broker.example", 1883U, options);
+	if (connected != ResultStatus::ok) {
+		return connected;
+	}
+
+	const std::array<uint8, 3> payload = { 1U, 2U, 3U };
+	PersistentClient::PublishOptions publishOptions;
+	publishOptions.quality = Mqtt::QualityOfService::ExactlyOnce;
+	const Result<uint16> published = client.Publish("sensor/temperature", payload, publishOptions);
+	if (!published.IsOk()) {
+		return published.Error();
+	}
+
+	return client.Poll(0U);
+}
+```
+
+**Resume** (MQTT 3.1.1 sections 3.1.2.4, 3.2.2.2, 4.1, 4.4 and 4.6):
 
 ```cpp
 #include <Adapter/SocketAdapter.h>
@@ -800,5 +906,5 @@ Code that the library ships and that must run with or without an RTOS sleeps wit
 The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
 - MQTT 5.0.
-- The WebSocket transport.
-- The EBDB store, which keeps the session across a reboot (see [Session Store](#session-store)). `MemorySessionStore` keeps it only while the client lives.
+
+The EBDB store, which keeps the session across a reboot, is part of [Session Store](#session-store). `MemorySessionStore` keeps the session only while the client lives.
