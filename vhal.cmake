@@ -115,6 +115,33 @@ if(DEFINED PORT_DIR AND EXISTS ${PORT_DIR}/Drivers)
     endif()
 endif()
 
+# --- Nordic nRF52 vendor sources: the nrfx MDK (nrf.h, the chip's startup and SystemInit) and the CMSIS 6 core headers ---
+# The two checkouts are cache variables, so a worktree without its submodules can point at a populated copy:
+#   VHAL_NRFX_DIR        the nrfx checkout; its bsp/stable/mdk holds the MDK
+#   VHAL_CMSIS_CORE_DIR  the CMSIS checkout; its CMSIS/Core/Include holds the core headers
+#   VHAL_NRF_CHIP        the MDK folder of the chip, for example nrf52840 (set by the application)
+if(VHAL_PORT STREQUAL "Nordic")
+    set(VHAL_NRFX_DIR "${PORT_DIR}/Drivers/nrfx" CACHE PATH "The nrfx checkout of the Nordic port")
+    set(VHAL_CMSIS_CORE_DIR "${PORT_DIR}/Drivers/CMSIS/Core" CACHE PATH "The CMSIS checkout of the Nordic port")
+
+    if(NOT DEFINED VHAL_NRF_CHIP)
+        message(FATAL_ERROR "VHAL: set VHAL_NRF_CHIP (for example nrf52840) before including vhal.cmake for the Nordic port")
+    endif()
+
+    set(_NRF_MDK_DIR "${VHAL_NRFX_DIR}/bsp/stable/mdk")
+    set(_NRF_CHIP_DIR "${_NRF_MDK_DIR}/nrf52/${VHAL_NRF_CHIP}")
+
+    list(APPEND _VHAL_DRIVER_INCLUDES
+        ${_NRF_MDK_DIR}
+        ${_NRF_CHIP_DIR}
+        ${VHAL_CMSIS_CORE_DIR}/CMSIS/Core/Include
+    )
+    list(APPEND _VHAL_DRIVER_SOURCES
+        ${_NRF_CHIP_DIR}/gcc_startup_${VHAL_NRF_CHIP}.S
+        ${_NRF_CHIP_DIR}/system_${VHAL_NRF_CHIP}.c
+    )
+endif()
+
 # --- FreeRTOS (if VHAL_FREERTOS_PORT is set) ---
 set(_VHAL_FREERTOS_SOURCES "")
 set(_VHAL_FREERTOS_INCLUDES "")
