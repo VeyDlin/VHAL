@@ -121,7 +121,7 @@ std::vector<uint8> Pattern(std::size_t count, uint32 seed) {
 
 // The chip bytes from offset, for count bytes.
 std::vector<uint8> ChipBytes(SimSpiNor& chip, uint32 offset, std::size_t count) {
-	std::span<const uint8> array = chip.Array();
+	std::span<const uint8> array = chip.Bytes();
 	return std::vector<uint8>(array.begin() + offset, array.begin() + offset + count);
 }
 
