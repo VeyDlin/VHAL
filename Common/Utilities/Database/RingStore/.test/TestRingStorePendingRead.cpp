@@ -18,31 +18,31 @@ using namespace RingStoreTest;
 // of MakeSample, in order, then the end of the store, and that no slot was skipped for a bad CRC.
 void ExpectRecords(TestStore& store, uint64 fromTime, uint32 firstIndex, uint32 count) {
 	TestStore::Cursor cursor;
-	RL_EQ(store.Find(fromTime, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find(fromTime, cursor), ResultStatus::ok);
 	for (uint32 index = 0; index < count; index++) {
 		Sample sample {};
-		RL_EQ(cursor.Next(sample), ResultStatus::ok);
-		RL_TRUE(SameSample(sample, MakeSample(firstIndex + index)));
+		RING_STORE_EQ(cursor.Next(sample), ResultStatus::ok);
+		RING_STORE_TRUE(SameSample(sample, MakeSample(firstIndex + index)));
 	}
 
 	Sample end {};
-	RL_EQ(cursor.Next(end), ResultStatus::notFound);
-	RL_EQ(store.Counts().recordsInvalid, 0);
+	RING_STORE_EQ(cursor.Next(end), ResultStatus::notFound);
+	RING_STORE_EQ(store.Counts().recordsInvalid, 0);
 }
 
 
 // Appends count records with no Flush, reads them back, then flushes and reads them back again.
 void TestReadBackBeforeAndAfterFlush(uint32 count) {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < count; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
 
 	ExpectRecords(store, 0, 0, count);
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 	ExpectRecords(store, 0, 0, count);
 }
 
@@ -50,47 +50,47 @@ void TestReadBackBeforeAndAfterFlush(uint32 count) {
 // A cursor is opened and read to the end, more records are appended with no Flush, and the same cursor is continued: it sees them.
 void TestOpenCursorSeesLaterRecords() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < 3; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
 
 	TestStore::Cursor cursor;
-	RL_EQ(store.Find(0, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find(0, cursor), ResultStatus::ok);
 	for (uint32 index = 0; index < 3; index++) {
 		Sample sample {};
-		RL_EQ(cursor.Next(sample), ResultStatus::ok);
-		RL_TRUE(SameSample(sample, MakeSample(index)));
+		RING_STORE_EQ(cursor.Next(sample), ResultStatus::ok);
+		RING_STORE_TRUE(SameSample(sample, MakeSample(index)));
 	}
 
 	Sample end {};
-	RL_EQ(cursor.Next(end), ResultStatus::notFound);
+	RING_STORE_EQ(cursor.Next(end), ResultStatus::notFound);
 
 	for (uint32 index = 3; index < 7; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
 
 	for (uint32 index = 3; index < 7; index++) {
 		Sample sample {};
-		RL_EQ(cursor.Next(sample), ResultStatus::ok);
-		RL_TRUE(SameSample(sample, MakeSample(index)));
+		RING_STORE_EQ(cursor.Next(sample), ResultStatus::ok);
+		RING_STORE_TRUE(SameSample(sample, MakeSample(index)));
 	}
 
-	RL_EQ(cursor.Next(end), ResultStatus::notFound);
-	RL_EQ(store.Counts().recordsInvalid, 0);
+	RING_STORE_EQ(cursor.Next(end), ResultStatus::notFound);
+	RING_STORE_EQ(store.Counts().recordsInvalid, 0);
 }
 
 
 // A time that is only in the RAM buffer: Find lands on that record, with no Flush.
 void TestFindReachesRecordInRam() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < 8; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
 
 	ExpectRecords(store, MakeSample(7).time, 7, 1);

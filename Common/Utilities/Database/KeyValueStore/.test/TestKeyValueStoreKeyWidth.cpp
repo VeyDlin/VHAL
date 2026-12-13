@@ -58,31 +58,31 @@ void TestWidthWriteReadRemove() {
 
 	PowerCutFlash flash(2, UnitBytes, 1, ProgramBytes, RewriteRule::clearBits, 21U);
 	StoreType store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 
 	const Key key = static_cast<Key>(1);
 	Value first = Bytes("abcd");
 	Value value;
-	FL_STATUS(store.Write(key, std::span<const uint8>(first)), ResultStatus::ok);
-	FL_CHECK(ReadAny(store, key, value) && value == first);
+	KEY_VALUE_STORE_STATUS(store.Write(key, std::span<const uint8>(first)), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(ReadAny(store, key, value) && value == first);
 
 	Value second = Bytes("ef");
-	FL_STATUS(store.Write(key, std::span<const uint8>(second)), ResultStatus::ok);
-	FL_CHECK(ReadAny(store, key, value) && value == second);
+	KEY_VALUE_STORE_STATUS(store.Write(key, std::span<const uint8>(second)), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(ReadAny(store, key, value) && value == second);
 
-	FL_STATUS(store.Remove(key), ResultStatus::ok);
-	FL_CHECK(ReadAny(store, key, value) && value.empty());
+	KEY_VALUE_STORE_STATUS(store.Remove(key), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(ReadAny(store, key, value) && value.empty());
 
 	const Key absent = static_cast<Key>(2);
 	std::array<uint8, MaxPayloadBytes> buffer{};
 	uint32 length = 0;
-	FL_STATUS(store.Read(absent, std::span<uint8>(buffer), length), ResultStatus::notFound);
+	KEY_VALUE_STORE_STATUS(store.Read(absent, std::span<uint8>(buffer), length), ResultStatus::notFound);
 
 	StoreType reopened;
-	FL_STATUS(reopened.Init(flash), ResultStatus::ok);
-	FL_CHECK(ReadAny(reopened, key, value) && value.empty());
-	FL_CHECK(ReadAny(reopened, static_cast<Key>(1), value) && value.empty());
-	FL_CHECK(flash.refusals == 0);
+	KEY_VALUE_STORE_STATUS(reopened.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(ReadAny(reopened, key, value) && value.empty());
+	KEY_VALUE_STORE_CHECK(ReadAny(reopened, static_cast<Key>(1), value) && value.empty());
+	KEY_VALUE_STORE_CHECK(flash.refusals == 0);
 }
 
 
@@ -93,7 +93,7 @@ void TestWidthGroupWrite() {
 
 	PowerCutFlash flash(2, UnitBytes, 1, ProgramBytes, RewriteRule::clearBits, 23U);
 	StoreType store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 
 	std::vector<Value> values = {Bytes("one"), Bytes("two-two"), Bytes("3")};
 	auto source = [&values](uint32 index) -> typename StoreType::GroupItem {
@@ -102,20 +102,20 @@ void TestWidthGroupWrite() {
 		item.payload = std::span<const uint8>(values[index]);
 		return item;
 	};
-	FL_STATUS(store.WriteGroup(3, source), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.WriteGroup(3, source), ResultStatus::ok);
 
 	Value value;
 	for (uint32 index = 0; index < 3; index++) {
-		FL_CHECK(ReadAny(store, static_cast<Key>(2 + index), value) && value == values[index]);
+		KEY_VALUE_STORE_CHECK(ReadAny(store, static_cast<Key>(2 + index), value) && value == values[index]);
 	}
 
 	StoreType reopened;
-	FL_STATUS(reopened.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(reopened.Init(flash), ResultStatus::ok);
 	for (uint32 index = 0; index < 3; index++) {
-		FL_CHECK(ReadAny(reopened, static_cast<Key>(2 + index), value) && value == values[index]);
+		KEY_VALUE_STORE_CHECK(ReadAny(reopened, static_cast<Key>(2 + index), value) && value == values[index]);
 	}
 
-	FL_CHECK(flash.refusals == 0);
+	KEY_VALUE_STORE_CHECK(flash.refusals == 0);
 }
 
 
@@ -184,8 +184,8 @@ template<typename StoreType>
 bool SweepWidthGroup(const Config& config) {
 	uint64 total = 0;
 	bool passed = RunGroupCase<StoreType>(config, false, 0, total);
-	FL_CHECK(passed);
-	FL_CHECK(total > 0);
+	KEY_VALUE_STORE_CHECK(passed);
+	KEY_VALUE_STORE_CHECK(total > 0);
 
 	for (uint64 point = 0; point < total; point++) {
 		uint64 unusedBytes = 0;
@@ -212,7 +212,7 @@ void TestWidthGroupPowerCut() {
 			config.rule = rule;
 			config.writeUnit = writeUnit;
 			config.units = 2;
-			FL_CHECK(SweepWidthGroup<StoreType>(config));
+			KEY_VALUE_STORE_CHECK(SweepWidthGroup<StoreType>(config));
 		}
 	}
 }
@@ -227,25 +227,25 @@ void TestWidthReservedKeys() {
 
 	PowerCutFlash flash(2, UnitBytes, 1, ProgramBytes, RewriteRule::clearBits, 41U);
 	StoreType store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 
 	const Key refused[] = {static_cast<Key>(maximum - 15), static_cast<Key>(maximum - 14), maximum};
 	Value payload = Bytes("x");
 	for (Key key : refused) {
-		FL_STATUS(store.Write(key, std::span<const uint8>(payload)), ResultStatus::invalidParameter);
-		FL_STATUS(store.Remove(key), ResultStatus::invalidParameter);
+		KEY_VALUE_STORE_STATUS(store.Write(key, std::span<const uint8>(payload)), ResultStatus::invalidParameter);
+		KEY_VALUE_STORE_STATUS(store.Remove(key), ResultStatus::invalidParameter);
 
 		std::array<uint8, MaxPayloadBytes> buffer{};
 		uint32 length = 0;
-		FL_STATUS(store.Read(key, std::span<uint8>(buffer), length), ResultStatus::invalidParameter);
+		KEY_VALUE_STORE_STATUS(store.Read(key, std::span<uint8>(buffer), length), ResultStatus::invalidParameter);
 	}
 
 	const Key ordinary = static_cast<Key>(maximum - 16);
-	FL_STATUS(store.Write(ordinary, std::span<const uint8>(payload)), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Write(ordinary, std::span<const uint8>(payload)), ResultStatus::ok);
 
 	Value value;
-	FL_CHECK(ReadAny(store, ordinary, value) && value == payload);
-	FL_CHECK(flash.refusals == 0);
+	KEY_VALUE_STORE_CHECK(ReadAny(store, ordinary, value) && value == payload);
+	KEY_VALUE_STORE_CHECK(flash.refusals == 0);
 }
 
 
@@ -256,33 +256,33 @@ void TestWideKeys() {
 	PowerCutFlash flash(2, UnitBytes, 1, ProgramBytes, RewriteRule::clearBits, 51U);
 	{
 		Store<uint32> store;
-		FL_STATUS(store.Init(flash), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 		for (uint32 key : keys) {
 			Value payload = Bytes("wide");
-			FL_STATUS(store.Write(key, std::span<const uint8>(payload)), ResultStatus::ok);
+			KEY_VALUE_STORE_STATUS(store.Write(key, std::span<const uint8>(payload)), ResultStatus::ok);
 		}
 	}
 
 	flash.Reboot();
 	Store<uint32> reopened;
-	FL_STATUS(reopened.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(reopened.Init(flash), ResultStatus::ok);
 	Value value;
 	for (uint32 key : keys) {
-		FL_CHECK(ReadAny(reopened, key, value) && value == Bytes("wide"));
+		KEY_VALUE_STORE_CHECK(ReadAny(reopened, key, value) && value == Bytes("wide"));
 	}
 
 	Value filler(12, 0x5A);
 	for (uint32 index = 0; index < 40; index++) {
-		FL_STATUS(reopened.Write(1, std::span<const uint8>(filler)), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(reopened.Write(1, std::span<const uint8>(filler)), ResultStatus::ok);
 	}
 
-	FL_CHECK(flash.erases >= 3);
-	FL_CHECK(ReadAny(reopened, 70000U, value) && value == Bytes("wide"));
-	FL_CHECK(ReadAny(reopened, 0xFFFFFFEFU, value) && value == Bytes("wide"));
+	KEY_VALUE_STORE_CHECK(flash.erases >= 3);
+	KEY_VALUE_STORE_CHECK(ReadAny(reopened, 70000U, value) && value == Bytes("wide"));
+	KEY_VALUE_STORE_CHECK(ReadAny(reopened, 0xFFFFFFEFU, value) && value == Bytes("wide"));
 
-	FL_STATUS(reopened.Remove(70000U), ResultStatus::ok);
-	FL_CHECK(ReadAny(reopened, 70000U, value) && value.empty());
-	FL_CHECK(flash.refusals == 0);
+	KEY_VALUE_STORE_STATUS(reopened.Remove(70000U), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(ReadAny(reopened, 70000U, value) && value.empty());
+	KEY_VALUE_STORE_CHECK(flash.refusals == 0);
 }
 
 
@@ -291,7 +291,7 @@ void TestWideKeys() {
 void TestSequenceWritesLegacyBytes() {
 	PowerCutFlash flash(2, UnitBytes, 8, ProgramBytes, RewriteRule::once, 1U);
 	KeyValueStore<MaxPayloadBytes> store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 	LegacySequence::Run(store);
 
 	uint32 mismatches = 0;
@@ -301,8 +301,8 @@ void TestSequenceWritesLegacyBytes() {
 		}
 	}
 
-	FL_CHECK(mismatches == 0);
-	FL_CHECK(flash.refusals == 0);
+	KEY_VALUE_STORE_CHECK(mismatches == 0);
+	KEY_VALUE_STORE_CHECK(flash.refusals == 0);
 }
 
 
@@ -314,25 +314,25 @@ void TestDefaultReadsLegacyImage() {
 	}
 
 	KeyValueStore<MaxPayloadBytes> store;
-	FL_STATUS(store.Init(image), ResultStatus::ok);
-	FL_CHECK(image.refusals == 0);
+	KEY_VALUE_STORE_STATUS(store.Init(image), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(image.refusals == 0);
 
 	PowerCutFlash fresh(2, UnitBytes, 8, ProgramBytes, RewriteRule::once, 1U);
 	KeyValueStore<MaxPayloadBytes> reference;
-	FL_STATUS(reference.Init(fresh), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(reference.Init(fresh), ResultStatus::ok);
 	LegacySequence::Run(reference);
 
 	for (uint16 key = 1; key <= LegacySequence::KeyCount; key++) {
 		Value observed;
 		Value expected;
-		FL_CHECK(ReadAny(store, key, observed));
-		FL_CHECK(ReadAny(reference, key, expected));
-		FL_CHECK(observed == expected);
+		KEY_VALUE_STORE_CHECK(ReadAny(store, key, observed));
+		KEY_VALUE_STORE_CHECK(ReadAny(reference, key, expected));
+		KEY_VALUE_STORE_CHECK(observed == expected);
 	}
 
-	FL_STATUS(store.Write(1, Bytes("ok")), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Write(1, Bytes("ok")), ResultStatus::ok);
 	Value value;
-	FL_CHECK(ReadAny(store, 1, value) && value == Bytes("ok"));
+	KEY_VALUE_STORE_CHECK(ReadAny(store, 1, value) && value == Bytes("ok"));
 }
 
 

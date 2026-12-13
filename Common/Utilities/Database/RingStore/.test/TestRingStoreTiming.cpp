@@ -21,23 +21,23 @@ using namespace RingStoreTest;
 // The three programs are the header, the page and the flush.
 void TestTimingOfSmallScript() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStoreWithStatistics store(rig.flash, RingStore::Region{ 0, 16 });
 	store.SetClock(&SimulatedMs);
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < 8; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 
 	const RingStore::StoreTiming& timing = store.Timing();
-	RL_EQ(timing.busyWaitMs, 3);
-	RL_EQ(timing.readMs, 3);
-	RL_EQ(timing.programMs, 3);
-	RL_EQ(timing.eraseMs, 0);
-	RL_EQ(timing.checksumMs, 0);
-	RL_EQ(store.Counts().programsIssued, 3);
-	RL_EQ(System::GetMs(), 9);
+	RING_STORE_EQ(timing.busyWaitMs, 3);
+	RING_STORE_EQ(timing.readMs, 3);
+	RING_STORE_EQ(timing.programMs, 3);
+	RING_STORE_EQ(timing.eraseMs, 0);
+	RING_STORE_EQ(timing.checksumMs, 0);
+	RING_STORE_EQ(store.Counts().programsIssued, 3);
+	RING_STORE_EQ(System::GetMs(), 9);
 }
 
 
@@ -54,11 +54,11 @@ struct MegabyteRun {
 // the worst lag is the largest time by which an append ends after its record's time, so a stall of the store shows as a lag.
 MegabyteRun RunMegabyte(bool eraseAhead, bool paced) {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStoreWithStatistics store(rig.flash, RingStore::Region{ 0, 32 });
 	store.SetClock(&SimulatedMs);
 	store.SetEraseAhead(eraseAhead);
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 
 	const uint32 recordCount = 32768;
 	uint64 start = System::GetMs();
@@ -70,13 +70,13 @@ MegabyteRun RunMegabyte(bool eraseAhead, bool paced) {
 			VhalSim::SetMs(sample.time);
 		}
 
-		RL_EQ(store.Append(sample), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(sample), ResultStatus::ok);
 		if (paced && System::GetMs() > sample.time && System::GetMs() - sample.time > worstLagMs) {
 			worstLagMs = System::GetMs() - sample.time;
 		}
 	}
 
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 	MegabyteRun run;
 	run.elapsedMs = System::GetMs() - start;
 	run.worstLagMs = worstLagMs;
@@ -106,12 +106,12 @@ void TestEraseAheadOverlapPaced() {
 	PrintRun("paced, erase-ahead on", ahead);
 	PrintRun("paced, erase-ahead off", plain);
 
-	RL_TRUE(ahead.sectorsErased > 200);
-	RL_EQ(ahead.sectorsErased, plain.sectorsErased + 1);
-	RL_EQ(ahead.recordsDropped, plain.recordsDropped + 112);
-	RL_TRUE(ahead.elapsedMs <= 32767ULL * 10ULL + 100ULL);
-	RL_TRUE(ahead.worstLagMs <= 10U);
-	RL_TRUE(plain.worstLagMs >= 45U);
+	RING_STORE_TRUE(ahead.sectorsErased > 200);
+	RING_STORE_EQ(ahead.sectorsErased, plain.sectorsErased + 1);
+	RING_STORE_EQ(ahead.recordsDropped, plain.recordsDropped + 112);
+	RING_STORE_TRUE(ahead.elapsedMs <= 32767ULL * 10ULL + 100ULL);
+	RING_STORE_TRUE(ahead.worstLagMs <= 10U);
+	RING_STORE_TRUE(plain.worstLagMs >= 45U);
 }
 
 
@@ -124,8 +124,8 @@ void TestEraseAheadBackToBack() {
 	PrintRun("back to back, erase-ahead off", plain);
 	// The erase-ahead erases the sector after the last head when that head opens, one sector before the plain run would at the next
 	// open. So it has one more erase, and its drops are one sector (112 records) ahead.
-	RL_EQ(ahead.sectorsErased, plain.sectorsErased + 1);
-	RL_EQ(ahead.recordsDropped, plain.recordsDropped + 112);
+	RING_STORE_EQ(ahead.sectorsErased, plain.sectorsErased + 1);
+	RING_STORE_EQ(ahead.recordsDropped, plain.recordsDropped + 112);
 }
 
 
@@ -140,16 +140,16 @@ struct WrappedRun {
 // programmed. The clock moves only in the store's waits, so each erase's wait is the whole sector erase time.
 WrappedRun RunWrapped(bool eraseAhead) {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStoreWithStatistics store(rig.flash, RingStore::Region{ 0, 4 });
 	store.SetClock(&SimulatedMs);
 	store.SetEraseAhead(eraseAhead);
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < 1000; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
 
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 	WrappedRun run;
 	run.sectorsErased = store.Counts().sectorsErased;
 	run.programsIssued = store.Counts().programsIssued;
@@ -167,9 +167,9 @@ void TestEraseWaitIsEraseTime() {
 	const bool choices[2] = { true, false };
 	for (bool eraseAhead : choices) {
 		WrappedRun run = RunWrapped(eraseAhead);
-		RL_TRUE(run.sectorsErased >= 4);
-		RL_TRUE(run.timing.eraseMs >= run.sectorsErased * sectorEraseMs);
-		RL_TRUE(run.timing.programMs <= run.programsIssued * programBusyMs);
+		RING_STORE_TRUE(run.sectorsErased >= 4);
+		RING_STORE_TRUE(run.timing.eraseMs >= run.sectorsErased * sectorEraseMs);
+		RING_STORE_TRUE(run.timing.programMs <= run.programsIssued * programBusyMs);
 	}
 }
 

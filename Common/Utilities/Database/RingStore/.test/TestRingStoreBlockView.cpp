@@ -42,7 +42,7 @@ struct BlockRig {
 std::vector<Sample> ReadFrom(BlockStore& store, uint64 fromTime) {
 	std::vector<Sample> records;
 	BlockStore::Cursor cursor;
-	RL_EQ(store.Find(fromTime, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find(fromTime, cursor), ResultStatus::ok);
 	while (true) {
 		Sample sample {};
 		ResultStatus status = cursor.Next(sample);
@@ -50,7 +50,7 @@ std::vector<Sample> ReadFrom(BlockStore& store, uint64 fromTime) {
 			break;
 		}
 
-		RL_EQ(status, ResultStatus::ok);
+		RING_STORE_EQ(status, ResultStatus::ok);
 		if (status != ResultStatus::ok) {
 			break;
 		}
@@ -65,43 +65,43 @@ std::vector<Sample> ReadFrom(BlockStore& store, uint64 fromTime) {
 // Two 64 KB sectors: about 1820 records of 36 bytes fill one, so 3000 records span the first two.
 void TestFormatAppendMountFind() {
 	BlockRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 
 	constexpr uint32 sampleCount = 3000U;
 	constexpr uint32 splitIndex = 2000U;
 	const RingStore::Region region{ 0, 8 };
 
 	BlockStore store(rig.view, region);
-	RL_EQ(store.Mount(), ResultStatus::ok);
-	RL_EQ(store.Format(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Format(), ResultStatus::ok);
 	for (uint32 index = 0; index < sampleCount; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
 
-	RL_EQ(store.Flush(), ResultStatus::ok);
-	RL_EQ(store.SectorCount(), 2);
-	RL_EQ(store.Counts().recordsAppended, sampleCount);
-	RL_EQ(store.Counts().recordsDropped, 0);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.SectorCount(), 2);
+	RING_STORE_EQ(store.Counts().recordsAppended, sampleCount);
+	RING_STORE_EQ(store.Counts().recordsDropped, 0);
 
 	// A new store over the same part mounts the two sectors and reads back the script.
 	BlockStore again(rig.view, region);
-	RL_EQ(again.Mount(), ResultStatus::ok);
-	RL_EQ(again.SectorCount(), 2);
+	RING_STORE_EQ(again.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(again.SectorCount(), 2);
 
 	std::vector<Sample> records = ReadFrom(again, 0);
-	RL_EQ(records.size(), sampleCount);
+	RING_STORE_EQ(records.size(), sampleCount);
 	for (uint32 index = 0; index < records.size() && index < sampleCount; index++) {
-		RL_TRUE(SameSample(records[index], MakeSample(index)));
+		RING_STORE_TRUE(SameSample(records[index], MakeSample(index)));
 	}
 
 	// Find lands on the record at the split index, which is in the second sector.
 	std::vector<Sample> tail = ReadFrom(again, MakeSample(splitIndex).time);
-	RL_EQ(tail.size(), sampleCount - splitIndex);
-	RL_TRUE(!tail.empty() && SameSample(tail[0], MakeSample(splitIndex)));
+	RING_STORE_EQ(tail.size(), sampleCount - splitIndex);
+	RING_STORE_TRUE(!tail.empty() && SameSample(tail[0], MakeSample(splitIndex)));
 
-	RL_EQ(rig.chip.Counters().ignoredWhileBusy, 0);
-	RL_EQ(rig.chip.Counters().writeWithoutWel, 0);
-	RL_EQ(rig.chip.Counters().misalignedErase, 0);
+	RING_STORE_EQ(rig.chip.Counters().ignoredWhileBusy, 0);
+	RING_STORE_EQ(rig.chip.Counters().writeWithoutWel, 0);
+	RING_STORE_EQ(rig.chip.Counters().misalignedErase, 0);
 }
 
 

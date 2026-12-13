@@ -21,7 +21,7 @@ std::vector<Sample> ReadFrom(TestStore& store, uint64 fromTime) {
 	std::vector<Sample> records;
 	TestStore::Cursor cursor;
 	ResultStatus status = store.Find(fromTime, cursor);
-	RL_EQ(status, ResultStatus::ok);
+	RING_STORE_EQ(status, ResultStatus::ok);
 	while (true) {
 		Sample sample {};
 		status = cursor.Next(sample);
@@ -29,7 +29,7 @@ std::vector<Sample> ReadFrom(TestStore& store, uint64 fromTime) {
 			break;
 		}
 
-		RL_EQ(status, ResultStatus::ok);
+		RING_STORE_EQ(status, ResultStatus::ok);
 		if (status != ResultStatus::ok) {
 			break;
 		}
@@ -44,39 +44,39 @@ std::vector<Sample> ReadFrom(TestStore& store, uint64 fromTime) {
 // Appends the records of the script from first to last, both included. Each Append must return ok.
 void AppendRange(TestStore& store, uint32 first, uint32 last) {
 	for (uint32 index = first; index <= last; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
 }
 
 
 // The records read back match the script records first to last, in order.
 void ExpectScript(const std::vector<Sample>& records, uint32 first, uint32 last) {
-	RL_EQ(records.size(), static_cast<long long>(last - first + 1));
+	RING_STORE_EQ(records.size(), static_cast<long long>(last - first + 1));
 	for (uint32 index = 0; index < records.size() && first + index <= last; index++) {
-		RL_TRUE(SameSample(records[index], MakeSample(first + index)));
+		RING_STORE_TRUE(SameSample(records[index], MakeSample(first + index)));
 	}
 }
 
 
 void TestAppendAndReadBack() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	AppendRange(store, 0, 9);
-	RL_EQ(store.Flush(), ResultStatus::ok);
-	RL_EQ(store.Counts().recordsAppended, 10);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Counts().recordsAppended, 10);
 	ExpectScript(ReadFrom(store, 0), 0, 9);
 }
 
 
 void TestFindAtBeforeBetweenAfter() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	AppendRange(store, 0, 9);
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 
 	// At record 4.
 	ExpectScript(ReadFrom(store, MakeSample(4).time), 4, 9);
@@ -87,35 +87,35 @@ void TestFindAtBeforeBetweenAfter() {
 	// At the last record.
 	ExpectScript(ReadFrom(store, MakeSample(9).time), 9, 9);
 	// After the last record: nothing.
-	RL_EQ(ReadFrom(store, MakeSample(9).time + 1).size(), 0);
+	RING_STORE_EQ(ReadFrom(store, MakeSample(9).time + 1).size(), 0);
 }
 
 
 void TestEmptyStoreFindsNothing() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
-	RL_EQ(store.SectorCount(), 0);
-	RL_EQ(store.Flush(), ResultStatus::ok);
-	RL_EQ(ReadFrom(store, 0).size(), 0);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.SectorCount(), 0);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(ReadFrom(store, 0).size(), 0);
 }
 
 
 void TestDecreasingTimeRefused() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 
 	Sample sample = MakeSample(0);
 	sample.time = 2000;
-	RL_EQ(store.Append(sample), ResultStatus::ok);
+	RING_STORE_EQ(store.Append(sample), ResultStatus::ok);
 	sample.time = 1999;
-	RL_EQ(store.Append(sample), ResultStatus::invalidParameter);
+	RING_STORE_EQ(store.Append(sample), ResultStatus::invalidParameter);
 	sample.time = 2000;
-	RL_EQ(store.Append(sample), ResultStatus::ok);
-	RL_EQ(store.Counts().recordsAppended, 2);
+	RING_STORE_EQ(store.Append(sample), ResultStatus::ok);
+	RING_STORE_EQ(store.Counts().recordsAppended, 2);
 }
 
 
@@ -123,18 +123,18 @@ void TestDecreasingTimeRefused() {
 // read back with a CRC that matches the reference CRC of its record, and the programs are the header, the full page and the flush.
 void TestPageSplitSlot() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	AppendRange(store, 0, 7);
-	RL_EQ(store.Flush(), ResultStatus::ok);
-	RL_EQ(store.Counts().programsIssued, 3);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Counts().programsIssued, 3);
 	ExpectScript(ReadFrom(store, 0), 0, 7);
 
 	std::vector<uint8> slot = ReadRaw(rig.flash, 32 + 6 * 36, 36);
 	uint32 stored = static_cast<uint32>(slot[32]) | (static_cast<uint32>(slot[33]) << 8U) | (static_cast<uint32>(slot[34]) << 16U) |
 		(static_cast<uint32>(slot[35]) << 24U);
-	RL_EQ(stored, ReferenceCrc32(std::span<const uint8>(slot.data(), 32)));
+	RING_STORE_EQ(stored, ReferenceCrc32(std::span<const uint8>(slot.data(), 32)));
 }
 
 
@@ -142,15 +142,15 @@ void TestPageSplitSlot() {
 // reach sectors 4 and 5, so 224 records are dropped and the store keeps the 274 records from record 224 to record 497.
 void TestWrapDropsOldest() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 4 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	AppendRange(store, 0, 497);
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 
-	RL_EQ(store.Counts().recordsAppended, 498);
-	RL_EQ(store.Counts().recordsDropped, 224);
-	RL_EQ(store.SectorCount(), 3);
+	RING_STORE_EQ(store.Counts().recordsAppended, 498);
+	RING_STORE_EQ(store.Counts().recordsDropped, 224);
+	RING_STORE_EQ(store.SectorCount(), 3);
 	std::vector<Sample> kept = ReadFrom(store, 0);
 	ExpectScript(kept, 224, 497);
 	ExpectScript(ReadFrom(store, MakeSample(300).time), 300, 497);
@@ -160,22 +160,22 @@ void TestWrapDropsOldest() {
 // The raw sectors in store order: the sequence of each header, the length rule, and the index rule.
 void TestRawSectorReads() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 4 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	AppendRange(store, 0, 497);
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 
 	std::vector<uint8> sector(4096, 0);
 	for (uint32 position = 0; position < 3; position++) {
-		RL_EQ(store.ReadSectorRaw(position, std::span<uint8>(sector)), ResultStatus::ok);
+		RING_STORE_EQ(store.ReadSectorRaw(position, std::span<uint8>(sector)), ResultStatus::ok);
 		uint32 sequence = static_cast<uint32>(sector[8]) | (static_cast<uint32>(sector[9]) << 8U);
-		RL_EQ(sequence, 3U + position);
+		RING_STORE_EQ(sequence, 3U + position);
 	}
 
 	std::vector<uint8> shortSector(2048, 0);
-	RL_EQ(store.ReadSectorRaw(0, std::span<uint8>(shortSector)), ResultStatus::invalidParameter);
-	RL_EQ(store.ReadSectorRaw(3, std::span<uint8>(sector)), ResultStatus::outOfRange);
+	RING_STORE_EQ(store.ReadSectorRaw(0, std::span<uint8>(shortSector)), ResultStatus::invalidParameter);
+	RING_STORE_EQ(store.ReadSectorRaw(3, std::span<uint8>(sector)), ResultStatus::outOfRange);
 }
 
 
@@ -183,34 +183,34 @@ void TestRawSectorReads() {
 // record 336 opens the fourth sector of the four-sector region, and its erase takes 45 ms on the simulated clock.
 void TestPollFinishesErase() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 4 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	AppendRange(store, 0, 336);
 
-	RL_EQ(store.Poll(0), ResultStatus::timeout);
-	RL_EQ(store.Poll(100), ResultStatus::ok);
-	RL_EQ(store.Poll(0), ResultStatus::ok);
+	RING_STORE_EQ(store.Poll(0), ResultStatus::timeout);
+	RING_STORE_EQ(store.Poll(100), ResultStatus::ok);
+	RING_STORE_EQ(store.Poll(0), ResultStatus::ok);
 }
 
 
 // Format erases the region and starts the sequence again at 1.
 void TestFormatStartsAgain() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 4 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	AppendRange(store, 0, 4);
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 
-	RL_EQ(store.Format(), ResultStatus::ok);
-	RL_EQ(store.SectorCount(), 0);
-	RL_EQ(ReadFrom(store, 0).size(), 0);
+	RING_STORE_EQ(store.Format(), ResultStatus::ok);
+	RING_STORE_EQ(store.SectorCount(), 0);
+	RING_STORE_EQ(ReadFrom(store, 0).size(), 0);
 
-	RL_EQ(store.Append(MakeSample(0)), ResultStatus::ok);
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Append(MakeSample(0)), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 	std::vector<uint8> header = ReadRaw(rig.flash, 0, 32);
-	RL_EQ(static_cast<uint32>(header[8]) | (static_cast<uint32>(header[9]) << 8U), 1U);
+	RING_STORE_EQ(static_cast<uint32>(header[8]) | (static_cast<uint32>(header[9]) << 8U), 1U);
 	ExpectScript(ReadFrom(store, 0), 0, 0);
 }
 

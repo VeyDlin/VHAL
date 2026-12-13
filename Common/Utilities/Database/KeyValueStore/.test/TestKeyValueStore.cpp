@@ -88,7 +88,7 @@ bool VerifyWholeState(PowerCutFlash& flash, const Reference& before, const Refer
 
 	Store store;
 	if (store.Init(flash) != ResultStatus::ok) {
-		FL_CHECK(false);
+		KEY_VALUE_STORE_CHECK(false);
 		return false;
 	}
 
@@ -97,7 +97,7 @@ bool VerifyWholeState(PowerCutFlash& flash, const Reference& before, const Refer
 	for (uint16 key = 1; key <= KeyCount; key++) {
 		Value observed;
 		if (!ReadKey(store, key, observed)) {
-			FL_CHECK(false);
+			KEY_VALUE_STORE_CHECK(false);
 			return false;
 		}
 
@@ -105,14 +105,14 @@ bool VerifyWholeState(PowerCutFlash& flash, const Reference& before, const Refer
 		allNew = allNew && observed == after[key];
 	}
 
-	FL_CHECK(allOld || allNew);
+	KEY_VALUE_STORE_CHECK(allOld || allNew);
 
 	Value probe = Bytes("ok");
-	FL_STATUS(store.Write(1, std::span<const uint8>(probe)), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Write(1, std::span<const uint8>(probe)), ResultStatus::ok);
 
 	Value readBack;
-	FL_CHECK(ReadKey(store, 1, readBack) && readBack == probe);
-	FL_CHECK(flash.refusals == 0);
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 1, readBack) && readBack == probe);
+	KEY_VALUE_STORE_CHECK(flash.refusals == 0);
 	return allOld || allNew;
 }
 
@@ -130,8 +130,8 @@ struct GroupRun {
 GroupRun RunGroup(PowerCutFlash& flash, uint32 prefill, uint32 count, uint32 length, bool armed, uint64 cut, Reference& before,
 	Reference& after) {
 	Store store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
-	FL_CHECK(Prefill(store, prefill, before));
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(Prefill(store, prefill, before));
 
 	GroupSource source = MakeGroup(count, length);
 	after = GroupAfter(before, source, count);
@@ -158,9 +158,9 @@ bool SweepGroup(const Config& config, uint32 prefill, uint32 count, uint32 lengt
 	Reference before{};
 	Reference after{};
 	GroupRun full = RunGroup(measured, prefill, count, length, false, 0, before, after);
-	FL_STATUS(full.status, ResultStatus::ok);
-	FL_CHECK(!full.cut);
-	FL_CHECK((full.erases > 0) == expectErase);
+	KEY_VALUE_STORE_STATUS(full.status, ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(!full.cut);
+	KEY_VALUE_STORE_CHECK((full.erases > 0) == expectErase);
 
 	bool passed = full.status == ResultStatus::ok && VerifyExact<Store>(measured, after);
 
@@ -169,7 +169,7 @@ bool SweepGroup(const Config& config, uint32 prefill, uint32 count, uint32 lengt
 		Reference cutBefore{};
 		Reference cutAfter{};
 		GroupRun run = RunGroup(flash, prefill, count, length, true, cut, cutBefore, cutAfter);
-		FL_CHECK(run.cut);
+		KEY_VALUE_STORE_CHECK(run.cut);
 
 		if (!VerifyWholeState(flash, cutBefore, cutAfter)) {
 			passed = false;
@@ -197,11 +197,11 @@ void TestGroupPowerCutSweep() {
 			config.writeUnit = writeUnit;
 			config.units = 2;
 
-			FL_CHECK(SweepGroup(config, 1, 1, 5, false));
-			FL_CHECK(SweepGroup(config, 1, 2, 5, false));
-			FL_CHECK(SweepGroup(config, 1, 3, 5, false));
-			FL_CHECK(SweepGroup(config, 1, 5, MaxPayloadBytes, false));
-			FL_CHECK(SweepGroup(config, 14, KeyCount, MaxPayloadBytes, true));
+			KEY_VALUE_STORE_CHECK(SweepGroup(config, 1, 1, 5, false));
+			KEY_VALUE_STORE_CHECK(SweepGroup(config, 1, 2, 5, false));
+			KEY_VALUE_STORE_CHECK(SweepGroup(config, 1, 3, 5, false));
+			KEY_VALUE_STORE_CHECK(SweepGroup(config, 1, 5, MaxPayloadBytes, false));
+			KEY_VALUE_STORE_CHECK(SweepGroup(config, 14, KeyCount, MaxPayloadBytes, true));
 		}
 	}
 }
@@ -224,8 +224,8 @@ void TestGroupOfOneIsWriteBytes() {
 			PowerCutFlash grouped = MakeFlash(config);
 			Store singleStore;
 			Store groupStore;
-			FL_STATUS(singleStore.Init(single), ResultStatus::ok);
-			FL_STATUS(groupStore.Init(grouped), ResultStatus::ok);
+			KEY_VALUE_STORE_STATUS(singleStore.Init(single), ResultStatus::ok);
+			KEY_VALUE_STORE_STATUS(groupStore.Init(grouped), ResultStatus::ok);
 
 			for (uint32 index = 0; index < SequenceLength; index++) {
 				Op op = MakeOp(index);
@@ -234,18 +234,18 @@ void TestGroupOfOneIsWriteBytes() {
 				}
 
 				Value payload = PayloadOf(op);
-				FL_STATUS(singleStore.Write(op.key, std::span<const uint8>(payload)), ResultStatus::ok);
+				KEY_VALUE_STORE_STATUS(singleStore.Write(op.key, std::span<const uint8>(payload)), ResultStatus::ok);
 
 				GroupSource one;
 				one.key = op.key;
 				one.values.push_back(payload);
-				FL_STATUS(groupStore.WriteGroup(1, one), ResultStatus::ok);
+				KEY_VALUE_STORE_STATUS(groupStore.WriteGroup(1, one), ResultStatus::ok);
 			}
 
-			FL_CHECK(single.erases > 0);
-			FL_CHECK(single.erases == grouped.erases);
+			KEY_VALUE_STORE_CHECK(single.erases > 0);
+			KEY_VALUE_STORE_CHECK(single.erases == grouped.erases);
 			for (uint32 address = 0; address < config.units * UnitBytes; address++) {
-				FL_CHECK(single.Peek(address) == grouped.Peek(address));
+				KEY_VALUE_STORE_CHECK(single.Peek(address) == grouped.Peek(address));
 			}
 		}
 	}
@@ -262,24 +262,24 @@ void TestGroupFitBound() {
 
 	PowerCutFlash fitting = MakeFlash(config);
 	Store fits;
-	FL_STATUS(fits.Init(fitting), ResultStatus::ok);
-	FL_STATUS(fits.WriteGroup(7, MakeGroup(7, MaxPayloadBytes)), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(fits.Init(fitting), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(fits.WriteGroup(7, MakeGroup(7, MaxPayloadBytes)), ResultStatus::ok);
 
 	Value value;
-	FL_CHECK(ReadKey(fits, 7, value) && value.size() == MaxPayloadBytes);
+	KEY_VALUE_STORE_CHECK(ReadKey(fits, 7, value) && value.size() == MaxPayloadBytes);
 
 	PowerCutFlash refused = MakeFlash(config);
 	Store tight;
-	FL_STATUS(tight.Init(refused), ResultStatus::ok);
-	FL_STATUS(tight.Write(1, Bytes("AAAA")), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(tight.Init(refused), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(tight.Write(1, Bytes("AAAA")), ResultStatus::ok);
 
 	uint64 before = refused.BytesDone();
 	uint32 erasesBefore = refused.erases;
-	FL_STATUS(tight.WriteGroup(8, MakeGroup(8, MaxPayloadBytes)), ResultStatus::filled);
-	FL_CHECK(refused.BytesDone() == before);
-	FL_CHECK(refused.erases == erasesBefore);
-	FL_CHECK(ReadKey(tight, 1, value) && value == Bytes("AAAA"));
-	FL_CHECK(ReadKey(tight, 2, value) && value.empty());
+	KEY_VALUE_STORE_STATUS(tight.WriteGroup(8, MakeGroup(8, MaxPayloadBytes)), ResultStatus::filled);
+	KEY_VALUE_STORE_CHECK(refused.BytesDone() == before);
+	KEY_VALUE_STORE_CHECK(refused.erases == erasesBefore);
+	KEY_VALUE_STORE_CHECK(ReadKey(tight, 1, value) && value == Bytes("AAAA"));
+	KEY_VALUE_STORE_CHECK(ReadKey(tight, 2, value) && value.empty());
 }
 
 
@@ -293,7 +293,7 @@ void TestGroupRefusals() {
 
 	PowerCutFlash flash = MakeFlash(config);
 	Store store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 	uint64 start = flash.BytesDone();
 	uint32 erasesBefore = flash.erases;
 
@@ -304,7 +304,7 @@ void TestGroupRefusals() {
 		(void)index;
 		return Store::GroupItem();
 	};
-	FL_STATUS(store.WriteGroup(0, none), ResultStatus::invalidParameter);
+	KEY_VALUE_STORE_STATUS(store.WriteGroup(0, none), ResultStatus::invalidParameter);
 
 	auto reserved = [&payload](uint32 index) -> Store::GroupItem {
 		Store::GroupItem item;
@@ -312,14 +312,14 @@ void TestGroupRefusals() {
 		item.payload = std::span<const uint8>(payload);
 		return item;
 	};
-	FL_STATUS(store.WriteGroup(2, reserved), ResultStatus::invalidParameter);
+	KEY_VALUE_STORE_STATUS(store.WriteGroup(2, reserved), ResultStatus::invalidParameter);
 
 	auto empty = [](uint32 index) -> Store::GroupItem {
 		Store::GroupItem item;
 		item.key = static_cast<uint16>(1 + index);
 		return item;
 	};
-	FL_STATUS(store.WriteGroup(2, empty), ResultStatus::invalidParameter);
+	KEY_VALUE_STORE_STATUS(store.WriteGroup(2, empty), ResultStatus::invalidParameter);
 
 	auto tooLong = [&longValue](uint32 index) -> Store::GroupItem {
 		Store::GroupItem item;
@@ -327,10 +327,10 @@ void TestGroupRefusals() {
 		item.payload = std::span<const uint8>(longValue);
 		return item;
 	};
-	FL_STATUS(store.WriteGroup(2, tooLong), ResultStatus::invalidParameter);
+	KEY_VALUE_STORE_STATUS(store.WriteGroup(2, tooLong), ResultStatus::invalidParameter);
 
-	FL_CHECK(flash.BytesDone() == start);
-	FL_CHECK(flash.erases == erasesBefore);
+	KEY_VALUE_STORE_CHECK(flash.BytesDone() == start);
+	KEY_VALUE_STORE_CHECK(flash.erases == erasesBefore);
 }
 
 
@@ -341,16 +341,16 @@ void TestDamagedGroupDropped() {
 
 	{
 		Store store;
-		FL_STATUS(store.Init(flash), ResultStatus::ok);
-		FL_STATUS(store.Write(1, Bytes("AAAA")), ResultStatus::ok);
-		FL_STATUS(store.Write(2, Bytes("BBBB")), ResultStatus::ok);
-		FL_STATUS(store.Write(3, Bytes("CCCC")), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Write(1, Bytes("AAAA")), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Write(2, Bytes("BBBB")), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Write(3, Bytes("CCCC")), ResultStatus::ok);
 
 		GroupSource group;
 		group.values.push_back(Bytes("XXXX"));
 		group.values.push_back(Bytes("YYYY"));
 		group.values.push_back(Bytes("ZZZZ"));
-		FL_STATUS(store.WriteGroup(3, group), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.WriteGroup(3, group), ResultStatus::ok);
 	}
 
 	// The records of the group start at 52, 64 and 76, and the payload of the middle one is at 72.
@@ -358,16 +358,16 @@ void TestDamagedGroupDropped() {
 	flash.Reboot();
 
 	Store store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 
 	Value value;
-	FL_CHECK(ReadKey(store, 1, value) && value == Bytes("AAAA"));
-	FL_CHECK(ReadKey(store, 2, value) && value == Bytes("BBBB"));
-	FL_CHECK(ReadKey(store, 3, value) && value == Bytes("CCCC"));
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 1, value) && value == Bytes("AAAA"));
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 2, value) && value == Bytes("BBBB"));
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 3, value) && value == Bytes("CCCC"));
 
-	FL_STATUS(store.Write(4, Bytes("DD")), ResultStatus::ok);
-	FL_CHECK(ReadKey(store, 4, value) && value == Bytes("DD"));
-	FL_CHECK(ReadKey(store, 1, value) && value == Bytes("AAAA"));
+	KEY_VALUE_STORE_STATUS(store.Write(4, Bytes("DD")), ResultStatus::ok);
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 4, value) && value == Bytes("DD"));
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 1, value) && value == Bytes("AAAA"));
 }
 
 
@@ -378,9 +378,9 @@ void TestFailedGroupNeverSeen() {
 
 	{
 		Store store;
-		FL_STATUS(store.Init(flash), ResultStatus::ok);
-		FL_STATUS(store.Write(1, Bytes("AAAA")), ResultStatus::ok);
-		FL_STATUS(store.Write(2, Bytes("BBBB")), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Write(1, Bytes("AAAA")), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.Write(2, Bytes("BBBB")), ResultStatus::ok);
 
 		// The records of the group start at 40 and 52. A zero byte in the second header makes the part refuse its program.
 		flash.Poke(52, 0x00);
@@ -389,38 +389,38 @@ void TestFailedGroupNeverSeen() {
 		group.values.push_back(Bytes("XXXX"));
 		group.values.push_back(Bytes("YYYY"));
 		group.values.push_back(Bytes("ZZZZ"));
-		FL_STATUS(store.WriteGroup(3, group), ResultStatus::writeError);
-		FL_STATUS(store.Write(4, Bytes("DDDD")), ResultStatus::ok);
+		KEY_VALUE_STORE_STATUS(store.WriteGroup(3, group), ResultStatus::writeError);
+		KEY_VALUE_STORE_STATUS(store.Write(4, Bytes("DDDD")), ResultStatus::ok);
 	}
 
 	flash.Reboot();
 
 	Store store;
-	FL_STATUS(store.Init(flash), ResultStatus::ok);
+	KEY_VALUE_STORE_STATUS(store.Init(flash), ResultStatus::ok);
 
 	Value value;
-	FL_CHECK(ReadKey(store, 1, value) && value == Bytes("AAAA"));
-	FL_CHECK(ReadKey(store, 2, value) && value == Bytes("BBBB"));
-	FL_CHECK(ReadKey(store, 3, value) && value.empty());
-	FL_CHECK(ReadKey(store, 4, value) && value == Bytes("DDDD"));
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 1, value) && value == Bytes("AAAA"));
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 2, value) && value == Bytes("BBBB"));
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 3, value) && value.empty());
+	KEY_VALUE_STORE_CHECK(ReadKey(store, 4, value) && value == Bytes("DDDD"));
 }
 
 
 // The layout helpers that FlashEeprom sizes its groups by: the padded record size, and the room of an erase unit after its header and
 // its copy-complete record.
 void TestLayoutHelpers() {
-	FL_CHECK(Store::RecordBytes(20, 8) == 32);
-	FL_CHECK(Store::RecordBytes(0, 1) == 8);
-	FL_CHECK(Store::RecordBytes(4, 16) == 16);
+	KEY_VALUE_STORE_CHECK(Store::RecordBytes(20, 8) == 32);
+	KEY_VALUE_STORE_CHECK(Store::RecordBytes(0, 1) == 8);
+	KEY_VALUE_STORE_CHECK(Store::RecordBytes(4, 16) == 16);
 
 	RawFlashGeometry geometry = ValidGeometry();
-	FL_CHECK(Store::UnitRoom(geometry) == 240);
+	KEY_VALUE_STORE_CHECK(Store::UnitRoom(geometry) == 240);
 
 	geometry.writeUnit = 16;
-	FL_CHECK(Store::UnitRoom(geometry) == 224);
+	KEY_VALUE_STORE_CHECK(Store::UnitRoom(geometry) == 224);
 
 	geometry.writeUnit = 0;
-	FL_CHECK(Store::UnitRoom(geometry) == 0);
+	KEY_VALUE_STORE_CHECK(Store::UnitRoom(geometry) == 0);
 }
 
 

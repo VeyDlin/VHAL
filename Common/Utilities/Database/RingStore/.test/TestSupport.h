@@ -115,8 +115,8 @@ inline void ExpectTrue(bool condition, const char* expression, int line) {
 }
 
 
-#define RL_EQ(actual, expected) ::RingStoreTest::ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
-#define RL_TRUE(condition) ::RingStoreTest::ExpectTrue((condition), #condition, __LINE__)
+#define RING_STORE_EQ(actual, expected) ::RingStoreTest::ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
+#define RING_STORE_TRUE(condition) ::RingStoreTest::ExpectTrue((condition), #condition, __LINE__)
 
 
 // The W25Q16JV model (2 MiB, 4 KB sectors, 256-byte pages) on the plain SPI bus, with the driver on top. Init is done by Start.

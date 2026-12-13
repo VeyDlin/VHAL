@@ -74,49 +74,49 @@ std::vector<uint8> ReadImage(FlashRig& rig) {
 // Appends the records of numbers first to last, both included, and flushes them to the part.
 void WriteRecords(SensorStore& store, uint32 first, uint32 last) {
 	for (uint32 index = first; index <= last; index++) {
-		RL_EQ(store.Append(MakeRecord(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeRecord(index)), ResultStatus::ok);
 	}
 
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 }
 
 
 void TestNonWrappedImage() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	SensorStore store(rig.flash, RingStore::Region{ 0, regionUnits });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	const uint32 count = 300U;
 	WriteRecords(store, 0, count - 1U);
-	RL_EQ(store.Counts().recordsDropped, 0);
+	RING_STORE_EQ(store.Counts().recordsDropped, 0);
 
 	std::vector<uint8> image = ReadImage(rig);
 	RingStoreTool::DecodeTotals totals;
 	std::vector<SensorRecord> decoded = DecodeImage(image, totals);
 
 	// 300 records fill three sectors of 112 slots, the last one partly: the other five sectors are blank.
-	RL_EQ(totals.sectorsValid, 3);
-	RL_EQ(totals.sectorsBlank, 5);
-	RL_EQ(totals.sectorsDamaged, 0);
-	RL_EQ(totals.records, count);
-	RL_EQ(totals.crcFailures, 0);
-	RL_EQ(decoded.size(), count);
-	RL_EQ(totals.firstSequence, 1);
-	RL_EQ(totals.lastSequence, 3);
-	RL_TRUE(totals.haveRecords);
-	RL_EQ(totals.firstRecordMs, MakeRecord(0).unixMs);
-	RL_EQ(totals.lastRecordMs, MakeRecord(count - 1U).unixMs);
+	RING_STORE_EQ(totals.sectorsValid, 3);
+	RING_STORE_EQ(totals.sectorsBlank, 5);
+	RING_STORE_EQ(totals.sectorsDamaged, 0);
+	RING_STORE_EQ(totals.records, count);
+	RING_STORE_EQ(totals.crcFailures, 0);
+	RING_STORE_EQ(decoded.size(), count);
+	RING_STORE_EQ(totals.firstSequence, 1);
+	RING_STORE_EQ(totals.lastSequence, 3);
+	RING_STORE_TRUE(totals.haveRecords);
+	RING_STORE_EQ(totals.firstRecordMs, MakeRecord(0).unixMs);
+	RING_STORE_EQ(totals.lastRecordMs, MakeRecord(count - 1U).unixMs);
 	for (uint32 index = 0; index < decoded.size() && index < count; index++) {
-		RL_TRUE(SameRecord(decoded[index], MakeRecord(index)));
+		RING_STORE_TRUE(SameRecord(decoded[index], MakeRecord(index)));
 	}
 }
 
 
 void TestBrokenCrcIsSkipped() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	SensorStore store(rig.flash, RingStore::Region{ 0, regionUnits });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	const uint32 count = 300U;
 	WriteRecords(store, 0, count - 1U);
 
@@ -128,9 +128,9 @@ void TestBrokenCrcIsSkipped() {
 
 	RingStoreTool::DecodeTotals totals;
 	std::vector<SensorRecord> decoded = DecodeImage(image, totals);
-	RL_EQ(totals.crcFailures, 1);
-	RL_EQ(totals.records, count - 1U);
-	RL_EQ(decoded.size(), count - 1U);
+	RING_STORE_EQ(totals.crcFailures, 1);
+	RING_STORE_EQ(totals.records, count - 1U);
+	RING_STORE_EQ(decoded.size(), count - 1U);
 
 	// Every record but the damaged one is found, in order, and the damaged one is absent.
 	uint32 expected = 0;
@@ -139,8 +139,8 @@ void TestBrokenCrcIsSkipped() {
 			expected++;
 		}
 
-		RL_EQ(IndexOf(decoded[position]), expected);
-		RL_TRUE(SameRecord(decoded[position], MakeRecord(expected)));
+		RING_STORE_EQ(IndexOf(decoded[position]), expected);
+		RING_STORE_TRUE(SameRecord(decoded[position], MakeRecord(expected)));
 		expected++;
 	}
 }
@@ -148,22 +148,22 @@ void TestBrokenCrcIsSkipped() {
 
 void TestWrappedRing() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	SensorStore store(rig.flash, RingStore::Region{ 0, regionUnits });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	// 2000 records need more than the eight sectors hold (at most 8 * 112 = 896), so the ring wraps.
 	const uint32 count = 2000U;
 	WriteRecords(store, 0, count - 1U);
 	const uint64 kept = store.Counts().recordsAppended - store.Counts().recordsDropped;
-	RL_TRUE(store.Counts().recordsDropped > 0);
+	RING_STORE_TRUE(store.Counts().recordsDropped > 0);
 
 	std::vector<uint8> image = ReadImage(rig);
 	RingStoreTool::DecodeTotals totals;
 	std::vector<SensorRecord> decoded = DecodeImage(image, totals);
-	RL_EQ(totals.crcFailures, 0);
-	RL_EQ(totals.records, kept);
-	RL_EQ(decoded.size(), kept);
-	RL_TRUE(kept > 0);
+	RING_STORE_EQ(totals.crcFailures, 0);
+	RING_STORE_EQ(totals.records, kept);
+	RING_STORE_EQ(decoded.size(), kept);
+	RING_STORE_TRUE(kept > 0);
 	if (decoded.size() != kept || kept == 0) {
 		return;
 	}
@@ -172,13 +172,13 @@ void TestWrappedRing() {
 	// numbers with no gap, the last one being the last record written.
 	const uint32 firstNumber = static_cast<uint32>(count - kept);
 	for (uint32 position = 0; position < decoded.size(); position++) {
-		RL_TRUE(SameRecord(decoded[position], MakeRecord(firstNumber + position)));
+		RING_STORE_TRUE(SameRecord(decoded[position], MakeRecord(firstNumber + position)));
 	}
 
-	RL_EQ(IndexOf(decoded.front()), firstNumber);
-	RL_EQ(IndexOf(decoded.back()), count - 1U);
-	RL_EQ(totals.firstRecordMs, MakeRecord(firstNumber).unixMs);
-	RL_EQ(totals.lastRecordMs, MakeRecord(count - 1U).unixMs);
+	RING_STORE_EQ(IndexOf(decoded.front()), firstNumber);
+	RING_STORE_EQ(IndexOf(decoded.back()), count - 1U);
+	RING_STORE_EQ(totals.firstRecordMs, MakeRecord(firstNumber).unixMs);
+	RING_STORE_EQ(totals.lastRecordMs, MakeRecord(count - 1U).unixMs);
 }
 
 
@@ -187,8 +187,8 @@ void TestWrappedRing() {
 // = 1819 slots of a 32-byte record and its 4-byte CRC, so 239 * 1819 = 434741. The 4 KB geometry of this file: 8 units of 4096 bytes,
 // 7 usable, and (4096 - 32) / 36 = 112 slots per unit, so 7 * 112 = 784.
 void TestUsableRecordCount() {
-	RL_EQ(RingStoreTool::UsableRecordCount(15728640U, 65536U, 32U), 434741);
-	RL_EQ(RingStoreTool::UsableRecordCount(imageBytes, eraseUnitBytes, 32U), 784);
+	RING_STORE_EQ(RingStoreTool::UsableRecordCount(15728640U, 65536U, 32U), 434741);
+	RING_STORE_EQ(RingStoreTool::UsableRecordCount(imageBytes, eraseUnitBytes, 32U), 784);
 }
 
 

@@ -75,8 +75,8 @@ std::array<uint8, 32> HandWrittenHeader() {
 
 void TestChecksumCheckValue() {
 	std::array<uint8, 9> text = { 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39 };
-	RL_EQ(RingStore::ComputeChecksum(text), 0xCBF43926U);
-	RL_EQ(ReferenceCrc32(text), 0xCBF43926U);
+	RING_STORE_EQ(RingStore::ComputeChecksum(text), 0xCBF43926U);
+	RING_STORE_EQ(ReferenceCrc32(text), 0xCBF43926U);
 }
 
 
@@ -86,8 +86,8 @@ void TestChecksumMatchesReference() {
 		pattern[index] = static_cast<uint8>(index * 37U + 11U);
 	}
 
-	RL_EQ(RingStore::ComputeChecksum(pattern), ReferenceCrc32(pattern));
-	RL_EQ(RingStore::ComputeChecksum(std::span<const uint8>(pattern.data(), 1)), ReferenceCrc32(std::span<const uint8>(pattern.data(), 1)));
+	RING_STORE_EQ(RingStore::ComputeChecksum(pattern), ReferenceCrc32(pattern));
+	RING_STORE_EQ(RingStore::ComputeChecksum(std::span<const uint8>(pattern.data(), 1)), ReferenceCrc32(std::span<const uint8>(pattern.data(), 1)));
 }
 
 
@@ -95,7 +95,7 @@ void TestEncodedHeaderBytes() {
 	std::array<uint8, 32> expected = HandWrittenHeader();
 	std::array<uint8, 32> encoded = RingStore::EncodeSectorHeader(32, 7, 0x0102030405060708ULL);
 	for (uint32 index = 0; index < expected.size(); index++) {
-		RL_EQ(encoded[index], expected[index]);
+		RING_STORE_EQ(encoded[index], expected[index]);
 	}
 }
 
@@ -103,9 +103,9 @@ void TestEncodedHeaderBytes() {
 void TestHeaderDecodes() {
 	std::array<uint8, 32> bytes = HandWrittenHeader();
 	RingStore::SectorHeader header;
-	RL_TRUE(RingStore::DecodeSectorHeader(bytes, 32, header));
-	RL_EQ(header.sequence, 7U);
-	RL_EQ(header.firstTime, 0x0102030405060708ULL);
+	RING_STORE_TRUE(RingStore::DecodeSectorHeader(bytes, 32, header));
+	RING_STORE_EQ(header.sequence, 7U);
+	RING_STORE_EQ(header.firstTime, 0x0102030405060708ULL);
 }
 
 
@@ -117,13 +117,13 @@ void TestHeaderRefusals() {
 		std::array<uint8, 32> bytes = HandWrittenHeader();
 		bytes[offset] = static_cast<uint8>(bytes[offset] ^ 0x01U);
 		RingStore::SectorHeader header;
-		RL_TRUE(!RingStore::DecodeSectorHeader(bytes, 32, header));
+		RING_STORE_TRUE(!RingStore::DecodeSectorHeader(bytes, 32, header));
 	}
 
 	std::array<uint8, 32> good = HandWrittenHeader();
 	RingStore::SectorHeader header;
-	RL_TRUE(!RingStore::DecodeSectorHeader(good, 36, header));
-	RL_TRUE(!RingStore::DecodeSectorHeader(std::span<const uint8>(good.data(), 31), 32, header));
+	RING_STORE_TRUE(!RingStore::DecodeSectorHeader(good, 36, header));
+	RING_STORE_TRUE(!RingStore::DecodeSectorHeader(std::span<const uint8>(good.data(), 31), 32, header));
 }
 
 
@@ -131,16 +131,16 @@ void TestHeaderRefusals() {
 void TestSequenceZeroRefused() {
 	std::array<uint8, 32> bytes = RingStore::EncodeSectorHeader(32, 0, 5);
 	RingStore::SectorHeader header;
-	RL_TRUE(!RingStore::DecodeSectorHeader(bytes, 32, header));
+	RING_STORE_TRUE(!RingStore::DecodeSectorHeader(bytes, 32, header));
 }
 
 
 void TestErasedBlankRule() {
 	std::array<uint8, 8> erased {};
 	erased.fill(0xFF);
-	RL_TRUE(RingStore::IsErased(erased));
+	RING_STORE_TRUE(RingStore::IsErased(erased));
 	erased[5] = 0xFE;
-	RL_TRUE(!RingStore::IsErased(erased));
+	RING_STORE_TRUE(!RingStore::IsErased(erased));
 }
 
 

@@ -23,7 +23,7 @@ std::vector<Sample> ReadRecovered(TestStore& store, uint32& invalidCount) {
 	std::vector<Sample> records;
 	invalidCount = 0;
 	TestStore::Cursor cursor;
-	RL_EQ(store.Find(0, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find(0, cursor), ResultStatus::ok);
 	while (true) {
 		Sample sample {};
 		ResultStatus status = cursor.Next(sample);
@@ -36,7 +36,7 @@ std::vector<Sample> ReadRecovered(TestStore& store, uint32& invalidCount) {
 			continue;
 		}
 
-		RL_EQ(status, ResultStatus::ok);
+		RING_STORE_EQ(status, ResultStatus::ok);
 		if (status != ResultStatus::ok) {
 			break;
 		}
@@ -51,7 +51,7 @@ std::vector<Sample> ReadRecovered(TestStore& store, uint32& invalidCount) {
 // The records read back are the script records 0 to size-1, in order.
 void ExpectPrefix(const std::vector<Sample>& records) {
 	for (uint32 index = 0; index < records.size(); index++) {
-		RL_TRUE(SameSample(records[index], MakeSample(index)));
+		RING_STORE_TRUE(SameSample(records[index], MakeSample(index)));
 	}
 }
 
@@ -81,9 +81,9 @@ uint32 RunScript(FlashRig& rig, TestStore& store) {
 // Runs the script once on a power-on chip, and returns the number of write commands it issued.
 uint32 CountWrites() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 4 });
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	RunScript(rig, store);
 	const SimNorCounters& counters = rig.chip.Counters();
 	return counters.programs + counters.sectorErases + counters.block32Erases + counters.block64Erases + counters.chipErases +
@@ -93,32 +93,32 @@ uint32 CountWrites() {
 
 void TestMountAfterFlush() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	RingStore::Region region { 0, 16 };
 	TestStore first(rig.flash, region);
-	RL_EQ(first.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(first.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < 300; index++) {
-		RL_EQ(first.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(first.Append(MakeSample(index)), ResultStatus::ok);
 	}
-	RL_EQ(first.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(first.Flush(), ResultStatus::ok);
 
 	TestStore second(rig.flash, region);
-	RL_EQ(second.Mount(), ResultStatus::ok);
-	RL_EQ(second.SectorCount(), 3);
+	RING_STORE_EQ(second.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(second.SectorCount(), 3);
 	uint32 invalidCount = 0;
 	std::vector<Sample> records = ReadRecovered(second, invalidCount);
-	RL_EQ(invalidCount, 0);
-	RL_EQ(records.size(), 300);
+	RING_STORE_EQ(invalidCount, 0);
+	RING_STORE_EQ(records.size(), 300);
 	ExpectPrefix(records);
 
 	// The store goes on from the recovered head: a record earlier than the last one is refused, and a later one is appended.
-	RL_EQ(second.Append(MakeSample(0)), ResultStatus::invalidParameter);
+	RING_STORE_EQ(second.Append(MakeSample(0)), ResultStatus::invalidParameter);
 	for (uint32 index = 300; index < 306; index++) {
-		RL_EQ(second.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(second.Append(MakeSample(index)), ResultStatus::ok);
 	}
-	RL_EQ(second.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(second.Flush(), ResultStatus::ok);
 	records = ReadRecovered(second, invalidCount);
-	RL_EQ(records.size(), 306);
+	RING_STORE_EQ(records.size(), 306);
 	ExpectPrefix(records);
 }
 
@@ -127,37 +127,37 @@ void TestMountAfterFlush() {
 // store mounts, the records it reads are a prefix of the script that holds every record a Flush returned, and the store takes new records.
 void TestPowerCutAtEveryWrite() {
 	uint32 writes = CountWrites();
-	RL_TRUE(writes > 10);
+	RING_STORE_TRUE(writes > 10);
 	const uint32 programBytes[] = { 0, 3, 20 };
 	for (uint32 cut = 0; cut <= writes; cut++) {
 		for (uint32 bytes : programBytes) {
 			FlashRig rig;
-			RL_EQ(rig.Start(), ResultStatus::ok);
+			RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 			RingStore::Region region { 0, 4 };
 			TestStore store(rig.flash, region);
-			RL_EQ(store.Mount(), ResultStatus::ok);
+			RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 			rig.chip.ArmPowerCut(cut, bytes);
 			uint32 durable = RunScript(rig, store);
 			bool cutHappened = rig.chip.PowerLost();
 			rig.chip.RestorePower();
 
 			TestStore recovered(rig.flash, region);
-			RL_EQ(recovered.Mount(), ResultStatus::ok);
+			RING_STORE_EQ(recovered.Mount(), ResultStatus::ok);
 			uint32 invalidCount = 0;
 			std::vector<Sample> records = ReadRecovered(recovered, invalidCount);
-			RL_TRUE(records.size() >= durable);
-			RL_TRUE(records.size() <= 130);
+			RING_STORE_TRUE(records.size() >= durable);
+			RING_STORE_TRUE(records.size() <= 130);
 			ExpectPrefix(records);
 			if (!cutHappened) {
-				RL_EQ(records.size(), 130);
-				RL_EQ(invalidCount, 0);
+				RING_STORE_EQ(records.size(), 130);
+				RING_STORE_EQ(invalidCount, 0);
 			}
 
-			RL_EQ(recovered.Append(MakeSample(130)), ResultStatus::ok);
-			RL_EQ(recovered.Flush(), ResultStatus::ok);
+			RING_STORE_EQ(recovered.Append(MakeSample(130)), ResultStatus::ok);
+			RING_STORE_EQ(recovered.Flush(), ResultStatus::ok);
 			records = ReadRecovered(recovered, invalidCount);
-			RL_TRUE(records.size() >= 1);
-			RL_TRUE(SameSample(records[records.size() - 1], MakeSample(130)));
+			RING_STORE_TRUE(records.size() >= 1);
+			RING_STORE_TRUE(SameSample(records[records.size() - 1], MakeSample(130)));
 		}
 	}
 }
@@ -167,44 +167,44 @@ void TestPowerCutAtEveryWrite() {
 // is skipped and counted, and it ends the head: the next Append opens a fresh sector, and the torn bytes are never programmed again.
 void TestTornSlotEndsStore() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	RingStore::Region region { 0, 4 };
 	TestStore store(rig.flash, region);
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < 3; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 
 	// The next write command is the flush of records 3 and 4, and 10 of its bytes reach the part: slot 3 is torn.
 	rig.chip.ArmPowerCut(0, 10);
-	RL_EQ(store.Append(MakeSample(3)), ResultStatus::ok);
-	RL_EQ(store.Append(MakeSample(4)), ResultStatus::ok);
+	RING_STORE_EQ(store.Append(MakeSample(3)), ResultStatus::ok);
+	RING_STORE_EQ(store.Append(MakeSample(4)), ResultStatus::ok);
 	// The power is lost inside this flush, so its result is not checked: the part reads busy from then on, and the wait times out.
 	store.Flush();
-	RL_TRUE(rig.chip.PowerLost());
+	RING_STORE_TRUE(rig.chip.PowerLost());
 	rig.chip.RestorePower();
 
 	std::vector<uint8> torn = ReadRaw(rig.flash, 32 + 3 * 36, 36);
-	RL_TRUE(!RingStore::IsErased(torn));
+	RING_STORE_TRUE(!RingStore::IsErased(torn));
 
 	TestStore recovered(rig.flash, region);
-	RL_EQ(recovered.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.Mount(), ResultStatus::ok);
 	uint32 invalidCount = 0;
 	std::vector<Sample> records = ReadRecovered(recovered, invalidCount);
-	RL_EQ(records.size(), 3);
-	RL_EQ(invalidCount, 1);
+	RING_STORE_EQ(records.size(), 3);
+	RING_STORE_EQ(invalidCount, 1);
 	ExpectPrefix(records);
 
-	RL_EQ(recovered.Append(MakeSample(3)), ResultStatus::ok);
-	RL_EQ(recovered.Flush(), ResultStatus::ok);
-	RL_EQ(recovered.SectorCount(), 2);
+	RING_STORE_EQ(recovered.Append(MakeSample(3)), ResultStatus::ok);
+	RING_STORE_EQ(recovered.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.SectorCount(), 2);
 	std::vector<uint8> afterAppend = ReadRaw(rig.flash, 32 + 3 * 36, 36);
-	RL_TRUE(torn == afterAppend);
+	RING_STORE_TRUE(torn == afterAppend);
 
 	records = ReadRecovered(recovered, invalidCount);
-	RL_EQ(records.size(), 4);
-	RL_EQ(invalidCount, 1);
+	RING_STORE_EQ(records.size(), 4);
+	RING_STORE_EQ(invalidCount, 1);
 	ExpectPrefix(records);
 }
 
@@ -213,42 +213,42 @@ void TestTornSlotEndsStore() {
 // damaged sector on. The header of the head is valid, and the store grows into the next sector as usual.
 void TestDamagedHeaderEndsRing() {
 	FlashRig rig;
-	RL_EQ(rig.Start(), ResultStatus::ok);
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	RingStore::Region region { 0, 4 };
 	TestStore store(rig.flash, region);
-	RL_EQ(store.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
 	for (uint32 index = 0; index < 300; index++) {
-		RL_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
 	}
-	RL_EQ(store.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
 
 	// Sector 1 holds sequence 2 (records 112 to 223). Its sequence byte is cleared, so its header CRC fails.
 	std::array<uint8, 1> clearByte { 0x00 };
 	RawFlashAddress sequenceByte;
 	sequenceByte.unit = 4096U + 8U;
-	RL_EQ(rig.flash.Program(sequenceByte, std::span<const uint8>(clearByte)), ResultStatus::ok);
-	RL_EQ(rig.flash.WaitReady(1000), ResultStatus::ok);
+	RING_STORE_EQ(rig.flash.Program(sequenceByte, std::span<const uint8>(clearByte)), ResultStatus::ok);
+	RING_STORE_EQ(rig.flash.WaitReady(1000), ResultStatus::ok);
 
 	TestStore recovered(rig.flash, region);
-	RL_EQ(recovered.Mount(), ResultStatus::ok);
-	RL_EQ(recovered.SectorCount(), 1);
+	RING_STORE_EQ(recovered.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.SectorCount(), 1);
 	uint32 invalidCount = 0;
 	std::vector<Sample> records = ReadRecovered(recovered, invalidCount);
-	RL_EQ(records.size(), 76);
-	RL_EQ(invalidCount, 0);
+	RING_STORE_EQ(records.size(), 76);
+	RING_STORE_EQ(invalidCount, 0);
 	for (uint32 index = 0; index < records.size(); index++) {
-		RL_TRUE(SameSample(records[index], MakeSample(224 + index)));
+		RING_STORE_TRUE(SameSample(records[index], MakeSample(224 + index)));
 	}
 
 	// Filling the head to its end opens sector 4 (sequence 4), so the store has two sectors and reads 116 records.
 	for (uint32 index = 300; index < 340; index++) {
-		RL_EQ(recovered.Append(MakeSample(index)), ResultStatus::ok);
+		RING_STORE_EQ(recovered.Append(MakeSample(index)), ResultStatus::ok);
 	}
-	RL_EQ(recovered.Flush(), ResultStatus::ok);
-	RL_EQ(recovered.SectorCount(), 2);
+	RING_STORE_EQ(recovered.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.SectorCount(), 2);
 	records = ReadRecovered(recovered, invalidCount);
-	RL_EQ(records.size(), 116);
-	RL_EQ(invalidCount, 0);
+	RING_STORE_EQ(records.size(), 116);
+	RING_STORE_EQ(invalidCount, 0);
 }
 
 

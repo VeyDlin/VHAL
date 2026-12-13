@@ -97,12 +97,12 @@ void TestSkipsStaleBytesBeforeHeader() {
 
 	RingStoreTool::StreamSynchronizer synchronizer(streamId, regionOffset, regionLength);
 	std::vector<std::uint8_t> out;
-	RL_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(stream), out));
-	RL_TRUE(synchronizer.IsSynchronized());
-	RL_TRUE(!synchronizer.Failed());
-	RL_EQ(synchronizer.GetSkippedBytes(), junkPatternBytes);
-	RL_EQ(out.size(), regionLength);
-	RL_TRUE(out == region);
+	RING_STORE_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(stream), out));
+	RING_STORE_TRUE(synchronizer.IsSynchronized());
+	RING_STORE_TRUE(!synchronizer.Failed());
+	RING_STORE_EQ(synchronizer.GetSkippedBytes(), junkPatternBytes);
+	RING_STORE_EQ(out.size(), regionLength);
+	RING_STORE_TRUE(out == region);
 }
 
 
@@ -119,10 +119,10 @@ void TestSkipsHeaderOfAnotherStream() {
 
 	RingStoreTool::StreamSynchronizer synchronizer(streamId, regionOffset, regionLength);
 	std::vector<std::uint8_t> out;
-	RL_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(stream), out));
-	RL_TRUE(synchronizer.IsSynchronized());
-	RL_EQ(synchronizer.GetSkippedBytes(), headerBytes + 10U);
-	RL_TRUE(out == region);
+	RING_STORE_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(stream), out));
+	RING_STORE_TRUE(synchronizer.IsSynchronized());
+	RING_STORE_EQ(synchronizer.GetSkippedBytes(), headerBytes + 10U);
+	RING_STORE_TRUE(out == region);
 }
 
 
@@ -137,12 +137,12 @@ void TestFailsAfterTooManyStaleBytes() {
 		accepted = synchronizer.Feed(std::span<const std::uint8_t>(junk.data() + start, count), out);
 	}
 
-	RL_TRUE(!accepted);
-	RL_TRUE(synchronizer.Failed());
-	RL_TRUE(!synchronizer.IsSynchronized());
-	RL_TRUE(synchronizer.GetSkippedBytes() > staleLimit);
-	RL_TRUE(synchronizer.GetError() == "more than 65536 bytes of stale data before the stream header");
-	RL_EQ(out.size(), 0);
+	RING_STORE_TRUE(!accepted);
+	RING_STORE_TRUE(synchronizer.Failed());
+	RING_STORE_TRUE(!synchronizer.IsSynchronized());
+	RING_STORE_TRUE(synchronizer.GetSkippedBytes() > staleLimit);
+	RING_STORE_TRUE(synchronizer.GetError() == "more than 65536 bytes of stale data before the stream header");
+	RING_STORE_EQ(out.size(), 0);
 }
 
 
@@ -155,11 +155,11 @@ void TestAcceptsStaleBytesBelowLimit() {
 
 	RingStoreTool::StreamSynchronizer synchronizer(streamId, regionOffset, 100U);
 	std::vector<std::uint8_t> out;
-	RL_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(stream), out));
-	RL_TRUE(synchronizer.IsSynchronized());
-	RL_TRUE(!synchronizer.Failed());
-	RL_EQ(synchronizer.GetSkippedBytes(), 60000U);
-	RL_TRUE(out == region);
+	RING_STORE_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(stream), out));
+	RING_STORE_TRUE(synchronizer.IsSynchronized());
+	RING_STORE_TRUE(!synchronizer.Failed());
+	RING_STORE_EQ(synchronizer.GetSkippedBytes(), 60000U);
+	RING_STORE_TRUE(out == region);
 }
 
 
@@ -173,13 +173,13 @@ void TestFindsHeaderSplitAcrossFeeds() {
 
 	RingStoreTool::StreamSynchronizer synchronizer(streamId, regionOffset, regionLength);
 	std::vector<std::uint8_t> out;
-	RL_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(firstPart), out));
-	RL_TRUE(!synchronizer.IsSynchronized());
-	RL_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(secondPart), out));
-	RL_TRUE(synchronizer.IsSynchronized());
-	RL_EQ(synchronizer.GetSkippedBytes(), 3U);
-	RL_EQ(out.size(), regionLength);
-	RL_TRUE(out == region);
+	RING_STORE_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(firstPart), out));
+	RING_STORE_TRUE(!synchronizer.IsSynchronized());
+	RING_STORE_TRUE(synchronizer.Feed(std::span<const std::uint8_t>(secondPart), out));
+	RING_STORE_TRUE(synchronizer.IsSynchronized());
+	RING_STORE_EQ(synchronizer.GetSkippedBytes(), 3U);
+	RING_STORE_EQ(out.size(), regionLength);
+	RING_STORE_TRUE(out == region);
 }
 
 
@@ -200,11 +200,11 @@ void TestStagePiecesCoverTheStream() {
 	while (position < streamTotal) {
 		const std::size_t length = (streamTotal - position) < stageBytes ? (streamTotal - position) : stageBytes;
 		const RingStoreDownloadProtocol::StreamPiece piece = RingStoreDownloadProtocol::GetStreamPiece(stageRegionOffset, position, length);
-		RL_EQ(piece.headerBytes + piece.flashBytes, length);
-		RL_EQ(piece.headerBytes, position == 0 ? headerBytes : static_cast<std::size_t>(0U));
-		RL_EQ(piece.flashAddress, expectedAddress);
+		RING_STORE_EQ(piece.headerBytes + piece.flashBytes, length);
+		RING_STORE_EQ(piece.headerBytes, position == 0 ? headerBytes : static_cast<std::size_t>(0U));
+		RING_STORE_EQ(piece.flashAddress, expectedAddress);
 		if (position + length < streamTotal) {
-			RL_EQ(length % packetBytes, static_cast<std::size_t>(0U));
+			RING_STORE_EQ(length % packetBytes, static_cast<std::size_t>(0U));
 		}
 
 		expectedAddress += static_cast<std::uint32_t>(piece.flashBytes);
@@ -213,8 +213,8 @@ void TestStagePiecesCoverTheStream() {
 		stageCount++;
 	}
 
-	RL_EQ(stageCount, static_cast<std::size_t>(3U));
-	RL_EQ(flashBytesSum, static_cast<std::size_t>(stageRegionLength));
+	RING_STORE_EQ(stageCount, static_cast<std::size_t>(3U));
+	RING_STORE_EQ(flashBytesSum, static_cast<std::size_t>(stageRegionLength));
 }
 
 
