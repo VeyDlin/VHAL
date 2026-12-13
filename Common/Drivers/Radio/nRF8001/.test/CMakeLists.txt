@@ -10,7 +10,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
-vhal_declared(Test*.cpp TestAciSetup.cpp TestBLEAdapterNRF8001.cpp)
+vhal_declared(Test*.cpp TestAciSetup.cpp TestBleAdapterNRF8001.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/Aci/AciProtocol.h"

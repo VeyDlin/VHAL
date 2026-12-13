@@ -702,7 +702,7 @@ void TestEraseAll() {
 
 	NOR_EQ(flash.EraseAll(), ResultStatus::ok);
 	NOR_EQ(flash.WaitReady(200000), ResultStatus::ok);
-	NOR_EQ(chip.Array()[0x12345], 0xFF);
+	NOR_EQ(chip.Bytes()[0x12345], 0xFF);
 	NOR_EQ(chip.Counters().chipErases, 1);
 	NOR_NO_BREACH(chip);
 }
@@ -773,7 +773,7 @@ void TestStackedEraseProgramRead() {
 	std::vector<uint8> first(4, 0);
 	NOR_EQ(flash.Read(At(0x20), first), ResultStatus::ok);
 	NOR_EQ(first[0], 0xFF);
-	NOR_EQ(chip.Array()[secondDie + 0x20], 0x12);
+	NOR_EQ(chip.Bytes()[secondDie + 0x20], 0x12);
 	NOR_EQ(chip.Counters().threeByteAboveSixteenMb, 0);
 	NOR_NO_BREACH(chip);
 }
@@ -881,7 +881,7 @@ void TestProtectedRegionRefused() {
 	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
 	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
 	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
-	NOR_EQ(chip.Array()[protectedStart - 16], 0x00);
+	NOR_EQ(chip.Bytes()[protectedStart - 16], 0x00);
 	NOR_EQ(chip.Counters().protectedWrite, 0);
 	NOR_EQ(chip.Counters().writeWithoutWel, 0);
 }
@@ -945,7 +945,7 @@ void TestSetProtection() {
 	NOR_EQ(flash.Program(At(protectedStart), std::vector<uint8>{ 0x00 }), ResultStatus::accessError);
 	NOR_EQ(flash.Program(At(protectedStart - 16), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
 	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
-	NOR_EQ(chip.Array()[protectedStart - 16], 0x00);
+	NOR_EQ(chip.Bytes()[protectedStart - 16], 0x00);
 	NOR_NO_BREACH(chip);
 
 	SimSpiNor stacked(W25M512Fixture(SimNorTiming::Typical()));
@@ -974,7 +974,7 @@ void TestBlockEraseMethods() {
 	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
 	NOR_EQ(flash.EraseBlock32(At(0x8000)), ResultStatus::ok);
 	NOR_EQ(flash.WaitReady(1600), ResultStatus::ok);
-	NOR_EQ(chip.Array()[0x8010], 0xFF);
+	NOR_EQ(chip.Bytes()[0x8010], 0xFF);
 	NOR_EQ(chip.Counters().block32Erases, 1);
 
 	uint32 commandsBefore = chip.Counters().commands;
@@ -985,7 +985,7 @@ void TestBlockEraseMethods() {
 	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
 	NOR_EQ(flash.EraseBlock64(At(0x10000)), ResultStatus::ok);
 	NOR_EQ(flash.WaitReady(2000), ResultStatus::ok);
-	NOR_EQ(chip.Array()[0x10010], 0xFF);
+	NOR_EQ(chip.Bytes()[0x10010], 0xFF);
 	NOR_EQ(chip.Counters().block64Erases, 1);
 	NOR_NO_BREACH(chip);
 
@@ -1005,7 +1005,7 @@ void TestBlockEraseMethods() {
 	uint32 selectsBefore = stacked.Counters().dieSelects;
 	NOR_EQ(wide.EraseBlock64(At(secondDie)), ResultStatus::ok);
 	NOR_EQ(wide.WaitReady(2000), ResultStatus::ok);
-	NOR_EQ(stacked.Array()[secondDie + 0x10], 0xFF);
+	NOR_EQ(stacked.Bytes()[secondDie + 0x10], 0xFF);
 	NOR_EQ(stacked.Counters().block64Erases, 1);
 	NOR_EQ(stacked.Counters().dieSelects - selectsBefore, 1);
 	NOR_NO_BREACH(stacked);
@@ -1168,7 +1168,7 @@ void TestChipIndexProgramAndEraseTouchChipOne() {
 	TwoChipRig rig;
 	FillPage(rig.first, SpiNorIC::W25Q16JV, 0x1000, Page(0x33));
 	FillPage(rig.second, SpiNorIC::W25Q128JV, 0x1000, Page(0xA5));
-	std::vector<uint8> firstBefore(rig.first.Array().begin(), rig.first.Array().end());
+	std::vector<uint8> firstBefore(rig.first.Bytes().begin(), rig.first.Bytes().end());
 	uint32 firstCommands = rig.first.Counters().commands;
 
 	SpiNor<Address3>::Config config;
@@ -1189,7 +1189,7 @@ void TestChipIndexProgramAndEraseTouchChipOne() {
 	NOR_EQ(flash.Read(At(0x2000), programmed), ResultStatus::ok);
 	NOR_EQ(programmed == Page(0x5A), 1);
 
-	std::vector<uint8> firstAfter(rig.first.Array().begin(), rig.first.Array().end());
+	std::vector<uint8> firstAfter(rig.first.Bytes().begin(), rig.first.Bytes().end());
 	NOR_EQ(firstAfter == firstBefore, 1);
 	NOR_EQ(rig.first.Counters().commands, firstCommands);
 	NOR_NO_BREACH(rig.second);
