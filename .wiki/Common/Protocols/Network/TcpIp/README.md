@@ -2,7 +2,7 @@
 
 VHAL's own TCP/IP stack, in `Common/Protocols/Network/TcpIp/`, namespace `TcpIp`. It runs on the [EthernetLink](../EthernetLink.md) contract, so a USB CDC-NCM function, a MAC with a PHY or a Wi-Fi chip that hands frames over can carry it. On top it offers the [SocketAdapter](../../../../../Periphery/Adapter/SocketAdapter.md), `SocketListenerAdapter` and `DatagramAdapter` contracts, so the HTTP, WebSocket and MQTT code runs on it unchanged. It is the step 2 of issue #14.
 
-This page covers stage 1a, the wire codecs. They are pure functions over bytes: no state, no heap, no sockets.
+This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The codecs are pure functions over bytes: no state, no heap, no sockets. The interface holds its state in one object and allocates nothing.
 
 ## Table of Contents
 
@@ -15,6 +15,7 @@ This page covers stage 1a, the wire codecs. They are pure functions over bytes: 
 - [IPv4](#ipv4)
 - [ICMP](#icmp)
 - [UDP](#udp)
+- [Interface](#interface)
 - [Status Values](#status-values)
 - [Example: an Echo Request Through All Layers](#example-an-echo-request-through-all-layers)
 - [Tests](#tests)
@@ -23,18 +24,20 @@ This page covers stage 1a, the wire codecs. They are pure functions over bytes: 
 
 | Stage | Content |
 |-------|---------|
-| 1a | The wire codecs of this page: Ethernet, ARP, IPv4, ICMP, UDP and the Internet checksum |
-| 1b | The interface: an ARP cache, IPv4 in and out, the ICMP echo responder and UDP sockets, over a simulated link between two stack instances |
+| 1a | The wire codecs of this page: Ethernet, ARP, IPv4, ICMP, UDP and the Internet checksum. Done |
+| 1b-1 | The interface of this page: an ARP cache, IPv4 in and out, and the ICMP echo responder, over a simulated link between two stack instances. Done |
+| 1b-2 | UDP sockets on the `DatagramAdapter` contract, and the ICMP Port Unreachable that goes with them |
 | 1c | The DHCP client and server, and the DNS client |
 | 2 | One TCP connection |
 | 3 | Several connections and the server side |
 
 ## Rules
 
-- **No heap.** Every codec works on caller buffers. A decoded packet holds views into the frame it came from, and it must not outlive that frame. Pools, when stage 1b adds them, are sized at compile time.
+- **No heap.** Every codec works on caller buffers. A decoded packet holds views into the frame it came from, and it must not outlive that frame. The interface's ARP cache and its pending table are sized at compile time.
 - **Network byte order.** Every multi-byte field is read and written with `ByteOrderCodec` and `ByteOrder::big`, from `Common/Utilities/Data/ByteOrderCodec.h`. No byte-order helper was added to this folder.
 - **Decode** takes a `std::span<const uint8>` and returns `Result<T>`. A check that fails returns a status and leaves nothing half-filled.
 - **Encode** takes a `std::span<uint8>` and returns `Result<std::size_t>`, the number of bytes written. A packet that does not fit writes nothing and returns `bufferOverflow`.
+- **EncodeHeader** is the in-place form of Encode, for the codecs whose header depends on the payload: Ethernet, IPv4, ICMP and UDP. It writes the header in front of a payload that is already in the buffer, at the offset the payload has in the packet, and leaves the payload alone. The Ethernet one also writes the zero padding after the payload. The UDP and ICMP checksums are computed over the bytes that are in place. Encode is EncodeHeader plus a copy of the payload, so the two give the same bytes; the tests of `TestHeaderEncoders` compare EncodeHeader with the same vectors.
 - Each codec's header comment cites the RFC section for its rules.
 
 ## Files
@@ -48,6 +51,9 @@ This page covers stage 1a, the wire codecs. They are pure functions over bytes: 
 | `IcmpPacket.h` | The ICMP messages of RFC 792, with the codes of RFC 1122 section 3.2.2.1 |
 | `UdpPacket.h` | The UDP datagram of RFC 768, with the pseudo-header checksum |
 | `AddressCodec.h` | The reads and writes of MAC and IPv4 addresses that the codecs share |
+| `ArpCacheTable.h` | The ARP cache: lifetime, lookup, the RFC 826 merge, and the replacement of the least recently used entry |
+| `InterfaceBuilder.h` | The consteval builder of the interface, with its options and their compile-time checks |
+| `Interface.h` | The interface: receive and send paths, ARP resolution, the echo responder, and the statistics |
 
 ## Internet Checksum
 
@@ -306,6 +312,106 @@ inline ResultStatus UdpRoundTrip() {
 }
 ```
 
+## Interface
+
+`TcpIp::Interface` is one IPv4 address on an `EthernetLink`, with the ARP cache, IPv4 in and out, and the ICMP echo responder. It is built the way the MQTT clients are built: `InterfaceBuilder` in a consteval function, with the options below. It is driven by `Poll()`, which never blocks and has no task of its own. The application's loop calls it.
+
+### Builder Options
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `Clock<&fn>()` | required | The millisecond clock that the interface reads. A missing clock is a compile error. |
+| `ArpCache(entries)` | 4 | The entries of the ARP cache. At least 1. |
+| `ArpPending(frames)` | 1 | The outgoing packets that may wait for an ARP reply at once. At least 1. |
+| `TransmitBufferSize(bytes)` | `EthernetLink::MaxFrameSize` | The size of the frame buffers. From the 60-byte minimum frame to `EthernetLink::MaxFrameSize`. |
+| `Statistics()` | off | Keeps the counters of `InterfaceStatistics`. Without it `GetStatistics()` returns an empty `NoInterfaceStatistics`. |
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/EthernetLink.h>
+#include <Protocols/Network/TcpIp/Interface.h>
+#include <Protocols/Network/TcpIp/InterfaceBuilder.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+
+
+// The platform's millisecond clock. A port supplies its own.
+inline uint32 NowMs() {
+	return 0U;
+}
+
+
+using StackInterface = TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder().Clock<&NowMs>().ArpCache(8U).Statistics(); }>;
+
+
+// Brings the address up on a link and runs one pass of the receive path. The loop of the application calls Poll() again each time around.
+inline ResultStatus RunStack(EthernetLink& link) {
+	StackInterface stack(link);
+	ResultStatus status = stack.SetAddress(Ipv4Address(192, 168, 1, 10), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	stack.Poll();
+	return ResultStatus::ok;
+}
+```
+
+### Methods
+
+- `Poll()` takes every frame that waits on the link, handles it in place, and then runs the ARP timers.
+- `SetAddress(address, netmask, gateway)` sets the address and announces it with a gratuitous ARP. It returns `invalidParameter` for an address that is zero or the limited broadcast, a netmask that is not a run of ones, and a gateway outside the subnet. A gateway of 0.0.0.0 means none. The ARP cache is kept. When the link is down the call returns `notReady`, and the address is kept.
+- `ClearAddress()` removes the address, empties the ARP cache and drops the waiting packets. It sends nothing.
+- `HasAddress()`, `GetAddress()`, `GetNetmask()` and `GetGateway()` read the configuration.
+- `GetStatistics()` returns the counters of `InterfaceStatistics`.
+
+The send path is protected in this stage, and the sockets of stage 1b-2 are its callers. An upper layer writes its message into `IpPayloadArea()`, the bytes of the frame buffer where an IPv4 payload goes, and calls `SendIpv4InPlace(destination, protocol, payloadLength)`: the IPv4 and Ethernet headers are written in front of it, in place. `SendIpv4(destination, protocol, payload)` copies a payload into that area first and then does the same. Both return:
+
+- `notReady` when there is no address.
+- `messageTooLong` when the datagram is larger than the link's MTU.
+- `networkIsUnreachable` when the destination is off the subnet and there is no gateway.
+- `busy` when the destination has no ARP entry and the pending table is full.
+- `ok` when the packet was sent, or when it waits for its ARP reply.
+
+A broadcast destination, the limited broadcast or the directed broadcast of the subnet, goes to the broadcast MAC address, and no ARP request is sent for it.
+
+### Receive Rules
+
+- **Destination.** A frame whose destination MAC is neither ours nor the broadcast address is dropped. Multicast is dropped too. The check is in one function, so the UDP multicast of stage 1b-2 extends it there.
+- **EtherType.** ARP (0x0806) and IPv4 (0x0800) are handled. Any other EtherType is counted as unsupported.
+- **ARP (RFC 826).** An ARP packet whose sender pair is in the cache updates that entry, whoever the packet is for. A pair that is not in the cache is added only when the packet is for this interface. A request for our address gets a reply. A packet whose sender address is 0.0.0.0 teaches nothing.
+- **IPv4 (RFC 791, RFC 1122 section 3.2.1.3).** A datagram is accepted for our address, for the limited broadcast and for the directed broadcast of our subnet. A fragment is dropped and counted, whether it is the first one or a later one.
+- **Source (RFC 1122 section 3.2.1.3).** A datagram whose source is the limited broadcast, the directed broadcast of our subnet, 0.0.0.0, multicast (224.0.0.0/4), class E (240.0.0.0/4) or loopback (127.0.0.0/8) is dropped before any protocol sees it, and counted in `framesBadSource`. So a spoofed broadcast source cannot draw a reply from the whole subnet. 0.0.0.0 is refused for now: RFC 1122 permits it only for a host learning its own address, which is the DHCP client of stage 1c, and that client will accept it for its own exchange and no other datagram.
+- **ICMP (RFC 792, RFC 1122 section 3.2.2.6).** An Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our address to the source MAC address of the request's frame. An Echo Request to a broadcast address is not answered, as RFC 1122 section 3.2.2.6 allows, and neither is one from a broadcast or multicast source MAC. An Echo Reply that reaches the host is counted as ignored. Any other ICMP type is counted as ignored.
+- **Replies.** A reply is sent at once, with no ARP and no pending slot, so a flood of echo requests from hosts that are not in the cache cannot fill the table where the application's sends wait. The reply adds no cache entry either: RFC 826 defines the cache from ARP packets, and the stack learns from ARP packets only. Many embedded stacks answer to the frame's source MAC in the same way. A reply to a request whose MAC is not known is therefore sent to that MAC without a lookup, and the pending table never sees it.
+- **Other protocols.** UDP, TCP and every other protocol are counted as unsupported and not answered. Stage 1b-2 adds UDP beside ICMP.
+
+A frame or packet that fails its codec is counted by its cause: a bad checksum, an unsupported variant, or any other malformed input. It is then dropped.
+
+### ARP Policy
+
+- **Lifetime.** An entry lives 300 seconds from its last use. A learned pair, a merge and a send that finds the entry all count as a use. Lookup does not return an entry past its lifetime.
+- **Replacement.** A new pair replaces the entry of the same address if there is one. Otherwise it takes a free entry. If the table is full, it replaces the least recently used entry, and an expired entry is the oldest, so it goes first.
+- **Resolution.** The first packet for a next hop sends an ARP request at once. The request is repeated one second later and again two seconds later. One second after the third request the packet is dropped and counted in `pendingPacketsDropped`. Packets for the same next hop share one resolution.
+- **Pending table.** With `ArpPending(1)`, the default, one packet waits at a time. A packet that finds no free slot is refused with `busy`.
+- **Announcement.** `SetAddress()` sends a gratuitous ARP, an ARP request whose sender and target protocol addresses are ours, with a zero target MAC address. A peer that already holds an entry for the address updates it. A peer that holds none learns nothing from the announcement.
+
+### Statistics
+
+With `Statistics()`, the interface counts 14 events in an `InterfaceStatistics`: `framesReceived`, `framesNotForUs`, `framesMalformed`, `framesBadChecksum`, `framesFragment`, `framesUnsupported`, `framesBadSource`, `arpRequestsSent`, `arpRepliesSent`, `arpRequestsReceived`, `arpRepliesReceived`, `echoRepliesSent`, `icmpIgnored` and `pendingPacketsDropped`. The gratuitous ARP of `SetAddress()` counts in `arpRequestsSent`.
+
+### Size
+
+The interface holds one transmit-sized buffer, `frameBuffer`, and one copy of the frame for each pending slot. Each frame is built in place in that buffer, so the cost is `transmitBufferSize * (1 + ArpPending)` plus the state of the interface. With the defaults, one 1514-byte buffer and one pending slot, the sizes are:
+
+| Target | Interface without Statistics() | Statistics() adds | With Statistics() |
+|--------|-------------------------------|-------------------|-------------------|
+| 64-bit host (`TestInterfaceStatistics`) | 3176 bytes | 56 bytes | 3232 bytes |
+| Cortex-M4 (`size/Size.cmake`) | RAM 3160 bytes, text 3682 bytes | RAM 56 bytes, text 228 bytes | RAM 3216 bytes, text 3910 bytes |
+| Cortex-M0+ (`size/Size.cmake`) | RAM 3160 bytes, text 4058 bytes | RAM 56 bytes, text 256 bytes | RAM 3216 bytes, text 4314 bytes |
+
+The text is the cost of the interface over a baseline that drives the same fake link with no interface, at `-Os` with the ARM compiler; the RAM is the data and bss of the interface object, which the size programs hold as a global. The host sizes are pinned by `TestInterfaceStatistics`, and the Cortex sizes are the limits of `size/Size.cmake`, so a change that grows either one fails the test.
+
 ## Status Values
 
 The codecs use the existing `ResultStatus` values. No value was added.
@@ -419,3 +525,14 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `TestIpv4Packet` | The captured datagram, Ethernet padding past the total length, options, fragments, byte-exact encode, and the header rules |
 | `TestIcmpPacket` | Echo request and reply, Destination Unreachable, an unknown type, the checksum, and the short messages |
 | `TestUdpPacket` | The captured datagram, a zero checksum, a computed zero sent as 0xFFFF, the length rules, and the pseudo-header |
+| `TestInterfacePing` | The first ping through ARP and the second through the cache, byte-exact, the gateway, the missing gateway, and the broadcast destinations |
+| `TestInterfaceArp` | The 300-second lifetime, the least recently used replacement, the retries and the drop, the full pending table, and the announcement |
+| `TestInterfaceReceive` | The destination filter, broadcast echo requests not answered, fragments, bad checksums, and the unsupported protocols |
+| `TestInterfaceAddress` | No address, `ClearAddress()`, and the refused values of `SetAddress()` |
+| `TestInterfaceCapture` | A desktop's ARP request and echo request as captured on the wire, answered byte-exact |
+| `TestInterfaceStatistics` | Each counter after one frame of each kind, and the sizes of the interface with and without the counters |
+| `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, and a transmit buffer outside its range |
+| `TestInterfaceSource` | Each forbidden source class (limited and directed broadcast, 0.0.0.0, multicast, class E, loopback) dropped and counted, and a unicast source still answered |
+| `TestInterfaceReplies` | An echo from a host outside the cache answered at once to its MAC, with no ARP and no pending slot, and the replies not displacing the queued sends |
+| `TestHeaderEncoders` | The `EncodeHeader()` of Ethernet, IPv4, ICMP and UDP against the captured and hand-written vectors, byte-exact, and their refusals that write nothing |
+| `size` | The interface's text and RAM on a Cortex-M4 and a Cortex-M0+, without and with Statistics(), as its cost over a baseline with the same fake link |

@@ -67,10 +67,11 @@ struct UdpPacket {
 	}
 
 
-	// Writes the datagram with its length and checksum, and returns the number of bytes written. A datagram longer than 65535 bytes
+	// Writes the header at the start of buffer, for dataLength bytes of data that are already in place at headerSize, and computes the checksum
+	// over the pseudo-header and the whole datagram. The data is not touched. Returns the datagram's length. A datagram longer than 65535 bytes
 	// returns outOfRange, and a buffer too short for it returns bufferOverflow; neither writes anything.
-	Result<std::size_t> Encode(Ipv4Address sourceAddress, Ipv4Address destinationAddress, std::span<uint8> buffer) const {
-		std::size_t datagramLength = headerSize + data.size();
+	Result<std::size_t> EncodeHeader(Ipv4Address sourceAddress, Ipv4Address destinationAddress, std::span<uint8> buffer, std::size_t dataLength) const {
+		std::size_t datagramLength = headerSize + dataLength;
 		if (datagramLength > maximumDatagramSize) {
 			return ResultStatus::outOfRange;
 		}
@@ -84,7 +85,6 @@ struct UdpPacket {
 		ByteOrderCodec::Put<uint16, ByteOrder::big>(buffer, 4, static_cast<uint16>(datagramLength));
 		buffer[6] = 0U;
 		buffer[7] = 0U;
-		CopyBytes(buffer.data() + headerSize, data.data(), data.size());
 
 		InternetChecksum sum;
 		Ipv4Packet::AddPseudoHeader(sum, sourceAddress, destinationAddress, Ipv4Packet::protocolUdp, static_cast<uint16>(datagramLength));
@@ -96,6 +96,23 @@ struct UdpPacket {
 
 		ByteOrderCodec::Put<uint16, ByteOrder::big>(buffer, 6, computedChecksum);
 		return datagramLength;
+	}
+
+
+	// Writes the datagram with its length and checksum, and returns the number of bytes written. A datagram longer than 65535 bytes
+	// returns outOfRange, and a buffer too short for it returns bufferOverflow; neither writes anything.
+	Result<std::size_t> Encode(Ipv4Address sourceAddress, Ipv4Address destinationAddress, std::span<uint8> buffer) const {
+		std::size_t datagramLength = headerSize + data.size();
+		if (datagramLength > maximumDatagramSize) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (buffer.size() < datagramLength) {
+			return ResultStatus::bufferOverflow;
+		}
+
+		CopyBytes(buffer.data() + headerSize, data.data(), data.size());
+		return EncodeHeader(sourceAddress, destinationAddress, buffer, data.size());
 	}
 };
 

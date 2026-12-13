@@ -1,0 +1,122 @@
+# Measures what the interface costs on a Cortex-M4 and a Cortex-M0+, at -Os, in bytes. Each row is its program minus the baseline program
+# (BaselineInterface.cpp), which drives the same fake link with no interface. So a row is the interface's own code and data, and the
+# difference of the two rows is what Statistics() adds. Every program is compiled with the ARM compiler at -Os, with -std=c++23,
+# -ffunction-sections, -fdata-sections, -fno-exceptions and -fno-rtti, and linked with --gc-sections and the nano and nosys specs. The
+# size tool reads text, data and bss. RAM is data plus bss. The script prints a markdown table, then the toolchain and the baseline sizes.
+# A row's text and RAM are checked against their limits: a cost above its limit fails the script, and so does a program that does not
+# build. The limits are the measured costs of this build, which is deterministic. It prints the VHAL_SKIP marker and passes when the ARM
+# compiler is absent or older than GCC 14.
+cmake_minimum_required(VERSION 3.25)
+
+set(tcpipSizeDir "${CMAKE_CURRENT_LIST_DIR}")
+set(vhalSizeDir "${tcpipSizeDir}")
+include("${VHAL_ROOT}/.test/VhalSize.cmake")
+
+vhalSizeToolchainVersion(tcpipArmVersion)
+if(tcpipArmVersion STREQUAL "")
+  message("VHAL_SKIP: ${VHAL_ARM_CXX} is absent or older than GCC 14: the TcpIp size table was not measured")
+  return()
+endif()
+
+file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
+file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
+
+set(vhalSizeIncludes
+  -I "${tcpipSizeDir}"
+  -I "${VHAL_ROOT}/Common"
+  -I "${VHAL_ROOT}/Periphery")
+
+set(tcpipSizeCpus cortex-m4 cortex-m0plus)
+
+# The rows: the config program's file name in this folder, and its label. Each row is measured against BaselineInterface.cpp.
+set(tcpipSizeRows
+  "ConfigInterfaceCore|Interface core: SetAddress, Poll with ARP and an echo request, SendIpv4"
+  "ConfigInterfaceStatistics|Interface with Statistics(): the core and the 13 counters")
+
+# The text and RAM limits in bytes of cost, for each row and CPU. A row over its limit fails the script.
+set(tcpipLimitText_ConfigInterfaceCore_cortex-m4 3682)
+set(tcpipLimitRam_ConfigInterfaceCore_cortex-m4 3160)
+set(tcpipLimitText_ConfigInterfaceCore_cortex-m0plus 4058)
+set(tcpipLimitRam_ConfigInterfaceCore_cortex-m0plus 3160)
+set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m4 3910)
+set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m4 3216)
+set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m0plus 4314)
+set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m0plus 3216)
+
+set(tcpipSizeFailures 0)
+
+foreach(cpu IN LISTS tcpipSizeCpus)
+  vhalSizeProgram(baselineMeasured Os "${cpu}" "BaselineInterface-${cpu}" "${tcpipSizeDir}/BaselineInterface.cpp")
+  if(baselineMeasured STREQUAL "failed")
+    math(EXPR tcpipSizeFailures "${tcpipSizeFailures} + 1")
+    continue()
+  endif()
+  string(REPLACE " " ";" baselineParts "${baselineMeasured}")
+  list(GET baselineParts 0 baselineText)
+  list(GET baselineParts 1 baselineRam)
+  message("Baseline BaselineInterface.cpp on ${cpu}: text ${baselineText}, RAM ${baselineRam}")
+
+  foreach(row IN LISTS tcpipSizeRows)
+    string(REPLACE "|" ";" rowParts "${row}")
+    list(GET rowParts 0 rowId)
+    list(GET rowParts 1 rowLabel)
+
+    vhalSizeProgram(configMeasured Os "${cpu}" "${rowId}-${cpu}" "${tcpipSizeDir}/${rowId}.cpp")
+    if(configMeasured STREQUAL "failed")
+      math(EXPR tcpipSizeFailures "${tcpipSizeFailures} + 1")
+      set(tcpipCost_${rowId}_${cpu} "failed")
+      continue()
+    endif()
+
+    string(REPLACE " " ";" configParts "${configMeasured}")
+    list(GET configParts 0 configText)
+    list(GET configParts 1 configRam)
+    math(EXPR costText "${configText} - ${baselineText}")
+    math(EXPR costRam "${configRam} - ${baselineRam}")
+    set(tcpipCost_${rowId}_${cpu} "${costText} ${costRam}")
+
+    if(DEFINED tcpipLimitText_${rowId}_${cpu} AND costText GREATER ${tcpipLimitText_${rowId}_${cpu}})
+      message("LIMIT EXCEEDED: ${rowId} on ${cpu}: ${costText} bytes of text, the limit is ${tcpipLimitText_${rowId}_${cpu}}")
+      math(EXPR tcpipSizeFailures "${tcpipSizeFailures} + 1")
+    endif()
+    if(DEFINED tcpipLimitRam_${rowId}_${cpu} AND costRam GREATER ${tcpipLimitRam_${rowId}_${cpu}})
+      message("LIMIT EXCEEDED: ${rowId} on ${cpu}: ${costRam} bytes of RAM, the limit is ${tcpipLimitRam_${rowId}_${cpu}}")
+      math(EXPR tcpipSizeFailures "${tcpipSizeFailures} + 1")
+    endif()
+  endforeach()
+endforeach()
+
+message("")
+message("| Case | M4 text | M4 RAM | M0+ text | M0+ RAM |")
+message("|---|---:|---:|---:|---:|")
+foreach(row IN LISTS tcpipSizeRows)
+  string(REPLACE "|" ";" rowParts "${row}")
+  list(GET rowParts 0 rowId)
+  list(GET rowParts 1 rowLabel)
+  set(line "| ${rowLabel}")
+  foreach(cpu IN LISTS tcpipSizeCpus)
+    if(tcpipCost_${rowId}_${cpu} STREQUAL "failed")
+      string(APPEND line " | failed | failed")
+    else()
+      string(REPLACE " " ";" costParts "${tcpipCost_${rowId}_${cpu}}")
+      list(GET costParts 0 costText)
+      list(GET costParts 1 costRam)
+      string(APPEND line " | ${costText} | ${costRam}")
+    endif()
+  endforeach()
+  string(APPEND line " |")
+  message("${line}")
+endforeach()
+
+message("")
+execute_process(
+  COMMAND "${VHAL_ARM_CXX}" --version
+  OUTPUT_VARIABLE toolchainOut
+  ERROR_QUIET)
+string(REPLACE "\r" "" toolchainOut "${toolchainOut}")
+string(REGEX MATCH "^[^\n]*" toolchainLine "${toolchainOut}")
+message("Toolchain: ${toolchainLine}")
+
+if(tcpipSizeFailures GREATER 0)
+  message(FATAL_ERROR "${tcpipSizeFailures} row(s) did not build or exceeded a limit")
+endif()

@@ -58,14 +58,15 @@ struct EthernetFrame {
 	}
 
 
-	// Writes the header and the payload, padded to minimumFrameSize. An EtherType below minimumEtherType returns notSupported. A frame
-	// that does not fit the buffer returns bufferOverflow and writes nothing.
-	Result<std::size_t> Encode(std::span<uint8> buffer) const {
+	// Writes the header in front of a payload that is already in buffer at headerSize, payloadLength bytes long, and zero-fills the padding from
+	// the end of the payload to minimumFrameSize. The payload itself is not touched. Returns the frame's length. An EtherType below
+	// minimumEtherType returns notSupported. A frame that does not fit the buffer returns bufferOverflow and writes nothing.
+	Result<std::size_t> EncodeHeader(std::span<uint8> buffer, std::size_t payloadLength) const {
 		if (etherType < minimumEtherType) {
 			return ResultStatus::notSupported;
 		}
 
-		std::size_t frameSize = headerSize + payload.size();
+		std::size_t frameSize = headerSize + payloadLength;
 		if (frameSize < minimumFrameSize) {
 			frameSize = minimumFrameSize;
 		}
@@ -77,12 +78,24 @@ struct EthernetFrame {
 		AddressCodec::PutMacAddress(buffer, 0, destination);
 		AddressCodec::PutMacAddress(buffer, 6, source);
 		ByteOrderCodec::Put<uint16, ByteOrder::big>(buffer, 12, etherType);
-		CopyBytes(buffer.data() + headerSize, payload.data(), payload.size());
-		for (std::size_t index = headerSize + payload.size(); index < frameSize; index++) {
+		for (std::size_t index = headerSize + payloadLength; index < frameSize; index++) {
 			buffer[index] = 0U;
 		}
 
 		return frameSize;
+	}
+
+
+	// Writes the header and the payload, padded to minimumFrameSize. An EtherType below minimumEtherType returns notSupported. A frame
+	// that does not fit the buffer returns bufferOverflow and writes nothing.
+	Result<std::size_t> Encode(std::span<uint8> buffer) const {
+		Result<std::size_t> framed = EncodeHeader(buffer, payload.size());
+		if (framed.IsErr()) {
+			return framed.Error();
+		}
+
+		CopyBytes(buffer.data() + headerSize, payload.data(), payload.size());
+		return framed.Value();
 	}
 };
 
