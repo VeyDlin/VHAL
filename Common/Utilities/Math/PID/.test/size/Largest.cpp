@@ -2,7 +2,7 @@
 
 
 // Every module of the builder at once, at a variable rate: the largest configuration the controller can hold.
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<float>()
 		.DerivativeFilter(50.0f)
 		.DerivativeOnMeasurement()
@@ -28,17 +28,17 @@ using Pid = PID::Controller<+[] {
 }>;
 
 
-Pid pid;
+PidController pid;
 
 
-void OnSettled(Pid& self) {
+void OnSettled(PidController& self) {
 	(void)self;
 }
 
 
 int SizeRun(int step) {
 	if (step == 0) {
-		pid.SetSettledHandler(Pid::Handler::Bind<&OnSettled>());
+		pid.SetSettledHandler(PidController::Handler::Bind<&OnSettled>());
 	}
 	pid.SetFeedforward(0.0f);
 	pid.SetScheduleValue(40.0f);

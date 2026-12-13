@@ -272,14 +272,14 @@ private:
 		}
 
 		return dma->CheckPeripheral(
-			DmaRequest(),
+			DmaRequestLine(),
 			ADMA::Direction::MemoryToPeripheral,
 			ADMA::DataWidth::B16
 		);
 	}
 
 
-	uint32 DmaRequest() const {
+	uint32 DmaRequestLine() const {
 		return dacChannel == 1
 			? ADMA::Peripheral::Dac1Channel1.Get()
 			: ADMA::Peripheral::Dac1Channel2.Get();

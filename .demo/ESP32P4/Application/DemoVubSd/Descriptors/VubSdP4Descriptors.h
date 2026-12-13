@@ -80,7 +80,7 @@ static_assert(VubSdP4Usb::DeviceQualifier[1] == 6, "the device qualifier has des
 
 // The MS OS 2.0 vendor code is in the BOS, at 5 + 20 + 6 = 31, as in the F4 demo. The vendor interface's WinUSB binding is the one request
 // of the set, answered with wIndex 7.
-static_assert(VubSdP4Usb::Bos[31] == DemoProducts::P4StorageMsOs20VendorCode, "the BOS must carry the MS OS 2.0 vendor code");
+static_assert(VubSdP4Usb::BosDescriptor[31] == DemoProducts::P4StorageMsOs20VendorCode, "the BOS must carry the MS OS 2.0 vendor code");
 static_assert(VubSdP4Usb::VendorRequests.size() == 1, "one vendor request, the MS OS 2.0 descriptor");
 static_assert(
 	VubSdP4Usb::VendorRequests[0].request == DemoProducts::P4StorageMsOs20VendorCode,

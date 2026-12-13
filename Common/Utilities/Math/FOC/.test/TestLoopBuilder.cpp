@@ -83,14 +83,14 @@ void StepOrderChecks() {
 // reads no angle, so it runs before the angle source), then the angle source, sensing, the loops, the torque path, the modulation and
 // the bus. The angle join has no module yet, so it has no step in the chain.
 using RoleLoop = FOC::Loop<+[] {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(0.2f).FixedRate(1000);
 	}>;
 	using Current = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(0.5f).FixedRate(1000);
 	}>;
 	return FOC::LoopBuilder<float>().AbsoluteSensor(4).Alignment(3, 0.2f).CurrentSense().CurrentLoop<Current, Current>()
-		.SpeedLoop<Pid>(4).SpaceVector().BusCompensation(24.0f);
+		.SpeedLoop<PidController>(4).SpaceVector().BusCompensation(24.0f);
 }>;
 
 

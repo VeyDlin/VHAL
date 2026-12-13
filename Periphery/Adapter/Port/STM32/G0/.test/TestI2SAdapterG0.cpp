@@ -55,9 +55,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class I2sProbe : public I2SAdapterG0 {
+class I2sProbeG0 : public I2SAdapterG0 {
 public:
-	I2sProbe(SPI_TypeDef *i2s): I2SAdapterG0(i2s, BusClockHz) { }
+	I2sProbeG0(SPI_TypeDef *i2s): I2SAdapterG0(i2s, BusClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -78,7 +78,7 @@ I2SAdapterG0::Parameters MasterTransmitParameters() {
 // Deinitialization() resets its transfers with the interrupts off, resets SPI2 alone, and leaves SPI1 alone.
 void TestDeinitializationResetsOnlyItsBlock() {
 	ResetCase();
-	I2sProbe i2s(SPI2);
+	I2sProbeG0 i2s(SPI2);
 	EXPECT(i2s.SetParameters(MasterTransmitParameters()) == ResultStatus::ok);
 	EXPECT(i2s.TransmitAsync(frame, 4) == ResultStatus::ok);
 	EXPECT((simSpi2.CR2 & SPI_CR2_TXEIE) != 0);
@@ -98,7 +98,7 @@ void TestDeinitializationResetsOnlyItsBlock() {
 // A failing before-hook stops the call: the block keeps running, and no reset runs.
 void TestFailingBeforeHookLeavesBlockRunning() {
 	ResetCase();
-	I2sProbe i2s(SPI2);
+	I2sProbeG0 i2s(SPI2);
 	EXPECT(i2s.SetParameters(MasterTransmitParameters()) == ResultStatus::ok);
 	uint32 cr1Before = simSpi2.CR1;
 	simDeInitCalls.clear();
@@ -116,7 +116,7 @@ void TestFailingBeforeHookLeavesBlockRunning() {
 // The before-hook runs before the reset, and the after-hook runs once the block is reset.
 void TestHooksRunAroundTheReset() {
 	ResetCase();
-	I2sProbe i2s(SPI2);
+	I2sProbeG0 i2s(SPI2);
 	EXPECT(i2s.SetParameters(MasterTransmitParameters()) == ResultStatus::ok);
 	simDeInitCalls.clear();
 	size_t resetsSeenByBeforeHook = 99;
@@ -139,7 +139,7 @@ void TestHooksRunAroundTheReset() {
 // After the call, every transfer and stop operation returns noInit and touches no register. SetParameters() restores them.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	I2sProbe i2s(SPI2);
+	I2sProbeG0 i2s(SPI2);
 	EXPECT(i2s.SetParameters(MasterTransmitParameters()) == ResultStatus::ok);
 	EXPECT(i2s.Deinitialization() == ResultStatus::ok);
 	simDeInitCalls.clear();

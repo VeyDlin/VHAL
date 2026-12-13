@@ -36,7 +36,7 @@ double Q(double value) {
 
 // One LSB of T at 1 (the float epsilon for float).
 template<typename T>
-double Lsb() {
+double OneLsb() {
 	if constexpr (std::is_floating_point_v<T>) {
 		return static_cast<double>(std::numeric_limits<T>::epsilon());
 	} else {
@@ -390,7 +390,7 @@ void ACISettledSpeedChecks(const char* name, double baseFrequency) {
 	estimator.baseRpm = 3000;
 
 	// One differentiator step of one angle LSB: K2 times one LSB of T at 1.
-	double settledTolerance = FOCCheck::ToDouble(estimator.constants.K2) * Lsb<T>();
+	double settledTolerance = FOCCheck::ToDouble(estimator.constants.K2) * OneLsb<T>();
 	double sumSpeed = 0;
 	int settledCount = 0;
 	for (int k = 0; k < steps; k++) {

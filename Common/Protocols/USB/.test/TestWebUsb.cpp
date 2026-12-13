@@ -218,7 +218,7 @@ void CheckDescriptorBytes() {
 
 
 void CheckBuiltDescriptors() {
-	ExpectBytes("BOS with MS OS 2.0 and WebUSB", BothUsb::Bos, BothBosBytes);
+	ExpectBytes("BOS with MS OS 2.0 and WebUSB", BothUsb::BosDescriptor, BothBosBytes);
 
 	// The BOS announces bcdUSB 0x0210, the lowest version a WebUSB device can say.
 	SIM_EXPECT_EQ(BothUsb::Device[2], 0x10);
@@ -243,8 +243,8 @@ void CheckBuiltDescriptors() {
 	SIM_EXPECT_EQ(SharedCodeUsb::Set.vendorRequests[1].index, 2);
 
 	// WebUSB alone: a BOS of the one capability, bcdUSB 0x0210 by default, and one vendor entry for GET_URL.
-	SIM_EXPECT_EQ(WebUsbOnlyUsb::Bos.size(), 29);
-	SIM_EXPECT_EQ(WebUsbOnlyUsb::Bos[4], 1);
+	SIM_EXPECT_EQ(WebUsbOnlyUsb::BosDescriptor.size(), 29);
+	SIM_EXPECT_EQ(WebUsbOnlyUsb::BosDescriptor[4], 1);
 	SIM_EXPECT_EQ(WebUsbOnlyUsb::Device[2], 0x10);
 	SIM_EXPECT(WebUsbOnlyUsb::MsOs20Set.empty());
 	SIM_EXPECT_EQ(WebUsbOnlyUsb::Set.vendorRequests.size(), 1);

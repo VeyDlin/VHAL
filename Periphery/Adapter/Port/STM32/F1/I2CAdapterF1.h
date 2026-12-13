@@ -73,10 +73,10 @@ public:
 	// order of the errata: SDA is high and then low, and SCL is low, high, and SDA is high again. Each level is read back and a
 	// line that does not follow is reported as error; the peripheral then stays disabled and the pins stay as outputs. On success
 	// the software reset is pulsed, the pins go back to alternate open drain, and the peripheral is enabled.
-	// The GpioAdapter type is the GPIO adapter of the SCL and SDA pins: it needs Parameters with mode, pull and speed, Mode with
+	// The PinAdapter type is the GPIO adapter of the SCL and SDA pins: it needs Parameters with mode, pull and speed, Mode with
 	// OpenDrain and AlternateOpenDrain, Pull::None and Speed::Medium, SetParameters(), SetState() and GetState().
-	template<typename GpioAdapter>
-	ResultStatus RecoverBus(GpioAdapter &scl, GpioAdapter &sda) {
+	template<typename PinAdapter>
+	ResultStatus RecoverBus(PinAdapter &scl, PinAdapter &sda) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
@@ -87,10 +87,10 @@ public:
 
 		LL_I2C_Disable(i2cHandle);
 
-		typename GpioAdapter::Parameters output;
-		output.mode = GpioAdapter::Mode::OpenDrain;
-		output.pull = GpioAdapter::Pull::None;
-		output.speed = GpioAdapter::Speed::Medium;
+		typename PinAdapter::Parameters output;
+		output.mode = PinAdapter::Mode::OpenDrain;
+		output.pull = PinAdapter::Pull::None;
+		output.speed = PinAdapter::Speed::Medium;
 		scl.SetParameters(output);
 		sda.SetParameters(output);
 
@@ -123,10 +123,10 @@ public:
 		LL_I2C_EnableReset(i2cHandle);
 		LL_I2C_DisableReset(i2cHandle);
 
-		typename GpioAdapter::Parameters alternate;
-		alternate.mode = GpioAdapter::Mode::AlternateOpenDrain;
-		alternate.pull = GpioAdapter::Pull::None;
-		alternate.speed = GpioAdapter::Speed::Medium;
+		typename PinAdapter::Parameters alternate;
+		alternate.mode = PinAdapter::Mode::AlternateOpenDrain;
+		alternate.pull = PinAdapter::Pull::None;
+		alternate.speed = PinAdapter::Speed::Medium;
 		scl.SetParameters(alternate);
 		sda.SetParameters(alternate);
 
@@ -1153,8 +1153,8 @@ private:
 
 
 
-	template<typename GpioAdapter>
-	static bool LevelFollows(GpioAdapter &gpio, bool level) {
+	template<typename PinAdapter>
+	static bool LevelFollows(PinAdapter &gpio, bool level) {
 		for (uint32 read = 0; read < levelPollLimit; read++) {
 			if (gpio.GetState() == level) {
 				return true;

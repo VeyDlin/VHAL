@@ -12,22 +12,22 @@ namespace {
 
 // P = Kp (b r - y): with b = 1 the proportional term is Kp e; with b = 0 the reference does not act.
 void CheckProportional() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(2.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(1.0f).SetFeedback(0.25f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.5, 1e-6);
 }
 
 
 void CheckProportionalSetpointWeight() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(2.0f).SetpointWeights(0.0f, 1.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(1.0f).SetFeedback(0.25f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), -0.5, 1e-6);
 }
@@ -35,11 +35,11 @@ void CheckProportionalSetpointWeight() {
 
 // I(k) = I(k-1) + Ki e Ts: a constant error e gives I(k) = Ki e k Ts exactly. Here Ki e Ts = 3 * 2 * 0.001, so after 10 steps 0.06.
 void CheckIntegralRamp() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(3.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 10; ++step) {
 		pid.SetReference(2.0f).SetFeedback(0.0f).Resolve();
 	}
@@ -49,11 +49,11 @@ void CheckIntegralRamp() {
 
 // D = Kd (e(k) - e(k-1)) / Ts: a step of the error of 1 with Kd = 0.5 gives 500 for one step, then 0 while the error stays.
 void CheckDerivativeOnError() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Derivative(0.5f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(0.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 0.0, 1e-6);
 
@@ -67,11 +67,11 @@ void CheckDerivativeOnError() {
 
 // Derivative on measurement: D = -Kd dy/dt. A feedback rising by 0.001 per step with Kd = 0.5 gives -0.5 per step (after the first).
 void CheckDerivativeOnMeasurement() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Derivative(0.5f).DerivativeOnMeasurement().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 5; ++step) {
 		pid.SetReference(0.0f).SetFeedback(0.001f * static_cast<float>(step)).Resolve();
 	}
@@ -83,11 +83,11 @@ void CheckDerivativeOnMeasurement() {
 // first step, Kd e = x = Kd A is constant, the low-pass output is x (1 - alpha^(k+1)) with alpha = tau / (tau + 1) and tau = 1 / (N Ts),
 // so D_k = N x alpha^(k+1). With N = 50 Hz, Ts = 1 ms, Kd = 0.5 and A = 1: N x = 25 and alpha = 20 / 21.
 void CheckDerivativeFilterStep() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Derivative(0.5f).DerivativeFilter(50.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	double alpha = 20.0 / 21.0;
 	for (int step = 0; step < 10; ++step) {
 		pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
@@ -98,11 +98,11 @@ void CheckDerivativeFilterStep() {
 
 
 void CheckOutputLimits() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(10.0f).OutputLimits(-1.0f, 1.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
 
@@ -114,11 +114,11 @@ void CheckOutputLimits() {
 // The output moves at most R Ts per step toward a target of 5: with R = 100 per second and Ts = 1 ms, the output is 0.1 k after k steps,
 // until it reaches the target at step 50.
 void CheckOutputRateLimit() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).OutputLimits(-10.0f, 10.0f).OutputRateLimit(100.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 1; step <= 60; ++step) {
 		pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
 		double expected = std::fmin(0.1 * step, 5.0);
@@ -129,11 +129,11 @@ void CheckOutputRateLimit() {
 
 // The integrator stops at its limit: with Ki = 1 and a constant error of 1, I = 0.2 after 200 steps and stays there.
 void CheckIntegratorLimits() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1.0f).IntegratorLimits(-0.2f, 0.2f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 1000; ++step) {
 		pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	}
@@ -145,11 +145,11 @@ void CheckIntegratorLimits() {
 // The integrator state read back after a few updates: Ki = 2 at Ts = 1 ms, so each update adds 2 ms e to the integrator. With the errors
 // 1, -0.5 and 2 the integrator is 2 ms (1 - 0.5 + 2) = 0.003 after the third update, which the test computes from those errors.
 void CheckGetIntegral() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(0.5f).Integral(2.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	const float errors[3] = { 1.0f, -0.5f, 2.0f };
 	double expected = 0.0;
 	for (float error : errors) {
@@ -165,11 +165,11 @@ void CheckGetIntegral() {
 // an increment of 5 per step; the output saturates at 1 after the first step, the integrator holds at 5. A negative error then gives
 // I = 5 - 5 = 0 at once: no windup.
 void CheckConditionalIntegration() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1000.0f).OutputLimits(-1.0f, 1.0f).ConditionalIntegration().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 10; ++step) {
 		pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
 	}
@@ -185,11 +185,11 @@ void CheckConditionalIntegration() {
 // I(k) = I* (1 - (1 - a)^k) with I* = c (1 - a) / a + 1 = 96. After three steps I = 96 (1 - 0.95^3) = 13.692. Widening the limits then
 // gives the output I + c = 18.692 at the fourth step, with no excess.
 void CheckBackCalculation() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1000.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(50.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 3; ++step) {
 		pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
 	}
@@ -207,11 +207,11 @@ void CheckBackCalculation() {
 // step 2: u = 4.8 + 5 = 9.8, the excess is 1 - 9.8 = -8.8, so the integrator is 9.8 - 0.44 = 9.36, and the output is the limit 1.
 // The integrator is read at step 3 with the limits widened and the error zero: the excess is zero, and the output is 9.36.
 void CheckBackCalculationOneAndTwoSteps() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1000.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(50.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
 
@@ -226,11 +226,11 @@ void CheckBackCalculationOneAndTwoSteps() {
 
 // The feedforward term is added to the sum: with the error zero the output is the feedforward value.
 void CheckFeedforward() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Feedforward().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetFeedforward(0.7f).SetReference(0.5f).SetFeedback(0.5f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 0.7, 1e-6);
 }
@@ -238,11 +238,11 @@ void CheckFeedforward() {
 
 // The inverted plant: the error is feedback minus reference, so the proportional term is Kp (y - r) = 2 (0.25 - 1) = -1.5.
 void CheckInverted() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(2.0f).Inverted().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(1.0f).SetFeedback(0.25f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), -1.5, 1e-6);
 }
@@ -251,11 +251,11 @@ void CheckInverted() {
 // Tracking: the output is the tracked value and the integrator follows it, so the output does not step when tracking ends with the error
 // zero: it is P + I = 0 + 0.3.
 void CheckTracking() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).Integral(1.0f).Tracking().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetTracking(true, 0.3f).SetReference(0.5f).SetFeedback(0.5f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 0.3, 1e-6);
 
@@ -266,11 +266,11 @@ void CheckTracking() {
 
 // A frozen controller holds its output while the inputs change, and resumes when it is unfrozen.
 void CheckFreezable() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).Freezable().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
 
@@ -284,11 +284,11 @@ void CheckFreezable() {
 
 // The last error keeps the sign of the controller: reference minus feedback, here 1 - 0.25.
 void CheckTrackError() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).TrackError().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(1.0f).SetFeedback(0.25f).Resolve();
 	VHAL_CHECK_NEAR(pid.GetLastError(), 0.75, 1e-6);
 }
@@ -296,11 +296,11 @@ void CheckTrackError() {
 
 // A cyclic input over [0, 360): the error of 10 - 350 = -340 wraps to +20, and 350 - 10 = 340 wraps to -20.
 void CheckCyclicInput() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).CyclicInput(0.0f, 360.0f).TrackError().FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(10.0f).SetFeedback(350.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.GetLastError(), 20.0, 1e-4);
 	VHAL_CHECK_NEAR(pid.Get(), 20.0, 1e-4);
@@ -313,7 +313,7 @@ void CheckCyclicInput() {
 // The back-calculation gain at a fixed rate of 1 kHz: 0 < Kb Ts < 2 means 0 < Kb < 2000. A refused gain returns false and leaves the old
 // gain, so the controller runs as the one that never received it: the same outputs step by step.
 void CheckBackCalculationSetter() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).Integral(1.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(0.5f).FixedRate(1000);
 	}>;
 
@@ -321,13 +321,13 @@ void CheckBackCalculationSetter() {
 		return PID::Builder<float>().Proportional(1.0f).Integral(1.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(1500.0f).FixedRate(1000);
 	}>;
 
-	Pid refused;
-	Pid plain;
+	PidController refused;
+	PidController plain;
 	VHAL_CHECK(refused.SetBackCalculation(2000.0f) == ResultStatus::invalidParameter);
 	VHAL_CHECK(refused.SetBackCalculation(0.0f) == ResultStatus::invalidParameter);
 	VHAL_CHECK(refused.SetBackCalculation(-1.0f) == ResultStatus::invalidParameter);
 
-	Pid accepted;
+	PidController accepted;
 	VHAL_CHECK(accepted.SetBackCalculation(1500.0f) == ResultStatus::ok);
 	Pid1500 built1500;
 
@@ -350,11 +350,11 @@ void CheckBackCalculationSetter() {
 // r = 300, y = 20: e = 280 wraps to -80; the path -60 -> 20 does not reach the zone or its copy one cycle lower (-275 to -265), so the
 // error stays -80 and inverted it is +80.
 void CheckInvertedDeadZone() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).Inverted().CyclicInput(0.0f, 360.0f).DeadZone(85.0f, 95.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(200.0f).SetFeedback(50.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 210.0, 1e-4);
 
@@ -412,11 +412,11 @@ void CheckSetterRefusals() {
 // Derivative on measurement with a cyclic input over [0, 360): the measurement moves from 350 to 0, which is +10 degrees. The change of
 // -y is 350 and wraps to -10, so D = -Kd dy/dt = -0.5 * 10 / 0.001 = -5000. The unfiltered term gives that at once.
 void CheckDerivativeOnMeasurementWraps() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Derivative(0.5f).DerivativeOnMeasurement().CyclicInput(0.0f, 360.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 10; ++step) {
 		pid.SetReference(0.0f).SetFeedback(350.0f).Resolve();
 	}
@@ -428,7 +428,7 @@ void CheckDerivativeOnMeasurementWraps() {
 // The same step through the filter with N = 50 1/s: the filter is settled at zero after the steady measurement, so the first step gives
 // p/(1+p) times the term, p = N Ts = 0.05: -5000 * 0.05 / 1.05.
 void CheckDerivativeOnMeasurementWrapsFiltered() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Derivative(0.5f)
 			.DerivativeOnMeasurement()
@@ -437,7 +437,7 @@ void CheckDerivativeOnMeasurementWrapsFiltered() {
 			.FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 2000; ++step) {
 		pid.SetReference(0.0f).SetFeedback(350.0f).Resolve();
 	}
@@ -449,11 +449,11 @@ void CheckDerivativeOnMeasurementWrapsFiltered() {
 // Derivative on the error with a cyclic input: the reference 0 and the feedback 179 give the error -179; the feedback 181 gives -181,
 // which wraps to +179. The change 358 wraps to -2, so D = Kd (-2) / Ts = -1000 for Kd = 0.5.
 void CheckDerivativeAcrossAntipode() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Derivative(0.5f).CyclicInput(0.0f, 360.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 10; ++step) {
 		pid.SetReference(0.0f).SetFeedback(179.0f).Resolve();
 	}
@@ -464,11 +464,11 @@ void CheckDerivativeAcrossAntipode() {
 
 // The same crossing through the filter, after it has settled: p/(1+p) times -1000 with N = 50 1/s.
 void CheckDerivativeAcrossAntipodeFiltered() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Derivative(0.5f).DerivativeFilter(50.0f).CyclicInput(0.0f, 360.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 2000; ++step) {
 		pid.SetReference(0.0f).SetFeedback(179.0f).Resolve();
 	}
@@ -480,7 +480,7 @@ void CheckDerivativeAcrossAntipodeFiltered() {
 // A dead zone [85, 95] on [0, 360): a reference in the zone moves to the nearer edge, and a tie goes to the start. A reference of 92 is
 // moved to 95, and the path 0 -> 95 crosses the zone, so the error goes the other way: 95 - 360 = -265.
 void CheckDeadZone() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.CyclicInput(0.0f, 360.0f)
@@ -489,7 +489,7 @@ void CheckDeadZone() {
 			.FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(90.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.GetLastError(), 85.0, 1e-4);
 
@@ -500,7 +500,7 @@ void CheckDeadZone() {
 
 // The clamped dead zone: a reference below the zone is held at its start, one above it at its end, and the error is not wrapped.
 void CheckDeadZoneClamped() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.CyclicInput(0.0f, 360.0f)
@@ -509,7 +509,7 @@ void CheckDeadZoneClamped() {
 			.FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(50.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.GetLastError(), 85.0, 1e-4);
 
@@ -659,7 +659,7 @@ void CheckHoldAcrossNumberTypes() {
 
 // The gains of the schedule at the schedule value: P = 2 at 50 (the midpoint of 1 at 0 and 3 at 100), and the end gains outside the table.
 void CheckGainSchedule() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.GainSchedule(PID::Table<float, 2>{{
 				{0.0f, 1.0f, 0.0f, 0.0f},
@@ -668,7 +668,7 @@ void CheckGainSchedule() {
 			.FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	VHAL_CHECK(pid.SetScheduleValue(50.0f) == ResultStatus::ok);
 	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 2.0, 1e-6);
@@ -685,11 +685,11 @@ void CheckGainSchedule() {
 
 // The variable rate: a sampling frequency of 500 Hz doubles the integrator step of 1000 Hz. A rate of zero is refused.
 void CheckVariableRate() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1.0f).VariableRate();
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetSamplingFrequency(500);
 	for (int step = 0; step < 10; ++step) {
 		pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();

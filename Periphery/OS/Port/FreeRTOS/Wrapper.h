@@ -64,12 +64,12 @@ namespace OS {
 		}
 
 
-		template<typename Rtos, typename T>
+		template<typename Owner, typename T>
 		static inline void wCreateThreadStatic(T &thread, const char *pName, ThreadPriority prior, const std::uint32_t stackDepth, tStack *pStack) {
 #if (configSUPPORT_STATIC_ALLOCATION == 1)
 			if(pStack != nullptr) {
 				thread.handle = xTaskCreateStatic(
-					static_cast<TaskFunction_t>(Rtos::Run),
+					static_cast<TaskFunction_t>(Owner::Run),
 					pName,
 					stackDepth,
 					&thread,
@@ -84,10 +84,10 @@ namespace OS {
 		}
 
 
-		template<typename Rtos, typename T>
+		template<typename Owner, typename T>
 		static inline void wCreateThread(T &thread, const char *pName, ThreadPriority prior, const std::uint32_t stackDepth) {
 			thread.handle = (xTaskCreate(
-				Rtos::Run,
+				Owner::Run,
 				pName,
 				stackDepth,
 				&thread,

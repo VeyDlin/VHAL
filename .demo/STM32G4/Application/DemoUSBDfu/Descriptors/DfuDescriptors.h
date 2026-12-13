@@ -66,7 +66,7 @@ static_assert(
 static_assert(USBDescriptorRead16(DfuUsb::Configuration, 23) == DemoUSBDfu::DfuTransferSize, "wTransferSize must be DfuTransferSize");
 // The MS OS 2.0 vendor code is in the BOS: 5 bytes of BOS header, then 20 bytes of platform capability header and UUID, then 8
 // bytes of its data (dwWindowsVersion, wMSOSDescriptorSetTotalLength, bMS_VendorCode, bAltEnumCode). bMS_VendorCode is at 5 + 20 + 6 = 31.
-static_assert(DfuUsb::Bos[31] == DemoProducts::DfuMsOs20VendorCode, "the BOS must carry DemoProducts::DfuMsOs20VendorCode");
+static_assert(DfuUsb::BosDescriptor[31] == DemoProducts::DfuMsOs20VendorCode, "the BOS must carry DemoProducts::DfuMsOs20VendorCode");
 static_assert(DfuUsb::VendorRequests.size() == 1, "one vendor request, the MS OS 2.0 descriptor");
 static_assert(DfuUsb::VendorRequests[0].request == DemoProducts::DfuMsOs20VendorCode, "the vendor request must be DfuMsOs20VendorCode");
 static_assert(DfuUsb::VendorRequests[0].index == USBMsOs20DescriptorIndex, "the MS OS 2.0 descriptor is requested with wIndex 7");

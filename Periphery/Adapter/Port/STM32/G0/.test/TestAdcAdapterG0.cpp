@@ -508,9 +508,9 @@ void TestDisableWatchdogOneOnRunningGroupClearsEnable() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class AdcProbe : public ADCAdapterG0 {
+class AdcProbeG0 : public ADCAdapterG0 {
 public:
-	AdcProbe(ADC_TypeDef *adc): ADCAdapterG0(adc) { }
+	AdcProbeG0(ADC_TypeDef *adc): ADCAdapterG0(adc) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -534,7 +534,7 @@ void FeedContinuousSample(ADCAdapterG0 &adapter, ADC_TypeDef &adc, uint32 sample
 
 void TestWatchdogOneKeepsContinuousInterruptReadRunning() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -576,7 +576,7 @@ void TestWatchdogOneKeepsContinuousInterruptReadRunning() {
 // The same for DisableWatchdog(1): the group is started again, the state stays busy, and the buffer keeps filling.
 void TestDisableWatchdogOneKeepsContinuousInterruptReadRunning() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -619,7 +619,7 @@ void TestDisableWatchdogOneKeepsContinuousInterruptReadRunning() {
 // only while ADSTART = 0 (RM0444 section 15.12.2). The enable is written after the group is started again, so it is kept.
 void TestWatchdogOneOnContinuousReadEnablesInterrupt() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -643,7 +643,7 @@ void TestWatchdogOneOnContinuousReadEnablesInterrupt() {
 // the ADC is disabled, the mask is written, the ADC is enabled, and the group is started again. The read keeps its state.
 void TestWatchdogTwoOnContinuousReadStopsAndStartsAgain() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -685,7 +685,7 @@ void TestWatchdogTwoOnContinuousReadStopsAndStartsAgain() {
 // Watchdog 2 disabled on a continuous interrupt read: the channel mask and the interrupt enable are cleared with the group restarted.
 void TestDisableWatchdogTwoOnContinuousReadKeepsReadRunning() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -725,7 +725,7 @@ void TestDisableWatchdogTwoOnContinuousReadKeepsReadRunning() {
 // abandoned (state ready) because its group was stopped by the write.
 void TestWatchdogTwoReturnsTimeoutAndAbandonsReadWhenStopHangs() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -751,7 +751,7 @@ void TestWatchdogTwoReturnsTimeoutAndAbandonsReadWhenStopHangs() {
 // resets the scan sequence (RM0444 section 15.3.14), so the write is refused with busy, and nothing is written, the threshold included.
 void TestWatchdogOneBusyOnTwoRankReadWritesNothing() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -782,7 +782,7 @@ void TestWatchdogOneBusyOnTwoRankReadWritesNothing() {
 // refused with busy, and its threshold is not written either.
 void TestWatchdogTwoAndThreeBusyOnTwoRankReadWriteNothing() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -812,7 +812,7 @@ void TestWatchdogTwoAndThreeBusyOnTwoRankReadWriteNothing() {
 // sequence. Clearing AWD2IE with AWD2CR already clear is refused with busy, and the enable stays set.
 void TestDisableWatchdogTwoInterruptOnlyBusyOnTwoRankReadWritesNothing() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	regs.IER |= ADC_IER_AWD2IE;
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
@@ -833,7 +833,7 @@ void TestDisableWatchdogTwoInterruptOnlyBusyOnTwoRankReadWritesNothing() {
 // is written with no stop, and the read keeps running.
 void TestWatchdogOneThresholdsOnTwoRankReadStopNothing() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -860,7 +860,7 @@ void TestWatchdogOneThresholdsOnTwoRankReadStopNothing() {
 // and starts the group once. The read keeps running.
 void TestWatchdogOneOpensOneWindowOnContinuousReadOfOneRank() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -896,7 +896,7 @@ void StartAdc(ADCAdapterG0 &adapter) {
 // Deinitialization() ends the transfers, then LL_ADC_DeInit resets this instance alone, once.
 void TestDeinitializationResetsItsAdcOnce() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	StartAdc(adapter);
 	simAdcDeInitCalls.clear();
 
@@ -910,7 +910,7 @@ void TestDeinitializationResetsItsAdcOnce() {
 // A failing before-hook stops the call: the ADC keeps its registers, and the state stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	StartAdc(adapter);
 	ADC_TypeDef before = regs;
 	simAdcDeInitCalls.clear();
@@ -929,7 +929,7 @@ void TestFailingBeforeHookChangesNothing() {
 // The before-hook runs before the reset, and the after-hook runs once the instance is reset.
 void TestHooksRunAroundTheReset() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	StartAdc(adapter);
 	simAdcDeInitCalls.clear();
 	size_t resetsSeenByBeforeHook = 99;
@@ -952,7 +952,7 @@ void TestHooksRunAroundTheReset() {
 // After the call, the operations that return a status return noInit and write no register. SetParameters() makes them work again.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	StartAdc(adapter);
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
 	ADC_TypeDef after = regs;
@@ -1009,7 +1009,7 @@ void TestDestructorTurnsOffOnlyAnInitializedAdc() {
 // ADSTP are clear and the next trigger edge converts nothing.
 void TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -1044,7 +1044,7 @@ void TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing() {
 // returns, ADSTART and ADSTP are clear (RM0444 sections 15.3.12 and 15.3.14).
 void TestHardwareTriggeredSynchronousReadLeavesGroupStopped() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
@@ -1065,7 +1065,7 @@ void TestHardwareTriggeredSynchronousReadLeavesGroupStopped() {
 // stops it before it returns timeout (RM0444 sections 15.3.12 and 15.3.14). A trigger that comes later converts nothing.
 void TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
@@ -1090,7 +1090,7 @@ void TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup() {
 // start waits for it, then starts, without stopping the group again.
 void TestSingleInterruptReadOnHardwareTriggerSetsStopWithoutWaiting() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
@@ -1135,7 +1135,7 @@ void TestSingleInterruptReadOnHardwareTriggerSetsStopWithoutWaiting() {
 // ADSTP.
 void TestSoftwareSingleInterruptReadIssuesNoStop() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
@@ -1163,7 +1163,7 @@ void TestSoftwareSingleInterruptReadIssuesNoStop() {
 // and leaves the read ready.
 void TestAbortRegularIgnoresStopThatNeverFinishes() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
@@ -1183,7 +1183,7 @@ void TestAbortRegularIgnoresStopThatNeverFinishes() {
 // AbortWatchDog leaves the state of the regular read alone. A one-rank continuous read stays busy while its group runs on.
 void TestAbortWatchDogKeepsOneRankContinuousReadBusy() {
 	ResetCase();
-	AdcProbe adapter(&regs);
+	AdcProbeG0 adapter(&regs);
 	ADCAdapterG0::RegularParameters parameters;
 	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;

@@ -39,7 +39,7 @@ struct DAC_TypeDef {
 };
 
 
-// The instance the port compares with in DmaRequest(). The tests use their own DAC_TypeDef objects for the channels.
+// The instance the port compares with in DmaRequestLine(). The tests use their own DAC_TypeDef objects for the channels.
 inline DAC_TypeDef simDac1;
 #define DAC1 (&simDac1)
 

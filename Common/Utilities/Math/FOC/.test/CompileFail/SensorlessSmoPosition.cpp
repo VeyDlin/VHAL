@@ -2,7 +2,7 @@
 #include <Utilities/Math/FOC/Loop.h>
 
 
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<float>().Proportional(1.0f).FixedRate(1024);
 }>;
 
@@ -21,7 +21,7 @@ using Servo = FOC::Loop<+[] {
 		.speedRatio = 40,
 		.topElectricalSpeed = 200.0,
 		.minElectricalSpeed = 10.0
-	}).CurrentSense().VoltageMode().SinePwm().template Position<Pid>(4);
+	}).CurrentSense().VoltageMode().SinePwm().template Position<PidController>(4);
 }>;
 
 Servo loop;

@@ -152,7 +152,7 @@ void CheckIntegralFormedFromGivenGain() {
 // derived before the run: the row's coefficient is formed in float (two roundings, 2^-24 each) and rounded to the type (half an LSB), and
 // the product with the change adds half an LSB; so the derivative is within |D| 2^-23 + 2^-23 of the exact value.
 void CheckScheduledDerivativeAtFewLsb() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<iq24>()
 			.GainSchedule(PID::Table<float, 2>{{
 				{0.0f, 0.0f, 0.0f, 5e-6f},
@@ -165,7 +165,7 @@ void CheckScheduledDerivativeAtFewLsb() {
 	double worstBound = 0.0;
 	for (int lsbs = 1; lsbs <= 20; ++lsbs) {
 		const uint32_t rate = static_cast<uint32_t>(std::round(16777216.0 / static_cast<double>(lsbs)));
-		Pid controller;
+		PidController controller;
 		VHAL_CHECK(controller.SetSamplingFrequency(rate) == ResultStatus::ok);
 		controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
 		controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(-1.0f)).Resolve();

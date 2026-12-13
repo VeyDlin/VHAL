@@ -3,12 +3,12 @@
 
 
 // A PI in iq24, at a fixed rate: the form for a Cortex-M0+ without a floating-point unit.
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<iq24>().Proportional(0.5f).Integral(10.0f).FixedRate(1000);
 }>;
 
 
-Pid pid;
+PidController pid;
 
 
 int SizeRun(int step) {

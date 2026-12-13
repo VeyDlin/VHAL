@@ -17,7 +17,7 @@ namespace {
 const double pi = 3.14159265358979323846;
 const uint32 n = 512;
 const double sampleRateHz = 16000.0;
-using Fft = RealFFT<512>;
+using RealFft512 = RealFFT<512>;
 
 
 // Deterministic noise in -1..1 (a 64-bit LCG), so every run checks the same signal.
@@ -72,18 +72,18 @@ uint32 PeakBin(const float* amplitude, uint32 count) {
 
 // (-1)^n puts all its energy in the Nyquist bin, which the unpacking takes from the packed DC term.
 void CheckNyquistSignal() {
-	Fft fft;
+	RealFft512 fft;
 	std::vector<float> signal(n);
 	for (uint32 index = 0; index < n; index++) {
 		signal[index] = (index % 2 == 0) ? 1.0f : -1.0f;
 	}
 
-	std::vector<Complex<float>> spectrum(Fft::binCount);
+	std::vector<Complex<float>> spectrum(RealFft512::binCount);
 	fft.Forward(signal.data(), spectrum.data());
-	VHAL_CHECK_NEAR(spectrum[Fft::binCount - 1].re, 512.0, 1e-3);
-	VHAL_CHECK_NEAR(spectrum[Fft::binCount - 1].im, 0.0, 1e-3);
+	VHAL_CHECK_NEAR(spectrum[RealFft512::binCount - 1].re, 512.0, 1e-3);
+	VHAL_CHECK_NEAR(spectrum[RealFft512::binCount - 1].im, 0.0, 1e-3);
 	double largest = 0.0;
-	for (uint32 bin = 0; bin < Fft::binCount - 1; bin++) {
+	for (uint32 bin = 0; bin < RealFft512::binCount - 1; bin++) {
 		double magnitude = std::hypot(spectrum[bin].re, spectrum[bin].im);
 		if (magnitude > largest) {
 			largest = magnitude;
@@ -96,11 +96,11 @@ void CheckNyquistSignal() {
 
 // 1000 Hz is bin 32 exactly, so the Hann-windowed amplitude reads the true 0.5.
 void CheckWindowedToneAmplitude() {
-	Fft fft;
+	RealFft512 fft;
 	std::vector<float> signal = Tone(1000.0, 0.5, n);
-	std::vector<float> amplitude(Fft::binCount);
+	std::vector<float> amplitude(RealFft512::binCount);
 	fft.Analyze(signal.data(), amplitude.data());
-	VHAL_CHECK(PeakBin(amplitude.data(), Fft::binCount) == 32);
+	VHAL_CHECK(PeakBin(amplitude.data(), RealFft512::binCount) == 32);
 	// The periodic Hann window leaks half the amplitude into the two neighbouring bins and nothing further out.
 	VHAL_CHECK_NEAR(amplitude[32], 0.5, 0.005);
 	VHAL_CHECK_NEAR(amplitude[31], 0.25, 0.005);
@@ -111,7 +111,7 @@ void CheckWindowedToneAmplitude() {
 
 // 1000 Hz at 0.5 (bin 32) and 3000 Hz at 0.25 (bin 96): two peaks with their own amplitudes, and nothing between.
 void CheckTwoTonesResolve() {
-	Fft fft;
+	RealFft512 fft;
 	std::vector<float> first = Tone(1000.0, 0.5, n);
 	std::vector<float> second = Tone(3000.0, 0.25, n);
 	std::vector<float> signal(n);
@@ -119,7 +119,7 @@ void CheckTwoTonesResolve() {
 		signal[index] = first[index] + second[index];
 	}
 
-	std::vector<float> amplitude(Fft::binCount);
+	std::vector<float> amplitude(RealFft512::binCount);
 	fft.Analyze(signal.data(), amplitude.data());
 	VHAL_CHECK_NEAR(amplitude[32], 0.5, 0.005);
 	VHAL_CHECK_NEAR(amplitude[96], 0.25, 0.005);
@@ -130,10 +130,10 @@ void CheckTwoTonesResolve() {
 
 // Halfway between bins 32 and 33 the Hann peak is about 0.85 of the amplitude (1.42 dB of scalloping loss).
 void CheckHalfBinScalloping() {
-	Fft fft;
+	RealFft512 fft;
 	double frequencyHz = 32.5 * sampleRateHz / n;
 	std::vector<float> signal = Tone(frequencyHz, 1.0, n);
-	std::vector<float> amplitude(Fft::binCount);
+	std::vector<float> amplitude(RealFft512::binCount);
 	fft.Analyze(signal.data(), amplitude.data());
 	double peak = amplitude[32] > amplitude[33] ? amplitude[32] : amplitude[33];
 	VHAL_CHECK(peak > 0.83 && peak < 0.87);
@@ -142,9 +142,9 @@ void CheckHalfBinScalloping() {
 
 // Sum of squares in time equals (|X0|^2 + |X[N/2]|^2 + 2 sum |Xk|^2) / N over the full spectrum.
 void CheckParseval() {
-	Fft fft;
+	RealFft512 fft;
 	std::vector<float> signal = Noise(n, 987654321);
-	std::vector<Complex<float>> spectrum(Fft::binCount);
+	std::vector<Complex<float>> spectrum(RealFft512::binCount);
 	fft.Forward(signal.data(), spectrum.data());
 	double timeEnergy = 0.0;
 	for (uint32 index = 0; index < n; index++) {
@@ -152,10 +152,10 @@ void CheckParseval() {
 	}
 
 	double frequencyEnergy = 0.0;
-	for (uint32 bin = 0; bin < Fft::binCount; bin++) {
+	for (uint32 bin = 0; bin < RealFft512::binCount; bin++) {
 		double power = static_cast<double>(spectrum[bin].re) * spectrum[bin].re
 			+ static_cast<double>(spectrum[bin].im) * spectrum[bin].im;
-		bool edge = bin == 0 || bin == Fft::binCount - 1;
+		bool edge = bin == 0 || bin == RealFft512::binCount - 1;
 		frequencyEnergy += edge ? power : 2.0 * power;
 	}
 

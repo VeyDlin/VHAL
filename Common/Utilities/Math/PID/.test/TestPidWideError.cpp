@@ -33,10 +33,10 @@ double IqValue(const IQ<24, 64>& value) {
 // (5) The integral term of an error beyond the range: Ki = 1 at 1024 Hz, so Ki Ts = 2^-10. The reference is 127 and the feedback -127,
 // so the error is 254. The term after one step is 254 / 1024 = 0.248046875. A saturated error would give 127.99999994 / 1024 = 0.1249.
 void IntegralBeyondRangeChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Integral(1.0f).FixedRate(1024);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetReference(IQ<24, 64>::FromFloat(127.0f)).SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_NEAR(IqValue(pid.Get()), 0.248046875, exactBound);
 }
@@ -46,10 +46,10 @@ void IntegralBeyondRangeChecks() {
 // give the candidate 25400, beyond the range, so the integrator holds the largest raw value, 2^31 - 1 (127.99999994), and the tracked
 // error reads the same largest raw value.
 void NarrowedStateChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Integral(100.0f).TrackError().FixedRate(1);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetReference(IQ<24, 64>::FromFloat(127.0f)).SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_EQ(static_cast<int64_t>(pid.Get().raw), static_cast<int64_t>(INT32_MAX));
 	VHAL_CHECK_EQ(static_cast<int64_t>(pid.GetLastError().raw), static_cast<int64_t>(INT32_MAX));
@@ -60,10 +60,10 @@ void NarrowedStateChecks() {
 // The error is 254 (reference 127, feedback -127), then -254 (reference -127, feedback 127): the change is -508. The terms are
 // 254 / 1024 = 0.248046875 and -508 / 1024 = -0.49609375. A change clamped to 2^32 - 1 raw would give -256 / 1024 = -0.25.
 void DerivativeOnErrorChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Derivative(9.5367431640625e-07f).FixedRate(1024);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetReference(IQ<24, 64>::FromFloat(127.0f)).SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_NEAR(IqValue(pid.Get()), 0.248046875, exactBound);
 	pid.SetReference(IQ<24, 64>::FromFloat(-127.0f)).SetFeedback(IQ<24, 64>::FromFloat(127.0f)).Resolve();
@@ -74,10 +74,10 @@ void DerivativeOnErrorChecks() {
 // (8) The derivative term on the measurement: the source is -feedback. The feedback -127 gives the source 127, the change 127 from zero;
 // the feedback 127 gives the source -127, the change -254. Kd / Ts = 2^-10: the terms are 127 / 1024 = 0.1240234375 and -0.248046875.
 void DerivativeOnMeasurementChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Derivative(9.5367431640625e-07f).DerivativeOnMeasurement().FixedRate(1024);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_NEAR(IqValue(pid.Get()), 0.1240234375, exactBound);
 	pid.SetFeedback(IQ<24, 64>::FromFloat(127.0f)).Resolve();
@@ -89,10 +89,10 @@ void DerivativeOnMeasurementChecks() {
 // less (1 - c) reference. Step one: 254 - 63.5 = 190.5, term 190.5 / 1024 = 0.18603515625. Step two: -254 + 63.5 = -190.5, the change
 // -381, term -381 / 1024 = -0.3720703125 (the change is beyond 2^32 raw).
 void SetpointDerivativeChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Proportional(0.0f).SetpointWeights(0.0f, 0.5f).Derivative(9.5367431640625e-07f).FixedRate(1024);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetReference(IQ<24, 64>::FromFloat(127.0f)).SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_NEAR(IqValue(pid.Get()), 0.18603515625, exactBound);
 	pid.SetReference(IQ<24, 64>::FromFloat(-127.0f)).SetFeedback(IQ<24, 64>::FromFloat(127.0f)).Resolve();
@@ -103,10 +103,10 @@ void SetpointDerivativeChecks() {
 // (10) The derivative term with the filter: Kd = 2^-8 and N = 128 Hz at 128 Hz, so p = N Ts = 1, the gain Kd N / (1 + p) = 0.25 and the
 // feedback 1 / (1 + p) = 0.5. The changes are 254 and -508: the outputs are 0.25 x 254 = 63.5 and 0.25 x (-508) + 0.5 x 63.5 = -95.25.
 void FilteredDerivativeChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Derivative(0.00390625f).DerivativeFilter(128.0f).FixedRate(128);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetReference(IQ<24, 64>::FromFloat(127.0f)).SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_NEAR(IqValue(pid.Get()), 63.5, exactBound);
 	pid.SetReference(IQ<24, 64>::FromFloat(-127.0f)).SetFeedback(IQ<24, 64>::FromFloat(127.0f)).Resolve();
@@ -118,10 +118,10 @@ void FilteredDerivativeChecks() {
 // 0.5 x 254 + 254 / 1024 = 127.248046875, which is the output (in range). The second change is 0.5 x (-508) + (-762) / 1024 = -254.744140625,
 // the second difference -254 - 2 x 254 = -762; the output is 127.248046875 - 254.744140625 = -127.49609375.
 void VelocityChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Proportional(0.5f).Derivative(9.5367431640625e-07f).Velocity().FixedRate(1024);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetReference(IQ<24, 64>::FromFloat(127.0f)).SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_NEAR(IqValue(pid.Get()), 127.248046875, exactBound);
 	pid.SetReference(IQ<24, 64>::FromFloat(-127.0f)).SetFeedback(IQ<24, 64>::FromFloat(127.0f)).Resolve();
@@ -132,10 +132,10 @@ void VelocityChecks() {
 // (12) Reset clears the derivative's previous source: the error 254 gives the term 254 / 1024 = 0.248046875, and after Reset the same
 // error gives the same term (a previous source kept at 254 would give zero).
 void ResetPreviousSourceChecks() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<IQ<24, 64>>().Derivative(9.5367431640625e-07f).FixedRate(1024);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetReference(IQ<24, 64>::FromFloat(127.0f)).SetFeedback(IQ<24, 64>::FromFloat(-127.0f)).Resolve();
 	VHAL_CHECK_NEAR(IqValue(pid.Get()), 0.248046875, exactBound);
 	pid.Reset();

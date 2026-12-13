@@ -3,7 +3,7 @@
 #include <Utilities/Math/PID/Controller.h>
 
 
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
@@ -11,7 +11,7 @@ using Pid = PID::Controller<+[] {
 
 // The integrator is in series with the first-order model, so it cannot be chosen alone. The predictor checks it on the finished
 // configuration.
-using Rejected = Control::SmithPredictor<Pid, +[] {
+using Rejected = Control::SmithPredictor<PidController, +[] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.Integrator()

@@ -109,7 +109,7 @@ static_assert(USBDescriptorRead16(CompositeUsb::Configuration, 145) == 64, "the 
 // The MS OS 2.0 vendor code is in the BOS, at 5 + 20 + 6 = 31 (see BenchDescriptors.h for the layout). The vendor channel's WinUSB
 // binding is the one request of the set, answered with wIndex 7.
 static_assert(
-	CompositeUsb::Bos[31] == DemoProducts::CompositeMsOs20VendorCode,
+	CompositeUsb::BosDescriptor[31] == DemoProducts::CompositeMsOs20VendorCode,
 	"the BOS must carry DemoProducts::CompositeMsOs20VendorCode"
 );
 static_assert(CompositeUsb::VendorRequests.size() == 1, "one vendor request, the MS OS 2.0 descriptor");

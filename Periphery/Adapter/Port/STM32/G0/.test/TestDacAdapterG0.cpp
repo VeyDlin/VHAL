@@ -48,9 +48,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, and turns on the underrun interrupt of its channel, which the public API does not expose.
-class DacProbe : public DACAdapterG0 {
+class DacProbeG0 : public DACAdapterG0 {
 public:
-	DacProbe(uint8 channel): DACAdapterG0(DAC1, channel) { }
+	DacProbeG0(uint8 channel): DACAdapterG0(DAC1, channel) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -63,7 +63,7 @@ public:
 
 
 // A running channel: the default parameters. SetParameters() enables the channel.
-void StartChannel(DacProbe &dac) {
+void StartChannel(DacProbeG0 &dac) {
 	DACAdapterG0::Parameters parameters;
 	dac.SetParameters(parameters);
 }
@@ -72,8 +72,8 @@ void StartChannel(DacProbe &dac) {
 // Deinitialization() turns off the channel with its trigger, DMA request and underrun interrupt, and leaves the other channel running.
 void TestDeinitializationTurnsOnlyItsChannelOff() {
 	ResetCase();
-	DacProbe channel1(1);
-	DacProbe channel2(2);
+	DacProbeG0 channel1(1);
+	DacProbeG0 channel2(2);
 	StartChannel(channel1);
 	StartChannel(channel2);
 	channel1.EnableDMARequest();
@@ -95,7 +95,7 @@ void TestDeinitializationTurnsOnlyItsChannelOff() {
 // A failing before-hook stops the call: the channel keeps running, and the state stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	DacProbe channel(1);
+	DacProbeG0 channel(1);
 	StartChannel(channel);
 	uint32 crBefore = simDac1.CR;
 	channel.beforePeripheryDeinitialization = []() -> ResultStatus {
@@ -112,7 +112,7 @@ void TestFailingBeforeHookChangesNothing() {
 // The before-hook sees the channel still enabled, and the after-hook sees it off and the state deinitialized.
 void TestHooksRunAroundTheChannelOff() {
 	ResetCase();
-	DacProbe channel(1);
+	DacProbeG0 channel(1);
 	StartChannel(channel);
 	bool enabledSeenByBeforeHook = false;
 	// The after hook writes two flags into one struct, and its lambda captures that struct and the channel: two pointers, which a Callback::Function holds.
@@ -143,7 +143,7 @@ void TestHooksRunAroundTheChannelOff() {
 // After the call, the operations that return a status return noInit and write no register. SetParameters() makes them work again.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	DacProbe channel(1);
+	DacProbeG0 channel(1);
 	StartChannel(channel);
 	EXPECT(channel.Deinitialization() == ResultStatus::ok);
 	uint32 crAfterDeinit = simDac1.CR;

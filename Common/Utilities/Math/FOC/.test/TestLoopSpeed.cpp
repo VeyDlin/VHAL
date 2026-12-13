@@ -52,14 +52,14 @@ double Fraction(double turns) {
 // (A): the speed of every period after the first chunk is four times the change per tick.
 template<typename T>
 void SpeedMeasureChecks(const char* name, double bound) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).FixedRate(1000);
 	}>;
 	using Current = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.5f).FixedRate(1000);
 	}>;
 	using Loop = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>().template SpeedLoop<Pid>(4).SinePwm();
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>().template SpeedLoop<PidController>(4).SinePwm();
 	}>;
 
 	const double changes[2] = {0.04, -0.03};
@@ -92,14 +92,14 @@ void SpeedMeasureChecks(const char* name, double bound) {
 // (B) and (D): the speed reference in turns per second reaches the current loop, and the refusals keep it.
 template<typename T>
 void SpeedReferenceChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).FixedRate(1000);
 	}>;
 	using Current = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.5f).FixedRate(1000);
 	}>;
 	using Loop = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>().template SpeedLoop<Pid>(1).SinePwm();
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>().template SpeedLoop<PidController>(1).SinePwm();
 	}>;
 
 	Loop loop;
@@ -137,11 +137,11 @@ void SpeedReferenceChecks(const char* name) {
 // (C): the speed loop on the voltage path sets the q voltage; the command given with SetCommand is not used.
 template<typename T>
 void SpeedScaleChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.1f).FixedRate(1000);
 	}>;
 	using Loop = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(1).VoltageMode().SinePwm().template SpeedScale<Pid>(1);
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).VoltageMode().SinePwm().template SpeedScale<PidController>(1);
 	}>;
 
 	Loop loop;
@@ -396,17 +396,17 @@ double GapSpeed(bool stopped) {
 
 template<typename T>
 void GapChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).FixedRate(1000);
 	}>;
 	using Current = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.5f).FixedRate(1000);
 	}>;
 	using CurrentPath = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>().template SpeedLoop<Pid>(4).SinePwm();
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>().template SpeedLoop<PidController>(4).SinePwm();
 	}>;
 	using VoltagePath = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(1).VoltageMode().template SpeedScale<Pid>(4).SinePwm();
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).VoltageMode().template SpeedScale<PidController>(4).SinePwm();
 	}>;
 
 	char label[160];

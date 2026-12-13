@@ -68,7 +68,7 @@ constexpr uint32 ProbeValue = 0x5A5A5A5AU;
 
 
 template<uint32 ChunkSize, Lookup lookup>
-using Eeprom = EEPROM::FlashEeprom<Capacity, ChunkSize, lookup>;
+using TestEeprom = EEPROM::FlashEeprom<Capacity, ChunkSize, lookup>;
 
 
 // A fresh model of the part for one rewrite rule and write unit. Every model of one configuration is the same, so a dry run and a cut run
@@ -119,7 +119,7 @@ void CompareAll(Memory& memory, const Bytes& reference) {
 template<uint32 ChunkSize, Lookup lookup>
 void TestRecordBody() {
 	PowerCutFlash flash = MakePart(RewriteRule::clearBits, 1);
-	Eeprom<ChunkSize, lookup> eeprom;
+	TestEeprom<ChunkSize, lookup> eeprom;
 	FE_STATUS(eeprom.Init(flash), ResultStatus::ok);
 	failureCount += RunRecordTests(eeprom, MemoryRange{ 4, 36 });
 }
@@ -127,7 +127,7 @@ void TestRecordBody() {
 
 // Builds the device: Init, then the record holds OldValue, and preWrites more writes of OldValue fill the active unit.
 template<uint32 ChunkSize, Lookup lookup>
-ResultStatus Setup(PowerCutFlash& flash, Eeprom<ChunkSize, lookup>& eeprom, uint32 preWrites) {
+ResultStatus Setup(PowerCutFlash& flash, TestEeprom<ChunkSize, lookup>& eeprom, uint32 preWrites) {
 	ResultStatus status = eeprom.Init(flash);
 	if (status != ResultStatus::ok) {
 		return status;
@@ -150,7 +150,7 @@ void SweepRecordWrite(RewriteRule rule, uint32 writeUnit, uint32 preWrites, bool
 	uint64 total = 0;
 	{
 		PowerCutFlash flash = MakePart(rule, writeUnit);
-		Eeprom<ChunkSize, lookup> eeprom;
+		TestEeprom<ChunkSize, lookup> eeprom;
 		FE_STATUS(Setup(flash, eeprom, preWrites), ResultStatus::ok);
 
 		uint64 start = flash.BytesDone();
@@ -163,14 +163,14 @@ void SweepRecordWrite(RewriteRule rule, uint32 writeUnit, uint32 preWrites, bool
 
 	for (uint64 cut = 0; cut <= total; cut++) {
 		PowerCutFlash flash = MakePart(rule, writeUnit);
-		Eeprom<ChunkSize, lookup> eeprom;
+		TestEeprom<ChunkSize, lookup> eeprom;
 		FE_STATUS(Setup(flash, eeprom, preWrites), ResultStatus::ok);
 
 		flash.CutAt(flash.BytesDone() + cut);
 		ResultStatus written = SetRecord(eeprom, NewValue);
 		flash.Reboot();
 
-		Eeprom<ChunkSize, lookup> after;
+		TestEeprom<ChunkSize, lookup> after;
 		FE_STATUS(after.Init(flash), ResultStatus::ok);
 
 		uint32 value = 0;
@@ -205,7 +205,7 @@ void SweepAllRules(uint32 compactingClear, uint32 compactingOnce) {
 template<uint32 ChunkSize, Lookup lookup>
 void TestCrossChunkWrites() {
 	PowerCutFlash flash = MakePart(RewriteRule::clearBits, 1);
-	Eeprom<ChunkSize, lookup> eeprom;
+	TestEeprom<ChunkSize, lookup> eeprom;
 	FE_STATUS(eeprom.Init(flash), ResultStatus::ok);
 
 	Bytes reference(Capacity, 0xFF);
@@ -228,7 +228,7 @@ void TestCrossChunkWrites() {
 		}
 	}
 
-	Eeprom<ChunkSize, lookup> again;
+	TestEeprom<ChunkSize, lookup> again;
 	FE_STATUS(again.Init(flash), ResultStatus::ok);
 	CompareAll(again, reference);
 
@@ -362,7 +362,7 @@ void SweepRecordAt(uint32 address, T oldValue, T newValue) {
 	uint64 total = 0;
 	{
 		PowerCutFlash flash = MakePart(RewriteRule::clearBits, 1);
-		Eeprom<ChunkSize, lookup> eeprom;
+		TestEeprom<ChunkSize, lookup> eeprom;
 		FE_STATUS(eeprom.Init(flash), ResultStatus::ok);
 		FE_STATUS(SetValueAt(eeprom, address, oldValue), ResultStatus::ok);
 
@@ -374,7 +374,7 @@ void SweepRecordAt(uint32 address, T oldValue, T newValue) {
 
 	for (uint64 cut = 0; cut <= total; cut++) {
 		PowerCutFlash flash = MakePart(RewriteRule::clearBits, 1);
-		Eeprom<ChunkSize, lookup> eeprom;
+		TestEeprom<ChunkSize, lookup> eeprom;
 		FE_STATUS(eeprom.Init(flash), ResultStatus::ok);
 		FE_STATUS(SetValueAt(eeprom, address, oldValue), ResultStatus::ok);
 
@@ -382,7 +382,7 @@ void SweepRecordAt(uint32 address, T oldValue, T newValue) {
 		ResultStatus written = SetValueAt(eeprom, address, newValue);
 		flash.Reboot();
 
-		Eeprom<ChunkSize, lookup> after;
+		TestEeprom<ChunkSize, lookup> after;
 		FE_STATUS(after.Init(flash), ResultStatus::ok);
 
 		T value{};

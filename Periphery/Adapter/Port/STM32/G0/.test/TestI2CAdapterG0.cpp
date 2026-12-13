@@ -256,9 +256,9 @@ void TestBlockingReadWithTwoByteRegisterRepeatsStart() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class I2cProbe : public I2CAdapterG0 {
+class I2cProbeG0 : public I2CAdapterG0 {
 public:
-	I2cProbe(I2C_TypeDef *i2c, uint32 busClockHz): I2CAdapterG0(i2c, busClockHz) { }
+	I2cProbeG0(I2C_TypeDef *i2c, uint32 busClockHz): I2CAdapterG0(i2c, busClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -281,7 +281,7 @@ void TestDeinitializationEndsTransfersBeforeItsReset() {
 	simDeInitCalls.clear();
 	simMasterAuto = false;
 	simAckDevices = { 0x50 };
-	I2cProbe i2c(&regs, 16000000);
+	I2cProbeG0 i2c(&regs, 16000000);
 	MasterAt(i2c);
 
 	EXPECT(i2c.SetSlaveLiisten(true) == ResultStatus::ok);
@@ -304,7 +304,7 @@ void TestDeinitializationEndsTransfersBeforeItsReset() {
 void TestFailingBeforeHookLeavesInstanceAlone() {
 	ResetCase();
 	simDeInitCalls.clear();
-	I2cProbe i2c(&regs, 16000000);
+	I2cProbeG0 i2c(&regs, 16000000);
 	MasterAt(i2c);
 	i2c.beforePeripheryDeinitialization = []() -> ResultStatus {
 		return ResultStatus::busy;
@@ -320,7 +320,7 @@ void TestFailingBeforeHookLeavesInstanceAlone() {
 void TestHooksRunInOrder() {
 	ResetCase();
 	simDeInitCalls.clear();
-	I2cProbe i2c(&regs, 16000000);
+	I2cProbeG0 i2c(&regs, 16000000);
 	MasterAt(i2c);
 	size_t resetsSeenByBeforeHook = 99;
 	size_t resetsSeenByAfterHook = 99;
@@ -344,7 +344,7 @@ void TestOperationsReturnNoInitAfterDeinitialization() {
 	ResetCase();
 	simMasterAuto = true;
 	simAckDevices = { 0x50 };
-	I2cProbe i2c(&regs, 16000000);
+	I2cProbeG0 i2c(&regs, 16000000);
 	MasterAt(i2c);
 	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
 	simCr2Writes.clear();
@@ -370,7 +370,7 @@ void TestSetParametersRestoresOperations() {
 	ResetCase();
 	simMasterAuto = true;
 	simAckDevices = { 0x50 };
-	I2cProbe i2c(&regs, 16000000);
+	I2cProbeG0 i2c(&regs, 16000000);
 	MasterAt(i2c);
 	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
 

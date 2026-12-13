@@ -90,7 +90,7 @@ struct USBFsdevIstr {
 	static constexpr uint16 Wkup = 0x1000;
 	static constexpr uint16 Err = 0x2000;
 	static constexpr uint16 PmaOvr = 0x4000;
-	static constexpr uint16 Ctr = 0x8000;
+	static constexpr uint16 CorrectTransfer = 0x8000;
 };
 
 
@@ -982,7 +982,7 @@ public:
 		}
 
 		// The transfer interrupts are serviced one endpoint at a time; ISTR shows the next one until none is left.
-		while ((ReadIstr() & USBFsdevIstr::Ctr) != 0) {
+		while ((ReadIstr() & USBFsdevIstr::CorrectTransfer) != 0) {
 			if (!HandleCorrectTransfer()) {
 				break;
 			}
@@ -1639,7 +1639,7 @@ protected:
 	// none of the flags that change the endpoints set. The ISTR fields are the read at entry, so no register is read to decide.
 	bool IsFastInCompletion(uint16 istr) const {
 		uint16 orderedFlags = static_cast<uint16>(USBFsdevIstr::Reset | USBFsdevIstr::Susp | USBFsdevIstr::Wkup | USBFsdevIstr::Err | USBFsdevIstr::PmaOvr);
-		if ((istr & orderedFlags) != 0 || (istr & USBFsdevIstr::Ctr) == 0 || (istr & USBFsdevIstr::Dir) != 0) {
+		if ((istr & orderedFlags) != 0 || (istr & USBFsdevIstr::CorrectTransfer) == 0 || (istr & USBFsdevIstr::Dir) != 0) {
 			return false;
 		}
 

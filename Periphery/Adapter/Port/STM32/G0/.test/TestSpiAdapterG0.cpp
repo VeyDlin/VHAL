@@ -53,9 +53,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class SpiProbe : public SPIAdapterG0 {
+class SpiProbeG0 : public SPIAdapterG0 {
 public:
-	SpiProbe(SPI_TypeDef *spi): SPIAdapterG0(spi, BusClockHz) { }
+	SpiProbeG0(SPI_TypeDef *spi): SPIAdapterG0(spi, BusClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -75,8 +75,8 @@ SPIAdapterG0::Parameters MasterParameters() {
 // Deinitialization() aborts the transfers and stops the interrupts before the reset, resets SPI1 alone, and leaves SPI2 alone.
 void TestDeinitializationResetsOnlyItsSpi() {
 	ResetCase();
-	SpiProbe first(SPI1);
-	SpiProbe second(SPI2);
+	SpiProbeG0 first(SPI1);
+	SpiProbeG0 second(SPI2);
 	SPIAdapterG0::Parameters slaveParameters = MasterParameters();
 	slaveParameters.mode = SPIAdapterG0::Mode::Slave;
 	EXPECT(first.SetParameters(slaveParameters).IsOk());
@@ -101,7 +101,7 @@ void TestDeinitializationResetsOnlyItsSpi() {
 // A failing before-hook stops the call: the SPI keeps running, and no reset runs.
 void TestFailingBeforeHookLeavesSpiRunning() {
 	ResetCase();
-	SpiProbe spi(SPI1);
+	SpiProbeG0 spi(SPI1);
 	EXPECT(spi.SetParameters(MasterParameters()).IsOk());
 	uint32 cr1Before = simSpi1.CR1;
 	simDeInitCalls.clear();
@@ -119,7 +119,7 @@ void TestFailingBeforeHookLeavesSpiRunning() {
 // The before-hook runs before the reset, and the after-hook runs once the SPI is reset.
 void TestHooksRunAroundTheReset() {
 	ResetCase();
-	SpiProbe spi(SPI1);
+	SpiProbeG0 spi(SPI1);
 	EXPECT(spi.SetParameters(MasterParameters()).IsOk());
 	simDeInitCalls.clear();
 	size_t resetsSeenByBeforeHook = 99;
@@ -142,7 +142,7 @@ void TestHooksRunAroundTheReset() {
 // After the call, the transfer operations and SetDataWidth return noInit and touch no register. SetParameters() restores them.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	SpiProbe spi(SPI1);
+	SpiProbeG0 spi(SPI1);
 	EXPECT(spi.SetParameters(MasterParameters()).IsOk());
 	EXPECT(spi.Deinitialization() == ResultStatus::ok);
 	simDeInitCalls.clear();
@@ -168,7 +168,7 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 // interrupt is enabled and the control register keeps its value. A transfer of 65535 bytes is still accepted.
 void TestAsyncSizeAboveSixteenBitsIsRefused() {
 	ResetCase();
-	SpiProbe spi(SPI1);
+	SpiProbeG0 spi(SPI1);
 	EXPECT(spi.SetParameters(MasterParameters()).IsOk());
 	std::vector<uint8> big(65536, 0);
 	uint32 controlBefore = simSpi1.CR2;
@@ -178,7 +178,7 @@ void TestAsyncSizeAboveSixteenBitsIsRefused() {
 	EXPECT(spi.WriteReadArrayAsync(big.data(), big.data(), 65536) == ResultStatus::outOfRange);
 	EXPECT_EQ(simSpi1.CR2, controlBefore);
 
-	SpiProbe accepted(SPI1);
+	SpiProbeG0 accepted(SPI1);
 	EXPECT(accepted.SetParameters(MasterParameters()).IsOk());
 	EXPECT(accepted.WriteArrayAsync(big.data(), 65535) == ResultStatus::ok);
 }
@@ -188,7 +188,7 @@ void TestAsyncSizeAboveSixteenBitsIsRefused() {
 // refused and 32767 items are accepted. The blocking calls of this port are not limited.
 void TestAsyncSixteenBitItemCountIsCountedInBytes() {
 	ResetCase();
-	SpiProbe spi(SPI1);
+	SpiProbeG0 spi(SPI1);
 	EXPECT(spi.SetParameters(MasterParameters()).IsOk());
 	std::vector<uint16> big(32768, 0);
 	uint32 controlBefore = simSpi1.CR2;
@@ -199,7 +199,7 @@ void TestAsyncSixteenBitItemCountIsCountedInBytes() {
 	EXPECT_EQ(simSpi1.CR2, controlBefore);
 
 	std::vector<uint16> limit(32767, 0);
-	SpiProbe accepted(SPI1);
+	SpiProbeG0 accepted(SPI1);
 	EXPECT(accepted.SetParameters(MasterParameters()).IsOk());
 	EXPECT(accepted.WriteArrayAsync(limit.data(), 32767) == ResultStatus::ok);
 }

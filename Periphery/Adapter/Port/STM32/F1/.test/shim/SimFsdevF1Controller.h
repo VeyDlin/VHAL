@@ -476,7 +476,7 @@ private:
 				continue;
 			}
 
-			value = static_cast<uint16>(value | USBFsdevIstr::Ctr | number);
+			value = static_cast<uint16>(value | USBFsdevIstr::CorrectTransfer | number);
 			if ((epr[number] & USBFsdevEpr::CtrTx) == 0) {
 				value = static_cast<uint16>(value | USBFsdevIstr::Dir);
 			}

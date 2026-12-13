@@ -2,7 +2,7 @@
 #include <Utilities/Math/FOC/Loop.h>
 
 
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<float>().Proportional(1.0f).FixedRate(16384);
 }>;
 
@@ -11,7 +11,7 @@ using Other = PID::Controller<+[] {
 }>;
 
 using Twice = FOC::Loop<+[] {
-	return FOC::LoopBuilder<float>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>().template CurrentLoop<Other, Other>().SinePwm();
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>().template CurrentLoop<Other, Other>().SinePwm();
 }>;
 
 Twice loop;

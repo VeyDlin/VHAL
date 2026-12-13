@@ -2,12 +2,12 @@
 
 
 // The smallest PI: a proportional and an integral term at a fixed rate.
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<float>().Proportional(0.5f).Integral(10.0f).FixedRate(1000);
 }>;
 
 
-Pid pid;
+PidController pid;
 
 
 int SizeRun(int step) {

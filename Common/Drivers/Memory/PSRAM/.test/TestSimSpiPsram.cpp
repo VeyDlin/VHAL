@@ -166,7 +166,7 @@ void TestPageCrossAbove84() {
 	Window(chip, Concat(Concat(std::vector<uint8>{ 0x02 }, Address(0x3FE)), pattern));
 	SIM_EQ(chip.Counters().pageCrossAbove84, 1);
 	SIM_EQ(chip.Counters().writes, 0);
-	SIM_EQ(chip.Array()[0x3FE], 0xFF);
+	SIM_EQ(chip.Bytes()[0x3FE], 0xFF);
 }
 
 
@@ -184,14 +184,14 @@ void TestWrap32() {
 	std::vector<uint8> wrapped = ReadWindow(chip, Concat(Concat(std::vector<uint8>{ 0x0B }, Address(0x3FE)), std::vector<uint8>{ 0xFF }), 4);
 	SIM_EQ(wrapped[0], 0x11);
 	SIM_EQ(wrapped[1], 0x22);
-	SIM_EQ(chip.Array()[0x3E0], 0x33);
-	SIM_EQ(chip.Array()[0x3E1], 0x44);
+	SIM_EQ(chip.Bytes()[0x3E0], 0x33);
+	SIM_EQ(chip.Bytes()[0x3E1], 0x44);
 	SIM_EQ(chip.Counters().pageCrossings, 0);
 
 	Window(chip, std::vector<uint8>{ 0xC0 });
 	Window(chip, Concat(Concat(std::vector<uint8>{ 0x02 }, Address(0x3FE)), pattern));
-	SIM_EQ(chip.Array()[0x400], 0x33);
-	SIM_EQ(chip.Array()[0x401], 0x44);
+	SIM_EQ(chip.Bytes()[0x400], 0x33);
+	SIM_EQ(chip.Bytes()[0x401], 0x44);
 }
 
 
@@ -231,13 +231,13 @@ void TestCeBoundary() {
 	std::vector<uint8> accepted{ 0x02, 0x00, 0x00, 0x10, 0xA1, 0xA2, 0xA3, 0xA4 };
 	Window(chip, accepted);
 	SIM_EQ(chip.Counters().writes, 1);
-	SIM_EQ(chip.Array()[0x10], 0xA1);
+	SIM_EQ(chip.Bytes()[0x10], 0xA1);
 
 	std::vector<uint8> refused{ 0x02, 0x00, 0x00, 0x20, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5 };
 	Window(chip, refused);
 	SIM_EQ(chip.Counters().ceLowTooLong, 1);
 	SIM_EQ(chip.Counters().writes, 1);
-	SIM_EQ(chip.Array()[0x20], 0xFF);
+	SIM_EQ(chip.Bytes()[0x20], 0xFF);
 }
 
 

@@ -227,9 +227,9 @@ struct Handover : ModuleTag<Role::angleJoin, Handover> {
 		Require<"FOC: Handover needs CurrentLoop">(Chain::template Has<CurrentLoop>);
 		Require<"FOC: Alignment and Handover are two start procedures: use one">(!Chain::template Has<Tag::Alignment>);
 		if constexpr (Chain::template Has<Tag::SpeedLoop>) {
-			using Pid = typename Chain::template Found<Tag::SpeedLoop>::Controller;
+			using PidController = typename Chain::template Found<Tag::SpeedLoop>::Controller;
 			Require<"FOC: Handover needs a positional speed PI with Integral and Tracking">(
-				Pid::template Has<PID::Tag::Integral> && Pid::template Has<PID::Tag::Tracking> && !Pid::template Has<PID::Tag::Velocity>);
+				PidController::template Has<PID::Tag::Integral> && PidController::template Has<PID::Tag::Tracking> && !PidController::template Has<PID::Tag::Velocity>);
 		}
 		if constexpr (Chain::template Has<Tag::OpenLoop>) {
 			const Config<T>& config = chain;

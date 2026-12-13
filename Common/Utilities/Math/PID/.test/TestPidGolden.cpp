@@ -57,8 +57,8 @@ void OnEvent() {
 
 
 // Runs a controller on the golden inputs. A variable-rate controller takes the frequency of the case, a freezable one the freeze window.
-template<typename Pid>
-Sequences Replay(Pid& pid, const Inputs& in) {
+template<typename PidController>
+Sequences Replay(PidController& pid, const Inputs& in) {
 	Sequences result;
 	eventCalls = 0;
 	int callsBefore = 0;
@@ -67,10 +67,10 @@ Sequences Replay(Pid& pid, const Inputs& in) {
 		float feedback = PidGolden::Wave(k, in.feedbackSalt, in.feedbackLow, in.feedbackHigh);
 		float reference = PidGolden::Wave(k, in.referenceSalt, in.referenceLow, in.referenceHigh);
 
-		if constexpr (Pid::template Has<PID::Tag::VariableRate>) {
+		if constexpr (PidController::template Has<PID::Tag::VariableRate>) {
 			pid.SetSamplingFrequency(1000);
 		}
-		if constexpr (Pid::template Has<PID::Tag::Freezable>) {
+		if constexpr (PidController::template Has<PID::Tag::Freezable>) {
 			// A stop is a freeze: a frozen controller keeps its output and state, as a zero rate did before a zero rate was refused.
 			pid.SetFrozen((in.frozen && k >= 100 && k < 150) || (in.zeroFrequency && k % 7 == 3));
 		}
@@ -116,10 +116,10 @@ double MaxAbs(const float* values) {
 
 
 void CheckPi() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.5f).Integral(2.0f).OutputLimits(-10.0f, 10.0f).TrackError().FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 1, 2, false, false });
 	CheckSequence(s.output, PidGolden::piOutput, Absolute, "pi");
 	CheckSequence(s.error, PidGolden::piError, Absolute, "pi error");
@@ -127,7 +127,7 @@ void CheckPi() {
 
 
 void CheckPid() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(2.0f)
 			.Integral(1.0f)
@@ -136,7 +136,7 @@ void CheckPid() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 3, 4, false, false });
 	CheckSequence(s.output, PidGolden::pidOutput, Absolute, "pid");
 	CheckSequence(s.error, PidGolden::pidError, Absolute, "pid error");
@@ -144,7 +144,7 @@ void CheckPid() {
 
 
 void CheckIntegratorLimit() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(0.5f)
 			.Integral(3.0f)
@@ -153,7 +153,7 @@ void CheckIntegratorLimit() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -2.0f, 2.0f, -2.0f, 2.0f, 5, 6, false, false });
 	CheckSequence(s.output, PidGolden::integrator_limitOutput, Absolute, "integrator_limit");
 	CheckSequence(s.error, PidGolden::integrator_limitError, Absolute, "integrator_limit error");
@@ -161,7 +161,7 @@ void CheckIntegratorLimit() {
 
 
 void CheckRoll() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(0.2f)
@@ -170,7 +170,7 @@ void CheckRoll() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { 0.0f, 360.0f, 0.0f, 360.0f, 7, 8, false, false });
 	CheckSequence(s.output, PidGolden::rollOutput, Absolute, "roll");
 	CheckSequence(s.error, PidGolden::rollError, Absolute, "roll error");
@@ -178,7 +178,7 @@ void CheckRoll() {
 
 
 void CheckRollDeadZone() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(0.2f)
@@ -188,7 +188,7 @@ void CheckRollDeadZone() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { 10.0f, 370.0f, 10.0f, 370.0f, 9, 10, false, false });
 	CheckSequence(s.output, PidGolden::roll_dead_zoneOutput, Absolute, "roll_dead_zone");
 	CheckSequence(s.error, PidGolden::roll_dead_zoneError, Absolute, "roll_dead_zone error");
@@ -196,7 +196,7 @@ void CheckRollDeadZone() {
 
 
 void CheckRollDeadZoneThrough() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(0.2f)
@@ -206,7 +206,7 @@ void CheckRollDeadZoneThrough() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { 10.0f, 370.0f, 10.0f, 370.0f, 11, 12, false, false });
 	CheckSequence(s.output, PidGolden::roll_dead_zone_throughOutput, Absolute, "roll_dead_zone_through");
 	CheckSequence(s.error, PidGolden::roll_dead_zone_throughError, Absolute, "roll_dead_zone_through error");
@@ -214,7 +214,7 @@ void CheckRollDeadZoneThrough() {
 
 
 void CheckInverted() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(0.5f)
@@ -223,7 +223,7 @@ void CheckInverted() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 13, 14, false, false });
 	CheckSequence(s.output, PidGolden::invertedOutput, Absolute, "inverted");
 	CheckSequence(s.error, PidGolden::invertedError, Absolute, "inverted error");
@@ -231,7 +231,7 @@ void CheckInverted() {
 
 
 void CheckFrozen() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(1.0f)
@@ -240,7 +240,7 @@ void CheckFrozen() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 15, 16, false, true });
 	CheckSequence(s.output, PidGolden::frozenOutput, Absolute, "frozen");
 	CheckSequence(s.error, PidGolden::frozenError, Absolute, "frozen error");
@@ -248,7 +248,7 @@ void CheckFrozen() {
 
 
 void CheckZeroFrequency() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(1.0f)
@@ -257,7 +257,7 @@ void CheckZeroFrequency() {
 			.Freezable()
 			.TrackError();
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 17, 18, true, false });
 	CheckSequence(s.output, PidGolden::zero_frequencyOutput, Absolute, "zero_frequency");
 	CheckSequence(s.error, PidGolden::zero_frequencyError, Absolute, "zero_frequency error");
@@ -265,7 +265,7 @@ void CheckZeroFrequency() {
 
 
 void CheckFilter() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(1.0f)
@@ -275,7 +275,7 @@ void CheckFilter() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 19, 20, false, false });
 
 	double maxError = MaxAbs(PidGolden::filterError);
@@ -301,7 +301,7 @@ void CheckFilter() {
 // The derivative on measurement with the reference at zero: -Kd dy/dt equals the derivative on the error, so the old class's output is
 // reproduced, and the error is the feedback reversed.
 void CheckDerivativeOnMeasurement() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.0f)
 			.Integral(1.0f)
@@ -311,7 +311,7 @@ void CheckDerivativeOnMeasurement() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, 0.0f, 0.0f, 23, 24, false, false });
 	CheckSequence(s.output, PidGolden::derivativeMeasurementOutput, Absolute, "derivative on measurement");
 	for (int k = 0; k < PidGolden::steps; ++k) {
@@ -322,7 +322,7 @@ void CheckDerivativeOnMeasurement() {
 
 // Set-point weights of one (b = 1, c = 1): the proportional term and the derivative source are the plain error, so the PID golden holds.
 void CheckSetpointWeightsOfOne() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(2.0f)
 			.SetpointWeights(1.0f, 1.0f)
@@ -332,7 +332,7 @@ void CheckSetpointWeightsOfOne() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 3, 4, false, false });
 	CheckSequence(s.output, PidGolden::pidOutput, Absolute, "set-point weights of one");
 	CheckSequence(s.error, PidGolden::pidError, Absolute, "set-point weights of one error");
@@ -341,7 +341,7 @@ void CheckSetpointWeightsOfOne() {
 
 // The velocity form of the PID golden gains with D 0.001, unsaturated (see TestPidGolden's tolerance note and PidGolden.h).
 void CheckVelocity() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(2.0f)
 			.Integral(1.0f)
@@ -351,7 +351,7 @@ void CheckVelocity() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 3, 4, false, false });
 	CheckSequence(s.output, PidGolden::velocityOutput, 3e-3, "velocity");
 	CheckSequence(s.error, PidGolden::pidError, Absolute, "velocity error");
@@ -360,7 +360,7 @@ void CheckVelocity() {
 
 // Tracking that is not active: the position form is the PI golden.
 void CheckTrackingInactive() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.Proportional(1.5f)
 			.Integral(2.0f)
@@ -369,7 +369,7 @@ void CheckTrackingInactive() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetTracking(false, 0.0f);
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 1, 2, false, false });
 	CheckSequence(s.output, PidGolden::piOutput, Absolute, "tracking inactive");
@@ -379,7 +379,7 @@ void CheckTrackingInactive() {
 
 // A schedule whose rows hold the golden gains: at any schedule value the gains are those of the PID golden.
 void CheckFlatGainSchedule() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.GainSchedule(PID::Table<float, 2>{{
 				{0.0f, 2.0f, 1.0f, 0.05f},
@@ -389,7 +389,7 @@ void CheckFlatGainSchedule() {
 			.TrackError()
 			.FixedRate(1000);
 	}>;
-	Pid pid;
+	PidController pid;
 	pid.SetScheduleValue(37.0f);
 	Sequences s = Replay(pid, { -5.0f, 5.0f, -5.0f, 5.0f, 3, 4, false, false });
 	CheckSequence(s.output, PidGolden::pidOutput, Absolute, "flat gain schedule");

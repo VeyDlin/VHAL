@@ -46,7 +46,7 @@ enum class USBHidCollection : uint8 {
 struct USBHidFlags {
 	static constexpr uint16 Data = 0x0000;
 	static constexpr uint16 Constant = 0x0001;
-	static constexpr uint16 Array = 0x0000;
+	static constexpr uint16 ArrayFlag = 0x0000;
 	static constexpr uint16 Variable = 0x0002;
 	static constexpr uint16 Absolute = 0x0000;
 	static constexpr uint16 Relative = 0x0004;
@@ -197,7 +197,7 @@ public:
 			.ReportCount(5).ReportSize(1).UsagePage(0x08).UsageMinimum(1).UsageMaximum(5).Output(USBHidFlags::Data | USBHidFlags::Variable)
 			.ReportCount(1).ReportSize(3).Output(USBHidFlags::Constant)
 			.ReportCount(6).ReportSize(8).LogicalMinimum(0).LogicalMaximum(255).UsagePage(0x07).UsageMinimum(0).UsageMaximum(255)
-			.Input(USBHidFlags::Array)
+			.Input(USBHidFlags::ArrayFlag)
 			.EndCollection();
 		return builder;
 	}
@@ -226,7 +226,7 @@ public:
 		USBHidReportBuilder builder;
 		builder.UsagePage(0x0C).Usage(0x01).Collection(USBHidCollection::Application)
 			.LogicalMinimum(0).LogicalMaximum(0x03FF).UsageMinimum(0).UsageMaximum(0x03FF)
-			.ReportSize(16).ReportCount(1).Input(USBHidFlags::Array)
+			.ReportSize(16).ReportCount(1).Input(USBHidFlags::ArrayFlag)
 			.EndCollection();
 		return builder;
 	}

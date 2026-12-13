@@ -59,7 +59,7 @@ void CheckModuleSetIsOrderFree() {
 
 // The schedule: exact at the rows, the midpoint of two rows gives the mean of their gains, and the gain is flat outside the table.
 void CheckScheduleInterpolation() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>()
 			.GainSchedule(PID::Table<float, 3>{{
 				{0.0f, 1.0f, 0.0f, 0.0f},
@@ -69,7 +69,7 @@ void CheckScheduleInterpolation() {
 			.FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	VHAL_CHECK(pid.SetScheduleValue(0.0f) == ResultStatus::ok);
 	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);

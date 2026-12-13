@@ -61,7 +61,7 @@ struct SpeedLoop : ModuleTag<Role::loops, SpeedLoop> {
 };
 
 
-// The speed loop with its controller type, a parameter of the module: SpeedLoop<Pid>(ratio) adds SpeedLoopOf<Pid>, which derives
+// The speed loop with its controller type, a parameter of the module: SpeedLoop<PidController>(ratio) adds SpeedLoopOf<PidController>, which derives
 // from Tag::SpeedLoop, so a loop has at most one speed module (SpeedLoop or SpeedScale).
 template<typename PidType>
 struct SpeedLoopOf : SpeedLoop {

@@ -142,7 +142,7 @@ std::vector<uint8> Pattern(std::size_t count, uint8 seed) {
 
 // The bytes of the array from offset, for count bytes.
 std::vector<uint8> Bytes(const SimSpiNor& chip, uint32 offset, std::size_t count) {
-	std::span<const uint8> array = chip.Array();
+	std::span<const uint8> array = chip.Bytes();
 	return std::vector<uint8>(array.begin() + offset, array.begin() + offset + count);
 }
 
@@ -270,7 +270,7 @@ void TestReadSeesBuffer() {
 	std::vector<uint8> readBack(512, 0);
 	RB_EQ(disk.Read(2, readBack), ResultStatus::ok);
 	RB_EQ(readBack == data, 1);
-	RB_EQ(part.chip.Array()[1024], 0xFF);
+	RB_EQ(part.chip.Bytes()[1024], 0xFF);
 
 	RB_EQ(disk.Sync(), ResultStatus::ok);
 	RB_EQ(Bytes(part.chip, 1024, 512) == data, 1);

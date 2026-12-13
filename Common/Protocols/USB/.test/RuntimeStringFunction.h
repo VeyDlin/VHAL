@@ -11,11 +11,11 @@
 // descriptor {5, 0x24, 0x7F, index, position}. The index byte is at offset 3, as iMACAddress is in the Ethernet functional descriptor.
 // The position byte at offset 4 counts the function's own run-time strings from 0, so a test can tell the descriptors apart.
 //
-// Number sets the bulk endpoints to 0x80 | Number and Number. The other parameters break the rules on purpose, for the error snippets:
+// EndpointNumber sets the bulk endpoints to 0x80 | EndpointNumber and EndpointNumber. The other parameters break the rules on purpose, for the error snippets:
 //   Write      false writes no index at all, so the reserved strings are never referenced
 //   Reference  the position the descriptors pass, so Reference + Count past Count is outside the function
 //   Byte       the value the byte at offset 3 is given as; anything but 0 is refused
-template<std::size_t Count, uint8 Number = 1, bool Write = true, std::size_t Reference = 0, uint8 Byte = 0>
+template<std::size_t Count, uint8 EndpointNumber = 1, bool Write = true, std::size_t Reference = 0, uint8 Byte = 0>
 class RuntimeStringFunction {
 public:
 	constexpr std::size_t InterfaceCount() const {
@@ -32,7 +32,7 @@ public:
 		USBEndpointRequest request;
 		request.type = USBEndpointType::Bulk;
 		request.direction = index == 0 ? USBDirection::In : USBDirection::Out;
-		request.address = index == 0 ? static_cast<uint8>(0x80 | Number) : Number;
+		request.address = index == 0 ? static_cast<uint8>(0x80 | EndpointNumber) : EndpointNumber;
 		request.maxPacketSize = 64;
 		return request;
 	}

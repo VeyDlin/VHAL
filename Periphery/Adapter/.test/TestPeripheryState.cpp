@@ -278,7 +278,7 @@ protected:
 };
 
 
-class FakeDma : public PortLike<DMAAdapter<int>> {
+class FakeDmaAdapter : public PortLike<DMAAdapter<int>> {
 public:
 	void IrqHandler() override { }
 
@@ -302,7 +302,7 @@ protected:
 };
 
 
-class FakeI2c : public PortLike<I2CAdapter<int>> {
+class FakeI2cAdapter : public PortLike<I2CAdapter<int>> {
 public:
 	ResultStatus CheckDevice(uint8, uint16) override {
 		return ResultStatus::ok;
@@ -744,8 +744,8 @@ void TestRngLifecycle() {
 
 
 void TestDmaLifecycle() {
-	FakeDma adapter;
-	FakeDma::Parameters parameters;
+	FakeDmaAdapter adapter;
+	FakeDmaAdapter::Parameters parameters;
 	CheckLifecycle("DMAAdapter", adapter, ResultStatus::ok,
 		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
 		[&]() -> ResultStatus {
@@ -758,8 +758,8 @@ void TestDmaLifecycle() {
 
 
 void TestI2cLifecycle() {
-	FakeI2c adapter;
-	FakeI2c::Parameters parameters;
+	FakeI2cAdapter adapter;
+	FakeI2cAdapter::Parameters parameters;
 	CheckLifecycle("I2CAdapter", adapter, ResultStatus::ok,
 		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
 		[&]() -> ResultStatus { return adapter.Write<uint8, uint8>(0x10, 0x00, 0x55); }

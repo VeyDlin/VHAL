@@ -385,7 +385,7 @@ constexpr std::array<uint8, 30> FixtureMsOs20Set = ToArray(SimDescriptors::MsOs2
 // The rule the fixture device must satisfy, checked at compile time on the builder's own arrays.
 static_assert(FixtureUsb::Device == FixtureDevice, "device descriptor differs from Descriptors.h");
 static_assert(FixtureUsb::Configuration == FixtureConfiguration, "configuration differs from Descriptors.h");
-static_assert(FixtureUsb::Bos == FixtureBos, "BOS differs from Descriptors.h");
+static_assert(FixtureUsb::BosDescriptor == FixtureBos, "BOS differs from Descriptors.h");
 static_assert(FixtureUsb::MsOs20Set == FixtureMsOs20Set, "MS OS 2.0 set differs from Descriptors.h");
 static_assert(FixtureCompositeUsb::Configuration == FixtureComposite, "composite configuration differs from Descriptors.h");
 static_assert(FixtureUsb::Set.bos.size() == 40, "the fixture device has a BOS with the USB 2.0 extension");
@@ -504,7 +504,7 @@ int main() {
 	ExpectBytes("device descriptor", FixtureUsb::Device, SimDescriptors::DeviceDescriptor);
 	ExpectBytes("configuration descriptor", FixtureUsb::Configuration, SimDescriptors::ConfigurationDescriptor);
 	ExpectBytes("composite configuration", FixtureCompositeUsb::Configuration, SimDescriptors::CompositeConfiguration);
-	ExpectBytes("BOS descriptor", FixtureUsb::Bos, SimDescriptors::BosDescriptor);
+	ExpectBytes("BOS descriptor", FixtureUsb::BosDescriptor, SimDescriptors::BosDescriptor);
 	ExpectBytes("MS OS 2.0 set", FixtureUsb::MsOs20Set, SimDescriptors::MsOs20Set);
 
 	// The strings of the fixture: language 0x0409, "Sim", "Bulk", "1", in the order the chain numbered them.
@@ -589,10 +589,10 @@ int main() {
 	std::copy(GuidCompatibleId.begin(), GuidCompatibleId.end(), expectedTwoGuids.begin() + 178);
 	std::copy(GuidPropertyTwo.begin(), GuidPropertyTwo.end(), expectedTwoGuids.begin() + 198);
 	ExpectBytes("two function subsets with GUIDs", TwoWinUsbGuidUsb::MsOs20Set, expectedTwoGuids);
-	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::Bos[2], 0x21);
-	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::Bos[29], 0x4A);
-	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::Bos[30], 0x01);
-	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::Bos[31], 0x42);
+	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::BosDescriptor[2], 0x21);
+	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::BosDescriptor[29], 0x4A);
+	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::BosDescriptor[30], 0x01);
+	SIM_EXPECT_EQ(TwoWinUsbGuidUsb::BosDescriptor[31], 0x42);
 
 	// A device-level set with a GUID property: the header, the compatible ID and the registry property.
 	std::array<uint8, 162> expectedGuidSet{};
@@ -615,7 +615,7 @@ int main() {
 	SIM_EXPECT(stream.OwnsEndpoint(0x04));
 
 	// The extension alone builds a BOS of its capability, with no MS OS 2.0 set and no vendor request.
-	ExpectBytes("USB 2.0 extension BOS", Usb2OnlyUsb::Bos, Usb2OnlyBos);
+	ExpectBytes("USB 2.0 extension BOS", Usb2OnlyUsb::BosDescriptor, Usb2OnlyBos);
 	SIM_EXPECT(Usb2OnlyUsb::MsOs20Set.empty());
 	SIM_EXPECT(Usb2OnlyUsb::Set.vendorRequests.empty());
 	SIM_EXPECT_EQ(Usb2OnlyUsb::Device[2], 0x10);

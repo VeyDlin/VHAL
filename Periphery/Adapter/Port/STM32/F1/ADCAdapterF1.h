@@ -156,14 +156,14 @@ public:
 			ADMA *source = dma;
 			dma->SetOnTransferComplete([this, source]() {
 				if (!source->GetParameters().circularMode) {
-					SetDmaRequest(false);
+					ConfigureDmaRequest(false);
 					DisarmExternalRegularTrigger();
 				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
 			});
 			dma->SetOnError([this]() {
-				SetDmaRequest(false);
+				ConfigureDmaRequest(false);
 				DisarmExternalRegularTrigger();
 				state = ResultStatus::ready;
 				CallError(Error::Overrun);
@@ -178,7 +178,7 @@ public:
 		// Stops the DMA and clears the ADC's request, as ADCAdapterG4 does.
 		if (dma != nullptr) {
 			dma->Stop();
-			SetDmaRequest(false);
+			ConfigureDmaRequest(false);
 		}
 #endif
 		ModifyControlRegisterTwo(ADC_CR2_EXTTRIG, 0U);
@@ -622,7 +622,7 @@ protected:
 
 			// The F1 has one request bit, CR2.DMA, and no DDS bit (RM0008 11.12.3), so the request is set for a normal and a circular DMA
 			// alike. The request is set after the DMA channel is enabled, and the conversion starts as the interrupt path does.
-			SetDmaRequest(true);
+			ConfigureDmaRequest(true);
 			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
 				LL_ADC_REG_StartConversionSWStart(adcHandle);
 			}
@@ -748,7 +748,7 @@ private:
 
 
 	// Sets or clears CR2.DMA through ModifyControlRegisterTwo, so CR2 is not written when the bit does not change (RM0008 11.12.3).
-	void SetDmaRequest(bool enable) {
+	void ConfigureDmaRequest(bool enable) {
 		if (enable) {
 			ModifyControlRegisterTwo(0U, ADC_CR2_DMA);
 		} else {

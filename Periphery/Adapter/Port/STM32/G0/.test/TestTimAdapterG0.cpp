@@ -210,9 +210,9 @@ void TestGetCaptureReadsCaptureRegister() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class TimProbe : public TIMAdapterG0 {
+class TimProbeG0 : public TIMAdapterG0 {
 public:
-	TimProbe(TIM_TypeDef *timer, uint32 busClockHz): TIMAdapterG0(timer, busClockHz) { }
+	TimProbeG0(TIM_TypeDef *timer, uint32 busClockHz): TIMAdapterG0(timer, busClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -227,7 +227,7 @@ size_t resetsSeenByAfterHook = 0;
 // Deinitialization() stops the counter and the interrupts before it resets its own timer. A neighbour timer keeps its registers.
 void TestDeinitializationResetsOnlyItsOwnTimer() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	timer.EnableCounter(true);
 	timer.EnableInterrupt({ TIMAdapterG0::Interrupt::Update, TIMAdapterG0::Interrupt::CaptureCompare2 });
@@ -251,7 +251,7 @@ void TestDeinitializationResetsOnlyItsOwnTimer() {
 // A failing before-hook stops the call with its status: the counter keeps running, and no reset runs.
 void TestFailingBeforeHookLeavesTimerRunning() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	timer.EnableCounter(true);
 	simDeInitCalls.clear();
@@ -269,7 +269,7 @@ void TestFailingBeforeHookLeavesTimerRunning() {
 // The before-hook runs while no reset has happened, and the after-hook runs once the reset is done.
 void TestHooksRunAroundTheReset() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	simDeInitCalls.clear();
 	resetsSeenByBeforeHook = 99;
@@ -292,7 +292,7 @@ void TestHooksRunAroundTheReset() {
 // After the call, the operations that return a status return noInit and leave the timer alone. SetParameters() makes them work again.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	EXPECT(timer.Deinitialization() == ResultStatus::ok);
 

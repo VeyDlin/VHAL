@@ -149,7 +149,7 @@ public:
 		USBBuildExact<USBBuiltParts<Make>.strings.size>(USBBuiltParts<Make>.strings);
 	static constexpr std::array<std::span<const uint8>, USBBuiltParts<Make>.stringCount> StringTable =
 		USBSliceStrings<USBBuiltParts<Make>.stringCount>(StringBytes, USBBuiltParts<Make>.stringOffsets);
-	static constexpr std::array<uint8, USBBuiltParts<Make>.bos.size> Bos = USBBuildExact<USBBuiltParts<Make>.bos.size>(USBBuiltParts<Make>.bos);
+	static constexpr std::array<uint8, USBBuiltParts<Make>.bos.size> BosDescriptor = USBBuildExact<USBBuiltParts<Make>.bos.size>(USBBuiltParts<Make>.bos);
 	static constexpr std::array<uint8, USBBuiltParts<Make>.msOs20Set.size> MsOs20Set =
 		USBBuildExact<USBBuiltParts<Make>.msOs20Set.size>(USBBuiltParts<Make>.msOs20Set);
 	static constexpr std::array<uint8, USBBuiltParts<Make>.webUsbUrl.size> WebUsbUrl =
@@ -185,7 +185,7 @@ public:
 		Device,
 		Configuration,
 		StringTable,
-		Bos,
+		BosDescriptor,
 		VendorRequests,
 		USBBuiltParts<Make>.serialNumberAtRuntime,
 		RuntimeStringIndexes,
@@ -194,7 +194,7 @@ public:
 
 
 	static_assert(USBDeviceClassMatchesConfiguration(Device, Configuration), "the device class does not match the configuration's interface associations");
-	static_assert(USBDeviceBosMatches(Device, Bos), "a device with a BOS announces bcdUSB 0x0201 or later");
+	static_assert(USBDeviceBosMatches(Device, BosDescriptor), "a device with a BOS announces bcdUSB 0x0201 or later");
 	// The static members above are built on first use, so the high-speed rules (an isochronous endpoint is refused) are checked here, in the
 	// class, for any chain that calls HighSpeed(): the forms are built only then.
 	static_assert(USBBuiltParts<Make>.highSpeed ? HighSpeed.configuration.size() != 0 : HighSpeed.configuration.size() == 0, "USB: the high-speed configuration is built");

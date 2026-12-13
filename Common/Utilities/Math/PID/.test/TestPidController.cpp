@@ -13,11 +13,11 @@ namespace {
 // The roll range [10, 20] does not start at zero. Feedback 19 and reference 10 are one step apart across the wrap, so the
 // proportional output is +1.
 void CheckRollRangeNotStartingAtZero() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).CyclicInput(10.0f, 20.0f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetReference(10.0f).SetFeedback(19.0f).Resolve();
 
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-4);
@@ -26,9 +26,9 @@ void CheckRollRangeNotStartingAtZero() {
 
 // One sample on the cyclic range [10, 370] (span 360) with a dead zone that does not go through the connection. Each zone is a type of its
 // own, because the zone is a module of the configuration.
-template<typename Pid>
+template<typename PidController>
 float ErrorOf(float feedback, float reference) {
-	Pid pid;
+	PidController pid;
 	pid.SetReference(reference).SetFeedback(feedback).Resolve();
 	return pid.GetLastError();
 }
@@ -82,11 +82,11 @@ void CheckRollDeadZoneSmallPositiveError() {
 
 // After 1000 steps of an integral-only loop with a limit of 0.5, the output is 0.5.
 void CheckIntegratorLimit() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1.0f).IntegratorLimits(-0.5f, 0.5f).FixedRate(1000);
 	}>;
 
-	Pid pid;
+	PidController pid;
 	for (int step = 0; step < 1000; ++step) {
 		pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	}
@@ -96,11 +96,11 @@ void CheckIntegratorLimit() {
 
 // A sampling frequency of zero has no sampling period, so the output stays finite.
 void CheckZeroFrequencyStaysFinite() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).Integral(0.1f).OutputLimits(-100.0f, 100.0f).VariableRate();
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetSamplingFrequency(1000);
 	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	// A rate of zero is refused, and the rate stays at 1000 Hz: the next call steps.
@@ -115,11 +115,11 @@ void CheckZeroFrequencyStaysFinite() {
 
 // A controller stops with Freezable: while frozen it keeps its output and its last error.
 void CheckZeroFrequencyKeepsOutput() {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<float>().Proportional(1.0f).OutputLimits(-100.0f, 100.0f).TrackError().VariableRate().Freezable();
 	}>;
 
-	Pid pid;
+	PidController pid;
 	pid.SetSamplingFrequency(1000);
 	pid.SetReference(5.0f).SetFeedback(2.0f).Resolve();
 	float before = pid.Get();

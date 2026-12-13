@@ -141,11 +141,11 @@ struct ReferenceBenchDescriptors {
 		BenchProtocol::MsOs20VendorCode,
 		0
 	);
-	static constexpr std::array<uint8, 33> Bos = MakeUSBBosDescriptor(MsOsPlatform);
+	static constexpr std::array<uint8, 33> BosDescriptor = MakeUSBBosDescriptor(MsOsPlatform);
 	static constexpr std::array<USBVendorDescriptor, 1> VendorRequests{
 		MakeMsOs20VendorDescriptor(BenchProtocol::MsOs20VendorCode, MsOsSet)
 	};
-	static constexpr USBDescriptorSet DescriptorSet{ Device, Configuration, Strings, Bos, VendorRequests };
+	static constexpr USBDescriptorSet DescriptorSet{ Device, Configuration, Strings, BosDescriptor, VendorRequests };
 
 
 	// Offsets as in the positional header, so the reference is checked the same way it was before.
@@ -157,7 +157,7 @@ struct ReferenceBenchDescriptors {
 	static_assert(Configuration[27] == BenchProtocol::BulkOutAddress, "the bulk OUT endpoint must be BenchProtocol::BulkOutAddress");
 	static_assert(USBDescriptorRead16(Configuration, 22) == BenchProtocol::BulkPacketSize, "bulk IN packet size must be BenchProtocol::BulkPacketSize");
 	static_assert(USBDescriptorRead16(Configuration, 29) == BenchProtocol::BulkPacketSize, "bulk OUT packet size must be BenchProtocol::BulkPacketSize");
-	static_assert(Bos[31] == BenchProtocol::MsOs20VendorCode, "the BOS must carry BenchProtocol::MsOs20VendorCode");
+	static_assert(BosDescriptor[31] == BenchProtocol::MsOs20VendorCode, "the BOS must carry BenchProtocol::MsOs20VendorCode");
 	static_assert(VendorRequests[0].request == BenchProtocol::MsOs20VendorCode, "the vendor request must be BenchProtocol::MsOs20VendorCode");
 	static_assert(VendorRequests[0].index == USBMsOs20DescriptorIndex, "the MS OS 2.0 descriptor is requested with wIndex 7");
 };
@@ -205,7 +205,7 @@ void CheckBytes() {
 	ExpectBytes("device", BenchUsb::Device, Reference::ReferenceBenchDescriptors::Device);
 	ExpectBytes("configuration", BenchUsb::Configuration, Reference::ReferenceBenchDescriptors::Configuration);
 	ExpectBytes("MS OS 2.0 set", BenchUsb::MsOs20Set, Reference::ReferenceBenchDescriptors::MsOsSet);
-	ExpectBytes("BOS", BenchUsb::Bos, Reference::ReferenceBenchDescriptors::Bos);
+	ExpectBytes("BOS", BenchUsb::BosDescriptor, Reference::ReferenceBenchDescriptors::BosDescriptor);
 	ExpectBytes("vendor request bytes", BenchUsb::VendorRequests[0].bytes, Reference::ReferenceBenchDescriptors::MsOsSet);
 	SIM_EXPECT_EQ(BenchUsb::VendorRequests[0].request, BenchProtocol::MsOs20VendorCode);
 	SIM_EXPECT_EQ(BenchUsb::VendorRequests[0].index, USBMsOs20DescriptorIndex);

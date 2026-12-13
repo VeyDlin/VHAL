@@ -190,8 +190,8 @@ void CheckWinUsbDescriptors() {
 
 	// One interface, so the BOS is present (bcdUSB 0x0210) and holds only the MS OS 2.0 capability: 5 + 28 = 33 bytes.
 	constexpr std::array<uint8, 5> bosHeader = { 5, 0x0F, 33, 0, 1 };
-	SIM_EXPECT_EQ(Usb::Bos.size(), 33);
-	DFU_EXPECT_BYTES(std::span<const uint8>(Usb::Bos).first(5), std::span<const uint8>(bosHeader));
+	SIM_EXPECT_EQ(Usb::BosDescriptor.size(), 33);
+	DFU_EXPECT_BYTES(std::span<const uint8>(Usb::BosDescriptor).first(5), std::span<const uint8>(bosHeader));
 	SIM_EXPECT_EQ(Usb::Device[2], 0x10);
 	SIM_EXPECT_EQ(Usb::Device[3], 0x02);
 

@@ -129,11 +129,11 @@ void TestProgramOnlyClearsBits() {
 
 	Program(chip, 0x100, std::vector<uint8>{ 0xF0 });
 	Settle(3);
-	SIM_EQ(chip.Array()[0x100], 0xF0);
+	SIM_EQ(chip.Bytes()[0x100], 0xF0);
 
 	Program(chip, 0x100, std::vector<uint8>{ 0x0F });
 	Settle(3);
-	SIM_EQ(chip.Array()[0x100], 0x00);
+	SIM_EQ(chip.Bytes()[0x100], 0x00);
 	SIM_EQ(chip.Counters().programs, 2);
 }
 
@@ -151,11 +151,11 @@ void TestPageProgramWraps() {
 	Program(chip, 0xF0, data);
 	Settle(3);
 
-	SIM_EQ(chip.Array()[0xF0], 0x10);
-	SIM_EQ(chip.Array()[0xFF], 0x1F);
-	SIM_EQ(chip.Array()[0x00], 0x20);
-	SIM_EQ(chip.Array()[0x03], 0x23);
-	SIM_EQ(chip.Array()[0x04], 0xFF);
+	SIM_EQ(chip.Bytes()[0xF0], 0x10);
+	SIM_EQ(chip.Bytes()[0xFF], 0x1F);
+	SIM_EQ(chip.Bytes()[0x00], 0x20);
+	SIM_EQ(chip.Bytes()[0x03], 0x23);
+	SIM_EQ(chip.Bytes()[0x04], 0xFF);
 }
 
 
@@ -166,20 +166,20 @@ void TestWriteNeedsEnable() {
 
 	Window(chip, Concat(std::vector<uint8>{ 0x02 }, Concat(Address(0), std::vector<uint8>{ 0x00 })));
 	SIM_EQ(chip.Counters().writeWithoutWel, 1);
-	SIM_EQ(chip.Array()[0], 0xFF);
+	SIM_EQ(chip.Bytes()[0], 0xFF);
 
 	Program(chip, 0, std::vector<uint8>{ 0x00 });
 	Settle(3);
 	SIM_EQ(chip.Counters().writeWithoutWel, 1);
-	SIM_EQ(chip.Array()[0], 0x00);
+	SIM_EQ(chip.Bytes()[0], 0x00);
 
 	Window(chip, Concat(std::vector<uint8>{ 0x02 }, Concat(Address(0), std::vector<uint8>{ 0x55 })));
 	SIM_EQ(chip.Counters().writeWithoutWel, 2);
-	SIM_EQ(chip.Array()[0], 0x00);
+	SIM_EQ(chip.Bytes()[0], 0x00);
 
 	Window(chip, Concat(std::vector<uint8>{ 0x20 }, Address(0)));
 	SIM_EQ(chip.Counters().writeWithoutWel, 3);
-	SIM_EQ(chip.Array()[0], 0x00);
+	SIM_EQ(chip.Bytes()[0], 0x00);
 }
 
 
@@ -240,12 +240,12 @@ void TestEraseAlignment() {
 
 	Erase(chip, 0x20, 0x1001);
 	SIM_EQ(chip.Counters().misalignedErase, 1);
-	SIM_EQ(chip.Array()[0x1000], 0x00);
+	SIM_EQ(chip.Bytes()[0x1000], 0x00);
 
 	Erase(chip, 0x20, 0x1000);
 	Settle(45);
 	SIM_EQ(chip.Counters().misalignedErase, 1);
-	SIM_EQ(chip.Array()[0x1000], 0xFF);
+	SIM_EQ(chip.Bytes()[0x1000], 0xFF);
 }
 
 
@@ -257,21 +257,21 @@ void TestBlockErases() {
 	Program(chip, 0x8000, std::vector<uint8>{ 0x00 });
 	Settle(3);
 	SIM_EQ(chip.Counters().ignoredWhileBusy, 0);
-	SIM_EQ(chip.Array()[0x8000], 0x00);
+	SIM_EQ(chip.Bytes()[0x8000], 0x00);
 
 	Erase(chip, 0x52, 0x8000);
 	Settle(120);
-	SIM_EQ(chip.Array()[0x8000], 0xFF);
-	SIM_EQ(chip.Array()[0xFFFF], 0xFF);
-	SIM_EQ(chip.Array()[0x7FFF], 0x00);
+	SIM_EQ(chip.Bytes()[0x8000], 0xFF);
+	SIM_EQ(chip.Bytes()[0xFFFF], 0xFF);
+	SIM_EQ(chip.Bytes()[0x7FFF], 0x00);
 	SIM_EQ(chip.Counters().block32Erases, 1);
 
 	Program(chip, 0x10000, std::vector<uint8>{ 0x00 });
 	Settle(3);
 	Erase(chip, 0xD8, 0x10000);
 	Settle(150);
-	SIM_EQ(chip.Array()[0x10000], 0xFF);
-	SIM_EQ(chip.Array()[0x1FFFF], 0xFF);
+	SIM_EQ(chip.Bytes()[0x10000], 0xFF);
+	SIM_EQ(chip.Bytes()[0x1FFFF], 0xFF);
 	SIM_EQ(chip.Counters().block64Erases, 1);
 }
 
@@ -288,8 +288,8 @@ void TestChipErase() {
 
 	Settle(40000);
 	SIM_EQ(chip.IsBusy(), 0);
-	SIM_EQ(chip.Array()[0x12345], 0xFF);
-	SIM_EQ(chip.Array()[0x00000], 0xFF);
+	SIM_EQ(chip.Bytes()[0x12345], 0xFF);
+	SIM_EQ(chip.Bytes()[0x00000], 0xFF);
 	SIM_EQ(chip.Counters().chipErases, 1);
 }
 
@@ -303,7 +303,7 @@ void TestIncompleteCommand() {
 	WriteEnable(chip);
 	Window(chip, std::vector<uint8>{ 0x20, 0x00 });
 	SIM_EQ(chip.Counters().incompleteCommand, 1);
-	SIM_EQ(chip.Array()[0], 0x00);
+	SIM_EQ(chip.Bytes()[0], 0x00);
 }
 
 
@@ -427,7 +427,7 @@ void TestFourByteOpcodes() {
 	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x5A })));
 	Settle(3);
 	SIM_EQ(chip.Counters().programs, 1);
-	SIM_EQ(chip.Array()[0x10], 0x5A);
+	SIM_EQ(chip.Bytes()[0x10], 0x5A);
 
 	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
 	std::vector<uint8> data = ReadWindow(chip, Concat(std::vector<uint8>{ 0x13 }, Address4(0x10)), 1);
@@ -446,8 +446,8 @@ void TestDieSelectRoutesAccess() {
 	WriteEnable(chip);
 	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x3C })));
 	Settle(3);
-	SIM_EQ(chip.Array()[(32u * 1024u * 1024u) + 0x10], 0x3C);
-	SIM_EQ(chip.Array()[0x10], 0xFF);
+	SIM_EQ(chip.Bytes()[(32u * 1024u * 1024u) + 0x10], 0x3C);
+	SIM_EQ(chip.Bytes()[0x10], 0xFF);
 
 	WriteEnable(chip);
 	Window(chip, std::vector<uint8>{ 0x66 });
@@ -481,7 +481,7 @@ void TestAccessWithoutDieSelectRefused() {
 	WriteEnable(chip);
 	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x5A })));
 	Settle(3);
-	SIM_EQ(chip.Array()[0x10], 0x5A);
+	SIM_EQ(chip.Bytes()[0x10], 0x5A);
 
 	std::vector<uint8> data(1, 0);
 	std::vector<uint8> read = Concat(std::vector<uint8>{ 0x13 }, Address4(0x10));
@@ -500,7 +500,7 @@ void TestAccessWithoutDieSelectRefused() {
 	ResultStatus programStatus = chip.WriteArray(program.data(), static_cast<uint32>(program.size()));
 	chip.Continuous(false);
 	SIM_EQ(programStatus, ResultStatus::invalidParameter);
-	SIM_EQ(chip.Array()[0x10], 0x5A);
+	SIM_EQ(chip.Bytes()[0x10], 0x5A);
 	SIM_EQ(chip.Counters().programs, 1);
 
 	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
@@ -549,8 +549,8 @@ void TestChipEraseOneDie() {
 	WriteEnable(chip);
 	Window(chip, std::vector<uint8>{ 0xC7 });
 	Settle(40000);
-	SIM_EQ(chip.Array()[0x10], 0xFF);
-	SIM_EQ(chip.Array()[(32u * 1024u * 1024u) + 0x10], 0x00);
+	SIM_EQ(chip.Bytes()[0x10], 0xFF);
+	SIM_EQ(chip.Bytes()[(32u * 1024u * 1024u) + 0x10], 0x00);
 	SIM_EQ(chip.Counters().chipErases, 1);
 }
 
@@ -572,7 +572,7 @@ void TestBlockProtectTop() {
 	Program(chip, 0xC0000, std::vector<uint8>{ 0x00 });
 	Settle(3);
 	SIM_EQ(chip.Counters().protectedWrite, 1);
-	SIM_EQ(chip.Array()[0xC0000], 0xFF);
+	SIM_EQ(chip.Bytes()[0xC0000], 0xFF);
 
 	Erase(chip, 0x20, 0xFF000);
 	SIM_EQ(chip.Counters().protectedWrite, 2);
@@ -581,7 +581,7 @@ void TestBlockProtectTop() {
 	Program(chip, 0xBFFFF, std::vector<uint8>{ 0x00 });
 	Settle(3);
 	SIM_EQ(chip.Counters().protectedWrite, 2);
-	SIM_EQ(chip.Array()[0xBFFFF], 0x00);
+	SIM_EQ(chip.Bytes()[0xBFFFF], 0x00);
 }
 
 
@@ -599,7 +599,7 @@ void TestSectorProtectBottomAndChipErase() {
 	Window(chip, std::vector<uint8>{ 0xC7 });
 	SIM_EQ(chip.Counters().protectedWrite, 2);
 	SIM_EQ(chip.Counters().chipErases, 0);
-	SIM_EQ(chip.Array()[0x1000], 0x00);
+	SIM_EQ(chip.Bytes()[0x1000], 0x00);
 }
 
 

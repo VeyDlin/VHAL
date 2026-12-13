@@ -41,7 +41,7 @@ using Base = GPIOAdapter<FakePort>;
 
 
 // The rules are protected in the base, so the tests reach them through a derived class.
-struct GpioProbe : Base {
+struct GpioTestProbe : Base {
 	using Base::PinIndex;
 	using Base::IsInterruptMode;
 	using Base::IsEventMode;
@@ -52,7 +52,7 @@ struct GpioProbe : Base {
 };
 
 
-using Gpio = GpioProbe;
+using Gpio = GpioTestProbe;
 using Mode = Gpio::Mode;
 
 

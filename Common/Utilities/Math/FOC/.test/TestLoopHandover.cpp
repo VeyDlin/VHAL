@@ -160,7 +160,7 @@ T RunAngleOf(Loop& loop, T& start) {
 // The joined-angle scenario in one direction: the checks (B), (C) and (D).
 template<typename T>
 void JoinChecks(const char* name, double direction) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
 	}>;
 	using Current = PID::Controller<+[] {
@@ -173,7 +173,7 @@ void JoinChecks(const char* name, double direction) {
 			.Handover(HandoverTestConfig())
 			.CurrentSense()
 			.template CurrentLoop<Current, Current>()
-			.template SpeedLoop<Pid>(speedRatio)
+			.template SpeedLoop<PidController>(speedRatio)
 			.Decoupling(0.001, 0.0015, 0.005, 20000.0, 24.0)
 			.SinePwm();
 	}>;
@@ -343,7 +343,7 @@ void ExpectIdle(const char* name, Loop& loop);
 // (E) A stationary run source: the rule never holds, the loop fails at its timeout, stops, and restores the user's references.
 template<typename T>
 void TimeoutChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
 	}>;
 	using Current = PID::Controller<+[] {
@@ -356,7 +356,7 @@ void TimeoutChecks(const char* name) {
 			.Handover(HandoverTestConfig())
 			.CurrentSense()
 			.template CurrentLoop<Current, Current>()
-			.template SpeedLoop<Pid>(speedRatio)
+			.template SpeedLoop<PidController>(speedRatio)
 			.SinePwm();
 	}>;
 	using CurrentTag = typename Drive::Config::template Found<FOC::Tag::CurrentLoop>;
@@ -408,7 +408,7 @@ void TimeoutChecks(const char* name) {
 // (F) The refusals of StartHandover, and that a refusal leaves the procedure as it was.
 template<typename T>
 void RefusalChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
 	}>;
 	using Current = PID::Controller<+[] {
@@ -421,7 +421,7 @@ void RefusalChecks(const char* name) {
 			.Handover(HandoverTestConfig())
 			.CurrentSense()
 			.template CurrentLoop<Current, Current>()
-			.template SpeedLoop<Pid>(speedRatio)
+			.template SpeedLoop<PidController>(speedRatio)
 			.SinePwm();
 	}>;
 
@@ -510,7 +510,7 @@ void ExpectIdle(const char* name, Loop& loop) {
 // The phases: StartHandover is accepted when idle and refused as busy in starting, joining and running; Stop and Start go to idle.
 template<typename T>
 void PhaseChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
 	}>;
 	using Current = PID::Controller<+[] {
@@ -523,7 +523,7 @@ void PhaseChecks(const char* name) {
 			.Handover(HandoverTestConfig())
 			.CurrentSense()
 			.template CurrentLoop<Current, Current>()
-			.template SpeedLoop<Pid>(speedRatio)
+			.template SpeedLoop<PidController>(speedRatio)
 			.SinePwm();
 	}>;
 
@@ -577,7 +577,7 @@ void PhaseChecks(const char* name) {
 // angle of it is non-finite.
 template<typename T>
 void HaltGapChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
 	}>;
 	using Current = PID::Controller<+[] {
@@ -590,7 +590,7 @@ void HaltGapChecks(const char* name) {
 			.Handover(HandoverTestConfig())
 			.CurrentSense()
 			.template CurrentLoop<Current, Current>()
-			.template SpeedLoop<Pid>(speedRatio)
+			.template SpeedLoop<PidController>(speedRatio)
 			.SinePwm();
 	}>;
 
@@ -693,7 +693,7 @@ void SensorlessReadinessChecks(const char* name) {
 // restarts the procedure from idle). After a failure the loop is stopped, so the refusal holds there too; Start then accepts the request.
 template<typename T>
 void StoppedStartChecks(const char* name) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
 	}>;
 	using Current = PID::Controller<+[] {
@@ -706,7 +706,7 @@ void StoppedStartChecks(const char* name) {
 			.Handover(HandoverTestConfig())
 			.CurrentSense()
 			.template CurrentLoop<Current, Current>()
-			.template SpeedLoop<Pid>(speedRatio)
+			.template SpeedLoop<PidController>(speedRatio)
 			.SinePwm();
 	}>;
 

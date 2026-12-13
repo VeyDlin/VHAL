@@ -176,7 +176,7 @@ public:
 	}
 
 
-	std::span<const uint8> Array() const {
+	std::span<const uint8> Bytes() const {
 		return std::span<const uint8>(array.data(), array.size());
 	}
 

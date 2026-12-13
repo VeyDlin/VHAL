@@ -30,7 +30,7 @@ double Q(double value) {
 
 // One LSB of T at 1 (the float epsilon for float).
 template<typename T>
-double Lsb() {
+double OneLsb() {
 	if constexpr (std::is_floating_point_v<T>) {
 		return static_cast<double>(std::numeric_limits<T>::epsilon());
 	} else {
@@ -70,7 +70,7 @@ void SpeedChecks(const char* name, double bound, double baseFrequency, double ra
 	double maxRpmProduct = 0;
 	// One differentiator step of one angle LSB, which is the quantum of the speed. The mean over the settled half averages
 	// the rounding of the angle, so it stays within one such step of rate / fb.
-	double settledTolerance = FOCCheck::ToDouble(calc.K1) * Lsb<T>();
+	double settledTolerance = FOCCheck::ToDouble(calc.K1) * OneLsb<T>();
 	double sumSpeed = 0;
 	int settledCount = 0;
 	for (int k = 0; k < steps; k++) {

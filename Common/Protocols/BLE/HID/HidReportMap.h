@@ -35,7 +35,7 @@ struct HidReportItems {
 			.ReportCount(5).ReportSize(1).UsagePage(0x08).UsageMinimum(1).UsageMaximum(5).Output(USBHidFlags::Data | USBHidFlags::Variable)
 			.ReportCount(1).ReportSize(3).Output(USBHidFlags::Constant)
 			.ReportCount(6).ReportSize(8).LogicalMinimum(0).LogicalMaximum(255).UsagePage(0x07).UsageMinimum(0).UsageMaximum(255)
-			.Input(USBHidFlags::Array)
+			.Input(USBHidFlags::ArrayFlag)
 			.EndCollection();
 		return builder;
 	}
@@ -61,7 +61,7 @@ struct HidReportItems {
 		builder.UsagePage(0x0C).Usage(0x01).Collection(USBHidCollection::Application)
 			.ReportId(HidReportIds::consumerControl)
 			.LogicalMinimum(0).LogicalMaximum(0x03FF).UsageMinimum(0).UsageMaximum(0x03FF)
-			.ReportSize(16).ReportCount(1).Input(USBHidFlags::Array)
+			.ReportSize(16).ReportCount(1).Input(USBHidFlags::ArrayFlag)
 			.EndCollection();
 		return builder;
 	}

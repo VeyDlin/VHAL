@@ -76,7 +76,7 @@ static_assert(USBDescriptorRead16(VubPsramF411Usb::Configuration, 95) == 64, "th
 
 // The MS OS 2.0 vendor code is in the BOS, at 5 + 20 + 6 = 31. The vendor bulk interface's WinUSB binding is the one request of the set,
 // answered with wIndex 7.
-static_assert(VubPsramF411Usb::Bos[31] == DemoProducts::VubPsramF411MsOs20VendorCode, "the BOS must carry the MS OS 2.0 vendor code");
+static_assert(VubPsramF411Usb::BosDescriptor[31] == DemoProducts::VubPsramF411MsOs20VendorCode, "the BOS must carry the MS OS 2.0 vendor code");
 static_assert(VubPsramF411Usb::VendorRequests.size() == 1, "one vendor request, the MS OS 2.0 descriptor");
 static_assert(
 	VubPsramF411Usb::VendorRequests[0].request == DemoProducts::VubPsramF411MsOs20VendorCode,

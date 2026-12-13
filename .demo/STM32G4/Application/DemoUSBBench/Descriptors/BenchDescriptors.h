@@ -48,7 +48,7 @@ static_assert(USBDescriptorRead16(BenchUsb::Configuration, 22) == BenchProtocol:
 static_assert(USBDescriptorRead16(BenchUsb::Configuration, 29) == BenchProtocol::BulkPacketSize, "bulk OUT packet size must be BenchProtocol::BulkPacketSize");
 // The MS OS 2.0 vendor code is in the BOS: 5 bytes of BOS header, then 20 bytes of platform capability header and UUID, then 8
 // bytes of its data (dwWindowsVersion, wMSOSDescriptorSetTotalLength, bMS_VendorCode, bAltEnumCode). bMS_VendorCode is at 5 + 20 + 6 = 31.
-static_assert(BenchUsb::Bos[31] == BenchProtocol::MsOs20VendorCode, "the BOS must carry BenchProtocol::MsOs20VendorCode");
+static_assert(BenchUsb::BosDescriptor[31] == BenchProtocol::MsOs20VendorCode, "the BOS must carry BenchProtocol::MsOs20VendorCode");
 static_assert(BenchUsb::VendorRequests.size() == 1, "one vendor request, the MS OS 2.0 descriptor");
 static_assert(BenchUsb::VendorRequests[0].request == BenchProtocol::MsOs20VendorCode, "the vendor request must be BenchProtocol::MsOs20VendorCode");
 static_assert(BenchUsb::VendorRequests[0].index == USBMsOs20DescriptorIndex, "the MS OS 2.0 descriptor is requested with wIndex 7");

@@ -5,12 +5,12 @@
 
 
 // An IQ controller takes a run-time integral gain as a float: a double is refused at the requires clause of SetIntegral.
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).FixedRate(1000);
 }>;
 
 int main() {
-	Pid controller;
+	PidController controller;
 	controller.SetIntegral(0.5);
 	return 0;
 }

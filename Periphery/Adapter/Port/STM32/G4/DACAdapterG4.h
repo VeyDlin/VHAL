@@ -258,7 +258,7 @@ private:
 		}
 
 		return dma->CheckPeripheral(
-			DmaRequest(),
+			DmaRequestLine(),
 			ADMA::Direction::MemoryToPeripheral,
 			ADMA::DataWidth::B16
 		);
@@ -266,7 +266,7 @@ private:
 
 
 	// A request no DMAMUX entry carries, so the check refuses a DAC instance that has no entry in this table.
-	uint32 DmaRequest() const {
+	uint32 DmaRequestLine() const {
 		if (dacHandle == DAC1) {
 			return dacChannel == 1
 				? ADMA::Peripheral::Dac1Channel1.Get()

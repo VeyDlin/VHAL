@@ -204,11 +204,11 @@ void MtpaTickChecks(const char* label) {
 // A loop with the Mtpa option, the q reference set, and the duties and the readout of one tick.
 template<RealType T>
 void MtpaTickLoop(T iqReference, FOC::LoopOut<T>& out, bool& limited) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>().Mtpa(0.1, 0.02, 0.03)
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>().Mtpa(0.1, 0.02, 0.03)
 			.SinePwm();
 	}>;
 	Drive drive;
@@ -221,11 +221,11 @@ void MtpaTickLoop(T iqReference, FOC::LoopOut<T>& out, bool& limited) {
 // A loop with the current loop and no Mtpa, given the d and q references: the duties of one tick.
 template<RealType T>
 FOC::LoopOut<T> PlainLoopDuties(T idReference, T iqReference) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>().SinePwm();
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>().SinePwm();
 	}>;
 	Drive drive;
 	drive.SetMechanicalAngle(T(0)).SetCurrentReference(idReference, iqReference).SetPhaseCurrents(T(0), T(0)).Resolve();
@@ -269,11 +269,11 @@ void MtpaLoopChecks(const char* label) {
 // A loop whose id goes beyond the range: the readout is true for an IQ and false for a float, and it is cleared by a stopped tick.
 template<RealType T>
 void MtpaLimitedChecks(const char* label) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>().Mtpa(-1.2, 0.02, 0.03)
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>().Mtpa(-1.2, 0.02, 0.03)
 			.SinePwm();
 	}>;
 	Drive drive;
@@ -299,11 +299,11 @@ void MtpaLimitedChecks(const char* label) {
 // Bound 4 eps |c| (see the comment at the top).
 template<RealType T>
 void MtpaDecouplingChecks(const char* label) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).Mtpa().SinePwm();
 	}>;
 	Drive drive;
@@ -316,7 +316,7 @@ void MtpaDecouplingChecks(const char* label) {
 	// The three coefficients share the scale 2 pi fs / Vbus, which cancels, so Mtpa() gives the constant of Mtpa(psi, Ld, Lq). Each value
 	// is rounded once from a double within a few 1e-16 of 1.0, which rounds to 1.0 in both types: the bound is 0.
 	using Explicit = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Mtpa(motorPsi, motorLd, motorLq).SinePwm();
 	}>;
 	Explicit explicitDrive;
@@ -331,15 +331,15 @@ void MtpaDecouplingChecks(const char* label) {
 // reference of the formula clamped to the d bound) on a plain loop give the same duties.
 template<RealType T>
 void MtpaFieldWeakeningChecks(const char* label) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using WithMtpa = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).Mtpa().FieldWeakening().SinePwm();
 	}>;
 	using Plain = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SinePwm();
 	}>;
 	WithMtpa withMtpa;
@@ -539,11 +539,11 @@ void FieldWeakeningCase(const char* label) {
 // A loop with the Decoupling and FieldWeakening options. The speed is 0.01 turns per tick (the mechanical step 0.0025 at 4 pole pairs).
 template<RealType T>
 void FieldWeakeningLoopChecks(const char* label) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SinePwm();
 	}>;
 	Drive drive;
@@ -581,11 +581,11 @@ void FieldWeakeningLoopChecks(const char* label) {
 // exactly (a term 0.25 (crossQd 0 + crossPsi) = 6.5 would saturate the voltage). The limited flag reads false after the non-finite tick.
 void NonFiniteGapChecks() {
 	using T = float;
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SinePwm();
 	}>;
 	// The limited flag: a tick at speed 0.01 turns with iq 3 A is limited, and the non-finite tick after it reads false.
@@ -655,11 +655,11 @@ void WideCentreChecks() {
 	bool limited = FOC::FieldWeakeningApply<T>(bounds, id, iq);
 	FOCCheck::Expect(limited && iq == bounds.iqLimit && id == T(0), "IQ24: the q reference is clamped and the d reference kept", __LINE__);
 
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(8e-6, 1e-5, 0.02, 20000.0, 24.0).FieldWeakening().SinePwm();
 	}>;
 	Drive drive;
@@ -674,11 +674,11 @@ void WideCentreChecks() {
 // The limit of the space vector modulator: its linear range is 1/sqrt3 (0.57735), so 0.577 is accepted and 0.58 is refused.
 template<RealType T>
 void SpaceVectorLimitChecks(const char* label) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SpaceVector();
 	}>;
 	Drive drive;
@@ -694,11 +694,11 @@ void SpaceVectorLimitChecks(const char* label) {
 // have no speed: no bound applies and the decoupling adds no term, so the duties are 0.5 exactly.
 template<RealType T>
 void FieldWeakeningFirstTickChecks(const char* label) {
-	using Pid = PID::Controller<+[] {
+	using PidController = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
 	using Drive = FOC::Loop<+[] {
-		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<PidController, PidController>()
 			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SinePwm();
 	}>;
 	Drive drive;

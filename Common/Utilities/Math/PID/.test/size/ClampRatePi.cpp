@@ -2,7 +2,7 @@
 
 
 // A PI with an integrator limit, output limits and an output rate limit, at a fixed rate: the shape of a current loop.
-using Pid = PID::Controller<+[] {
+using PidController = PID::Controller<+[] {
 	return PID::Builder<float>()
 		.Proportional(5.0f)
 		.Integral(500.0f)
@@ -13,7 +13,7 @@ using Pid = PID::Controller<+[] {
 }>;
 
 
-Pid pid;
+PidController pid;
 
 
 int SizeRun(int step) {
