@@ -37,6 +37,9 @@ public:
 	// The session is kept across a close with Clean Session 0 (ClientSessionStore.h, rule 7).
 	static constexpr bool keepsSession = true;
 
+	// The number of inbound QoS 2 identifiers the store holds. A 5.0 client sends it as its Receive Maximum (MQTT 5.0 section 3.1.2.11.3).
+	static constexpr std::size_t inboundCapacity = InboundCount;
+
 
 private:
 	// One outbound entry with its copies. A slot below outboundCount is in use, and the slots above it are free.

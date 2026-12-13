@@ -47,6 +47,37 @@ static constexpr auto buildEveryModuleOn = +[] {
 };
 
 
+// The MQTT 5.0 client (Version5()): each build of the list above with the 5.0 version, and one with the 5.0 members that the 3.1.1 builds do not
+// have (AssignedIdentifierLength, which the server's Client Identifier is copied into). Each member behind a requires clause (GetServerLimits,
+// GetLastReasonCode, Disconnect(reason)) is instantiated with the 5.0 client, and the 3.1.1 client above has none of them.
+static constexpr auto buildVersion5EveryModuleOff = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().Clock<&InstantiationNowMs>();
+};
+
+static constexpr auto buildVersion5Subscriptions = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().Subscriptions(4U).Clock<&InstantiationNowMs>();
+};
+
+static constexpr auto buildVersion5QualityOne = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
+		.Clock<&InstantiationNowMs>();
+};
+
+static constexpr auto buildVersion5QualityTwoStore = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.SessionStore<Mqtt::MemorySessionStore<4U, 4U, 64U, 64U>>().Clock<&InstantiationNowMs>();
+};
+
+static constexpr auto buildVersion5Reconnect = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().Reconnect().Clock<&InstantiationNowMs>();
+};
+
+static constexpr auto buildVersion5EveryModuleOn = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().Subscriptions(4U).QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.SessionStore<Mqtt::MemorySessionStore<4U, 4U, 64U, 64U>>().Reconnect().AssignedIdentifierLength(32U).Clock<&InstantiationNowMs>();
+};
+
+
 template class Mqtt::Client<buildEveryModuleOff>;
 template class Mqtt::Client<buildSubscriptionsOnly>;
 template class Mqtt::Client<buildQualityOneOnly>;
@@ -54,11 +85,23 @@ template class Mqtt::Client<buildQualityTwoOnly>;
 template class Mqtt::Client<buildSessionStoreWithQualityOne>;
 template class Mqtt::Client<buildReconnectOnly>;
 template class Mqtt::Client<buildEveryModuleOn>;
+template class Mqtt::Client<buildVersion5EveryModuleOff>;
+template class Mqtt::Client<buildVersion5Subscriptions>;
+template class Mqtt::Client<buildVersion5QualityOne>;
+template class Mqtt::Client<buildVersion5QualityTwoStore>;
+template class Mqtt::Client<buildVersion5Reconnect>;
+template class Mqtt::Client<buildVersion5EveryModuleOn>;
 
 
 int main() {
 	FakeTransport transport;
 	Mqtt::Client<buildEveryModuleOff> client(transport);
 	VHAL_CHECK(!client.IsConnected());
+
+	FakeTransport version5Transport;
+	Mqtt::Client<buildVersion5EveryModuleOn> version5Client(version5Transport);
+	VHAL_CHECK(!version5Client.IsConnected());
+	VHAL_CHECK(version5Client.GetLastReasonCode() == Mqtt::Version5::ReasonCode::Success);
+	VHAL_CHECK(version5Client.GetServerLimits().receiveMaximum == 65535U);
 	return VhalCheck::Finish("TestClientInstantiation");
 }

@@ -92,6 +92,30 @@ struct FixedHeader {
 	}
 
 
+	// The fixed header of MQTT 5.0 (sections 2.1.2 and 2.1.3): the types and flags of MQTT 3.1.1, with type 15 (AUTH, section 3.15) allowed at flags
+	// 0. A bad type or flags, and a Remaining Length above MaxVariableByteInteger, are refused as Decode refuses them, with invalidData for the
+	// first two (MQTT 5.0 section 2.1.3, a Malformed Packet) and outOfRange for the length. Decode keeps refusing Version5 with notSupported, so the
+	// receiver of a 5.0 client calls this instead (PacketReceiver with acceptVersion5).
+	static Result<FixedHeader> DecodeVersion5(uint8 firstByte, uint32 remainingLength) {
+		if (remainingLength > MaxVariableByteInteger) {
+			return ResultStatus::outOfRange;
+		}
+
+		uint8 typeValue = static_cast<uint8>(firstByte >> 4U);
+		uint8 flags = static_cast<uint8>(firstByte & 0x0FU);
+		if (typeValue == 0U) {
+			return ResultStatus::invalidData;
+		}
+
+		PacketType type = static_cast<PacketType>(typeValue);
+		if (!IsValidFlags(type, flags)) {
+			return ResultStatus::invalidData;
+		}
+
+		return FixedHeader{ type, flags, remainingLength };
+	}
+
+
 	// Writes the first byte and the Remaining Length. The type must not be 0, the flags must fit in four bits and match the flags table,
 	// and the Remaining Length must not be above MaxVariableByteInteger: otherwise the call returns invalidData or outOfRange and
 	// writes nothing. When the whole header does not fit in the writer, it returns bufferOverflow and writes nothing.

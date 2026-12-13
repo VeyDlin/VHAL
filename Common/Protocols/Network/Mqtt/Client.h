@@ -16,6 +16,14 @@
 // module off it keeps none of it, and it has no connection handler. A server with no session gets the subscriptions again (MQTT 3.1.1 section
 // 3.2.2.2), and a server that resumed the session gets none, because it kept them.
 //
+// The MQTT 5.0 client is the choice of Version5() (ClientBuilder.h), made at compile time (MQTT 5.0 sections 3.1 to 3.14 and 4.1 to 4.13 for the
+// parts it builds). A client built without it has none of this code: its packets are the 3.1.1 packets, and its size is pinned. With it, every
+// packet that the client sends or reads is the Version5 packet of its kind, and the 3.1.1 branches are not compiled. The 5.0 members (the connect
+// properties of ConnectOptions, the properties of the will, the server limits, the last Reason Code and the assigned Client Identifier buffer) are
+// [[no_unique_address]] empty storage in a 3.1.1 client. The server's limits are enforced on what the client sends and on what it receives. A
+// refusal in CONNACK is a Connect that fails with the status of its Reason Code, and a server DISCONNECT closes the connection with its reason kept.
+// The topic aliases, the subscription identifiers and the enhanced authentication are not built yet.
+//
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
 // one task drives every call, as WebSocketClient is driven. It has no task of its own, so it runs with or without an RTOS. Time comes
@@ -45,6 +53,11 @@
 #include <Protocols/Network/Mqtt/SubscriptionTable.h>
 #include <Protocols/Network/Mqtt/Topic.h>
 #include <Protocols/Network/Mqtt/Transport.h>
+#include <Protocols/Network/Mqtt/Version5/ConnectPackets.h>
+#include <Protocols/Network/Mqtt/Version5/PublishPackets.h>
+#include <Protocols/Network/Mqtt/Version5/Properties.h>
+#include <Protocols/Network/Mqtt/Version5/ReasonCode.h>
+#include <Protocols/Network/Mqtt/Version5/SubscribePackets.h>
 #include <System/System.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/DataTypes.h>
@@ -72,6 +85,34 @@ enum class ConnectionEvent : uint8 {
 	Lost,
 	Attempt
 };
+
+
+// The empty member that a 5.0-only member is when the client is built for MQTT 3.1.1. [[no_unique_address]] makes it take no space.
+struct Empty {
+};
+
+
+// A member that exists only in a client built for MQTT 5.0 (Version5() in the builder). Under 3.1.1 it is an empty class, so the 3.1.1 client
+// keeps its size. The type is a template argument, so each member of this kind has its own empty class, and they do not share an address.
+template <typename Type, bool built>
+struct Version5Field {
+	Type value{};
+};
+
+
+template <typename Type>
+struct Version5Field<Type, false> {
+};
+
+
+// True when the builder chooses MQTT 5.0. A class member declared before the class's own version constant can ask it through this.
+template <auto build>
+inline constexpr bool buildsVersion5 = build().GetSettings().protocolVersion == ProtocolVersion::Version5;
+
+
+// The Will of a client built by build: a 5.0 client keeps the Will Properties too, and a 3.1.1 client keeps the MQTT 3.1.1 Will.
+template <auto build>
+using ClientWill = std::conditional_t<buildsVersion5<build>, Version5::WillWithProperties, Will>;
 
 
 // The connection handler of the reconnect module (see Client::SetConnectionHandler). With the module off it has no member.
@@ -121,7 +162,37 @@ struct DeliveryHandlerField<HandlerType, false> {
 template <auto build>
 class Client {
 public:
-	// The arguments of Connect. The will comes with a later part.
+	// A User Property of MQTT 5.0 (section 2.2.2.2): a name and a value. The views must stay valid during the call that gives them.
+	using UserProperty = Version5::StringPair;
+
+
+	// The MQTT 5.0 properties of CONNECT that the client sets (section 3.1.2.11). The defaults are the spec's: a Session Expiry Interval of 0, which
+	// ends the session with the network connection (MQTT-3.1.2-23); Request Problem Information 1; and Request Response Information 0. Only the
+	// ConnectOptions of a 5.0 client holds them (see the properties member there).
+	struct ConnectProperties {
+		uint32 sessionExpiryIntervalSeconds = 0U;
+		bool requestProblemInformation = true;
+		bool requestResponseInformation = false;
+		std::span<const UserProperty> userProperties;
+	};
+
+
+	// The limits that the server gives in its CONNACK (MQTT 5.0 section 3.2.2.3), each with the spec's default when the server does not give it.
+	// The client enforces them in Publish, Subscribe and the receive path (see the Version 5.0 section of the wiki). GetServerLimits() returns them.
+	struct ServerLimits {
+		uint16 receiveMaximum = 65535U;
+		QualityOfService maximumQualityOfService = QualityOfService::ExactlyOnce;
+		bool retainAvailable = true;
+		std::optional<uint32> maximumPacketSize;
+		uint16 topicAliasMaximum = 0U;
+		bool wildcardSubscriptionAvailable = true;
+		bool subscriptionIdentifiersAvailable = true;
+		bool sharedSubscriptionAvailable = true;
+		std::optional<uint16> serverKeepAliveSeconds;
+	};
+
+
+	// The arguments of Connect. The Will is the MQTT 3.1.1 Will, or the Will with its Will Properties in a client built for MQTT 5.0.
 	struct ConnectOptions {
 		// The Client Identifier (MQTT 3.1.3.1). Its bytes must be a UTF-8 string of at most 65535 bytes, or Connect returns invalidData.
 		std::string_view clientIdentifier;
@@ -138,10 +209,13 @@ public:
 		// The Will Message that the server publishes when the connection ends without a DISCONNECT (MQTT 3.1.2.5). Its views must stay valid
 		// during Connect only: the CONNECT carries a copy. Its QoS is the server's delivery QoS and does not need the client's QoS module.
 		// The whole CONNECT must fit MaxPacketSize, or Connect returns the Writer's error.
-		std::optional<Will> will;
+		std::optional<ClientWill<build>> will;
 
 		// How long Connect waits for the CONNACK, in milliseconds.
 		uint32 timeoutMs = 5000U;
+
+		// The MQTT 5.0 connect properties (ConnectProperties). Under 3.1.1 this is an empty class, which takes no space.
+		[[no_unique_address]] std::conditional_t<buildsVersion5<build>, ConnectProperties, Empty> properties{};
 	};
 
 
@@ -212,10 +286,20 @@ private:
 	static_assert(ClientSessionStore<SessionStoreType>, "MQTT: the session store must satisfy Mqtt::ClientSessionStore");
 
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
-	static constexpr ProtocolVersion version = ProtocolVersion::Version311;
+	// The MQTT version of the client, from the builder (Version5()). Version311 by default. Every 5.0 code is under an if constexpr on version5.
+	static constexpr ProtocolVersion version = settings.protocolVersion;
+	static constexpr bool version5 = version == ProtocolVersion::Version5;
+	static constexpr std::size_t assignedIdentifierLength = settings.assignedIdentifierLength;
 
 	// One subscription slot of the table, with its handler and its filter.
 	using SlotType = SubscriptionSlot<HandlerType, subscriptionMaxFilterLength, reconnectBuilt>;
+
+	// The Client Identifier that the server assigned in its CONNACK (MQTT 5.0 section 3.2.2.3.7), copied into the buffer that the builder sized. The
+	// client keeps it, so the next connect and the session identity use it. A 5.0 client only.
+	struct AssignedIdentifier {
+		std::array<char, assignedIdentifierLength> bytes{};
+		std::size_t size = 0U;
+	};
 
 	// The transport the client drives. It is not owned: the caller keeps it for the life of the client.
 	TransportType& transport;
@@ -224,7 +308,7 @@ private:
 	// such a message is dropped.
 	HandlerType messageHandler;
 
-	PacketReceiver<maxPacketSize> receiver;
+	PacketReceiver<maxPacketSize, version5> receiver;
 	std::array<uint8, maxPacketSize> sendBuffer{};
 
 	bool connected = false;
@@ -261,6 +345,14 @@ private:
 	// The connection handler of the reconnect module, and the arguments of the last Connect that it keeps. With the module off both are empty.
 	[[no_unique_address]] ConnectionHandlerField<ConnectionHandlerType, reconnectBuilt> connectionHandler{};
 	[[no_unique_address]] ReconnectField<ConnectOptions, reconnectBuilt> reconnection{};
+
+	// The MQTT 5.0 state of the connection (see the header): the server's limits from its CONNACK, the reason code of the last packet that carried
+	// one, and the Client Identifier that the server assigned. Each one is empty under 3.1.1.
+	[[no_unique_address]] Version5Field<ServerLimits, version5> serverLimits{};
+	[[no_unique_address]] Version5Field<Version5::ReasonCode, version5> lastReasonCode{};
+	[[no_unique_address]] Version5Field<AssignedIdentifier, version5> assignedIdentifier{};
+	// True while a close is the reply to a DISCONNECT of the server, which needs no DISCONNECT of the client (MQTT 5.0 section 3.14.4).
+	[[no_unique_address]] Version5Field<bool, version5> serverDisconnecting{};
 
 
 public:
@@ -339,6 +431,10 @@ public:
 			return ResultStatus::noConnection;
 		}
 
+		if constexpr (version5) {
+			return PublishVersion5(topic, payload, retain);
+		}
+
 		PublishPacket packet;
 		packet.topic = topic;
 		packet.payload = payload;
@@ -383,6 +479,19 @@ public:
 
 		if (static_cast<uint8>(options.quality) > static_cast<uint8>(highestQuality)) {
 			return ResultStatus::notSupported;
+		}
+
+		// Under MQTT 5.0 the server's Maximum QoS and Retain Available refuse a PUBLISH before anything is sent (MQTT-3.2.2-11, MQTT-3.2.2-14).
+		if constexpr (version5) {
+			ResultStatus limitStatus = CheckServerQuality(options.quality);
+			if (limitStatus != ResultStatus::ok) {
+				return limitStatus;
+			}
+
+			limitStatus = CheckServerRetain(options.retain);
+			if (limitStatus != ResultStatus::ok) {
+				return limitStatus;
+			}
 		}
 
 		if (options.quality == QualityOfService::AtMostOnce) {
@@ -596,6 +705,14 @@ public:
 			return ResultStatus::notSupported;
 		}
 
+		// A wildcard or a shared filter that the server does not support is refused before anything is sent (MQTT 5.0 sections 3.2.2.3.11 and 3.2.2.3.13).
+		if constexpr (version5) {
+			ResultStatus filterStatus = CheckFilter(filter);
+			if (filterStatus != ResultStatus::ok) {
+				return filterStatus;
+			}
+		}
+
 		// A repeated filter takes its own slot again, so its handler is replaced (MQTT 3.1.1 section 3.8.4).
 		SlotType* slot = subscriptions.FindFilter(filter);
 		if (slot == nullptr) {
@@ -645,11 +762,49 @@ public:
 			return ResultStatus::notFound;
 		}
 
+		if constexpr (version5) {
+			return UnsubscribeVersion5(slot, timeoutMs);
+		}
+
 		uint16 identifier = TakePacketIdentifier();
 		std::array<std::string_view, 1> filters{ slot->Filter() };
 		UnsubscribePacket packet{ identifier, TopicFilterList(std::span<const std::string_view>(filters)) };
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		ResultStatus status = packet.Encode(version, writer);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = WaitForAcknowledgement(PacketType::UnsubscribeAcknowledge, identifier, timeoutMs);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		slot->active = false;
+		return ResultStatus::ok;
+	}
+
+
+	// The UNSUBSCRIBE of MQTT 5.0 for a slot that is found: the packet must fit the server's Maximum Packet Size (MQTT-3.2.2-15). The rest is the same
+	// as Unsubscribe of 3.1.1: the slot stays active until the UNSUBACK arrives.
+	ResultStatus UnsubscribeVersion5(SlotType* slot, uint32 timeoutMs) requires version5 && subscriptionsBuilt {
+		uint16 identifier = TakePacketIdentifier();
+		std::array<std::string_view, 1> filters{ slot->Filter() };
+		Version5::UnsubscribePacket packet;
+		packet.packetIdentifier = identifier;
+		packet.filters = Version5::TopicFilterList(std::span<const std::string_view>(filters));
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.Encode(writer);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = CheckServerPacketSize(writer.GetSize());
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -684,6 +839,11 @@ public:
 			return ResultStatus::noConnection;
 		}
 
+		// Under MQTT 5.0 the short form is sent: Reason Code 0x00 with no properties (MQTT 5.0 section 3.14.2.1).
+		if constexpr (version5) {
+			return CloseConnection(WriteDisconnectVersion5(Version5::ReasonCode::NormalDisconnection));
+		}
+
 		DisconnectPacket packet;
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		ResultStatus status = packet.Encode(version, writer);
@@ -695,8 +855,43 @@ public:
 	}
 
 
+	// Sends DISCONNECT with a Reason Code of MQTT 5.0 (section 3.14.2.1), then closes the connection as Disconnect does. Only the codes that a client
+	// may send are accepted (Table 3-10, see IsClientDisconnectReasonCode): another code returns invalidParameter, and nothing is sent or closed. A
+	// packet that is larger than the server's Maximum Packet Size is not sent, and the call returns bufferOverflow, after the close (MQTT-3.2.2-15).
+	// It returns noConnection when the client is not connected, and the write's error otherwise. The reconnect module stops, as Disconnect() does.
+	ResultStatus Disconnect(Version5::ReasonCode reason) requires version5 {
+		if (!Version5::IsClientDisconnectReasonCode(reason)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if constexpr (reconnectBuilt) {
+			reconnection.wanted = false;
+		}
+
+		if (!connected) {
+			return ResultStatus::noConnection;
+		}
+
+		return CloseConnection(WriteDisconnectVersion5(reason));
+	}
+
+
 	bool IsConnected() const {
 		return connected;
+	}
+
+
+	// The limits of the last CONNACK that was accepted (MQTT 5.0 section 3.2.2.3), each with its default when the server did not give it. A 5.0 client
+	// only: under 3.1.1 the call does not compile.
+	const ServerLimits& GetServerLimits() const requires version5 {
+		return serverLimits.value;
+	}
+
+
+	// The Reason Code of the last packet that carried one, as MQTT 5.0 gives it: the CONNACK of a refused connection, the SUBACK, the PUBACK, PUBREC and
+	// PUBCOMP, and the DISCONNECT of the server. It starts at Success. A 5.0 client only.
+	Version5::ReasonCode GetLastReasonCode() const requires version5 {
+		return lastReasonCode.value;
 	}
 
 
@@ -720,6 +915,84 @@ private:
 	// (ResubscribeAll). The connected event is raised last, with the status (see ConnectionEvent). The client is armed for the reconnect module only
 	// when the connect succeeds, so a connect that fails after its CONNACK leaves the client disconnected and not wanted, with no automatic attempt.
 	ResultStatus ConnectTo(const char* host, uint16 port, const ConnectOptions& options, bool automatic) {
+		if constexpr (version5) {
+			return ConnectToVersion5(host, port, options, automatic);
+		} else {
+			ResultStatus status = transport.Open(host, port);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			receiver.Reset();
+			pingOutstanding = false;
+			keepAliveSeconds = options.keepAliveSeconds;
+			connectionCleanSession = options.cleanSession;
+			// A kept session belongs to the server and the identity that made it. A Connect with Clean Session 0 to another server, or with another
+			// Client Identifier or User Name, does not resume it: its messages would go to a server or an identity that never had them. The store
+			// keeps the identity key, so a store that survives a reboot keeps it too.
+			bool otherIdentity = false;
+			uint32 identityKey = 0U;
+			if constexpr (SessionStoreType::keepsSession) {
+				identityKey = SessionKey(host, port, options.clientIdentifier, options.userName);
+				otherIdentity = identityKey != sessionStore.GetIdentity();
+			}
+
+			if (options.cleanSession || otherIdentity) {
+				DiscardSession(automatic);
+			}
+
+			if constexpr (SessionStoreType::keepsSession) {
+				sessionStore.SetIdentity(identityKey);
+			}
+
+			ConnectPacket packet;
+			packet.cleanSession = options.cleanSession;
+			packet.keepAliveSeconds = options.keepAliveSeconds;
+			packet.clientIdentifier = options.clientIdentifier;
+			packet.userName = options.userName;
+			packet.password = options.password;
+			packet.will = options.will;
+
+			Writer writer{ std::span<uint8>(sendBuffer) };
+			status = packet.Encode(writer);
+			if (status != ResultStatus::ok) {
+				transport.Close();
+				return status;
+			}
+
+			status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			bool sessionPresent = false;
+			status = WaitForConnectAcknowledge(options.cleanSession, options.timeoutMs, sessionPresent);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			status = ResumeSession(options.cleanSession, sessionPresent, automatic);
+			if constexpr (reconnectBuilt) {
+				if constexpr (subscriptionCount > 0U) {
+					if (status == ResultStatus::ok && !sessionPresent) {
+						status = ResubscribeAll(options.timeoutMs);
+					}
+				}
+
+				if (status == ResultStatus::ok) {
+					reconnection.wanted = true;
+				}
+
+				NotifyConnection(ConnectionEvent::Connected, status);
+			}
+
+			return status;
+		}
+	}
+
+
+	// The Connect of MQTT 5.0: the same steps as ConnectTo, with the 5.0 CONNECT and CONNACK (SendConnectVersion5, WaitForConnectAcknowledgeVersion5).
+	ResultStatus ConnectToVersion5(const char* host, uint16 port, const ConnectOptions& options, bool automatic) requires version5 {
 		ResultStatus status = transport.Open(host, port);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -729,6 +1002,11 @@ private:
 		pingOutstanding = false;
 		keepAliveSeconds = options.keepAliveSeconds;
 		connectionCleanSession = options.cleanSession;
+		// Under MQTT 5.0 the flag of a close is the Session Expiry Interval: the session ends with the connection when it is 0 (MQTT-3.1.2-23, section
+		// 4.1). Clean Start (options.cleanSession) decides only what Connect does with the held session.
+		if constexpr (version5) {
+			connectionCleanSession = options.properties.sessionExpiryIntervalSeconds == 0U;
+		}
 		// A kept session belongs to the server and the identity that made it. A Connect with Clean Session 0 to another server, or with another
 		// Client Identifier or User Name, does not resume it: its messages would go to a server or an identity that never had them. The store
 		// keeps the identity key, so a store that survives a reboot keeps it too.
@@ -747,30 +1025,23 @@ private:
 			sessionStore.SetIdentity(identityKey);
 		}
 
-		ConnectPacket packet;
-		packet.cleanSession = options.cleanSession;
-		packet.keepAliveSeconds = options.keepAliveSeconds;
-		packet.clientIdentifier = options.clientIdentifier;
-		packet.userName = options.userName;
-		packet.password = options.password;
-		packet.will = options.will;
-
-		Writer writer{ std::span<uint8>(sendBuffer) };
-		status = packet.Encode(writer);
-		if (status != ResultStatus::ok) {
-			transport.Close();
-			return status;
-		}
-
-		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		status = SendConnectVersion5(options);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		bool sessionPresent = false;
-		status = WaitForConnectAcknowledge(options.cleanSession, options.timeoutMs, sessionPresent);
+		bool assigned = false;
+		status = WaitForConnectAcknowledgeVersion5(options.cleanSession, options.timeoutMs, sessionPresent, assigned);
 		if (status != ResultStatus::ok) {
 			return status;
+		}
+
+		// The server assigned a Client Identifier (MQTT 5.0 section 3.2.2.3.7): the session and the reconnect use that one from now on.
+		if constexpr (version5) {
+			if (assigned) {
+				NoteAssignedIdentifier(host, port, options.userName);
+			}
 		}
 
 		status = ResumeSession(options.cleanSession, sessionPresent, automatic);
@@ -876,6 +1147,25 @@ private:
 	// Encodes the SUBSCRIBE of one filter at one quality into the send buffer, and returns its length (MQTT 3.1.1 section 3.8). The packet is sent
 	// by SendSubscribe, after the slot is stored.
 	ResultStatus EncodeSubscribe(uint16 identifier, std::string_view filter, QualityOfService quality, std::size_t& length) {
+		if constexpr (version5) {
+			Version5::Subscription entry5;
+			entry5.filter = filter;
+			entry5.options.maximumQualityOfService = quality;
+			std::array<Version5::Subscription, 1> entries5{ entry5 };
+			Version5::SubscribePacket packet5;
+			packet5.packetIdentifier = identifier;
+			packet5.subscriptions = Version5::SubscriptionList(std::span<const Version5::Subscription>(entries5));
+			Writer writer5{ std::span<uint8>(sendBuffer) };
+			ResultStatus status5 = packet5.Encode(writer5);
+			length = writer5.GetSize();
+			if (status5 != ResultStatus::ok) {
+				return status5;
+			}
+
+			// The SUBSCRIBE that is larger than the server's Maximum Packet Size is not sent, and nothing is stored for it (MQTT-3.2.2-15).
+			return CheckServerPacketSize(length);
+		}
+
 		std::array<Subscription, 1> entries{ Subscription{ filter, quality } };
 		SubscribePacket packet{ identifier, SubscriptionList(std::span<const Subscription>(entries)) };
 		Writer writer{ std::span<uint8>(sendBuffer) };
@@ -896,6 +1186,14 @@ private:
 		status = WaitForAcknowledgement(PacketType::SubscribeAcknowledge, identifier, timeoutMs);
 		if (status != ResultStatus::ok) {
 			return status;
+		}
+
+		// Under MQTT 5.0 a Reason Code of 0x80 or above is a refusal, as 0x80 is in 3.1.1 (section 3.9.3), so the slot is freed the same way.
+		if constexpr (version5) {
+			if (subscriptions.pending.returnCode >= 0x80U) {
+				slot.active = false;
+				return ResultStatus::nack;
+			}
 		}
 
 		SubscribeReturnCode code = static_cast<SubscribeReturnCode>(subscriptions.pending.returnCode);
@@ -954,6 +1252,562 @@ private:
 	}
 
 
+	// The CONNECT of MQTT 5.0 (section 3.1.2.11). Clean Start is cleanSession. The Session Expiry Interval, Request Problem Information and Request Response
+	// Information are written only when they differ from their defaults, since the spec gives the defaults when they are absent. Receive Maximum is the
+	// capacity of the inbound QoS 2 table, or else the outbound in-flight count, and it is left out when QoS is not built. Maximum Packet Size is the
+	// receive buffer, and Topic Alias Maximum is left out (0) until the topic aliases are built.
+	ResultStatus SendConnectVersion5(const ConnectOptions& options) requires version5 {
+		Version5::ConnectPacket packet;
+		packet.cleanStart = options.cleanSession;
+		packet.keepAliveSeconds = options.keepAliveSeconds;
+		packet.clientIdentifier = options.clientIdentifier;
+		packet.userName = options.userName;
+		packet.password = options.password;
+		if (options.properties.sessionExpiryIntervalSeconds != 0U) {
+			packet.sessionExpiryInterval = options.properties.sessionExpiryIntervalSeconds;
+		}
+
+		if (!options.properties.requestProblemInformation) {
+			packet.requestProblemInformation = false;
+		}
+
+		if (options.properties.requestResponseInformation) {
+			packet.requestResponseInformation = true;
+		}
+
+		// The inbound QoS 2 table is the Receive Maximum, the store's own inboundCapacity when it has one (MQTT 5.0 section 3.1.2.11.3).
+		if constexpr (qualityTwoBuilt) {
+			if constexpr (requires { SessionStoreType::inboundCapacity; }) {
+				packet.receiveMaximum = static_cast<uint16>(SessionStoreType::inboundCapacity);
+			} else {
+				packet.receiveMaximum = static_cast<uint16>(inboundCount);
+			}
+		} else if constexpr (qualityOneBuilt) {
+			packet.receiveMaximum = static_cast<uint16>(inFlightCount);
+		}
+
+		packet.maximumPacketSize = static_cast<uint32>(maxPacketSize);
+		packet.userPropertyPairs = options.properties.userProperties;
+		if (options.will.has_value()) {
+			packet.will = ToVersion5Will(*options.will);
+		}
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.Encode(writer);
+		if (status != ResultStatus::ok) {
+			transport.Close();
+			return status;
+		}
+
+		return Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+	}
+
+
+	// The Will of a 5.0 client, as the CONNECT carries it: the Will and its Will Properties (MQTT 5.0 sections 3.1.2.5 and 3.1.3.2).
+	static Version5::WillMessage ToVersion5Will(const Version5::WillWithProperties& will) requires version5 {
+		Version5::WillMessage message;
+		message.topic = will.topic;
+		message.message = will.message;
+		message.quality = will.quality;
+		message.retain = will.retain;
+		message.willDelayInterval = will.properties.willDelayInterval;
+		message.payloadFormatIndicator = will.properties.payloadFormatIndicator;
+		message.messageExpiryInterval = will.properties.messageExpiryInterval;
+		message.contentType = will.properties.contentType;
+		message.responseTopic = will.properties.responseTopic;
+		message.correlationData = will.properties.correlationData;
+		message.userPropertyPairs = will.properties.userPropertyPairs;
+		return message;
+	}
+
+
+	// The CONNACK of MQTT 5.0 (section 3.2.2). The packet is decoded and the assigned Client Identifier is copied into the client's buffer before the
+	// receiver is released, since the identifier is a view into the receive buffer. A refused connection closes the transport, with the status of its
+	// Reason Code (ReasonStatus), and the Reason Code is kept (GetLastReasonCode). A Session Present with Clean Start 1 breaks MQTT-3.2.2-2. A Client
+	// Identifier longer than the builder's AssignedIdentifierLength is refused with a DISCONNECT of 0x80 and bufferOverflow. On an accepted CONNACK the
+	// server's limits are copied (MQTT 5.0 section 3.2.2.3), and a Server Keep Alive replaces the Keep Alive (MQTT-3.2.2-21).
+	ResultStatus ReadConnectAcknowledgeVersion5(bool cleanStart, bool& sessionPresent, bool& assigned) requires version5 {
+		const Packet& packet = receiver.GetPacket();
+		if (packet.header.type != PacketType::ConnectAcknowledge) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		Result<Version5::ConnectAcknowledgePacket> decoded = Version5::ConnectAcknowledgePacket::Decode(packet.header.flags, packet.body);
+		if (decoded.IsErr()) {
+			receiver.Release();
+			return CloseConnection(decoded.Error());
+		}
+
+		Version5::ConnectAcknowledgePacket acknowledge = decoded.Value();
+		bool identifierTooLong = false;
+		if (acknowledge.assignedClientIdentifier.has_value()) {
+			std::string_view identifier = *acknowledge.assignedClientIdentifier;
+			if (identifier.size() > assignedIdentifierLength) {
+				identifierTooLong = true;
+			} else {
+				CopyAssignedIdentifier(identifier);
+			}
+		}
+
+		receiver.Release();
+		if (cleanStart && acknowledge.sessionPresent) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		lastReasonCode.value = acknowledge.reasonCode;
+		if (acknowledge.reasonCode != Version5::ReasonCode::Success) {
+			return CloseConnection(ReasonStatus(static_cast<uint8>(acknowledge.reasonCode)));
+		}
+
+		if (identifierTooLong) {
+			SendDisconnectPacket(Version5::ReasonCode::UnspecifiedError);
+			return CloseConnection(ResultStatus::bufferOverflow);
+		}
+
+		serverLimits.value = ServerLimits{};
+		if (acknowledge.receiveMaximum.has_value()) {
+			serverLimits.value.receiveMaximum = *acknowledge.receiveMaximum;
+		}
+
+		if (acknowledge.maximumQualityOfService.has_value()) {
+			serverLimits.value.maximumQualityOfService = *acknowledge.maximumQualityOfService;
+		}
+
+		if (acknowledge.retainAvailable.has_value()) {
+			serverLimits.value.retainAvailable = *acknowledge.retainAvailable;
+		}
+
+		serverLimits.value.maximumPacketSize = acknowledge.maximumPacketSize;
+		if (acknowledge.topicAliasMaximum.has_value()) {
+			serverLimits.value.topicAliasMaximum = *acknowledge.topicAliasMaximum;
+		}
+
+		if (acknowledge.wildcardSubscriptionAvailable.has_value()) {
+			serverLimits.value.wildcardSubscriptionAvailable = *acknowledge.wildcardSubscriptionAvailable;
+		}
+
+		if (acknowledge.subscriptionIdentifiersAvailable.has_value()) {
+			serverLimits.value.subscriptionIdentifiersAvailable = *acknowledge.subscriptionIdentifiersAvailable;
+		}
+
+		if (acknowledge.sharedSubscriptionAvailable.has_value()) {
+			serverLimits.value.sharedSubscriptionAvailable = *acknowledge.sharedSubscriptionAvailable;
+		}
+
+		serverLimits.value.serverKeepAliveSeconds = acknowledge.serverKeepAliveSeconds;
+		if (acknowledge.serverKeepAliveSeconds.has_value()) {
+			keepAliveSeconds = *acknowledge.serverKeepAliveSeconds;
+		}
+
+		sessionPresent = acknowledge.sessionPresent;
+		assigned = acknowledge.assignedClientIdentifier.has_value();
+		connected = true;
+		return ResultStatus::ok;
+	}
+
+
+	// Copies the Client Identifier that the server assigned into the buffer of the builder's size. The caller has checked the length.
+	void CopyAssignedIdentifier(std::string_view identifier) requires version5 {
+		for (std::size_t index = 0U; index < identifier.size(); index++) {
+			assignedIdentifier.value.bytes[index] = identifier[index];
+		}
+
+		assignedIdentifier.value.size = identifier.size();
+	}
+
+
+	// After a CONNECT with an empty or a new Client Identifier, the server assigned one: the session identity and the reconnect use the assigned one
+	// (MQTT 5.0 section 3.2.2.3.7). The identity is the one a later Connect with that identifier computes, so the session resumes.
+	void NoteAssignedIdentifier(const char* host, uint16 port, std::optional<std::string_view> userName) requires version5 {
+		std::string_view identifier(assignedIdentifier.value.bytes.data(), assignedIdentifier.value.size);
+		if constexpr (SessionStoreType::keepsSession) {
+			sessionStore.SetIdentity(SessionKey(host, port, identifier, userName));
+		}
+
+		if constexpr (reconnectBuilt) {
+			reconnection.options.clientIdentifier = identifier;
+		}
+	}
+
+
+	// The server's limits that a client enforces on what it sends (MQTT 5.0 sections 3.2.2.3 and 4.9). Each one returns its refusal, with nothing
+	// sent, and ok otherwise. A Publish whose quality or retain the server refuses returns notSupported (MQTT-3.2.2-11, MQTT-3.2.2-14).
+	ResultStatus CheckServerQuality(QualityOfService quality) requires version5 {
+		if (static_cast<uint8>(quality) > static_cast<uint8>(serverLimits.value.maximumQualityOfService)) {
+			return ResultStatus::notSupported;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus CheckServerRetain(bool retain) requires version5 {
+		if (retain && !serverLimits.value.retainAvailable) {
+			return ResultStatus::notSupported;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// A packet of packetSize bytes, fixed header included, that is larger than the server's Maximum Packet Size is not sent (MQTT-3.2.2-15): the call
+	// returns bufferOverflow. Without a Maximum Packet Size from the server there is no limit.
+	ResultStatus CheckServerPacketSize(std::size_t packetSize) requires version5 {
+		if (serverLimits.value.maximumPacketSize.has_value() && packetSize > static_cast<std::size_t>(*serverLimits.value.maximumPacketSize)) {
+			return ResultStatus::bufferOverflow;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// The window of QoS 1 and QoS 2 PUBLISH packets in flight (MQTT 5.0 section 4.9 and MQTT-3.3.4-7): the entries in flight may not reach the smaller of
+	// the builder's inFlight count and the server's Receive Maximum. A PUBLISH past it returns filled, as a full table does, and nothing is sent.
+	ResultStatus CheckInFlightWindow() requires version5 {
+		if constexpr (qualityOneBuilt) {
+			std::size_t window = std::min(inFlightCount, static_cast<std::size_t>(serverLimits.value.receiveMaximum));
+			if (sessionStore.GetOutboundCount() >= window) {
+				return ResultStatus::filled;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// A SUBSCRIBE whose filter is a wildcard the server does not support, or a shared subscription it does not support, returns notSupported before
+	// anything is sent (MQTT 5.0 sections 3.2.2.3.11 and 3.2.2.3.13). Subscription identifiers are not sent by this client.
+	ResultStatus CheckFilter(std::string_view filter) requires version5 && subscriptionsBuilt {
+		if (!serverLimits.value.wildcardSubscriptionAvailable && HasWildcard(filter)) {
+			return ResultStatus::notSupported;
+		}
+
+		Result<std::optional<Version5::SharedSubscriptionFilter>> shared = Version5::ParseSharedSubscriptionFilter(filter);
+		if (shared.IsOk() && shared.Value().has_value() && !serverLimits.value.sharedSubscriptionAvailable) {
+			return ResultStatus::notSupported;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// True when a Topic Filter has a wildcard, '+' or '#' (MQTT 3.1.1 section 4.7.1). A shared subscription's share name has none either, so the
+	// whole filter is scanned.
+	static bool HasWildcard(std::string_view filter) {
+		for (char character : filter) {
+			if (character == '+' || character == '#') {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// A Reason Code of 0x80 or above is a refusal (MQTT 5.0 section 2.2.1). The delivery handler gets nack for it, and ok otherwise.
+	static bool IsFailureReason(Version5::ReasonCode reason) {
+		return static_cast<uint8>(reason) >= 0x80U;
+	}
+
+
+	static ResultStatus DeliveryStatus(Version5::ReasonCode reason) {
+		if (IsFailureReason(reason)) {
+			return ResultStatus::nack;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// The status of a Reason Code that refuses or ends a connection or a request, as the client reports it (MQTT 5.0 sections 3.2.2.2, 3.14.2.1 and the
+	// codes of each packet). A CONNACK refusal and a server DISCONNECT use it. The mapping keeps the 3.1.1 statuses where the codes have them:
+	//   0x00                                  ok (Success)
+	//   0x81 Malformed Packet                 invalidData
+	//   0x82 Protocol Error, 0x93 Receive Maximum exceeded, and any reserved code  protocolError
+	//   0x84 Unsupported Protocol Version, 0x9A Retain not supported, 0x9B QoS not supported, 0x9E Shared Subscriptions not supported,
+	//        0xA1 Subscription Identifiers not supported, 0xA2 Wildcard Subscriptions not supported  notSupported
+	//   0x85 Client Identifier not valid, 0x8F Topic Filter invalid, 0x90 Topic Name invalid, 0x91 and 0x92 Packet Identifier in use or not found,
+	//        0x94 Topic Alias invalid  invalidParameter
+	//   0x86 Bad User Name or Password, 0x8C Bad Authentication Method  authenticationFailed
+	//   0x87 Not authorized, 0x8A Banned  authorizationFailed
+	//   0x95 Packet too large  bufferOverflow
+	//   0x99 Payload Format Invalid  invalidData
+	//   the server's conditions (0x80, 0x83, 0x88, 0x89, 0x8B, 0x8D, 0x8E, 0x96, 0x97, 0x98, 0x9C, 0x9D, 0x9F, 0xA0)  serviceUnavailable
+	static ResultStatus ReasonStatus(uint8 value) {
+		switch (value) {
+			case 0x00U:
+				return ResultStatus::ok;
+
+			case 0x81U:
+			case 0x99U:
+				return ResultStatus::invalidData;
+
+			case 0x84U:
+			case 0x9AU:
+			case 0x9BU:
+			case 0x9EU:
+			case 0xA1U:
+			case 0xA2U:
+				return ResultStatus::notSupported;
+
+			case 0x85U:
+			case 0x8FU:
+			case 0x90U:
+			case 0x91U:
+			case 0x92U:
+			case 0x94U:
+				return ResultStatus::invalidParameter;
+
+			case 0x86U:
+			case 0x8CU:
+				return ResultStatus::authenticationFailed;
+
+			case 0x87U:
+			case 0x8AU:
+				return ResultStatus::authorizationFailed;
+
+			case 0x95U:
+				return ResultStatus::bufferOverflow;
+
+			case 0x80U:
+			case 0x83U:
+			case 0x88U:
+			case 0x89U:
+			case 0x8BU:
+			case 0x8DU:
+			case 0x8EU:
+			case 0x96U:
+			case 0x97U:
+			case 0x98U:
+			case 0x9CU:
+			case 0x9DU:
+			case 0x9FU:
+			case 0xA0U:
+				return ResultStatus::serviceUnavailable;
+
+			default:
+				return ResultStatus::protocolError;
+		}
+	}
+
+
+	// Sends one DISCONNECT with a reason code (MQTT 5.0 section 3.14), and does not close the connection: the caller's close does. A failed write is
+	// left to that close.
+	void SendDisconnectPacket(Version5::ReasonCode reason) requires version5 {
+		Version5::DisconnectPacket packet;
+		packet.reasonCode = reason;
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		if (packet.Encode(writer) == ResultStatus::ok) {
+			static_cast<void>(Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize())));
+		}
+	}
+
+
+	// The DISCONNECT that a close sends for a protocol error, before the connection closes (MQTT 5.0 section 4.13: MQTT-4.13.1-1 closes the network
+	// connection, and MQTT-4.13.2-1 is the DISCONNECT that the error sends). A Malformed Packet (invalidData) sends 0x81, and a Protocol Error (protocolError)
+	// sends 0x82. Any other reason sends nothing.
+	void SendDisconnectFor(ResultStatus reason) requires version5 {
+		if (reason == ResultStatus::invalidData) {
+			SendDisconnectPacket(Version5::ReasonCode::MalformedPacket);
+		} else if (reason == ResultStatus::protocolError) {
+			SendDisconnectPacket(Version5::ReasonCode::ProtocolError);
+		}
+	}
+
+
+	// Writes the DISCONNECT of Disconnect(reason) and returns its status. A DISCONNECT larger than the server's Maximum Packet Size is not written, and
+	// the call returns bufferOverflow.
+	ResultStatus WriteDisconnectVersion5(Version5::ReasonCode reason) requires version5 {
+		Version5::DisconnectPacket packet;
+		packet.reasonCode = reason;
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.Encode(writer);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = CheckServerPacketSize(writer.GetSize());
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return transport.Write(std::span<const uint8>(sendBuffer.data(), writer.GetSize()), writeTimeoutMs);
+	}
+
+
+	// Publishes at QoS 0 under MQTT 5.0: the retain check, the head, the server's size limit (MQTT-3.2.2-15), then the payload. A failed write closes
+	// the connection in Send, as the 3.1.1 Publish does.
+	ResultStatus PublishVersion5(std::string_view topic, std::span<const uint8> payload, bool retain) requires version5 {
+		ResultStatus status = CheckServerRetain(retain);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		Version5::PublishPacket packet;
+		packet.topic = topic;
+		packet.payload = payload;
+		packet.retain = retain;
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		status = packet.EncodeHead(writer);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = CheckServerPacketSize(writer.GetSize() + payload.size());
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (status != ResultStatus::ok || payload.empty()) {
+			return status;
+		}
+
+		return Send(payload);
+	}
+
+
+	// The DISCONNECT of the server under MQTT 5.0 (section 3.14). Its Reason Code is kept, and the connection closes, without an answer: the client
+	// does not send a DISCONNECT in reply. A close of a connection that was up is a loss for the reconnect module, and a normal close (0x00) ends with
+	// noConnection. A DISCONNECT that does not decode closes the connection with the decoder's error.
+	ResultStatus HandlePeerDisconnect(const Packet& packet) requires version5 {
+		Result<Version5::DisconnectPacket> disconnect = Version5::DisconnectPacket::Decode(packet.header.flags, packet.body);
+		if (disconnect.IsErr()) {
+			serverDisconnecting.value = true;
+			return CloseConnection(disconnect.Error());
+		}
+
+		lastReasonCode.value = disconnect.Value().reasonCode;
+		serverDisconnecting.value = true;
+		if (disconnect.Value().reasonCode == Version5::ReasonCode::NormalDisconnection) {
+			return CloseConnection(ResultStatus::noConnection);
+		}
+
+		return CloseConnection(ReasonStatus(static_cast<uint8>(disconnect.Value().reasonCode)));
+	}
+
+
+	// The SUBACK or UNSUBACK that a wait awaits, under MQTT 5.0. A SUBACK has one Reason Code for the one filter (MQTT 5.0 section 3.9.3), and it is kept
+	// in lastReasonCode. The checks are those of the 3.1.1 acknowledgement.
+	ResultStatus HandleAcknowledgementVersion5(const Packet& packet) requires version5 && subscriptionsBuilt {
+		if (!subscriptions.pending.waiting || packet.header.type != subscriptions.pending.type) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if (packet.header.type == PacketType::SubscribeAcknowledge) {
+			Result<Version5::SubscribeAcknowledgePacket> acknowledge = Version5::SubscribeAcknowledgePacket::Decode(packet.header.flags, packet.body);
+			if (acknowledge.IsErr()) {
+				return CloseConnection(acknowledge.Error());
+			}
+
+			if (acknowledge.Value().packetIdentifier != subscriptions.pending.packetIdentifier) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+
+			if (acknowledge.Value().reasonCodes.size() != 1U) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+
+			subscriptions.pending.returnCode = acknowledge.Value().reasonCodes[0];
+			lastReasonCode.value = static_cast<Version5::ReasonCode>(acknowledge.Value().reasonCodes[0]);
+		} else {
+			Result<Version5::UnsubscribeAcknowledgePacket> acknowledge = Version5::UnsubscribeAcknowledgePacket::Decode(packet.header.flags, packet.body);
+			if (acknowledge.IsErr()) {
+				return CloseConnection(acknowledge.Error());
+			}
+
+			if (acknowledge.Value().packetIdentifier != subscriptions.pending.packetIdentifier) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+		}
+
+		subscriptions.pending.arrived = true;
+		return ResultStatus::ok;
+	}
+
+
+	// The PUBACK of a QoS 1 PUBLISH under MQTT 5.0 (section 3.4). The 3.1.1 rules hold. A Reason Code of 0x80 or above ends the entry too, and the delivery
+	// handler gets nack (the message was refused, section 4.3.2).
+	ResultStatus HandlePublishAcknowledgeVersion5(const Packet& packet) requires version5 {
+		Result<Version5::PublishResponsePacket> acknowledge = Version5::PublishResponsePacket::Decode(packet.header.type, packet.header.flags, packet.body);
+		if (acknowledge.IsErr()) {
+			return CloseConnection(acknowledge.Error());
+		}
+
+		uint16 identifier = acknowledge.Value().packetIdentifier;
+		lastReasonCode.value = acknowledge.Value().reasonCode;
+		std::optional<OutboundState> state = sessionStore.GetOutboundState(identifier);
+		if (!state.has_value()) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if constexpr (qualityTwoBuilt) {
+			if (*state != OutboundState::AwaitingAcknowledge) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+		}
+
+		sessionStore.RemoveOutbound(identifier);
+		NotifyDelivery(identifier, DeliveryStatus(acknowledge.Value().reasonCode));
+		return ResultStatus::ok;
+	}
+
+
+	// The PUBREC of a QoS 2 PUBLISH under MQTT 5.0 (sections 3.5 and 4.3.3). A Reason Code of 0x80 or above ends the exchange: the entry is freed, the
+	// delivery handler gets nack, and no PUBREL is sent. Otherwise the 3.1.1 steps follow, with the PUBREL.
+	ResultStatus HandlePublishReceivedVersion5(const Packet& packet) requires version5 {
+		Result<Version5::PublishResponsePacket> received = Version5::PublishResponsePacket::Decode(packet.header.type, packet.header.flags, packet.body);
+		if (received.IsErr()) {
+			return CloseConnection(received.Error());
+		}
+
+		uint16 identifier = received.Value().packetIdentifier;
+		lastReasonCode.value = received.Value().reasonCode;
+		std::optional<OutboundState> state = sessionStore.GetOutboundState(identifier);
+		if (!state.has_value()) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if (*state != OutboundState::AwaitingReceived) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if (IsFailureReason(received.Value().reasonCode)) {
+			sessionStore.RemoveOutbound(identifier);
+			NotifyDelivery(identifier, ResultStatus::nack);
+			return ResultStatus::ok;
+		}
+
+		sessionStore.SetOutboundState(identifier, OutboundState::AwaitingComplete);
+		return SendPublishResponse(PacketType::PublishRelease, identifier);
+	}
+
+
+	// The PUBCOMP of a QoS 2 PUBLISH under MQTT 5.0 (sections 3.7 and 4.3.3). The 3.1.1 rules hold, and a Reason Code of 0x80 or above is reported to the
+	// delivery handler as nack. The entry is freed either way.
+	ResultStatus HandlePublishCompleteVersion5(const Packet& packet) requires version5 {
+		Result<Version5::PublishResponsePacket> complete = Version5::PublishResponsePacket::Decode(packet.header.type, packet.header.flags, packet.body);
+		if (complete.IsErr()) {
+			return CloseConnection(complete.Error());
+		}
+
+		uint16 identifier = complete.Value().packetIdentifier;
+		lastReasonCode.value = complete.Value().reasonCode;
+		std::optional<OutboundState> state = sessionStore.GetOutboundState(identifier);
+		if (!state.has_value()) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		if (*state != OutboundState::AwaitingComplete) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		sessionStore.RemoveOutbound(identifier);
+		NotifyDelivery(identifier, DeliveryStatus(complete.Value().reasonCode));
+		return ResultStatus::ok;
+	}
+
 	// Writes bytes within writeTimeoutMs, and keeps the time of the last write. It does not close the connection on a failure: the caller does.
 	ResultStatus Transmit(std::span<const uint8> bytes) {
 		ResultStatus status = transport.Write(bytes, writeTimeoutMs);
@@ -988,7 +1842,17 @@ private:
 	// outbound entries still in flight are reported with noConnection and freed (ReportInFlight), because no PUBACK or PUBCOMP can come on a
 	// closed connection, and the store is cleared, the inbound identifiers too: a PUBLISH that the server sends after a reconnect is then a new
 	// message (MQTT 3.1.1 section 4.1). The default store does not keep the session, so with Clean Session 0 it reports and clears too.
+	// The sendDisconnect flag is false when the close answers a DISCONNECT of the server, which is not answered (MQTT 5.0). Under MQTT 5.0 a close of
+	// a connection that is up first sends the DISCONNECT of a protocol error (SendDisconnectFor), so the server learns the reason (MQTT-4.13.2-1).
 	ResultStatus CloseConnection(ResultStatus reason) {
+		if constexpr (version5) {
+			if (connected && !serverDisconnecting.value) {
+				SendDisconnectFor(reason);
+			}
+
+			serverDisconnecting.value = false;
+		}
+
 		// A close while the reconnect module wants the connection is kept for the attempts: the subscriptions stay, whatever the Clean Session flag,
 		// so the resubscribe of a server with no session has them. A close of a connection that was up is a loss (lost).
 		bool wanted = ReconnectWanted();
@@ -1133,7 +1997,40 @@ private:
 	// Sends one kept PUBLISH again, with DUP 1 (MQTT-3.3.1-1), its Packet Identifier, topic, payload, QoS and retain. The head is written as
 	// PublishInFlight writes it, then the payload. A failed write closes the connection, and the store keeps the entry.
 	ResultStatus ResendPublish(const OutboundEntry& entry) {
-		PublishPacket packet;
+		if constexpr (version5) {
+			return ResendPublishVersion5(entry);
+		} else {
+			PublishPacket packet;
+			packet.topic = entry.topic;
+			packet.payload = entry.payload;
+			packet.quality = entry.quality;
+			packet.retain = entry.retain;
+			packet.duplicate = true;
+			packet.packetIdentifier = entry.packetIdentifier;
+
+			Writer writer{ std::span<uint8>(sendBuffer) };
+			ResultStatus status = packet.EncodeHead(version, writer);
+			if (status != ResultStatus::ok) {
+				return CloseConnection(status);
+			}
+
+			status = Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+			if (status == ResultStatus::ok && !entry.payload.empty()) {
+				status = Transmit(entry.payload);
+			}
+
+			if (status != ResultStatus::ok) {
+				return CloseConnection(status);
+			}
+
+			return ResultStatus::ok;
+		}
+	}
+
+
+	// The resend of MQTT 5.0: the PUBLISH with DUP set, whose head must fit the server's Maximum Packet Size with its payload (MQTT-3.2.2-15).
+	ResultStatus ResendPublishVersion5(const OutboundEntry& entry) requires version5 {
+		Version5::PublishPacket packet;
 		packet.topic = entry.topic;
 		packet.payload = entry.payload;
 		packet.quality = entry.quality;
@@ -1142,7 +2039,11 @@ private:
 		packet.packetIdentifier = entry.packetIdentifier;
 
 		Writer writer{ std::span<uint8>(sendBuffer) };
-		ResultStatus status = packet.EncodeHead(version, writer);
+		ResultStatus status = packet.EncodeHead(writer);
+		if (status == ResultStatus::ok) {
+			status = CheckServerPacketSize(writer.GetSize() + entry.payload.size());
+		}
+
 		if (status != ResultStatus::ok) {
 			return CloseConnection(status);
 		}
@@ -1175,6 +2076,13 @@ private:
 		uint32 waitMs = passed ? 0U : WaitTime(now, since, timeoutMs);
 		Result<bool> received = receiver.Receive(transport, version, waitMs);
 		if (received.IsErr()) {
+			// A packet larger than the receive buffer is a Packet too large under MQTT 5.0 (section 3.1.2.11.4): the client sends 0x95 first.
+			if constexpr (version5) {
+				if (received.Error() == ResultStatus::outOfRange) {
+					SendDisconnectPacket(Version5::ReasonCode::PacketTooLarge);
+				}
+			}
+
 			return CloseConnection(received.Error());
 		}
 
@@ -1241,6 +2149,29 @@ private:
 
 			if (received.Value()) {
 				return ReadConnectAcknowledge(cleanSession, sessionPresent);
+			}
+
+			if (Ticks::Elapsed(Now(), since, timeoutMs)) {
+				return CloseConnection(ResultStatus::timeout);
+			}
+		}
+	}
+
+
+	// The CONNACK wait of MQTT 5.0: the same wait, which reads the CONNACK with ReadConnectAcknowledgeVersion5 (it also reports an assigned Client Identifier).
+	ResultStatus WaitForConnectAcknowledgeVersion5(bool cleanStart, uint32 timeoutMs, bool& sessionPresent, bool& assigned) requires version5 {
+		uint32 since = Now();
+		while (true) {
+			uint32 now = Now();
+			bool passed = Ticks::Elapsed(now, since, timeoutMs);
+			uint32 waitMs = passed ? 0U : timeoutMs - (now - since);
+			Result<bool> received = receiver.Receive(transport, version, waitMs);
+			if (received.IsErr()) {
+				return CloseConnection(received.Error());
+			}
+
+			if (received.Value()) {
+				return ReadConnectAcknowledgeVersion5(cleanStart, sessionPresent, assigned);
 			}
 
 			if (Ticks::Elapsed(Now(), since, timeoutMs)) {
@@ -1331,9 +2262,15 @@ private:
 			return ResultStatus::ok;
 		}
 
-		PingRequestPacket packet;
 		Writer writer{ std::span<uint8>(sendBuffer) };
-		ResultStatus status = packet.Encode(version, writer);
+		ResultStatus status = ResultStatus::ok;
+		if constexpr (version5) {
+			Version5::PingRequestPacket packet5;
+			status = packet5.Encode(writer);
+		} else {
+			PingRequestPacket packet;
+			status = packet.Encode(version, writer);
+		}
 		if (status != ResultStatus::ok) {
 			return CloseConnection(status);
 		}
@@ -1370,6 +2307,22 @@ private:
 	// HandlePublishAcknowledge when the QoS 1 module is built, and it is a protocol error otherwise. The PUBREC, PUBREL and PUBCOMP packets of the
 	// QoS 2 module are taken by their handlers when that module is built, and they are protocol errors otherwise.
 	ResultStatus HandlePacket(const Packet& packet) {
+		if constexpr (version5) {
+			if (packet.header.type == PacketType::Disconnect) {
+				return HandlePeerDisconnect(packet);
+			}
+
+			if (packet.header.type == PacketType::PingResponse) {
+				Result<Version5::PingResponsePacket> response5 = Version5::PingResponsePacket::Decode(packet.header.flags, packet.body);
+				if (response5.IsErr()) {
+					return CloseConnection(response5.Error());
+				}
+
+				pingOutstanding = false;
+				return ResultStatus::ok;
+			}
+		}
+
 		if (packet.header.type == PacketType::Publish) {
 			return HandlePublish(packet);
 		}
@@ -1418,6 +2371,10 @@ private:
 	// 3.8.4, MQTT-3.8.4-2, and section 3.11), and a SUBACK must carry one return code for the one filter sent (MQTT-3.8.4-5). Any other
 	// acknowledgement is a protocol error, because nothing awaits it. The return code is kept in the pending record for Subscribe.
 	ResultStatus HandleAcknowledgement(const Packet& packet) requires subscriptionsBuilt {
+		if constexpr (version5) {
+			return HandleAcknowledgementVersion5(packet);
+		}
+
 		if (!subscriptions.pending.waiting || packet.header.type != subscriptions.pending.type) {
 			return CloseConnection(ResultStatus::protocolError);
 		}
@@ -1470,12 +2427,54 @@ private:
 	// and returns before it reads again, and the walk over the subscriptions stops at once, since the close drops them. A close also skips the
 	// catch-all.
 	ResultStatus HandlePublish(const Packet& packet) {
-		Result<PublishPacket> publish = PublishPacket::Decode(version, packet.header.flags, packet.body);
-		if (publish.IsErr()) {
-			return CloseConnection(publish.Error());
+		if constexpr (version5) {
+			return HandlePublishVersion5(packet);
+		} else {
+			Result<PublishPacket> publish = PublishPacket::Decode(version, packet.header.flags, packet.body);
+			if (publish.IsErr()) {
+				return CloseConnection(publish.Error());
+			}
+
+			const PublishPacket& received = publish.Value();
+			if constexpr (!qualityTwoBuilt) {
+				if (received.quality == QualityOfService::ExactlyOnce) {
+					return CloseConnection(ResultStatus::protocolError);
+				}
+			}
+
+			if constexpr (!qualityOneBuilt) {
+				if (received.quality != QualityOfService::AtMostOnce) {
+					return CloseConnection(ResultStatus::protocolError);
+				}
+			}
+
+			if constexpr (qualityTwoBuilt) {
+				if (received.quality == QualityOfService::ExactlyOnce) {
+					return HandleExactlyOncePublish(received);
+				}
+			}
+
+			Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
+			DispatchMessage(message);
+			if constexpr (qualityOneBuilt) {
+				if (received.quality == QualityOfService::AtLeastOnce && connected) {
+					return SendPublishResponse(PacketType::PublishAcknowledge, received.packetIdentifier);
+				}
+			}
+
+			return ResultStatus::ok;
+		}
+	}
+
+
+	// The PUBLISH of MQTT 5.0 from the server: the same checks, dispatch and PUBACK as HandlePublish of 3.1.1, on the 5.0 packet.
+	ResultStatus HandlePublishVersion5(const Packet& packet) requires version5 {
+		Result<Version5::PublishPacket> publish5 = Version5::PublishPacket::Decode(packet.header.flags, packet.body);
+		if (publish5.IsErr()) {
+			return CloseConnection(publish5.Error());
 		}
 
-		const PublishPacket& received = publish.Value();
+		const Version5::PublishPacket& received = publish5.Value();
 		if constexpr (!qualityTwoBuilt) {
 			if (received.quality == QualityOfService::ExactlyOnce) {
 				return CloseConnection(ResultStatus::protocolError);
@@ -1490,7 +2489,7 @@ private:
 
 		if constexpr (qualityTwoBuilt) {
 			if (received.quality == QualityOfService::ExactlyOnce) {
-				return HandleExactlyOncePublish(received);
+				return HandleExactlyOncePublishVersion5(received);
 			}
 		}
 
@@ -1563,10 +2562,44 @@ private:
 	}
 
 
+	// The QoS 2 PUBLISH of MQTT 5.0 (see HandleExactlyOncePublish). Under 5.0 the inbound table is the Receive Maximum that the client sent: more QoS 2
+	// PUBLISH packets than that are a DISCONNECT with 0x93 (MQTT 5.0 section 3.3.4, MQTT-3.3.4-8 and MQTT-3.3.4-9).
+	ResultStatus HandleExactlyOncePublishVersion5(const Version5::PublishPacket& received) requires version5 {
+		uint16 identifier = received.packetIdentifier;
+		if (!sessionStore.HasInbound(identifier)) {
+			ResultStatus added = sessionStore.AddInbound(identifier);
+			if (added != ResultStatus::ok) {
+				SendDisconnectPacket(Version5::ReasonCode::ReceiveMaximumExceeded);
+				return CloseConnection(added);
+			}
+
+			Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
+			DispatchMessage(message);
+		}
+
+		if (!connected) {
+			return ResultStatus::ok;
+		}
+
+		return SendPublishResponse(PacketType::PublishReceived, identifier);
+	}
+
+
 	// The PUBREL of the server (MQTT 3.1.1 section 3.6, and section 4.3.3). The identifier leaves the inbound table when the table holds it. The
 	// PUBCOMP with the same identifier is sent in either case: a PUBREL for an identifier that is not held still gets its PUBCOMP (MQTT-4.3.3-2).
 	// After the PUBCOMP the identifier is a new message if the server sends it again.
 	ResultStatus HandlePublishRelease(const Packet& packet) {
+		if constexpr (version5) {
+			Result<Version5::PublishResponsePacket> release5 = Version5::PublishResponsePacket::Decode(packet.header.type, packet.header.flags, packet.body);
+			if (release5.IsErr()) {
+				return CloseConnection(release5.Error());
+			}
+
+			uint16 releasedIdentifier = release5.Value().packetIdentifier;
+			sessionStore.RemoveInbound(releasedIdentifier);
+			return SendPublishResponse(PacketType::PublishComplete, releasedIdentifier);
+		}
+
 		Result<PublishResponsePacket> release = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
 		if (release.IsErr()) {
 			return CloseConnection(release.Error());
@@ -1582,9 +2615,33 @@ private:
 	// 3.7). The PUBACK of an incoming QoS 1 PUBLISH is sent after the dispatch, once the message handlers have accepted the message (MQTT-4.3.2-2). A
 	// packet that does not encode is a fault of the client, and it closes the connection. A write that fails closes it in Send.
 	ResultStatus SendPublishResponse(PacketType type, uint16 identifier) {
-		PublishResponsePacket acknowledgement{ type, identifier };
+		if constexpr (version5) {
+			return SendPublishResponseVersion5(type, identifier);
+		} else {
+			PublishResponsePacket acknowledgement{ type, identifier };
+			Writer writer{ std::span<uint8>(sendBuffer) };
+			ResultStatus status = acknowledgement.Encode(version, writer);
+			if (status != ResultStatus::ok) {
+				return CloseConnection(status);
+			}
+
+			return Send(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		}
+	}
+
+
+	// The PUBACK, PUBREC, PUBREL or PUBCOMP of MQTT 5.0, which is sent with the Reason Code Success and no properties in its short form (MQTT 5.0
+	// section 3.4.2.1). The packet must fit the server's Maximum Packet Size (MQTT-3.2.2-15).
+	ResultStatus SendPublishResponseVersion5(PacketType type, uint16 identifier) requires version5 {
+		Version5::PublishResponsePacket acknowledgement5;
+		acknowledgement5.type = type;
+		acknowledgement5.packetIdentifier = identifier;
 		Writer writer{ std::span<uint8>(sendBuffer) };
-		ResultStatus status = acknowledgement.Encode(version, writer);
+		ResultStatus status = acknowledgement5.Encode(writer);
+		if (status == ResultStatus::ok) {
+			status = CheckServerPacketSize(writer.GetSize());
+		}
+
 		if (status != ResultStatus::ok) {
 			return CloseConnection(status);
 		}
@@ -1600,6 +2657,10 @@ private:
 	// close is the core's rule for an acknowledgement that nothing awaits (MQTT 3.1.1 section 4.8, MQTT-4.8.0-1), the same rule that a SUBACK with
 	// no SUBSCRIBE waiting follows.
 	ResultStatus HandlePublishAcknowledge(const Packet& packet) {
+		if constexpr (version5) {
+			return HandlePublishAcknowledgeVersion5(packet);
+		}
+
 		Result<PublishResponsePacket> acknowledge = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
 		if (acknowledge.IsErr()) {
 			return CloseConnection(acknowledge.Error());
@@ -1630,6 +2691,10 @@ private:
 	// for a PUBACK; or its entry already waits for the PUBCOMP, which is a second PUBREC. The close is the same rule as for a PUBACK that nothing
 	// awaits (MQTT-4.8.0-1).
 	ResultStatus HandlePublishReceived(const Packet& packet) {
+		if constexpr (version5) {
+			return HandlePublishReceivedVersion5(packet);
+		}
+
 		Result<PublishResponsePacket> received = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
 		if (received.IsErr()) {
 			return CloseConnection(received.Error());
@@ -1655,6 +2720,10 @@ private:
 	// entry that does not wait for it (one that has no PUBREL sent yet, or a QoS 1 entry), closes the connection with protocolError, as a PUBREC
 	// does (the core's rule for an unexpected acknowledgement, MQTT-4.8.0-1; the spec states no rule for these cases).
 	ResultStatus HandlePublishComplete(const Packet& packet) {
+		if constexpr (version5) {
+			return HandlePublishCompleteVersion5(packet);
+		}
+
 		Result<PublishResponsePacket> complete = PublishResponsePacket::Decode(version, packet.header.type, packet.header.flags, packet.body);
 		if (complete.IsErr()) {
 			return CloseConnection(complete.Error());
@@ -1683,6 +2752,10 @@ private:
 	// closes, so no delivery report follows that error, as the caller has the error. The identifier is chosen by TakePacketIdentifier, so it is
 	// not one that is in flight (MQTT 3.1.1 section 2.3.1).
 	Result<uint16> PublishInFlight(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality) {
+		if constexpr (version5) {
+			return PublishInFlightVersion5(topic, payload, retain, quality);
+		}
+
 		uint16 previousIdentifier = nextPacketIdentifier;
 		uint16 identifier = TakePacketIdentifier();
 		OutboundEntry entry;
@@ -1707,6 +2780,61 @@ private:
 
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		status = packet.EncodeHead(version, writer);
+		if (status != ResultStatus::ok) {
+			sessionStore.RemoveOutbound(identifier);
+			return status;
+		}
+
+		status = Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		if (status == ResultStatus::ok && !payload.empty()) {
+			status = Transmit(payload);
+		}
+
+		if (status != ResultStatus::ok) {
+			sessionStore.RemoveOutbound(identifier);
+			return CloseConnection(status);
+		}
+
+		return identifier;
+	}
+
+
+	// The QoS 1 or QoS 2 PUBLISH of MQTT 5.0 (see PublishInFlight): the in-flight window is checked first (CheckInFlightWindow), and the packet must fit
+	// the server's Maximum Packet Size (MQTT-3.2.2-15), so a refused packet is not stored.
+	Result<uint16> PublishInFlightVersion5(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality) requires version5 {
+		ResultStatus windowStatus = CheckInFlightWindow();
+		if (windowStatus != ResultStatus::ok) {
+			return windowStatus;
+		}
+
+		uint16 previousIdentifier = nextPacketIdentifier;
+		uint16 identifier = TakePacketIdentifier();
+		OutboundEntry entry;
+		entry.packetIdentifier = identifier;
+		entry.quality = quality;
+		entry.state = quality == QualityOfService::ExactlyOnce ? OutboundState::AwaitingReceived : OutboundState::AwaitingAcknowledge;
+		entry.retain = retain;
+		entry.topic = topic;
+		entry.payload = payload;
+		ResultStatus status = sessionStore.AddOutbound(entry);
+		if (status != ResultStatus::ok) {
+			nextPacketIdentifier = previousIdentifier;
+			return status;
+		}
+
+		Version5::PublishPacket packet;
+		packet.topic = topic;
+		packet.payload = payload;
+		packet.quality = quality;
+		packet.retain = retain;
+		packet.packetIdentifier = identifier;
+
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		status = packet.EncodeHead(writer);
+		if (status == ResultStatus::ok) {
+			status = CheckServerPacketSize(writer.GetSize() + payload.size());
+		}
+
 		if (status != ResultStatus::ok) {
 			sessionStore.RemoveOutbound(identifier);
 			return status;

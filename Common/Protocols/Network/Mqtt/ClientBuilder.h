@@ -61,6 +61,12 @@ struct ClientSettings {
 	// The first delay of the reconnect backoff and the largest one, in milliseconds. They are read only when reconnect is set.
 	uint32 reconnectInitialDelayMs = 1000U;
 	uint32 reconnectMaximumDelayMs = 60000U;
+
+	// The MQTT version that the client speaks, set by Version5(). MQTT 3.1.1 by default. The 5.0 code of the client is built only for Version5.
+	ProtocolVersion protocolVersion = ProtocolVersion::Version311;
+
+	// The size, in bytes, of the buffer that keeps the Client Identifier which the server assigns (MQTT 5.0 section 3.2.2.3.7). It is used under 5.0 only.
+	std::size_t assignedIdentifierLength = 64U;
 };
 
 
@@ -174,6 +180,27 @@ public:
 		next.settings.reconnect = true;
 		next.settings.reconnectInitialDelayMs = initialDelayMs;
 		next.settings.reconnectMaximumDelayMs = maximumDelayMs;
+		return next;
+	}
+
+
+	// The MQTT 5.0 client (MQTT 5.0 sections 3.1 to 3.14 and 4.1 to 4.13). The client speaks MQTT 5.0 on the wire, with the Version5 packets, and it
+	// keeps the 5.0 members: the connect properties, the Will Properties, the server limits and the reason codes. Every 5.0 member and code path is
+	// built only for this, and a client without it is the MQTT 3.1.1 client, unchanged. The module works with every other module, as the 3.1.1 client does.
+	constexpr ClientBuilder Version5() const {
+		ClientBuilder next = *this;
+		next.settings.protocolVersion = ProtocolVersion::Version5;
+		return next;
+	}
+
+
+	// The size of the buffer that keeps the Client Identifier which the server assigns in its CONNACK (MQTT 5.0 section 3.2.2.3.7). The identifier is
+	// copied into it, and an identifier longer than the buffer fails Connect. Default 64. It is used under MQTT 5.0 only, and it costs nothing otherwise.
+	constexpr ClientBuilder AssignedIdentifierLength(std::size_t bytes) const {
+		Require<"MQTT: AssignedIdentifierLength() needs a length from 1 to 65535 bytes, the longest UTF-8 string of the protocol">(
+			bytes >= 1U && bytes <= static_cast<std::size_t>(MaxStringBytes));
+		ClientBuilder next = *this;
+		next.settings.assignedIdentifierLength = bytes;
 		return next;
 	}
 

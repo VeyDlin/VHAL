@@ -17,6 +17,7 @@ Header: `#include <Protocols/Network/Mqtt/Client.h>`, with `ClientBuilder.h` and
 - [Poll and Keep-Alive](#poll-and-keep-alive)
 - [Handlers](#handlers)
 - [Reconnect](#reconnect)
+- [Version 5.0](#version-50)
 - [A Complete Example](#a-complete-example)
 - [What Comes Next](#what-comes-next)
 
@@ -29,6 +30,8 @@ The client implements the MQTT 3.1.1 core:
 - SUBSCRIBE and UNSUBSCRIBE, each filter with its own handler. The subscriptions take QoS 0, QoS 1 or QoS 2, with the modules.
 - The keep-alive, with PINGREQ and PINGRESP.
 - DISCONNECT.
+
+With `Version5()` the client speaks MQTT 5.0 instead, with the same calls and the additions in [Version 5.0](#version-50).
 
 It has no task of its own. The application calls `Connect`, `Publish`, `Subscribe`, `Unsubscribe`, `Poll` and `Disconnect` from one task. The client is not thread-safe. Time comes from the clock that the builder names, so the client runs with or without an RTOS.
 
@@ -826,6 +829,158 @@ void RunSensor(ReconnectClient& client) {
 }
 ```
 
+## Version 5.0
+
+`Version5()` makes the client an MQTT 5.0 client. The choice is made at compile time: a client built without it is the MQTT 3.1.1 client of the sections above, and it holds none of the 5.0 code or data. The 5.0 client sends the 5.0 packets, reads the 5.0 packets of the server, and keeps the limits of the server. The calls are the same, with the additions in this section.
+
+| Call | Default | Sets |
+|------|---------|------|
+| `.Version5()` | MQTT 3.1.1 | The protocol level 5, and the 5.0 packets for every packet that the client sends and reads (MQTT 5.0 section 3.1). |
+| `.AssignedIdentifierLength(bytes)` | 64 | The buffer of the Client Identifier that the server assigns (section 3.2.2.3.7), from 1 to 65535 bytes. It has no effect on a 3.1.1 client. |
+
+### Connect and Will Properties
+
+The properties of CONNECT are in `ConnectOptions::properties`, which exists only in a 5.0 client. The Clean Start flag is `cleanSession`.
+
+| Field | Default | Sends |
+|-------|---------|-------|
+| `properties.sessionExpiryIntervalSeconds` | 0 | The Session Expiry Interval (see [Session expiry](#session-expiry)). A value of 0 is not sent, since it is the default. |
+| `properties.requestProblemInformation` | `true` | The Request Problem Information. `false` is sent; `true` is the default and is not sent. |
+| `properties.requestResponseInformation` | `false` | The Request Response Information. `true` is sent. |
+| `properties.userProperties` | empty | The user properties of CONNECT, as a span of name and value pairs. |
+
+The Receive Maximum is the size of the inbound QoS 2 table, or the outbound in-flight count when the client builds QoS 1 without QoS 2. It is not sent when QoS is not built. The Maximum Packet Size is the client's `MaxPacketSize`. The Topic Alias Maximum is not sent, since the client has no topic aliases.
+
+The Will of a 5.0 client has the properties of section 3.1.3.2 in its `properties` member: `willDelayInterval`, `payloadFormatIndicator`, `messageExpiryInterval`, `contentType`, `responseTopic`, `correlationData`, and `userPropertyPairs`. The optional ones are left out when they are not set.
+
+### Server Limits
+
+`GetServerLimits()` returns the limits that the server gave in its CONNACK, as a `ServerLimits`. Each limit that the server does not give has the default of the specification:
+
+| Field | Default | Enforced by the client |
+|-------|---------|------------------------|
+| `receiveMaximum` | 65535 | The outbound QoS 1 and QoS 2 entries in flight. A PUBLISH past it returns `filled`. |
+| `maximumQualityOfService` | `ExactlyOnce` | A PUBLISH above it returns `notSupported` and is not sent (MQTT-3.2.2-11). |
+| `retainAvailable` | `true` | A PUBLISH with retain returns `notSupported` when it is `false` (MQTT-3.2.2-14). |
+| `maximumPacketSize` | none | A packet larger than it returns `bufferOverflow` and is not sent (MQTT-3.2.2-15). |
+| `topicAliasMaximum` | 0 | Reported only, since the client sends no topic aliases. |
+| `wildcardSubscriptionAvailable` | `true` | A SUBSCRIBE with a wildcard returns `notSupported` and is not sent. |
+| `sharedSubscriptionAvailable` | `true` | A SUBSCRIBE of a shared subscription returns `notSupported` and is not sent. |
+| `subscriptionIdentifiersAvailable` | `true` | Reported only, since the client sends no subscription identifiers. |
+| `serverKeepAliveSeconds` | none | Replaces the Keep Alive of the connection (MQTT-3.2.2-21). |
+
+`GetServerLimits()` exists only in a 5.0 client. A 3.1.1 client has no server limits, and the call does not compile.
+
+The server's Assigned Client Identifier is copied into the buffer of `AssignedIdentifierLength()`. The reconnect module and the session identity use it, so a reconnect with the same server finds its session. An identifier longer than the buffer fails the Connect with a DISCONNECT of 0x80 and `bufferOverflow`.
+
+### Reason Codes
+
+`GetLastReasonCode()` returns the Reason Code of the last packet that carried one: the CONNACK, a server DISCONNECT, a SUBACK, an UNSUBACK, a PUBACK, a PUBREC or a PUBCOMP. It exists only in a 5.0 client, and it starts at `Success`.
+
+A CONNACK with a Reason Code of 0x80 or above refuses the connection. The Connect returns the status of the code, the transport closes, and the Reason Code is kept:
+
+| Reason Code | Status |
+|-------------|--------|
+| 0x86 Bad User Name or Password, 0x8C Bad Authentication Method | `authenticationFailed` |
+| 0x87 Not authorized, 0x8A Banned | `authorizationFailed` |
+| 0x84 Unsupported Protocol Version, 0x9A, 0x9B, 0x9E, 0xA1, 0xA2 | `notSupported` |
+| 0x85 Client Identifier not valid, 0x8F, 0x90, 0x94 | `invalidParameter` |
+| 0x81 Malformed Packet, 0x99 Payload Format Invalid | `invalidData` |
+| 0x82 Protocol Error, 0x93 Receive Maximum exceeded | `protocolError` |
+| 0x95 Packet too large | `bufferOverflow` |
+| 0x80, 0x83, 0x88, 0x89, 0x8B, 0x8D, 0x8E, 0x96, 0x97, 0x98, 0x9C, 0x9D, 0x9F, 0xA0 | `serviceUnavailable` |
+| Any other code | `protocolError` |
+
+The other packets follow the specification:
+
+- A SUBACK code of 0x80 or above is a refusal: `Subscribe` returns `nack`, and the code is in `GetLastReasonCode()`.
+- A PUBACK, a PUBCOMP, or a PUBREC with a code of 0x80 or above ends the message: the delivery handler gets `nack` for it. A PUBREC with such a code ends the QoS 2 exchange at once, and no PUBREL is sent (MQTT 5.0 section 4.3.3).
+- A QoS 2 PUBLISH from the server past the client's Receive Maximum is answered with a DISCONNECT of 0x93, and the connection closes. A packet from the server larger than the client's `MaxPacketSize` is answered with a DISCONNECT of 0x95, and the connection closes.
+- A packet that is malformed, or a protocol error, is answered with a DISCONNECT of 0x81 or 0x82, and the connection closes (MQTT 5.0 section 4.13).
+
+### Disconnect
+
+`Disconnect()` sends the short form of DISCONNECT, with Normal disconnection. `Disconnect(Version5::ReasonCode)` sends the code given, and accepts only the codes that the client may send (MQTT 5.0 section 3.14.2.1): 0x00, 0x04, 0x80, 0x81, 0x82, 0x83, 0x90, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98 and 0x99. Any other code returns `invalidParameter`, and the connection stays open.
+
+A DISCONNECT from the server closes the connection. Its Reason Code is kept in `GetLastReasonCode()`, the client sends nothing back, and the reconnect module sees a loss, as it does for any other close.
+
+### Session Expiry
+
+The Session Expiry Interval decides whether the session is kept after the connection closes. With 0, which is the default, the session ends with the connection: the QoS entries that are in flight are discarded, and a later Connect starts a new session (MQTT 5.0 section 3.1.2.11.2, MQTT-3.1.2-23, and section 4.1, MQTT-4.1.0-1 and MQTT-4.1.0-2). With a value above 0, the session is kept, as a Clean Session 0 session is in MQTT 3.1.1.
+
+The Session Expiry Interval that the server gives in its CONNACK is not read. The client keeps the value it sent.
+
+### Version 5.0 Example
+
+The example connects with a session that lasts an hour, lets the server assign the identifier, reads the server's limits, and publishes at the highest quality that the server allows.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+// The clock of the client, in milliseconds: the low 32 bits of the system's count.
+inline uint32 Version5NowMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using Client5 = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Version5()
+		.Transport<Mqtt::SocketTransport<>>()
+		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
+		.AssignedIdentifierLength(32U)
+		.Clock<&Version5NowMs>();
+}>;
+
+
+ResultStatus RunSensorVersion5(SocketAdapter& adapter) {
+	Mqtt::SocketTransport<> transport(adapter);
+	Client5 client(transport);
+
+	// The user property is held by the array, which lives as long as the Connect call.
+	std::array<Client5::UserProperty, 1> userProperties{ Client5::UserProperty{ "device", "kitchen" } };
+	Client5::ConnectOptions options;
+	options.clientIdentifier = "";
+	options.cleanSession = false;
+	options.properties.sessionExpiryIntervalSeconds = 3600U;
+	options.properties.userProperties = std::span<const Client5::UserProperty>(userProperties);
+	ResultStatus status = client.Connect("broker.example", 1883U, options);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	// The server's Maximum QoS caps the publish: a QoS above it returns notSupported, so the client asks for the highest one that is allowed.
+	const Client5::ServerLimits& limits = client.GetServerLimits();
+	Client5::PublishOptions publishOptions;
+	publishOptions.quality = Mqtt::QualityOfService::AtMostOnce;
+	if (static_cast<uint8>(limits.maximumQualityOfService) >= 1U) {
+		publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
+	}
+
+	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
+	Result<uint16> published = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading), publishOptions);
+	if (published.IsErr()) {
+		return published.Error();
+	}
+
+	// The loop returns when the connection closes. After a server DISCONNECT, GetLastReasonCode() says why.
+	while (true) {
+		status = client.Poll(1000U);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+	}
+}
+```
+
 ## A Complete Example
 
 The example connects over TCP to a broker, subscribes with a lambda handler, publishes one reading, and runs a `Poll` loop. The adapter is the port's socket adapter, and the application sets its parameters before the call. The clock is a function the application writes. It reads the system's millisecond count, which is the same clock the WebSocket page uses with `System::GetMs()`. The count is 64-bit, so the function takes its low 32 bits, and the client's differences are wrap-safe.
@@ -905,6 +1060,6 @@ Code that the library ships and that must run with or without an RTOS sleeps wit
 
 The client core is the first part of issue #162. These are the later modules, in the order of the issue's stages. Each one is added through a builder method, and a module that is not chosen is not built:
 
-- MQTT 5.0.
+- The parts of MQTT 5.0 that the client does not build yet: topic aliases, subscription identifiers, and the enhanced authentication of AUTH (see [Version 5.0](#version-50)).
 
 The EBDB store, which keeps the session across a reboot, is part of [Session Store](#session-store). `MemorySessionStore` keeps the session only while the client lives.
