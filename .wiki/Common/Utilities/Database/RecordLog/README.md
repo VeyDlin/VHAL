@@ -2,7 +2,7 @@
 
 A log of fixed-size, time-stamped records on a raw flash region, in `Common/Utilities/Database/RecordLog/`, namespace `RecordLog`. It is the stage 1 of issue #171: a sensor's records go to a region of NOR flash, the region wraps, and the oldest records are dropped when the space is needed again. The log is header-only, makes no heap allocation, and reports every failure as a `ResultStatus`.
 
-The log is tested on a host against a model of the W25Q16JV, through the SPI NOR driver. It is meant for the W25Q128JV on the nRF52840 the same way.
+The log is tested on a host against a model of the W25Q16JV, through the SPI NOR driver. It needs a part whose program unit is at least 32 bytes and divides the erase unit, and whose rewrite rule is `clearBits`.
 
 ## Table of Contents
 
@@ -120,7 +120,7 @@ A header that is not blank and does not check out (a bad magic, a bad version, a
 
 `Append` adds a record after the last one. It refuses a time earlier than the previous record's with `invalidParameter`, and equal times are allowed.
 
-The record goes to a RAM page buffer of the part's `programSize` bytes (at most `maxProgramBytes`). A page is programmed when it is full, so one page of records is in RAM at most. Records that are in RAM are lost at a power cut. `Flush` programs the partial page and waits for the part to be ready. A record that `Flush` has returned for is on the part. Without `Flush`, at most one page of records (256 bytes on the W25Q128JV, which is about seven records of 32 bytes) is lost at a power cut.
+The record goes to a RAM page buffer of the part's `programSize` bytes (at most `maxProgramBytes`). A page is programmed when it is full, so one page of records is in RAM at most. Records that are in RAM are lost at a power cut. `Flush` programs the partial page and waits for the part to be ready. A record that `Flush` has returned for is on the part. Without `Flush`, at most one page of records (256 bytes on a 256-byte-page part, about seven 32-byte records) is lost at a power cut.
 
 A flush of a partial page is a program of the bytes from the flush point. The next program continues from there, so every byte of the part is programmed once. This needs a part that can program a page more than once (`RewriteRule::clearBits`), see [Limits](#limits).
 
