@@ -1,5 +1,5 @@
 // expect: turnaround must be under 3.5 character times
-#include <Protocols/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
 
 
 uint32 SnippetClock() {

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include "ScriptedF1Adapter.h"
-#include <Protocols/USB/.test/AdapterHelpers.h>
+#include <Protocols/Usb/.test/AdapterHelpers.h>
 
 
 // The F1 behaviour the shared rules do not cover: the word stride of the packet memory, the refusals for the clocks and the shared
@@ -19,7 +19,7 @@ struct BusResetLog {
 	uint32 count = 0;
 
 
-	void OnBusReset(USBSpeed) {
+	void OnBusReset(UsbSpeed) {
 		count++;
 	}
 };
@@ -34,11 +34,11 @@ void ResetClocks() {
 
 // A set-up adapter with a bus reset, the endpoints 0x81 (IN) and 0x01 (OUT) open, and the bus reset log attached.
 void OpenBulkPair(ScriptedF1Adapter& sim, BusResetLog& log) {
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 	AdapterRules::ExpectConnected(sim);
 	sim.InjectBusReset();
-	sim.SetOnBusReset(Callback::Delegate<void(USBSpeed)>::Bind<BusResetLog, &BusResetLog::OnBusReset>(&log));
+	sim.SetOnBusReset(Callback::Delegate<void(UsbSpeed)>::Bind<BusResetLog, &BusResetLog::OnBusReset>(&log));
 	SIM_EXPECT_EQ(sim.OpenEndpoint(AdapterRules::Bulk(0x81, 64)), ResultStatus::ok);
 	SIM_EXPECT_EQ(sim.OpenEndpoint(AdapterRules::Bulk(0x01, 64)), ResultStatus::ok);
 }
@@ -77,19 +77,19 @@ void TestPacketMemoryWordStride() {
 void TestPacketMemoryBudget() {
 	ResetClocks();
 	ScriptedF1Adapter sim;
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 	AdapterRules::ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	// Each double-buffered endpoint is a number of its own, since the two buffers of one number share its EPnR with the other direction.
-	USBDeviceAdapter::EndpointConfig first = AdapterRules::Bulk(0x81, 64);
+	UsbDeviceAdapter::EndpointConfig first = AdapterRules::Bulk(0x81, 64);
 	first.doubleBuffer = true;
 	SIM_EXPECT_EQ(sim.OpenEndpoint(first), ResultStatus::ok);
-	USBDeviceAdapter::EndpointConfig second = AdapterRules::Bulk(0x82, 64);
+	UsbDeviceAdapter::EndpointConfig second = AdapterRules::Bulk(0x82, 64);
 	second.doubleBuffer = true;
 	SIM_EXPECT_EQ(sim.OpenEndpoint(second), ResultStatus::ok);
-	USBDeviceAdapter::EndpointConfig third = AdapterRules::Bulk(0x83, 64);
+	UsbDeviceAdapter::EndpointConfig third = AdapterRules::Bulk(0x83, 64);
 	third.doubleBuffer = true;
 	SIM_EXPECT_EQ(sim.OpenEndpoint(third), ResultStatus::outOfMemory);
 	SIM_EXPECT(sim.FindEndpoint(0x83) == nullptr);
@@ -102,16 +102,16 @@ void TestPacketMemoryBudget() {
 // and end at 518. An isochronous OUT endpoint takes two blocks of its size rounded to 32 bytes above 62, so 160 fits and 161 (a 192-byte
 // block) does not.
 void TestIsochronousBudget() {
-	constexpr uint16 tableBytes = static_cast<uint16>(USBFsdevF1Limits::HardwareEndpointCount * USBFsdevBuffer::EntrySize);
+	constexpr uint16 tableBytes = static_cast<uint16>(UsbFsdevF1Limits::HardwareEndpointCount * UsbFsdevBuffer::EntrySize);
 	constexpr uint16 endpointZeroBytes = 2U * 64U;
-	constexpr uint16 freeBytes = static_cast<uint16>(USBFsdevF1Limits::PmaSize - tableBytes - endpointZeroBytes);
+	constexpr uint16 freeBytes = static_cast<uint16>(UsbFsdevF1Limits::PmaSize - tableBytes - endpointZeroBytes);
 	constexpr uint16 blockLimit = static_cast<uint16>(freeBytes / 2U);
 	static_assert(blockLimit == 160U);
 
 	ResetClocks();
 	{
 		ScriptedF1Adapter sim;
-		USBDeviceAdapter::Parameters parameters;
+		UsbDeviceAdapter::Parameters parameters;
 		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 		AdapterRules::ExpectConnected(sim);
 		sim.InjectBusReset();
@@ -119,7 +119,7 @@ void TestIsochronousBudget() {
 	}
 	{
 		ScriptedF1Adapter sim;
-		USBDeviceAdapter::Parameters parameters;
+		UsbDeviceAdapter::Parameters parameters;
 		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 		AdapterRules::ExpectConnected(sim);
 		sim.InjectBusReset();
@@ -128,7 +128,7 @@ void TestIsochronousBudget() {
 	}
 	{
 		ScriptedF1Adapter sim;
-		USBDeviceAdapter::Parameters parameters;
+		UsbDeviceAdapter::Parameters parameters;
 		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 		AdapterRules::ExpectConnected(sim);
 		sim.InjectBusReset();
@@ -136,7 +136,7 @@ void TestIsochronousBudget() {
 	}
 	{
 		ScriptedF1Adapter sim;
-		USBDeviceAdapter::Parameters parameters;
+		UsbDeviceAdapter::Parameters parameters;
 		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 		AdapterRules::ExpectConnected(sim);
 		sim.InjectBusReset();
@@ -151,7 +151,7 @@ void TestIsochronousBudget() {
 void TestClockAndSharedMemoryRefusals() {
 	ResetClocks();
 	ScriptedF1Adapter sim;
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 
 	SimFsdevF1Family::usbClockEnabled = false;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::notReady);
@@ -183,7 +183,7 @@ void TestFixedPullUpConnection() {
 	SIM_EXPECT_EQ(sim.StartInTransfer(0x81, std::span<const uint8>(payload, 2), false), ResultStatus::notReady);
 
 	// The detached adapter takes parameters again, and attaches once more.
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::notSupported);
 	SIM_EXPECT(sim.IsConnected());
@@ -199,19 +199,19 @@ void TestSuspendClearsPendingResume() {
 	ScriptedF1Adapter sim;
 	BusResetLog log;
 	OpenBulkPair(sim, log);
-	simFsdevF1.WriteRegister(USBFsdevRegister::Daddr, static_cast<uint16>(USBFsdevDaddr::Ef | 5U));
+	simFsdevF1.WriteRegister(UsbFsdevRegister::Daddr, static_cast<uint16>(UsbFsdevDaddr::Ef | 5U));
 
-	uint16 endpointBefore = simFsdevF1.ReadRegister(USBFsdevRegister::EpBase + 4U);
-	uint16 addressBefore = simFsdevF1.ReadRegister(USBFsdevRegister::Daddr);
+	uint16 endpointBefore = simFsdevF1.ReadRegister(UsbFsdevRegister::EpBase + 4U);
+	uint16 addressBefore = simFsdevF1.ReadRegister(UsbFsdevRegister::Daddr);
 	uint32 busResetsBefore = log.count;
 	uint32 forcedBefore = simFsdevF1.forcedResets;
 
 	sim.InjectSuspend();
 	SIM_EXPECT_EQ(simFsdevF1.forcedResets, forcedBefore + 1U);
-	SIM_EXPECT_EQ(simFsdevF1.ReadRegister(USBFsdevRegister::Daddr), addressBefore);
-	SIM_EXPECT_EQ(simFsdevF1.ReadRegister(USBFsdevRegister::EpBase + 4U), endpointBefore);
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::FSusp) != 0);
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Istr) & USBFsdevIstr::Reset) == 0);
+	SIM_EXPECT_EQ(simFsdevF1.ReadRegister(UsbFsdevRegister::Daddr), addressBefore);
+	SIM_EXPECT_EQ(simFsdevF1.ReadRegister(UsbFsdevRegister::EpBase + 4U), endpointBefore);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::FSusp) != 0);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Istr) & UsbFsdevIstr::Reset) == 0);
 	SIM_EXPECT_EQ(log.count, busResetsBefore);
 	SIM_EXPECT(sim.IsConnected());
 }
@@ -227,19 +227,19 @@ void TestRemoteWakeupMasksSuspend() {
 	sim.InjectSuspend();
 
 	SIM_EXPECT_EQ(sim.RemoteWakeup(), ResultStatus::ok);
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::SuspM) == 0);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::SuspM) == 0);
 	for (uint32 tick = 0; tick < 2; tick++) {
-		simFsdevF1.RaiseIstrFlags(USBFsdevIstr::Esof);
+		simFsdevF1.RaiseIstrFlags(UsbFsdevIstr::Esof);
 		sim.IrqHandler();
 	}
 
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::SuspM) == 0);
-	simFsdevF1.RaiseIstrFlags(USBFsdevIstr::Esof);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::SuspM) == 0);
+	simFsdevF1.RaiseIstrFlags(UsbFsdevIstr::Esof);
 	sim.IrqHandler();
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::SuspM) != 0);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::SuspM) != 0);
 	SIM_EXPECT(sim.FinishResume() == ResultStatus::ok);
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::SuspM) != 0);
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::Resume) == 0);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::SuspM) != 0);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::Resume) == 0);
 }
 
 
@@ -252,9 +252,9 @@ void TestHostResumeEndsSuspendMask() {
 	sim.InjectSuspend();
 
 	SIM_EXPECT_EQ(sim.RemoteWakeup(), ResultStatus::ok);
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::SuspM) == 0);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::SuspM) == 0);
 	sim.InjectResume();
-	SIM_EXPECT((simFsdevF1.ReadRegister(USBFsdevRegister::Cntr) & USBFsdevCntr::SuspM) != 0);
+	SIM_EXPECT((simFsdevF1.ReadRegister(UsbFsdevRegister::Cntr) & UsbFsdevCntr::SuspM) != 0);
 }
 
 
@@ -263,12 +263,12 @@ void TestHostResumeEndsSuspendMask() {
 void TestHighSpeedIsNotSupported() {
 	ResetClocks();
 	ScriptedF1Adapter sim;
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	parameters.highSpeed = true;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::notSupported);
 	SIM_EXPECT(!sim.GetParameters().highSpeed);
 	SIM_EXPECT(!sim.IsConnected());
-	SIM_EXPECT_EQ(sim.SetParameters(USBDeviceAdapter::Parameters{}), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.SetParameters(UsbDeviceAdapter::Parameters{}), ResultStatus::ok);
 }
 
 

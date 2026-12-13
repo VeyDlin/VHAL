@@ -1,7 +1,7 @@
 #define STM32F103xB
 #include <VHAL.h>
 #include <Stm32F1FlashSim.h>
-#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>
 #include <Drivers/Memory/RawFlash/InternalFlash.h>
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
 #include <array>
@@ -16,7 +16,7 @@
 // which is what FlashEeprom takes in Init.
 
 
-static_assert(std::is_convertible_v<InternalFlash<FLASHAdapterF1>&, IRawFlash&>, "InternalFlash of the F1 adapter must be an IRawFlash");
+static_assert(std::is_convertible_v<InternalFlash<FlashAdapterF1>&, IRawFlash&>, "InternalFlash of the F1 adapter must be an IRawFlash");
 
 
 namespace {
@@ -43,9 +43,9 @@ constexpr uint32 Kb = 1024;
 void TestGeometryAndRegion() {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 128;
-	FLASHAdapterF1 adapter;
-	InternalFlash<FLASHAdapterF1> flash;
-	InternalFlash<FLASHAdapterF1>::FlashRegion region;
+	FlashAdapterF1 adapter;
+	InternalFlash<FlashAdapterF1> flash;
+	InternalFlash<FlashAdapterF1>::FlashRegion region;
 	region.start = FLASH_BASE + 16 * Kb;
 	region.size = 16 * Kb;
 
@@ -64,16 +64,16 @@ void TestGeometryAndRegion() {
 void TestRegionRefusals() {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 128;
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 
-	InternalFlash<FLASHAdapterF1> low;
-	InternalFlash<FLASHAdapterF1>::FlashRegion below;
+	InternalFlash<FlashAdapterF1> low;
+	InternalFlash<FlashAdapterF1>::FlashRegion below;
 	below.start = FLASH_BASE + 8 * Kb;
 	below.size = 8 * Kb;
 	RF_EQ(low.Init(adapter, below, FLASH_BASE + 16 * Kb, FLASH_KEY1, FLASH_KEY2), ResultStatus::invalidParameter);
 
-	InternalFlash<FLASHAdapterF1> partial;
-	InternalFlash<FLASHAdapterF1>::FlashRegion uneven;
+	InternalFlash<FlashAdapterF1> partial;
+	InternalFlash<FlashAdapterF1>::FlashRegion uneven;
 	uneven.start = FLASH_BASE + 16 * Kb;
 	uneven.size = 1500;
 	RF_EQ(partial.Init(adapter, uneven, FLASH_BASE + 16 * Kb, FLASH_KEY1, FLASH_KEY2), ResultStatus::invalidParameter);
@@ -85,9 +85,9 @@ void TestRegionRefusals() {
 void TestProgramRefusals() {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 128;
-	FLASHAdapterF1 adapter;
-	InternalFlash<FLASHAdapterF1> flash;
-	InternalFlash<FLASHAdapterF1>::FlashRegion region;
+	FlashAdapterF1 adapter;
+	InternalFlash<FlashAdapterF1> flash;
+	InternalFlash<FlashAdapterF1>::FlashRegion region;
 	region.start = FLASH_BASE + 16 * Kb;
 	region.size = 16 * Kb;
 	flash.Init(adapter, region, FLASH_BASE + 16 * Kb, FLASH_KEY1, FLASH_KEY2);
@@ -108,9 +108,9 @@ void TestProgramRefusals() {
 void TestEraseAndWait() {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 128;
-	FLASHAdapterF1 adapter;
-	InternalFlash<FLASHAdapterF1> flash;
-	InternalFlash<FLASHAdapterF1>::FlashRegion region;
+	FlashAdapterF1 adapter;
+	InternalFlash<FlashAdapterF1> flash;
+	InternalFlash<FlashAdapterF1>::FlashRegion region;
 	region.start = FLASH_BASE + 16 * Kb;
 	region.size = 16 * Kb;
 	flash.Init(adapter, region, FLASH_BASE + 16 * Kb, FLASH_KEY1, FLASH_KEY2);

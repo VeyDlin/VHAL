@@ -1,5 +1,5 @@
 #include <DemoFlash/FlashTest.h>
-#include <Adapter/Port/STM32/F4/FLASHAdapterF4.h>
+#include <Adapter/Port/STM32/F4/FlashAdapterF4.h>
 #include <Drivers/Memory/RawFlash/InternalFlash.h>
 #include <array>
 #include <cstddef>
@@ -34,10 +34,10 @@ namespace DemoFlash {
 		// caps the wait at the same bound, so this only sets how long the check is willing to wait.
 		constexpr uint32 SectorEraseWaitMs = 2000;
 
-		using InternalFlashF4 = InternalFlash<FLASHAdapterF4>;
+		using InternalFlashF4 = InternalFlash<FlashAdapterF4>;
 		using FlashRegion = InternalFlashF4::FlashRegion;
 
-		FLASHAdapterF4 flashAdapter;
+		FlashAdapterF4 flashAdapter;
 		InternalFlashF4 internalFlash;
 		std::array<uint8, PatternBytes> pattern{};
 		std::array<uint8, PatternBytes> readBack{};
@@ -74,7 +74,7 @@ namespace DemoFlash {
 		}
 
 		// The board's VDD is 3.3 V, so the PSIZE is x32 (RM0383 section 3.5.2 Table 6). The F4 adapter refuses Init without it.
-		FLASHAdapterF4::Parameters supply = flashAdapter.GetParameters();
+		FlashAdapterF4::Parameters supply = flashAdapter.GetParameters();
 		supply.supplyMv = 3300;
 		if (!Step(out, "supply", flashAdapter.SetParameters(supply))) {
 			return ResultStatus::ok;

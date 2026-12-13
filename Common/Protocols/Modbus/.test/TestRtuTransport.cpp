@@ -1,9 +1,9 @@
 #include "SimCheck.h"
 #include "FakeGpio.h"
 #include "FakeLine.h"
-#include <Protocols/Modbus/RTU/RtuFramer.h>
-#include <Protocols/Modbus/RTU/RtuTransport.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <span>

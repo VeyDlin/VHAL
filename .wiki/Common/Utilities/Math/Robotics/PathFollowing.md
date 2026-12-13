@@ -63,7 +63,7 @@ using Follow = Robotics::PurePursuit<+[] {
 
 
 // The steering of this tick. A refused path or speed keeps the previous steering.
-float Steer(Follow& follow, std::span<const Robotics::Point<float>> path, Robotics::PlanarPose<float> rearAxle, float speed) {
+float Steer(Follow& follow, std::span<const Robotics::PlanePoint<float>> path, Robotics::PlanarPose<float> rearAxle, float speed) {
 	static_cast<void>(follow.Track(path, rearAxle, speed));
 	return follow.Steering();
 }
@@ -120,7 +120,7 @@ using Lateral = Robotics::Stanley<+[] {
 
 
 // The steering of this tick. A refused path or speed keeps the previous steering.
-float Steer(Lateral& lateral, std::span<const Robotics::Point<float>> path, Robotics::PlanarPose<float> frontAxle, float speed) {
+float Steer(Lateral& lateral, std::span<const Robotics::PlanePoint<float>> path, Robotics::PlanarPose<float> frontAxle, float speed) {
 	static_cast<void>(lateral.Track(path, frontAxle, speed));
 	return lateral.Steering();
 }

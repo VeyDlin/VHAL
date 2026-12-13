@@ -61,11 +61,11 @@ constexpr SpiFramingBuilder SpiDefaultFraming() {
 }
 
 
-// The register bus over an SPI adapter. Adapter is an SPIAdapter<...> of the port, or any class with Continuous, WriteArray and
+// The register bus over an SPI adapter. Adapter is an SpiAdapter<...> of the port, or any class with Continuous, WriteArray and
 // ReadArray. One bus object serves one chip, because one adapter has one chip-select pin. Make is the framing, a captureless
 // lambda that returns a SpiFramingBuilder; the default is SpiDefaultFraming.
 //
-//   using Bus = SpiRegisterBus<SPIAdapterG4, +[] { return SpiFramingBuilder().ReadBit(7).AddressBits(7); }>;
+//   using Bus = SpiRegisterBus<SpiAdapterG4, +[] { return SpiFramingBuilder().ReadBit(7).AddressBits(7); }>;
 //   Bus bus(spi);
 //
 // The descriptor's address must fit the address bits, and its address width must be 1 byte: otherwise the access returns

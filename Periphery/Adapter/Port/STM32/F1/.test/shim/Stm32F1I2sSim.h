@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the I2S block of the STM32F1 (the SPI block in I2S mode, RM0008 section 25) for the host tests. It has the
-// LL functions that I2SAdapterF1.h reaches, with the bodies of the vendor header (stm32f1xx_ll_spi.h) on the SPI registers of
+// LL functions that I2sAdapterF1.h reaches, with the bodies of the vendor header (stm32f1xx_ll_spi.h) on the SPI registers of
 // Stm32F1SpiSim.h, so the tests can read the I2SCFGR and I2SPR words the adapter wrote. The status flags are set by the test,
 // and a flag read advances the tick (SimTick.h), so a wait loop ends after its timeout. Each 16-bit data write is recorded in
 // simI2sWritten, in the order of the writes.

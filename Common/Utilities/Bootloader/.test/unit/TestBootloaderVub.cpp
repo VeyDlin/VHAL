@@ -1,15 +1,15 @@
 #include "Harness.h"
 #include <TestRunner.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/TestKit/Loopback.h>
-#include <Protocols/VUB/Transform/Crc.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/TestKit/Loopback.h>
+#include <Protocols/Vub/Transform/Crc.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
 #include <Utilities/Bootloader/Vub/Device.h>
 #include <Utilities/Bootloader/Vub/ImageSink.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -25,8 +25,8 @@ using namespace VubBootloader;
 
 // The payload of the stacks, and the link's packet size: a Reliable payload of 96 bytes is a frame of about 100 bytes on the wire.
 constexpr std::size_t PayloadBytes = 96;
-using VubStreamEnd = VUB::StreamEnd<128, 512>;
-using VubLine = VUB::StreamLine<128, 512>;
+using VubStreamEnd = Vub::StreamEnd<128, 512>;
+using VubLine = Vub::StreamLine<128, 512>;
 
 // The clock of the stacks, in microseconds, and the milliseconds of the rig. The rig never sets the clock back, so a scheduled Start or
 // Reset of one test is not due in the next.
@@ -38,17 +38,17 @@ inline uint32 VubClockUs() {
 }
 
 
-inline void VubReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void VubReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-using RequesterStack = VUB::Stack<+[]() {
-	return VUB::Builder()
+using RequesterStack = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.Framing<VUB::Cobs>()
+		.Layer<Vub::Requests<BootloaderCommandsOf<AllOptions>, Vub::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<Vub::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
 		.Link<VubStreamEnd>()
 		.MaxPayload(PayloadBytes)
 		.ReceiveRing(1024)
@@ -59,13 +59,13 @@ using RequesterStack = VUB::Stack<+[]() {
 
 template<typename Core, Core& core, BootloaderOptions options, uint32 interimMs>
 struct DeviceStackFor {
-	using Type = VUB::Stack<+[]() {
-	return VUB::Builder()
+	using Type = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
-		.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.template Framing<VUB::Cobs>()
+		.Layer<Vub::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+		.template Layer<Vub::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.template Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.template Framing<Vub::Cobs>()
 		.template Link<VubStreamEnd>()
 		.MaxPayload(PayloadBytes)
 		.ReceiveRing(1024)
@@ -79,9 +79,9 @@ struct DeviceStackFor {
 inline FakeFlash plainFlash(kFlashBase, kFlashSize);
 inline PlainBootloader plainLoader(plainFlash, kFlashBase, kFlashSize);
 inline FakeFlash aesFlash(kFlashBase, kFlashSize);
-inline AesBootloader aesLoader(aesFlash, AESMode::CTR, std::array<uint8, 16>{}, kFlashBase, kFlashSize, std::array<uint8, 16>{});
+inline AesBootloader aesLoader(aesFlash, AesMode::CTR, std::array<uint8, 16>{}, kFlashBase, kFlashSize, std::array<uint8, 16>{});
 inline FakeFlash cbcFlash(kFlashBase, kFlashSize);
-inline AesBootloader cbcLoader(cbcFlash, AESMode::CBC, TestKey(), kFlashBase, kFlashSize, TestIv());
+inline AesBootloader cbcLoader(cbcFlash, AesMode::Cbc, TestKey(), kFlashBase, kFlashSize, TestIv());
 inline FakeFlash decryptFlash(kFlashBase, kFlashSize);
 inline DecryptFailBootloader decryptLoader(decryptFlash, kFlashBase, kFlashSize);
 inline FakeFlash protectedFlash(kFlashBase, kFlashSize);
@@ -110,7 +110,7 @@ inline std::array<Outcome, 4> outcomes{};
 
 
 template<std::size_t Slot>
-void RecordStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
+void RecordStatus(const Vub::Final<BootloaderStatus, Vub::NoBody>& final) {
 	outcomes[Slot].done = true;
 	outcomes[Slot].result = final.result;
 	outcomes[Slot].status = final.status;
@@ -118,7 +118,7 @@ void RecordStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
 
 
 template<std::size_t Slot>
-void RecordInfo(const VUB::Final<BootloaderStatus, InfoReply>& final) {
+void RecordInfo(const Vub::Final<BootloaderStatus, InfoReply>& final) {
 	outcomes[Slot].done = true;
 	outcomes[Slot].result = final.result;
 	outcomes[Slot].status = final.status;
@@ -127,7 +127,7 @@ void RecordInfo(const VUB::Final<BootloaderStatus, InfoReply>& final) {
 
 
 template<std::size_t Slot>
-void RecordStatusReply(const VUB::Final<BootloaderStatus, StatusReply>& final) {
+void RecordStatusReply(const Vub::Final<BootloaderStatus, StatusReply>& final) {
 	outcomes[Slot].done = true;
 	outcomes[Slot].result = final.result;
 	outcomes[Slot].status = final.status;
@@ -136,7 +136,7 @@ void RecordStatusReply(const VUB::Final<BootloaderStatus, StatusReply>& final) {
 
 
 template<std::size_t Slot>
-void RecordUserData(const VUB::Final<BootloaderStatus, UserDataReply>& final) {
+void RecordUserData(const Vub::Final<BootloaderStatus, UserDataReply>& final) {
 	outcomes[Slot].done = true;
 	outcomes[Slot].result = final.result;
 	outcomes[Slot].status = final.status;
@@ -145,14 +145,14 @@ void RecordUserData(const VUB::Final<BootloaderStatus, UserDataReply>& final) {
 
 
 template<std::size_t Slot>
-void RecordInterim(const VUB::Progress<BootloaderStatus>& progress) {
+void RecordInterim(const Vub::Progress<BootloaderStatus>& progress) {
 	(void)progress;
 	outcomes[Slot].interims++;
 }
 
 
 // The image of an upload, read by the requester's transfer.
-class ImageSource : public VUB::ISource {
+class ImageSource : public Vub::ISource {
 public:
 	explicit ImageSource(const std::vector<uint8>& data) :
 		bytes(data)
@@ -189,7 +189,7 @@ private:
 
 
 // The bytes of a read, kept by the requester's transfer, and the result it ended with.
-class CollectSink : public VUB::ISink {
+class CollectSink : public Vub::ISink {
 public:
 	explicit CollectSink(std::size_t capacity) :
 		data(capacity, 0)
@@ -296,9 +296,9 @@ public:
 		toDevice(device),
 		toRequester(requester)
 	{
-		requester.template Find<VUB::ReliableOf<PayloadBytes, 4>>().SetStart(uint16{0x1234});
+		requester.template Find<Vub::ReliableOf<PayloadBytes, 4>>().SetStart(uint16{0x1234});
 		auto probe = requester.Requests();
-		static_cast<void>(probe.template Send<BootloaderCommand::getInfo, &RecordInfo<0>>(VUB::NoBody{}));
+		static_cast<void>(probe.template Send<BootloaderCommand::getInfo, &RecordInfo<0>>(Vub::NoBody{}));
 		for (uint32 round = 0; round < 50; round++) {
 			Step(10);
 		}
@@ -325,7 +325,7 @@ public:
 	}
 
 
-	VubLine line{VUB::Faults{}};
+	VubLine line{Vub::Faults{}};
 	DeviceStack device;
 	RequesterStack requester;
 	FrameFeed<DeviceStack> toDevice;
@@ -362,7 +362,7 @@ template<std::size_t Slot, typename RigT>
 bool SendGetInfo(RigT& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::getInfo, &RecordInfo<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::getInfo, &RecordInfo<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -370,7 +370,7 @@ template<std::size_t Slot, typename RigT>
 bool SendGetStatus(RigT& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::getStatus, &RecordStatusReply<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::getStatus, &RecordStatusReply<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -378,7 +378,7 @@ template<std::size_t Slot, typename RigT>
 bool SendErase(RigT& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::erase, &RecordStatus<Slot>, &RecordInterim<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::erase, &RecordStatus<Slot>, &RecordInterim<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -386,7 +386,7 @@ template<std::size_t Slot, typename RigT>
 bool SendVerify(RigT& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::verify, &RecordStatus<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::verify, &RecordStatus<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -394,7 +394,7 @@ template<std::size_t Slot, typename RigT>
 bool SendStart(RigT& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::start, &RecordStatus<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::start, &RecordStatus<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -402,7 +402,7 @@ template<std::size_t Slot, typename RigT>
 bool SendReset(RigT& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::reset, &RecordStatus<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::reset, &RecordStatus<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -455,7 +455,7 @@ template<std::size_t Slot, typename RigT>
 bool SendUpload(RigT& rig, ImageSource& source) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::upload, &RecordStatus<Slot>>(VUB::NoBody{}, source).IsOk();
+	return handle.template Send<BootloaderCommand::upload, &RecordStatus<Slot>>(Vub::NoBody{}, source).IsOk();
 }
 
 
@@ -1469,8 +1469,8 @@ TEST_CASE(VubInfoReportsCipher) {
 	CHECK(outcomes[0].info.cipher == 3);
 
 	FakeFlash localFlash(kFlashBase, kFlashSize);
-	AesBootloader ecbLoader(localFlash, AESMode::ECB, TestKey(), kFlashBase, kFlashSize, TestIv());
-	AesBootloader cbcLocal(localFlash, AESMode::CBC, TestKey(), kFlashBase, kFlashSize, TestIv());
+	AesBootloader ecbLoader(localFlash, AesMode::Ecb, TestKey(), kFlashBase, kFlashSize, TestIv());
+	AesBootloader cbcLocal(localFlash, AesMode::Cbc, TestKey(), kFlashBase, kFlashSize, TestIv());
 	CHECK(ecbLoader.Info().cipher == 1);
 	CHECK(cbcLocal.Info().cipher == 2);
 }
@@ -1740,8 +1740,8 @@ TEST_CASE(VubAesCtrOneStream) {
 	std::array<uint8, 16> key = TestKey();
 	std::array<uint8, 16> block = { 0x32, 0x43, 0xf6, 0xa8, 0x88, 0x5a, 0x30, 0x8d, 0x31, 0x31, 0x98, 0xa2, 0xe0, 0x37, 0x07, 0x34 };
 	std::array<uint8, 16> expectedBlock = { 0x39, 0x25, 0x84, 0x1d, 0x02, 0xdc, 0x09, 0xfb, 0xdc, 0x11, 0x85, 0x97, 0x19, 0x6a, 0x0b, 0x32 };
-	AES128 primitive(key);
-	primitive.EncryptECB(block);
+	Aes128 primitive(key);
+	primitive.EncryptEcb(block);
 	CHECK(block == expectedBlock);
 
 	// IV whose low counter bytes carry into the next byte within this image.
@@ -1750,9 +1750,9 @@ TEST_CASE(VubAesCtrOneStream) {
 	std::vector<uint8> reference = CtrReference(key, carryIv, plain);
 
 	std::vector<uint8> libraryCiphertext = plain;
-	AES128 library(key);
+	Aes128 library(key);
 	library.SetIV(carryIv);
-	library.EncryptCTR(std::span<uint8>(libraryCiphertext.data(), libraryCiphertext.size()));
+	library.EncryptCtr(std::span<uint8>(libraryCiphertext.data(), libraryCiphertext.size()));
 	CHECK(libraryCiphertext == reference);
 
 	// The aesLoader of the device has an all-zero key (a dummy, as the other VUB AES tests have), so the stream is checked under that key.
@@ -1784,11 +1784,11 @@ TEST_CASE(VubSetIvRulesLoaderDirect) {
 	CHECK(plainLocal.SetInitializationVector(newIv) == BootloaderStatus::InvalidCommand);
 
 	FakeFlash ecbFlashLocal(kFlashBase, kFlashSize);
-	AesBootloader ecbLocal(ecbFlashLocal, AESMode::ECB, key, kFlashBase, kFlashSize, iv);
+	AesBootloader ecbLocal(ecbFlashLocal, AesMode::Ecb, key, kFlashBase, kFlashSize, iv);
 	CHECK(ecbLocal.SetInitializationVector(newIv) == BootloaderStatus::InvalidCommand);
 
 	FakeFlash cbcFlashLocal(kFlashBase, kFlashSize);
-	AesBootloader cbcLocal(cbcFlashLocal, AESMode::CBC, key, kFlashBase, kFlashSize, iv);
+	AesBootloader cbcLocal(cbcFlashLocal, AesMode::Cbc, key, kFlashBase, kFlashSize, iv);
 	std::vector<uint8> shortIv(15, 0x11);
 	CHECK(cbcLocal.SetInitializationVector(shortIv) == BootloaderStatus::InvalidParameters);
 	CHECK(cbcLocal.SetInitializationVector(newIv) == BootloaderStatus::Success);
@@ -1796,7 +1796,7 @@ TEST_CASE(VubSetIvRulesLoaderDirect) {
 	FakeFlash protectedLocalFlash(kFlashBase, kFlashSize);
 	protectedLocalFlash.level = FakeFlash::FlashProtectionLevel::Level1;
 	protectedLocalFlash.readProtected = true;
-	AesBootloader protectedLocal(protectedLocalFlash, AESMode::CTR, key, kFlashBase, kFlashSize, iv);
+	AesBootloader protectedLocal(protectedLocalFlash, AesMode::CTR, key, kFlashBase, kFlashSize, iv);
 	CHECK(protectedLocal.SetInitializationVector(newIv) == BootloaderStatus::Protected);
 }
 
@@ -1807,12 +1807,12 @@ TEST_CASE(VubWrongKeySizeRefused) {
 	std::array<uint8, 16> iv = TestIv();
 	FakeFlash badFlash(kFlashBase, kFlashSize);
 	std::vector<uint8> shortKey(15, 0x11);
-	AesBootloader badLoader(badFlash, AESMode::CTR, shortKey, kFlashBase, kFlashSize, iv);
+	AesBootloader badLoader(badFlash, AesMode::CTR, shortKey, kFlashBase, kFlashSize, iv);
 	CHECK(badLoader.PrepareInitialization() == ResultStatus::invalidParameter);
 
 	FakeFlash goodFlash(kFlashBase, kFlashSize);
 	std::array<uint8, 16> key = TestKey();
-	AesBootloader goodLoader(goodFlash, AESMode::CTR, key, kFlashBase, kFlashSize, iv);
+	AesBootloader goodLoader(goodFlash, AesMode::CTR, key, kFlashBase, kFlashSize, iv);
 	CHECK(goodLoader.PrepareInitialization() == ResultStatus::ok);
 }
 

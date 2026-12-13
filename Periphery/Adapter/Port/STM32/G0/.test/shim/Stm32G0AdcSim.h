@@ -1,6 +1,6 @@
 #pragma once
-// Register model of the G0 ADC for the host tests. It has the LL names that ADCAdapterG0.h reaches. The DMA model is Stm32G0DmaSim.h,
-// which this header includes, because ADCAdapterG0.h includes DMAAdapterG0.h. The analog watchdog, the end-of-sampling and overrun
+// Register model of the G0 ADC for the host tests. It has the LL names that AdcAdapterG0.h reaches. The DMA model is Stm32G0DmaSim.h,
+// which this header includes, because AdcAdapterG0.h includes DmaAdapterG0.h. The analog watchdog, the end-of-sampling and overrun
 // interrupts, the regular DMA request (CFGR1 DMAEN and DMACFG, RM0444 section 15.12.4), the end-of-conversion interrupt (IER EOCIE,
 // section 15.12.2), the conversion commands (CR ADSTART, ADSTP, ADDIS and ADEN, sections 15.12.3 and 15.3.4) and the data register
 // are modelled by their RM0444 bits, which the tests read and write. Every other LL name is a no-op or zero, because no test path

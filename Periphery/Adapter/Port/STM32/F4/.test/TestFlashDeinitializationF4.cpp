@@ -1,6 +1,6 @@
 #include <Stm32F4FlashSim.h>
 #include <VHAL.h>
-#include <Adapter/Port/STM32/F4/FLASHAdapterF4.h>
+#include <Adapter/Port/STM32/F4/FlashAdapterF4.h>
 #include <cstdint>
 #include <cstdio>
 #include <span>
@@ -43,8 +43,8 @@ void ResetCase() {
 
 
 // Gives the port its supply and region. The region is not used by these cases.
-void Bind(FLASHAdapterF4& flash) {
-	FLASHAdapterF4::Parameters parameters;
+void Bind(FlashAdapterF4& flash) {
+	FlashAdapterF4::Parameters parameters;
 	parameters.startAddress = IdleStart;
 	parameters.endAddress = IdleEnd;
 	parameters.supplyMv = 3300;
@@ -53,7 +53,7 @@ void Bind(FLASHAdapterF4& flash) {
 
 
 // Every operation that returns a status, as the caller reaches it.
-void ExpectAllOperationsRefused(FLASHAdapterF4& flash) {
+void ExpectAllOperationsRefused(FlashAdapterF4& flash) {
 	uint8 bytes[2] = { 0, 0 };
 	uint16 halfWord = 0;
 	uint32 word = 0;
@@ -74,7 +74,7 @@ void ExpectAllOperationsRefused(FLASHAdapterF4& flash) {
 	EXPECT(flash.ReadOptionBytes().IsErr());
 	EXPECT(flash.ReadOptionBytes().Error() == ResultStatus::noInit);
 	EXPECT(flash.WriteOptionBytes(0) == ResultStatus::noInit);
-	EXPECT(flash.SetReadProtectionLevel(FLASHAdapterF4::FlashProtectionLevel::Level0) == ResultStatus::noInit);
+	EXPECT(flash.SetReadProtectionLevel(FlashAdapterF4::FlashProtectionLevel::Level0) == ResultStatus::noInit);
 	EXPECT(flash.DisableReadProtection() == ResultStatus::noInit);
 	EXPECT(flash.UnlockOptionBytes() == ResultStatus::noInit);
 	EXPECT(flash.LockOptionBytes() == ResultStatus::noInit);
@@ -84,7 +84,7 @@ void ExpectAllOperationsRefused(FLASHAdapterF4& flash) {
 // The call clears the interrupt enables, locks the control register, and leaves the wait states and the caches as they were.
 void TestDeinitializationClearsEnablesAndLocksOnly() {
 	ResetCase();
-	FLASHAdapterF4 flash;
+	FlashAdapterF4 flash;
 	Bind(flash);
 	FakeFlashRegisters.CR |= InterruptEnables;
 
@@ -98,7 +98,7 @@ void TestDeinitializationClearsEnablesAndLocksOnly() {
 // After Deinitialization() every operation that returns a status is refused.
 void TestOperationsRefusedAfterDeinitialization() {
 	ResetCase();
-	FLASHAdapterF4 flash;
+	FlashAdapterF4 flash;
 	Bind(flash);
 
 	EXPECT(flash.Deinitialization() == ResultStatus::ok);
@@ -109,7 +109,7 @@ void TestOperationsRefusedAfterDeinitialization() {
 // SetParameters() after the deinitialization brings the port back: the supply sets the parallelism again, and an erase starts.
 void TestSetParametersAfterDeinitializationWorksAgain() {
 	ResetCase();
-	FLASHAdapterF4 flash;
+	FlashAdapterF4 flash;
 	Bind(flash);
 
 	EXPECT(flash.Deinitialization() == ResultStatus::ok);
@@ -124,7 +124,7 @@ void TestSetParametersAfterDeinitializationWorksAgain() {
 // The before-hook runs first, the port's part runs, and the after-hook runs last and sees the control register locked.
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
-	FLASHAdapterF4 flash;
+	FlashAdapterF4 flash;
 	Bind(flash);
 	std::vector<int> order;
 	bool lockedAtAfter = false;
@@ -148,7 +148,7 @@ void TestHooksRunAroundThePortPart() {
 // A failing before-hook changes nothing: the enables stay, the part is not locked, and the after-hook does not run.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	FLASHAdapterF4 flash;
+	FlashAdapterF4 flash;
 	Bind(flash);
 	int afterCalls = 0;
 
@@ -172,7 +172,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 	ResetCase();
 	FakeFlashRegisters.CR = InterruptEnables;
 	{
-		FLASHAdapterF4 flash;
+		FlashAdapterF4 flash;
 	}
 	EXPECT(FakeFlashRegisters.CR == InterruptEnables);
 }
@@ -182,7 +182,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 void TestInitializedDestructorTurnsPortOff() {
 	ResetCase();
 	{
-		FLASHAdapterF4 flash;
+		FlashAdapterF4 flash;
 		Bind(flash);
 		FakeFlashRegisters.CR |= InterruptEnables;
 	}

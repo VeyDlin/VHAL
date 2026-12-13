@@ -2,8 +2,8 @@
 #include <BenchProtocol.h>
 #include <DemoUsbBench/Flash/BenchFlash.h>
 #include <Protocols/USB/Class/Vendor/VendorBulkStreamFunction.h>
-#include <Protocols/USB/Device/USBFunction.h>
-#include <Protocols/USB/USBProtocol.h>
+#include <Protocols/USB/Device/UsbFunction.h>
+#include <Protocols/USB/UsbProtocol.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <System/System.h>
 #include <algorithm>
@@ -113,7 +113,7 @@ namespace DemoUsbBench {
 
 
 	public:
-		explicit BenchFunction(const USBFunctionLayout& layout, BenchFlash& flashJob)
+		explicit BenchFunction(const UsbFunctionLayout& layout, BenchFlash& flashJob)
 			: VendorBulkStreamFunction<benchPacketsPerTransfer>(layout), benchFlash(flashJob) {
 			counters.firstErrorOffset = noErrorOffset;
 		}
@@ -243,8 +243,8 @@ namespace DemoUsbBench {
 		}
 
 
-		ResultStatus OnControlRequest(const USBSetupPacket& setup, USBDeviceContext& context) override {
-			if (setup.type != USBRequestType::Vendor || setup.recipient != USBRecipient::Interface) {
+		ResultStatus OnControlRequest(const UsbSetupPacket& setup, UsbDeviceContext& context) override {
+			if (setup.type != UsbRequestType::Vendor || setup.recipient != UsbRecipient::Interface) {
 				return ResultStatus::notSupported;
 			}
 
@@ -261,7 +261,7 @@ namespace DemoUsbBench {
 			}
 
 			// The other requests carry no data stage. A request that sends data is refused, which stalls it.
-			if (setup.direction != USBDirection::Out || setup.length != 0) {
+			if (setup.direction != UsbDirection::Out || setup.length != 0) {
 				return ResultStatus::invalidParameter;
 			}
 
@@ -565,8 +565,8 @@ namespace DemoUsbBench {
 		}
 
 
-		ResultStatus SendCounters(const USBSetupPacket& setup, USBDeviceContext& context) {
-			if (setup.direction != USBDirection::In) {
+		ResultStatus SendCounters(const UsbSetupPacket& setup, UsbDeviceContext& context) {
+			if (setup.direction != UsbDirection::In) {
 				return ResultStatus::invalidParameter;
 			}
 
@@ -581,8 +581,8 @@ namespace DemoUsbBench {
 
 
 		// GetFlashStatus: the state, the filled length and the elapsed time of the fill, little-endian, FlashStatusSize bytes.
-		ResultStatus SendFlashStatus(const USBSetupPacket& setup, USBDeviceContext& context) {
-			if (setup.direction != USBDirection::In) {
+		ResultStatus SendFlashStatus(const UsbSetupPacket& setup, UsbDeviceContext& context) {
+			if (setup.direction != UsbDirection::In) {
 				return ResultStatus::invalidParameter;
 			}
 

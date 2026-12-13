@@ -5,12 +5,12 @@
 class McuWatchDogTask : public ThreadStatic<2048> {
 public:
 	void Execute() override {
-		BSP::mcuWatchDog.SetParameters({ 10000 });
-		const uint32 deadline = BSP::mcuWatchDog.GetDeadlineMs() / 2;
-		BSP::mcuWatchDog.Start();
+		Bsp::mcuWatchDog.SetParameters({ 10000 });
+		const uint32 deadline = Bsp::mcuWatchDog.GetDeadlineMs() / 2;
+		Bsp::mcuWatchDog.Start();
 
 		while (true) {
-			BSP::mcuWatchDog.Reset();
+			Bsp::mcuWatchDog.Reset();
 			Sleep(1ms * deadline);
 		}
 	}

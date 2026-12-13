@@ -8,10 +8,10 @@ using Lateral = Robotics::Stanley<+[] {
 
 
 float SizeRun(float target, float dt) {
-	Robotics::Point<float> path[3] = {
-		Robotics::Point<float>{0.0f, 0.0f},
-		Robotics::Point<float>{1.0f, target},
-		Robotics::Point<float>{2.0f, dt}};
+	Robotics::PlanePoint<float> path[3] = {
+		Robotics::PlanePoint<float>{0.0f, 0.0f},
+		Robotics::PlanePoint<float>{1.0f, target},
+		Robotics::PlanePoint<float>{2.0f, dt}};
 	Lateral lateral;
 	lateral.Track(path, Robotics::PlanarPose<float>{target, dt, 0.0f}, target);
 	return lateral.Steering();

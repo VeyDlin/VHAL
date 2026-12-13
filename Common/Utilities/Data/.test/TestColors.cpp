@@ -52,7 +52,7 @@ void GammaLinearIsIdentity() {
 
 
 void GammaSrgbKeepsEndpoints() {
-	GammaProfile profile = GammaProfile::sRGB();
+	GammaProfile profile = GammaProfile::sRgb();
 	VHAL_CHECK(profile.Apply(URgb(255, 255, 255)) == URgb(255, 255, 255));
 	VHAL_CHECK(profile.Apply(URgb(0, 0, 0)) == URgb(0, 0, 0));
 }

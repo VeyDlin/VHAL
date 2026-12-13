@@ -1,5 +1,5 @@
 // expect: FC 10 writes at most 123 registers
-#include <Protocols/Modbus/PDU/WriteMultipleRegisters.h>
+#include <Protocols/Modbus/Pdu/WriteMultipleRegisters.h>
 
 
 void WriteTooMany() {

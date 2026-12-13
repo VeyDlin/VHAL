@@ -16,7 +16,7 @@ namespace Colors {
 		float scaleG = 1.0f;
 		float scaleB = 1.0f;
 
-		static constexpr GammaProfile sRGB() { return {2.2f, 2.2f, 2.2f, 1.0f, 1.0f, 1.0f}; }
+		static constexpr GammaProfile sRgb() { return {2.2f, 2.2f, 2.2f, 1.0f, 1.0f, 1.0f}; }
 		static constexpr GammaProfile Linear() { return {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}; }
 
 		// Apply gamma + brightness scaling: linear color → PWM output

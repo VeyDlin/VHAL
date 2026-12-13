@@ -6,7 +6,7 @@
 #include <cstring>
 
 
-using ASOCKET = class SocketAdapterESP;
+using ASocket = class SocketAdapterESP;
 
 
 // True once esp_netif_init() has started the TCP/IP stack. Any lwIP call made before that fails an assert and resets the

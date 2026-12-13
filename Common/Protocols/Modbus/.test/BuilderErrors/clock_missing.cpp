@@ -1,5 +1,5 @@
 // expect: clock is missing: add Clock<&Fn>() to the RtuBuilder
-#include <Protocols/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
 
 
 using Link = RtuTransport<int, int, +[] {

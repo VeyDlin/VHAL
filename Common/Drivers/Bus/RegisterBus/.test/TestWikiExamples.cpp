@@ -1,4 +1,4 @@
-#include <Drivers/Bus/RegisterBus/I2CRegisterBus.h>
+#include <Drivers/Bus/RegisterBus/I2cRegisterBus.h>
 #include <Drivers/Bus/RegisterBus/RegisterScriptRun.h>
 #include <Drivers/Bus/RegisterBus/SpiRegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
@@ -17,12 +17,12 @@
 // under the names the wiki uses.
 
 
-using I2CAdapterG4 = FakeI2cAdapter;
-using SPIAdapterG4 = FakeSpiAdapter;
+using I2cAdapterG4 = FakeI2cAdapter;
+using SpiAdapterG4 = FakeSpiAdapter;
 
 
-I2CAdapterG4 i2c;
-SPIAdapterG4 spi;
+I2cAdapterG4 i2c;
+SpiAdapterG4 spi;
 
 
 namespace ReadmeExample {
@@ -31,7 +31,7 @@ namespace ReadmeExample {
 
 		i2c.memory[0x3B] = 0x12;
 		i2c.memory[0x3C] = 0x34;
-		I2CRegisterBus<I2CAdapterG4> bus(i2c);
+		I2cRegisterBus<I2cAdapterG4> bus(i2c);
 		Result<uint16> value = Read<Measured>(bus);
 		SimCheck(value.IsOk());
 		SimCheck(value.Value() == 0x1234);
@@ -44,7 +44,7 @@ namespace I2cPage {
 		constexpr auto Measured = RegisterDescriptor<uint16>(0x68, 0x3B).ReadOnly();
 		constexpr auto Wide = RegisterDescriptor<uint8>(0x50, 0x0102).AddressWidth(2);
 
-		I2CRegisterBus<I2CAdapterG4> bus(i2c);
+		I2cRegisterBus<I2cAdapterG4> bus(i2c);
 
 		Result<uint16> value = Read<Measured>(bus);
 		SimCheck(value.IsOk());
@@ -55,7 +55,7 @@ namespace I2cPage {
 
 
 namespace SpiPage {
-	using Bus = SpiRegisterBus<SPIAdapterG4, +[] {
+	using Bus = SpiRegisterBus<SpiAdapterG4, +[] {
 		return SpiFramingBuilder().ReadBit(7).AddressBits(7);
 	}>;
 
@@ -73,7 +73,7 @@ namespace SpiPage {
 
 
 namespace SpiFramingPage {
-	using SixBits = SpiRegisterBus<SPIAdapterG4, +[] {
+	using SixBits = SpiRegisterBus<SpiAdapterG4, +[] {
 		return SpiFramingBuilder().ReadBit(7).AddressBits(6);
 	}>;
 

@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 #include <Utilities/Math/Tuning/Gains.h>
 #include <Utilities/Math/Tuning/Relay/RelayTuner.h>
@@ -47,8 +47,8 @@ using Tuner = Tuning::RelayTuner<+[] {
 
 
 // A PID controller with the three modules and all gains zero, at 1 kHz.
-using Tuned = PID::Controller<+[] {
-	return PID::Builder<float>()
+using Tuned = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
 		.Derivative(0.0f)
@@ -78,7 +78,7 @@ void CheckZieglerNicholsPidReachesTheController() {
 	const Tuning::Ultimate<float> ultimate = tuner.Result();
 	VHAL_CHECK_NEAR(ultimate.period, 0.1, 1e-8);
 
-	const Tuning::Gains<float, Tuning::Form::PID> gains = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PID>(ultimate.gain, ultimate.period);
+	const Tuning::Gains<float, Tuning::Form::Pid> gains = Tuning::Rule::ZieglerNichols<float, Tuning::Form::Pid>(ultimate.gain, ultimate.period);
 	const double ku = 4.0 / (pi * sineAmplitude);
 	const double kp = ku / 1.7;
 	VHAL_CHECK_NEAR(gains.proportional, kp, 1e-6 * kp);

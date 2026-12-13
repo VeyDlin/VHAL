@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Stm32G4DmaSim.h>
 #include <Stm32G4DacSim.h>
-#include <Adapter/Port/STM32/G4/DACAdapterG4.h>
+#include <Adapter/Port/STM32/G4/DacAdapterG4.h>
 #include <cstdio>
 #include <cstring>
 
@@ -43,9 +43,9 @@ constexpr uint8 secondChannel = 2;
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class DacStateProbe: public DACAdapterG4 {
+class DacStateProbe: public DacAdapterG4 {
 public:
-	DacStateProbe(DAC_TypeDef *dac, uint8 channel): DACAdapterG4(dac, channel) { }
+	DacStateProbe(DAC_TypeDef *dac, uint8 channel): DacAdapterG4(dac, channel) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -53,8 +53,8 @@ public:
 };
 
 
-DACAdapterG4::Parameters ConfiguredParameters() {
-	DACAdapterG4::Parameters value;
+DacAdapterG4::Parameters ConfiguredParameters() {
+	DacAdapterG4::Parameters value;
 	return value;
 }
 
@@ -147,7 +147,7 @@ void TestStatusOperationsRefuseWithNoInitAndWriteNothing() {
 	EXPECT(channel.Disable() == ResultStatus::noInit);
 	uint16 samples[2] = { 1, 2 };
 	EXPECT(channel.WriteContinuous(samples, 2) == ResultStatus::noInit);
-	EXPECT(channel.StopDMA() == ResultStatus::noInit);
+	EXPECT(channel.StopDma() == ResultStatus::noInit);
 	EXPECT(std::memcmp(&registers, &before, sizeof(DAC_TypeDef)) == 0);
 	EXPECT_EQ(registers.DHR12R1, 0);
 }

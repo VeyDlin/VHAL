@@ -1,7 +1,7 @@
 #pragma once
-#include <Protocols/USB/Class/CDC/CdcAcmFunction.h>
-#include <Protocols/USB/Class/HID/HidFunction.h>
-#include <Protocols/USB/Class/Vendor/VendorBulkFunction.h>
+#include <Protocols/Usb/Class/Cdc/CdcAcmFunction.h>
+#include <Protocols/Usb/Class/Hid/HidFunction.h>
+#include <Protocols/Usb/Class/Vendor/VendorBulkFunction.h>
 #include <cstddef>
 
 

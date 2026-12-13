@@ -29,12 +29,12 @@ constexpr double TaylorSin(double x) {
 // Compile-time LUT generation for sin (quarter wave, [0, pi/2])
 // Stores values in Q31 format for maximum precision
 template<int Size>
-struct SinLUT {
+struct SinLut {
 	static_assert((Size & (Size - 1)) == 0, "Size must be a power of 2");
 
 	int32_t table[Size + 1] = {};
 
-	constexpr SinLUT() {
+	constexpr SinLut() {
 		constexpr double pi_half = 1.5707963267948966;
 		for (int i = 0; i < Size; i++) {
 			double angle = pi_half * i / Size;
@@ -50,7 +50,7 @@ struct SinLUT {
 
 // Template variable — single instance per LUT size
 template<int Size>
-inline constexpr SinLUT<Size> sinLut{};
+inline constexpr SinLut<Size> sinLut{};
 
 
 // log2 of a power of two, for the shifts that split a phase into a table index and a remainder.
@@ -96,7 +96,7 @@ template<int Q, int L>
 constexpr IQ<Q, L> SinPhaseCore(uint32 phase) {
 	constexpr int indexShift = 30 - Log2Exact(L);
 	constexpr int64 twoPiScaled = static_cast<int64>(twoPiValue * static_cast<double>(int64(1) << indexShift) + 0.5);
-	const SinLUT<L>& lut = sinLut<L>;
+	const SinLut<L>& lut = sinLut<L>;
 
 	uint32 quadrant = phase >> 30;
 	uint32 offset = phase & 0x3FFFFFFFu;

@@ -1,6 +1,6 @@
 #pragma once
 // The EBDB retained store of the MQTT broker (RetainedStore.h). The store keeps the retained messages in an EBDB tree
-// (Utilities/Database/EBDB/Database.h), so that they survive a reboot (MQTT 3.1.1 section 3.3.1.3). This header includes EBDB, and the MQTT
+// (Utilities/Database/Ebdb/Database.h), so that they survive a reboot (MQTT 3.1.1 section 3.3.1.3). This header includes EBDB, and the MQTT
 // headers do not include this header. So only a program that includes it and names the store in Retained<EbdbRetainedStore<...>>() compiles EBDB.
 //
 // How it works. The store holds a MemoryRetainedStore with the same capacities, by composition, and serves every read from it: Get, GetCount
@@ -51,7 +51,7 @@
 #include <Protocols/Network/Mqtt/MemoryRetainedStore.h>
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/RetainedStore.h>
-#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/Ebdb/Database.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -93,7 +93,7 @@ private:
 		update
 	};
 
-	EBDB::Database& database;
+	Ebdb::Database& database;
 	std::string_view treeName;
 	std::span<uint8> cursorWorkspace;
 	MemoryStoreType memoryStore;
@@ -107,7 +107,7 @@ private:
 
 public:
 	// The store on the tree of this name in the database. It is empty until Load() succeeds.
-	EbdbRetainedStore(EBDB::Database& databaseReference, std::string_view name, std::span<uint8> workspace) :
+	EbdbRetainedStore(Ebdb::Database& databaseReference, std::string_view name, std::span<uint8> workspace) :
 		database(databaseReference), treeName(name), cursorWorkspace(workspace) {
 	}
 
@@ -200,7 +200,7 @@ public:
 			return;
 		}
 
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			std::array<uint8, maximumKeyBytes> key{};
 			for (std::size_t index = 0U; index < count; index++) {
 				const std::size_t keyLength = KeyOf(memoryStore.Get(index).topic, key);
@@ -248,7 +248,7 @@ private:
 		std::array<uint8, maximumKeyBytes> key{};
 		const std::span<const uint8> keyView = std::span<const uint8>(key).first(KeyOf(topic, key));
 		if (write == RetainedWrite::remove) {
-			return WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+			return WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 				return DeleteRow(tree, keyView);
 			});
 		}
@@ -257,7 +257,7 @@ private:
 		value[0] = static_cast<uint8>(quality);
 		std::ranges::copy(payload, std::span<uint8>(value).subspan(1U).begin());
 		const std::span<const uint8> valueView = std::span<const uint8>(value).first(1U + payload.size());
-		return WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		return WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			return database.Update(tree, keyView, valueView);
 		});
 	}
@@ -272,7 +272,7 @@ private:
 			return begun;
 		}
 
-		Result<EBDB::TreeId> tree = ResolveTree();
+		Result<Ebdb::TreeId> tree = ResolveTree();
 		if (!tree.IsOk()) {
 			database.Abort();
 			return tree.Error();
@@ -284,7 +284,7 @@ private:
 			return status;
 		}
 
-		Result<EBDB::CommitReceipt> committed = database.Commit();
+		Result<Ebdb::CommitReceipt> committed = database.Commit();
 		if (!committed.IsOk()) {
 			database.Abort();
 			return committed.Error();
@@ -295,8 +295,8 @@ private:
 
 
 	// The tree of the store, found in the batch. A tree that does not exist yet is created with its format version, in the same batch.
-	Result<EBDB::TreeId> ResolveTree() {
-		Result<EBDB::TreeId> found = database.FindTree(treeName);
+	Result<Ebdb::TreeId> ResolveTree() {
+		Result<Ebdb::TreeId> found = database.FindTree(treeName);
 		if (found.IsOk()) {
 			return found.Value();
 		}
@@ -305,7 +305,7 @@ private:
 			return found.Error();
 		}
 
-		Result<EBDB::TreeId> created = database.CreateTree(treeName, EBDB::TreeKind::ordered);
+		Result<Ebdb::TreeId> created = database.CreateTree(treeName, Ebdb::TreeKind::ordered);
 		if (!created.IsOk()) {
 			return created.Error();
 		}
@@ -321,7 +321,7 @@ private:
 	}
 
 
-	ResultStatus DeleteRow(EBDB::TreeId tree, std::span<const uint8> key) {
+	ResultStatus DeleteRow(Ebdb::TreeId tree, std::span<const uint8> key) {
 		Result<bool> deleted = database.Delete(tree, key);
 		if (!deleted.IsOk()) {
 			return deleted.Error();
@@ -333,7 +333,7 @@ private:
 
 	// Reads the tree into the RAM mirror. It is called by Load after the mirror is cleared.
 	ResultStatus ReadTree() {
-		Result<EBDB::TreeId> tree = database.FindTree(treeName);
+		Result<Ebdb::TreeId> tree = database.FindTree(treeName);
 		if (!tree.IsOk()) {
 			// A tree that does not exist yet is an empty store.
 			if (tree.Error() == ResultStatus::notFound) {
@@ -359,10 +359,10 @@ private:
 
 
 	// Reads the messages in key order, which is the byte order of their topics, and adds each one to the RAM mirror.
-	ResultStatus LoadMessages(EBDB::TreeId tree) {
+	ResultStatus LoadMessages(Ebdb::TreeId tree) {
 		const std::array<uint8, 1> startKey = { ebdbRetainedKeyPrefix };
 		const std::array<uint8, 1> endKey = { static_cast<uint8>(ebdbRetainedKeyPrefix + 1U) };
-		Result<EBDB::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
+		Result<Ebdb::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
 		if (!cursor.IsOk()) {
 			return cursor.Error();
 		}
@@ -370,7 +370,7 @@ private:
 		std::array<uint8, maximumKeyBytes> keyBuffer{};
 		std::array<uint8, maximumValueBytes> valueBuffer{};
 		while (true) {
-			Result<std::optional<EBDB::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
+			Result<std::optional<Ebdb::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
 			if (!row.IsOk()) {
 				// A key or a value longer than its buffer fails with invalidArgument, which is a topic or a payload the store does not hold.
 				return row.Error() == ResultStatus::invalidArgument ? ResultStatus::outOfRange : row.Error();
@@ -380,7 +380,7 @@ private:
 				return ResultStatus::ok;
 			}
 
-			const EBDB::CursorRow& found = *row.Value();
+			const Ebdb::CursorRow& found = *row.Value();
 			if (found.keyLength == 0U || found.valueLength == 0U || valueBuffer[0] > static_cast<uint8>(QualityOfService::ExactlyOnce)) {
 				return ResultStatus::dataCorrupted;
 			}

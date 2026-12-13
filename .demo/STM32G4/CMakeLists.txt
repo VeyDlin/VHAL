@@ -18,7 +18,7 @@ list(SORT VHAL_DEMO_NAMES)
 
 # The cache keeps the last VHAL_DEMO of a build directory. Each demo gets its own build directory (-B), because switching VHAL_DEMO in
 # one directory leaves the ELF and BIN of the previous demo behind next to the new ones.
-set(VHAL_DEMO USBBench CACHE STRING "Demo to build: one of the names from the Application/Demo<Name> folders")
+set(VHAL_DEMO USBBench CACHE String "Demo to build: one of the names from the Application/Demo<Name> folders")
 set_property(CACHE VHAL_DEMO PROPERTY STRINGS ${VHAL_DEMO_NAMES})
 list(FIND VHAL_DEMO_NAMES "${VHAL_DEMO}" VHAL_DEMO_INDEX)
 if(VHAL_DEMO_INDEX EQUAL -1)
@@ -26,7 +26,7 @@ if(VHAL_DEMO_INDEX EQUAL -1)
 endif()
 
 # --- Project ---
-# The output is named after the demo: USBBenchG431.elf and .bin for the default demo.
+# The output is named after the demo: UsbBenchG431.elf and .bin for the default demo.
 set(VHAL_PROJECT_NAME ${VHAL_DEMO}G431)
 
 project(${VHAL_PROJECT_NAME} LANGUAGES C CXX ASM)
@@ -39,7 +39,7 @@ set(VHAL_SERIES G4)
 
 # The demo identities (DemoProducts.h) and the benchmark protocol (BenchProtocol.h) are shared with the PC tools, so they stay in the
 # USB tool folder and the demos include them from there.
-get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/USB/.tool/common" ABSOLUTE)
+get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/Usb/.tool/common" ABSOLUTE)
 
 # --- Chip / Board ---
 set(VHAL_LINKER_SCRIPT STM32G431XB_FLASH.ld)
@@ -70,7 +70,7 @@ add_compile_definitions(VHAL_DEMO_${VHAL_DEMO})
 # Requests is the requests demo: a simulated actuator on the UART and the CDC serial port (vubcheck --requests). The mode is a compile
 # definition, so each image holds only its own code.
 if(VHAL_DEMO STREQUAL "Vub")
-    set(VHAL_VUB_MODE Echo CACHE STRING "Mode of the VUB demo: Echo (the link check) or Requests (the requests demo)")
+    set(VHAL_VUB_MODE Echo CACHE String "Mode of the VUB demo: Echo (the link check) or Requests (the requests demo)")
     set_property(CACHE VHAL_VUB_MODE PROPERTY STRINGS Echo Requests)
     if(VHAL_VUB_MODE STREQUAL "Requests")
         add_compile_definitions(VHAL_VUB_REQUESTS)
@@ -83,15 +83,15 @@ include(${VHAL_DIR}/vhal.cmake)
 
 # --- Target ---
 # Only the chosen demo folder is listed, so the other demos are neither compiled nor linked. Application.h and the demo's headers
-# are found from Application/ (for example <DemoUSBBench/DemoUSBBench.h>), which is added below.
+# are found from Application/ (for example <DemoUsbBench/DemoUsbBench.h>), which is added below.
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application/Application.cpp
         Application/Demo${VHAL_DEMO}
     INCLUDES
-        BSP
+        Bsp
         ${TOOL_COMMON_DIR}
 )
 target_include_directories(${PROJECT_NAME} PRIVATE ${VHAL_DEMO_ROOT})

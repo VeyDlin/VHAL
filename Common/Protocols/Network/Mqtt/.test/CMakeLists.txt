@@ -269,7 +269,7 @@ vhal_test(TestClientEbdbSessionStore.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
-    "${VHAL_ROOT}/Common/Utilities/Database/EBDB/.test")
+    "${VHAL_ROOT}/Common/Utilities/Database/Ebdb/.test")
 
 # The client's reconnect module over FakeTransport and the simulated clock: the first attempt at the initial delay and no sooner, failed attempts
 # doubling to the maximum and staying there, a success that resets the delay, Disconnect that stops it, a caller's Connect that resets it, a Poll that
@@ -379,7 +379,7 @@ vhal_test(TestBrokerEbdbRetainedStore.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
-    "${VHAL_ROOT}/Common/Utilities/Database/EBDB/.test")
+    "${VHAL_ROOT}/Common/Utilities/Database/Ebdb/.test")
 
 # The broker's will messages over FakeListener and a fake clock with a RAM store: a will published on a peer close, a keep-alive timeout, a protocol
 # error and a takeover (bytes checked), no will after DISCONNECT or on Close, a retained will stored with its QoS, the handler's client identifier,
@@ -471,7 +471,7 @@ vhal_test(TestBrokerEbdbSessionStore.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
-    "${VHAL_ROOT}/Common/Utilities/Database/EBDB/.test")
+    "${VHAL_ROOT}/Common/Utilities/Database/Ebdb/.test")
 
 # The per-client cap on the broker's subscription pool over FakeListener and a fake clock: a SUBSCRIBE over the cap gets 0x80 for its extra filter, an
 # identical filter replaces at the cap, an UNSUBSCRIBE frees room, each client reaches its own cap, one client at its cap does not fail another's SUBSCRIBE
@@ -499,19 +499,19 @@ vhal_fail(BuilderErrors INCLUDES
   "${VHAL_ROOT}/Periphery")
 
 # The wiki snippet check of the MQTT overview page: every C++ block compiles as its own translation unit.
-vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/README.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Readme.md)
 
 # The wiki snippet check of the transports page: the socket wrappers, and a user's transport with its static_assert.
-vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Transports.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Transports.md)
 
 # The wiki snippet check of the packets page: the PUBLISH round trip and the packet receiver.
-vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Packets.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Packets.md)
 
 # The wiki snippet check of the client page: the builder chain, and a complete client that subscribes, publishes and polls.
-vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Client.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Client.md)
 
 # The wiki snippet check of the broker page: the builder chain, and a complete broker over the socket listener that polls and publishes.
-vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Broker.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/Mqtt/Broker.md)
 
 # The size rows of the client and the broker, on the Cortex-M4 and the Cortex-M0+, at -Os: each row is a program over the fake transport or the
 # fake listener, minus its baseline with no MQTT. A module that is off is the core row of its kind. The limits are the measured costs, and the

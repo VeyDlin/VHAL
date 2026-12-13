@@ -1,12 +1,12 @@
 // expect: ApplyGains: a PI or PID rule needs the integral module of the controller
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 
 
 // A proportional-only controller has no integral module, so the gains of a PI rule cannot be applied to it: the integral would be
 // skipped. The call is refused at compile time.
-using P = PID::Controller<+[] {
-	return PID::Builder<float>()
+using P = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(1000);
 }>;

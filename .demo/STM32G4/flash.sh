@@ -1,8 +1,8 @@
 #!/bin/sh
 # Writes the benchmark firmware to the STM32G431 over SWD with STM32CubeProgrammer, verifies it and resets the board.
 #
-# Usage: sh flash.sh [path/to/USBBenchG431.bin]
-#   Default image: build/RelSpeed/USBBenchG431.bin next to this script (build the RelSpeed preset first).
+# Usage: sh flash.sh [path/to/UsbBenchG431.bin]
+#   Default image: build/RelSpeed/UsbBenchG431.bin next to this script (build the RelSpeed preset first).
 #
 # Environment:
 #   STM32_PROGRAMMER_CLI  full path of STM32_Programmer_CLI.exe
@@ -27,7 +27,7 @@ if [ ! -f "$cli" ]; then
 fi
 
 if [ -n "${STM32_SWD_SN:-}" ]; then
-    "$cli" -c port=SWD "sn=$STM32_SWD_SN" -w "$image" "$address" -v -rst
+    "$cli" -c port=Swd "sn=$STM32_SWD_SN" -w "$image" "$address" -v -rst
 else
-    "$cli" -c port=SWD -w "$image" "$address" -v -rst
+    "$cli" -c port=Swd -w "$image" "$address" -v -rst
 fi

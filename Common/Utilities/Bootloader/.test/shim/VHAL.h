@@ -156,7 +156,7 @@ public:
 };
 
 
-using AFLASH = FakeFlash;
+using AFlash = FakeFlash;
 
 // The device simulator names its flash SimFlash.
 using SimFlash = FakeFlash;

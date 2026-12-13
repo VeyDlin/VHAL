@@ -6,7 +6,7 @@
 #include <Utilities/Math/Simulation/Motors/BrushedDc.h>
 #include <Utilities/Math/Simulation/Motors/Pmsm.h>
 #include <Utilities/Math/Simulation/Plant.h>
-#include <Utilities/Math/Simulation/Sensors/CurrentSense.h>
+#include <Utilities/Math/Simulation/Sensors/CurrentSensor.h>
 #include <Utilities/Math/Simulation/Sensors/Encoder.h>
 #include <Utilities/Math/Simulation/Sensors/MagneticSensor.h>
 #include <cmath>
@@ -33,7 +33,7 @@ using Largest = Simulation::Plant<+[] {
 		.Add<Simulation::MagneticSensor>()
 			.NoiseDeg(0.05)
 			.Seed(5)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 			.OffsetA(0.002)
 			.OffsetB(-0.001)
 			.GainError(0.005)
@@ -93,7 +93,7 @@ int main() {
 
 		const double theta = motor.ThetaE();
 		const double alpha = id * std::cos(theta) - iq * std::sin(theta);
-		VHAL_CHECK_NEAR(plant.Get<Simulation::CurrentSense>().PhaseA(), 1.005 * alpha + 0.002, 1.0e-12);
+		VHAL_CHECK_NEAR(plant.Get<Simulation::CurrentSensor>().PhaseA(), 1.005 * alpha + 0.002, 1.0e-12);
 	}
 
 	// Brushed motor with a constant load of 0.1 N m: the balance Kt (V - Kt w) / R = b w + tau gives w = (Kt V / R - tau) /

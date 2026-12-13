@@ -25,7 +25,7 @@ const log: Log = new Log("quiet");
 
 // The GetInfo answer of the C++ device with every option on (golden record 4)
 function goldenInfoBody(): Uint8Array {
-    const file: { records: GoldenRecord[] } = JSON.parse(
+    const file: { records: GoldenRecord[] } = Json.parse(
         readFileSync(path.join(import.meta.dirname, "vectors", "bootloader.json"), "utf8")
     );
     const body: string | undefined = file.records[4]?.requests?.body;

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4TimSim.h>
-#include <Adapter/Port/STM32/F4/TIMAdapterF4.h>
+#include <Adapter/Port/STM32/F4/TimAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -38,24 +38,24 @@ void ResetCase() {
 
 
 // Every operation that returns a status returns noInit: the contract's wrappers, and the port's own SetPrescaler().
-void ExpectAllOperationsRefused(TIMAdapterF4& tim) {
+void ExpectAllOperationsRefused(TimAdapterF4& tim) {
 	EXPECT(tim.SetPrescaler(10) == ResultStatus::noInit);
 	EXPECT(tim.ConfigOutputCompareParameters({}) == ResultStatus::noInit);
 	EXPECT(tim.ConfigInputCaptureParameters({}) == ResultStatus::noInit);
 	EXPECT(tim.ConfigBreakAndDeadTimeParameters({}) == ResultStatus::noInit);
 	EXPECT(tim.EnableInterrupt({}) == ResultStatus::noInit);
 	EXPECT(tim.DisableInterrupt({}) == ResultStatus::noInit);
-	EXPECT(tim.EnableDMARequest({}) == ResultStatus::noInit);
-	EXPECT(tim.DisableDMARequest({}) == ResultStatus::noInit);
+	EXPECT(tim.EnableDmaRequest({}) == ResultStatus::noInit);
+	EXPECT(tim.DisableDmaRequest({}) == ResultStatus::noInit);
 }
 
 
 // The call resets the timer's own instance, and only that one: the register of the other timer keeps its value.
 void TestDeinitializationResetsOwnInstanceOnly() {
 	ResetCase();
-	TIMAdapterF4 tim(&regs, 84000000U);
+	TimAdapterF4 tim(&regs, 84000000U);
 
-	EXPECT(tim.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(tim.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 	regs.CR1 = 1;
 	otherRegs.CR1 = 1;
 
@@ -70,13 +70,13 @@ void TestDeinitializationResetsOwnInstanceOnly() {
 // After the call, every operation that returns a status returns noInit. A following SetParameters() brings the timer back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetCase();
-	TIMAdapterF4 tim(&regs, 84000000U);
+	TimAdapterF4 tim(&regs, 84000000U);
 
-	EXPECT(tim.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(tim.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(tim.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(tim);
 
-	EXPECT(tim.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(tim.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(tim.SetPrescaler(10) == ResultStatus::ok);
 	EXPECT(regs.PSC == 10);
 }
@@ -85,8 +85,8 @@ void TestOperationsRefusedUntilSetParameters() {
 // The hooks run in order: the before-hook first, with the timer still on, then the port's part, then the after-hook.
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
-	TIMAdapterF4 tim(&regs, 84000000U);
-	EXPECT(tim.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+	TimAdapterF4 tim(&regs, 84000000U);
+	EXPECT(tim.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	std::vector<int> order;
 	std::size_t callsAtBefore = 99;
@@ -112,8 +112,8 @@ void TestHooksRunAroundThePortPart() {
 // A before-hook that fails changes nothing: the status comes back, the register is kept, nothing is reset, and the timer still works.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	TIMAdapterF4 tim(&regs, 84000000U);
-	EXPECT(tim.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+	TimAdapterF4 tim(&regs, 84000000U);
+	EXPECT(tim.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 	regs.CR1 = 1;
 
 	int afterCount = 0;
@@ -136,8 +136,8 @@ void TestFailingBeforeHookChangesNothing() {
 // When the LL reset returns ERROR, the call returns error, the after-hook does not run, and the timer stays initialized.
 void TestLlErrorLeavesStateAndAfterHookAlone() {
 	ResetCase();
-	TIMAdapterF4 tim(&regs, 84000000U);
-	EXPECT(tim.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+	TimAdapterF4 tim(&regs, 84000000U);
+	EXPECT(tim.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	int afterCount = 0;
 	tim.afterPeripheryDeinitialization = [&afterCount]() -> ResultStatus {
@@ -157,21 +157,21 @@ void TestLlErrorLeavesStateAndAfterHookAlone() {
 void TestDestructorTurnsOwnPeripheryOff() {
 	ResetCase();
 	{
-		TIMAdapterF4 neverInitialized(&regs, 84000000U);
+		TimAdapterF4 neverInitialized(&regs, 84000000U);
 	}
 	EXPECT(simTimDeInitCalls.empty());
 
 	{
-		TIMAdapterF4 initialized(&regs, 84000000U);
-		EXPECT(initialized.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+		TimAdapterF4 initialized(&regs, 84000000U);
+		EXPECT(initialized.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 	}
 	EXPECT(simTimDeInitCalls.size() == 1);
 	EXPECT(simTimDeInitCalls.size() == 1 && simTimDeInitCalls[0] == &regs);
 
 	simTimDeInitCalls.clear();
 	{
-		TIMAdapterF4 deinitialized(&regs, 84000000U);
-		EXPECT(deinitialized.SetParameters(TIMAdapterF4::Parameters{}) == ResultStatus::ok);
+		TimAdapterF4 deinitialized(&regs, 84000000U);
+		EXPECT(deinitialized.SetParameters(TimAdapterF4::Parameters{}) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		simTimDeInitCalls.clear();
 	}

@@ -27,7 +27,7 @@ namespace Robotics {
 // The projection of a position on a path: the nearest point, its segment, the signed cross-track offset and the direction of the segment.
 template<std::floating_point T>
 struct PathProjection {
-	Point<T> point{};
+	PlanePoint<T> point{};
 	std::size_t segment{};
 	T crossTrack{};
 	T direction{};
@@ -38,7 +38,7 @@ namespace PathDetail {
 
 
 template<std::floating_point T>
-constexpr T SquaredDistance(Point<T> a, Point<T> b) {
+constexpr T SquaredDistance(PlanePoint<T> a, PlanePoint<T> b) {
 	const T dx = a.x - b.x;
 	const T dy = a.y - b.y;
 	return dx * dx + dy * dy;
@@ -47,7 +47,7 @@ constexpr T SquaredDistance(Point<T> a, Point<T> b) {
 
 // The point of the segment from a to b nearest to p.
 template<std::floating_point T>
-Point<T> NearestOnSegment(Point<T> a, Point<T> b, Point<T> p) {
+PlanePoint<T> NearestOnSegment(PlanePoint<T> a, PlanePoint<T> b, PlanePoint<T> p) {
 	const T dx = b.x - a.x;
 	const T dy = b.y - a.y;
 	const T length2 = dx * dx + dy * dy;
@@ -56,7 +56,7 @@ Point<T> NearestOnSegment(Point<T> a, Point<T> b, Point<T> p) {
 		t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / length2, T(0), T(1));
 	}
 
-	return Point<T>{a.x + t * dx, a.y + t * dy};
+	return PlanePoint<T>{a.x + t * dx, a.y + t * dy};
 }
 
 
@@ -65,7 +65,7 @@ Point<T> NearestOnSegment(Point<T> a, Point<T> b, Point<T> p) {
 
 // True when the path has at least two points and no two consecutive points are equal.
 template<std::floating_point T>
-bool IsPath(std::span<const Point<T>> path) {
+bool IsPath(std::span<const PlanePoint<T>> path) {
 	if (path.size() < 2) {
 		return false;
 	}
@@ -95,17 +95,17 @@ public:
 
 	// The projection of the position on the path, searched from the cursor forward; the cursor moves to the segment of the projection.
 	// The path is valid (IsPath). A cursor past the end of a shorter path is moved to its last segment.
-	PathProjection<T> Project(std::span<const Point<T>> path, Point<T> position) {
+	PathProjection<T> Project(std::span<const PlanePoint<T>> path, PlanePoint<T> position) {
 		if (segment + 1 >= path.size()) {
 			segment = path.size() - 2;
 		}
 
 		std::size_t best = segment;
-		Point<T> bestPoint = PathDetail::NearestOnSegment(path[best], path[best + 1], position);
+		PlanePoint<T> bestPoint = PathDetail::NearestOnSegment(path[best], path[best + 1], position);
 		T bestDistance2 = PathDetail::SquaredDistance(bestPoint, position);
 
 		for (std::size_t index = segment + 1; index + 1 < path.size(); ++index) {
-			const Point<T> candidate = PathDetail::NearestOnSegment(path[index], path[index + 1], position);
+			const PlanePoint<T> candidate = PathDetail::NearestOnSegment(path[index], path[index + 1], position);
 			const T distance2 = PathDetail::SquaredDistance(candidate, position);
 			if (distance2 < bestDistance2) {
 				best = index;
@@ -134,7 +134,7 @@ public:
 	// The point at the given distance from the position on the path, searched forward from the cursor (after Project). Returns true when
 	// a segment from the cursor to the end crosses the circle of that radius. Otherwise the point is the last point of the path, and the
 	// result is false.
-	bool Lookahead(std::span<const Point<T>> path, Point<T> position, T radius, Point<T>& target) const {
+	bool Lookahead(std::span<const PlanePoint<T>> path, PlanePoint<T> position, T radius, PlanePoint<T>& target) const {
 		for (std::size_t index = segment; index + 1 < path.size(); ++index) {
 			const T dx = path[index + 1].x - path[index].x;
 			const T dy = path[index + 1].y - path[index].y;
@@ -152,12 +152,12 @@ public:
 			const T forward = (-b + root) / (T(2) * a);
 			const T backward = (-b - root) / (T(2) * a);
 			if (forward >= T(0) && forward <= T(1)) {
-				target = Point<T>{path[index].x + forward * dx, path[index].y + forward * dy};
+				target = PlanePoint<T>{path[index].x + forward * dx, path[index].y + forward * dy};
 				return true;
 			}
 
 			if (backward >= T(0) && backward <= T(1)) {
-				target = Point<T>{path[index].x + backward * dx, path[index].y + backward * dy};
+				target = PlanePoint<T>{path[index].x + backward * dx, path[index].y + backward * dy};
 				return true;
 			}
 		}

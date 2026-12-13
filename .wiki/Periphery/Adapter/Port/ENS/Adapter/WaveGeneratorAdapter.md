@@ -77,18 +77,18 @@ Replace the handler with `SetOnInterrupt(handler)` while the interrupt may run. 
 ## BSP Configuration Example
 
 ```cpp
-// BSP.h
-class BSP {
+// Bsp.h
+class Bsp {
 public:
     static AWaveGen waveGen;
 };
 
-// BSP.cpp
-AWaveGen BSP::waveGen = { WAVE_GEN_DRVA_BLK0 };
+// Bsp.cpp
+AWaveGen Bsp::waveGen = { WAVE_GEN_DRVA_BLK0 };
 
 // DeviceIrq.cpp
 void WG_DRV_Handler() {
-    BSP::waveGen.IrqHandler();
+    Bsp::waveGen.IrqHandler();
 }
 ```
 
@@ -102,24 +102,24 @@ void WG_DRV_Handler() {
 // Fill waveform lookup table with sine wave
 for (uint8 i = 0; i < 128; i++) {
     uint8 value = static_cast<uint8>(127.5f + 127.5f * sinf(2.0f * M_PI * i / 128));
-    BSP::waveGen.WriteWaveformPoint(i, value);
+    Bsp::waveGen.WriteWaveformPoint(i, value);
 }
 
-BSP::waveGen.SetParameters({
+Bsp::waveGen.SetParameters({
     .halfWavePeriod = 1000,
     .clockFreqDiv = 8,
     .currentSelect = AWaveGen::CurrentSelect::I3
 });
 
 // Set up address interrupt
-BSP::waveGen.SetInterruptAddresses(0, 64);
-BSP::waveGen.EnableInterrupt(true);
+Bsp::waveGen.SetInterruptAddresses(0, 64);
+Bsp::waveGen.EnableInterrupt(true);
 
-BSP::waveGen.onInterrupt = [](AWaveGen::InterruptEvent event) {
+Bsp::waveGen.onInterrupt = [](AWaveGen::InterruptEvent event) {
     if (event.firstAddress) {
         // Waveform reached address 0
     }
 };
 
-BSP::waveGen.Start();
+Bsp::waveGen.Start();
 ```

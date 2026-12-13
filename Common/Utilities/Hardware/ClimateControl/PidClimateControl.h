@@ -1,7 +1,7 @@
 #pragma once
 #include "IClimateControl.h"
 #include <Utilities/Math/NumberRange.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 
 
 template <RealType Type = float>
@@ -25,8 +25,8 @@ public:
 
 private:
 	// The modules of the loop are fixed here; the coefficients, the limits and the stabilization band are set at run time.
-	using Pid = PID::Controller<+[] {
-		return PID::Builder<Type>()
+	using PidController = Pid::Controller<+[] {
+		return Pid::Builder<Type>()
 			.Proportional(1.0f)
 			.Integral(0.1f)
 			.Derivative(0.05f)
@@ -37,7 +37,7 @@ private:
 	}>;
 
 
-    Pid pidController;
+    PidController pidController;
     bool stabilizationEnabled = false;  // When true, the stabilization event is the only trigger for onHold
 
 
@@ -79,7 +79,7 @@ public:
     void SetStabilizationDetection(Type errorTolerance, uint32 timeMs) {
         stabilizationEnabled = true;
         pidController.SetSettledBand(-errorTolerance, errorTolerance, Type(static_cast<int>(timeMs)) / Type(1000));
-        pidController.SetSettledHandler(Pid::Handler::template Bind<PidClimateControl, &PidClimateControl::OnStabilized>(this));
+        pidController.SetSettledHandler(PidController::Handler::template Bind<PidClimateControl, &PidClimateControl::OnStabilized>(this));
     }
 
 
@@ -116,7 +116,7 @@ public:
 
 
 private:
-    void OnStabilized(Pid&) {
+    void OnStabilized(PidController&) {
         if (!waitHold) {
             NotifyHold();
         }

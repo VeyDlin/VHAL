@@ -1,6 +1,6 @@
 # InternalFlash
 
-`InternalFlash<AdapterType>` is the MCU's own flash as an `IRawFlash`, over one region of a port FLASH adapter (`FLASHAdapterF1`, `FLASHAdapterF4`, `FLASHAdapterG0`, `FLASHAdapterG4`). A device with a file system or the DFU target reads and writes its program flash through the same contract as a NOR chip, without knowing the part.
+`InternalFlash<AdapterType>` is the MCU's own flash as an `IRawFlash`, over one region of a port FLASH adapter (`FlashAdapterF1`, `FlashAdapterF4`, `FlashAdapterG0`, `FlashAdapterG4`). A device with a file system or the DFU target reads and writes its program flash through the same contract as a NOR chip, without knowing the part.
 
 ## Region
 
@@ -42,11 +42,11 @@ Before `Init` the geometry is all defaults, and every operation returns `noInit`
 
 ## Adapter
 
-An adapter type must provide `SetParameters`, `Unlock`, `Lock`, `Read(const uint8*, std::span<uint8>)`, `WriteData`, `StartSectorErase`, `WaitOperation`, `IsOperationBusy`, `GetSectorNumber`, `GetSectorStart`, `GetSectorSize`, `GetEraseTimeoutMs`, `GetProgramUnitBytes()`, `GetParameters()`, `NoSector` and `ProgramOnce`. See [FLASHAdapter](../../../../Periphery/Adapter/FLASHAdapter.md).
+An adapter type must provide `SetParameters`, `Unlock`, `Lock`, `Read(const uint8*, std::span<uint8>)`, `WriteData`, `StartSectorErase`, `WaitOperation`, `IsOperationBusy`, `GetSectorNumber`, `GetSectorStart`, `GetSectorSize`, `GetEraseTimeoutMs`, `GetProgramUnitBytes()`, `GetParameters()`, `NoSector` and `ProgramOnce`. See [FlashAdapter](../../../../Periphery/Adapter/FlashAdapter.md).
 
 ## Example
 
-A port adapter with 1 KiB sectors and 4-byte write units, reduced to the members `InternalFlash` calls. The real ports are `FLASHAdapterF4`, `FLASHAdapterG0` and `FLASHAdapterG4`.
+A port adapter with 1 KiB sectors and 4-byte write units, reduced to the members `InternalFlash` calls. The real ports are `FlashAdapterF4`, `FlashAdapterG0` and `FlashAdapterG4`.
 
 ```cpp
 #include <Drivers/Memory/RawFlash/InternalFlash.h>

@@ -1,5 +1,5 @@
 #pragma once
-// Desktop stand-in for the ESP-IDF LEDC driver API that LEDCAdapterESP.h calls. Only the callback registry is modelled: each
+// Desktop stand-in for the ESP-IDF LEDC driver API that LedcAdapterESP.h calls. Only the callback registry is modelled: each
 // ledc_cb_register() stores the fade callback and its argument per speed mode and channel, the way the driver keeps them, so a
 // test can read what the driver would call at a fade end. Every other call succeeds and does nothing.
 #include <cstdint>

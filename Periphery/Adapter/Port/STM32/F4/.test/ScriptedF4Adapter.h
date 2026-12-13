@@ -1,8 +1,8 @@
 #pragma once
 #include <VHAL.h>
 #include "SimOtgFsAdapter.h"
-#include <Protocols/USB/.test/AdapterRules.h>
-#include <Protocols/USB/.test/ScriptedHostState.h>
+#include <Protocols/Usb/.test/AdapterRules.h>
+#include <Protocols/Usb/.test/ScriptedHostState.h>
 #include <algorithm>
 #include <array>
 #include <span>
@@ -31,7 +31,7 @@ public:
 
 	// The scripted host. Each event is served by the port's interrupt, as the vector would, before the call returns. The port reports
 	// full speed only, as the core does.
-	void InjectBusReset(USBSpeed = USBSpeed::Full) {
+	void InjectBusReset(UsbSpeed = UsbSpeed::Full) {
 		SimOtgFsController::Current().HostBusReset();
 		ServeInterrupts();
 		CloseEndpointsExceptControl();
@@ -40,8 +40,8 @@ public:
 	}
 
 
-	void InjectSetup(const USBSetupBytes& setup) {
-		SimOtgFsController::Current().HostSetup(std::span<const uint8, USBSetupBytes::Size>(setup.bytes));
+	void InjectSetup(const UsbSetupBytes& setup) {
+		SimOtgFsController::Current().HostSetup(std::span<const uint8, UsbSetupBytes::Size>(setup.bytes));
 		ServeInterrupts();
 		FollowAddress();
 	}
@@ -74,7 +74,7 @@ public:
 			return ResultStatus::notReady;
 		}
 
-		for (uint32 i = 0; i <= USBDwc2Timing::DriveResumeMs; i++) {
+		for (uint32 i = 0; i <= UsbDwc2Timing::DriveResumeMs; i++) {
 			SimStepTick();
 			TickHandler();
 		}
@@ -87,7 +87,7 @@ public:
 	// copied to out from its start, as the contract's HostIn does.
 	ResultStatus HostIn(uint8 address, std::span<uint8> out, uint32& received) {
 		received = 0;
-		if (!USBEndpoint::IsIn(address)) {
+		if (!UsbEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -96,7 +96,7 @@ public:
 		}
 
 		SimOtgFsController& sim = SimOtgFsController::Current();
-		const uint32 endpoint = USBEndpoint::Number(address);
+		const uint32 endpoint = UsbEndpoint::Number(address);
 		std::vector<uint8>& data = sim.hostReceived[endpoint];
 		data.clear();
 		SimOtgHandshake answer = SimOtgHandshake::None;
@@ -135,7 +135,7 @@ public:
 	// room of the transfer: a packet that does not fit is dropped whole and completes the transfer, so the rest is not sent. The bytes
 	// kept are returned.
 	Result<uint32> HostOut(uint8 address, std::span<const uint8> data) {
-		if (USBEndpoint::IsIn(address)) {
+		if (UsbEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -145,7 +145,7 @@ public:
 		}
 
 		SimOtgFsController& sim = SimOtgFsController::Current();
-		const uint32 endpoint = USBEndpoint::Number(address);
+		const uint32 endpoint = UsbEndpoint::Number(address);
 		const std::size_t maxPacketSize = config->maxPacketSize;
 		std::size_t offset = 0;
 		std::size_t kept = 0;
@@ -189,8 +189,8 @@ public:
 	// still enabled in the register until the core completes its disable at the next token, but a SETUP sets the NAK status of both
 	// directions of endpoint 0 (RM0090, "Internal data flow"), so the core no longer accepts its data.
 	bool HasArmedTransfer(uint8 address) const {
-		const uint32 base = USBEndpoint::IsIn(address) ? SimOtgFsRegister::InBase : SimOtgFsRegister::OutBase;
-		const uint32 control = base + USBEndpoint::Number(address) * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+		const uint32 base = UsbEndpoint::IsIn(address) ? SimOtgFsRegister::InBase : SimOtgFsRegister::OutBase;
+		const uint32 control = base + UsbEndpoint::Number(address) * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
 		const uint32 value = SimOtgFsController::Current().Peek(control);
 		return (value & SimOtgFsBit::EpEpena) != 0 && (value & SimOtgFsBit::EpEpdis) == 0 && (value & SimOtgFsBit::EpNaksts) == 0;
 	}
@@ -198,8 +198,8 @@ public:
 
 	bool GetDataToggle(uint8 address) const {
 		const SimOtgFsController& sim = SimOtgFsController::Current();
-		const uint32 endpoint = USBEndpoint::Number(address);
-		return (USBEndpoint::IsIn(address) ? sim.ToggleOf(endpoint) : sim.OutToggleOf(endpoint)) != 0;
+		const uint32 endpoint = UsbEndpoint::Number(address);
+		return (UsbEndpoint::IsIn(address) ? sim.ToggleOf(endpoint) : sim.OutToggleOf(endpoint)) != 0;
 	}
 
 
@@ -251,9 +251,9 @@ private:
 	// abandoned transfer raises no event, so the poll only moves the endpoint on to its closed state.
 	void PollAfterClose(uint8 address) {
 		SimOtgFsController& sim = SimOtgFsController::Current();
-		const uint32 endpoint = USBEndpoint::Number(address);
+		const uint32 endpoint = UsbEndpoint::Number(address);
 		ServeInterrupts();
-		if (USBEndpoint::IsIn(address)) {
+		if (UsbEndpoint::IsIn(address)) {
 			Token([&sim, endpoint]() -> SimOtgHandshake {
 				return sim.HostIn(endpoint);
 			});

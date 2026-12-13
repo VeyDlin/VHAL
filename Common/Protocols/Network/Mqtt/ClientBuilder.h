@@ -1,6 +1,6 @@
 #pragma once
 // The builder of the MQTT client, in the VUB style: every method returns a modified copy, and the client takes the whole chain as one
-// constant expression, as in VUB::Stack<+[] { return VUB::Builder()...; }>. The transport and the clock are required. The other settings
+// constant expression, as in Vub::Stack<+[] { return Vub::Builder()...; }>. The transport and the clock are required. The other settings
 // have defaults. A missing required part fails the build with a Require message that starts with "MQTT: " (Utilities/CompileTime/Require.h),
 // and so does a value that the protocol does not allow.
 //

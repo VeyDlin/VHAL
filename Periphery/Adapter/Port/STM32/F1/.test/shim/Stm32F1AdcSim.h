@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the F1 ADC (RM0008 section 11.12) for the host tests. It has the register struct, the bits and the LL
-// functions and constants that ADCAdapterF1.h reaches, under the F1 names. ADC1 and ADC2 are two instances. The model acts as
+// functions and constants that AdcAdapterF1.h reaches, under the F1 names. ADC1 and ADC2 are two instances. The model acts as
 // the part does where the adapter depends on it: a software start sets the end-of-conversion flags at once, a read of the
 // regular data register clears the regular end flag (RM0008 11.12.1), and the calibration bits CAL and RSTCAL are cleared by
 // the part once their work is done (RM0008 11.4). simCalibrationStalls keeps them set, so a test can see the timeout. The

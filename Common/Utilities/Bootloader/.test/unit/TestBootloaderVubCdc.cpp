@@ -1,16 +1,16 @@
 #include "Harness.h"
-#include "../../../../Protocols/VUB/.test/UsbDoubles.h"
+#include "../../../../Protocols/Vub/.test/UsbDoubles.h"
 #include <TestRunner.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Link/CdcLink.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Link/CdcLink.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
 #include <Utilities/Bootloader/Vub/Device.h>
 #include <Utilities/Bootloader/Vub/ImageSink.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -20,14 +20,14 @@ using namespace Harness;
 using namespace VubBootloader;
 
 
-// The bootloader over USB on VUB: the bootloader's sessionless chain over VUB::CdcLink. The device and the requester each run a stack over
+// The bootloader over USB on VUB: the bootloader's sessionless chain over Vub::CdcLink. The device and the requester each run a stack over
 // a CDC function, and the two functions loop their bytes through two queues. The function is the fake with the members of
 // CdcAcmFunction<512, 256, 2> that a link uses: the real class needs a USB descriptor layout, and the link is the same code over either.
 
 
 constexpr std::size_t CdcPayloadBytes = 96;
 using CdcFunction = FakeCdc<512>;
-using CdcLinkType = VUB::CdcLink<CdcFunction, 128>;
+using CdcLinkType = Vub::CdcLink<CdcFunction, 128>;
 
 
 inline uint32 cdcNowUs = 0;
@@ -39,17 +39,17 @@ inline uint32 CdcClockUs() {
 }
 
 
-inline void CdcReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void CdcReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-using CdcRequesterStack = VUB::Stack<+[]() {
-	return VUB::Builder()
+using CdcRequesterStack = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<CdcPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.Framing<VUB::Cobs>()
+		.Layer<Vub::Requests<BootloaderCommandsOf<AllOptions>, Vub::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<Vub::ReliableOf<CdcPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
 		.Link<CdcLinkType>()
 		.MaxPayload(CdcPayloadBytes)
 		.ReceiveRing(1024)
@@ -60,13 +60,13 @@ using CdcRequesterStack = VUB::Stack<+[]() {
 
 template<typename Core, Core& core, BootloaderOptions options, uint32 interimMs>
 struct CdcDeviceStackFor {
-	using Type = VUB::Stack<+[]() {
-		return VUB::Builder()
+	using Type = Vub::Stack<+[]() {
+		return Vub::Builder()
 			.SendQueue(4)
-			.Layer<VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
-			.template Layer<VUB::ReliableOf<CdcPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-			.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-			.template Framing<VUB::Cobs>()
+			.Layer<Vub::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+			.template Layer<Vub::ReliableOf<CdcPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+			.template Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+			.template Framing<Vub::Cobs>()
 			.template Link<CdcLinkType>()
 			.MaxPayload(CdcPayloadBytes)
 			.ReceiveRing(1024)
@@ -87,14 +87,14 @@ inline std::array<CdcOutcome, 4> cdcOutcomes{};
 
 
 template<std::size_t Slot>
-void RecordCdcStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
+void RecordCdcStatus(const Vub::Final<BootloaderStatus, Vub::NoBody>& final) {
 	cdcOutcomes[Slot].done = true;
 	cdcOutcomes[Slot].result = final.result;
 	cdcOutcomes[Slot].status = final.status;
 }
 
 
-class CdcImageSource : public VUB::ISource {
+class CdcImageSource : public Vub::ISource {
 public:
 	explicit CdcImageSource(const std::vector<uint8>& data) :
 		bytes(data)
@@ -215,7 +215,7 @@ TEST_CASE(UploadOverCdcCompositionFinalizes) {
 	std::vector<uint8> image = MakeImage(2048, 0x27);
 
 	auto eraseHandle = rig.requester.Requests();
-	bool eraseSent = eraseHandle.template Send<BootloaderCommand::erase, &RecordCdcStatus<0>>(VUB::NoBody{}).IsOk();
+	bool eraseSent = eraseHandle.template Send<BootloaderCommand::erase, &RecordCdcStatus<0>>(Vub::NoBody{}).IsOk();
 	CHECK(eraseSent);
 	CHECK(rig.Await<0>(60000, 20));
 	CHECK(cdcOutcomes[0].result == ResultStatus::ok);
@@ -223,7 +223,7 @@ TEST_CASE(UploadOverCdcCompositionFinalizes) {
 
 	CdcImageSource source(image);
 	auto uploadHandle = rig.requester.Requests();
-	bool uploadSent = uploadHandle.template Send<BootloaderCommand::upload, &RecordCdcStatus<1>>(VUB::NoBody{}, source).IsOk();
+	bool uploadSent = uploadHandle.template Send<BootloaderCommand::upload, &RecordCdcStatus<1>>(Vub::NoBody{}, source).IsOk();
 	CHECK(uploadSent);
 	CHECK(rig.Await<1>(60000, 20));
 	CHECK(cdcOutcomes[1].result == ResultStatus::ok);

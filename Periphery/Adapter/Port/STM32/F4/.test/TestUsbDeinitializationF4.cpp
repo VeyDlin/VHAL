@@ -24,10 +24,10 @@ void ResetCase() {
 }
 
 
-USBDeviceAdapter::EndpointConfig BulkIn(uint8 number) {
-	USBDeviceAdapter::EndpointConfig config;
+UsbDeviceAdapter::EndpointConfig BulkIn(uint8 number) {
+	UsbDeviceAdapter::EndpointConfig config;
 	config.address = static_cast<uint8>(0x80 | number);
-	config.type = USBEndpointType::Bulk;
+	config.type = UsbEndpointType::Bulk;
 	config.maxPacketSize = 64;
 	return config;
 }
@@ -57,7 +57,7 @@ void ExpectAllOperationsRefused(SimOtgFsAdapter& adapter) {
 void TestDeinitializationDisconnectsThenResets() {
 	ResetCase();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.IsConnected());
 
@@ -72,11 +72,11 @@ void TestDeinitializationDisconnectsThenResets() {
 void TestOperationsRefusedUntilSetParameters() {
 	ResetCase();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(adapter);
 
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkIn(1)) == ResultStatus::ok);
 	EXPECT(adapter.IsConnected());
@@ -87,7 +87,7 @@ void TestOperationsRefusedUntilSetParameters() {
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 
 	std::vector<int> order;
 	uint32 resetsAtBefore = 99;
@@ -114,7 +114,7 @@ void TestHooksRunAroundThePortPart() {
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 
 	int afterCount = 0;
@@ -145,14 +145,14 @@ void TestDestructorTurnsOwnPeripheryOff() {
 
 	{
 		SimOtgFsAdapter initialized;
-		EXPECT(initialized.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+		EXPECT(initialized.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	}
 	EXPECT(SimOtgFsFamily::resetCount == 1);
 
 	SimOtgFsFamily::resetCount = 0;
 	{
 		SimOtgFsAdapter deinitialized;
-		EXPECT(deinitialized.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+		EXPECT(deinitialized.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		SimOtgFsFamily::resetCount = 0;
 	}

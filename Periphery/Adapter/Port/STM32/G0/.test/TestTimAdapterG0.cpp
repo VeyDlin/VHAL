@@ -1,6 +1,6 @@
-#include <Protocols/USB/.test/shim/VHAL.h>
+#include <Protocols/Usb/.test/shim/VHAL.h>
 #include <Stm32G0TimSim.h>
-#include <Adapter/Port/STM32/G0/TIMAdapterG0.h>
+#include <Adapter/Port/STM32/G0/TimAdapterG0.h>
 #include <cstdio>
 
 
@@ -46,18 +46,18 @@ void ResetCase() {
 
 
 // One channel's input capture parameters. The prescaler and the filter are raw LL values, as the F4 adapter takes them.
-TIMAdapterG0::InputCaptureParameters Capture(
-	TIMAdapterG0::ChannelOption channel,
+TimAdapterG0::InputCaptureParameters Capture(
+	TimAdapterG0::ChannelOption channel,
 	uint32 prescaler,
 	uint32 filter,
-	TIMAdapterG0::InputPolarity polarity,
-	TIMAdapterG0::InputSelection selection
+	TimAdapterG0::InputPolarity polarity,
+	TimAdapterG0::InputSelection selection
 ) {
-	TIMAdapterG0::InputCaptureParameters params;
+	TimAdapterG0::InputCaptureParameters params;
 	params.channel = channel;
-	params.prescaler = TIMAdapterG0::InputPrescalerOption(prescaler);
-	params.filter = TIMAdapterG0::InputFilterOption(filter);
-	params.remapping = TIMAdapterG0::InputRemappingOption(0);
+	params.prescaler = TimAdapterG0::InputPrescalerOption(prescaler);
+	params.filter = TimAdapterG0::InputFilterOption(filter);
+	params.remapping = TimAdapterG0::InputRemappingOption(0);
 	params.polarity = polarity;
 	params.selection = selection;
 	return params;
@@ -67,14 +67,14 @@ TIMAdapterG0::InputCaptureParameters Capture(
 // Channel 1 on TIM2 at the default polarity: direct input, rising edge, no prescaler, no filter.
 void TestChannel1DirectRisingIsDefaultEncoding() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM2, 64000000U);
+	TimAdapterG0 adapter(TIM2, 64000000U);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({ Capture(
-		TIMAdapterG0::Channel::C1,
+		TimAdapterG0::Channel::C1,
 		LL_TIM_ICPSC_DIV1,
 		LL_TIM_IC_FILTER_FDIV1,
-		TIMAdapterG0::InputPolarity::Rising,
-		TIMAdapterG0::InputSelection::Direct
+		TimAdapterG0::InputPolarity::Rising,
+		TimAdapterG0::InputSelection::Direct
 	) }) == ResultStatus::ok);
 
 	EXPECT_EQ(simTim2.CCMR1 & TIM_CCMR1_CC1S, TIM_CCMR1_CC1S_0);
@@ -87,14 +87,14 @@ void TestChannel1DirectRisingIsDefaultEncoding() {
 // The prescaler and the filter of channel 2 are written to its byte of CCMR1, and the select of indirect and TRC inputs.
 void TestChannel2PrescalerFilterAndSelection() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM2, 64000000U);
+	TimAdapterG0 adapter(TIM2, 64000000U);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({ Capture(
-		TIMAdapterG0::Channel::C2,
+		TimAdapterG0::Channel::C2,
 		LL_TIM_ICPSC_DIV4,
 		LL_TIM_IC_FILTER_FDIV4_N8,
-		TIMAdapterG0::InputPolarity::Rising,
-		TIMAdapterG0::InputSelection::Indirect
+		TimAdapterG0::InputPolarity::Rising,
+		TimAdapterG0::InputSelection::Indirect
 	) }) == ResultStatus::ok);
 
 	// DIV4 is the prescaler value 2 and FDIV4_N8 the filter value 7, in the byte of channel 2 (bits 8 to 15 of CCMR1).
@@ -108,11 +108,11 @@ void TestChannel2PrescalerFilterAndSelection() {
 // CC2P and CC2NP are both set, and channel 1 to falling, so CC1P only.
 void TestPolarityBitsPerChannel() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM2, 64000000U);
+	TimAdapterG0 adapter(TIM2, 64000000U);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({
-		Capture(TIMAdapterG0::Channel::C1, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterG0::InputPolarity::Falling, TIMAdapterG0::InputSelection::Direct),
-		Capture(TIMAdapterG0::Channel::C2, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterG0::InputPolarity::RisingFalling, TIMAdapterG0::InputSelection::Direct)
+		Capture(TimAdapterG0::Channel::C1, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TimAdapterG0::InputPolarity::Falling, TimAdapterG0::InputSelection::Direct),
+		Capture(TimAdapterG0::Channel::C2, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TimAdapterG0::InputPolarity::RisingFalling, TimAdapterG0::InputSelection::Direct)
 	}) == ResultStatus::ok);
 
 	EXPECT_EQ(simTim2.CCER & (TIM_CCER_CC1P | TIM_CCER_CC1NP), TIM_CCER_CC1P);
@@ -123,15 +123,15 @@ void TestPolarityBitsPerChannel() {
 // A list that starts at channel 3 is read back by channel, and channel 4 follows it.
 void TestParametersAreReadBackByChannel() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM2, 64000000U);
+	TimAdapterG0 adapter(TIM2, 64000000U);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({
-		Capture(TIMAdapterG0::Channel::C3, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterG0::InputPolarity::Falling, TIMAdapterG0::InputSelection::Direct),
-		Capture(TIMAdapterG0::Channel::C4, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterG0::InputPolarity::Rising, TIMAdapterG0::InputSelection::Direct)
+		Capture(TimAdapterG0::Channel::C3, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TimAdapterG0::InputPolarity::Falling, TimAdapterG0::InputSelection::Direct),
+		Capture(TimAdapterG0::Channel::C4, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TimAdapterG0::InputPolarity::Rising, TimAdapterG0::InputSelection::Direct)
 	}) == ResultStatus::ok);
 
-	EXPECT(adapter.GetInputCaptureParameters(TIMAdapterG0::Channel::C3).polarity == TIMAdapterG0::InputPolarity::Falling);
-	EXPECT(adapter.GetInputCaptureParameters(TIMAdapterG0::Channel::C4).polarity == TIMAdapterG0::InputPolarity::Rising);
+	EXPECT(adapter.GetInputCaptureParameters(TimAdapterG0::Channel::C3).polarity == TimAdapterG0::InputPolarity::Falling);
+	EXPECT(adapter.GetInputCaptureParameters(TimAdapterG0::Channel::C4).polarity == TimAdapterG0::InputPolarity::Rising);
 	EXPECT_EQ(simTim2.CCMR2 & TIM_CCMR2_CC3S, TIM_CCMR1_CC1S_0);
 	EXPECT_EQ(simTim2.CCER & TIM_CCER_CC3P, TIM_CCER_CC3P);
 	EXPECT_EQ(simTim2.CCER & TIM_CCER_CC4P, 0);
@@ -141,11 +141,11 @@ void TestParametersAreReadBackByChannel() {
 // TIM14 has one channel, so channel 2 is refused and nothing is written, not even the valid channel 1 of the same list.
 void TestTim14RefusesChannel2AndWritesNothing() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM14, 64000000U);
+	TimAdapterG0 adapter(TIM14, 64000000U);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({
-		Capture(TIMAdapterG0::Channel::C1, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterG0::InputPolarity::Falling, TIMAdapterG0::InputSelection::Direct),
-		Capture(TIMAdapterG0::Channel::C2, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterG0::InputPolarity::Rising, TIMAdapterG0::InputSelection::Direct)
+		Capture(TimAdapterG0::Channel::C1, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TimAdapterG0::InputPolarity::Falling, TimAdapterG0::InputSelection::Direct),
+		Capture(TimAdapterG0::Channel::C2, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TimAdapterG0::InputPolarity::Rising, TimAdapterG0::InputSelection::Direct)
 	}) == ResultStatus::notSupported);
 
 	EXPECT_EQ(simTim14.CCMR1, 0);
@@ -156,23 +156,23 @@ void TestTim14RefusesChannel2AndWritesNothing() {
 // TIM15 has two channels: channel 2 is accepted, channel 3 is refused.
 void TestTim15HasTwoChannels() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM15, 64000000U);
+	TimAdapterG0 adapter(TIM15, 64000000U);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({ Capture(
-		TIMAdapterG0::Channel::C2,
+		TimAdapterG0::Channel::C2,
 		LL_TIM_ICPSC_DIV1,
 		LL_TIM_IC_FILTER_FDIV1,
-		TIMAdapterG0::InputPolarity::Falling,
-		TIMAdapterG0::InputSelection::Direct
+		TimAdapterG0::InputPolarity::Falling,
+		TimAdapterG0::InputSelection::Direct
 	) }) == ResultStatus::ok);
 	EXPECT_EQ(simTim15.CCER & TIM_CCER_CC2P, TIM_CCER_CC2P);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({ Capture(
-		TIMAdapterG0::Channel::C3,
+		TimAdapterG0::Channel::C3,
 		LL_TIM_ICPSC_DIV1,
 		LL_TIM_IC_FILTER_FDIV1,
-		TIMAdapterG0::InputPolarity::Rising,
-		TIMAdapterG0::InputSelection::Direct
+		TimAdapterG0::InputPolarity::Rising,
+		TimAdapterG0::InputSelection::Direct
 	) }) == ResultStatus::notSupported);
 }
 
@@ -180,16 +180,16 @@ void TestTim15HasTwoChannels() {
 // A nonzero remapping is not written by this port, so the list is refused and the timer is left as it was.
 void TestNonzeroRemappingIsRefused() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM2, 64000000U);
+	TimAdapterG0 adapter(TIM2, 64000000U);
 
-	TIMAdapterG0::InputCaptureParameters params = Capture(
-		TIMAdapterG0::Channel::C1,
+	TimAdapterG0::InputCaptureParameters params = Capture(
+		TimAdapterG0::Channel::C1,
 		LL_TIM_ICPSC_DIV1,
 		LL_TIM_IC_FILTER_FDIV1,
-		TIMAdapterG0::InputPolarity::Rising,
-		TIMAdapterG0::InputSelection::Direct
+		TimAdapterG0::InputPolarity::Rising,
+		TimAdapterG0::InputSelection::Direct
 	);
-	params.remapping = TIMAdapterG0::InputRemappingOption(1);
+	params.remapping = TimAdapterG0::InputRemappingOption(1);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({ params }) == ResultStatus::notSupported);
 	EXPECT_EQ(simTim2.CCMR1, 0);
@@ -200,19 +200,19 @@ void TestNonzeroRemappingIsRefused() {
 // Each channel reads back its own capture register.
 void TestGetCaptureReadsCaptureRegister() {
 	ResetCase();
-	TIMAdapterG0 adapter(TIM2, 64000000U);
+	TimAdapterG0 adapter(TIM2, 64000000U);
 	simTim2.CCR1 = 1234;
 	simTim2.CCR2 = 2345;
 
-	EXPECT_EQ(adapter.GetCapture(TIMAdapterG0::Channel::C1), 1234);
-	EXPECT_EQ(adapter.GetCapture(TIMAdapterG0::Channel::C2), 2345);
+	EXPECT_EQ(adapter.GetCapture(TimAdapterG0::Channel::C1), 1234);
+	EXPECT_EQ(adapter.GetCapture(TimAdapterG0::Channel::C2), 2345);
 }
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class TimProbe : public TIMAdapterG0 {
+class TimProbeG0 : public TimAdapterG0 {
 public:
-	TimProbe(TIM_TypeDef *timer, uint32 busClockHz): TIMAdapterG0(timer, busClockHz) { }
+	TimProbeG0(TIM_TypeDef *timer, uint32 busClockHz): TimAdapterG0(timer, busClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -227,10 +227,10 @@ size_t resetsSeenByAfterHook = 0;
 // Deinitialization() stops the counter and the interrupts before it resets its own timer. A neighbour timer keeps its registers.
 void TestDeinitializationResetsOnlyItsOwnTimer() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	timer.EnableCounter(true);
-	timer.EnableInterrupt({ TIMAdapterG0::Interrupt::Update, TIMAdapterG0::Interrupt::CaptureCompare2 });
+	timer.EnableInterrupt({ TimAdapterG0::Interrupt::Update, TimAdapterG0::Interrupt::CaptureCompare2 });
 	simTim14.CCER = 0x1;
 	simTim14.CR1 = TIM_CR1_CEN;
 	simDeInitCalls.clear();
@@ -251,7 +251,7 @@ void TestDeinitializationResetsOnlyItsOwnTimer() {
 // A failing before-hook stops the call with its status: the counter keeps running, and no reset runs.
 void TestFailingBeforeHookLeavesTimerRunning() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	timer.EnableCounter(true);
 	simDeInitCalls.clear();
@@ -269,7 +269,7 @@ void TestFailingBeforeHookLeavesTimerRunning() {
 // The before-hook runs while no reset has happened, and the after-hook runs once the reset is done.
 void TestHooksRunAroundTheReset() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	simDeInitCalls.clear();
 	resetsSeenByBeforeHook = 99;
@@ -292,20 +292,20 @@ void TestHooksRunAroundTheReset() {
 // After the call, the operations that return a status return noInit and leave the timer alone. SetParameters() makes them work again.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	TimProbe timer(TIM2, 64000000U);
+	TimProbeG0 timer(TIM2, 64000000U);
 	timer.SetParameters({});
 	EXPECT(timer.Deinitialization() == ResultStatus::ok);
 
 	EXPECT(timer.SetPrescaler(5) == ResultStatus::noInit);
 	EXPECT_EQ(simTim2.PSC, 0);
-	EXPECT(timer.EnableInterrupt({ TIMAdapterG0::Interrupt::Update }) == ResultStatus::noInit);
+	EXPECT(timer.EnableInterrupt({ TimAdapterG0::Interrupt::Update }) == ResultStatus::noInit);
 	EXPECT_EQ(simTim2.DIER, 0);
 	EXPECT(timer.ConfigInputCaptureParameters({ Capture(
-		TIMAdapterG0::Channel::C1,
+		TimAdapterG0::Channel::C1,
 		LL_TIM_ICPSC_DIV1,
 		LL_TIM_IC_FILTER_FDIV1,
-		TIMAdapterG0::InputPolarity::Rising,
-		TIMAdapterG0::InputSelection::Direct
+		TimAdapterG0::InputPolarity::Rising,
+		TimAdapterG0::InputSelection::Direct
 	) }) == ResultStatus::noInit);
 	EXPECT_EQ(simTim2.CCMR1, 0);
 
@@ -320,18 +320,18 @@ void TestDestructorTurnsOffOnlyAnInitializedTimer() {
 	ResetCase();
 	simDeInitCalls.clear();
 	{
-		TIMAdapterG0 neverInitialized(TIM2, 64000000U);
+		TimAdapterG0 neverInitialized(TIM2, 64000000U);
 	}
 	EXPECT(simDeInitCalls.empty());
 
 	{
-		TIMAdapterG0 initialized(TIM2, 64000000U);
+		TimAdapterG0 initialized(TIM2, 64000000U);
 		initialized.SetParameters({});
 	}
 	EXPECT_EQ(simDeInitCalls.size(), 1);
 
 	{
-		TIMAdapterG0 deinitialized(TIM2, 64000000U);
+		TimAdapterG0 deinitialized(TIM2, 64000000U);
 		deinitialized.SetParameters({});
 		deinitialized.Deinitialization();
 	}

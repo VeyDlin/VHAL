@@ -67,9 +67,9 @@ If the queue overflows (`Put` fails), you're either producing too fast or consum
 OS::MailBox<uint8_t, 64> uartRxQueue;
 
 // In UART ISR callback:
-BSP::serial.onInterrupt = [](AUART::Irq irq) {
-    if (irq == AUART::Irq::Rx) {
-        uint8_t byte = BSP::serial.ReadByte();
+Bsp::serial.onInterrupt = [](AUart::Irq irq) {
+    if (irq == AUart::Irq::Rx) {
+        uint8_t byte = Bsp::serial.ReadByte();
         uartRxQueue.Put(byte);  // ISR-safe
     }
 };

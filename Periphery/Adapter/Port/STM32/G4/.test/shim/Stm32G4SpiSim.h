@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G4 SPI1 and SPI2 for the host tests of the G4 SPI adapter. It has the CR1, CR2 and SR bit names and the LL
-// functions that SPIAdapterG4.h reaches, and nothing else. The bus clock of each instance is a test switch in simClockEnabled:
+// functions that SpiAdapterG4.h reaches, and nothing else. The bus clock of each instance is a test switch in simClockEnabled:
 // the port refuses to initialize while the clock is off, as the hardware does. LL_SPI_Init() refuses an enabled instance, as the
 // vendor driver does. LL_SPI_DeInit() resets its own instance only and records each call in simSpiDeInitCalls. The vendor
 // refuses an unknown instance and returns ERROR for it.

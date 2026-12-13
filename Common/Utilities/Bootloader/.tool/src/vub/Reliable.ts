@@ -1,7 +1,7 @@
 import { VbootError } from "../util/Errors.ts";
 
 
-// The sessionless Reliable of the bootloader's VUB stack: Protocols/VUB/Layer/Reliable.h with Sessionless() (no sync, boot value, tag or
+// The sessionless Reliable of the bootloader's VUB stack: Protocols/Vub/Layer/Reliable.h with Sessionless() (no sync, boot value, tag or
 // resync), 16-bit numbers and no in-order option. The device side (SizeFlashVubDefault.cpp, TestBootloaderVub.cpp) has the same options,
 // so both ends must match. The wire is in the wiki page Layer/Reliable.md, section "Without sessions".
 //

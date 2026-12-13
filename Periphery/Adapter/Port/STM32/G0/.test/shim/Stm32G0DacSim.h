@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 DAC for the host tests (RM0444, the DAC section). It has the CMSIS bit names of the registers that
-// DACAdapterG0.h reaches, and the LL functions with their vendor signatures, and nothing else. Channel 1 keeps its control bits
+// DacAdapterG0.h reaches, and the LL functions with their vendor signatures, and nothing else. Channel 1 keeps its control bits
 // in the low half of CR and channel 2 in the high half, as the device does. LL_DAC_DeInit records the call and resets the whole
 // DAC, as the vendor does, so a test can see that a channel deinitialization never makes it.
 #include <System/System.h>

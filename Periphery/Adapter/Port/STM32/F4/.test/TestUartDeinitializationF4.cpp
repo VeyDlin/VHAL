@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4UartSim.h>
-#include <Adapter/Port/STM32/F4/UARTAdapterF4.h>
+#include <Adapter/Port/STM32/F4/UartAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -41,7 +41,7 @@ void ResetShim() {
 
 
 // Every operation that returns a status, through the contract's wrappers, as the caller reaches them.
-void ExpectAllOperationsRefused(UARTAdapterF4& uart) {
+void ExpectAllOperationsRefused(UartAdapterF4& uart) {
 	uint8 byte = 0x55;
 	uint8 buffer[2] = { 0, 0 };
 
@@ -66,9 +66,9 @@ void ExpectAllOperationsRefused(UARTAdapterF4& uart) {
 // The call resets the adapter's own instance, and only that one: the register of the other USART keeps its value.
 void TestDeinitializationResetsOwnInstanceOnly() {
 	ResetShim();
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 	otherRegs.CR1 = USART_CR1_UE | USART_CR1_TE;
 	EXPECT((regs.CR1 & USART_CR1_UE) != 0);
 
@@ -83,13 +83,13 @@ void TestDeinitializationResetsOwnInstanceOnly() {
 // After the call, every operation that returns a status returns noInit. A following SetParameters() brings the port back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetShim();
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(uart.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(uart);
 
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 	uint8 byte = 0x55;
 	EXPECT(uart.Write(byte) == ResultStatus::ok);
 	EXPECT(uart.GetTxState() == ResultStatus::ready);
@@ -99,15 +99,15 @@ void TestOperationsRefusedUntilSetParameters() {
 // A transfer that is running when the call comes is ended: the receive state is ready again and the counters start at zero.
 void TestRunningTransferIsEndedAndCountersReset() {
 	ResetShim();
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(uart.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
 	EXPECT(uart.GetRxState() == ResultStatus::busy);
 
 	EXPECT(uart.Deinitialization() == ResultStatus::ok);
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	EXPECT(uart.GetRxState() == ResultStatus::ready);
 	EXPECT(uart.GetTxState() == ResultStatus::ready);
@@ -119,8 +119,8 @@ void TestRunningTransferIsEndedAndCountersReset() {
 // The hooks run in order: the before-hook first, with the peripheral still on, then the port's part, then the after-hook.
 void TestHooksRunAroundThePortPart() {
 	ResetShim();
-	UARTAdapterF4 uart(&regs);
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	UartAdapterF4 uart(&regs);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	std::vector<int> order;
 	std::size_t callsAtBefore = 99;
@@ -146,8 +146,8 @@ void TestHooksRunAroundThePortPart() {
 // A before-hook that fails changes nothing: the status comes back, the register is kept, nothing is reset, and the port still works.
 void TestFailingBeforeHookChangesNothing() {
 	ResetShim();
-	UARTAdapterF4 uart(&regs);
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	UartAdapterF4 uart(&regs);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 	uint32 cr1Before = regs.CR1;
 
 	int afterCount = 0;
@@ -172,8 +172,8 @@ void TestFailingBeforeHookChangesNothing() {
 // When the LL reset returns ERROR, the call returns error, the after-hook does not run, and the port stays initialized.
 void TestLlErrorLeavesStateAndAfterHookAlone() {
 	ResetShim();
-	UARTAdapterF4 uart(&regs);
-	EXPECT(uart.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+	UartAdapterF4 uart(&regs);
+	EXPECT(uart.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	int afterCount = 0;
 	uart.afterPeripheryDeinitialization = [&afterCount]() -> ResultStatus {
@@ -195,13 +195,13 @@ void TestLlErrorLeavesStateAndAfterHookAlone() {
 void TestDestructorTurnsOwnPeripheryOff() {
 	ResetShim();
 	{
-		UARTAdapterF4 neverInitialized(&regs);
+		UartAdapterF4 neverInitialized(&regs);
 	}
 	EXPECT(simUsartDeInitCalls.empty());
 
 	{
-		UARTAdapterF4 initialized(&regs);
-		EXPECT(initialized.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+		UartAdapterF4 initialized(&regs);
+		EXPECT(initialized.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 	}
 	EXPECT(simUsartDeInitCalls.size() == 1);
 	EXPECT(simUsartDeInitCalls.size() == 1 && simUsartDeInitCalls[0] == &regs);
@@ -209,8 +209,8 @@ void TestDestructorTurnsOwnPeripheryOff() {
 
 	simUsartDeInitCalls.clear();
 	{
-		UARTAdapterF4 deinitialized(&regs);
-		EXPECT(deinitialized.SetParameters(UARTAdapterF4::Parameters{}) == ResultStatus::ok);
+		UartAdapterF4 deinitialized(&regs);
+		EXPECT(deinitialized.SetParameters(UartAdapterF4::Parameters{}) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		simUsartDeInitCalls.clear();
 	}

@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/VUB/LinkTraits.h>
+#include <Protocols/Vub/LinkTraits.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <atomic>
@@ -21,7 +21,7 @@
 // framing of its own. A reader thread moves stdin into a queue, which the program drains into the stack on its main thread.
 class StdioStreamLink {
 public:
-	static constexpr VUB::LinkTraits traits = VUB::LinkTraits().MaxPacket(128).HalfDuplex().Starts(VUB::Initiator::Either);
+	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().MaxPacket(128).HalfDuplex().Starts(Vub::Initiator::Either);
 
 
 	StdioStreamLink() {

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4CanSim.h>
-#include <Adapter/Port/STM32/F4/CANAdapterF4.h>
+#include <Adapter/Port/STM32/F4/CanAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -42,17 +42,17 @@ void ResetCase() {
 
 
 // Gives the controller its timing. Initialization() leaves it in initialization mode, as a configured controller is.
-void Configure(CANAdapterF4& can) {
-	CANAdapterF4::Parameters parameters;
+void Configure(CanAdapterF4& can) {
+	CanAdapterF4::Parameters parameters;
 	parameters.nominalBitrate = 500000;
 	EXPECT(can.SetParameters(parameters) == ResultStatus::ok);
 }
 
 
 // Every operation that returns a status, as the caller reaches it.
-void ExpectAllOperationsRefused(CANAdapterF4& can) {
-	CANAdapterF4::Filter filter;
-	CANAdapterF4::Frame frame;
+void ExpectAllOperationsRefused(CanAdapterF4& can) {
+	CanAdapterF4::Filter filter;
+	CanAdapterF4::Frame frame;
 
 	EXPECT(can.Start() == ResultStatus::noInit);
 	EXPECT(can.Stop() == ResultStatus::noInit);
@@ -68,7 +68,7 @@ void ExpectAllOperationsRefused(CANAdapterF4& can) {
 // The call requests initialization mode, then sleep mode, and turns the controller's interrupts off.
 void TestDeinitializationSleepsControllerAndDisablesInterrupts() {
 	ResetCase();
-	CANAdapterF4 can(CAN1, 42000000U);
+	CanAdapterF4 can(CAN1, 42000000U);
 	Configure(can);
 	simCan1.IER = CAN_IER_FMPIE0 | CAN_IER_TMEIE | CAN_IER_ERRIE;
 
@@ -84,8 +84,8 @@ void TestDeinitializationSleepsControllerAndDisablesInterrupts() {
 // The filter banks of CAN1 are not touched by the call on CAN1 or on CAN2, which uses the same banks.
 void TestFilterBanksAreLeftAlone() {
 	ResetCase();
-	CANAdapterF4 can1(CAN1, 42000000U);
-	CANAdapterF4 can2(CAN2, 42000000U);
+	CanAdapterF4 can1(CAN1, 42000000U);
+	CanAdapterF4 can2(CAN2, 42000000U);
 	Configure(can1);
 	Configure(can2);
 	simCan1.FA1R = 0x00000003U;
@@ -107,8 +107,8 @@ void TestFilterBanksAreLeftAlone() {
 // The call on CAN2 leaves CAN1 running: its controller, and its interrupt enables, keep their values.
 void TestOtherControllerIsUntouched() {
 	ResetCase();
-	CANAdapterF4 can1(CAN1, 42000000U);
-	CANAdapterF4 can2(CAN2, 42000000U);
+	CanAdapterF4 can1(CAN1, 42000000U);
+	CanAdapterF4 can2(CAN2, 42000000U);
 	Configure(can1);
 	Configure(can2);
 	simCan1.IER = CAN_IER_FMPIE0;
@@ -125,7 +125,7 @@ void TestOtherControllerIsUntouched() {
 // After Deinitialization() every operation that returns a status is refused.
 void TestOperationsRefusedAfterDeinitialization() {
 	ResetCase();
-	CANAdapterF4 can(CAN1, 42000000U);
+	CanAdapterF4 can(CAN1, 42000000U);
 	Configure(can);
 
 	EXPECT(can.Deinitialization() == ResultStatus::ok);
@@ -136,7 +136,7 @@ void TestOperationsRefusedAfterDeinitialization() {
 // SetParameters() after the deinitialization brings the controller back, and it starts again.
 void TestSetParametersAfterDeinitializationWorksAgain() {
 	ResetCase();
-	CANAdapterF4 can(CAN1, 42000000U);
+	CanAdapterF4 can(CAN1, 42000000U);
 	Configure(can);
 
 	EXPECT(can.Deinitialization() == ResultStatus::ok);
@@ -150,7 +150,7 @@ void TestSetParametersAfterDeinitializationWorksAgain() {
 // The hooks run in order, and the after-hook sees the sleep acknowledged.
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
-	CANAdapterF4 can(CAN1, 42000000U);
+	CanAdapterF4 can(CAN1, 42000000U);
 	std::vector<int> order;
 	bool sleepAtAfter = false;
 
@@ -174,7 +174,7 @@ void TestHooksRunAroundThePortPart() {
 // A failing before-hook changes nothing: no sleep is requested, the interrupts stay, and the after-hook does not run.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	CANAdapterF4 can(CAN1, 42000000U);
+	CanAdapterF4 can(CAN1, 42000000U);
 	int afterCalls = 0;
 
 	Configure(can);
@@ -196,7 +196,7 @@ void TestFailingBeforeHookChangesNothing() {
 // A clock that is off makes the call return notReady, and the state stays initialized.
 void TestClockOffReturnsNotReadyAndKeepsState() {
 	ResetCase();
-	CANAdapterF4 can(CAN1, 42000000U);
+	CanAdapterF4 can(CAN1, 42000000U);
 	Configure(can);
 	simRcc.APB1ENR = 0;
 
@@ -211,7 +211,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 	ResetCase();
 	simCan1.IER = CAN_IER_FMPIE0;
 	{
-		CANAdapterF4 can(CAN1, 42000000U);
+		CanAdapterF4 can(CAN1, 42000000U);
 	}
 	EXPECT(simCan1.IER == CAN_IER_FMPIE0);
 	EXPECT((simCan1.MCR & CAN_MCR_SLEEP) == 0);
@@ -222,7 +222,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 void TestInitializedDestructorSleepsController() {
 	ResetCase();
 	{
-		CANAdapterF4 can(CAN1, 42000000U);
+		CanAdapterF4 can(CAN1, 42000000U);
 		Configure(can);
 	}
 	EXPECT((simCan1.MCR & CAN_MCR_SLEEP) != 0);

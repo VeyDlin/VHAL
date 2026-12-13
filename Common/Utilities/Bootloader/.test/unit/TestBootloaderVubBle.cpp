@@ -1,16 +1,16 @@
 #include "Harness.h"
-#include "../../../../Protocols/BLE/.test/FakeBLEAdapter.h"
+#include "../../../../Protocols/Ble/.test/FakeBleAdapter.h"
 #include <TestRunner.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Link/BleLink.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Link/BleLink.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
 #include <Utilities/Bootloader/Vub/Device.h>
 #include <Utilities/Bootloader/Vub/ImageSink.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -27,7 +27,7 @@ using namespace VubBootloader;
 
 // The payload of the stacks: a Reliable payload of 96 bytes, sessionless, as the bootloader's chains are.
 constexpr std::size_t PayloadBytes = 96;
-using BleLinkType = VUB::BleLink<128, 128>;
+using BleLinkType = Vub::BleLink<128, 128>;
 
 inline uint32 bleNowUs = 0;
 inline uint32 bleClockMs = 0;
@@ -38,11 +38,11 @@ inline uint32 BleClockUs() {
 }
 
 
-inline void BleReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void BleReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-constexpr BLEAdapter::ConnectionHandle bleConnection = 1;
+constexpr BleAdapter::ConnectionHandle bleConnection = 1;
 
 
 // The loader objects of the tests: a flash of the shim and the plain bootloader on it.
@@ -52,9 +52,9 @@ inline PlainBootloader bleLoader(bleFlash, kFlashBase, kFlashSize);
 
 // One end of the connection: its adapter, its RX and TX characteristics, and the link over them.
 struct BleEnd {
-	FakeBLEAdapter adapter;
-	BLEAdapter::CharacteristicStatic<20> rx{ BLEAdapter::Uuid(0x4243), { .write = true, .writeWithoutResponse = true } };
-	BLEAdapter::CharacteristicStatic<20> tx{ BLEAdapter::Uuid(0x4244), { .notify = true } };
+	FakeBleAdapter adapter;
+	BleAdapter::CharacteristicStatic<20> rx{ BleAdapter::Uuid(0x4243), { .write = true, .writeWithoutResponse = true } };
+	BleAdapter::CharacteristicStatic<20> tx{ BleAdapter::Uuid(0x4244), { .notify = true } };
 	BleLinkType link{ adapter, rx, tx };
 
 
@@ -64,13 +64,13 @@ struct BleEnd {
 
 
 	void Connect() {
-		adapter.Raise(BLEAdapter::Event::Connected, bleConnection);
+		adapter.Raise(BleAdapter::Event::Connected, bleConnection);
 		tx.onSubscribe(bleConnection, true, false);
 	}
 
 
 	void Disconnect() {
-		adapter.Raise(BLEAdapter::Event::Disconnected, bleConnection);
+		adapter.Raise(BleAdapter::Event::Disconnected, bleConnection);
 	}
 
 
@@ -83,7 +83,7 @@ struct BleEnd {
 
 // Moves what one end notified into the other end's RX, and clears the notifications it moved.
 void Carry(BleEnd& from, BleEnd& to) {
-	for (const FakeBLEAdapter::Notification& notification : from.adapter.notifications) {
+	for (const FakeBleAdapter::Notification& notification : from.adapter.notifications) {
 		to.Write(std::span<const uint8>(notification.value.data(), notification.value.size()));
 	}
 
@@ -92,13 +92,13 @@ void Carry(BleEnd& from, BleEnd& to) {
 
 
 // The requester's stack: the commands of AllOptions, with the Transfers an upload needs.
-using BleRequesterStack = VUB::Stack<+[]() {
-	return VUB::Builder()
+using BleRequesterStack = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.Framing<VUB::Cobs>()
+		.Layer<Vub::Requests<BootloaderCommandsOf<AllOptions>, Vub::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<Vub::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
 		.Link<BleLinkType>()
 		.MaxPayload(PayloadBytes)
 		.ReceiveRing(1024)
@@ -110,13 +110,13 @@ using BleRequesterStack = VUB::Stack<+[]() {
 // The device's stack for the options of a bootloader: the same layers, with the bootloader's handlers.
 template<typename Core, Core& core, BootloaderOptions options, uint32 interimMs>
 struct BleDeviceStackFor {
-	using Type = VUB::Stack<+[]() {
-		return VUB::Builder()
+	using Type = Vub::Stack<+[]() {
+		return Vub::Builder()
 			.SendQueue(4)
-			.Layer<VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
-			.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-			.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-			.template Framing<VUB::Cobs>()
+			.Layer<Vub::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+			.template Layer<Vub::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+			.template Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+			.template Framing<Vub::Cobs>()
 			.template Link<BleLinkType>()
 			.MaxPayload(PayloadBytes)
 			.ReceiveRing(1024)
@@ -139,7 +139,7 @@ inline std::array<BleOutcome, 4> bleOutcomes{};
 
 
 template<std::size_t Slot>
-void RecordBleStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
+void RecordBleStatus(const Vub::Final<BootloaderStatus, Vub::NoBody>& final) {
 	bleOutcomes[Slot].done = true;
 	bleOutcomes[Slot].result = final.result;
 	bleOutcomes[Slot].status = final.status;
@@ -147,14 +147,14 @@ void RecordBleStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
 
 
 template<std::size_t Slot>
-void RecordBleInterim(const VUB::Progress<BootloaderStatus>& progress) {
+void RecordBleInterim(const Vub::Progress<BootloaderStatus>& progress) {
 	(void)progress;
 	bleOutcomes[Slot].interims++;
 }
 
 
 // The image of an upload, read by the requester's transfer.
-class BleImageSource : public VUB::ISource {
+class BleImageSource : public Vub::ISource {
 public:
 	explicit BleImageSource(const std::vector<uint8>& data) :
 		bytes(data)
@@ -269,7 +269,7 @@ template<std::size_t Slot, typename RigT>
 bool SendBleErase(RigT& rig) {
 	bleOutcomes[Slot] = BleOutcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::erase, &RecordBleStatus<Slot>, &RecordBleInterim<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::erase, &RecordBleStatus<Slot>, &RecordBleInterim<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -277,7 +277,7 @@ template<std::size_t Slot, typename RigT>
 bool SendBleUpload(RigT& rig, BleImageSource& source) {
 	bleOutcomes[Slot] = BleOutcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::upload, &RecordBleStatus<Slot>>(VUB::NoBody{}, source).IsOk();
+	return handle.template Send<BootloaderCommand::upload, &RecordBleStatus<Slot>>(Vub::NoBody{}, source).IsOk();
 }
 
 

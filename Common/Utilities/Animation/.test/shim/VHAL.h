@@ -1,5 +1,5 @@
 #pragma once
-// Host stand-in for the RTOS part of the VHAL umbrella header. AnimationRTOS needs a timer thread, the system clock and a
+// Host stand-in for the RTOS part of the VHAL umbrella header. AnimationRtos needs a timer thread, the system clock and a
 // sleep. The shim keeps the last created thread, so a test runs its timer by hand, and the clock is a variable the test sets.
 #include <Utilities/DataTypes.h>
 #include <chrono>
@@ -46,7 +46,7 @@ public:
 };
 
 
-struct RTOS {
+struct Rtos {
 	static inline RunnableBase* created = nullptr;
 
 

@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the STM32G0 FLASH interface for the host tests: the FLASH block with the CMSIS field names, the flash-size
-// register, and the vendor names and bit values that FLASHAdapterG0.h uses (stm32g070xx.h, the same block in stm32g071xx.h). SR and
+// register, and the vendor names and bit values that FlashAdapterG0.h uses (stm32g070xx.h, the same block in stm32g071xx.h). SR and
 // ECCR are write-one-to-clear, as on the device, so the flag clears are checked. The model runs no operation: a test sets the raw
 // state through .value to show a busy or faulted part.
 #include <cstdint>

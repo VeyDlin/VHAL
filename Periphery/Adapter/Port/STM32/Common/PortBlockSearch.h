@@ -2,8 +2,8 @@
 #include <Utilities/DataTypes.h>
 
 
-// First-fit placement of a block in a memory that a port shares among its endpoints: the packet memory of the fsdev block (USBFsdev.h)
-// and the FIFO RAM of the OTG FS core (USBDwc2.h). The port keeps the blocks it has placed. The search starts at the first address of
+// First-fit placement of a block in a memory that a port shares among its endpoints: the packet memory of the fsdev block (UsbFsdev.h)
+// and the FIFO RAM of the OTG FS core (UsbDwc2.h). The port keeps the blocks it has placed. The search starts at the first address of
 // the memory's free part, steps past each held block that the candidate overlaps to the next aligned address, and takes the first place
 // that is clear of every held block and fits below the limit.
 namespace PortBlockSearch {

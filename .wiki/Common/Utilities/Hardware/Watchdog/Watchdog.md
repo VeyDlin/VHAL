@@ -18,7 +18,7 @@ A software watchdog timer built on top of the VHAL RTOS `Timer` infrastructure. 
 ```cpp
 #include <Utilities/Hardware/Watchdog/Watchdog.h>
 
-// Create a watchdog with 512 bytes of stack for its RTOS thread
+// Create a watchdog with 512 bytes of stack for its Rtos thread
 Watchdog<512> wdt;
 
 // Set the timeout interval
@@ -103,7 +103,7 @@ void PeriodicTask() {
     while (true) {
         ProcessData();
         systemWdt.Restart();
-        RTOS::Delay(100ms);
+        Rtos::Delay(100ms);
     }
 }
 ```

@@ -1,6 +1,6 @@
 #pragma once
 #include "ScriptedSocket.h"
-#include <Utilities/Crypto/SHA/SHA1.h>
+#include <Utilities/Crypto/Sha/Sha1.h>
 #include <Utilities/Encoding/Base/Base64.h>
 #include <array>
 #include <cstddef>
@@ -46,7 +46,7 @@ private:
 		size_t keyStart = request.find(keyLine);
 		std::string key = request.substr(keyStart + keyLine.size(), 24);
 
-		SHA1Hasher hasher;
+		Sha1Hasher hasher;
 		hasher.Update(std::string_view(key));
 		hasher.Update(std::string_view("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
 		std::array<uint8, 20> digest = hasher.Finalize();

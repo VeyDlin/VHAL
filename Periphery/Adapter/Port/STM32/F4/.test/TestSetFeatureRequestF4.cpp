@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Protocols/USB/.test/SetFeatureRules.h>
+#include <Protocols/Usb/.test/SetFeatureRules.h>
 #include "ScriptedF4Adapter.h"
 
 

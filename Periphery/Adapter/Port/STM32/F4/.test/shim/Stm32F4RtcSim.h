@@ -1,7 +1,7 @@
 #pragma once
 // Register model of the F4 RTC and of the EXTI pending bits of lines 17 and 22, for the host tests. The IrqHandler path reads
 // and clears the alarm and wakeup flags (RTC_ISR), reads the interrupt enables (RTC_CR), and clears the EXTI pending bits.
-// Those are modelled with the RM0090 bit positions. The rest of the LL surface that RTCAdapterF4.h reaches is declared so the
+// Those are modelled with the RM0090 bit positions. The rest of the LL surface that RtcAdapterF4.h reaches is declared so the
 // class compiles; those calls return 0 and do nothing, and no test relies on them. The flag readers are plain functions because
 // the adapter passes them as function pointers.
 #include <System/System.h>

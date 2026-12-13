@@ -1,7 +1,7 @@
 // expect: FC 03 reads at most 125 registers
 #include "../ScriptedLink.h"
 #include <Protocols/Modbus/ModbusClient.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
 #include <array>
 
 

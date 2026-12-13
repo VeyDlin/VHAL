@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/TIMAdapter001.h>
+#include <Adapter/Port/ENS/001/TimAdapter001.h>
 
 
 namespace {
@@ -15,9 +15,9 @@ void ResetRegisters() {
 
 
 // Exposes the prescaler the adapter has stored.
-class TIMProbe : public TIMAdapter001 {
+class TimProbe : public TimAdapter001 {
 public:
-	using TIMAdapter001::TIMAdapter001;
+	using TimAdapter001::TimAdapter001;
 
 	uint32 StoredPrescaler() const {
 		return parameters.prescaler;
@@ -28,7 +28,7 @@ public:
 // The timer has no prescaler register: a zero prescaler is the only value it runs at, so zero is accepted.
 void TestZeroPrescalerIsAccepted() {
 	ResetRegisters();
-	TIMProbe timer(CMSDK_TIMER0, 32000000);
+	TimProbe timer(CMSDK_TIMER0, 32000000);
 
 	VHAL_CHECK(timer.SetPrescaler(0) == ResultStatus::ok);
 	VHAL_CHECK_EQ(timer.StoredPrescaler(), 0);
@@ -38,7 +38,7 @@ void TestZeroPrescalerIsAccepted() {
 // A non-zero prescaler cannot be applied, so it is refused with a status and the stored prescaler stays zero.
 void TestNonZeroPrescalerIsRefused() {
 	ResetRegisters();
-	TIMProbe timer(CMSDK_TIMER0, 32000000);
+	TimProbe timer(CMSDK_TIMER0, 32000000);
 
 	VHAL_CHECK(timer.SetPrescaler(1) == ResultStatus::notSupported);
 	VHAL_CHECK_EQ(timer.StoredPrescaler(), 0);
@@ -49,9 +49,9 @@ void TestNonZeroPrescalerIsRefused() {
 // The external-clock bits of CTRL are not the adapter's, so they keep their values, and the other timer is left as it was.
 void TestDeinitializationStopsCounter() {
 	ResetRegisters();
-	TIMProbe timer(CMSDK_TIMER0, 32000000);
+	TimProbe timer(CMSDK_TIMER0, 32000000);
 	VHAL_CHECK(timer.SetParameters({}) == ResultStatus::ok);
-	VHAL_CHECK(timer.EnableInterrupt({ TIMAdapter001::Interrupt::Update }) == ResultStatus::ok);
+	VHAL_CHECK(timer.EnableInterrupt({ TimAdapter001::Interrupt::Update }) == ResultStatus::ok);
 	timer.EnableCounter(true);
 	simTimer0.CTRL |= (1 << 1);
 	simTimer1.CTRL = (1 << 0) | (1 << 3);
@@ -69,23 +69,23 @@ void TestDeinitializationStopsCounter() {
 // works again.
 void TestDeinitializedRefusesAndRestores() {
 	ResetRegisters();
-	TIMProbe timer(CMSDK_TIMER0, 32000000);
+	TimProbe timer(CMSDK_TIMER0, 32000000);
 	VHAL_CHECK(timer.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(timer.Deinitialization() == ResultStatus::ok);
 	uint32 control = simTimer0.CTRL;
 
 	VHAL_CHECK(timer.SetPrescaler(0) == ResultStatus::noInit);
 	VHAL_CHECK(timer.SetPrescaler(1) == ResultStatus::noInit);
-	VHAL_CHECK(timer.EnableInterrupt({ TIMAdapter001::Interrupt::Update }) == ResultStatus::noInit);
-	VHAL_CHECK(timer.DisableInterrupt({ TIMAdapter001::Interrupt::Update }) == ResultStatus::noInit);
-	VHAL_CHECK(timer.EnableDMARequest({}) == ResultStatus::noInit);
-	VHAL_CHECK(timer.DisableDMARequest({}) == ResultStatus::noInit);
+	VHAL_CHECK(timer.EnableInterrupt({ TimAdapter001::Interrupt::Update }) == ResultStatus::noInit);
+	VHAL_CHECK(timer.DisableInterrupt({ TimAdapter001::Interrupt::Update }) == ResultStatus::noInit);
+	VHAL_CHECK(timer.EnableDmaRequest({}) == ResultStatus::noInit);
+	VHAL_CHECK(timer.DisableDmaRequest({}) == ResultStatus::noInit);
 	VHAL_CHECK_EQ(simTimer0.CTRL, control);
 	VHAL_CHECK_EQ(timer.StoredPrescaler(), 0);
 
 	VHAL_CHECK(timer.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(timer.SetPrescaler(0) == ResultStatus::ok);
-	VHAL_CHECK(timer.EnableInterrupt({ TIMAdapter001::Interrupt::Update }) == ResultStatus::ok);
+	VHAL_CHECK(timer.EnableInterrupt({ TimAdapter001::Interrupt::Update }) == ResultStatus::ok);
 	VHAL_CHECK_EQ(simTimer0.CTRL & (1 << 3), 1 << 3);
 }
 
@@ -94,7 +94,7 @@ void TestDeinitializedRefusesAndRestores() {
 // initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	TIMProbe timer(CMSDK_TIMER0, 32000000);
+	TimProbe timer(CMSDK_TIMER0, 32000000);
 	VHAL_CHECK(timer.SetParameters({}) == ResultStatus::ok);
 	timer.EnableCounter(true);
 	timer.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::busy; };
@@ -109,7 +109,7 @@ void TestFailingBeforeHookChangesNothing() {
 // the after-hook.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	TIMProbe timer(CMSDK_TIMER0, 32000000);
+	TimProbe timer(CMSDK_TIMER0, 32000000);
 	VHAL_CHECK(timer.SetParameters({}) == ResultStatus::ok);
 	timer.EnableCounter(true);
 	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
@@ -141,7 +141,7 @@ void TestHooksRunInOrder() {
 void TestDestructorStopsInitializedCounter() {
 	ResetRegisters();
 	{
-		TIMAdapter001 timer(CMSDK_TIMER0, 32000000);
+		TimAdapter001 timer(CMSDK_TIMER0, 32000000);
 		VHAL_CHECK(timer.SetParameters({}) == ResultStatus::ok);
 		simTimer0.CTRL = (1 << 0);
 	}
@@ -154,7 +154,7 @@ void TestDestructorStopsInitializedCounter() {
 void TestDestructorLeavesNeverInitializedCounter() {
 	ResetRegisters();
 	{
-		TIMAdapter001 timer(CMSDK_TIMER0, 32000000);
+		TimAdapter001 timer(CMSDK_TIMER0, 32000000);
 		simTimer0.CTRL = (1 << 0);
 	}
 

@@ -11,14 +11,14 @@ vhal_test(
     ".")
 
 file(GLOB modbusHeaders "${VHAL_ROOT}/Common/Protocols/Modbus/*.h")
-file(GLOB modbusPduHeaders "${VHAL_ROOT}/Common/Protocols/Modbus/PDU/*.h")
+file(GLOB modbusPduHeaders "${VHAL_ROOT}/Common/Protocols/Modbus/Pdu/*.h")
 
 vhal_headers(
   ${modbusHeaders}
   ${modbusPduHeaders}
-  "${VHAL_ROOT}/Common/Protocols/Modbus/RTU/RtuFramer.h"
-  "${VHAL_ROOT}/Common/Protocols/Modbus/RTU/RtuTiming.h"
-  "${VHAL_ROOT}/Common/Protocols/Modbus/RTU/RtuTransport.h"
+  "${VHAL_ROOT}/Common/Protocols/Modbus/Rtu/RtuFramer.h"
+  "${VHAL_ROOT}/Common/Protocols/Modbus/Rtu/RtuTiming.h"
+  "${VHAL_ROOT}/Common/Protocols/Modbus/Rtu/RtuTransport.h"
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery"

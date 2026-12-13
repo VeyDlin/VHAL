@@ -8,7 +8,7 @@
 #include <cstring>
 
 
-class AGPIO {
+class AGpio {
 public:
 	enum class Mode : uint8 {
 		Input,
@@ -19,7 +19,7 @@ public:
 		Mode mode;
 	};
 
-	virtual ~AGPIO() = default;
+	virtual ~AGpio() = default;
 
 	virtual ResultStatus SetParameters(Parameters parameters) = 0;
 	virtual void Set() = 0;
@@ -27,9 +27,9 @@ public:
 };
 
 
-class ASPI {
+class ASpi {
 public:
-	virtual ~ASPI() = default;
+	virtual ~ASpi() = default;
 
 	template <typename DataType>
 	ResultStatus Write(DataType value) {

@@ -3,8 +3,8 @@
 #include <VHAL.h>
 #include <Stm32F4AdcSim.h>
 #include <Stm32F4DmaSim.h>
-#include <Adapter/Port/STM32/F4/ADCAdapterF4.h>
-#include <Adapter/Port/STM32/F4/DMAAdapterF4.h>
+#include <Adapter/Port/STM32/F4/AdcAdapterF4.h>
+#include <Adapter/Port/STM32/F4/DmaAdapterF4.h>
 #include <cstdint>
 #include <cstdio>
 
@@ -18,8 +18,8 @@
 namespace {
 
 
-using AdcResolution = ADCAdapterF4::Resolution;
-using AdcAlignment = ADCAdapterF4::DataAlignment;
+using AdcResolution = AdcAdapterF4::Resolution;
+using AdcAlignment = AdcAdapterF4::DataAlignment;
 
 
 int failureCount = 0;
@@ -74,11 +74,11 @@ uint32 AddressOf(const void *address) {
 
 // The parameters of a stream that serves an ADC: peripheral to memory, the peripheral address fixed, the request and the item
 // width of the case, and the circular mode of the case.
-ADMA::Parameters AdcParameters(ADMA::DMAPeripheralOption request, ADMA::DataWidth width, bool circular) {
-	ADMA::Parameters params;
+ADma::Parameters AdcParameters(ADma::DmaPeripheralOption request, ADma::DataWidth width, bool circular) {
+	ADma::Parameters params;
 	params.peripheral = request;
-	params.direction = ADMA::Direction::PeripheralToMemory;
-	params.addressMode = ADMA::AddressMode::FixedToIncrementing;
+	params.direction = ADma::Direction::PeripheralToMemory;
+	params.addressMode = ADma::AddressMode::FixedToIncrementing;
 	params.circularMode = circular;
 	params.dataWidth = width;
 	return params;
@@ -86,9 +86,9 @@ ADMA::Parameters AdcParameters(ADMA::DMAPeripheralOption request, ADMA::DataWidt
 
 
 // The adapter on an instance, with the resolution and alignment of the case.
-class CaseAdapter : public ADCAdapterF4 {
+class CaseAdapter : public AdcAdapterF4 {
 public:
-	CaseAdapter(ADC_TypeDef *adc, AdcResolution resolutionValue, AdcAlignment alignment): ADCAdapterF4(adc) {
+	CaseAdapter(ADC_TypeDef *adc, AdcResolution resolutionValue, AdcAlignment alignment): AdcAdapterF4(adc) {
 		parameters.resolution = resolutionValue;
 		parameters.dataAlignment = alignment;
 	}
@@ -97,9 +97,9 @@ public:
 
 // A read of four bytes through a stream the adapter must refuse. It returns invalidParameter, no stream is enabled and the ADC's
 // DMA bit stays clear.
-bool ReadRefused(CaseAdapter &adapter, ADC_TypeDef *adc, ADMA &refused) {
+bool ReadRefused(CaseAdapter &adapter, ADC_TypeDef *adc, ADma &refused) {
 	uint8 buffer[4] = { 0, 0, 0, 0 };
-	adapter.SetDMA(&refused);
+	adapter.SetDma(&refused);
 
 	bool refusedWithStatus = adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::invalidParameter;
 	bool nothingStarted = NoStreamEnabled() && (adc->CR2 & ADC_CR2_DMA) == 0;
@@ -108,9 +108,9 @@ bool ReadRefused(CaseAdapter &adapter, ADC_TypeDef *adc, ADMA &refused) {
 
 
 // A read of four bytes through a valid stream. It is ok, which shows the adapter was left ready by the refusal before it.
-bool ReadOk(CaseAdapter &adapter, ADMA &valid) {
+bool ReadOk(CaseAdapter &adapter, ADma &valid) {
 	uint8 buffer[4] = { 0, 0, 0, 0 };
-	adapter.SetDMA(&valid);
+	adapter.SetDma(&valid);
 
 	return adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok;
 }
@@ -122,9 +122,9 @@ bool ReadOk(CaseAdapter &adapter, ADMA &valid) {
 void TestReadStartsDmaFromDataRegisterIntoBuffer() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
@@ -146,9 +146,9 @@ void TestReadStartsDmaFromDataRegisterIntoBuffer() {
 void TestEightBitResultsMoveOneByteEach() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B8, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B8, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B8, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[3] = { 0, 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 3) == ResultStatus::ok);
@@ -162,20 +162,20 @@ void TestEightBitResultsMoveOneByteEach() {
 void TestAcceptsOneItemPerSampleAtEachResolution() {
 	ResetCase();
 	CaseAdapter sixBit(ADC1, AdcResolution::B6, AdcAlignment::Right);
-	ADMA sixBitDma(DMA2, 0);
-	EXPECT(sixBitDma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B8, false)) == ResultStatus::ok);
+	ADma sixBitDma(DMA2, 0);
+	EXPECT(sixBitDma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B8, false)) == ResultStatus::ok);
 	EXPECT(ReadOk(sixBit, sixBitDma));
 
 	ResetCase();
 	CaseAdapter tenBit(ADC1, AdcResolution::B10, AdcAlignment::Right);
-	ADMA tenBitDma(DMA2, 0);
-	EXPECT(tenBitDma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma tenBitDma(DMA2, 0);
+	EXPECT(tenBitDma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 	EXPECT(ReadOk(tenBit, tenBitDma));
 
 	ResetCase();
 	CaseAdapter twelveBitLeft(ADC1, AdcResolution::B12, AdcAlignment::Left);
-	ADMA twelveBitLeftDma(DMA2, 0);
-	EXPECT(twelveBitLeftDma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma twelveBitLeftDma(DMA2, 0);
+	EXPECT(twelveBitLeftDma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 	EXPECT(ReadOk(twelveBitLeft, twelveBitLeftDma));
 }
 
@@ -187,9 +187,9 @@ void TestNormalDmaClearsDdsAndSetsDmaBit() {
 	ResetCase();
 	simAdc1.CR2 = ADC_CR2_DDS;
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
@@ -205,9 +205,9 @@ void TestNormalDmaClearsDdsAndSetsDmaBit() {
 void TestCircularDmaSetsDds() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, true)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, true)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
@@ -222,9 +222,9 @@ void TestCircularDmaSetsDds() {
 void TestAdcOneIsAcceptedOnStreamFour() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 4);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 4);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
@@ -239,9 +239,9 @@ void TestAdcOneIsAcceptedOnStreamFour() {
 void TestAdcTwoIsAcceptedOnStreamThreeChannelOne() {
 	ResetCase();
 	CaseAdapter adapter(ADC2, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 3);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel1, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 3);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel1, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
@@ -256,10 +256,10 @@ void TestAdcTwoIsAcceptedOnStreamThreeChannelOne() {
 void TestAdcTwoRefusesStreamOne() {
 	ResetCase();
 	CaseAdapter adapter(ADC2, AdcResolution::B12, AdcAlignment::Right);
-	ADMA refused(DMA2, 1);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel1, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	ADMA valid(DMA2, 2);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel1, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 1);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel1, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 2);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel1, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC2, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -271,9 +271,9 @@ void TestAdcTwoRefusesStreamOne() {
 void TestAdcThreeIsAcceptedOnStreamOneChannelTwo() {
 	ResetCase();
 	CaseAdapter adapter(ADC3, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 1);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel2, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 1);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel2, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
@@ -288,10 +288,10 @@ void TestAdcThreeIsAcceptedOnStreamOneChannelTwo() {
 void TestAdcThreeRefusesChannelZeroOnStreamZero() {
 	ResetCase();
 	CaseAdapter adapter(ADC3, AdcResolution::B12, AdcAlignment::Right);
-	ADMA refused(DMA2, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel2, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel2, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC3, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -303,10 +303,10 @@ void TestAdcThreeRefusesChannelZeroOnStreamZero() {
 void TestRefusesStreamThatDoesNotServeAdcOne() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA refused(DMA2, 1);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 1);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -318,10 +318,10 @@ void TestRefusesStreamThatDoesNotServeAdcOne() {
 void TestRefusesDmaOneController() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA refused(DMA1, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma refused(DMA1, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -333,10 +333,10 @@ void TestRefusesDmaOneController() {
 void TestRefusesOtherRequestOnStreamZero() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA refused(DMA2, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel1, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel1, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -348,12 +348,12 @@ void TestRefusesOtherRequestOnStreamZero() {
 void TestRefusesMemoryToPeripheralDirection() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA::Parameters params = AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false);
-	params.direction = ADMA::Direction::MemoryToPeripheral;
-	ADMA refused(DMA2, 0);
+	ADma::Parameters params = AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false);
+	params.direction = ADma::Direction::MemoryToPeripheral;
+	ADma refused(DMA2, 0);
 	EXPECT(refused.SetParameters(params) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -365,12 +365,12 @@ void TestRefusesMemoryToPeripheralDirection() {
 void TestRefusesIncrementingPeripheralAddress() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA::Parameters params = AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false);
-	params.addressMode = ADMA::AddressMode::IncrementingToIncrementing;
-	ADMA refused(DMA2, 0);
+	ADma::Parameters params = AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false);
+	params.addressMode = ADma::AddressMode::IncrementingToIncrementing;
+	ADma refused(DMA2, 0);
 	EXPECT(refused.SetParameters(params) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -382,10 +382,10 @@ void TestRefusesIncrementingPeripheralAddress() {
 void TestRefusesByteItemsAtTwelveBits() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA refused(DMA2, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B8, false)) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B8, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -397,10 +397,10 @@ void TestRefusesByteItemsAtTwelveBits() {
 void TestRefusesHalfwordItemsAtEightBits() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B8, AdcAlignment::Right);
-	ADMA refused(DMA2, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	ADMA valid(DMA2, 0);
-	EXPECT(valid.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B8, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma valid(DMA2, 0);
+	EXPECT(valid.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B8, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 	EXPECT(ReadOk(adapter, valid));
@@ -412,8 +412,8 @@ void TestRefusesHalfwordItemsAtEightBits() {
 void TestRefusesLeftAlignedEightBitResults() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B8, AdcAlignment::Left);
-	ADMA refused(DMA2, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B8, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B8, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 }
@@ -424,8 +424,8 @@ void TestRefusesLeftAlignedEightBitResults() {
 void TestRefusesLeftAlignedSixBitResults() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B6, AdcAlignment::Left);
-	ADMA refused(DMA2, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B8, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B8, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, ADC1, refused));
 }
@@ -437,8 +437,8 @@ void TestRefusesInstanceWithoutDmaStream() {
 	ResetCase();
 	ADC_TypeDef unknown;
 	CaseAdapter adapter(&unknown, AdcResolution::B12, AdcAlignment::Right);
-	ADMA refused(DMA2, 0);
-	EXPECT(refused.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	ADma refused(DMA2, 0);
+	EXPECT(refused.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(ReadRefused(adapter, &unknown, refused));
 }
@@ -450,15 +450,15 @@ void TestRefusesInstanceWithoutDmaStream() {
 void TestNormalTransferCompleteRaisesConversionOnceAndTurnsOverrunOff() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
 
 	int conversionCalls = 0;
-	ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Injected;
-	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq irqType, uint8) {
+	AdcAdapterF4::Irq seenIrq = AdcAdapterF4::Irq::Injected;
+	adapter.SetOnInterrupt([&](AdcAdapterF4::Irq irqType, uint8) {
 		conversionCalls++;
 		seenIrq = irqType;
 	});
@@ -468,7 +468,7 @@ void TestNormalTransferCompleteRaisesConversionOnceAndTurnsOverrunOff() {
 	dma.IrqHandler();
 
 	EXPECT(conversionCalls == 1);
-	EXPECT(seenIrq == ADCAdapterF4::Irq::Conversion);
+	EXPECT(seenIrq == AdcAdapterF4::Irq::Conversion);
 	EXPECT((simAdc1.CR1 & ADC_CR1_OVRIE) == 0);
 	EXPECT(ReadOk(adapter, dma));
 }
@@ -479,14 +479,14 @@ void TestNormalTransferCompleteRaisesConversionOnceAndTurnsOverrunOff() {
 void TestCircularTransferCompleteKeepsOverrunInterrupt() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, true)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, true)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
 
 	int conversionCalls = 0;
-	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq, uint8) {
+	adapter.SetOnInterrupt([&](AdcAdapterF4::Irq, uint8) {
 		conversionCalls++;
 	});
 
@@ -503,20 +503,20 @@ void TestCircularTransferCompleteKeepsOverrunInterrupt() {
 void TestTransferErrorReportsOverrunAndReady() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
 
 	int errorCalls = 0;
 	int conversionCalls = 0;
-	ADCAdapterF4::Error seenError = ADCAdapterF4::Error::None;
-	adapter.SetOnError([&](ADCAdapterF4::Error errorType) {
+	AdcAdapterF4::Error seenError = AdcAdapterF4::Error::None;
+	adapter.SetOnError([&](AdcAdapterF4::Error errorType) {
 		errorCalls++;
 		seenError = errorType;
 	});
-	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq, uint8) {
+	adapter.SetOnInterrupt([&](AdcAdapterF4::Irq, uint8) {
 		conversionCalls++;
 	});
 
@@ -524,7 +524,7 @@ void TestTransferErrorReportsOverrunAndReady() {
 	dma.IrqHandler();
 
 	EXPECT(errorCalls == 1);
-	EXPECT(seenError == ADCAdapterF4::Error::Overrun);
+	EXPECT(seenError == AdcAdapterF4::Error::Overrun);
 	EXPECT(conversionCalls == 0);
 	EXPECT(ReadOk(adapter, dma));
 }
@@ -535,9 +535,9 @@ void TestTransferErrorReportsOverrunAndReady() {
 void TestAbortRegularStopsDmaAndClearsDmaBit() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
 	EXPECT(SimDmaStreamEnabled(DMA2, 0));
@@ -555,11 +555,11 @@ void TestAbortRegularStopsDmaAndClearsDmaBit() {
 void TestExternalTriggerArmsWithDmaAndNormalCompletionDisarms() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 1, 1000 } }) == ResultStatus::ok);
 
 	uint8 buffer[4] = { 0, 0, 0, 0 };
@@ -579,11 +579,11 @@ void TestExternalTriggerArmsWithDmaAndNormalCompletionDisarms() {
 void TestExternalTriggerCircularCompletionKeepsEnableUntilAbort() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, true)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, true)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 1, 1000 } }) == ResultStatus::ok);
 
 	uint8 buffer[4] = { 0, 0, 0, 0 };
@@ -601,12 +601,12 @@ void TestExternalTriggerCircularCompletionKeepsEnableUntilAbort() {
 void TestNormalDmaCompletionDisarmsInContinuousMode() {
 	ResetCase();
 	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
-	ADMA dma(DMA2, 0);
-	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
-	regular.continuousMode = ADCAdapterF4::ContinuousMode::Continuous;
+	ADma dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADma::Peripheral::Channel0, ADma::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
+	regular.continuousMode = AdcAdapterF4::ContinuousMode::Continuous;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 1, 1000 } }) == ResultStatus::ok);
 
 	uint8 buffer[4] = { 0, 0, 0, 0 };

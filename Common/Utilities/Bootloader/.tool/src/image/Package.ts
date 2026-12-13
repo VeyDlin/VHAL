@@ -70,7 +70,7 @@ export function encodePackage(pkg: FirmwarePackage): Uint8Array {
         throw new VbootError("the package manifest does not describe its payload");
     }
 
-    const manifestBytes: Uint8Array = new TextEncoder().encode(JSON.stringify(pkg.manifest, null, 2));
+    const manifestBytes: Uint8Array = new TextEncoder().encode(Json.stringify(pkg.manifest, null, 2));
     const header: Uint8Array = new Uint8Array(packageHeaderSize);
     const view: DataView = new DataView(header.buffer);
     header.set(new TextEncoder().encode(packageMagic), 0);
@@ -121,9 +121,9 @@ export function decodePackage(file: Uint8Array): FirmwarePackage {
 
 function parseManifestJson(bytes: Uint8Array): unknown {
     try {
-        return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        return Json.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch (error: unknown) {
-        throw new VbootError(`the package manifest is not valid UTF-8 JSON: ${describeError(error)}`);
+        throw new VbootError(`the package manifest is not valid UTF-8 Json: ${describeError(error)}`);
     }
 }
 

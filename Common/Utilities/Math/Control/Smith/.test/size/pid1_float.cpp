@@ -1,5 +1,5 @@
 #include <Utilities/DataTypes.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <cstddef>
 #include <cstring>
 
@@ -11,8 +11,8 @@
 namespace {
 
 
-using Block = PID::Controller<+[] {
-	return PID::Builder<float>()
+using Block = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
 }>;

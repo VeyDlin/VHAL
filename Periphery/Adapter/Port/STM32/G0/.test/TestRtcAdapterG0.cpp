@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0RtcSim.h>
-#include <Adapter/Port/STM32/G0/RTCAdapterG0.h>
+#include <Adapter/Port/STM32/G0/RtcAdapterG0.h>
 #include <array>
 #include <cstdio>
 
@@ -94,9 +94,9 @@ void ExpectSameCalendarAndBackup(const RtcSnapshot &before) {
 
 
 // A probe reads the state that the port keeps.
-class RtcProbe : public RTCAdapterG0 {
+class RtcProbe : public RtcAdapterG0 {
 public:
-	RtcProbe(RTC_TypeDef *rtc, uint32 clockHz): RTCAdapterG0(rtc, clockHz) { }
+	RtcProbe(RTC_TypeDef *rtc, uint32 clockHz): RtcAdapterG0(rtc, clockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -105,8 +105,8 @@ public:
 
 
 // The calendar date and time that the tests set and check.
-RTCAdapterG0::DateTime SampleDateTime() {
-	RTCAdapterG0::DateTime dateTime;
+RtcAdapterG0::DateTime SampleDateTime() {
+	RtcAdapterG0::DateTime dateTime;
 	dateTime.year = 2026;
 	dateTime.month = 12;
 	dateTime.day = 6;
@@ -119,11 +119,11 @@ RTCAdapterG0::DateTime SampleDateTime() {
 
 // A running RTC on the LSE frequency, with a calendar, two alarms, the wakeup timer and a backup register in use.
 void StartRtc(RtcProbe &rtc) {
-	RTCAdapterG0::Parameters parameters;
+	RtcAdapterG0::Parameters parameters;
 	rtc.SetParameters(parameters);
 	rtc.SetDateTime(SampleDateTime());
 
-	RTCAdapterG0::Alarm alarm;
+	RtcAdapterG0::Alarm alarm;
 	alarm.time.hours = 7;
 	alarm.time.minutes = 0;
 	alarm.time.seconds = 0;
@@ -232,7 +232,7 @@ void TestOperationsReturnNoInitAndKeepTheCalendarUntilSetParameters() {
 	RtcSnapshot before = Capture();
 	uint32 crBefore = simRtc.CR;
 
-	RTCAdapterG0::Alarm alarm;
+	RtcAdapterG0::Alarm alarm;
 	EXPECT(rtc.SetDateTime(SampleDateTime()) == ResultStatus::noInit);
 	EXPECT(rtc.GetDateTime().IsErr());
 	EXPECT(rtc.GetDateTime().Error() == ResultStatus::noInit);
@@ -246,12 +246,12 @@ void TestOperationsReturnNoInitAndKeepTheCalendarUntilSetParameters() {
 	EXPECT_EQ(simRtc.CR, crBefore);
 	ExpectSameCalendarAndBackup(before);
 
-	RTCAdapterG0::Parameters parameters;
+	RtcAdapterG0::Parameters parameters;
 	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(rtc.State() == IAdapter::PeripheryState::initialized);
 	EXPECT(rtc.IsTimeSet());
 
-	Result<RTCAdapterG0::DateTime> dateTime = rtc.GetDateTime();
+	Result<RtcAdapterG0::DateTime> dateTime = rtc.GetDateTime();
 	EXPECT(dateTime.IsOk());
 	EXPECT_EQ(dateTime.Value().year, 2026);
 	EXPECT_EQ(dateTime.Value().month, 12);
@@ -271,7 +271,7 @@ void TestOperationsReturnNoInitAndKeepTheCalendarUntilSetParameters() {
 void TestSetParametersWithSameValuesKeepsCalendarRunning() {
 	ResetCase();
 	RtcProbe rtc(RTC, 32768);
-	RTCAdapterG0::Parameters parameters;
+	RtcAdapterG0::Parameters parameters;
 	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(rtc.SetDateTime(SampleDateTime()) == ResultStatus::ok);
 	simRtc.SSR = 100;
@@ -290,7 +290,7 @@ void TestSetParametersWithSameValuesKeepsCalendarRunning() {
 void TestCalibrationChangeKeepsCalendarRunning() {
 	ResetCase();
 	RtcProbe rtc(RTC, 32768);
-	RTCAdapterG0::Parameters parameters;
+	RtcAdapterG0::Parameters parameters;
 	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(rtc.SetDateTime(SampleDateTime()) == ResultStatus::ok);
 	simRtc.SSR = 100;
@@ -317,7 +317,7 @@ void TestCalibrationChangeKeepsCalendarRunning() {
 void TestChangedClockFrequencyEntersInitModeOnce() {
 	ResetCase();
 	RtcProbe rtc(RTC, 32768);
-	RTCAdapterG0::Parameters parameters;
+	RtcAdapterG0::Parameters parameters;
 	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
 	uint32 entriesBefore = simRtcInitModeEntries;
 

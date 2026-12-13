@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/COMPAdapter001.h>
+#include <Adapter/Port/ENS/001/CompAdapter001.h>
 
 #include <vector>
 
@@ -25,7 +25,7 @@ void ResetRegisters() {
 // bit and the other comparator are left as they were.
 void TestDeinitializationTurnsComparatorOffAndKeepsSharedBits() {
 	ResetRegisters();
-	COMPAdapter001 comp(&simAnac, COMPAdapter001::Instance::Comparator0);
+	CompAdapter001 comp(&simAnac, CompAdapter001::Instance::Comparator0);
 	VHAL_CHECK(comp.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK_EQ(simAnac.COMP0_CTRL & EnableBit, EnableBit);
 	simAnac.COMP0_CTRL |= SharedRefEnableBit | (0x5u << 4);
@@ -42,17 +42,17 @@ void TestDeinitializationTurnsComparatorOffAndKeepsSharedBits() {
 // again and enables the comparator.
 void TestDeinitializedRefusesAndRestores() {
 	ResetRegisters();
-	COMPAdapter001 comp(&simAnac, COMPAdapter001::Instance::Comparator0);
+	CompAdapter001 comp(&simAnac, CompAdapter001::Instance::Comparator0);
 	VHAL_CHECK(comp.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(comp.Deinitialization() == ResultStatus::ok);
 	uint32 control = simAnac.COMP0_CTRL;
 
 	VHAL_CHECK(comp.Enable() == ResultStatus::noInit);
 	VHAL_CHECK(comp.Disable() == ResultStatus::noInit);
-	VHAL_CHECK(comp.SetInputPlus(COMPAdapter001::PositiveInput::VIP1) == ResultStatus::noInit);
-	VHAL_CHECK(comp.SetInputMinus(COMPAdapter001::NegativeInput::VREF) == ResultStatus::noInit);
-	VHAL_CHECK(comp.SetOutputPolarity(COMPAdapter001::OutputPolarity::Inverted) == ResultStatus::noInit);
-	VHAL_CHECK(comp.SetTriggerMode(COMPAdapter001::TriggerMode::None) == ResultStatus::noInit);
+	VHAL_CHECK(comp.SetInputPlus(CompAdapter001::PositiveInput::VIP1) == ResultStatus::noInit);
+	VHAL_CHECK(comp.SetInputMinus(CompAdapter001::NegativeInput::VREF) == ResultStatus::noInit);
+	VHAL_CHECK(comp.SetOutputPolarity(CompAdapter001::OutputPolarity::Inverted) == ResultStatus::noInit);
+	VHAL_CHECK(comp.SetTriggerMode(CompAdapter001::TriggerMode::None) == ResultStatus::noInit);
 	VHAL_CHECK_EQ(simAnac.COMP0_CTRL, control);
 
 	VHAL_CHECK(comp.SetParameters({}) == ResultStatus::ok);
@@ -65,7 +65,7 @@ void TestDeinitializedRefusesAndRestores() {
 // A before-hook that fails leaves the comparator running: nothing is changed, and the state stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	COMPAdapter001 comp(&simAnac, COMPAdapter001::Instance::Comparator0);
+	CompAdapter001 comp(&simAnac, CompAdapter001::Instance::Comparator0);
 	VHAL_CHECK(comp.SetParameters({}) == ResultStatus::ok);
 	uint32 control = simAnac.COMP0_CTRL;
 	comp.beforePeripheryDeinitialization = []() -> ResultStatus {
@@ -81,7 +81,7 @@ void TestFailingBeforeHookChangesNothing() {
 // The before-hook runs while the comparator is still enabled, and the after-hook runs once the port has turned it off.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	COMPAdapter001 comp(&simAnac, COMPAdapter001::Instance::Comparator0);
+	CompAdapter001 comp(&simAnac, CompAdapter001::Instance::Comparator0);
 	VHAL_CHECK(comp.SetParameters({}) == ResultStatus::ok);
 	std::vector<int> order;
 	uint32 enableInBeforeHook = 0;
@@ -108,7 +108,7 @@ void TestHooksRunInOrder() {
 void TestDestructorStopsInitializedComparator() {
 	ResetRegisters();
 	{
-		COMPAdapter001 comp(&simAnac, COMPAdapter001::Instance::Comparator0);
+		CompAdapter001 comp(&simAnac, CompAdapter001::Instance::Comparator0);
 		VHAL_CHECK(comp.SetParameters({}) == ResultStatus::ok);
 	}
 
@@ -120,7 +120,7 @@ void TestDestructorStopsInitializedComparator() {
 void TestDestructorLeavesNeverInitializedComparator() {
 	ResetRegisters();
 	{
-		COMPAdapter001 comp(&simAnac, COMPAdapter001::Instance::Comparator0);
+		CompAdapter001 comp(&simAnac, CompAdapter001::Instance::Comparator0);
 		simAnac.COMP0_CTRL = EnableBit | (1u << 1);
 	}
 

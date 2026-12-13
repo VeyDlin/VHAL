@@ -7,7 +7,7 @@ namespace Buttons {
 
 class Button {
 private:
-	AGPIO& gpio;
+	AGpio& gpio;
 	bool lastState = false;
 	bool currentState = false;
 	bool rawState = false;
@@ -15,7 +15,7 @@ private:
 	std::chrono::milliseconds debounceTime{50};
 
 public:
-	Button(AGPIO& gpioAdapter)
+	Button(AGpio& gpioAdapter)
 		: gpio(gpioAdapter) { }
 
 	void Update(std::chrono::milliseconds currentTime) {

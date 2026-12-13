@@ -12,7 +12,7 @@ vhal_test(
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
-    "${VHAL_ROOT}/Common/Drivers/Memory/NOR/.test"
+    "${VHAL_ROOT}/Common/Drivers/Memory/Nor/.test"
   OPTIONS
     -Wconversion)
 
@@ -30,10 +30,10 @@ vhal_headers(
   OPTIONS
     -Wconversion)
 
-vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/RawFlash.md)
+vhal_check(../../Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/RawFlash.md)
 
-vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/BlockDeviceMemory.md)
+vhal_check(../../Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/BlockDeviceMemory.md)
 
-vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/PrefetchBlockDevice.md)
+vhal_check(../../Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/PrefetchBlockDevice.md)
 
-vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/MemoryBlockDevice.md)
+vhal_check(../../Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/MemoryBlockDevice.md)

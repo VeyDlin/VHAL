@@ -64,10 +64,10 @@ using Adaptive = Robotics::PurePursuit<+[] {
 }>;
 
 
-const std::array<Robotics::Point<double>, 3> straight = {
-	Robotics::Point<double>{0.0, 0.0},
-	Robotics::Point<double>{5.0, 0.0},
-	Robotics::Point<double>{10.0, 0.0}};
+const std::array<Robotics::PlanePoint<double>, 3> straight = {
+	Robotics::PlanePoint<double>{0.0, 0.0},
+	Robotics::PlanePoint<double>{5.0, 0.0},
+	Robotics::PlanePoint<double>{10.0, 0.0}};
 
 
 // The lookahead curvature on a straight path needs no steering limits: the closed form is exact to rounding.
@@ -118,9 +118,9 @@ void CheckAdaptiveLookahead() {
 
 void CheckEndOfPath() {
 	Far follow;
-	const std::array<Robotics::Point<double>, 2> shortPath = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{1.0, 0.0}};
+	const std::array<Robotics::PlanePoint<double>, 2> shortPath = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{1.0, 0.0}};
 
 	// The path ends at distance 1.02 from (0, 0.2), inside Ld = 2: the last point is the target, the status says so, and the
 	// steering is kappa = 2 * (-0.2) / 2^2 = -0.1 toward it.
@@ -134,11 +134,11 @@ void CheckRefusals() {
 	VHAL_CHECK(follow.Track(straight, Robotics::PlanarPose<double>{0.0, 0.2, 0.0}, 1.0) == ResultStatus::ok);
 	const double kept = follow.Steering();
 
-	const std::array<Robotics::Point<double>, 1> onePoint = {Robotics::Point<double>{0.0, 0.0}};
-	const std::array<Robotics::Point<double>, 3> repeated = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{5.0, 0.0}};
+	const std::array<Robotics::PlanePoint<double>, 1> onePoint = {Robotics::PlanePoint<double>{0.0, 0.0}};
+	const std::array<Robotics::PlanePoint<double>, 3> repeated = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{5.0, 0.0}};
 
 	VHAL_CHECK(follow.Track(onePoint, Robotics::PlanarPose<double>{0.0, 0.2, 0.0}, 1.0) == ResultStatus::invalidParameter);
 	VHAL_CHECK(follow.Track(repeated, Robotics::PlanarPose<double>{0.0, 0.2, 0.0}, 1.0) == ResultStatus::invalidParameter);
@@ -160,11 +160,11 @@ void CheckRefusals() {
 // the last segment (the one at y = 1), a position near the first segment is not projected there, and Reset restores the search.
 void CheckForwardCursor() {
 	Fixed follow;
-	const std::array<Robotics::Point<double>, 4> doubleBack = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{10.0, 0.0},
-		Robotics::Point<double>{10.0, 1.0},
-		Robotics::Point<double>{0.0, 1.0}};
+	const std::array<Robotics::PlanePoint<double>, 4> doubleBack = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{10.0, 0.0},
+		Robotics::PlanePoint<double>{10.0, 1.0},
+		Robotics::PlanePoint<double>{0.0, 1.0}};
 
 	VHAL_CHECK(follow.Track(doubleBack, Robotics::PlanarPose<double>{5.0, 0.9, 0.0}, 1.0) == ResultStatus::ok);
 
@@ -183,9 +183,9 @@ void CheckForwardCursor() {
 
 // The closed loop of the kinematic bicycle on the straight path, with the rear-axle steering from the wheelbase form.
 void CheckClosedLoopEnvelope() {
-	std::array<Robotics::Point<double>, 101> path{};
+	std::array<Robotics::PlanePoint<double>, 101> path{};
 	for (std::size_t index = 0; index < path.size(); ++index) {
-		path[index] = Robotics::Point<double>{static_cast<double>(index), 0.0};
+		path[index] = Robotics::PlanePoint<double>{static_cast<double>(index), 0.0};
 	}
 
 	constexpr double speed = 1.0;
@@ -238,10 +238,10 @@ void CheckCircleInvariant() {
 	constexpr double twoPi = 2.0 * std::numbers::pi;
 	constexpr std::size_t vertices = 1000;
 
-	std::vector<Robotics::Point<double>> circle(vertices + 1);
+	std::vector<Robotics::PlanePoint<double>> circle(vertices + 1);
 	for (std::size_t index = 0; index <= vertices; ++index) {
 		const double angle = twoPi * static_cast<double>(index) / static_cast<double>(vertices);
-		circle[index] = Robotics::Point<double>{radius * std::cos(angle), radius * std::sin(angle)};
+		circle[index] = Robotics::PlanePoint<double>{radius * std::cos(angle), radius * std::sin(angle)};
 	}
 
 	FarWheeled follow;

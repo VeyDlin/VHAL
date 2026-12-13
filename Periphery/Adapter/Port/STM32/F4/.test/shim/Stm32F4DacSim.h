@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the F4 DAC for the host tests. It has the LL functions and constants that DACAdapterF4.h reaches, and
+// Register model of the F4 DAC for the host tests. It has the LL functions and constants that DacAdapterF4.h reaches, and
 // nothing else. The trigger values follow the F4 header in one respect that matters here: LL_DAC_TRIG_EXT_TIM6_TRGO is zero,
 // and software is not. The model keeps CR and SR with the CMSIS bit positions, so a test reads the enable, trigger, DMA request
 // and underrun bits the adapter wrote. The model records what the adapter passes to LL_DAC_Init and how often the channel is

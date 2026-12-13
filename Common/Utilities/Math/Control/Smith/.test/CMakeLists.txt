@@ -10,7 +10,7 @@ vhal_test(
 
 vhal_check(../../../Filter/.test/CheckWikiSnippets.cmake ARGS Control/Smith.md)
 
-vhal_check(../../../Filter/.test/CheckWikiSnippets.cmake ARGS Control/README.md)
+vhal_check(../../../Filter/.test/CheckWikiSnippets.cmake ARGS Control/Readme.md)
 
 vhal_size(size/Size.cmake)
 

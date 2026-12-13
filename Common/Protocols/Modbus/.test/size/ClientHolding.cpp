@@ -1,6 +1,6 @@
 #include "ProbeLink.h"
 #include <Protocols/Modbus/ModbusClient.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 

@@ -1,21 +1,21 @@
 #include <VHAL.h>
-#include <Adapter/ADCAdapter.h>
-#include <Adapter/CANAdapter.h>
-#include <Adapter/COMPAdapter.h>
-#include <Adapter/DACAdapter.h>
-#include <Adapter/DMAAdapter.h>
-#include <Adapter/GPIOAdapter.h>
-#include <Adapter/I2CAdapter.h>
-#include <Adapter/I2SAdapter.h>
+#include <Adapter/AdcAdapter.h>
+#include <Adapter/CanAdapter.h>
+#include <Adapter/CompAdapter.h>
+#include <Adapter/DacAdapter.h>
+#include <Adapter/DmaAdapter.h>
+#include <Adapter/GpioAdapter.h>
+#include <Adapter/I2cAdapter.h>
+#include <Adapter/I2sAdapter.h>
 #include <Adapter/PowerAdapter.h>
-#include <Adapter/RTCAdapter.h>
-#include <Adapter/SPIAdapter.h>
-#include <Adapter/TIMAdapter.h>
-#include <Adapter/UARTAdapter.h>
-#include <Adapter/USBDeviceAdapter.h>
+#include <Adapter/RtcAdapter.h>
+#include <Adapter/SpiAdapter.h>
+#include <Adapter/TimAdapter.h>
+#include <Adapter/UartAdapter.h>
+#include <Adapter/UsbDeviceAdapter.h>
 #include <Adapter/Port/ENS/Adapter/WaveGeneratorAdapter.h>
 #include <Adapter/Port/ESP32/Adapter/GPTimerAdapter.h>
-#include <Adapter/Port/ESP32/Adapter/LEDCAdapter.h>
+#include <Adapter/Port/ESP32/Adapter/LedcAdapter.h>
 #include <cstdio>
 #include <type_traits>
 #include <utility>
@@ -93,9 +93,9 @@ struct DestroyProbe {
 
 
 // A DMA adapter with no registers, as in TestDMAAdapter.cpp. Only the hooks the base needs are defined.
-class FakeDMA : public DMAAdapter<int> {
+class FakeDma : public DmaAdapter<int> {
 public:
-	FakeDMA() { }
+	FakeDma() { }
 
 	virtual void IrqHandler() override { }
 
@@ -119,7 +119,7 @@ protected:
 
 
 // A USB device adapter with no hardware. The stubs do nothing; the tests only use the event delegates.
-class FakeUSB : public USBDeviceAdapter {
+class FakeUsb : public UsbDeviceAdapter {
 public:
 	virtual ResultStatus Connect() override {
 		return ResultStatus::ok;
@@ -187,12 +187,12 @@ public:
 char lastBusReset = '-';
 
 
-void RecordBusResetA(void*, USBSpeed) {
+void RecordBusResetA(void*, UsbSpeed) {
 	lastBusReset = 'A';
 }
 
 
-void RecordBusResetB(void*, USBSpeed) {
+void RecordBusResetB(void*, UsbSpeed) {
 	lastBusReset = 'B';
 }
 
@@ -200,67 +200,67 @@ void RecordBusResetB(void*, USBSpeed) {
 // Compile check: taking the address of a member function instantiates its definition. Every setter of every base the shim
 // compiles is named here. The bases with a template parameter are instantiated with int, as the other tests do.
 void InstantiateEverySetter() {
-	(void)&ADCAdapter<int>::SetOnInterrupt;
-	(void)&ADCAdapter<int>::SetOnError;
+	(void)&AdcAdapter<int>::SetOnInterrupt;
+	(void)&AdcAdapter<int>::SetOnError;
 
-	(void)&CANAdapter<int>::SetOnReceive;
-	(void)&CANAdapter<int>::SetOnTransmitComplete;
-	(void)&CANAdapter<int>::SetOnBusStateChanged;
-	(void)&CANAdapter<int>::SetOnError;
+	(void)&CanAdapter<int>::SetOnReceive;
+	(void)&CanAdapter<int>::SetOnTransmitComplete;
+	(void)&CanAdapter<int>::SetOnBusStateChanged;
+	(void)&CanAdapter<int>::SetOnError;
 
-	(void)&COMPAdapter<int>::SetOnInterrupt;
+	(void)&CompAdapter<int>::SetOnInterrupt;
 
-	(void)&DACAdapter<int>::SetOnError;
+	(void)&DacAdapter<int>::SetOnError;
 
-	(void)&DMAAdapter<int>::SetOnTransferComplete;
-	(void)&DMAAdapter<int>::SetOnHalfTransfer;
-	(void)&DMAAdapter<int>::SetOnError;
+	(void)&DmaAdapter<int>::SetOnTransferComplete;
+	(void)&DmaAdapter<int>::SetOnHalfTransfer;
+	(void)&DmaAdapter<int>::SetOnError;
 
-	(void)&GPIOAdapter<>::SetOnInterrupt;
+	(void)&GpioAdapter<>::SetOnInterrupt;
 
-	(void)&I2CAdapter<int>::SetOnSlaveRead;
-	(void)&I2CAdapter<int>::SetOnSlaveWrite;
-	(void)&I2CAdapter<int>::SetOnSlaveEndTransfer;
-	(void)&I2CAdapter<int>::SetOnError;
-	(void)&I2CAdapter<int>::SetOnComplete;
-	(void)&I2CAdapter<int>::SetOnSlaveAddressMatch;
-	(void)&I2CAdapter<int>::SetOnSlaveStop;
+	(void)&I2cAdapter<int>::SetOnSlaveRead;
+	(void)&I2cAdapter<int>::SetOnSlaveWrite;
+	(void)&I2cAdapter<int>::SetOnSlaveEndTransfer;
+	(void)&I2cAdapter<int>::SetOnError;
+	(void)&I2cAdapter<int>::SetOnComplete;
+	(void)&I2cAdapter<int>::SetOnSlaveAddressMatch;
+	(void)&I2cAdapter<int>::SetOnSlaveStop;
 
-	(void)&I2SAdapter<int>::SetOnInterrupt;
-	(void)&I2SAdapter<int>::SetOnError;
+	(void)&I2sAdapter<int>::SetOnInterrupt;
+	(void)&I2sAdapter<int>::SetOnError;
 
 	(void)&PowerAdapter<int>::SetOnVoltageChange;
 
-	(void)&RTCAdapter<int>::SetOnAlarm;
-	(void)&RTCAdapter<int>::SetOnWakeup;
+	(void)&RtcAdapter<int>::SetOnAlarm;
+	(void)&RtcAdapter<int>::SetOnWakeup;
 
-	(void)&SPIAdapter<int>::SetOnInterrupt;
-	(void)&SPIAdapter<int>::SetOnError;
+	(void)&SpiAdapter<int>::SetOnInterrupt;
+	(void)&SpiAdapter<int>::SetOnError;
 
-	(void)&TIMAdapter<int>::SetOnInputCaptureEvent;
-	(void)&TIMAdapter<int>::SetOnOutputCompareEvent;
-	(void)&TIMAdapter<int>::SetOnUpdateEvent;
-	(void)&TIMAdapter<int>::SetOnBreakInputEvent;
-	(void)&TIMAdapter<int>::SetOnBreak2InputEvent;
-	(void)&TIMAdapter<int>::SetOnTriggerDetectionEvent;
-	(void)&TIMAdapter<int>::SetOnCommutationEvent;
+	(void)&TimAdapter<int>::SetOnInputCaptureEvent;
+	(void)&TimAdapter<int>::SetOnOutputCompareEvent;
+	(void)&TimAdapter<int>::SetOnUpdateEvent;
+	(void)&TimAdapter<int>::SetOnBreakInputEvent;
+	(void)&TimAdapter<int>::SetOnBreak2InputEvent;
+	(void)&TimAdapter<int>::SetOnTriggerDetectionEvent;
+	(void)&TimAdapter<int>::SetOnCommutationEvent;
 
-	(void)&UARTAdapter<int>::SetOnInterrupt;
-	(void)&UARTAdapter<int>::SetOnError;
+	(void)&UartAdapter<int>::SetOnInterrupt;
+	(void)&UartAdapter<int>::SetOnError;
 
-	(void)&FakeUSB::SetOnBusReset;
-	(void)&FakeUSB::SetOnSetup;
-	(void)&FakeUSB::SetOnTransferComplete;
-	(void)&FakeUSB::SetOnSuspend;
-	(void)&FakeUSB::SetOnResume;
-	(void)&FakeUSB::SetOnStartOfFrame;
-	(void)&FakeUSB::SetOnError;
+	(void)&FakeUsb::SetOnBusReset;
+	(void)&FakeUsb::SetOnSetup;
+	(void)&FakeUsb::SetOnTransferComplete;
+	(void)&FakeUsb::SetOnSuspend;
+	(void)&FakeUsb::SetOnResume;
+	(void)&FakeUsb::SetOnStartOfFrame;
+	(void)&FakeUsb::SetOnError;
 
 	(void)&WaveGeneratorAdapter<int>::SetOnInterrupt;
 
 	(void)&GPTimerAdapter::SetOnAlarm;
 
-	(void)&LEDCAdapter::SetOnFadeEnd;
+	(void)&LedcAdapter::SetOnFadeEnd;
 }
 
 
@@ -268,7 +268,7 @@ void InstantiateEverySetter() {
 // inside the section, at depth 1.
 void TestFieldChangesInsideSection() {
 	int lastId = 0;
-	FakeDMA dma;
+	FakeDma dma;
 	dma.SetOnTransferComplete(Recorder{ 1, &lastId });
 
 	int idAtEnter = -1;
@@ -307,65 +307,65 @@ void TestFieldChangesInsideSection() {
 // (its Store static_asserts), so a DestroyProbe can no longer be stored. The checks below pin the field types the setters use.
 static_assert(!std::is_trivially_destructible_v<DestroyProbe>, "DestroyProbe has a destructor, so a Callback::Function refuses it");
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<ADCAdapter<int>&>().onInterrupt)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<ADCAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<AdcAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<AdcAdapter<int>&>().onError)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onReceive)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onTransmitComplete)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onBusStateChanged)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CanAdapter<int>&>().onReceive)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CanAdapter<int>&>().onTransmitComplete)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CanAdapter<int>&>().onBusStateChanged)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CanAdapter<int>&>().onError)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<COMPAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CompAdapter<int>&>().onInterrupt)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<DACAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DacAdapter<int>&>().onError)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<DMAAdapter<int>&>().onTransferComplete)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<DMAAdapter<int>&>().onHalfTransfer)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<DMAAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DmaAdapter<int>&>().onTransferComplete)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DmaAdapter<int>&>().onHalfTransfer)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DmaAdapter<int>&>().onError)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<GPIOAdapter<>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<GpioAdapter<>&>().onInterrupt)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveRead)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveWrite)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveEndTransfer)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onError)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onComplete)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveAddressMatch)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveStop)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2cAdapter<int>&>().onSlaveRead)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2cAdapter<int>&>().onSlaveWrite)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2cAdapter<int>&>().onSlaveEndTransfer)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2cAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2cAdapter<int>&>().onComplete)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2cAdapter<int>&>().onSlaveAddressMatch)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2cAdapter<int>&>().onSlaveStop)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2SAdapter<int>&>().onInterrupt)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2SAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2sAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2sAdapter<int>&>().onError)>);
 
 static_assert(std::is_trivially_destructible_v<decltype(std::declval<PowerAdapter<int>&>().onVoltageChange)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<RTCAdapter<int>&>().onAlarm)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<RTCAdapter<int>&>().onWakeup)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<RtcAdapter<int>&>().onAlarm)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<RtcAdapter<int>&>().onWakeup)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<SPIAdapter<int>&>().onInterrupt)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<SPIAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<SpiAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<SpiAdapter<int>&>().onError)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onInputCaptureEvent)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onOutputCompareEvent)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onUpdateEvent)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onBreakInputEvent)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onBreak2InputEvent)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onTriggerDetectionEvent)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onCommutationEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TimAdapter<int>&>().onInputCaptureEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TimAdapter<int>&>().onOutputCompareEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TimAdapter<int>&>().onUpdateEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TimAdapter<int>&>().onBreakInputEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TimAdapter<int>&>().onBreak2InputEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TimAdapter<int>&>().onTriggerDetectionEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TimAdapter<int>&>().onCommutationEvent)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<UARTAdapter<int>&>().onInterrupt)>);
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<UARTAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<UartAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<UartAdapter<int>&>().onError)>);
 
 static_assert(std::is_trivially_destructible_v<decltype(std::declval<WaveGeneratorAdapter<int>&>().onInterrupt)>);
 
 static_assert(std::is_trivially_destructible_v<decltype(std::declval<GPTimerAdapter&>().onAlarm)>);
 
-static_assert(std::is_trivially_destructible_v<decltype(std::declval<LEDCAdapter&>().onFadeEnd)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<LedcAdapter&>().onFadeEnd)>);
 
 
 // A setter called while the caller's section is open nests: the depth comes back to the caller's level.
 void TestNestedInsideOpenSection() {
 	int lastId = 0;
-	FakeDMA dma;
+	FakeDma dma;
 	dma.SetOnTransferComplete(Recorder{ 3, &lastId });
 
 	uint32 entersBefore = simCriticalEnters;
@@ -386,7 +386,7 @@ void TestNestedInsideOpenSection() {
 // A setter with a null callable clears the field.
 void TestSetterWithEmptyCallable() {
 	int lastId = 0;
-	FakeDMA dma;
+	FakeDma dma;
 	dma.SetOnError(Recorder{ 6, &lastId });
 
 	dma.SetOnError(nullptr);
@@ -396,12 +396,12 @@ void TestSetterWithEmptyCallable() {
 
 // The delegate setter assigns inside one section. The field holds the old delegate at enter and the new one at leave.
 void TestDelegateSetter() {
-	FakeUSB usb;
+	FakeUsb usb;
 	SETTER_TRUE(!usb.onBusReset);
 
-	usb.SetOnBusReset(Callback::Delegate<void(USBSpeed speed)>::FromRaw(RecordBusResetA));
+	usb.SetOnBusReset(Callback::Delegate<void(UsbSpeed speed)>::FromRaw(RecordBusResetA));
 	lastBusReset = '-';
-	usb.onBusReset(static_cast<USBSpeed>(1));
+	usb.onBusReset(static_cast<UsbSpeed>(1));
 	SETTER_TRUE(lastBusReset == 'A');
 
 	char seenAtEnter = '-';
@@ -410,7 +410,7 @@ void TestDelegateSetter() {
 	int depthAtLeave = -1;
 	simCriticalHook = [&](bool isEnable) {
 		lastBusReset = '-';
-		usb.onBusReset(static_cast<USBSpeed>(0));
+		usb.onBusReset(static_cast<UsbSpeed>(0));
 		if (isEnable) {
 			seenAtEnter = lastBusReset;
 			depthAtEnter = simCriticalDepth;
@@ -421,7 +421,7 @@ void TestDelegateSetter() {
 	};
 
 	uint32 entersBefore = simCriticalEnters;
-	usb.SetOnBusReset(Callback::Delegate<void(USBSpeed speed)>::FromRaw(RecordBusResetB));
+	usb.SetOnBusReset(Callback::Delegate<void(UsbSpeed speed)>::FromRaw(RecordBusResetB));
 	simCriticalHook = nullptr;
 
 	SETTER_EQ(simCriticalEnters - entersBefore, 1);
@@ -432,7 +432,7 @@ void TestDelegateSetter() {
 	SETTER_EQ(simCriticalDepth, 0);
 
 	lastBusReset = '-';
-	usb.onBusReset(static_cast<USBSpeed>(2));
+	usb.onBusReset(static_cast<UsbSpeed>(2));
 	SETTER_TRUE(lastBusReset == 'B');
 }
 

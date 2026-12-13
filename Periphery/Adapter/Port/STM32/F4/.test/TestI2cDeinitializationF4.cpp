@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4I2cSim.h>
-#include <Adapter/Port/STM32/F4/I2CAdapterF4.h>
+#include <Adapter/Port/STM32/F4/I2cAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -43,7 +43,7 @@ void ResetCase() {
 
 
 // Every operation that returns a status, as the caller reaches it: the contract's wrappers and the port's own overrides.
-void ExpectAllOperationsRefused(I2CAdapterF4& i2c) {
+void ExpectAllOperationsRefused(I2cAdapterF4& i2c) {
 	uint8 device = 0x50;
 	uint8 address = 0x10;
 	uint8 data = 0x55;
@@ -73,9 +73,9 @@ void ExpectAllOperationsRefused(I2CAdapterF4& i2c) {
 // The call resets the adapter's own instance, and only that one: the register of the other I2C keeps its value.
 void TestDeinitializationResetsOwnInstanceOnly() {
 	ResetCase();
-	I2CAdapterF4 i2c(&regs, 42000000);
+	I2cAdapterF4 i2c(&regs, 42000000);
 
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 	regs.CR2 = I2C_CR2_ITEVTEN;
 	otherRegs.CR2 = I2C_CR2_ITEVTEN;
 
@@ -91,15 +91,15 @@ void TestDeinitializationResetsOwnInstanceOnly() {
 // After the call, every operation that returns a status returns noInit. A following SetParameters() brings the port back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetCase();
-	I2CAdapterF4 i2c(&regs, 42000000);
+	I2cAdapterF4 i2c(&regs, 42000000);
 
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(i2c);
 
 	simAutoAck = true;
 	simAckDevices = { 0x50 };
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 	uint8 list[8] = { 0 };
 	Result<uint8> found = i2c.Scan(list, 8);
 	EXPECT(found.IsOk());
@@ -111,8 +111,8 @@ void TestOperationsRefusedUntilSetParameters() {
 // A transfer that is running when the call comes is ended with a STOP, and the state is ready after the next SetParameters().
 void TestRunningTransferIsEndedWithStop() {
 	ResetCase();
-	I2CAdapterF4 i2c(&regs, 42000000);
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	I2cAdapterF4 i2c(&regs, 42000000);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	uint8 address = 0x10;
 	uint8 data = 0x55;
@@ -123,7 +123,7 @@ void TestRunningTransferIsEndedWithStop() {
 	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
 	EXPECT(simStopCount == 1);
 
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(i2c.Await() == ResultStatus::ok);
 }
 
@@ -131,8 +131,8 @@ void TestRunningTransferIsEndedWithStop() {
 // The hooks run in order: the before-hook first, with the peripheral still on, then the port's part, then the after-hook.
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
-	I2CAdapterF4 i2c(&regs, 42000000);
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	I2cAdapterF4 i2c(&regs, 42000000);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	std::vector<int> order;
 	std::size_t callsAtBefore = 99;
@@ -158,8 +158,8 @@ void TestHooksRunAroundThePortPart() {
 // A before-hook that fails changes nothing: the status comes back, the register is kept, nothing is reset, and the port still works.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	I2CAdapterF4 i2c(&regs, 42000000);
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	I2cAdapterF4 i2c(&regs, 42000000);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 	uint32 cr2Before = regs.CR2;
 
 	int afterCount = 0;
@@ -186,8 +186,8 @@ void TestFailingBeforeHookChangesNothing() {
 // When the LL reset returns ERROR, the call returns error, the after-hook does not run, and the port stays initialized.
 void TestLlErrorLeavesStateAndAfterHookAlone() {
 	ResetCase();
-	I2CAdapterF4 i2c(&regs, 42000000);
-	EXPECT(i2c.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+	I2cAdapterF4 i2c(&regs, 42000000);
+	EXPECT(i2c.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	int afterCount = 0;
 	i2c.afterPeripheryDeinitialization = [&afterCount]() -> ResultStatus {
@@ -211,21 +211,21 @@ void TestLlErrorLeavesStateAndAfterHookAlone() {
 void TestDestructorTurnsOwnPeripheryOff() {
 	ResetCase();
 	{
-		I2CAdapterF4 neverInitialized(&regs, 42000000);
+		I2cAdapterF4 neverInitialized(&regs, 42000000);
 	}
 	EXPECT(simI2cDeInitCalls.empty());
 
 	{
-		I2CAdapterF4 initialized(&regs, 42000000);
-		EXPECT(initialized.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+		I2cAdapterF4 initialized(&regs, 42000000);
+		EXPECT(initialized.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 	}
 	EXPECT(simI2cDeInitCalls.size() == 1);
 	EXPECT(simI2cDeInitCalls.size() == 1 && simI2cDeInitCalls[0] == &regs);
 
 	simI2cDeInitCalls.clear();
 	{
-		I2CAdapterF4 deinitialized(&regs, 42000000);
-		EXPECT(deinitialized.SetParameters(I2CAdapterF4::Parameters{}) == ResultStatus::ok);
+		I2cAdapterF4 deinitialized(&regs, 42000000);
+		EXPECT(deinitialized.SetParameters(I2cAdapterF4::Parameters{}) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		simI2cDeInitCalls.clear();
 	}

@@ -1,6 +1,6 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <cstddef>
 #include <cstring>
 
@@ -13,8 +13,8 @@
 namespace {
 
 
-using Block = Control::SmithPredictor<PID::Controller<+[] {
-	return PID::Builder<float>()
+using Block = Control::SmithPredictor<Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.5f)
 		.FixedRate(10);

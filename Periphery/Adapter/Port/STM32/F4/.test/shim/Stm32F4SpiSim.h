@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the F4 SPI peripheral for the host tests. It has the CMSIS bit names and the LL functions that
-// SPIAdapterF4.h and the shared SPI base reach, and nothing else. The transmitter is always empty (TXE stays set). Each data
+// SpiAdapterF4.h and the shared SPI base reach, and nothing else. The transmitter is always empty (TXE stays set). Each data
 // write clocks one byte in: the next byte of the receive queue, or 0xEE when the queue is empty. If the receive register is
 // still full, the overrun flag is raised instead, as on the device. The test drives the interrupt handler by hand, so each
 // call sees the flags the model has set.

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1SpiSim.h>
-#include <Adapter/Port/STM32/F1/SPIAdapterF1.h>
+#include <Adapter/Port/STM32/F1/SpiAdapterF1.h>
 #include <cstdio>
 
 
@@ -37,8 +37,8 @@ void ResetCase() {
 }
 
 
-SPIAdapterF1::Parameters Configured() {
-	SPIAdapterF1::Parameters parameters;
+SpiAdapterF1::Parameters Configured() {
+	SpiAdapterF1::Parameters parameters;
 	parameters.maxSpeedHz = 1'000'000;
 	return parameters;
 }
@@ -49,8 +49,8 @@ void TestDeinitializationResetsOnlyItsOwnInstance() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
 	SPI_TypeDef otherRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
-	SPIAdapterF1 other(&otherRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 other(&otherRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	EXPECT(other.SetParameters(Configured()).IsOk());
 	uint32 otherCr1Before = otherRegisters.CR1;
@@ -66,7 +66,7 @@ void TestDeinitializationResetsOnlyItsOwnInstance() {
 void TestTransferInterruptsEndBeforeTheReset() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	uint8 buffer[2] = { 0, 0 };
 	EXPECT(spi.ReadArrayAsync(buffer, 2) == ResultStatus::ok);
@@ -81,7 +81,7 @@ void TestTransferInterruptsEndBeforeTheReset() {
 void TestOperationsReturnNoInitAfterDeinitialization() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	EXPECT(spi.Deinitialization() == ResultStatus::ok);
 	uint8 buffer[1] = { 0 };
@@ -97,7 +97,7 @@ void TestOperationsReturnNoInitAfterDeinitialization() {
 void TestSetParametersAfterDeinitializationWorks() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	EXPECT(spi.Deinitialization() == ResultStatus::ok);
 
@@ -112,7 +112,7 @@ void TestSetParametersAfterDeinitializationWorks() {
 void TestI2sOwnedBlockIsRefusedWithBusy() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	int beforeCalls = 0;
 	spi.beforePeripheryDeinitialization = [&beforeCalls]() -> ResultStatus {
@@ -134,7 +134,7 @@ void TestI2sOwnedBlockIsRefusedWithBusy() {
 void TestBeforeHookFailureChangesNothing() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	int afterCalls = 0;
 	spi.beforePeripheryDeinitialization = []() -> ResultStatus {
@@ -157,7 +157,7 @@ void TestBeforeHookFailureChangesNothing() {
 void TestHooksRunInOrder() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	size_t resetsSeenByBefore = 99;
 	size_t resetsSeenByAfter = 99;
@@ -180,7 +180,7 @@ void TestHooksRunInOrder() {
 void TestResetFailureKeepsThePortInitialized() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
-	SPIAdapterF1 spi(&portRegisters, 36'000'000);
+	SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	EXPECT(spi.SetParameters(Configured()).IsOk());
 	int afterCalls = 0;
 	spi.afterPeripheryDeinitialization = [&afterCalls]() -> ResultStatus {
@@ -202,7 +202,7 @@ void TestDestructorTurnsInitializedPortOff() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
 	{
-		SPIAdapterF1 spi(&portRegisters, 36'000'000);
+		SpiAdapterF1 spi(&portRegisters, 36'000'000);
 		EXPECT(spi.SetParameters(Configured()).IsOk());
 	}
 	EXPECT(simSpiDeInitCalls.size() == 1 && simSpiDeInitCalls[0].instance == &portRegisters);
@@ -214,7 +214,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 	ResetCase();
 	SPI_TypeDef portRegisters{};
 	{
-		SPIAdapterF1 spi(&portRegisters, 36'000'000);
+		SpiAdapterF1 spi(&portRegisters, 36'000'000);
 	}
 	EXPECT(simSpiDeInitCalls.empty());
 }

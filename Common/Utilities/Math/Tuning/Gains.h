@@ -11,13 +11,13 @@ namespace Tuning {
 enum class Form {
 	P,
 	PI,
-	PID
+	Pid
 };
 
 
 // The gains a rule returns, in the parallel form that PID::Controller stores: integral is Ki = Kp / Ti and derivative is Kd = Kp Td. A
 // field the form does not use is zero, as the rules return it, and ApplyGains sets the controller's module of that term to zero.
-template<std::floating_point RealType, Form Shape = Form::PID>
+template<std::floating_point RealType, Form Shape = Form::Pid>
 struct Gains {
 	RealType proportional = RealType(0);
 	RealType integral = RealType(0);

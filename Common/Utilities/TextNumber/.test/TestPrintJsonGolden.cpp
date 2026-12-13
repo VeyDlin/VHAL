@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Utilities/Console/Print.h>
-#include <Utilities/Serialization/JSON/JSON.h>
+#include <Utilities/Serialization/Json/Json.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -52,7 +52,7 @@ void CheckFloat(double value, int precision, const char* expected, int line) {
 
 void CheckJson(double value, int precision, const char* expected, int line) {
 	char buffer[64] = {};
-	JSON::Writer writer(std::span<char>(buffer, sizeof(buffer)));
+	Json::Writer writer(std::span<char>(buffer, sizeof(buffer)));
 	writer.Number(value, precision);
 	if (std::string_view(expected).empty()) {
 		if (!writer.HasError()) {

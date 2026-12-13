@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the F4 DMA controllers for the host tests. It has the stream registers, the LL functions and constants that
-// DMAAdapterF4.h reaches, and nothing else. Each stream keeps its own SxCR, SxNDTR, SxPAR, SxM0AR and SxFCR, with the CMSIS bit
+// DmaAdapterF4.h reaches, and nothing else. Each stream keeps its own SxCR, SxNDTR, SxPAR, SxM0AR and SxFCR, with the CMSIS bit
 // positions of the control register, so a test can read the channel selection and the enable bit the adapter wrote. The model
 // does not move data: a test sets the enable bit and reads back what the adapter programmed.
 #include <System/System.h>

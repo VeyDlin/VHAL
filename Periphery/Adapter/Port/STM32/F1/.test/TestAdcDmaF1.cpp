@@ -3,8 +3,8 @@
 #include <VHAL.h>
 #include <Stm32F1AdcSim.h>
 #include <Stm32F1DmaSim.h>
-#include <Adapter/Port/STM32/F1/ADCAdapterF1.h>
-#include <Adapter/Port/STM32/F1/DMAAdapterF1.h>
+#include <Adapter/Port/STM32/F1/AdcAdapterF1.h>
+#include <Adapter/Port/STM32/F1/DmaAdapterF1.h>
 #include <cstdint>
 #include <cstdio>
 
@@ -69,9 +69,9 @@ bool AdcEndInterruptOn(ADC_TypeDef *adc) {
 
 
 // An adapter that exposes its state, as a caller can only read it through the port.
-class DmaProbeAdapterF1 : public ADCAdapterF1 {
+class DmaProbeAdapterF1 : public AdcAdapterF1 {
 public:
-	DmaProbeAdapterF1(ADC_TypeDef *adc): ADCAdapterF1(adc) { }
+	DmaProbeAdapterF1(ADC_TypeDef *adc): AdcAdapterF1(adc) { }
 
 	ResultStatus State() const {
 		return state;
@@ -82,11 +82,11 @@ public:
 
 // The DMA of the regular data: a request, peripheral to memory, a fixed peripheral address that increments in memory, and the
 // width of one sample. The F1 has 12-bit samples only, so the width is a halfword.
-DMAAdapterF1::Parameters RegularDataParameters(DMAAdapterF1::DMAPeripheralOption request, DMAAdapterF1::DataWidth width, bool circular) {
-	DMAAdapterF1::Parameters parameters;
+DmaAdapterF1::Parameters RegularDataParameters(DmaAdapterF1::DmaPeripheralOption request, DmaAdapterF1::DataWidth width, bool circular) {
+	DmaAdapterF1::Parameters parameters;
 	parameters.peripheral = request;
-	parameters.direction = DMAAdapterF1::Direction::PeripheralToMemory;
-	parameters.addressMode = DMAAdapterF1::AddressMode::FixedToIncrementing;
+	parameters.direction = DmaAdapterF1::Direction::PeripheralToMemory;
+	parameters.addressMode = DmaAdapterF1::AddressMode::FixedToIncrementing;
 	parameters.dataWidth = width;
 	parameters.circularMode = circular;
 	return parameters;
@@ -95,9 +95,9 @@ DMAAdapterF1::Parameters RegularDataParameters(DMAAdapterF1::DMAPeripheralOption
 
 
 // A software-triggered regular group of one channel, in the continuous or single mode.
-ResultStatus ConfigureSoftwareGroup(DmaProbeAdapterF1 &adapter, ADCAdapterF1::ContinuousMode continuousMode) {
-	ADCAdapterF1::RegularParameters parameters;
-	parameters.triggerSource = ADCAdapterF1::TriggerSource::Software;
+ResultStatus ConfigureSoftwareGroup(DmaProbeAdapterF1 &adapter, AdcAdapterF1::ContinuousMode continuousMode) {
+	AdcAdapterF1::RegularParameters parameters;
+	parameters.triggerSource = AdcAdapterF1::TriggerSource::Software;
 	parameters.continuousMode = continuousMode;
 	return adapter.ConfigRegularGroup(parameters, { { 1, 1000 } });
 }
@@ -106,10 +106,10 @@ ResultStatus ConfigureSoftwareGroup(DmaProbeAdapterF1 &adapter, ADCAdapterF1::Co
 
 // Starts a DMA read of four samples on the ADC, with the DMA as it is set by the caller. The start must return expected, and
 // nothing may be started: no DMA channel is enabled, the ADC is not on, its DMA bit is clear and the adapter is ready.
-bool RefusedStartLeavesHardwareAlone(ADC_TypeDef *adc, DMAAdapterF1 &dma, ResultStatus expected) {
+bool RefusedStartLeavesHardwareAlone(ADC_TypeDef *adc, DmaAdapterF1 &dma, ResultStatus expected) {
 	DmaProbeAdapterF1 adapter(adc);
-	adapter.SetDMA(&dma);
-	if (ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) != ResultStatus::ok) {
+	adapter.SetDma(&dma);
+	if (ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) != ResultStatus::ok) {
 		return false;
 	}
 
@@ -137,11 +137,11 @@ bool RefusedStartLeavesHardwareAlone(ADC_TypeDef *adc, DMAAdapterF1 &dma, Result
 
 void TestRegularDmaStartsFromDataRegisterIntoBuffer() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
@@ -162,19 +162,19 @@ void TestRegularDmaStartsFromDataRegisterIntoBuffer() {
 // a normal DMA is not circular, and a circular DMA is. The ADC's request is set in both.
 void TestRegularDmaChannelModeFollowsCircularMode() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
+	DmaAdapterF1 dma(DMA1, 1);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
 	EXPECT((DMA1->channels[0].CCR & DMA_CCR_CIRC) == 0U);
 	EXPECT(AdcDmaBitSet(ADC1));
 
 	adapter.AbortRegular();
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
 	EXPECT((DMA1->channels[0].CCR & DMA_CCR_CIRC) != 0U);
 	EXPECT(AdcDmaBitSet(ADC1));
@@ -186,15 +186,15 @@ void TestRegularDmaChannelModeFollowsCircularMode() {
 // reported and the adapter is ready.
 void TestNormalDmaCompletionClearsAdcRequest() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	int conversions = 0;
-	ADCAdapterF1::Irq seenIrq = ADCAdapterF1::Irq::Watchdog;
-	adapter.SetOnInterrupt([&](ADCAdapterF1::Irq irqType, uint8) {
+	AdcAdapterF1::Irq seenIrq = AdcAdapterF1::Irq::Watchdog;
+	adapter.SetOnInterrupt([&](AdcAdapterF1::Irq irqType, uint8) {
 		conversions++;
 		seenIrq = irqType;
 	});
@@ -205,7 +205,7 @@ void TestNormalDmaCompletionClearsAdcRequest() {
 	dma.IrqHandler();
 
 	EXPECT(conversions == 1);
-	EXPECT(seenIrq == ADCAdapterF1::Irq::Conversion);
+	EXPECT(seenIrq == AdcAdapterF1::Irq::Conversion);
 	EXPECT(!AdcDmaBitSet(ADC1));
 	EXPECT(adapter.State() == ResultStatus::ready);
 }
@@ -215,14 +215,14 @@ void TestNormalDmaCompletionClearsAdcRequest() {
 // A circular DMA does not complete: its transfer complete gives one Conversion and the ADC keeps its request.
 void TestCircularDmaCompletionKeepsAdcRequest() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	int conversions = 0;
-	adapter.SetOnInterrupt([&](ADCAdapterF1::Irq, uint8) {
+	adapter.SetOnInterrupt([&](AdcAdapterF1::Irq, uint8) {
 		conversions++;
 	});
 
@@ -241,20 +241,20 @@ void TestCircularDmaCompletionKeepsAdcRequest() {
 // A DMA transfer error reports Error::Overrun once, the channel is off, the ADC's request is cleared and the adapter is ready.
 void TestRegularDmaErrorReportsOverrunOnce() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	int errors = 0;
 	int conversions = 0;
-	ADCAdapterF1::Error seenError = ADCAdapterF1::Error::None;
-	adapter.SetOnError([&](ADCAdapterF1::Error errorType) {
+	AdcAdapterF1::Error seenError = AdcAdapterF1::Error::None;
+	adapter.SetOnError([&](AdcAdapterF1::Error errorType) {
 		errors++;
 		seenError = errorType;
 	});
-	adapter.SetOnInterrupt([&](ADCAdapterF1::Irq, uint8) {
+	adapter.SetOnInterrupt([&](AdcAdapterF1::Irq, uint8) {
 		conversions++;
 	});
 
@@ -264,7 +264,7 @@ void TestRegularDmaErrorReportsOverrunOnce() {
 	dma.IrqHandler();
 
 	EXPECT(errors == 1);
-	EXPECT(seenError == ADCAdapterF1::Error::Overrun);
+	EXPECT(seenError == AdcAdapterF1::Error::Overrun);
 	EXPECT(conversions == 0);
 	EXPECT((DMA1->channels[0].CCR & DMA_CCR_EN) == 0U);
 	EXPECT(!AdcDmaBitSet(ADC1));
@@ -276,8 +276,8 @@ void TestRegularDmaErrorReportsOverrunOnce() {
 // ADC2 has no DMA request (RM0008 11.8), so a DMA attached to it is refused with notSupported before anything is started.
 void TestRegularDmaAdc2IsNotSupported() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(RefusedStartLeavesHardwareAlone(ADC2, dma, ResultStatus::notSupported));
 }
@@ -287,21 +287,21 @@ void TestRegularDmaAdc2IsNotSupported() {
 // ADC1 takes the request of DMA1 channel 1 and ADC3 the request of DMA2 channel 5. Each start reads its own data register.
 void TestRegularDmaAcceptsAdc1AndAdc3WithTheirRequests() {
 	ResetCase();
-	DMAAdapterF1 dma1(DMA1, 1);
-	EXPECT(dma1.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma1(DMA1, 1);
+	EXPECT(dma1.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter1(ADC1);
-	adapter1.SetDMA(&dma1);
-	EXPECT(ConfigureSoftwareGroup(adapter1, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter1.SetDma(&dma1);
+	EXPECT(ConfigureSoftwareGroup(adapter1, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 	uint16 buffer1[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter1.ReadArrayAsync(buffer1, 4) == ResultStatus::ok);
 	EXPECT(DMA1->channels[0].CPAR == AddressOf(&simAdc1.DR));
 
 	ResetCase();
-	DMAAdapterF1 dma3(DMA2, 5);
-	EXPECT(dma3.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc3, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma3(DMA2, 5);
+	EXPECT(dma3.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc3, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter3(ADC3);
-	adapter3.SetDMA(&dma3);
-	EXPECT(ConfigureSoftwareGroup(adapter3, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter3.SetDma(&dma3);
+	EXPECT(ConfigureSoftwareGroup(adapter3, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 	uint16 buffer3[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter3.ReadArrayAsync(buffer3, 4) == ResultStatus::ok);
 	EXPECT(DMA2->channels[4].CPAR == AddressOf(&simAdc3.DR));
@@ -317,37 +317,37 @@ void TestRegularDmaAcceptsAdc1AndAdc3WithTheirRequests() {
 void TestRegularDmaRefusalsStartNothingAndStayReady() {
 	ResetCase();
 	// SPI1 RX is wired to channel 2 of DMA1 (RM0008 Table 78), so the request is set on that channel.
-	DMAAdapterF1 dmaSpi(DMA1, 2);
-	EXPECT(dmaSpi.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Spi1Rx, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dmaSpi(DMA1, 2);
+	EXPECT(dmaSpi.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Spi1Rx, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	EXPECT(RefusedStartLeavesHardwareAlone(ADC1, dmaSpi, ResultStatus::invalidParameter));
 
 	ResetCase();
-	DMAAdapterF1 dmaAdc3(DMA2, 5);
-	EXPECT(dmaAdc3.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc3, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dmaAdc3(DMA2, 5);
+	EXPECT(dmaAdc3.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc3, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	EXPECT(RefusedStartLeavesHardwareAlone(ADC1, dmaAdc3, ResultStatus::invalidParameter));
 
 	ResetCase();
-	DMAAdapterF1 dmaAdc1(DMA1, 1);
-	EXPECT(dmaAdc1.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dmaAdc1(DMA1, 1);
+	EXPECT(dmaAdc1.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	EXPECT(RefusedStartLeavesHardwareAlone(ADC3, dmaAdc1, ResultStatus::invalidParameter));
 
 	ResetCase();
-	DMAAdapterF1 dmaToPeripheral(DMA1, 1);
-	DMAAdapterF1::Parameters memoryToPeripheral = RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false);
-	memoryToPeripheral.direction = DMAAdapterF1::Direction::MemoryToPeripheral;
+	DmaAdapterF1 dmaToPeripheral(DMA1, 1);
+	DmaAdapterF1::Parameters memoryToPeripheral = RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false);
+	memoryToPeripheral.direction = DmaAdapterF1::Direction::MemoryToPeripheral;
 	EXPECT(dmaToPeripheral.SetParameters(memoryToPeripheral) == ResultStatus::ok);
 	EXPECT(RefusedStartLeavesHardwareAlone(ADC1, dmaToPeripheral, ResultStatus::invalidParameter));
 
 	ResetCase();
-	DMAAdapterF1 dmaIncrementing(DMA1, 1);
-	DMAAdapterF1::Parameters incrementingPeripheral = RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false);
-	incrementingPeripheral.addressMode = DMAAdapterF1::AddressMode::IncrementingToFixed;
+	DmaAdapterF1 dmaIncrementing(DMA1, 1);
+	DmaAdapterF1::Parameters incrementingPeripheral = RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false);
+	incrementingPeripheral.addressMode = DmaAdapterF1::AddressMode::IncrementingToFixed;
 	EXPECT(dmaIncrementing.SetParameters(incrementingPeripheral) == ResultStatus::ok);
 	EXPECT(RefusedStartLeavesHardwareAlone(ADC1, dmaIncrementing, ResultStatus::invalidParameter));
 
 	ResetCase();
-	DMAAdapterF1 dmaByte(DMA1, 1);
-	EXPECT(dmaByte.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B8, false)) == ResultStatus::ok);
+	DmaAdapterF1 dmaByte(DMA1, 1);
+	EXPECT(dmaByte.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B8, false)) == ResultStatus::ok);
 	EXPECT(RefusedStartLeavesHardwareAlone(ADC1, dmaByte, ResultStatus::invalidParameter));
 }
 
@@ -357,8 +357,8 @@ void TestRegularDmaRefusalsStartNothingAndStayReady() {
 void TestRegularDmaRefusesAPointerThatIsNoInstance() {
 	ResetCase();
 	ADC_TypeDef notAdc;
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 
 	EXPECT(RefusedStartLeavesHardwareAlone(&notAdc, dma, ResultStatus::invalidParameter));
 	EXPECT((notAdc.CR2 & ADC_CR2_DMA) == 0U);
@@ -369,17 +369,17 @@ void TestRegularDmaRefusesAPointerThatIsNoInstance() {
 // A refused start leaves the adapter ready, so the next start goes once the DMA is set right.
 void TestRefusedStartTakesNextStartOnceDmaIsRight() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B8, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B8, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::invalidParameter);
 	EXPECT(adapter.State() == ResultStatus::ready);
 
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
 	EXPECT(DMA1->channels[0].CNDTR == 4U);
 }
@@ -389,11 +389,11 @@ void TestRefusedStartTakesNextStartOnceDmaIsRight() {
 // AbortRegular stops the DMA channel and clears the ADC's DMA request.
 void TestRegularDmaAbortStopsDmaAndClearsRequest() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
@@ -410,12 +410,12 @@ void TestRegularDmaAbortStopsDmaAndClearsRequest() {
 // With no DMA set, the regular read is the interrupt path: the end-of-conversion interrupt is enabled and no DMA request is set.
 void TestRegularWithoutDmaKeepsInterruptPath() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	adapter.SetDMA(nullptr);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	adapter.SetDma(nullptr);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
@@ -430,11 +430,11 @@ void TestRegularWithoutDmaKeepsInterruptPath() {
 // its write must not change nothing in CR2 while ADON is on: that write would start a conversion (RM0008 11.12.3, ADON).
 void TestAbortAfterCompletedNormalDmaStartsNoConversion() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
@@ -455,11 +455,11 @@ void TestAbortAfterCompletedNormalDmaStartsNoConversion() {
 // conversion may start.
 void TestAbortWithDmaSetButNeverStartedStartsNoConversion() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	adapter.SetDma(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
 	simAdc1.CR2 |= ADC_CR2_ADON;
 	EXPECT(!AdcDmaBitSet(ADC1));
 
@@ -475,13 +475,13 @@ void TestAbortWithDmaSetButNeverStartedStartsNoConversion() {
 // interrupt off, or each conversion would be taken twice.
 void TestRegularDmaAfterContinuousInterruptReadStartsWithEndInterruptOff() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Continuous) == ResultStatus::ok);
+	EXPECT(ConfigureSoftwareGroup(adapter, AdcAdapterF1::ContinuousMode::Continuous) == ResultStatus::ok);
 
 	int conversions = 0;
-	adapter.SetOnInterrupt([&](ADCAdapterF1::Irq, uint8) {
+	adapter.SetOnInterrupt([&](AdcAdapterF1::Irq, uint8) {
 		conversions++;
 	});
 
@@ -494,7 +494,7 @@ void TestRegularDmaAfterContinuousInterruptReadStartsWithEndInterruptOff() {
 	EXPECT(AdcEndInterruptOn(ADC1));
 	EXPECT(adapter.State() == ResultStatus::ready);
 
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
 	EXPECT(!AdcEndInterruptOn(ADC1));
@@ -507,12 +507,12 @@ void TestRegularDmaAfterContinuousInterruptReadStartsWithEndInterruptOff() {
 // and EXTTRIG together, so no later event converts for a read that has ended.
 void TestRegularDmaExternalTriggerArmsAndNormalCompletionDisarms() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	ADCAdapterF1::RegularParameters parameters;
-	parameters.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	adapter.SetDma(&dma);
+	AdcAdapterF1::RegularParameters parameters;
+	parameters.triggerSource = AdcAdapterF1::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
@@ -532,12 +532,12 @@ void TestRegularDmaExternalTriggerArmsAndNormalCompletionDisarms() {
 // A circular DMA does not complete, so EXTTRIG stays armed with the request until AbortRegular.
 void TestRegularDmaExternalTriggerCircularCompletionKeepsArmed() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	ADCAdapterF1::RegularParameters parameters;
-	parameters.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	adapter.SetDma(&dma);
+	AdcAdapterF1::RegularParameters parameters;
+	parameters.triggerSource = AdcAdapterF1::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
@@ -556,13 +556,13 @@ void TestRegularDmaExternalTriggerCircularCompletionKeepsArmed() {
 // A normal transfer ends the read whatever the continuous mode, so it clears EXTTRIG in continuous mode too.
 void TestRegularDmaExternalTriggerNormalCompletionDisarmsInContinuousMode() {
 	ResetCase();
-	DMAAdapterF1 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DmaAdapterF1::Peripheral::Adc1, DmaAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
 	DmaProbeAdapterF1 adapter(ADC1);
-	adapter.SetDMA(&dma);
-	ADCAdapterF1::RegularParameters parameters;
-	parameters.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
-	parameters.continuousMode = ADCAdapterF1::ContinuousMode::Continuous;
+	adapter.SetDma(&dma);
+	AdcAdapterF1::RegularParameters parameters;
+	parameters.triggerSource = AdcAdapterF1::TriggerSource::Timer1Channel1;
+	parameters.continuousMode = AdcAdapterF1::ContinuousMode::Continuous;
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };

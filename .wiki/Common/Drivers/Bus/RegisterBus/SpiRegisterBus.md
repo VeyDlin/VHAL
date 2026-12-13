@@ -6,7 +6,7 @@ The register bus over an SPI adapter. One bus object serves one chip, because on
 framing is a builder, passed as a captureless lambda:
 
 ```cpp
-using Bus = SpiRegisterBus<SPIAdapterG4, +[] {
+using Bus = SpiRegisterBus<SpiAdapterG4, +[] {
 	return SpiFramingBuilder().ReadBit(7).AddressBits(7);
 }>;
 

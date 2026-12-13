@@ -13,7 +13,7 @@ if(NOT EXISTS "${VHAL_DIR}/Periphery/VHAL.h")
     message(FATAL_ERROR "Set VHAL_DIR to a VHAL checkout")
 endif()
 
-set(IDF_TARGET "esp32p4" CACHE STRING "ESP-IDF target")
+set(IDF_TARGET "esp32p4" CACHE String "ESP-IDF target")
 set(COMPONENTS main)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(VHALDemoP4)

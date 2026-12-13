@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Stm32F4DacSim.h>
 #include <Stm32F4DmaSim.h>
-#include <Adapter/Port/STM32/F4/DACAdapterF4.h>
+#include <Adapter/Port/STM32/F4/DacAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -17,7 +17,7 @@ namespace {
 int failureCount = 0;
 
 DAC_TypeDef regs;
-std::vector<DACAdapterF4::Error> errors;
+std::vector<DacAdapterF4::Error> errors;
 
 
 void Expect(bool condition, const char* expression, int line) {
@@ -57,11 +57,11 @@ uint32 AddressOf(const void *address) {
 
 // A circular DMA with the DAC request, channel 7, and the given direction and width. The stream is the one the test
 // constructs the adapter with.
-void ConfigureDma(ADMA &dma, ADMA::Direction direction, ADMA::DataWidth width) {
-	ADMA::Parameters params;
-	params.peripheral = ADMA::Peripheral::Channel7;
+void ConfigureDma(ADma &dma, ADma::Direction direction, ADma::DataWidth width) {
+	ADma::Parameters params;
+	params.peripheral = ADma::Peripheral::Channel7;
 	params.direction = direction;
-	params.addressMode = ADMA::AddressMode::IncrementingToFixed;
+	params.addressMode = ADma::AddressMode::IncrementingToFixed;
 	params.circularMode = true;
 	params.dataWidth = width;
 
@@ -70,15 +70,15 @@ void ConfigureDma(ADMA &dma, ADMA::Direction direction, ADMA::DataWidth width) {
 
 
 // The DMA the DAC channel is wired to: memory to the holding register, 16-bit items.
-void ConfigureDacDma(ADMA &dma) {
-	ConfigureDma(dma, ADMA::Direction::MemoryToPeripheral, ADMA::DataWidth::B16);
+void ConfigureDacDma(ADma &dma) {
+	ConfigureDma(dma, ADma::Direction::MemoryToPeripheral, ADma::DataWidth::B16);
 }
 
 
 // WriteContinuous() needs a hardware trigger. Each continuous case selects Timer 6 first, so the result depends on the DMA.
-void SetTimer6Trigger(DACAdapterF4 &adapter) {
-	DACAdapterF4::Parameters params;
-	params.triggerSource = DACAdapterF4::TriggerSource::Timer6Trigger;
+void SetTimer6Trigger(DacAdapterF4 &adapter) {
+	DacAdapterF4::Parameters params;
+	params.triggerSource = DacAdapterF4::TriggerSource::Timer6Trigger;
 
 	adapter.SetParameters(params);
 }
@@ -86,8 +86,8 @@ void SetTimer6Trigger(DACAdapterF4 &adapter) {
 
 void TestDefaultTriggerIsSoftware() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
-	DACAdapterF4::Parameters params;
+	DacAdapterF4 adapter(&regs, 1);
+	DacAdapterF4::Parameters params;
 
 	adapter.SetParameters(params);
 
@@ -100,9 +100,9 @@ void TestDefaultTriggerIsSoftware() {
 // Timer 6 is the zero code of the register, so a channel that names it must still get it, not software.
 void TestNamedTimer6TriggerIsNotSoftware() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
-	DACAdapterF4::Parameters params;
-	params.triggerSource = DACAdapterF4::TriggerSource::Timer6Trigger;
+	DacAdapterF4 adapter(&regs, 1);
+	DacAdapterF4::Parameters params;
+	params.triggerSource = DacAdapterF4::TriggerSource::Timer6Trigger;
 
 	adapter.SetParameters(params);
 
@@ -113,9 +113,9 @@ void TestNamedTimer6TriggerIsNotSoftware() {
 
 void TestNamedTimer2TriggerReachesRegister() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
-	DACAdapterF4::Parameters params;
-	params.triggerSource = DACAdapterF4::TriggerSource::Timer2Trigger;
+	DacAdapterF4 adapter(&regs, 1);
+	DacAdapterF4::Parameters params;
+	params.triggerSource = DacAdapterF4::TriggerSource::Timer2Trigger;
 
 	adapter.SetParameters(params);
 
@@ -127,11 +127,11 @@ void TestNamedTimer2TriggerReachesRegister() {
 // The channel is enabled only after the initialization succeeded. A refused configuration leaves it off.
 void TestEnableSkippedAfterFailedInitialization() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	adapter.beforePeripheryInitialization = []() {
 		return ResultStatus::error;
 	};
-	DACAdapterF4::Parameters params;
+	DacAdapterF4::Parameters params;
 
 	adapter.SetParameters(params);
 
@@ -144,11 +144,11 @@ void TestEnableSkippedAfterFailedInitialization() {
 // No DMA attached: the continuous output and its stop have nothing to drive.
 void TestContinuousWithoutDmaIsNotAvailable() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	uint16 samples[4] = { 1, 2, 3, 4 };
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::notAvailable);
-	EXPECT(adapter.StopDMA() == ResultStatus::notAvailable);
+	EXPECT(adapter.StopDma() == ResultStatus::notAvailable);
 }
 
 
@@ -156,11 +156,11 @@ void TestContinuousWithoutDmaIsNotAvailable() {
 // Channel 1 runs on DMA1 Stream 5 with request channel 7. The count is in 16-bit samples and is not doubled.
 void TestContinuousStartsDmaOnChannel1() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDacDma(dma);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 	uint16 samples[4] = { 0x100, 0x200, 0x300, 0x400 };
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::ok);
@@ -182,11 +182,11 @@ void TestContinuousStartsDmaOnChannel1() {
 // Channel 2 runs on DMA1 Stream 6 with request channel 7, and its own DAC bits.
 void TestContinuousStartsDmaOnChannel2() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 2);
+	DacAdapterF4 adapter(&regs, 2);
 	SetTimer6Trigger(adapter);
-	ADMA dma(DMA1, 6);
+	ADma dma(DMA1, 6);
 	ConfigureDacDma(dma);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 	uint16 samples[2] = { 0x010, 0x020 };
 
 	EXPECT(adapter.WriteContinuous(samples, 2) == ResultStatus::ok);
@@ -207,18 +207,18 @@ void TestContinuousStartsDmaOnChannel2() {
 // Channel 1 on another stream, or on DMA2, is refused: the request is wired to DMA1 Stream 5 only. Nothing is started.
 void TestContinuousRefusesWrongStream() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
 
-	ADMA wrongStream(DMA1, 6);
+	ADma wrongStream(DMA1, 6);
 	ConfigureDacDma(wrongStream);
-	adapter.SetDMA(&wrongStream);
+	adapter.SetDma(&wrongStream);
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 
-	ADMA wrongController(DMA2, 5);
+	ADma wrongController(DMA2, 5);
 	ConfigureDacDma(wrongController);
-	adapter.SetDMA(&wrongController);
+	adapter.SetDma(&wrongController);
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 
 	EXPECT(!SimDmaStreamEnabled(DMA1, 6));
@@ -231,12 +231,12 @@ void TestContinuousRefusesWrongStream() {
 // Channel 2 on Stream 5 is refused: channel 2 is wired to Stream 6.
 void TestContinuousRefusesChannel2OnStream5() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 2);
+	DacAdapterF4 adapter(&regs, 2);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDacDma(dma);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
@@ -248,16 +248,16 @@ void TestContinuousRefusesChannel2OnStream5() {
 // A request other than channel 7 is refused, even on the right stream.
 void TestContinuousRefusesWrongRequest() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
-	ADMA::Parameters params;
-	params.peripheral = ADMA::Peripheral::Channel6;
-	params.direction = ADMA::Direction::MemoryToPeripheral;
-	params.dataWidth = ADMA::DataWidth::B16;
+	ADma dma(DMA1, 5);
+	ADma::Parameters params;
+	params.peripheral = ADma::Peripheral::Channel6;
+	params.direction = ADma::Direction::MemoryToPeripheral;
+	params.dataWidth = ADma::DataWidth::B16;
 	EXPECT(dma.SetParameters(params) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
@@ -268,12 +268,12 @@ void TestContinuousRefusesWrongRequest() {
 // A byte-width DMA, or a width that differs between the two sides, is refused. Each sample is 16 bits.
 void TestContinuousRefusesByteWidth() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
-	ConfigureDma(dma, ADMA::Direction::MemoryToPeripheral, ADMA::DataWidth::B8);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA1, 5);
+	ConfigureDma(dma, ADma::Direction::MemoryToPeripheral, ADma::DataWidth::B8);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
@@ -284,12 +284,12 @@ void TestContinuousRefusesByteWidth() {
 // The DMA must move from memory to the holding register. The other direction is refused.
 void TestContinuousRefusesWrongDirection() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
-	ConfigureDma(dma, ADMA::Direction::PeripheralToMemory, ADMA::DataWidth::B16);
-	adapter.SetDMA(&dma);
+	ADma dma(DMA1, 5);
+	ConfigureDma(dma, ADma::Direction::PeripheralToMemory, ADma::DataWidth::B16);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
@@ -300,12 +300,12 @@ void TestContinuousRefusesWrongDirection() {
 // A count of zero, or one that does not fit the 16-bit transfer counter, is refused by the DMA and nothing is started.
 void TestContinuousRefusesBadCount() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDacDma(dma);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 0) == ResultStatus::invalidParameter);
 	EXPECT(adapter.WriteContinuous(samples, 0x10000) == ResultStatus::invalidParameter);
@@ -320,18 +320,18 @@ void TestContinuousRefusesBadCount() {
 void TestContinuousRefusesSoftwareTrigger() {
 	ResetCase();
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDacDma(dma);
 
-	DACAdapterF4 unset(&regs, 1);
-	unset.SetDMA(&dma);
+	DacAdapterF4 unset(&regs, 1);
+	unset.SetDma(&dma);
 	EXPECT(unset.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 
-	DACAdapterF4 named(&regs, 1);
-	DACAdapterF4::Parameters params;
-	params.triggerSource = DACAdapterF4::TriggerSource::Software;
+	DacAdapterF4 named(&regs, 1);
+	DacAdapterF4::Parameters params;
+	params.triggerSource = DacAdapterF4::TriggerSource::Software;
 	named.SetParameters(params);
-	named.SetDMA(&dma);
+	named.SetDma(&dma);
 	EXPECT(named.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
@@ -344,17 +344,17 @@ void TestContinuousRefusesSoftwareTrigger() {
 // registers, so the output would not repeat the buffer. Such a DMA is refused.
 void TestContinuousRefusesPeripheralIncrement() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
-	ADMA::Parameters params;
-	params.peripheral = ADMA::Peripheral::Channel7;
-	params.direction = ADMA::Direction::MemoryToPeripheral;
-	params.addressMode = ADMA::AddressMode::FixedToIncrementing;
-	params.dataWidth = ADMA::DataWidth::B16;
+	ADma dma(DMA1, 5);
+	ADma::Parameters params;
+	params.peripheral = ADma::Peripheral::Channel7;
+	params.direction = ADma::Direction::MemoryToPeripheral;
+	params.addressMode = ADma::AddressMode::FixedToIncrementing;
+	params.dataWidth = ADma::DataWidth::B16;
 	EXPECT(dma.SetParameters(params) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
@@ -366,18 +366,18 @@ void TestContinuousRefusesPeripheralIncrement() {
 // A normal (not circular) DMA stops after one pass of the buffer, so a continuous output on it is refused and nothing starts.
 void TestContinuousRefusesNormalDma() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
-	ADMA::Parameters params;
-	params.peripheral = ADMA::Peripheral::Channel7;
-	params.direction = ADMA::Direction::MemoryToPeripheral;
-	params.addressMode = ADMA::AddressMode::IncrementingToFixed;
+	ADma dma(DMA1, 5);
+	ADma::Parameters params;
+	params.peripheral = ADma::Peripheral::Channel7;
+	params.direction = ADma::Direction::MemoryToPeripheral;
+	params.addressMode = ADma::AddressMode::IncrementingToFixed;
 	params.circularMode = false;
-	params.dataWidth = ADMA::DataWidth::B16;
+	params.dataWidth = ADma::DataWidth::B16;
 	EXPECT(dma.SetParameters(params) == ResultStatus::ok);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
@@ -389,13 +389,13 @@ void TestContinuousRefusesNormalDma() {
 // A second start while the stream runs is busy, and the running transfer keeps its settings.
 void TestContinuousWhileRunningIsBusy() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
 	uint16 other[4] = { 5, 6, 7, 8 };
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDacDma(dma);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::ok);
 	EXPECT(adapter.WriteContinuous(other, 2) == ResultStatus::busy);
@@ -405,18 +405,18 @@ void TestContinuousWhileRunningIsBusy() {
 
 
 
-// StopDMA stops the stream and clears the request, the trigger and the underrun interrupt of the channel.
+// StopDma stops the stream and clears the request, the trigger and the underrun interrupt of the channel.
 void TestStopDmaStopsStreamAndRequest() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
+	DacAdapterF4 adapter(&regs, 1);
 	SetTimer6Trigger(adapter);
 	uint16 samples[4] = { 1, 2, 3, 4 };
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDacDma(dma);
-	adapter.SetDMA(&dma);
+	adapter.SetDma(&dma);
 	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::ok);
 
-	EXPECT(adapter.StopDMA() == ResultStatus::ok);
+	EXPECT(adapter.StopDma() == ResultStatus::ok);
 
 	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
 	EXPECT((regs.CR & DAC_CR_DMAEN1) == 0);
@@ -429,8 +429,8 @@ void TestStopDmaStopsStreamAndRequest() {
 // An underrun of the channel is reported and its flag cleared. The flag of the other channel is not this channel's.
 void TestUnderrunIsReportedPerChannel() {
 	ResetCase();
-	DACAdapterF4 adapter(&regs, 1);
-	adapter.onError = [](DACAdapterF4::Error error) {
+	DacAdapterF4 adapter(&regs, 1);
+	adapter.onError = [](DacAdapterF4::Error error) {
 		errors.push_back(error);
 	};
 
@@ -442,7 +442,7 @@ void TestUnderrunIsReportedPerChannel() {
 	adapter.IrqHandler();
 	EXPECT_EQ(errors.size(), 1);
 	if (!errors.empty()) {
-		EXPECT(errors[0] == DACAdapterF4::Error::DmaUnderrun);
+		EXPECT(errors[0] == DacAdapterF4::Error::DmaUnderrun);
 	}
 	EXPECT((regs.SR & DAC_SR_DMAUDR1) == 0);
 }

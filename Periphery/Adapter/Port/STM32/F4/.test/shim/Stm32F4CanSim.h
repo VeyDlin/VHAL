@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the F4 bxCAN controller for the host tests (RM0090 section 32.9). It has the CAN_TypeDef fields, the
-// CMSIS bit positions and the RCC clock bit that CANAdapterF4.h reaches, and nothing else. Two registers behave as the
+// CMSIS bit positions and the RCC clock bit that CanAdapterF4.h reaches, and nothing else. Two registers behave as the
 // hardware does for the parts the tests use:
 //   - MCR: writing INRQ sets INAK in MSR at once, clearing INRQ clears it, so the adapter's init-mode handshake completes.
 //   - RF0R: writing RFOM0 releases the FIFO 0 head, so FMP0 counts down; FOVR0 and FULL0 are cleared by writing 1.

@@ -1,19 +1,19 @@
 #include <DemoVubSd/DemoVubSd.h>
-#include <BSP.h>
+#include <Bsp.h>
 #include <DemoVubSd/Descriptors/VubSdP4Descriptors.h>
 #include <DemoVubSd/Storage/SdStorage.h>
 #include <Drivers/Memory/RandomAccess/MappedMemory.h>
-#include <Protocols/USB/Class/Vendor/VendorBulkFunction.h>
-#include <Protocols/USB/Descriptor/USBSerialNumber.h>
-#include <Protocols/USB/Device/USBDevice.h>
-#include <Protocols/VUB/.tool/common/ActuatorCommands.h>
-#include <Protocols/VUB/Files/FileService.h>
-#include <Protocols/VUB/Framing/LengthPrefix.h>
-#include <Protocols/VUB/Link/BulkLink.h>
-#include <Protocols/VUB/Requests/ReadAheadSource.h>
-#include <Protocols/VUB/Requests/Transfer.h>
-#include <Protocols/VUB/Requests/WriteBehindSink.h>
-#include <Protocols/VUB/Stack.h>
+#include <Protocols/Usb/Class/Vendor/VendorBulkFunction.h>
+#include <Protocols/Usb/Descriptor/UsbSerialNumber.h>
+#include <Protocols/Usb/Device/UsbDevice.h>
+#include <Protocols/Vub/.tool/common/ActuatorCommands.h>
+#include <Protocols/Vub/Files/FileService.h>
+#include <Protocols/Vub/Framing/LengthPrefix.h>
+#include <Protocols/Vub/Link/BulkLink.h>
+#include <Protocols/Vub/Requests/ReadAheadSource.h>
+#include <Protocols/Vub/Requests/Transfer.h>
+#include <Protocols/Vub/Requests/WriteBehindSink.h>
+#include <Protocols/Vub/Stack.h>
 #include <System/System.h>
 #include <Utilities/FileSystem/Fat/FatFileSystem.h>
 #include <esp_heap_caps.h>
@@ -39,7 +39,7 @@ namespace DemoVubSd {
 	// (Requests/Responder.h:1618-1626). So a read stage serves the one download or file get that runs, and a write stage the one upload.
 	constexpr std::size_t TransferStageBytes = 65536;
 	// The cache line of the P4's internal memory, which a DMA buffer is aligned to: the SDMMC adapter takes a span only when its start and its
-	// length are multiples of it (Periphery/Adapter/Port/ESP32/Common/SDMMCAdapterESP.h:346-351, and the IDF check at sdmmc_host.c:1287-1316).
+	// length are multiples of it (Periphery/Adapter/Port/ESP32/Common/SdmmcAdapterESP.h:346-351, and the IDF check at sdmmc_host.c:1287-1316).
 	// The P4 reads its internal memory through the L1 cache, so the line is the L1 data cache line of 64 bytes (cache_ll.h:931-939).
 	constexpr std::size_t CacheLineBytes = 64;
 	// The longest the loop runs its passes back to back while a transfer is open. The task sleeps 1 ms at least this often, so the idle task
@@ -58,12 +58,12 @@ namespace DemoVubSd {
 	using VendorChannel = VendorBulkFunction<16384, 16384, 64, 64, 512, CacheLineBytes>;
 	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
 	// stack checks the payload against.
-	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
-	using DownloadTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::download>;
-	using UploadTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::upload>;
-	using ListTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list>;
-	using GetTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::get>;
-	using FileServiceType = VUB::FileService<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list, Actuator::ActuatorCommand::get>;
+	using BulkLinkType = Vub::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
+	using DownloadTicket = Vub::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::download>;
+	using UploadTicket = Vub::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::upload>;
+	using ListTicket = Vub::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list>;
+	using GetTicket = Vub::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::get>;
+	using FileServiceType = Vub::FileService<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list, Actuator::ActuatorCommand::get>;
 	// The card's volume: a FAT module that only reads, so the file service can list and get, and a raw write to the card can never leave it
 	// mounted over the new bytes. The FAT sector cache is on because a file get walks the cluster chain: one card read per 128 clusters.
 	using VolumeFileSystem = FatFileSystem<512, 4, 2, 128, 256, false, true>;
@@ -76,16 +76,16 @@ namespace DemoVubSd {
 		UploadTicket upload;
 		// The get of the file service, kept here as well: the service keeps its ticket private, and the loop needs to know whether a get runs.
 		GetTicket get;
-		std::optional<VUB::MemorySource> source;
-		std::optional<VUB::MemorySink> sink;
-		std::optional<VUB::ReadAheadSource> readAhead;
-		std::optional<VUB::WriteBehindSink> writeBehind;
+		std::optional<Vub::MemorySource> source;
+		std::optional<Vub::MemorySink> sink;
+		std::optional<Vub::ReadAheadSource> readAhead;
+		std::optional<Vub::WriteBehindSink> writeBehind;
 	};
 
 
 	static VendorChannel vendorChannel(VubSdP4Usb::Function(0));
-	static std::array<USBFunction*, 1> functions = { &vendorChannel };
-	static USBDevice usbDevice(BSP::usbAdapter, VubSdP4Usb::Set, functions);
+	static std::array<UsbFunction*, 1> functions = { &vendorChannel };
+	static UsbDevice usbDevice(Bsp::usbAdapter, VubSdP4Usb::Set, functions);
 	// The serial number string, kept in static storage as the device requires: the MAC address as hex text.
 	static std::array<uint8, 2 + 4 * MacBytes> serialDescriptor{};
 	// The result of starting the USB device, readable in a debugger.
@@ -127,7 +127,7 @@ namespace DemoVubSd {
 			return ResultStatus::notReady;
 		}
 
-		ResultStatus status = MakeUSBSerialNumberDescriptor(mac, serialDescriptor);
+		ResultStatus status = MakeUsbSerialNumberDescriptor(mac, serialDescriptor);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -214,15 +214,15 @@ namespace DemoVubSd {
 
 
 	// A list of a directory of the volume. While an upload writes the card the volume is not read, so the request is busy. The rest is the
-	// file service's (VUB::FileService), after the volume is mounted.
-	static void OnFileList(ListTicket ticket, const VUB::FilePathBody& body) {
+	// file service's (Vub::FileService), after the volume is mounted.
+	static void OnFileList(ListTicket ticket, const Vub::FilePathBody& body) {
 		if (transfers.upload.Open()) {
-			static_cast<void>(ticket.Finish(VUB::FileStatus::busy));
+			static_cast<void>(ticket.Finish(Vub::FileStatus::busy));
 			return;
 		}
 
 		if (!EnsureVolume()) {
-			static_cast<void>(ticket.Finish(VUB::FileStatus::noVolume));
+			static_cast<void>(ticket.Finish(Vub::FileStatus::noVolume));
 			return;
 		}
 
@@ -231,14 +231,14 @@ namespace DemoVubSd {
 
 
 	// A get of a file of the volume, with the refusals of OnFileList.
-	static void OnFileGet(GetTicket ticket, const VUB::FilePathBody& body) {
+	static void OnFileGet(GetTicket ticket, const Vub::FilePathBody& body) {
 		if (transfers.upload.Open() || transfers.get.Open()) {
-			static_cast<void>(ticket.Finish(VUB::FileStatus::busy));
+			static_cast<void>(ticket.Finish(Vub::FileStatus::busy));
 			return;
 		}
 
 		if (!EnsureVolume()) {
-			static_cast<void>(ticket.Finish(VUB::FileStatus::noVolume));
+			static_cast<void>(ticket.Finish(Vub::FileStatus::noVolume));
 			return;
 		}
 
@@ -295,7 +295,7 @@ namespace DemoVubSd {
 
 
 	// The payloads the requests layer does not take. The transfer check sends none, so they are dropped.
-	static void OnPayload(const VUB::Meta&, std::span<const uint8> payload) {
+	static void OnPayload(const Vub::Meta&, std::span<const uint8> payload) {
 		(void)payload;
 	}
 
@@ -326,21 +326,21 @@ namespace DemoVubSd {
 
 	// The handlers of the stack: the two raw transfers and the file service's list and get. The other commands of the set have no handler, so
 	// the layer refuses them.
-	using DeviceHandlers = VUB::Handlers<
-		VUB::On<Actuator::ActuatorCommand::download, &OnDownload>,
-		VUB::On<Actuator::ActuatorCommand::upload, &OnUpload>,
-		VUB::On<Actuator::ActuatorCommand::list, &OnFileList>,
-		VUB::On<Actuator::ActuatorCommand::get, &OnFileGet>
+	using DeviceHandlers = Vub::Handlers<
+		Vub::On<Actuator::ActuatorCommand::download, &OnDownload>,
+		Vub::On<Actuator::ActuatorCommand::upload, &OnUpload>,
+		Vub::On<Actuator::ActuatorCommand::list, &OnFileList>,
+		Vub::On<Actuator::ActuatorCommand::get, &OnFileGet>
 	>;
 
 
 	// The chain of the vendor bulk interface: the transfers over the requests layer, with no delivery layer, and a two-byte length prefix. The
 	// options are those of the PC's bulk chain (vubcheck --link bulk --target p4), so the two ends agree on the part size. The CRC engine is the
 	// one choice that may differ: every engine gives the same CRC.
-	using BulkStack = VUB::Stack<+[] {
-		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorFileCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::slicing).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
-			.Framing<VUB::LengthPrefix<2>>()
+	using BulkStack = Vub::Stack<+[] {
+		return Vub::Builder()
+			.Layer<Vub::Requests<Actuator::ActuatorFileCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(Vub::CrcEngine::slicing).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
+			.Framing<Vub::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)
 			.ReceiveRing(Actuator::BulkReceiveRingBytes)
@@ -377,7 +377,7 @@ namespace DemoVubSd {
 		ResultStatus status = SetMacSerialNumber();
 		if (status == ResultStatus::ok) {
 			// The HS Type-C enumerates at high speed. A full-speed host or hub gives a full-speed enumeration, which the same descriptor set answers.
-			USBDeviceAdapter::Parameters parameters;
+			UsbDeviceAdapter::Parameters parameters;
 			parameters.highSpeed = true;
 			status = usbDevice.Start(parameters);
 		}
@@ -396,7 +396,7 @@ namespace DemoVubSd {
 			// RTOS, so the sleep is the RTOS one. An interrupt-driven wait is a later change.
 			uint64 nowMilliseconds = System::GetMs();
 			if (!TransferOpen() || nowMilliseconds - lastSleepMilliseconds >= BusySleepIntervalMilliseconds) {
-				OS::RTOS::Sleep(std::chrono::milliseconds(1));
+				OS::Rtos::Sleep(std::chrono::milliseconds(1));
 				lastSleepMilliseconds = System::GetMs();
 			}
 		}

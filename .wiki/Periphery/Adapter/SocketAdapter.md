@@ -69,7 +69,7 @@ error and does not close the connection.
 
 ## ESP32 Port
 
-`ASOCKET` is `SocketAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/SocketAdapterESP.h`), built on the ESP-IDF lwIP sockets and `esp-tls`. Enabled by `#define VHAL_ESP32_SOCKET`.
+`ASocket` is `SocketAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/SocketAdapterESP.h`), built on the ESP-IDF lwIP sockets and `esp-tls`. Enabled by `#define VHAL_ESP32_SOCKET`.
 
 Header: `#include <Adapter/Port/ESP32/Common/SocketAdapterESP.h>`
 
@@ -165,14 +165,14 @@ What is left running: the lwIP TCP/IP stack, the network interface, DNS and the 
 ## BSP Configuration Example
 
 ```cpp
-// BSP.h
-class BSP {
+// Bsp.h
+class Bsp {
 public:
-    static ASOCKET httpClient;
+    static ASocket httpClient;
 };
 
-// BSP.cpp
-ASOCKET BSP::httpClient;
+// Bsp.cpp
+ASocket Bsp::httpClient;
 ```
 
 The member is not named `socket`: the port header notes that the POSIX names may be redefined as macros by the lwIP configuration.
@@ -225,7 +225,7 @@ Plain HTTP over the Wi-Fi station, with the link already `Ready`:
 uint8 reply[1024];
 uint32 received = 0;
 
-ResultStatus status = HttpGet(BSP::httpClient, 80, "example.com", "/", reply, sizeof(reply), received);
+ResultStatus status = HttpGet(Bsp::httpClient, 80, "example.com", "/", reply, sizeof(reply), received);
 ```
 
 TLS, with a CA certificate given in PEM text. Only the set-up differs: the function is the same.
@@ -236,15 +236,15 @@ static const char caPem[] =
     "...\n"
     "-----END CERTIFICATE-----\n";
 
-BSP::httpClient.SetParameters({
-    .protocol = ASOCKET::Protocol::Tls,
+Bsp::httpClient.SetParameters({
+    .protocol = ASocket::Protocol::Tls,
     .caCertificate = caPem
 });
 
 uint8 reply[1024];
 uint32 received = 0;
 
-ResultStatus status = HttpGet(BSP::httpClient, 443, "example.com", "/", reply, sizeof(reply), received);
+ResultStatus status = HttpGet(Bsp::httpClient, 443, "example.com", "/", reply, sizeof(reply), received);
 if (status == ResultStatus::noConnection) {
     // Connection or handshake failed, including a certificate that does not verify
 }

@@ -2,7 +2,7 @@
 
 #include <VHAL.h>
 #include <Stm32F4SpiSim.h>
-#include <Adapter/Port/STM32/F4/SPIAdapterF4.h>
+#include <Adapter/Port/STM32/F4/SpiAdapterF4.h>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -18,8 +18,8 @@ namespace {
 
 int failureCount = 0;
 SPI_TypeDef regs;
-DMAAdapterF4 receiveStream(DMA2, 0);
-DMAAdapterF4 transmitStream(DMA2, 3);
+DmaAdapterF4 receiveStream(DMA2, 0);
+DmaAdapterF4 transmitStream(DMA2, 3);
 
 
 void Expect(bool condition, const char* expression, int line) {
@@ -63,8 +63,8 @@ void ResetCase() {
 
 
 // The adapter with its two streams, configured as the BSP gives them: channel 3 of SPI1 on stream 0 (receive) and stream 3 (transmit).
-void GiveStreams(SPIAdapterF4 &adapter) {
-	EXPECT(adapter.SetDMA(&transmitStream, &receiveStream, ADMA::Peripheral::Channel3) == ResultStatus::ok);
+void GiveStreams(SpiAdapterF4 &adapter) {
+	EXPECT(adapter.SetDma(&transmitStream, &receiveStream, ADma::Peripheral::Channel3) == ResultStatus::ok);
 }
 
 
@@ -84,15 +84,15 @@ std::vector<uint8> WindowTransmit(std::size_t dataBytes) {
 // The adapter streams are configured once: receive is peripheral-to-memory and transmit is memory-to-peripheral, both 8 bits.
 void TestSetDmaConfiguresBothStreams() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	GiveStreams(adapter);
 
-	EXPECT(receiveStream.GetParameters().direction == ADMA::Direction::PeripheralToMemory);
-	EXPECT(transmitStream.GetParameters().direction == ADMA::Direction::MemoryToPeripheral);
-	EXPECT(receiveStream.GetParameters().dataWidth == ADMA::DataWidth::B8);
-	EXPECT(transmitStream.GetParameters().dataWidth == ADMA::DataWidth::B8);
-	EXPECT(receiveStream.GetParameters().peripheral.Get() == ADMA::Peripheral::Channel3.Get());
-	EXPECT(transmitStream.GetParameters().peripheral.Get() == ADMA::Peripheral::Channel3.Get());
+	EXPECT(receiveStream.GetParameters().direction == ADma::Direction::PeripheralToMemory);
+	EXPECT(transmitStream.GetParameters().direction == ADma::Direction::MemoryToPeripheral);
+	EXPECT(receiveStream.GetParameters().dataWidth == ADma::DataWidth::B8);
+	EXPECT(transmitStream.GetParameters().dataWidth == ADma::DataWidth::B8);
+	EXPECT(receiveStream.GetParameters().peripheral.Get() == ADma::Peripheral::Channel3.Get());
+	EXPECT(transmitStream.GetParameters().peripheral.Get() == ADma::Peripheral::Channel3.Get());
 	EXPECT_EQ(simDma2.CR[0] & DMA_SxCR_CHSEL, LL_DMA_CHANNEL_3);
 	EXPECT_EQ(simDma2.CR[3] & DMA_SxCR_CHSEL, LL_DMA_CHANNEL_3);
 }
@@ -101,7 +101,7 @@ void TestSetDmaConfiguresBothStreams() {
 // The window moves the header and the 0xFF clocks out and the data in, as one transfer of the SPI.
 void TestWindowMovesBytesThroughDma() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	GiveStreams(adapter);
 	std::vector<uint8> transmit = WindowTransmit(12);
 	std::vector<uint8> receive(17, 0);
@@ -123,7 +123,7 @@ void TestWindowMovesBytesThroughDma() {
 // transmit request: the order of RM0383 20.3.9 and Figures 205 and 206.
 void TestStreamsEnabledBeforeRequestsInManualOrder() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	GiveStreams(adapter);
 	std::vector<uint8> transmit = WindowTransmit(4);
 	std::vector<uint8> receive(9, 0);
@@ -147,7 +147,7 @@ void TestStreamsEnabledBeforeRequestsInManualOrder() {
 // A stuck DMA does not hang the window: the wait ends by its poll budget, the streams are stopped and both requests are cleared.
 void TestStuckDmaEndsByTimeout() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	GiveStreams(adapter);
 	adapter.SetTimeout(1);
 	simSpiDmaStuck = true;
@@ -167,7 +167,7 @@ void TestStuckDmaEndsByTimeout() {
 // A second arm while the streams of the first still run is busy, and it starts nothing.
 void TestArmWhileStreamsRunIsBusy() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	GiveStreams(adapter);
 	std::vector<uint8> transmit = WindowTransmit(4);
 	std::vector<uint8> receive(9, 0);
@@ -180,7 +180,7 @@ void TestArmWhileStreamsRunIsBusy() {
 // The arm refuses an empty window and one above the 16-bit counters, and it starts no stream.
 void TestArmRefusesBadSizes() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	GiveStreams(adapter);
 	std::vector<uint8> buffer(70000, 0);
 
@@ -193,7 +193,7 @@ void TestArmRefusesBadSizes() {
 // Disarming after chip select rises clears both SPI request enables.
 void TestDisarmClearsRequests() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	GiveStreams(adapter);
 	std::vector<uint8> transmit = WindowTransmit(4);
 	std::vector<uint8> receive(9, 0);
@@ -211,7 +211,7 @@ void TestDisarmClearsRequests() {
 // Without streams the window runs on the CPU as it did before: no stream is touched.
 void TestNoStreamsRunsOnCpu() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	simSpiRxQueue = { 0x41, 0x42 };
 	uint8 transmit[2] = { 0x01, 0x02 };
 	uint8 receive[2] = { 0, 0 };

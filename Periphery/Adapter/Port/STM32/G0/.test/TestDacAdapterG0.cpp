@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Stm32G0DmaSim.h>
 #include <Stm32G0DacSim.h>
-#include <Adapter/Port/STM32/G0/DACAdapterG0.h>
+#include <Adapter/Port/STM32/G0/DacAdapterG0.h>
 #include <cstdio>
 
 
@@ -48,9 +48,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, and turns on the underrun interrupt of its channel, which the public API does not expose.
-class DacProbe : public DACAdapterG0 {
+class DacProbeG0 : public DacAdapterG0 {
 public:
-	DacProbe(uint8 channel): DACAdapterG0(DAC1, channel) { }
+	DacProbeG0(uint8 channel): DacAdapterG0(DAC1, channel) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -63,8 +63,8 @@ public:
 
 
 // A running channel: the default parameters. SetParameters() enables the channel.
-void StartChannel(DacProbe &dac) {
-	DACAdapterG0::Parameters parameters;
+void StartChannel(DacProbeG0 &dac) {
+	DacAdapterG0::Parameters parameters;
 	dac.SetParameters(parameters);
 }
 
@@ -72,11 +72,11 @@ void StartChannel(DacProbe &dac) {
 // Deinitialization() turns off the channel with its trigger, DMA request and underrun interrupt, and leaves the other channel running.
 void TestDeinitializationTurnsOnlyItsChannelOff() {
 	ResetCase();
-	DacProbe channel1(1);
-	DacProbe channel2(2);
+	DacProbeG0 channel1(1);
+	DacProbeG0 channel2(2);
 	StartChannel(channel1);
 	StartChannel(channel2);
-	channel1.EnableDMARequest();
+	channel1.EnableDmaRequest();
 	channel1.EnableTrigger();
 	channel1.EnableUnderrunInterrupt();
 	uint32 channel2Before = simDac1.CR & Channel2Mask;
@@ -95,7 +95,7 @@ void TestDeinitializationTurnsOnlyItsChannelOff() {
 // A failing before-hook stops the call: the channel keeps running, and the state stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	DacProbe channel(1);
+	DacProbeG0 channel(1);
 	StartChannel(channel);
 	uint32 crBefore = simDac1.CR;
 	channel.beforePeripheryDeinitialization = []() -> ResultStatus {
@@ -112,7 +112,7 @@ void TestFailingBeforeHookChangesNothing() {
 // The before-hook sees the channel still enabled, and the after-hook sees it off and the state deinitialized.
 void TestHooksRunAroundTheChannelOff() {
 	ResetCase();
-	DacProbe channel(1);
+	DacProbeG0 channel(1);
 	StartChannel(channel);
 	bool enabledSeenByBeforeHook = false;
 	// The after hook writes two flags into one struct, and its lambda captures that struct and the channel: two pointers, which a Callback::Function holds.
@@ -143,7 +143,7 @@ void TestHooksRunAroundTheChannelOff() {
 // After the call, the operations that return a status return noInit and write no register. SetParameters() makes them work again.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	DacProbe channel(1);
+	DacProbeG0 channel(1);
 	StartChannel(channel);
 	EXPECT(channel.Deinitialization() == ResultStatus::ok);
 	uint32 crAfterDeinit = simDac1.CR;
@@ -153,7 +153,7 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 	EXPECT(channel.Enable() == ResultStatus::noInit);
 	EXPECT(channel.Disable() == ResultStatus::noInit);
 	EXPECT(channel.WriteContinuous(buffer, 1) == ResultStatus::noInit);
-	EXPECT(channel.StopDMA() == ResultStatus::noInit);
+	EXPECT(channel.StopDma() == ResultStatus::noInit);
 	EXPECT_EQ(simDac1.CR, crAfterDeinit);
 	EXPECT_EQ(simDac1.DHR12R1, 0);
 
@@ -170,14 +170,14 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 void TestDestructorTurnsOffOnlyAnInitializedChannel() {
 	ResetCase();
 	{
-		DACAdapterG0 neverInitialized(DAC1, 1);
+		DacAdapterG0 neverInitialized(DAC1, 1);
 	}
 	EXPECT(simDacDeInitCalls.empty());
 	EXPECT_EQ(simDac1.CR, 0);
 
 	{
-		DACAdapterG0 initialized(DAC1, 1);
-		DACAdapterG0::Parameters parameters;
+		DacAdapterG0 initialized(DAC1, 1);
+		DacAdapterG0::Parameters parameters;
 		initialized.SetParameters(parameters);
 		EXPECT(simDac1.CR & DAC_CR_EN1);
 	}
@@ -186,8 +186,8 @@ void TestDestructorTurnsOffOnlyAnInitializedChannel() {
 	ResetCase();
 	int afterHookCalls = 0;
 	{
-		DACAdapterG0 deinitialized(DAC1, 1);
-		DACAdapterG0::Parameters parameters;
+		DacAdapterG0 deinitialized(DAC1, 1);
+		DacAdapterG0::Parameters parameters;
 		deinitialized.SetParameters(parameters);
 		deinitialized.afterPeripheryDeinitialization = [&]() -> ResultStatus {
 			afterHookCalls++;

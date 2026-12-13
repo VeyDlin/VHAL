@@ -1,7 +1,7 @@
 #pragma once
 // The session store of the MQTT broker on an EBDB tree (BrokerSessionStore.h, MQTT 3.1.1 sections 3.1.2.4, 3.2.2.2, 4.3.3, 4.4 and 4.6). It is the
 // broker's counterpart of EbdbSessionStore.h, which is the client's: the sessions of the Clean Session 0 clients, with their subscriptions, their held
-// QoS 2 identifiers and their messages, are kept in an EBDB tree (Utilities/Database/EBDB/Database.h), so that a session resumes after a reboot. This
+// QoS 2 identifiers and their messages, are kept in an EBDB tree (Utilities/Database/Ebdb/Database.h), so that a session resumes after a reboot. This
 // header includes EBDB, and the MQTT headers do not include this header. So only a program that names the store in SessionStore<...>() compiles EBDB.
 //
 // How it works. The store holds a MemoryBrokerSessionStore with the same capacities, by composition, and serves every read from it, so the rules of
@@ -68,7 +68,7 @@
 #include <Protocols/Network/Mqtt/BrokerSessionStore.h>
 #include <Protocols/Network/Mqtt/MemoryBrokerSessionStore.h>
 #include <Protocols/Network/Mqtt/Packet.h>
-#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/Ebdb/Database.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -124,7 +124,7 @@ private:
 		std::size_t length = 0U;
 	};
 
-	EBDB::Database& database;
+	Ebdb::Database& database;
 	std::string_view treeName;
 	std::span<uint8> cursorWorkspace;
 	MemoryStoreType memoryStore;
@@ -145,7 +145,7 @@ private:
 
 public:
 	// The store on the tree of this name in the database. It is empty until Load() succeeds.
-	EbdbBrokerSessionStore(EBDB::Database& databaseReference, std::string_view name, std::span<uint8> workspace) :
+	EbdbBrokerSessionStore(Ebdb::Database& databaseReference, std::string_view name, std::span<uint8> workspace) :
 		database(databaseReference), treeName(name), cursorWorkspace(workspace) {
 	}
 
@@ -218,7 +218,7 @@ public:
 			return;
 		}
 
-		const ResultStatus written = WriteBatch([this, session, identifier](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([this, session, identifier](Ebdb::TreeId tree) -> ResultStatus {
 			return DeleteSessionRows(tree, session, identifier);
 		});
 		memoryStore.Discard(session);
@@ -253,7 +253,7 @@ public:
 
 		const RowKey key = SubscriptionKeyOf(identifier, filter);
 		const std::array<uint8, 1> value = { static_cast<uint8>(granted) };
-		const ResultStatus written = WriteBatch([this, &key, &value](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([this, &key, &value](Ebdb::TreeId tree) -> ResultStatus {
 			return UpsertRow(tree, key, value);
 		});
 		if (written != ResultStatus::ok) {
@@ -285,7 +285,7 @@ public:
 
 		memoryStore.RemoveSubscription(session, filter);
 		const RowKey key = SubscriptionKeyOf(identifier, filter);
-		const ResultStatus written = WriteBatch([this, &key](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([this, &key](Ebdb::TreeId tree) -> ResultStatus {
 			return DeleteRow(tree, key);
 		});
 		if (written != ResultStatus::ok) {
@@ -323,7 +323,7 @@ public:
 		}
 
 		const RowKey key = InboundKeyOf(identifier, packetIdentifier);
-		const ResultStatus written = WriteBatch([this, &key](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([this, &key](Ebdb::TreeId tree) -> ResultStatus {
 			return UpsertRow(tree, key, std::span<const uint8>());
 		});
 		if (written != ResultStatus::ok) {
@@ -350,7 +350,7 @@ public:
 
 		memoryStore.ReleaseInbound(session, packetIdentifier);
 		const RowKey key = InboundKeyOf(identifier, packetIdentifier);
-		const ResultStatus written = WriteBatch([this, &key](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([this, &key](Ebdb::TreeId tree) -> ResultStatus {
 			return DeleteRow(tree, key);
 		});
 		if (written != ResultStatus::ok) {
@@ -495,7 +495,7 @@ public:
 			messageSequences[session][index] = messageSequences[session][index + 1U];
 		}
 
-		const ResultStatus written = WriteBatch([this, &key](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([this, &key](Ebdb::TreeId tree) -> ResultStatus {
 			return DeleteRow(tree, key);
 		});
 		if (written != ResultStatus::ok) {
@@ -639,7 +639,7 @@ private:
 			return begun;
 		}
 
-		Result<EBDB::TreeId> tree = ResolveTree();
+		Result<Ebdb::TreeId> tree = ResolveTree();
 		if (!tree.IsOk()) {
 			database.Abort();
 			return tree.Error();
@@ -651,7 +651,7 @@ private:
 			return status;
 		}
 
-		Result<EBDB::CommitReceipt> committed = database.Commit();
+		Result<Ebdb::CommitReceipt> committed = database.Commit();
 		if (!committed.IsOk()) {
 			database.Abort();
 			return committed.Error();
@@ -662,8 +662,8 @@ private:
 
 
 	// The tree of the store, found in the batch. A tree that does not exist yet is created with its format version, in the same batch.
-	Result<EBDB::TreeId> ResolveTree() {
-		Result<EBDB::TreeId> found = database.FindTree(treeName);
+	Result<Ebdb::TreeId> ResolveTree() {
+		Result<Ebdb::TreeId> found = database.FindTree(treeName);
 		if (found.IsOk()) {
 			return found.Value();
 		}
@@ -672,7 +672,7 @@ private:
 			return found.Error();
 		}
 
-		Result<EBDB::TreeId> created = database.CreateTree(treeName, EBDB::TreeKind::ordered);
+		Result<Ebdb::TreeId> created = database.CreateTree(treeName, Ebdb::TreeKind::ordered);
 		if (!created.IsOk()) {
 			return created.Error();
 		}
@@ -688,12 +688,12 @@ private:
 	}
 
 
-	ResultStatus UpsertRow(EBDB::TreeId tree, const RowKey& key, std::span<const uint8> value) {
+	ResultStatus UpsertRow(Ebdb::TreeId tree, const RowKey& key, std::span<const uint8> value) {
 		return database.Update(tree, ViewOf(key), value);
 	}
 
 
-	ResultStatus DeleteRow(EBDB::TreeId tree, const RowKey& key) {
+	ResultStatus DeleteRow(Ebdb::TreeId tree, const RowKey& key) {
 		Result<bool> deleted = database.Delete(tree, ViewOf(key));
 		if (!deleted.IsOk()) {
 			return deleted.Error();
@@ -709,7 +709,7 @@ private:
 		std::array<uint8, lastSeenBytes> value{};
 		PutUint32(value, 0U, memoryStore.GetLastSeen(session));
 		const std::span<const uint8> stored = KeepsLastSeen ? std::span<const uint8>(value) : std::span<const uint8>();
-		return WriteBatch([this, &key, stored](EBDB::TreeId tree) -> ResultStatus {
+		return WriteBatch([this, &key, stored](Ebdb::TreeId tree) -> ResultStatus {
 			return UpsertRow(tree, key, stored);
 		});
 	}
@@ -720,7 +720,7 @@ private:
 		std::array<uint8, maximumRecordBytes> record{};
 		const std::size_t length = EncodeMessage(session, position, record);
 		const RowKey key = MessageKeyOf(IdentifierOf(session), messageSequences[session][position]);
-		return WriteBatch([this, &key, &record, length](EBDB::TreeId tree) -> ResultStatus {
+		return WriteBatch([this, &key, &record, length](Ebdb::TreeId tree) -> ResultStatus {
 			return UpsertRow(tree, key, std::span<const uint8>(record).first(length));
 		});
 	}
@@ -744,7 +744,7 @@ private:
 
 
 	// Deletes every row of the session, in the batch that Discard runs. The rows are found from the mirror, which still holds the session.
-	ResultStatus DeleteSessionRows(EBDB::TreeId tree, std::size_t session, std::string_view identifier) {
+	ResultStatus DeleteSessionRows(Ebdb::TreeId tree, std::size_t session, std::string_view identifier) {
 		ResultStatus status = DeleteRow(tree, SessionKeyOf(identifier));
 		if (status != ResultStatus::ok) {
 			return status;
@@ -771,7 +771,7 @@ private:
 
 	// Reads the tree into the RAM mirror. The sessions come first, then the subscriptions, the held identifiers and the messages, which need their session.
 	ResultStatus ReadTree() {
-		Result<EBDB::TreeId> tree = database.FindTree(treeName);
+		Result<Ebdb::TreeId> tree = database.FindTree(treeName);
 		if (!tree.IsOk()) {
 			// A tree that does not exist yet is an empty session.
 			return tree.Error() == ResultStatus::notFound ? ResultStatus::ok : tree.Error();
@@ -824,10 +824,10 @@ private:
 
 	// Calls reader(key, value) for each row whose key starts with prefix, in the order of the keys. The buffers of the cursor are the store's own.
 	template <typename RowReader>
-	ResultStatus ReadRows(EBDB::TreeId tree, uint8 prefix, RowReader&& reader) {
+	ResultStatus ReadRows(Ebdb::TreeId tree, uint8 prefix, RowReader&& reader) {
 		const std::array<uint8, 1> startKey = { prefix };
 		const std::array<uint8, 1> endKey = { static_cast<uint8>(prefix + 1U) };
-		Result<EBDB::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
+		Result<Ebdb::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
 		if (!cursor.IsOk()) {
 			return cursor.Error();
 		}
@@ -835,7 +835,7 @@ private:
 		std::array<uint8, keyBufferBytes> keyBuffer{};
 		std::array<uint8, maximumRecordBytes> valueBuffer{};
 		while (true) {
-			Result<std::optional<EBDB::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
+			Result<std::optional<Ebdb::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
 			if (!row.IsOk()) {
 				return row.Error();
 			}
@@ -844,7 +844,7 @@ private:
 				return ResultStatus::ok;
 			}
 
-			const EBDB::CursorRow& found = *row.Value();
+			const Ebdb::CursorRow& found = *row.Value();
 			if (found.keyLength > keyBuffer.size() || found.valueLength > valueBuffer.size()) {
 				return ResultStatus::dataCorrupted;
 			}

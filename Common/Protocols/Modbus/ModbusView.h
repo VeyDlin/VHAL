@@ -1,7 +1,7 @@
 #pragma once
-#include <Protocols/Modbus/PDU/PduCommon.h>
-#include <Protocols/Modbus/PDU/ReadHoldingRegisters.h>
-#include <Protocols/Modbus/PDU/WriteMultipleRegisters.h>
+#include <Protocols/Modbus/Pdu/PduCommon.h>
+#include <Protocols/Modbus/Pdu/ReadHoldingRegisters.h>
+#include <Protocols/Modbus/Pdu/WriteMultipleRegisters.h>
 #include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>

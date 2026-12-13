@@ -22,4 +22,4 @@ vhal_headers(
     -Wconversion)
 
 # The page of the raw contract is compiled by the NOR folder's snippet check, which takes any folder of .wiki.
-vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/RawFlash)
+vhal_check(../../Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/RawFlash)

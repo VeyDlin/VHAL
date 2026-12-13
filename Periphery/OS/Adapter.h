@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RTOS.h"
+#include "Rtos.h"
 #include "Thread.h"
 
 #if defined(VHAL_RTOS_TIMER)

@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/USB/Class/CDC/CdcAcmFunction.h>
+#include <Protocols/Usb/Class/Cdc/CdcAcmFunction.h>
 #include <Utilities/Console/Print.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>

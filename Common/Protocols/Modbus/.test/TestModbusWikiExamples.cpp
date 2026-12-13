@@ -1,5 +1,5 @@
 // Every snippet of the Modbus wiki pages compiles here. The G4 adapters are not built on the host, so FakeLine stands in for
-// UARTAdapterG4 and FakeGpio for GPIOAdapterG4; the snippets are otherwise copied as they are on the pages. Each page's snippets have
+// UartAdapterG4 and FakeGpio for GpioAdapterG4; the snippets are otherwise copied as they are on the pages. Each page's snippets have
 // their own namespace, because they reuse names. The functions are never called: this test checks that the code compiles.
 //
 // The unused-variable warnings are off for this file only: the snippets keep the results of their calls, as the pages show them.
@@ -14,8 +14,8 @@
 #include <Protocols/Modbus/ModbusRegisterBus.h>
 #include <Protocols/Modbus/ModbusResult.h>
 #include <Protocols/Modbus/ModbusServer.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
-#include <Protocols/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
 #include <Utilities/Data/RegisterMap/BitField.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
 #include <Utilities/Data/RegisterMap/RegisterDescriptor.h>
@@ -35,12 +35,12 @@ uint32 MicrosecondClock() {
 
 // ---- Modbus README: the master ----
 namespace PageModbusMaster {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
 	// The transport: one UART, one direction pin. The clock is the port's microsecond clock.
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Turnaround(2)
 			.Clock<&MicrosecondClock>();
@@ -48,8 +48,8 @@ namespace PageModbusMaster {
 
 
 	void Run() {
-		UARTAdapterG4 uart;
-		GPIOAdapterG4 dePin;
+		UartAdapterG4 uart;
+		GpioAdapterG4 dePin;
 		Link link(uart, &dePin);
 
 		// The client: slave 1, 500 ms per attempt, two retries.
@@ -70,11 +70,11 @@ namespace PageModbusMaster {
 
 // ---- Modbus README: the slave ----
 namespace PageModbusSlave {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Turnaround(2)
 			.Clock<&MicrosecondClock>();
@@ -106,8 +106,8 @@ namespace PageModbusSlave {
 
 
 	void Run() {
-		UARTAdapterG4 uart;
-		GPIOAdapterG4 dePin;
+		UartAdapterG4 uart;
+		GpioAdapterG4 dePin;
 		Link link(uart, &dePin);
 		Server server(link);
 		ResultStatus status = server.Process();
@@ -117,11 +117,11 @@ namespace PageModbusSlave {
 
 // ---- RTU README: setup ----
 namespace PageRtuSetup {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Turnaround(2)
 			.Clock<&MicrosecondClock>();
@@ -129,8 +129,8 @@ namespace PageRtuSetup {
 
 
 	void Run() {
-		UARTAdapterG4 uart;
-		GPIOAdapterG4 dePin;
+		UartAdapterG4 uart;
+		GpioAdapterG4 dePin;
 		Link link(uart, &dePin);
 
 		uart.SetParameters({ .baudRate = 9600 });
@@ -141,11 +141,11 @@ namespace PageRtuSetup {
 
 // ---- RTU README: lenient frames ----
 namespace PageRtuLenient {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Lenient()
 			.Clock<&MicrosecondClock>();
@@ -155,20 +155,20 @@ namespace PageRtuLenient {
 
 // ---- RtuTransport page: the three ways to pass the pins ----
 namespace PageRtuTransport {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Clock<&MicrosecondClock>();
 	}>;
 
 
 	void Run() {
-		UARTAdapterG4 uart;
-		GPIOAdapterG4 dePin;
-		GPIOAdapterG4 rePin;
+		UartAdapterG4 uart;
+		GpioAdapterG4 dePin;
+		GpioAdapterG4 rePin;
 		Link dePinOnly(uart, &dePin);
 		Link bothPins(uart, &dePin, &rePin);
 		Link noPins(uart);
@@ -178,11 +178,11 @@ namespace PageRtuTransport {
 
 // ---- ModbusClient page: settings, reads and writes ----
 namespace PageModbusClient {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Clock<&MicrosecondClock>();
 	}>;
@@ -241,11 +241,11 @@ namespace PageModbusClient {
 
 // ---- ModbusServer page ----
 namespace PageModbusServer {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Clock<&MicrosecondClock>();
 	}>;
@@ -289,11 +289,11 @@ namespace PageModbusServer {
 
 // ---- ModbusBroadcast page ----
 namespace PageModbusBroadcast {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Clock<&MicrosecondClock>();
 	}>;
@@ -315,11 +315,11 @@ namespace PageModbusBroadcast {
 
 // ---- ModbusRegisterBus page ----
 namespace PageModbusRegisterBus {
-	using UARTAdapterG4 = FakeLine;
-	using GPIOAdapterG4 = FakeGpio;
+	using UartAdapterG4 = FakeLine;
+	using GpioAdapterG4 = FakeGpio;
 
 
-	using Link = RtuTransport<UARTAdapterG4, GPIOAdapterG4, +[] {
+	using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
 		return RtuBuilder()
 			.Clock<&MicrosecondClock>();
 	}>;

@@ -11,11 +11,11 @@ Applies the gains of a rule to a `PID::Controller` through its refusing setters.
 A PID rule's gains are applied to a controller with the proportional, the integral and the derivative module:
 
 ```cpp
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 
-using Tuned = PID::Controller<+[] {
-	return PID::Builder<float>()
+using Tuned = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
 		.Derivative(0.0f)
@@ -30,11 +30,11 @@ ResultStatus Retune(Tuned& tuned, const Tuning::Gains<float>& gains) {
 A PI rule's gains are applied to a PI controller, which has no derivative module, and to a PID controller too:
 
 ```cpp
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 
-using Pi = PID::Controller<+[] {
-	return PID::Builder<float>()
+using Pi = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
 		.FixedRate(1000);

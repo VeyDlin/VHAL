@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G4 flash interface for the host tests: the FLASH block, the DBGMCU identifier and the flash-size register,
-// with the CMSIS names that FLASHAdapterG4.h uses. SR and ECCR are write-one-to-clear, as on the device, so the adapter's flag
+// with the CMSIS names that FlashAdapterG4.h uses. SR and ECCR are write-one-to-clear, as on the device, so the adapter's flag
 // clears are checked. The model does not run an operation: a test sets the raw state through .value to show a busy or faulted part.
 #include <cstddef>
 #include <cstdint>

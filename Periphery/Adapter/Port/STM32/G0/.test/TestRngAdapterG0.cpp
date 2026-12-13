@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0RngSim.h>
-#include <Adapter/Port/STM32/G0/RNGAdapterG0.h>
+#include <Adapter/Port/STM32/G0/RngAdapterG0.h>
 #include <array>
 #include <span>
 #include <cstdio>
@@ -53,9 +53,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps.
-class RngProbe : public RNGAdapterG0 {
+class RngProbe : public RngAdapterG0 {
 public:
-	RngProbe(RNG_TypeDef *rng): RNGAdapterG0(rng) { }
+	RngProbe(RNG_TypeDef *rng): RngAdapterG0(rng) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -65,7 +65,7 @@ public:
 
 // A running generator: SetParameters() starts it, and a word is ready in DR.
 void StartGenerator(RngProbe &rng) {
-	RNGAdapterG0::Parameters parameters;
+	RngAdapterG0::Parameters parameters;
 	rng.SetParameters(parameters);
 }
 
@@ -176,7 +176,7 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 	std::array<uint8, 4> bytes = { 0, 0, 0, 0 };
 	EXPECT(rng.Fill(std::span<uint8>(bytes)) == ResultStatus::noInit);
 
-	RNGAdapterG0::Parameters parameters;
+	RngAdapterG0::Parameters parameters;
 	EXPECT(rng.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(rng.State() == IAdapter::PeripheryState::initialized);
 

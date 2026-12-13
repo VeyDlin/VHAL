@@ -2,7 +2,7 @@
 #include <Utilities/DataTypes.h>
 
 
-// First-fit placement of a block in a memory that a port shares among its endpoints: the FIFO RAM of the OTG HS core (USBDwc2ESP.h).
+// First-fit placement of a block in a memory that a port shares among its endpoints: the FIFO RAM of the OTG HS core (UsbDwc2ESP.h).
 // A copy of the STM32 helper (Port/STM32/Common/PortBlockSearch.h), kept in this port so the ESP32 port includes no STM32 header. The
 // port keeps the blocks it has placed. The search starts at the first address of the memory's free part, steps past each held block
 // that the candidate overlaps to the next aligned address, and takes the first place that is clear of every held block and fits below

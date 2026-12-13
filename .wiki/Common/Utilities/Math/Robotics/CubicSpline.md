@@ -103,11 +103,11 @@ using Trajectory = Robotics::Spline::Cubic<+[] {
 
 
 ResultStatus FitKnots(Trajectory& curve) {
-	Robotics::Point<double> knots[4] = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{1.0, 1.0},
-		Robotics::Point<double>{2.0, 0.0},
-		Robotics::Point<double>{3.0, 2.0}};
+	Robotics::PlanePoint<double> knots[4] = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{1.0, 1.0},
+		Robotics::PlanePoint<double>{2.0, 0.0},
+		Robotics::PlanePoint<double>{3.0, 2.0}};
 	return curve.Fit(knots);
 }
 ```

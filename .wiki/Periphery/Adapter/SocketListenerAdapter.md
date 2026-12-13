@@ -11,7 +11,7 @@ The class is not a template, for the same reason as `SocketAdapter`: an external
 | Port | Class | Header |
 |------|-------|--------|
 | ESP32 | `SocketListenerAdapterESP<MaxConnections>` | `Adapter/Port/ESP32/Common/SocketListenerAdapterESP.h` |
-| Host (tests only) | `SocketListenerAdapterHost<MaxConnections>` | `Adapter/Port/Host/SocketListenerAdapterHost.h`, see [Host port](Port/Host/README.md) |
+| Host (tests only) | `SocketListenerAdapterHost<MaxConnections>` | `Adapter/Port/Host/SocketListenerAdapterHost.h`, see [Host port](Port/Host/Readme.md) |
 
 ## Parameters
 

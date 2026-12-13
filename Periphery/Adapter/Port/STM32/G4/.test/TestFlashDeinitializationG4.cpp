@@ -1,6 +1,6 @@
 #include <Stm32G4FlashSim.h>
 #include <VHAL.h>
-#include <Adapter/Port/STM32/G4/FLASHAdapterG4.h>
+#include <Adapter/Port/STM32/G4/FlashAdapterG4.h>
 #include <cstdio>
 #include <span>
 #include <vector>
@@ -30,9 +30,9 @@ void Expect(bool condition, const char* expression, int line) {
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class FlashStateProbe: public FLASHAdapterG4 {
+class FlashStateProbe: public FlashAdapterG4 {
 public:
-	FlashStateProbe(): FLASHAdapterG4() { }
+	FlashStateProbe(): FlashAdapterG4() { }
 
 	IAdapter::PeripheryState State() const {
 		return peripheryState;
@@ -59,7 +59,7 @@ void ResetCase() {
 
 
 void Bind(FlashStateProbe& flash) {
-	FLASHAdapterG4::Parameters parameters;
+	FlashAdapterG4::Parameters parameters;
 	parameters.startAddress = FlashBase;
 	parameters.endAddress = FlashBase + RegionBytes;
 	EXPECT(flash.SetParameters(parameters) == ResultStatus::ok);
@@ -185,7 +185,7 @@ void TestOperationsRefusedUntilSetParameters() {
 	EXPECT(flash.ReadOptionBytes().IsErr());
 	EXPECT(flash.ReadOptionBytes().Error() == ResultStatus::noInit);
 	EXPECT(flash.WriteOptionBytes(optrBefore) == ResultStatus::noInit);
-	EXPECT(flash.SetReadProtectionLevel(FLASHAdapterG4::FlashProtectionLevel::Level0) == ResultStatus::noInit);
+	EXPECT(flash.SetReadProtectionLevel(FlashAdapterG4::FlashProtectionLevel::Level0) == ResultStatus::noInit);
 	EXPECT(flash.DisableReadProtection() == ResultStatus::noInit);
 	EXPECT(flash.UnlockOptionBytes() == ResultStatus::noInit);
 	EXPECT(flash.LockOptionBytes() == ResultStatus::noInit);

@@ -1,5 +1,5 @@
 #pragma once
-#include <Utilities/Bootloader/Loader/FLASHBootloader.h>
+#include <Utilities/Bootloader/Loader/FlashBootloader.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <utility>

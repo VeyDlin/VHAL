@@ -1,5 +1,5 @@
 #include "DemoStim.h"
-#include <Adapter/Helper/TIM/ITIMHelper.h>
+#include <Adapter/Helper/Tim/ITimHelper.h>
 #include <Utilities/Math/IQMath/IQ.h>
 
 
@@ -12,7 +12,7 @@ constexpr uint8 chargeBalanceNegScale = 85;     // 85/256 ≈ 1/3 (charge balanc
 constexpr uint8 switchConfig = 0x01;            // Normal polarity
 
 // === State ===
-static ITIMHelper<iq16> pulseTimer;
+static ITimHelper<iq16> pulseTimer;
 
 static volatile uint8 pulseAmplitude = 0;
 
@@ -20,14 +20,14 @@ static volatile uint8 pulseAmplitude = 0;
 // === Fill all waveform points with uniform amplitude ===
 static void FillWaveform(uint8 amplitude) {
 	for (uint8 i = 0; i < waveformSize; i++) {
-		BSP::waveGen.WriteWaveformPoint(i, amplitude);
+		Bsp::waveGen.WriteWaveformPoint(i, amplitude);
 	}
 }
 
 
 // === Timer ISR: trigger one biphasic pulse ===
 static void OnPulseTick() {
-	BSP::waveGen.Start();
+	Bsp::waveGen.Start();
 }
 
 
@@ -44,7 +44,7 @@ static void ConfigureCarrier(const StimMode& mode) {
 	// Negative half = 3× positive for charge balance (negScale ≈ 1/3)
 	uint32 negHalf = posHalf * 3;
 
-	BSP::waveGen.SetParameters(AWaveGen::Parameters{
+	Bsp::waveGen.SetParameters(AWaveGen::Parameters{
 		.config = AWaveGen::ConfigOption(AWaveGen::Config::NegativeEnable),
 		// No ContinueRepeat: single biphasic pulse per Start()
 		.halfWavePeriod = posHalf,
@@ -59,18 +59,18 @@ static void ConfigureCarrier(const StimMode& mode) {
 
 // === Configure timer for pulse repetition ===
 static ResultStatus ConfigurePulseTimer(iq16 frequencyHz) {
-	BSP::timer0.EnableCounter(false);
-	BSP::timer0.SetParameters({
-		.mode = TIMAdapter001::Counter::Down,
+	Bsp::timer0.EnableCounter(false);
+	Bsp::timer0.SetParameters({
+		.mode = TimAdapter001::Counter::Down,
 	});
-	pulseTimer = ITIMHelper<iq16>(BSP::timer0);
+	pulseTimer = ITimHelper<iq16>(Bsp::timer0);
 	ResultStatus status = pulseTimer.SetBaseFrequency(frequencyHz);
 	if (status != ResultStatus::ok) {
 		return status;
 	}
 
-	BSP::timer0.SetOnUpdateEvent(OnPulseTick);
-	BSP::timer0.EnableInterrupt({ TIMAdapter001::Interrupt::Update });
+	Bsp::timer0.SetOnUpdateEvent(OnPulseTick);
+	Bsp::timer0.EnableInterrupt({ TimAdapter001::Interrupt::Update });
 	NVIC_EnableIRQ(TIMER0_IRQn);
 	return ResultStatus::ok;
 }
@@ -78,9 +78,9 @@ static ResultStatus ConfigurePulseTimer(iq16 frequencyHz) {
 
 // === Enable/disable stimulation output ===
 static void EnableStimulation(bool enable) {
-	BSP::timer0.EnableCounter(enable);
+	Bsp::timer0.EnableCounter(enable);
 	if (!enable) {
-		BSP::waveGen.Stop();
+		Bsp::waveGen.Stop();
 	}
 }
 

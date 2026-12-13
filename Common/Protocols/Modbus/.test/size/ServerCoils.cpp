@@ -1,6 +1,6 @@
 #include "ProbeLink.h"
 #include <Protocols/Modbus/ModbusServer.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 
 

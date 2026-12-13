@@ -1,7 +1,7 @@
 #pragma once
 #include <Protocols/Modbus/ModbusClient.h>
 #include <Protocols/Modbus/ModbusResult.h>
-#include <Protocols/Modbus/PDU/PduCommon.h>
+#include <Protocols/Modbus/Pdu/PduCommon.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Data/RegisterMap/RegisterMapRemote.h>

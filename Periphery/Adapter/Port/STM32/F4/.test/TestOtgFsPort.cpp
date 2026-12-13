@@ -4,9 +4,9 @@
 #include <cstdio>
 
 
-static_assert(SimOtgFsFamily::EndpointCount == USBDwc2F4Limits::EndpointCount, "the simulator endpoint count differs from the F4 limits");
-static_assert(SimOtgFsFamily::FifoWords == USBDwc2F4Limits::FifoWords, "the simulator FIFO size differs from the F4 limits");
-static_assert(SimOtgFsFamily::RxFifoWords == USBDwc2F4Limits::RxFifoWords, "the simulator receive FIFO size differs from the F4 limits");
+static_assert(SimOtgFsFamily::EndpointCount == UsbDwc2F4Limits::EndpointCount, "the simulator endpoint count differs from the F4 limits");
+static_assert(SimOtgFsFamily::FifoWords == UsbDwc2F4Limits::FifoWords, "the simulator FIFO size differs from the F4 limits");
+static_assert(SimOtgFsFamily::RxFifoWords == UsbDwc2F4Limits::RxFifoWords, "the simulator receive FIFO size differs from the F4 limits");
 
 
 // Register-level cases of the F4 USB OTG FS port on the register model of SimOtgFsController.h. Each case starts from a power-up of
@@ -18,22 +18,22 @@ namespace {
 
 
 uint32 busResetCount = 0;
-USBSpeed lastBusResetSpeed = USBSpeed::Low;
+UsbSpeed lastBusResetSpeed = UsbSpeed::Low;
 uint32 errorCount = 0;
-USBDeviceAdapter::Error lastError = USBDeviceAdapter::Error::Crc;
+UsbDeviceAdapter::Error lastError = UsbDeviceAdapter::Error::Crc;
 
 
 #define EXPECT(condition) VHAL_CHECK(condition)
 #define EXPECT_EQ(actual, expected) VHAL_CHECK_EQ(actual, expected)
 
 
-void OnBusResetFree(USBSpeed speed) {
+void OnBusResetFree(UsbSpeed speed) {
 	busResetCount++;
 	lastBusResetSpeed = speed;
 }
 
 
-void OnErrorFree(USBDeviceAdapter::Error error) {
+void OnErrorFree(UsbDeviceAdapter::Error error) {
 	errorCount++;
 	lastError = error;
 }
@@ -49,16 +49,16 @@ void ServeInterrupts(SimOtgFsAdapter& adapter) {
 
 
 void BindEvents(SimOtgFsAdapter& adapter) {
-	adapter.onBusReset = Callback::Delegate<void(USBSpeed)>::Bind<&OnBusResetFree>();
-	adapter.onError = Callback::Delegate<void(USBDeviceAdapter::Error)>::Bind<&OnErrorFree>();
+	adapter.onBusReset = Callback::Delegate<void(UsbSpeed)>::Bind<&OnBusResetFree>();
+	adapter.onError = Callback::Delegate<void(UsbDeviceAdapter::Error)>::Bind<&OnErrorFree>();
 }
 
 
 void ResetCounts() {
 	busResetCount = 0;
-	lastBusResetSpeed = USBSpeed::Low;
+	lastBusResetSpeed = UsbSpeed::Low;
 	errorCount = 0;
-	lastError = USBDeviceAdapter::Error::Crc;
+	lastError = UsbDeviceAdapter::Error::Crc;
 }
 
 
@@ -66,7 +66,7 @@ void TestInitializationSequence() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT_EQ(sim.errorCount, 0);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gusbcfg) & SimOtgFsBit::GusbcfgFdmod);
 	EXPECT_EQ((sim.Peek(SimOtgFsRegister::Gusbcfg) >> 10) & 0xFU, 6);
@@ -84,7 +84,7 @@ void TestClockOffIsNotReady() {
 	sim.Reset();
 	SimOtgFsFamily::clockEnabled = false;
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::notReady);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::notReady);
 	SimOtgFsFamily::clockEnabled = true;
 }
 
@@ -94,7 +94,7 @@ void TestAhbIdleStuckIsNotReady() {
 	sim.Reset();
 	sim.ahbIdleStuck = true;
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::notReady);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::notReady);
 	sim.ahbIdleStuck = false;
 }
 
@@ -104,13 +104,13 @@ void TestEndpointCountRange() {
 	for (uint32 count : {0U, 5U}) {
 		sim.Reset();
 		SimOtgFsAdapter adapter;
-		USBDeviceAdapter::Parameters parameters;
+		UsbDeviceAdapter::Parameters parameters;
 		parameters.endpointCount = static_cast<uint8>(count);
 		EXPECT(adapter.SetParameters(parameters) == ResultStatus::invalidParameter);
 	}
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	parameters.endpointCount = 4;
 	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT_EQ(sim.errorCount, 0);
@@ -123,11 +123,11 @@ void TestSoftConnect() {
 	SimOtgFsAdapter adapter;
 	EXPECT(adapter.Connect() == ResultStatus::notReady);
 	EXPECT(adapter.Disconnect() == ResultStatus::notReady);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis) == 0);
 	EXPECT(adapter.IsConnected());
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::busy);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::busy);
 	EXPECT(adapter.Disconnect() == ResultStatus::ok);
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis);
 	EXPECT(!adapter.IsConnected());
@@ -141,12 +141,12 @@ void TestBusResetCallsOnBusResetEachTime() {
 	ResetCounts();
 	SimOtgFsAdapter adapter;
 	BindEvents(adapter);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	sim.HostBusReset();
 	ServeInterrupts(adapter);
 	EXPECT_EQ(busResetCount, 1);
-	EXPECT(lastBusResetSpeed == USBSpeed::Full);
+	EXPECT(lastBusResetSpeed == UsbSpeed::Full);
 	sim.HostBusReset();
 	ServeInterrupts(adapter);
 	EXPECT_EQ(busResetCount, 2);
@@ -160,7 +160,7 @@ void TestBusResetClearsTheAddress() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	sim.WriteRegister(SimOtgFsRegister::Dcfg, (sim.Peek(SimOtgFsRegister::Dcfg) & ~SimOtgFsBit::DcfgDad) | (9U << 4));
 	sim.HostBusReset();
 	EXPECT((sim.Peek(SimOtgFsRegister::Dcfg) & SimOtgFsBit::DcfgDad) == 0);
@@ -173,14 +173,14 @@ void TestEnumerationSpeedMustBeFullSpeed() {
 	ResetCounts();
 	SimOtgFsAdapter adapter;
 	BindEvents(adapter);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	sim.HostEnumerationDone(3);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(errorCount, 0);
 	sim.HostEnumerationDone(0);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(errorCount, 1);
-	EXPECT(lastError == USBDeviceAdapter::Error::Unknown);
+	EXPECT(lastError == UsbDeviceAdapter::Error::Unknown);
 }
 
 
@@ -200,7 +200,7 @@ void TestStartOfFrameEvents() {
 	startOfFrameCount = 0;
 	SimOtgFsAdapter adapter;
 	adapter.onStartOfFrame = Callback::Delegate<void(uint16)>::Bind<&OnStartOfFrameFree>();
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	parameters.startOfFrameEvents = true;
 	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(sim.HostSof());
@@ -220,7 +220,7 @@ void TestStartOfFrameEventsAreOffByDefault() {
 	startOfFrameCount = 0;
 	SimOtgFsAdapter adapter;
 	adapter.onStartOfFrame = Callback::Delegate<void(uint16)>::Bind<&OnStartOfFrameFree>();
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(sim.HostSof());
 	EXPECT((sim.Peek(SimOtgFsRegister::Gintmsk) & SimOtgFsBit::GintstsSof) == 0);
 	EXPECT_EQ(startOfFrameCount, 0);
@@ -232,11 +232,11 @@ void TestSetHighestEndpointNumber() {
 	sim.Reset();
 	SimOtgFsAdapter adapter;
 	EXPECT(adapter.SetHighestEndpointNumber(3) == ResultStatus::ok);
-	// The contract (USBDeviceAdapter.h, SetHighestEndpointNumber): the default ignores the call, so a value above the fixed table is
+	// The contract (UsbDeviceAdapter.h, SetHighestEndpointNumber): the default ignores the call, so a value above the fixed table is
 	// ignored and the call returns ok. OpenEndpoint still refuses such a number.
 	EXPECT(adapter.SetHighestEndpointNumber(4) == ResultStatus::ok);
 	EXPECT(adapter.SetHighestEndpointNumber(9) == ResultStatus::ok);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.SetHighestEndpointNumber(1) == ResultStatus::busy);
 }
@@ -248,9 +248,9 @@ struct SimOtgSmallFifoFamily : SimOtgFsFamily {
 };
 
 
-class SimOtgSmallFifoAdapter : public USBDwc2<SimOtgSmallFifoFamily> {
+class SimOtgSmallFifoAdapter : public UsbDwc2<SimOtgSmallFifoFamily> {
 public:
-	SimOtgSmallFifoAdapter() : USBDwc2(SimOtgFsController::RegisterBase) { }
+	SimOtgSmallFifoAdapter() : UsbDwc2(SimOtgFsController::RegisterBase) { }
 };
 
 
@@ -264,10 +264,10 @@ constexpr uint8 OutAddress(uint8 number) {
 }
 
 
-USBDeviceAdapter::EndpointConfig BulkConfig(uint8 address, uint16 size) {
-	USBDeviceAdapter::EndpointConfig config;
+UsbDeviceAdapter::EndpointConfig BulkConfig(uint8 address, uint16 size) {
+	UsbDeviceAdapter::EndpointConfig config;
 	config.address = address;
-	config.type = USBEndpointType::Bulk;
+	config.type = UsbEndpointType::Bulk;
 	config.maxPacketSize = size;
 	return config;
 }
@@ -312,7 +312,7 @@ void TestFifoLayoutAtInitialization() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Grxfsiz), 64);
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf0), (16U << 16) | 64U);
 	for (uint32 n = 0; n < 4; n++) {
@@ -326,13 +326,13 @@ void TestFifoFirstFitAndReuse() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1), (32U << 16) | 80U);
-	USBDeviceAdapter::EndpointConfig interrupt;
+	UsbDeviceAdapter::EndpointConfig interrupt;
 	interrupt.address = InAddress(2);
-	interrupt.type = USBEndpointType::Interrupt;
+	interrupt.type = UsbEndpointType::Interrupt;
 	interrupt.maxPacketSize = 16;
 	EXPECT(adapter.OpenEndpoint(interrupt) == ResultStatus::ok);
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 4), (4U << 16) | 112U);
@@ -349,7 +349,7 @@ void TestFifoOutOfMemoryChangesNothing() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgSmallFifoAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
 	const uint32 before = sim.Peek(SimOtgFsRegister::Dieptxf1 + 4);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 64)) == ResultStatus::outOfMemory);
@@ -363,28 +363,28 @@ void TestOpenRules() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(0), 64)) == ResultStatus::invalidParameter);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(4), 64)) == ResultStatus::invalidParameter);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 65)) == ResultStatus::invalidParameter);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 0)) == ResultStatus::invalidParameter);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 24)) == ResultStatus::invalidParameter);
-	USBDeviceAdapter::EndpointConfig control;
+	UsbDeviceAdapter::EndpointConfig control;
 	control.address = InAddress(1);
-	control.type = USBEndpointType::Control;
+	control.type = UsbEndpointType::Control;
 	EXPECT(adapter.OpenEndpoint(control) == ResultStatus::invalidParameter);
-	USBDeviceAdapter::EndpointConfig iso;
+	UsbDeviceAdapter::EndpointConfig iso;
 	iso.address = InAddress(1);
-	iso.type = USBEndpointType::Isochronous;
+	iso.type = UsbEndpointType::Isochronous;
 	iso.maxPacketSize = 64;
 	EXPECT(adapter.OpenEndpoint(iso) == ResultStatus::notSupported);
-	USBDeviceAdapter::EndpointConfig doubled = BulkConfig(InAddress(1), 64);
+	UsbDeviceAdapter::EndpointConfig doubled = BulkConfig(InAddress(1), 64);
 	doubled.doubleBuffer = true;
 	EXPECT(adapter.OpenEndpoint(doubled) == ResultStatus::notSupported);
 	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpUsbaep) == 0);
-	USBDeviceAdapter::EndpointConfig interruptDoubled;
+	UsbDeviceAdapter::EndpointConfig interruptDoubled;
 	interruptDoubled.address = InAddress(1);
-	interruptDoubled.type = USBEndpointType::Interrupt;
+	interruptDoubled.type = UsbEndpointType::Interrupt;
 	interruptDoubled.maxPacketSize = 16;
 	interruptDoubled.doubleBuffer = true;
 	EXPECT(adapter.OpenEndpoint(interruptDoubled) == ResultStatus::invalidParameter);
@@ -396,7 +396,7 @@ void TestCloseUnarmedInFlushesAndReleasesAtTheCall() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
 	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
 	// The initialization flushed every TX FIFO once; the close flushes this one again.
@@ -418,7 +418,7 @@ void TestCloseArmedInCompletesAtEpdisd() {
 	ResetCounts();
 	SimOtgFsAdapter adapter;
 	BindEvents(adapter);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
 	ArmInByHand(sim, 1, 64);
@@ -444,7 +444,7 @@ void TestCloseArmedOutUsesGlobalNakAndCompletesAtEpdisd() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(1), 64)) == ResultStatus::ok);
 	ArmOutByHand(sim, 1, 64);
@@ -468,7 +468,7 @@ void TestBusResetClosesEndpointsButNotEp0() {
 	sim.Reset();
 	SimOtgFsAdapter adapter;
 	BindEvents(adapter);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(1), 64)) == ResultStatus::ok);
 	sim.HostBusReset();
@@ -484,7 +484,7 @@ void TestOpenEndpointBlocksHighestEndpointNumberChange() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
 	EXPECT(adapter.SetHighestEndpointNumber(3) == ResultStatus::busy);
 	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
@@ -497,7 +497,7 @@ void TestCloseAllEndpointsKeepsEp0() {
 	sim.Reset();
 	SimOtgFsAdapter adapter;
 	BindEvents(adapter);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	sim.HostBusReset();
 	ServeInterrupts(adapter);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
@@ -519,7 +519,7 @@ struct LoggedEvent {
 
 
 std::vector<LoggedEvent> events;
-USBSetupBytes lastSetup;
+UsbSetupBytes lastSetup;
 uint32 setupCount = 0;
 uint32 statusDeviceAddress = 0xFFFF;
 
@@ -532,14 +532,14 @@ void OnTransferCompleteLogged(uint8 address, uint32 byteCount) {
 }
 
 
-void OnSetupLogged(const USBSetupBytes& setup) {
+void OnSetupLogged(const UsbSetupBytes& setup) {
 	events.push_back(LoggedEvent{2, setup.bytes[1], 0});
 	lastSetup = setup;
 	setupCount++;
 }
 
 
-void OnErrorLogged(USBDeviceAdapter::Error error) {
+void OnErrorLogged(UsbDeviceAdapter::Error error) {
 	events.push_back(LoggedEvent{3, 0, static_cast<uint32>(error)});
 	errorCount++;
 	lastError = error;
@@ -548,9 +548,9 @@ void OnErrorLogged(USBDeviceAdapter::Error error) {
 
 void BindControlEvents(SimOtgFsAdapter& adapter) {
 	adapter.onTransferComplete = Callback::Delegate<void(uint8, uint32)>::Bind<&OnTransferCompleteLogged>();
-	adapter.onSetup = Callback::Delegate<void(const USBSetupBytes&)>::Bind<&OnSetupLogged>();
-	adapter.onError = Callback::Delegate<void(USBDeviceAdapter::Error)>::Bind<&OnErrorLogged>();
-	adapter.onBusReset = Callback::Delegate<void(USBSpeed)>::Bind<&OnBusResetFree>();
+	adapter.onSetup = Callback::Delegate<void(const UsbSetupBytes&)>::Bind<&OnSetupLogged>();
+	adapter.onError = Callback::Delegate<void(UsbDeviceAdapter::Error)>::Bind<&OnErrorLogged>();
+	adapter.onBusReset = Callback::Delegate<void(UsbSpeed)>::Bind<&OnBusResetFree>();
 }
 
 
@@ -562,7 +562,7 @@ void StartControlPipe(SimOtgFsAdapter& adapter, SimOtgFsController& sim) {
 	statusDeviceAddress = 0xFFFF;
 	ResetCounts();
 	BindControlEvents(adapter);
-	adapter.SetParameters(USBDeviceAdapter::Parameters{});
+	adapter.SetParameters(UsbDeviceAdapter::Parameters{});
 	adapter.Connect();
 	sim.HostBusReset();
 	ServeInterrupts(adapter);
@@ -719,7 +719,7 @@ void TestControlOutOverflowReportsDataOverrunAndTheStoredBytes() {
 	EXPECT(sim.HostOut(0, packet) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(errorCount, 1);
-	EXPECT(lastError == USBDeviceAdapter::Error::DataOverrun);
+	EXPECT(lastError == UsbDeviceAdapter::Error::DataOverrun);
 	EXPECT(events.size() == 2 && events[0].kind == 3 && events[1].kind == 1 && events[1].value == 64);
 	EXPECT_EQ(sim.errorCount, 0);
 }
@@ -846,7 +846,7 @@ void TestFourthBackToBackSetupIsB2bstup() {
 	ServeInterrupts(adapter);
 	EXPECT_EQ(setupCount, 4);
 	EXPECT_EQ(CountEvents(3), 1);
-	EXPECT(lastError == USBDeviceAdapter::Error::Unknown);
+	EXPECT(lastError == UsbDeviceAdapter::Error::Unknown);
 	EXPECT_EQ(sim.errorCount, 0);
 }
 
@@ -871,8 +871,8 @@ void TestEp0StallAbandonsTheTransfer() {
 
 
 // Opens a bulk or interrupt endpoint of the given address, for the transfer cases.
-void OpenEndpointOf(SimOtgFsAdapter& adapter, uint8 address, USBEndpointType type, uint16 size) {
-	USBDeviceAdapter::EndpointConfig config;
+void OpenEndpointOf(SimOtgFsAdapter& adapter, uint8 address, UsbEndpointType type, uint16 size) {
+	UsbDeviceAdapter::EndpointConfig config;
 	config.address = address;
 	config.type = type;
 	config.maxPacketSize = size;
@@ -886,7 +886,7 @@ void StartDevice(SimOtgFsAdapter& adapter, SimOtgFsController& sim) {
 	events.clear();
 	ResetCounts();
 	BindControlEvents(adapter);
-	adapter.SetParameters(USBDeviceAdapter::Parameters{});
+	adapter.SetParameters(UsbDeviceAdapter::Parameters{});
 	adapter.Connect();
 	sim.HostBusReset();
 	ServeInterrupts(adapter);
@@ -907,7 +907,7 @@ void TestBulkOutArmsOnePacketPerBufferPacket() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 	std::array<uint8, 128> buffer = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 	EXPECT_EQ((sim.Peek(OutTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 2);
@@ -931,7 +931,7 @@ void TestBulkOutPacketsOfEveryLength() {
 	for (uint32 length = 1; length <= 64; length++) {
 		SimOtgFsAdapter adapter;
 		StartDevice(adapter, sim);
-		OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+		OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 		std::array<uint8, 64> buffer = {};
 		EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 		const std::vector<uint8> packet = PatternOf(length);
@@ -954,7 +954,7 @@ void TestBulkOutOverflowOfANonMultipleBuffer() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 	std::array<uint8, 100> buffer = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 	EXPECT_EQ((sim.Peek(OutTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 2);
@@ -963,7 +963,7 @@ void TestBulkOutOverflowOfANonMultipleBuffer() {
 	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(errorCount, 1);
-	EXPECT(lastError == USBDeviceAdapter::Error::DataOverrun);
+	EXPECT(lastError == UsbDeviceAdapter::Error::DataOverrun);
 	EXPECT(events.size() == 2 && events[0].kind == 3 && events[1].kind == 1 && events[1].value == 64);
 	EXPECT_EQ(sim.errorCount, 0);
 }
@@ -973,14 +973,14 @@ void TestBulkOutEmptyBufferAcceptsOnlyAZeroLengthPacket() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(2), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(2), UsbEndpointType::Bulk, 64);
 	EXPECT(adapter.StartOutTransfer(OutAddress(2), std::span<uint8>{}) == ResultStatus::ok);
 	EXPECT_EQ((sim.Peek(OutTsizOf(2)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 1);
 	const std::vector<uint8> packet(8, 0x41);
 	EXPECT(sim.HostOut(2, packet) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(errorCount, 1);
-	EXPECT(lastError == USBDeviceAdapter::Error::DataOverrun);
+	EXPECT(lastError == UsbDeviceAdapter::Error::DataOverrun);
 	EXPECT(events.size() == 2 && events[1].kind == 1 && events[1].value == 0);
 	EXPECT_EQ(sim.errorCount, 0);
 
@@ -996,7 +996,7 @@ void TestBulkInTransferLargerThanTheFifoIsFedFromTxfe() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> data = PatternOf(200);
 	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
@@ -1019,7 +1019,7 @@ void TestBulkInWholePacketsWithAZeroLengthPacket() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> data = PatternOf(128);
 	EXPECT(adapter.StartInTransfer(InAddress(1), data, true) == ResultStatus::ok);
 	// The arm counts the data packets only. The zero-length packet is armed on its own once the data has completed (RM0383, IN data
@@ -1043,7 +1043,7 @@ void TestBulkInEmptySpanSendsOneZeroLengthPacket() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(2), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(2), UsbEndpointType::Bulk, 64);
 	EXPECT(adapter.StartInTransfer(InAddress(2), std::span<const uint8>{}, true) == ResultStatus::ok);
 	EXPECT(sim.HostIn(2) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
@@ -1057,7 +1057,7 @@ void TestInterruptInUsesItsOwnPacketSize() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(3), USBEndpointType::Interrupt, 16);
+	OpenEndpointOf(adapter, InAddress(3), UsbEndpointType::Interrupt, 16);
 	const std::vector<uint8> data = PatternOf(40);
 	EXPECT(adapter.StartInTransfer(InAddress(3), data, false) == ResultStatus::ok);
 	EXPECT_EQ((sim.Peek(InTsizOf(3)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 3);
@@ -1077,8 +1077,8 @@ void TestBulkTransferRefusalsAndBusy() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> data(64, 0x51);
 	EXPECT(adapter.StartInTransfer(OutAddress(1), data, false) == ResultStatus::invalidParameter);
 	EXPECT(adapter.StartOutTransfer(InAddress(1), std::span<uint8>{}) == ResultStatus::invalidParameter);
@@ -1096,7 +1096,7 @@ void TestStallOfIdleInEndpointAnswersStallUntilCleared() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> data(64, 0x61);
 	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
@@ -1120,7 +1120,7 @@ void TestStallOfArmedInEndpointAbandonsWithoutEvent() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> data(128, 0x62);
 	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
@@ -1151,7 +1151,7 @@ void TestStallOfArmedOutEndpointUsesTheGlobalNak() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 	std::array<uint8, 128> buffer = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 	const std::vector<uint8> packet(64, 0x71);
@@ -1282,7 +1282,7 @@ void TestNoStartOfFrameWhileSuspended() {
 	startOfFrameCount = 0;
 	SimOtgFsAdapter adapter;
 	adapter.onStartOfFrame = Callback::Delegate<void(uint16)>::Bind<&OnStartOfFrameFree>();
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	parameters.startOfFrameEvents = true;
 	adapter.SetParameters(parameters);
 	sim.HostSuspend();
@@ -1306,7 +1306,7 @@ void TestSlowCoreDeviceModeWaitIsNotCappedByReadCount() {
 	sim.Reset();
 	sim.accessesPerTick = 5000;
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
 	EXPECT_EQ(sim.errorCount, 0);
 }
@@ -1320,7 +1320,7 @@ void TestSlowCoreResetAndFlushWaitsComplete() {
 	sim.resetDelayMs = 6;
 	sim.flushDelayMs = 6;
 	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
 	EXPECT_EQ(sim.errorCount, 0);
 }
@@ -1348,7 +1348,7 @@ void TestBulkInArmsBeforeItsFifoIsWritten() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	sim.WriteRegister(InTsizOf(1), 0);
 	const std::vector<uint8> bulk = PatternOf(64);
 	EXPECT(adapter.StartInTransfer(InAddress(1), bulk, false) == ResultStatus::ok);
@@ -1366,7 +1366,7 @@ void TestGonakeffStaysSetUntilCgonak() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 	std::array<uint8, 64> buffer = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
@@ -1388,7 +1388,7 @@ void TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 	std::array<uint8, 64> buffer = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
@@ -1411,8 +1411,8 @@ void TestSecondOutCloseDoesNotRequestTheGlobalNakAgain() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
-	OpenEndpointOf(adapter, OutAddress(2), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(2), UsbEndpointType::Bulk, 64);
 	std::array<uint8, 64> first = {};
 	std::array<uint8, 64> second = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), first) == ResultStatus::ok);
@@ -1437,7 +1437,7 @@ void TestClearStallCancelsAPendingHalt() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> data(128, 0x81);
 	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
@@ -1500,7 +1500,7 @@ void TestGlobalNakStatusIsPoppedByTheInterrupt() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), UsbEndpointType::Bulk, 64);
 	std::array<uint8, 64> buffer = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
@@ -1541,12 +1541,12 @@ void TestNewControlRequestAfterAnAbandonedInDataStageGetsItsOwnData() {
 
 
 // RM0383, the transfer-stop sequence: an endpoint that is closing (its disable has not completed) can be opened again, and the open
-// takes effect at that disable. The contract refuses busy only for a transfer in flight (USBDeviceAdapter.h, OpenEndpoint).
+// takes effect at that disable. The contract refuses busy only for a transfer in flight (UsbDeviceAdapter.h, OpenEndpoint).
 void TestOpenOnAClosingEndpointIsDeferredToItsDisable() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> stale(128, 0x31);
 	EXPECT(adapter.StartInTransfer(InAddress(1), stale, false) == ResultStatus::ok);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
@@ -1573,7 +1573,7 @@ void TestBusResetDisablesArmedInEndpointsBeforeFlushingThem() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> data(128, 0x33);
 	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
@@ -1596,7 +1596,7 @@ void TestDisconnectAbandonsTransfersInFlightWithoutEvents() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartDevice(adapter, sim);
-	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, InAddress(1), UsbEndpointType::Bulk, 64);
 	const std::vector<uint8> stale(128, 0x41);
 	EXPECT(adapter.StartInTransfer(InAddress(1), stale, false) == ResultStatus::ok);
 	EXPECT(adapter.Disconnect() == ResultStatus::ok);
@@ -1620,13 +1620,13 @@ void TestHighSpeedIsNotSupported() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
 	SimOtgFsAdapter adapter;
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	parameters.highSpeed = true;
 	EXPECT(adapter.SetParameters(parameters) == ResultStatus::notSupported);
 	EXPECT(!adapter.GetParameters().highSpeed);
 	EXPECT(!adapter.IsConnected());
 	EXPECT_EQ(sim.errorCount, 0);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT_EQ(sim.errorCount, 0);
 }
 

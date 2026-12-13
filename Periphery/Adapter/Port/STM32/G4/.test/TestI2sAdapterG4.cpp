@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4I2sSim.h>
-#include <Adapter/Port/STM32/G4/I2SAdapterG4.h>
+#include <Adapter/Port/STM32/G4/I2sAdapterG4.h>
 #include <cstdio>
 
 
@@ -40,9 +40,9 @@ constexpr uint32 BusClockHz = 48000000;
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class I2sStateProbe: public I2SAdapterG4 {
+class I2sStateProbe: public I2sAdapterG4 {
 public:
-	I2sStateProbe(SPI_TypeDef *i2s): I2SAdapterG4(i2s, BusClockHz) { }
+	I2sStateProbe(SPI_TypeDef *i2s): I2sAdapterG4(i2s, BusClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -61,8 +61,8 @@ void ResetSimulation() {
 }
 
 
-I2SAdapterG4::Parameters DefaultParameters() {
-	return I2SAdapterG4::Parameters();
+I2sAdapterG4::Parameters DefaultParameters() {
+	return I2sAdapterG4::Parameters();
 }
 
 
@@ -181,7 +181,7 @@ void TestDeinitializationAbortsPendingTransfer() {
 void TestDestructorResetsOnlyInitializedInstance() {
 	ResetSimulation();
 	{
-		I2SAdapterG4 i2s(SPI2, BusClockHz);
+		I2sAdapterG4 i2s(SPI2, BusClockHz);
 		EXPECT(i2s.SetParameters(DefaultParameters()) == ResultStatus::ok);
 		simI2sDeInitCalls.clear();
 	}
@@ -190,7 +190,7 @@ void TestDestructorResetsOnlyInitializedInstance() {
 
 	simI2sDeInitCalls.clear();
 	{
-		I2SAdapterG4 never(SPI3, BusClockHz);
+		I2sAdapterG4 never(SPI3, BusClockHz);
 	}
 	EXPECT(simI2sDeInitCalls.empty());
 }

@@ -24,7 +24,7 @@ public:
 	std::chrono::milliseconds multiClickGap{300};        // Max gap between multi-clicks
 
 private:
-	// Each event holds up to MaxSequences clicks (EventDefault is Event<8>), so this bounds the distinct clicks
+	// Each event holds up to MaxSequences clicks (EventDefault is ButtonEvent<8>), so this bounds the distinct clicks
 	using UpdatedClicks = std::array<ClickDefault*, MaxClicks + MaxEvents * 8>;
 
 	std::array<EventDefault*, MaxEvents> events;

@@ -1,6 +1,6 @@
 #include <Stm32G4RtcSim.h>
 #include <VHAL.h>
-#include <Adapter/Port/STM32/G4/RTCAdapterG4.h>
+#include <Adapter/Port/STM32/G4/RtcAdapterG4.h>
 #include <cstdio>
 #include <vector>
 
@@ -36,9 +36,9 @@ constexpr uint32 WritableBits = SimIcsrAlrawf | SimIcsrAlrbwf | SimIcsrWutwf;
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class RtcStateProbe: public RTCAdapterG4 {
+class RtcStateProbe: public RtcAdapterG4 {
 public:
-	RtcStateProbe(RTC_TypeDef *rtc): RTCAdapterG4(rtc, RtcClockHz) { }
+	RtcStateProbe(RTC_TypeDef *rtc): RtcAdapterG4(rtc, RtcClockHz) { }
 
 	IAdapter::PeripheryState State() const {
 		return peripheryState;
@@ -68,12 +68,12 @@ void ResetRegisters(RTC_TypeDef& rtc) {
 
 
 void Bind(RtcStateProbe& rtc) {
-	EXPECT(rtc.SetParameters(RTCAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetParameters(RtcAdapterG4::Parameters{}) == ResultStatus::ok);
 }
 
 
-RTCAdapterG4::Alarm MorningAlarm() {
-	RTCAdapterG4::Alarm alarm;
+RtcAdapterG4::Alarm MorningAlarm() {
+	RtcAdapterG4::Alarm alarm;
 	alarm.time.hours = 7;
 	alarm.time.minutes = 30;
 	alarm.time.seconds = 0;
@@ -146,7 +146,7 @@ void TestOperationsRefusedUntilSetParameters() {
 	RTC_TypeDef before = rtc;
 	uint32 backupBefore = simTamp.BKP0R;
 
-	EXPECT(adapter.SetDateTime(RTCAdapterG4::DateTime{}) == ResultStatus::noInit);
+	EXPECT(adapter.SetDateTime(RtcAdapterG4::DateTime{}) == ResultStatus::noInit);
 	EXPECT(adapter.GetDateTime().IsErr());
 	EXPECT(adapter.GetDateTime().Error() == ResultStatus::noInit);
 	EXPECT(adapter.SetAlarm(0, MorningAlarm()) == ResultStatus::noInit);

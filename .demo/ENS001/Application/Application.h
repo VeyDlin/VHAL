@@ -1,9 +1,9 @@
 #pragma once
-#include <BSP.h>
+#include <Bsp.h>
 // #include "DemoBlink/DemoBlink.h"
-// #include "DemoUART/DemoUART.h"
+// #include "DemoUart/DemoUart.h"
 // #include "DemoWaveGen/DemoWaveGen.h"
-// #include "DemoBoostADC/DemoBoostADC.h"
+// #include "DemoBoostAdc/DemoBoostAdc.h"
 #include "DemoStim/DemoStim.h"
 #include "DemoStim/Modes/AnxietyModes.h"
 
@@ -13,9 +13,9 @@ public:
 	static void Init() {
 		// Uncomment the desired demo:
 		// DemoBlink::Run();
-		// DemoUART::Run();
+		// DemoUart::Run();
 		// DemoWaveGen::Run();
-		// DemoBoostADC::Run();
+		// DemoBoostAdc::Run();
 		DemoStim::Run(StimModes::Anxiety::HrvOptimal);
 
 		while (true);

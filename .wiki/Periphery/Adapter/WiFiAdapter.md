@@ -40,7 +40,7 @@ struct StationConfig {
     const char *ssid = nullptr;
     const char *password = nullptr;
     const MacAddress *bssid = nullptr;
-    Security minSecurity = Security::WPA2;
+    Security minSecurity = Security::Wpa2;
 };
 ```
 
@@ -178,7 +178,7 @@ The events are raised by the ESP32 port. See [ESP32 Port](#esp32-port) for the d
 
 ## ESP32 Port
 
-`AWIFI` is `WiFiAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/WiFiAdapterESP.h`), built on the ESP-IDF `esp_wifi` driver. The chip has one radio, so the application holds one instance. Enabled by `#define VHAL_ESP32_WIFI`.
+`AWifi` is `WiFiAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/WiFiAdapterESP.h`), built on the ESP-IDF `esp_wifi` driver. The chip has one radio, so the application holds one instance. Enabled by `#define VHAL_ESP32_WIFI`.
 
 Header: `#include <Adapter/Port/ESP32/Common/WiFiAdapterESP.h>`
 
@@ -308,14 +308,14 @@ ESP-IDF itself allocates one 20-byte block on each of the first 40 or so station
 ## BSP Configuration Example
 
 ```cpp
-// BSP.h
-class BSP {
+// Bsp.h
+class Bsp {
 public:
-    static AWIFI wifi;
+    static AWifi wifi;
 };
 
-// BSP.cpp
-AWIFI BSP::wifi;
+// Bsp.cpp
+AWifi Bsp::wifi;
 ```
 
 ## Usage Example
@@ -331,22 +331,22 @@ Join a network from a `ThreadStatic` task, then scan. `Connect()` blocks, so it 
 class WifiTask : public ThreadStatic<4096> {
 public:
     void Execute() override {
-        BSP::wifi.SetParameters({
-            .powerSave = AWIFI::PowerSave::Minimum,
+        Bsp::wifi.SetParameters({
+            .powerSave = AWifi::PowerSave::Minimum,
             .hostname = "sensor-1"
         });
 
-        AWIFI::StationConfig config = {
+        AWifi::StationConfig config = {
             .ssid = "HomeNet",
             .password = "correct-horse-battery"
         };
 
-        if (BSP::wifi.Connect(config) != ResultStatus::ok) {
-            // Check BSP::wifi.GetLastDisconnectReason() and retry later
+        if (Bsp::wifi.Connect(config) != ResultStatus::ok) {
+            // Check Bsp::wifi.GetLastDisconnectReason() and retry later
             return;
         }
 
-        Result<uint16> count = BSP::wifi.Scan([](const AWIFI::AccessPointInfo& info) {
+        Result<uint16> count = Bsp::wifi.Scan([](const AWifi::AccessPointInfo& info) {
             // info.ssid, info.rssi (dBm), info.channel, info.security
         });
 

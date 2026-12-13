@@ -15,7 +15,7 @@ bool ready = WaitFor([this]() -> bool {
 
 bool replied = WaitForYield([this]() -> bool {
     return done;
-}, 2000); // the same, but other tasks run between the polls when an RTOS hook is set
+}, 2000); // the same, but other tasks run between the polls when an Rtos hook is set
 ```
 
 ## Signature
@@ -38,7 +38,7 @@ bool WaitForYield(Pred&& pred, uint32 ms);
 
 | Function | Between two polls | Used by |
 |---|---|---|
-| `WaitFor` | polls back to back, never yields, never calls the RTOS hook | `I2CAdapter::Await`: a transfer ends within microseconds, so it must not wait in 1 ms steps |
+| `WaitFor` | polls back to back, never yields, never calls the RTOS hook | `I2cAdapter::Await`: a transfer ends within microseconds, so it must not wait in 1 ms steps |
 | `WaitForYield` | calls `System::DelayMs(1)` when `System::rtosDelayMsHandle` is set; with no hook, polls back to back | `AtClient::AwaitDone` (the AT client's Await) and `Requests::WaitAwaited` (the VUB Requests await): a reply can take milliseconds |
 
 ## Behaviour
@@ -60,4 +60,4 @@ The millisecond clock must move while the wait runs. Do not call `WaitFor` or `W
 ## History
 
 - `WaitCondition` (`WaitCondition::WaitFor<NoYield|RtosYield>`, `Utilities/WaitCondition/WaitCondition.h`) is removed. It returned `ResultStatus`, counted its timeout in `TickHandler` periods read through the 32-bit `GetTick32()`, and chose the yield by a policy type. Its `NoYield` policy is `WaitFor`, and its `RtosYield` policy is `WaitForYield`. Both return `bool` and count milliseconds from the 64-bit `GetMs()`.
-- `Trigger` and `EdgeTrigger` are removed; the latch `Trigger` had is `Latch`, see [Latch](../Latch/README.md).
+- `Trigger` and `EdgeTrigger` are removed; the latch `Trigger` had is `Latch`, see [Latch](../Latch/Readme.md).

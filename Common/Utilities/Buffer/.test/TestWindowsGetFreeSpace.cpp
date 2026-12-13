@@ -8,7 +8,7 @@
 
 #include <VHAL.h>
 #include <VhalCheck.h>
-#include <Protocols/VUB/Storage.h>
+#include <Protocols/Vub/TimedRing.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
 
@@ -26,7 +26,7 @@ void RingFreeSpaceAfterWindows() {
 
 // The timed ring of four bytes has the same count of free slots, and its push takes a byte and its stamp.
 void TimedRingFreeSpaceAfterWindows() {
-	VUB::TimedRing<4> ring;
+	Vub::TimedRing<4> ring;
 	VHAL_CHECK_EQ(ring.GetFreeSpace(), static_cast<uint16>(4));
 	VHAL_CHECK(ring.Push(static_cast<uint8>(1), 0) == ResultStatus::ok);
 	VHAL_CHECK_EQ(ring.GetFreeSpace(), static_cast<uint16>(3));

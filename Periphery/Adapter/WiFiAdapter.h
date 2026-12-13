@@ -20,7 +20,7 @@ public:
 	static constexpr uint8 minPasswordLength = 8;
 
 	enum class Interface { Station, AccessPoint };
-	enum class Security { Open, WEP, WPA, WPA2, WPA2WPA3, WPA3, Enterprise, Unknown };
+	enum class Security { Open, Wep, Wpa, Wpa2, Wpa2Wpa3, Wpa3, Enterprise, Unknown };
 	enum class PowerSave { None, Minimum, Maximum };
 
 	// Station state. Linked: associated with the access point. Ready: the station also has an IP address.
@@ -44,7 +44,7 @@ public:
 		const char *password = nullptr;			// nullptr or "" joins an open network
 		const MacAddress *bssid = nullptr;		// Set to join one specific access point
 		// Weakest security accepted when a password is given; it is ignored for an open network.
-		Security minSecurity = Security::WPA2;
+		Security minSecurity = Security::Wpa2;
 	};
 
 	struct AccessPointConfig {

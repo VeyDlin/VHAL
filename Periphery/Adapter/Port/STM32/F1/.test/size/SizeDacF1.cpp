@@ -5,28 +5,28 @@
 #include <stm32f1xx.h>
 #include <VHALConfig.h>
 #include <Adapter/Port/STM32/Platform.h>
-#include <Adapter/Port/STM32/F1/DACAdapterF1.h>
+#include <Adapter/Port/STM32/F1/DacAdapterF1.h>
 
 
 namespace {
 
 
-DACAdapterF1 dac1(DAC, 1);
-DACAdapterF1 dac2(DAC, 2);
-ADMA dma(DMA2, 3);
+DacAdapterF1 dac1(DAC, 1);
+DacAdapterF1 dac2(DAC, 2);
+ADma dma(DMA2, 3);
 
 
 }
 
 
 ResultStatus SizeDacF1Probe() {
-	DACAdapterF1::Parameters parameters;
-	parameters.triggerSource = DACAdapterF1::TriggerSource::Timer8Trigger;
-	parameters.outputBuffer = DACAdapterF1::OutputBuffer::Disable;
+	DacAdapterF1::Parameters parameters;
+	parameters.triggerSource = DacAdapterF1::TriggerSource::Timer8Trigger;
+	parameters.outputBuffer = DacAdapterF1::OutputBuffer::Disable;
 	dac1.SetParameters(parameters);
 
-	parameters.triggerSource = DACAdapterF1::TriggerSource::Software;
-	parameters.outputBuffer = DACAdapterF1::OutputBuffer::Enable;
+	parameters.triggerSource = DacAdapterF1::TriggerSource::Software;
+	parameters.outputBuffer = DacAdapterF1::OutputBuffer::Enable;
 	dac2.SetParameters(parameters);
 
 	ResultStatus status = dac1.Write(0x800);
@@ -34,22 +34,22 @@ ResultStatus SizeDacF1Probe() {
 	status = dac1.Disable();
 	dac1.EnableTrigger();
 	dac1.DisableTrigger();
-	dac1.EnableDMARequest();
-	dac1.DisableDMARequest();
+	dac1.EnableDmaRequest();
+	dac1.DisableDmaRequest();
 	dac1.IrqHandler();
 
-	ADMA::Parameters dmaParameters;
-	dmaParameters.peripheral = ADMA::Peripheral::DacChannel1;
-	dmaParameters.direction = ADMA::Direction::MemoryToPeripheral;
-	dmaParameters.addressMode = ADMA::AddressMode::IncrementingToFixed;
+	ADma::Parameters dmaParameters;
+	dmaParameters.peripheral = ADma::Peripheral::DacChannel1;
+	dmaParameters.direction = ADma::Direction::MemoryToPeripheral;
+	dmaParameters.addressMode = ADma::AddressMode::IncrementingToFixed;
 	dmaParameters.circularMode = true;
-	dmaParameters.dataWidth = ADMA::DataWidth::B16;
+	dmaParameters.dataWidth = ADma::DataWidth::B16;
 	status = dma.SetParameters(dmaParameters);
-	dac1.SetDMA(&dma);
+	dac1.SetDma(&dma);
 
 	uint16 samples[4] = { 0x100, 0x200, 0x300, 0x400 };
 	status = dac1.WriteContinuous(samples, 4);
-	status = dac1.StopDMA();
+	status = dac1.StopDma();
 	dac1.SetOnError(nullptr);
 
 	return status;

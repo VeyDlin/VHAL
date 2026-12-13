@@ -6,7 +6,7 @@ configuration is built with `SmithBuilder<T>`, and the controller is a `PID::Con
 
 ```cpp
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 ```
 
 ## Model and equations
@@ -15,8 +15,8 @@ The control period is one unit of time, and every quantity is per tick `k`. `y(k
 output, and `ymd(k)` the model output `nominalDelay` periods earlier. The predictor computes:
 
 ```
-yp(k)  = ym(k) + (y(k) - ymd(k))     the feedback of the PID
-u(k)   = PID(r(k), yp(k))            the command, the PID's output
+yp(k)  = ym(k) + (y(k) - ymd(k))     the feedback of the Pid
+u(k)   = Pid(r(k), yp(k))            the command, the Pid's output
 ym(k+1) from u(k)                    the model advanced with the command
 push ym(k) into the delay line
 ```
@@ -59,10 +59,10 @@ The smallest is a first-order model with a delay of four periods, and a proporti
 
 ```cpp
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 
-using Smallest = Control::SmithPredictor<PID::Controller<+[] {
-	return PID::Builder<float>()
+using Smallest = Control::SmithPredictor<Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
 }>, +[] {
@@ -78,10 +78,10 @@ smallest also has):
 
 ```cpp
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 
-using Largest = Control::SmithPredictor<PID::Controller<+[] {
-	return PID::Builder<float>()
+using Largest = Control::SmithPredictor<Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.5f)
 		.FixedRate(10);
@@ -113,10 +113,10 @@ Once per tick, the reference is set when it changes, and `Resolve` takes the mea
 
 ```cpp
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 
-using Loop = Control::SmithPredictor<PID::Controller<+[] {
-	return PID::Builder<float>()
+using Loop = Control::SmithPredictor<Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.5f)
 		.FixedRate(10);
@@ -139,11 +139,11 @@ float Tick(Loop& smith, float reference, float measurement) {
 
 ```cpp
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using Loop = Control::SmithPredictor<PID::Controller<+[] {
-	return PID::Builder<float>()
+using Loop = Control::SmithPredictor<Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
 }>, +[] {

@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the G4 ADC for the host tests. It has the LL functions and constants that ADCAdapterG4.h reaches, and
+// Register model of the G4 ADC for the host tests. It has the LL functions and constants that AdcAdapterG4.h reaches, and
 // nothing else. The register fields the tests read or write hold the RM0440 bit positions: the injected sequence (JSQR), the
 // injected data (JDR1 to JDR4), the trigger fields, the interrupt enables, the flags and the watchdog thresholds. Every other
 // constant is zero, because no path under test reads it. The clock comes from the shared F4 host shim, which the test

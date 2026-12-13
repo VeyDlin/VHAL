@@ -6,30 +6,30 @@
 	#include "CMSDK_CM0.h"
 	#define assert_param(expr) ((void)0U)
 
-	#include <Adapter/Port/ENS/001/GPIOAdapter001.h>
+	#include <Adapter/Port/ENS/001/GpioAdapter001.h>
 
 	#ifdef VHAL_ENS_001_UART
-		#include <Adapter/Port/ENS/001/UARTAdapter001.h>
+		#include <Adapter/Port/ENS/001/UartAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_SPI
-		#include <Adapter/Port/ENS/001/SPIAdapter001.h>
+		#include <Adapter/Port/ENS/001/SpiAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_I2C
-		#include <Adapter/Port/ENS/001/I2CAdapter001.h>
+		#include <Adapter/Port/ENS/001/I2cAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_TIM
-		#include <Adapter/Port/ENS/001/TIMAdapter001.h>
+		#include <Adapter/Port/ENS/001/TimAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_ADC
-		#include <Adapter/Port/ENS/001/ADCAdapter001.h>
+		#include <Adapter/Port/ENS/001/AdcAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_IWDG
-		#include <Adapter/Port/ENS/001/IWDGAdapter001.h>
+		#include <Adapter/Port/ENS/001/IwdgAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_WAVEGEN
@@ -41,19 +41,19 @@
 	#endif
 
 	#ifdef VHAL_ENS_001_FLASH
-		#include <Adapter/Port/ENS/001/FLASHAdapter001.h>
+		#include <Adapter/Port/ENS/001/FlashAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_COMP
-		#include <Adapter/Port/ENS/001/COMPAdapter001.h>
+		#include <Adapter/Port/ENS/001/CompAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_PGA
-		#include <Adapter/Port/ENS/001/PGAAdapter001.h>
+		#include <Adapter/Port/ENS/001/PgaAdapter001.h>
 	#endif
 
 	#ifdef VHAL_ENS_001_PMU
-		#include <Adapter/Port/ENS/001/PMUAdapter001.h>
+		#include <Adapter/Port/ENS/001/PmuAdapter001.h>
 	#endif
 
 #else

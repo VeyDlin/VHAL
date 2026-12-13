@@ -1,5 +1,5 @@
-// COBS framing of the VUB stack (Cheshire and Baker), as the C++ framing has it: Protocols/VUB/Framing/Cobs.h, on the shared codec
-// Utilities/Encoding/COBS/Cobs.h. A frame is the encoded packet and a zero delimiter. The packet holds no zero, so a zero ends a frame.
+// COBS framing of the VUB stack (Cheshire and Baker), as the C++ framing has it: Protocols/Vub/Framing/Cobs.h, on the shared codec
+// Utilities/Encoding/Cobs/Cobs.h. A frame is the encoded packet and a zero delimiter. The packet holds no zero, so a zero ends a frame.
 // The framing has no check of its own: the CRC of the transform (crc16.ts) does that.
 
 

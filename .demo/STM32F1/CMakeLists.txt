@@ -46,10 +46,10 @@ include(${VHAL_DIR}/vhal.cmake)
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application/DemoUartConsole
     INCLUDES
-        BSP
+        Bsp
         Application
 )
 

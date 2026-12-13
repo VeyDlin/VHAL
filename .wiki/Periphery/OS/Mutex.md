@@ -57,8 +57,8 @@ class SensorTask: public OS::ThreadStatic<256> {
     void Execute() override {
         while (true) {
             if (spiBusMutex.Lock(Mutex::waitForEver)) {
-                BSP::spi.WriteArray(cmd, sizeof(cmd));
-                BSP::spi.ReadArray(data, sizeof(data));
+                Bsp::spi.WriteArray(cmd, sizeof(cmd));
+                Bsp::spi.ReadArray(data, sizeof(data));
                 spiBusMutex.UnLock();
             }
             Sleep(100ms);
@@ -70,7 +70,7 @@ class DisplayTask: public OS::ThreadStatic<256> {
     void Execute() override {
         while (true) {
             if (spiBusMutex.Lock(Mutex::waitForEver)) {
-                BSP::spi.WriteArray(frameBuffer, sizeof(frameBuffer));
+                Bsp::spi.WriteArray(frameBuffer, sizeof(frameBuffer));
                 spiBusMutex.UnLock();
             }
             Sleep(16ms); // ~60 FPS

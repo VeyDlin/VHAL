@@ -68,7 +68,7 @@ template<std::floating_point T>
 class MagneticSensor;
 
 template<std::floating_point T>
-class CurrentSense;
+class CurrentSensor;
 
 template<std::floating_point T, std::size_t Depth>
 class FirstOrderThermal;
@@ -510,30 +510,30 @@ public:
 	}
 
 
-	constexpr PlantChainBuilder OffsetA(T value) const requires (ChainType::template Count<CurrentSense<T>>() == 1) {
+	constexpr PlantChainBuilder OffsetA(T value) const requires (ChainType::template Count<CurrentSensor<T>>() == 1) {
 		PlantChainBuilder result(*this);
-		result.blocks.template Get<CurrentSense<T>>().SetOffsetA(value);
+		result.blocks.template Get<CurrentSensor<T>>().SetOffsetA(value);
 		return result;
 	}
 
 
-	constexpr PlantChainBuilder OffsetB(T value) const requires (ChainType::template Count<CurrentSense<T>>() == 1) {
+	constexpr PlantChainBuilder OffsetB(T value) const requires (ChainType::template Count<CurrentSensor<T>>() == 1) {
 		PlantChainBuilder result(*this);
-		result.blocks.template Get<CurrentSense<T>>().SetOffsetB(value);
+		result.blocks.template Get<CurrentSensor<T>>().SetOffsetB(value);
 		return result;
 	}
 
 
-	constexpr PlantChainBuilder OffsetC(T value) const requires (ChainType::template Count<CurrentSense<T>>() == 1) {
+	constexpr PlantChainBuilder OffsetC(T value) const requires (ChainType::template Count<CurrentSensor<T>>() == 1) {
 		PlantChainBuilder result(*this);
-		result.blocks.template Get<CurrentSense<T>>().SetOffsetC(value);
+		result.blocks.template Get<CurrentSensor<T>>().SetOffsetC(value);
 		return result;
 	}
 
 
-	constexpr PlantChainBuilder GainError(T value) const requires (ChainType::template Count<CurrentSense<T>>() == 1) {
+	constexpr PlantChainBuilder GainError(T value) const requires (ChainType::template Count<CurrentSensor<T>>() == 1) {
 		PlantChainBuilder result(*this);
-		result.blocks.template Get<CurrentSense<T>>().SetGainError(value);
+		result.blocks.template Get<CurrentSensor<T>>().SetGainError(value);
 		return result;
 	}
 
@@ -611,7 +611,7 @@ public:
 	static constexpr std::size_t inverterCount = Chain::template Count<Simulation::Inverter<Real>>();
 	static constexpr std::size_t encoderCount = Chain::template Count<Simulation::Encoder<Real>>();
 	static constexpr std::size_t magneticCount = Chain::template Count<Simulation::MagneticSensor<Real>>();
-	static constexpr std::size_t senseCount = Chain::template Count<Simulation::CurrentSense<Real>>();
+	static constexpr std::size_t senseCount = Chain::template Count<Simulation::CurrentSensor<Real>>();
 	static constexpr std::size_t pmsmCount = Chain::template Count<Simulation::Pmsm<Real>>();
 	static constexpr std::size_t thermalCount = ThermalOf<Chain>::count;
 
@@ -670,8 +670,8 @@ public:
 
 
 	// The phase-current sense of the chain. It exists only when the chain has a CurrentSense.
-	Simulation::CurrentSense<Real>& CurrentSenseBlock() requires (senseCount == 1) {
-		return chain.template Get<Simulation::CurrentSense<Real>>();
+	Simulation::CurrentSensor<Real>& CurrentSenseBlock() requires (senseCount == 1) {
+		return chain.template Get<Simulation::CurrentSensor<Real>>();
 	}
 
 

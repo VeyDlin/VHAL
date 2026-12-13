@@ -11,8 +11,7 @@
 #define FL_STATUS(actual, expected) ::FlashLogScenario::ExpectStatus((actual), (expected), #actual, __FILE__, __LINE__)
 
 
-// The single-record scenarios of the flash logs. TestFlashLog.cpp runs them on FlashLog, and TestFlashGroupLog.cpp runs them on
-// FlashGroupLog: both take the same single-record calls and write the same bytes for them. The scenarios cut the power at every byte of
+// The single-record scenarios of the flash group log. TestFlashGroupLog.cpp runs them on FlashGroupLog. The scenarios cut the power at every byte of
 // a sequence of writes and removes, on both rewrite rules, three write units (1, 8 and 16) and two or three erase units. After each cut
 // and reboot, every key reads its old value or its new one, and the log still takes a write. The other scenarios cover the recovery of a
 // damaged record, the refusals of the configuration, the reserved keys and the payload bounds, and the filled log.

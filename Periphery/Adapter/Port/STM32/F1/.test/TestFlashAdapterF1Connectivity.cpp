@@ -1,7 +1,7 @@
 #define STM32F107xC
 #include <VHAL.h>
 #include <Stm32F1FlashSim.h>
-#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>
 #include <cstdio>
 
 
@@ -33,8 +33,8 @@ constexpr uint32 PageBytes = 2048;
 void TestPageGeometry() {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 256;
-	FLASHAdapterF1 adapter;
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1 adapter;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = static_cast<uint32>(FLASH_BASE) + 256 * Kb;
 	adapter.SetParameters(parameters);
@@ -42,7 +42,7 @@ void TestPageGeometry() {
 	CL_EQ(adapter.GetSectorSize(0), PageBytes);
 	CL_EQ(adapter.GetSectorStart(127), FLASH_BASE + 127 * PageBytes);
 	CL_EQ(adapter.GetSectorNumber(FLASH_BASE + 256 * Kb - 1), 127);
-	CL_EQ(adapter.GetSectorNumber(FLASH_BASE + 256 * Kb), FLASHAdapterF1::NoSector);
+	CL_EQ(adapter.GetSectorNumber(FLASH_BASE + 256 * Kb), FlashAdapterF1::NoSector);
 }
 
 

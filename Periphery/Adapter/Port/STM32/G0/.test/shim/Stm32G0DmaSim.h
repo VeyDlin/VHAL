@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 DMA1 controller and of the DMAMUX request of each of its channels, for the host tests (RM0444, the DMA
-// and DMAMUX sections). It has the LL functions, request names and register bits that DMAAdapterG0.h reaches, and nothing else.
+// and DMAMUX sections). It has the LL functions, request names and register bits that DmaAdapterG0.h reaches, and nothing else.
 // Each channel keeps its CCR, CNDTR, CPAR and CMAR, its request in DMAMUX, and its flags in ISR (GIF, TCIF, HTIF, TEIF in four
 // bits per channel, as on the part). LL_DMA_DeInit with a channel resets that channel's registers, request and flags only, and
 // LL_DMA_CHANNEL_ALL, which resets the whole controller, is counted, so a test sees that the adapter never calls it.
@@ -62,7 +62,7 @@ typedef enum {
 #define LL_DMA_PRIORITY_VERYHIGH            DMA_CCR_PL
 
 
-// The DMAMUX request names that DMAAdapterG0.h names without a feature guard, with the vendor values.
+// The DMAMUX request names that DmaAdapterG0.h names without a feature guard, with the vendor values.
 #define LL_DMAMUX_REQ_MEM2MEM       0x00000000U
 #define LL_DMAMUX_REQ_GENERATOR0    0x00000001U
 #define LL_DMAMUX_REQ_GENERATOR1    0x00000002U

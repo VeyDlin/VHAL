@@ -59,7 +59,7 @@ void TestDeinitializationOrder() {
 		EspStubLog("hook:after");
 		return ResultStatus::ok;
 	};
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	espStubCallLog.clear();
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
@@ -77,7 +77,7 @@ void TestDeinitializationOrder() {
 void TestDeinitializationFailureKeepsResources() {
 	ResetCase();
 	SimDwc2P4Adapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	espStubFailCall = "esp_intr_free";
 	EXPECT(adapter.Deinitialization() == ResultStatus::unknownError);
@@ -94,7 +94,7 @@ void TestDeinitializationFailureKeepsResources() {
 void TestPhyDeleteFailureKeepsThePhy() {
 	ResetCase();
 	SimDwc2P4Adapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	espStubFailCall = "usb_del_phy";
 	EXPECT(adapter.Deinitialization() == ResultStatus::unknownError);
 	EXPECT(SimDwc2P4Family::phyHandle != nullptr);
@@ -109,7 +109,7 @@ void TestDestructorDeinitializes() {
 	ResetCase();
 	{
 		SimDwc2P4Adapter adapter;
-		EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+		EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	}
 
 	EXPECT(CallsAre({ "usb_new_phy", "esp_intr_alloc", "esp_intr_enable", "esp_intr_free", "usb_del_phy" }));
@@ -122,7 +122,7 @@ void TestDeinitializationDisconnectsFirst() {
 	ResetCase();
 	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
 	SimDwc2P4Adapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.IsConnected());
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
@@ -136,12 +136,12 @@ void TestDeinitializationDisconnectsFirst() {
 void TestOperationsRefusedAfterDeinitialization() {
 	ResetCase();
 	SimDwc2P4Adapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::noInit);
 	EXPECT(adapter.Disconnect() == ResultStatus::noInit);
 	EXPECT(adapter.SetAddress(5) == ResultStatus::noInit);
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 }
 

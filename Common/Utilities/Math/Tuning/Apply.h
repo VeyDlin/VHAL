@@ -49,7 +49,7 @@ ResultStatus ApplyGains(Controller& controller, const Gains<RealType, Shape>& ga
 		static_assert(HasIntegral<Controller, RealType>,
 			"ApplyGains: a PI or PID rule needs the integral module of the controller");
 	}
-	if constexpr (Shape == Form::PID) {
+	if constexpr (Shape == Form::Pid) {
 		static_assert(HasDerivative<Controller, RealType>,
 			"ApplyGains: a PID rule needs the derivative module of the controller: a PI controller takes the PI rules");
 	}
@@ -60,7 +60,7 @@ ResultStatus ApplyGains(Controller& controller, const Gains<RealType, Shape>& ga
 	if constexpr (Shape != Form::P) {
 		integral = gains.integral;
 	}
-	if constexpr (Shape == Form::PID) {
+	if constexpr (Shape == Form::Pid) {
 		derivative = gains.derivative;
 	}
 

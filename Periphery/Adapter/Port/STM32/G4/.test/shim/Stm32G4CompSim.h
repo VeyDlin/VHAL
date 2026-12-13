@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the G4 comparator for the host tests. It has the LL functions and constants that COMPAdapterG4.h reaches, and
+// Register model of the G4 comparator for the host tests. It has the LL functions and constants that CompAdapterG4.h reaches, and
 // nothing else. The comparator control register keeps the enable bit and the lock bit, and LL_COMP_DeInit() refuses while the
 // lock bit is set, as the vendor function does. The EXTI lines are modelled as the interrupt, event, trigger and pending
 // registers of the two banks. The option constants are the shim's own codes: the tests check which instance and which bits

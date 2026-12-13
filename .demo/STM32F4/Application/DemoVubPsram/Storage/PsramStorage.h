@@ -1,5 +1,5 @@
 #pragma once
-#include <Drivers/Memory/PSRAM/SpiPsram.h>
+#include <Drivers/Memory/Psram/SpiPsram.h>
 #include <Utilities/Result/ResultStatus.h>
 
 

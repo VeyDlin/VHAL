@@ -1,7 +1,7 @@
 #define STM32F103xB
 #include <VHAL.h>
 #include <Stm32F1FlashSim.h>
-#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>
 #include <cstdio>
 
 
@@ -40,10 +40,10 @@ constexpr uint32 Kb = 1024;
 
 
 // The 64 KB part of the medium density, with the region of the whole flash, and the control register unlocked by the keys.
-void BindAndUnlock(FLASHAdapterF1& adapter) {
+void BindAndUnlock(FlashAdapterF1& adapter) {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 64;
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = static_cast<uint32>(FLASH_BASE) + 64 * Kb;
 	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
@@ -54,7 +54,7 @@ void BindAndUnlock(FLASHAdapterF1& adapter) {
 
 // The call locks the control register and keeps the wait states and the caches exactly as they were.
 void TestDeinitializationLocksControlAndKeepsWaitStates() {
-	FLASHAdapterF1 adapter(FLASH);
+	FlashAdapterF1 adapter(FLASH);
 	BindAndUnlock(adapter);
 	FakeFlashRegisters.ACR = 0x00000032U;
 	uint32 acrBefore = FakeFlashRegisters.ACR;
@@ -68,7 +68,7 @@ void TestDeinitializationLocksControlAndKeepsWaitStates() {
 
 // An operation that is still running is not stopped: the call returns busy and the control register stays as it was.
 void TestBusyOperationLeavesEverythingAsItWas() {
-	FLASHAdapterF1 adapter(FLASH);
+	FlashAdapterF1 adapter(FLASH);
 	BindAndUnlock(adapter);
 	FakeFlashOperation.stuck = true;
 	EXPECT(adapter.StartSectorErase(3) == ResultStatus::ok);
@@ -87,7 +87,7 @@ void TestBusyOperationLeavesEverythingAsItWas() {
 
 // An erase this adapter started and that has ended, but was not waited for, has its PER bit cleared by the call.
 void TestFinishedOwnEraseIsEndedAndControlLocked() {
-	FLASHAdapterF1 adapter(FLASH);
+	FlashAdapterF1 adapter(FLASH);
 	BindAndUnlock(adapter);
 	EXPECT(adapter.StartSectorErase(3) == ResultStatus::ok);
 	EXPECT((FakeFlashRegisters.CR.value & FLASH_CR_PER) != 0);
@@ -106,7 +106,7 @@ void TestFinishedOwnEraseIsEndedAndControlLocked() {
 
 // The before-hook runs first, and a failing one stops the call with the control register unchanged. The after-hook sees the lock.
 void TestHooksRunInOrderAndFailingBeforeChangesNothing() {
-	FLASHAdapterF1 adapter(FLASH);
+	FlashAdapterF1 adapter(FLASH);
 	BindAndUnlock(adapter);
 
 	int beforeCount = 0;
@@ -140,7 +140,7 @@ void TestHooksRunInOrderAndFailingBeforeChangesNothing() {
 
 // After the call every operation that returns a status returns noInit, and none of them touches the flash.
 void TestOperationsReturnNoInitAfterDeinitialization() {
-	FLASHAdapterF1 adapter(FLASH);
+	FlashAdapterF1 adapter(FLASH);
 	BindAndUnlock(adapter);
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
 
@@ -165,7 +165,7 @@ void TestOperationsReturnNoInitAfterDeinitialization() {
 	EXPECT(adapter.ClearStatusFlags() == ResultStatus::noInit);
 	EXPECT(adapter.ReadOptionBytes().Error() == ResultStatus::noInit);
 	EXPECT(adapter.WriteOptionBytes(0) == ResultStatus::noInit);
-	EXPECT(adapter.SetReadProtectionLevel(FLASHAdapterF1::FlashProtectionLevel::Level0) == ResultStatus::noInit);
+	EXPECT(adapter.SetReadProtectionLevel(FlashAdapterF1::FlashProtectionLevel::Level0) == ResultStatus::noInit);
 	EXPECT(adapter.DisableReadProtection() == ResultStatus::noInit);
 	EXPECT(adapter.UnlockOptionBytes() == ResultStatus::noInit);
 	EXPECT(adapter.LockOptionBytes() == ResultStatus::noInit);
@@ -178,11 +178,11 @@ void TestOperationsReturnNoInitAfterDeinitialization() {
 
 // SetParameters() brings the adapter back, and Unlock() opens the control register again.
 void TestSetParametersRestoresOperations() {
-	FLASHAdapterF1 adapter(FLASH);
+	FlashAdapterF1 adapter(FLASH);
 	BindAndUnlock(adapter);
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
 
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = static_cast<uint32>(FLASH_BASE) + 64 * Kb;
 	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
@@ -195,7 +195,7 @@ void TestSetParametersRestoresOperations() {
 // The destructor of an initialized adapter locks the control register. A never-initialized adapter leaves it as it is.
 void TestDestructorDeinitializesOnlyInitializedAdapter() {
 	{
-		FLASHAdapterF1 adapter(FLASH);
+		FlashAdapterF1 adapter(FLASH);
 		BindAndUnlock(adapter);
 	}
 	EXPECT((FakeFlashRegisters.CR.value & FLASH_CR_LOCK) != 0);
@@ -203,7 +203,7 @@ void TestDestructorDeinitializesOnlyInitializedAdapter() {
 	ResetFlashModel();
 	FakeFlashRegisters.CR.value = 0;
 	{
-		FLASHAdapterF1 neverInitialized(FLASH);
+		FlashAdapterF1 neverInitialized(FLASH);
 	}
 	EXPECT_EQ(FakeFlashRegisters.CR.value, 0);
 }

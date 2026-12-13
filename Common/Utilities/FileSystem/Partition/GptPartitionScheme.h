@@ -1,6 +1,6 @@
 #pragma once
 #include <Drivers/Memory/BlockDevice/IBlockDevice.h>
-#include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
+#include <Utilities/Checksum/Crc/Preset/Crc32IsoHdlc.h>
 #include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/FileSystem/Partition/MbrPartitionScheme.h>
 #include <Utilities/FileSystem/Partition/PartitionTable.h>

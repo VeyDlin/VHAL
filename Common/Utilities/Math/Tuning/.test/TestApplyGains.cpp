@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 #include <Utilities/Math/Tuning/Gains.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -27,8 +27,8 @@ namespace {
 
 
 // A PID controller with the three modules, and all three gains zero.
-using Tuned = PID::Controller<+[] {
-	return PID::Builder<float>()
+using Tuned = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
 		.Derivative(0.0f)
@@ -37,8 +37,8 @@ using Tuned = PID::Controller<+[] {
 
 
 // A PI controller: the proportional and the integral module, and no derivative module.
-using PiZero = PID::Controller<+[] {
-	return PID::Builder<float>()
+using PiZero = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
 		.FixedRate(1000);
@@ -46,8 +46,8 @@ using PiZero = PID::Controller<+[] {
 
 
 // A PI controller with an integral gain of 5, which a P rule must zero.
-using PiIntegral = PID::Controller<+[] {
-	return PID::Builder<float>()
+using PiIntegral = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(5.0f)
 		.FixedRate(1000);
@@ -55,8 +55,8 @@ using PiIntegral = PID::Controller<+[] {
 
 
 // A PID controller with a derivative gain of 5, which a PI rule must zero.
-using PidDerivative = PID::Controller<+[] {
-	return PID::Builder<float>()
+using PidDerivative = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
 		.Derivative(5.0f)

@@ -30,7 +30,7 @@ void CheckZieglerNichols() {
 	VHAL_CHECK_NEAR(pi.integral, (ku / 2.2) / (pu / 1.2), 2e-6);
 	VHAL_CHECK_NEAR(pi.derivative, 0.0, 2e-6);
 
-	Tuning::Gains<float> pid = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PID>(4.0f, 10.0f);
+	Tuning::Gains<float> pid = Tuning::Rule::ZieglerNichols<float, Tuning::Form::Pid>(4.0f, 10.0f);
 	VHAL_CHECK_NEAR(pid.proportional, ku / 1.7, 2e-6);
 	VHAL_CHECK_NEAR(pid.integral, (ku / 1.7) / (pu / 2.0), 2e-6);
 	VHAL_CHECK_NEAR(pid.derivative, (ku / 1.7) * (pu / 8.0), 2e-6);
@@ -46,7 +46,7 @@ void CheckTyreusLuyben() {
 	VHAL_CHECK_NEAR(pi.integral, (ku / 3.2) / (2.2 * pu), 2e-6);
 	VHAL_CHECK_NEAR(pi.derivative, 0.0, 2e-6);
 
-	Tuning::Gains<float> pid = Tuning::Rule::TyreusLuyben<float, Tuning::Form::PID>(4.0f, 10.0f);
+	Tuning::Gains<float> pid = Tuning::Rule::TyreusLuyben<float, Tuning::Form::Pid>(4.0f, 10.0f);
 	VHAL_CHECK_NEAR(pid.proportional, ku / 2.2, 2e-6);
 	VHAL_CHECK_NEAR(pid.integral, (ku / 2.2) / (2.2 * pu), 2e-6);
 	VHAL_CHECK_NEAR(pid.derivative, (ku / 2.2) * (pu / 6.3), 2e-6);
@@ -71,7 +71,7 @@ void CheckSimc() {
 
 
 void CheckDouble() {
-	Tuning::Gains<double> pid = Tuning::Rule::ZieglerNichols<double, Tuning::Form::PID>(4.0, 10.0);
+	Tuning::Gains<double> pid = Tuning::Rule::ZieglerNichols<double, Tuning::Form::Pid>(4.0, 10.0);
 	VHAL_CHECK_NEAR(pid.proportional, 4.0 / 1.7, 1e-12);
 	VHAL_CHECK_NEAR(pid.derivative, (4.0 / 1.7) * (10.0 / 8.0), 1e-12);
 }

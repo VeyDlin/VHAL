@@ -93,7 +93,7 @@ struct Config {
 };
 ```
 
-`operator|` and `operator&` return the base type `IOptionFlag<CodeType>`, not the derived type. A derived flag type therefore declares a converting constructor from `IOptionFlag<CodeType>`, as `ConfigOption` does above. The I2S adapter's `SlotOption` (`Periphery/Adapter/I2SAdapter.h`) uses the same declaration.
+`operator|` and `operator&` return the base type `IOptionFlag<CodeType>`, not the derived type. A derived flag type therefore declares a converting constructor from `IOptionFlag<CodeType>`, as `ConfigOption` does above. The I2S adapter's `SlotOption` (`Periphery/Adapter/I2sAdapter.h`) uses the same declaration.
 
 ### API
 

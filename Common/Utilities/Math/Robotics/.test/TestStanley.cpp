@@ -42,10 +42,10 @@ using LateralGain = Robotics::Stanley<+[] {
 }>;
 
 
-const std::array<Robotics::Point<double>, 3> straight = {
-	Robotics::Point<double>{0.0, 0.0},
-	Robotics::Point<double>{5.0, 0.0},
-	Robotics::Point<double>{10.0, 0.0}};
+const std::array<Robotics::PlanePoint<double>, 3> straight = {
+	Robotics::PlanePoint<double>{0.0, 0.0},
+	Robotics::PlanePoint<double>{5.0, 0.0},
+	Robotics::PlanePoint<double>{10.0, 0.0}};
 
 
 // The front axle at (0, -0.2) is 0.2 to the right of the path, so the path lies 0.2 to its left: e = 0.2 and the steering is atan(0.2) / v
@@ -82,9 +82,9 @@ void CheckSpeedAtRest() {
 // heading term is minus the heading error, -(0 - 1/8) = 1/8 turn to the left.
 void CheckSlopedPath() {
 	Lateral lateral;
-	const std::array<Robotics::Point<double>, 2> sloped = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{1.0, 1.0}};
+	const std::array<Robotics::PlanePoint<double>, 2> sloped = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{1.0, 1.0}};
 
 	VHAL_CHECK(lateral.Track(sloped, Robotics::PlanarPose<double>{0.0, 0.0, 0.0}, 1.0) == ResultStatus::ok);
 	VHAL_CHECK_NEAR(lateral.Steering(), 0.125, 1e-12);
@@ -96,7 +96,7 @@ void CheckRefusals() {
 	VHAL_CHECK(lateral.Track(straight, Robotics::PlanarPose<double>{0.0, -0.2, 0.0}, 1.0) == ResultStatus::ok);
 	const double kept = lateral.Steering();
 
-	const std::array<Robotics::Point<double>, 1> onePoint = {Robotics::Point<double>{0.0, 0.0}};
+	const std::array<Robotics::PlanePoint<double>, 1> onePoint = {Robotics::PlanePoint<double>{0.0, 0.0}};
 	VHAL_CHECK(lateral.Track(onePoint, Robotics::PlanarPose<double>{0.0, -0.2, 0.0}, 1.0) == ResultStatus::invalidParameter);
 	VHAL_CHECK(lateral.Track(straight, Robotics::PlanarPose<double>{0.0, -0.2, 0.0}, -1.0) == ResultStatus::invalidParameter);
 	VHAL_CHECK_NEAR(lateral.Steering(), kept, 0.0);
@@ -111,9 +111,9 @@ void CheckRefusals() {
 
 // The front-axle closed loop on the straight path, from e0 = 0.02 m to the left, with v = 1 m/s, k = 1, L = 2.5 m, and dt = 0.01 s.
 void CheckClosedLoopEnvelope() {
-	std::vector<Robotics::Point<double>> path(101);
+	std::vector<Robotics::PlanePoint<double>> path(101);
 	for (std::size_t index = 0; index < path.size(); ++index) {
-		path[index] = Robotics::Point<double>{static_cast<double>(index), 0.0};
+		path[index] = Robotics::PlanePoint<double>{static_cast<double>(index), 0.0};
 	}
 
 	constexpr double speed = 1.0;

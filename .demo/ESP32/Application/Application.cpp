@@ -10,10 +10,10 @@ McuWatchDogTask Application::mcuWatchDog;
 void Application::Init() {
 	InitSystemHandle();
 
-	RTOS::CreateThread(main, ThreadPriority::normal, "main");
+	Rtos::CreateThread(main, ThreadPriority::normal, "main");
 
 	if (useWatchDog) {
-		RTOS::CreateThread(mcuWatchDog, ThreadPriority::realtime, "watchdog");
+		Rtos::CreateThread(mcuWatchDog, ThreadPriority::realtime, "watchdog");
 	}
 
 	// ESP-IDF starts the scheduler before app_main(), so there is no RTOS::Start() here.

@@ -10,14 +10,14 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
-vhal_declared(Test*.cpp TestAciSetup.cpp TestBLEAdapterNRF8001.cpp)
+vhal_declared(Test*.cpp TestAciSetup.cpp TestBleAdapterNRF8001.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/Aci/AciProtocol.h"
   "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/Aci/AciSetup.h"
   "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/Aci/AciTransport.h"
   "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/INrf8001BondStorage.h"
-  "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/BLEAdapterNRF8001.h"
+  "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/BleAdapterNRF8001.h"
   INCLUDES
     "${CMAKE_CURRENT_LIST_DIR}/shim"
     "${VHAL_ROOT}/.test/shim"

@@ -1,7 +1,7 @@
 #define STM32F103xE
 #include <VHAL.h>
 #include <Stm32F1FlashSim.h>
-#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>
 #include <cstdio>
 
 
@@ -33,8 +33,8 @@ constexpr uint32 PageBytes = 2048;
 void TestPageGeometry() {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 512;
-	FLASHAdapterF1 adapter;
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1 adapter;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = static_cast<uint32>(FLASH_BASE) + 512 * Kb;
 	adapter.SetParameters(parameters);
@@ -42,7 +42,7 @@ void TestPageGeometry() {
 	DN_EQ(adapter.GetSectorSize(0), PageBytes);
 	DN_EQ(adapter.GetSectorStart(3), FLASH_BASE + 3 * PageBytes);
 	DN_EQ(adapter.GetSectorNumber(FLASH_BASE + 512 * Kb - 1), 255);
-	DN_EQ(adapter.GetSectorNumber(FLASH_BASE + 512 * Kb), FLASHAdapterF1::NoSector);
+	DN_EQ(adapter.GetSectorNumber(FLASH_BASE + 512 * Kb), FlashAdapterF1::NoSector);
 	DN_EQ(adapter.GetEraseTimeoutMs(255), 40);
 	DN_EQ(adapter.GetEraseTimeoutMs(256), 0);
 }
@@ -51,8 +51,8 @@ void TestPageGeometry() {
 void TestPageEraseWritesPageAddress() {
 	ResetFlashModel();
 	FakeFlashSizeRegister = 512;
-	FLASHAdapterF1 adapter;
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1 adapter;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = static_cast<uint32>(FLASH_BASE) + 512 * Kb;
 	adapter.SetParameters(parameters);

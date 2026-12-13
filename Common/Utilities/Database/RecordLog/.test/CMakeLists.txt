@@ -7,7 +7,7 @@ vhal_test(
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"
-    "${VHAL_ROOT}/Common/Drivers/Memory/NOR/.test"
+    "${VHAL_ROOT}/Common/Drivers/Memory/Nor/.test"
     "${VHAL_ROOT}/Periphery"
   OPTIONS
     -Wconversion)
@@ -18,7 +18,7 @@ vhal_headers(
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"
-    "${VHAL_ROOT}/Common/Drivers/Memory/NOR/.test"
+    "${VHAL_ROOT}/Common/Drivers/Memory/Nor/.test"
     "${VHAL_ROOT}/Periphery"
   OPTIONS
     -Wconversion)
@@ -27,4 +27,4 @@ vhal_headers(
 vhal_size(size/Size.cmake)
 
 # The wiki snippet check of the record log page: every C++ block compiles as its own translation unit.
-vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Utilities/Database/RecordLog/README.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Utilities/Database/RecordLog/Readme.md)

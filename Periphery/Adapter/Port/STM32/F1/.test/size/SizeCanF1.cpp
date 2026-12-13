@@ -3,25 +3,25 @@
 // prints its text and its data and bss, which is the RAM the adapter takes.
 #include <VHALConfig.h>
 #include <Adapter/Port/STM32/Platform.h>
-#include <Adapter/Port/STM32/F1/CANAdapterF1.h>
+#include <Adapter/Port/STM32/F1/CanAdapterF1.h>
 
 
 namespace {
 
 
-CANAdapterF1 can(CAN1, 36000000U);
+CanAdapterF1 can(CAN1, 36000000U);
 
 
 }
 
 
 ResultStatus SizeCanF1Probe() {
-	CANAdapterF1::Parameters parameters;
+	CanAdapterF1::Parameters parameters;
 	parameters.nominalBitrate = 500000;
-	parameters.mode = CANAdapterF1::Mode::Normal;
+	parameters.mode = CanAdapterF1::Mode::Normal;
 	ResultStatus status = can.SetParameters(parameters);
 
-	CANAdapterF1::Filter filter;
+	CanAdapterF1::Filter filter;
 	filter.id = 0x100;
 	filter.mask = 0x7FF;
 	status = can.SetFilter(0, filter);
@@ -29,7 +29,7 @@ ResultStatus SizeCanF1Probe() {
 
 	status = can.Start();
 
-	CANAdapterF1::Frame frame;
+	CanAdapterF1::Frame frame;
 	frame.id = 0x123;
 	frame.length = 2;
 	status = can.Send(frame);

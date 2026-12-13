@@ -4,7 +4,7 @@
 #include <cstring>
 
 
-using AWIFI = class WiFiAdapterESP;
+using AWifi = class WiFiAdapterESP;
 
 
 // Built-in Wi-Fi radio of the ESP32 family, on top of the ESP-IDF esp_wifi driver.
@@ -654,22 +654,22 @@ private:
 			case Security::Open:
 				return WIFI_AUTH_OPEN;
 
-			case Security::WEP:
+			case Security::Wep:
 				return WIFI_AUTH_WEP;
 
-			case Security::WPA:
+			case Security::Wpa:
 				return WIFI_AUTH_WPA_PSK;
 
-			case Security::WPA2WPA3:
+			case Security::Wpa2Wpa3:
 				return WIFI_AUTH_WPA2_WPA3_PSK;
 
-			case Security::WPA3:
+			case Security::Wpa3:
 				return WIFI_AUTH_WPA3_PSK;
 
 			case Security::Enterprise:
 				return WIFI_AUTH_WPA2_ENTERPRISE;
 
-			case Security::WPA2:
+			case Security::Wpa2:
 			default:
 				return WIFI_AUTH_WPA2_PSK;
 		}
@@ -682,20 +682,20 @@ private:
 				return Security::Open;
 
 			case WIFI_AUTH_WEP:
-				return Security::WEP;
+				return Security::Wep;
 
 			case WIFI_AUTH_WPA_PSK:
-				return Security::WPA;
+				return Security::Wpa;
 
 			case WIFI_AUTH_WPA2_PSK:
 			case WIFI_AUTH_WPA_WPA2_PSK:
-				return Security::WPA2;
+				return Security::Wpa2;
 
 			case WIFI_AUTH_WPA2_WPA3_PSK:
-				return Security::WPA2WPA3;
+				return Security::Wpa2Wpa3;
 
 			case WIFI_AUTH_WPA3_PSK:
-				return Security::WPA3;
+				return Security::Wpa3;
 
 			case WIFI_AUTH_WPA2_ENTERPRISE:
 				return Security::Enterprise;

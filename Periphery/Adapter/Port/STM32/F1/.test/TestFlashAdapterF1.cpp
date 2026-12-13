@@ -1,7 +1,7 @@
 #define STM32F103xB
 #include <VHAL.h>
 #include <Stm32F1FlashSim.h>
-#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>
 #include <cstdio>
 
 
@@ -32,9 +32,9 @@ constexpr uint32 Kb = 1024;
 constexpr uint32 PageBytes = 1024;
 
 
-void Bind(FLASHAdapterF1& adapter, uint32 flashKb) {
+void Bind(FlashAdapterF1& adapter, uint32 flashKb) {
 	FakeFlashSizeRegister = static_cast<uint16>(flashKb);
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = static_cast<uint32>(FLASH_BASE) + flashKb * Kb;
 	adapter.SetParameters(parameters);
@@ -44,23 +44,23 @@ void Bind(FLASHAdapterF1& adapter, uint32 flashKb) {
 // A 128 KB part has 128 pages of 1 KB, and a 64 KB part has 64. Each page starts where the map says, and holds an address at each end.
 void TestPageGeometry() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 128);
 	F1_EQ(adapter.GetSectorSize(0), PageBytes);
 	F1_EQ(adapter.GetSectorStart(1), FLASH_BASE + PageBytes);
 	F1_EQ(adapter.GetSectorNumber(FLASH_BASE + PageBytes * 127), 127);
 	F1_EQ(adapter.GetSectorNumber(FLASH_BASE + PageBytes * 127 + PageBytes - 1), 127);
-	F1_EQ(adapter.GetSectorNumber(FLASH_BASE + 128 * Kb), FLASHAdapterF1::NoSector);
-	F1_EQ(adapter.GetSectorNumber(FLASH_BASE - 1), FLASHAdapterF1::NoSector);
+	F1_EQ(adapter.GetSectorNumber(FLASH_BASE + 128 * Kb), FlashAdapterF1::NoSector);
+	F1_EQ(adapter.GetSectorNumber(FLASH_BASE - 1), FlashAdapterF1::NoSector);
 	F1_EQ(adapter.GetEraseTimeoutMs(0), 40);
 	F1_EQ(adapter.GetEraseTimeoutMs(128), 0);
 	F1_EQ(adapter.GetProgramUnitBytes(), 2);
 
 	ResetFlashModel();
-	FLASHAdapterF1 small;
+	FlashAdapterF1 small;
 	Bind(small, 64);
 	F1_EQ(small.GetSectorNumber(FLASH_BASE + 64 * Kb - 1), 63);
-	F1_EQ(small.GetSectorNumber(FLASH_BASE + 64 * Kb), FLASHAdapterF1::NoSector);
+	F1_EQ(small.GetSectorNumber(FLASH_BASE + 64 * Kb), FlashAdapterF1::NoSector);
 }
 
 
@@ -68,7 +68,7 @@ void TestPageGeometry() {
 // unlocks it. Then the page erase writes PER, the page address and STRT, and WaitOperation ends it.
 void TestPageEraseSequence() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 128);
 
 	F1_EQ(adapter.StartSectorErase(5), ResultStatus::accessError);
@@ -112,7 +112,7 @@ void TestPageEraseSequence() {
 // adapter reads SR once after STRT, so the busy flag is seen as busy from the first read the caller makes.
 void TestBusyFollowsStartAfterErratum() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 128);
 	adapter.Unlock();
 
@@ -127,7 +127,7 @@ void TestBusyFollowsStartAfterErratum() {
 // A stuck busy flag ends the wait at its timeout, and the erase stays in flight: a second wait can still end it.
 void TestStuckEraseTimesOutAndCanBeWaitedFor() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 128);
 	adapter.Unlock();
 
@@ -145,7 +145,7 @@ void TestStuckEraseTimesOutAndCanBeWaitedFor() {
 
 void TestMassErase() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 128);
 
 	F1_EQ(adapter.MassErase(), ResultStatus::accessError);
@@ -161,7 +161,7 @@ void TestMassErase() {
 // The status flags: a programming error reads as error, and ClearStatusFlags() clears the written bits only.
 void TestStatusFlags() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 128);
 
 	F1_EQ(adapter.GetStatus(), ResultStatus::ok);
@@ -181,15 +181,15 @@ void TestStatusFlags() {
 // or outside the region are refused before the flash is touched. An empty write and a null data pointer are refused or ok without a store.
 void TestRefusals() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 64);
 	adapter.Unlock();
 	F1_EQ(adapter.StartSectorErase(64), ResultStatus::invalidParameter);
 	F1_EQ((FakeFlashRegisters.CR.value & FLASH_CR_PER_Msk) != 0, 0);
 
 	ResetFlashModel();
-	FLASHAdapterF1 region;
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1 region;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = FLASH_BASE + 4 * Kb;
 	region.SetParameters(parameters);
@@ -197,7 +197,7 @@ void TestRefusals() {
 	F1_EQ(region.StartSectorErase(5), ResultStatus::invalidParameter);
 
 	ResetFlashModel();
-	FLASHAdapterF1 locked;
+	FlashAdapterF1 locked;
 	Bind(locked, 128);
 	uint32* aligned = reinterpret_cast<uint32*>(static_cast<uintptr_t>(FLASH_BASE + 16));
 	uint32 word = 0x12345678U;
@@ -223,17 +223,17 @@ void TestRefusals() {
 // the HAL: unlock, erase, program with OPTPG set, lock.
 void TestOptionBytes() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 128);
 
 	FakeFlashRegisters.OBR = 0;
 	F1_EQ(adapter.IsReadProtected(), false);
-	F1_EQ(adapter.GetProtectionLevel() == FLASHAdapterF1::FlashProtectionLevel::Level0, true);
+	F1_EQ(adapter.GetProtectionLevel() == FlashAdapterF1::FlashProtectionLevel::Level0, true);
 	F1_EQ(adapter.GetReadProtectionLevel(), RDP_KEY);
 
 	FakeFlashRegisters.OBR = FLASH_OBR_RDPRT_Msk;
 	F1_EQ(adapter.IsReadProtected(), true);
-	F1_EQ(adapter.GetProtectionLevel() == FLASHAdapterF1::FlashProtectionLevel::Level1, true);
+	F1_EQ(adapter.GetProtectionLevel() == FlashAdapterF1::FlashProtectionLevel::Level1, true);
 	F1_EQ(adapter.GetReadProtectionLevel(), 0x00);
 
 	Result<uint32> optionStatus = adapter.ReadOptionBytes();
@@ -241,11 +241,11 @@ void TestOptionBytes() {
 	F1_EQ(*optionStatus, FLASH_OBR_RDPRT_Msk);
 
 	F1_EQ(adapter.WriteOptionBytes(0), ResultStatus::notSupported);
-	F1_EQ(adapter.SetReadProtectionLevel(FLASHAdapterF1::FlashProtectionLevel::Level2), ResultStatus::notSupported);
-	F1_EQ(adapter.SetReadProtectionLevel(FLASHAdapterF1::FlashProtectionLevel::Unknown), ResultStatus::invalidParameter);
+	F1_EQ(adapter.SetReadProtectionLevel(FlashAdapterF1::FlashProtectionLevel::Level2), ResultStatus::notSupported);
+	F1_EQ(adapter.SetReadProtectionLevel(FlashAdapterF1::FlashProtectionLevel::Unknown), ResultStatus::invalidParameter);
 
 	// The flash is locked after a reset, so the protection write is refused before the option bytes are touched.
-	F1_EQ(adapter.SetReadProtectionLevel(FLASHAdapterF1::FlashProtectionLevel::Level0), ResultStatus::accessError);
+	F1_EQ(adapter.SetReadProtectionLevel(FlashAdapterF1::FlashProtectionLevel::Level0), ResultStatus::accessError);
 	F1_EQ(FakeOptionBytes.RDP.ignoredWrites, 0);
 	F1_EQ(FakeFlashOperation.startedCount, 0);
 
@@ -254,7 +254,7 @@ void TestOptionBytes() {
 	F1_EQ(adapter.UnlockOptionBytes(), ResultStatus::ok);
 	F1_EQ(adapter.IsOptionBytesLocked(), false);
 
-	F1_EQ(adapter.SetReadProtectionLevel(FLASHAdapterF1::FlashProtectionLevel::Level1), ResultStatus::ok);
+	F1_EQ(adapter.SetReadProtectionLevel(FlashAdapterF1::FlashProtectionLevel::Level1), ResultStatus::ok);
 	F1_EQ(FakeOptionBytes.RDP.value, 0x00);
 	F1_EQ(FakeOptionBytes.RDP.ignoredWrites, 0);
 	F1_EQ(FakeFlashOperation.completedOptionErases, 1);

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4DmaSim.h>
-#include <Adapter/Port/STM32/F4/DMAAdapterF4.h>
+#include <Adapter/Port/STM32/F4/DmaAdapterF4.h>
 #include <cstdio>
 
 
@@ -50,13 +50,13 @@ void ResetCase() {
 
 
 // A 16-bit memory-to-peripheral transfer on DMA1 stream 5, request channel 7, in the given run mode.
-void ConfigureDma(ADMA &dma, bool circular) {
-	ADMA::Parameters params;
-	params.peripheral = ADMA::Peripheral::Channel7;
-	params.direction = ADMA::Direction::MemoryToPeripheral;
-	params.addressMode = ADMA::AddressMode::IncrementingToFixed;
+void ConfigureDma(ADma &dma, bool circular) {
+	ADma::Parameters params;
+	params.peripheral = ADma::Peripheral::Channel7;
+	params.direction = ADma::Direction::MemoryToPeripheral;
+	params.addressMode = ADma::AddressMode::IncrementingToFixed;
 	params.circularMode = circular;
-	params.dataWidth = ADMA::DataWidth::B16;
+	params.dataWidth = ADma::DataWidth::B16;
 
 	EXPECT(dma.SetParameters(params) == ResultStatus::ok);
 }
@@ -65,7 +65,7 @@ void ConfigureDma(ADMA &dma, bool circular) {
 void TestCircularStartLatchesCircularRun() {
 	ResetCase();
 
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDma(dma, true);
 	EXPECT(dma.Start(source, &peripheralRegister, 4) == ResultStatus::ok);
 
@@ -76,7 +76,7 @@ void TestCircularStartLatchesCircularRun() {
 void TestNormalStartLatchesNormalRun() {
 	ResetCase();
 
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDma(dma, false);
 	EXPECT(dma.Start(source, &peripheralRegister, 4) == ResultStatus::ok);
 
@@ -88,7 +88,7 @@ void TestNormalStartLatchesNormalRun() {
 void TestRunModeFollowsLastStart() {
 	ResetCase();
 
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDma(dma, true);
 	EXPECT(dma.Start(source, &peripheralRegister, 4) == ResultStatus::ok);
 	EXPECT(dma.IsRunCircular());
@@ -104,7 +104,7 @@ void TestRunModeFollowsLastStart() {
 void TestNormalCompletionEndsRun() {
 	ResetCase();
 
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDma(dma, false);
 	dma.SetOnTransferComplete([]() {
 		completions++;
@@ -131,7 +131,7 @@ void TestNormalCompletionEndsRun() {
 void TestRunEndingBetweenStatusReadsReportsOk() {
 	ResetCase();
 
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDma(dma, false);
 	EXPECT(dma.Start(source, &peripheralRegister, 4) == ResultStatus::ok);
 
@@ -146,7 +146,7 @@ void TestRunEndingBetweenStatusReadsReportsOk() {
 void TestCircularCompletionKeepsRunning() {
 	ResetCase();
 
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	ConfigureDma(dma, true);
 	dma.SetOnTransferComplete([]() {
 		completions++;

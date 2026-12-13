@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G4 USART and LPUART for the host tests of the G4 UART adapter. It has the ISR and CR bit names and the LL
-// functions that UARTAdapterG4.h reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises
+// functions that UartAdapterG4.h reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises
 // RXNE as the hardware does. Reading the receive register clears RXNE. The transmitter is always empty, so a write is accepted at once.
 // LL_USART_DeInit() and LL_LPUART_DeInit() reset their own instance only, and they record each call in simDeInitCalls. As in the
 // vendor driver, LL_USART_DeInit() refuses LPUART1 and any unknown instance, and LL_LPUART_DeInit() refuses everything but LPUART1.

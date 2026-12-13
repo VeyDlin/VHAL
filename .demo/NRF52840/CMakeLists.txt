@@ -45,10 +45,10 @@ add_compile_options(-Wextra)
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application/DemoNor
     INCLUDES
-        BSP
+        Bsp
         Application
 )
 
@@ -64,7 +64,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SO
 # folder and the bench includes them from there.
 get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/USB/.tool/common" ABSOLUTE)
 
-# The SPIM3 clock of the flash in the bench: 8 MHz by default. 16 and 32 MHz rely on the errata 198 workaround of SPIAdapterNRF52.h.
+# The SPIM3 clock of the flash in the bench: 8 MHz by default. 16 and 32 MHz rely on the errata 198 workaround of SpiAdapterNRF52.h.
 set(VHAL_BENCH_SPIM_MHZ 8 CACHE STRING "SPIM3 clock of the USB bench in MHz: 8, 16 or 32")
 set_property(CACHE VHAL_BENCH_SPIM_MHZ PROPERTY STRINGS 8 16 32)
 if(NOT VHAL_BENCH_SPIM_MHZ MATCHES "^(8|16|32)$")
@@ -76,10 +76,10 @@ endif()
 vhal_target(NRF52840UsbBench
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application/DemoUsbBench
     INCLUDES
-        BSP
+        Bsp
         Application
         ${TOOL_COMMON_DIR}
 )

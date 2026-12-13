@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/SPIAdapter001.h>
+#include <Adapter/Port/ENS/001/SpiAdapter001.h>
 
 #include <vector>
 
@@ -23,9 +23,9 @@ void ResetRegisters() {
 
 
 // Exposes the transfer states the adapter keeps.
-class SPIProbe : public SPIAdapter001 {
+class SpiProbe : public SpiAdapter001 {
 public:
-	using SPIAdapter001::SPIAdapter001;
+	using SpiAdapter001::SpiAdapter001;
 
 	ResultStatus RxState() const {
 		return rxState;
@@ -41,7 +41,7 @@ public:
 // disables the peripheral. The other control bits, the other instance and the clock gate are left as they were.
 void TestDeinitializationEndsTransfersAndStopsPeripheral() {
 	ResetRegisters();
-	SPIProbe spi(CMSDK_SPI0, 48000000);
+	SpiProbe spi(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(spi.SetParameters({}).IsOk());
 	uint8 receiveBuffer[4] = {};
 	uint8 transmitBuffer[2] = {0x11, 0x22};
@@ -68,7 +68,7 @@ void TestDeinitializationEndsTransfersAndStopsPeripheral() {
 // again, and the blocking transfer runs.
 void TestDeinitializedRefusesAndRestores() {
 	ResetRegisters();
-	SPIProbe spi(CMSDK_SPI0, 48000000);
+	SpiProbe spi(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(spi.SetParameters({}).IsOk());
 	VHAL_CHECK(spi.Deinitialization() == ResultStatus::ok);
 	uint32 control1 = simSpi0.CTRL1;
@@ -91,7 +91,7 @@ void TestDeinitializedRefusesAndRestores() {
 // A before-hook that fails leaves the port running: nothing is changed, and the state stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	SPIProbe spi(CMSDK_SPI0, 48000000);
+	SpiProbe spi(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(spi.SetParameters({}).IsOk());
 	uint8 buffer[2] = {0x55, 0x66};
 	VHAL_CHECK(spi.WriteArrayAsync(buffer, 2) == ResultStatus::ok);
@@ -110,7 +110,7 @@ void TestFailingBeforeHookChangesNothing() {
 // The before-hook runs while the transfer is still enabled, and the after-hook runs once the port has turned off.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	SPIProbe spi(CMSDK_SPI0, 48000000);
+	SpiProbe spi(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(spi.SetParameters({}).IsOk());
 	uint8 buffer[2] = {0x77, 0x88};
 	VHAL_CHECK(spi.WriteArrayAsync(buffer, 2) == ResultStatus::ok);
@@ -139,7 +139,7 @@ void TestHooksRunInOrder() {
 void TestDestructorStopsInitializedSpi() {
 	ResetRegisters();
 	{
-		SPIAdapter001 spi(CMSDK_SPI0, 48000000);
+		SpiAdapter001 spi(CMSDK_SPI0, 48000000);
 		VHAL_CHECK(spi.SetParameters({}).IsOk());
 		simSpi0.CTRL1 |= (1 << 0);
 		simSpi0.IER = 0x7;
@@ -154,7 +154,7 @@ void TestDestructorStopsInitializedSpi() {
 void TestDestructorLeavesNeverInitializedSpi() {
 	ResetRegisters();
 	{
-		SPIAdapter001 spi(CMSDK_SPI0, 48000000);
+		SpiAdapter001 spi(CMSDK_SPI0, 48000000);
 		simSpi0.CTRL1 = (1 << 0);
 		simSpi0.IER = 0x5;
 	}
@@ -168,7 +168,7 @@ void TestDestructorLeavesNeverInitializedSpi() {
 // transmit or receive state changes or an interrupt is enabled. A transfer of 65535 bytes is still accepted.
 void TestSizeAboveSixteenBitsIsRefused() {
 	ResetRegisters();
-	SPIProbe spi(CMSDK_SPI0, 48000000);
+	SpiProbe spi(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(spi.SetParameters({}).IsOk());
 	std::vector<uint8> big(65536, 0);
 	uint32 interruptsBefore = simSpi0.IER;
@@ -183,7 +183,7 @@ void TestSizeAboveSixteenBitsIsRefused() {
 	VHAL_CHECK(spi.TxState() == ResultStatus::ready);
 	VHAL_CHECK_EQ(simSpi0.IER, interruptsBefore);
 
-	SPIProbe accepted(CMSDK_SPI0, 48000000);
+	SpiProbe accepted(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(accepted.SetParameters({}).IsOk());
 	VHAL_CHECK(accepted.WriteArrayAsync(big.data(), 65535) == ResultStatus::ok);
 }
@@ -193,7 +193,7 @@ void TestSizeAboveSixteenBitsIsRefused() {
 // asynchronous, before anything starts. 32767 items are 65534 bytes, which the counters hold, and each call accepts them.
 void TestSixteenBitItemCountIsCountedInBytes() {
 	ResetRegisters();
-	SPIProbe spi(CMSDK_SPI0, 48000000);
+	SpiProbe spi(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(spi.SetParameters({}).IsOk());
 	std::vector<uint16> big(32768, 0);
 	uint32 interruptsBefore = simSpi0.IER;
@@ -209,11 +209,11 @@ void TestSixteenBitItemCountIsCountedInBytes() {
 	VHAL_CHECK_EQ(simSpi0.IER, interruptsBefore);
 
 	std::vector<uint16> limit(32767, 0);
-	SPIProbe accepted(CMSDK_SPI0, 48000000);
+	SpiProbe accepted(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(accepted.SetParameters({}).IsOk());
 	VHAL_CHECK(accepted.WriteArrayAsync(limit.data(), 32767) == ResultStatus::ok);
 
-	SPIProbe blocking(CMSDK_SPI0, 48000000);
+	SpiProbe blocking(CMSDK_SPI0, 48000000);
 	VHAL_CHECK(blocking.SetParameters({}).IsOk());
 	VHAL_CHECK(blocking.WriteArray(limit.data(), 32767) == ResultStatus::ok);
 }

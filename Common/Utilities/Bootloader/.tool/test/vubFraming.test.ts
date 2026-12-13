@@ -11,7 +11,7 @@ function bytesOf(values: number[]): Uint8Array {
 
 
 describe("VUB COBS framing", () => {
-    // The vectors of the Cheshire and Baker paper, each followed by the frame delimiter. The C++ codec is Utilities/Encoding/COBS/Cobs.h.
+    // The vectors of the Cheshire and Baker paper, each followed by the frame delimiter. The C++ codec is Utilities/Encoding/Cobs/Cobs.h.
     const vectors: { name: string; plain: number[]; encoded: number[] }[] = [
         { name: "one zero", plain: [0x00], encoded: [0x01, 0x01] },
         { name: "two zeros", plain: [0x00, 0x00], encoded: [0x01, 0x01, 0x01] },

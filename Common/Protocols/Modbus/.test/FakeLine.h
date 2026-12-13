@@ -1,6 +1,6 @@
 #pragma once
 #include <VHAL.h>
-#include <Adapter/UARTAdapter.h>
+#include <Adapter/UartAdapter.h>
 #include "FakeGpio.h"
 #include <algorithm>
 #include <cstddef>
@@ -23,13 +23,13 @@ struct FakeSentByte {
 };
 
 
-// A UART on a simulated RS-485 line. It derives from the real UARTAdapter, so it has the same callbacks, the same RX callback shape
+// A UART on a simulated RS-485 line. It derives from the real UartAdapter, so it has the same callbacks, the same RX callback shape
 // (Irq::Rx with GetLastRxData) and the same GetParameters as a port.
 //
 // Received bytes and receive errors are events with a time. They are delivered when the simulated clock reaches their time, so the
 // receive callback sees each byte at its own time. A send writes its bytes at the baud rate, one character time each. With echo on,
 // each sent byte is also received at its end time, unless the receiver is off (RE high) at that time.
-class FakeLine: public UARTAdapter<int> {
+class FakeLine: public UartAdapter<int> {
 private:
 	struct Event {
 		uint64 timeUs;

@@ -1,5 +1,5 @@
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <cmath>
@@ -13,8 +13,8 @@
 namespace {
 
 
-using Smallest = Control::SmithPredictor<PID::Controller<+[] {
-	return PID::Builder<float>()
+using Smallest = Control::SmithPredictor<Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
 }>, +[] {
@@ -25,8 +25,8 @@ using Smallest = Control::SmithPredictor<PID::Controller<+[] {
 }>;
 
 
-using Largest = Control::SmithPredictor<PID::Controller<+[] {
-	return PID::Builder<float>()
+using Largest = Control::SmithPredictor<Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.5f)
 		.FixedRate(10);

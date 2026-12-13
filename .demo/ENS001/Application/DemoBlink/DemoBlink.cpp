@@ -4,8 +4,8 @@
 namespace DemoBlink {
 
 void Run() {
-	AGPIO led(CMSDK_GPIO, Pin::Led);
-	led.SetParameters({ AGPIO::Mode::Output });
+	AGpio led(CMSDK_GPIO, Pin::Led);
+	led.SetParameters({ AGpio::Mode::Output });
 
 	while (true) {
 		led.Toggle();

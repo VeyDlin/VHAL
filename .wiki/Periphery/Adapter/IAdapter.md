@@ -74,15 +74,15 @@ Callbacks that run only in a thread have no setter. These are the `beforePeriphe
 The `beforePeripheryInitialization` callback is the primary mechanism for BSP (Board Support Package) integration. It runs automatically when the adapter initializes, so you configure clocks, pins, and interrupts once:
 
 ```cpp
-// BSP.cpp
-void BSP::InitAdapterPeripheryEvents() {
+// Bsp.cpp
+void Bsp::InitAdapterPeripheryEvents() {
     consoleSerial.beforePeripheryInitialization = []() {
         // 1. Enable peripheral clock
         LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_USART1);
 
         // 2. Configure GPIO for UART (TX = PA9, RX = PA10, AF1)
-        AGPIO::AlternateInit({ GPIOA, 9,  1, AGPIO::Pull::Up, AGPIO::Speed::VeryHigh });
-        AGPIO::AlternateInit({ GPIOA, 10, 1, AGPIO::Pull::Up, AGPIO::Speed::VeryHigh });
+        AGpio::AlternateInit({ GPIOA, 9,  1, AGpio::Pull::Up, AGpio::Speed::VeryHigh });
+        AGpio::AlternateInit({ GPIOA, 10, 1, AGpio::Pull::Up, AGpio::Speed::VeryHigh });
 
         // 3. Enable interrupt
         NVIC_SetPriority(USART1_IRQn, 0);
@@ -98,13 +98,13 @@ void BSP::InitAdapterPeripheryEvents() {
 The BSP turns off what it attached to the peripheral: the interrupt line, the pins and the clock. The adapter has already turned off the peripheral itself when this hook runs:
 
 ```cpp
-// BSP.cpp
-void BSP::InitAdapterPeripheryEvents() {
+// Bsp.cpp
+void Bsp::InitAdapterPeripheryEvents() {
     consoleSerial.afterPeripheryDeinitialization = []() {
         // The peripheral is off. Turn off its interrupt line and give the pins back to GPIO
         NVIC_DisableIRQ(USART1_IRQn);
-        AGPIO::AnalogInit({ GPIOA, 9 });  // TX
-        AGPIO::AnalogInit({ GPIOA, 10 }); // RX
+        AGpio::AnalogInit({ GPIOA, 9 });  // TX
+        AGpio::AnalogInit({ GPIOA, 10 }); // RX
 
         // Turn off the bus clock of USART1 last, as the last user of it
 

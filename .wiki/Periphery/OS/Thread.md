@@ -28,10 +28,10 @@ A task is a class that inherits `ThreadStatic<N>` and overrides `Execute()`. The
 class BlinkTask: public OS::ThreadStatic<128> {
 public:
     void Execute() override {
-        BSP::ledPin.SetParameters({ AGPIO::Mode::Output });
+        Bsp::ledPin.SetParameters({ AGpio::Mode::Output });
 
         while (true) {
-            BSP::ledPin.Toggle();
+            Bsp::ledPin.Toggle();
             Sleep(500ms);
         }
     }
@@ -42,8 +42,8 @@ Register the task in `Application`:
 
 ```cpp
 BlinkTask blinkTask;
-RTOS::CreateThread(blinkTask, ThreadPriority::normal, "blink");
-RTOS::Start();
+Rtos::CreateThread(blinkTask, ThreadPriority::normal, "blink");
+Rtos::Start();
 ```
 
 ## Sleep
@@ -92,7 +92,7 @@ This is ISR-safe — the wrapper automatically detects if called from an interru
 void Execute() override {
     while (true) {
         WaitForSignal();          // waits up to the default timeout of 1000 ms
-        BSP::ledPin.Toggle();
+        Bsp::ledPin.Toggle();
     }
 }
 ```
@@ -131,14 +131,14 @@ A task that reads a sensor every second and sends data through a UART:
 class SensorTask: public OS::ThreadStatic<256> {
 public:
     void Execute() override {
-        BSP::consoleSerial.SetParameters({ .baudRate = 115200 });
+        Bsp::consoleSerial.SetParameters({ .baudRate = 115200 });
 
         while (true) {
             float temperature = ReadSensor();
 
             char buffer[32];
             int len = snprintf(buffer, sizeof(buffer), "T=%.1f\r\n", temperature);
-            BSP::consoleSerial.WriteArray((uint8*)buffer, len);
+            Bsp::consoleSerial.WriteArray((uint8*)buffer, len);
 
             SleepUntil(1s);
         }

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4SpiSim.h>
-#include <Adapter/Port/STM32/F4/SPIAdapterF4.h>
+#include <Adapter/Port/STM32/F4/SpiAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -39,7 +39,7 @@ void ResetShim() {
 
 
 // Every operation that returns a status, through the contract's wrappers, as the caller reaches them.
-void ExpectAllOperationsRefused(SPIAdapterF4& spi) {
+void ExpectAllOperationsRefused(SpiAdapterF4& spi) {
 	uint8 byte = 0x55;
 	uint8 other = 0;
 	uint8 buffer[2] = { 0, 0 };
@@ -70,9 +70,9 @@ void ExpectAllOperationsRefused(SPIAdapterF4& spi) {
 // The call resets the adapter's own instance, and only that one: the register of the other SPI keeps its value.
 void TestDeinitializationResetsOwnInstanceOnly() {
 	ResetShim();
-	SPIAdapterF4 spi(&regs, 84000000);
+	SpiAdapterF4 spi(&regs, 84000000);
 
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 	otherRegs.CR1 = SPI_CR1_SPE;
 	EXPECT((regs.CR1 & SPI_CR1_SPE) != 0);
 
@@ -87,13 +87,13 @@ void TestDeinitializationResetsOwnInstanceOnly() {
 // After the call, every operation that returns a status returns noInit. A following SetParameters() brings the port back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetShim();
-	SPIAdapterF4 spi(&regs, 84000000);
+	SpiAdapterF4 spi(&regs, 84000000);
 
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 	EXPECT(spi.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(spi);
 
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 	uint8 byte = 0x55;
 	EXPECT(spi.Write(byte) == ResultStatus::ok);
 }
@@ -102,9 +102,9 @@ void TestOperationsRefusedUntilSetParameters() {
 // A transfer that is running when the call comes is ended, and the cached state is that of a fresh adapter afterwards.
 void TestRunningTransferIsEndedAndCachedStateReset() {
 	ResetShim();
-	SPIAdapterF4 spi(&regs, 84000000);
+	SpiAdapterF4 spi(&regs, 84000000);
 
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 	EXPECT(spi.ClockHz() != 0);
 
 	uint8 buffer[4] = { 0, 0, 0, 0 };
@@ -115,7 +115,7 @@ void TestRunningTransferIsEndedAndCachedStateReset() {
 	EXPECT(spi.ClockHz() == 0);
 
 	// The receive is no longer busy: a blocking read after the new SetParameters() completes with ok.
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 	EXPECT(spi.GetLastRxData() == 0);
 	EXPECT(spi.ReadArray(buffer, 4) == ResultStatus::ok);
 }
@@ -124,8 +124,8 @@ void TestRunningTransferIsEndedAndCachedStateReset() {
 // The hooks run in order: the before-hook first, with the peripheral still on, then the port's part, then the after-hook.
 void TestHooksRunAroundThePortPart() {
 	ResetShim();
-	SPIAdapterF4 spi(&regs, 84000000);
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	SpiAdapterF4 spi(&regs, 84000000);
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 
 	std::vector<int> order;
 	std::size_t callsAtBefore = 99;
@@ -151,8 +151,8 @@ void TestHooksRunAroundThePortPart() {
 // A before-hook that fails changes nothing: the status comes back, the register is kept, nothing is reset, and the port still works.
 void TestFailingBeforeHookChangesNothing() {
 	ResetShim();
-	SPIAdapterF4 spi(&regs, 84000000);
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	SpiAdapterF4 spi(&regs, 84000000);
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 	uint32 cr1Before = regs.CR1;
 
 	int afterCount = 0;
@@ -177,8 +177,8 @@ void TestFailingBeforeHookChangesNothing() {
 // When the LL reset returns ERROR, the call returns error, the after-hook does not run, and the port stays initialized.
 void TestLlErrorLeavesStateAndAfterHookAlone() {
 	ResetShim();
-	SPIAdapterF4 spi(&regs, 84000000);
-	EXPECT(spi.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+	SpiAdapterF4 spi(&regs, 84000000);
+	EXPECT(spi.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 
 	int afterCount = 0;
 	spi.afterPeripheryDeinitialization = [&afterCount]() -> ResultStatus {
@@ -200,13 +200,13 @@ void TestLlErrorLeavesStateAndAfterHookAlone() {
 void TestDestructorTurnsOwnPeripheryOff() {
 	ResetShim();
 	{
-		SPIAdapterF4 neverInitialized(&regs, 84000000);
+		SpiAdapterF4 neverInitialized(&regs, 84000000);
 	}
 	EXPECT(simSpiDeInitCalls.empty());
 
 	{
-		SPIAdapterF4 initialized(&regs, 84000000);
-		EXPECT(initialized.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+		SpiAdapterF4 initialized(&regs, 84000000);
+		EXPECT(initialized.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 	}
 	EXPECT(simSpiDeInitCalls.size() == 1);
 	EXPECT(simSpiDeInitCalls.size() == 1 && simSpiDeInitCalls[0] == &regs);
@@ -214,8 +214,8 @@ void TestDestructorTurnsOwnPeripheryOff() {
 
 	simSpiDeInitCalls.clear();
 	{
-		SPIAdapterF4 deinitialized(&regs, 84000000);
-		EXPECT(deinitialized.SetParameters(SPIAdapterF4::Parameters{}).IsOk());
+		SpiAdapterF4 deinitialized(&regs, 84000000);
+		EXPECT(deinitialized.SetParameters(SpiAdapterF4::Parameters{}).IsOk());
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		simSpiDeInitCalls.clear();
 	}

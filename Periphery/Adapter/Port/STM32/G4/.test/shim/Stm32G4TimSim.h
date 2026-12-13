@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the G4 timers TIM1, TIM2 and TIM8 for the host tests of TIMAdapterG4.h. It has the LL functions, constants
+// Register model of the G4 timers TIM1, TIM2 and TIM8 for the host tests of TimAdapterG4.h. It has the LL functions, constants
 // and register bits that the port reaches, with the vendor names and values, and nothing else. The bit positions are the CMSIS
 // ones of the G4 device header. The model is simplified where a test does not observe the difference: the output compare
 // fields are modelled for channels 1 to 4 only, LL_TIM_OC_Init() writes the mode only, and the reset state of a register is zero.

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0UsartSim.h>
-#include <Adapter/Port/STM32/G0/UARTAdapterG0.h>
+#include <Adapter/Port/STM32/G0/UartAdapterG0.h>
 #include <cstdio>
 
 
@@ -50,9 +50,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class UartProbe : public UARTAdapterG0 {
+class UartProbeG0 : public UartAdapterG0 {
 public:
-	UartProbe(USART_TypeDef *uart): UARTAdapterG0(uart) { }
+	UartProbeG0(USART_TypeDef *uart): UartAdapterG0(uart) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -61,8 +61,8 @@ public:
 
 
 // A running port: the default parameters, with the receive interrupt on for the continuous receive case.
-void StartPort(UartProbe &uart) {
-	UARTAdapterG0::Parameters parameters;
+void StartPort(UartProbeG0 &uart) {
+	UartAdapterG0::Parameters parameters;
 	EXPECT(uart.SetParameters(parameters) == ResultStatus::ok);
 }
 
@@ -70,8 +70,8 @@ void StartPort(UartProbe &uart) {
 // Deinitialization() stops the receive interrupts before the reset, resets only USART1, and leaves USART2 alone.
 void TestDeinitializationResetsOnlyItsUsart() {
 	ResetCase();
-	UartProbe first(USART1);
-	UartProbe second(USART2);
+	UartProbeG0 first(USART1);
+	UartProbeG0 second(USART2);
 	StartPort(first);
 	StartPort(second);
 	EXPECT(first.SetContinuousAsyncRxMode(true) == ResultStatus::ok);
@@ -92,7 +92,7 @@ void TestDeinitializationResetsOnlyItsUsart() {
 // A failing before-hook stops the call: the USART keeps running, and no reset runs.
 void TestFailingBeforeHookLeavesUsartRunning() {
 	ResetCase();
-	UartProbe uart(USART1);
+	UartProbeG0 uart(USART1);
 	StartPort(uart);
 	uint32 cr1Before = simUsart1.CR1;
 	simDeInitCalls.clear();
@@ -110,7 +110,7 @@ void TestFailingBeforeHookLeavesUsartRunning() {
 // The before-hook runs before the reset, and the after-hook runs once the USART is reset.
 void TestHooksRunAroundTheReset() {
 	ResetCase();
-	UartProbe uart(USART1);
+	UartProbeG0 uart(USART1);
 	StartPort(uart);
 	simDeInitCalls.clear();
 	size_t resetsSeenByBeforeHook = 99;
@@ -133,7 +133,7 @@ void TestHooksRunAroundTheReset() {
 // After the call, the transfer and receive operations return noInit and touch no register. SetParameters() makes them work again.
 void TestOperationsReturnNoInitUntilSetParameters() {
 	ResetCase();
-	UartProbe uart(USART1);
+	UartProbeG0 uart(USART1);
 	StartPort(uart);
 	EXPECT(uart.Deinitialization() == ResultStatus::ok);
 	simDeInitCalls.clear();
@@ -159,8 +159,8 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 // An LPUART1 adapter is reset through LL_LPUART_DeInit alone. The USART reset is not called, and the USART instances keep their state.
 void TestLpuartDeinitializationResetsLpuartThroughItsOwnCall() {
 	ResetCase();
-	UartProbe lpuart(LPUART1);
-	UartProbe usart(USART1);
+	UartProbeG0 lpuart(LPUART1);
+	UartProbeG0 usart(USART1);
 	StartPort(lpuart);
 	StartPort(usart);
 	uint32 usartCr1Before = simUsart1.CR1;
@@ -178,7 +178,7 @@ void TestLpuartDeinitializationResetsLpuartThroughItsOwnCall() {
 // A USART adapter is reset through LL_USART_DeInit, and the LPUART reset is not called.
 void TestUsartDeinitializationDoesNotCallTheLpuartReset() {
 	ResetCase();
-	UartProbe usart(USART1);
+	UartProbeG0 usart(USART1);
 	StartPort(usart);
 
 	EXPECT(usart.Deinitialization() == ResultStatus::ok);
@@ -192,20 +192,20 @@ void TestUsartDeinitializationDoesNotCallTheLpuartReset() {
 void TestDestructorTurnsOffOnlyAnInitializedUsart() {
 	ResetCase();
 	{
-		UARTAdapterG0 neverInitialized(USART1);
+		UartAdapterG0 neverInitialized(USART1);
 	}
 	EXPECT(simDeInitCalls.empty());
 
 	{
-		UARTAdapterG0 initialized(USART1);
-		UARTAdapterG0::Parameters parameters;
+		UartAdapterG0 initialized(USART1);
+		UartAdapterG0::Parameters parameters;
 		EXPECT(initialized.SetParameters(parameters) == ResultStatus::ok);
 	}
 	EXPECT_EQ(simDeInitCalls.size(), 1);
 
 	{
-		UARTAdapterG0 deinitialized(USART1);
-		UARTAdapterG0::Parameters parameters;
+		UartAdapterG0 deinitialized(USART1);
+		UartAdapterG0::Parameters parameters;
 		EXPECT(deinitialized.SetParameters(parameters) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 	}

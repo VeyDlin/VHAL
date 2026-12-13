@@ -1,5 +1,5 @@
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Simulation/Integrator.h>
 #include <Utilities/Math/Simulation/Mechanics/GravityLink.h>
 #include <Utilities/Math/Simulation/Motors/TorqueSource.h>
@@ -75,8 +75,8 @@ using Network = Learning::RadialBasisNetwork<+[] {
 
 
 // The PD with the feedforward, the torque limit at the bus range of +-1 N m.
-using Pid = PID::Controller<+[] {
-	return PID::Builder<double>()
+using PidController = Pid::Controller<+[] {
+	return Pid::Builder<double>()
 		.Proportional(kProportional)
 		.Derivative(kDerivative)
 		.Feedforward()
@@ -143,7 +143,7 @@ double RunTracking(Network& network, bool useFeedforward, bool learn) {
 	const Link link = MakeLink();
 	std::array<double, 2> state{};
 	link.Initialize(state.data());
-	Pid pid;
+	PidController pid;
 	Torque source;
 	double squared = 0.0;
 
@@ -184,7 +184,7 @@ void CheckFreezeAtLimit() {
 	const Link link = MakeLink();
 	std::array<double, 2> state{};
 	link.Initialize(state.data());
-	Pid pid;
+	PidController pid;
 	Torque source;
 	std::size_t saturated = 0;
 	std::size_t moved = 0;

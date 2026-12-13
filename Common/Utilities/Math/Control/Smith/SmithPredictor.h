@@ -23,11 +23,11 @@
 // and the integrator 1 / s has b0 = b1 = 1/2, a1 = -1. Its output at tick k is the output after the input of tick k - 1, so the model
 // has one period of its own in front of the delay: the nominal delay is counted in periods from that output.
 //
-// Pid is a PID::Controller type, and Make is the builder of the nominal model. The tests are in .test/TestSmith.cpp.
+// PidController is a PID::Controller type, and Make is the builder of the nominal model. The tests are in .test/TestSmith.cpp.
 namespace Control {
 
 
-template<typename Pid, auto (*Make)()>
+template<typename PidController, auto (*Make)()>
 class SmithPredictor {
 public:
 	using Config = decltype(Make());
@@ -67,7 +67,7 @@ private:
 		FilterArithmetic::FitsCoefficient(lagCoefficients.a1), "Smith: the model coefficients do not fit the number type");
 	static_assert(maxDelay > 0 && initialDelay >= 1 && initialDelay <= maxDelay, "Smith: NominalDelay needs 1 to MaxDelay steps");
 
-	Pid pid;
+	PidController pid;
 	FirstOrderSection<Type> lag;
 	[[no_unique_address]] std::conditional_t<Has<SmithTag::Integrator>, FirstOrderSection<Type>, NoState> integrator;
 	Signal::DelayLine<Type, maxDelay> delay;

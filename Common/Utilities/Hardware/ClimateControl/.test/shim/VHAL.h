@@ -45,7 +45,7 @@ public:
 };
 
 
-struct RTOS {
+struct Rtos {
 	template<typename ThreadType>
 	static void CreateThread(ThreadType&) {
 	}

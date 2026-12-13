@@ -15,8 +15,8 @@
 #include <Protocols/Network/Mqtt/EbdbRetainedStore.h>
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Protocols/Network/Mqtt/RetainedStore.h>
-#include <Utilities/Database/EBDB/Config.h>
-#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/Ebdb/Config.h>
+#include <Utilities/Database/Ebdb/Database.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -35,7 +35,7 @@
 // The store of the tests: four messages, each with a topic of up to 32 bytes and a payload of up to 64 bytes. The database's key limit is 16 bytes
 // (TestConfig), so a topic of 16 bytes or more is refused although the store would hold it.
 using EbdbStore = Mqtt::EbdbRetainedStore<4U, 32U, 64U>;
-using TestFileSystem = EBDB::Test::FaultInjectingFileSystem;
+using TestFileSystem = Ebdb::Test::FaultInjectingFileSystem;
 
 
 static_assert(Mqtt::RetainedStore<EbdbStore>, "EbdbRetainedStore must satisfy Mqtt::RetainedStore");
@@ -85,8 +85,8 @@ static std::span<const uint8> SpanOf(const std::vector<uint8>& bytes) {
 
 
 // The database geometry of the tests: small pages, 16-byte keys, 80-byte inline values and 1200-byte values.
-static EBDB::Config TestConfig() {
-	EBDB::Config config;
+static Ebdb::Config TestConfig() {
+	Ebdb::Config config;
 	config.segmentStore.pageSize = 512U;
 	config.segmentStore.segmentSize = 512U * 64U;
 	config.frameCount = 32U;
@@ -104,7 +104,7 @@ static constexpr std::string_view TestTreeName = "retained";
 
 
 // The store on the test tree, loaded. The workspace must outlive it.
-static EbdbStore LoadedStore(EBDB::Database& database, std::span<uint8> workspace) {
+static EbdbStore LoadedStore(Ebdb::Database& database, std::span<uint8> workspace) {
 	EbdbStore store(database, TestTreeName, workspace);
 	VHAL_CHECK_EQ(store.Load(), ResultStatus::ok);
 	return store;
@@ -144,7 +144,7 @@ static bool SameMessages(const EbdbStore& first, const EbdbStore& second) {
 
 
 // Loads a second store on the same database and compares it with the live one. The second store is destroyed when the call returns.
-static bool ReloadMatches(EBDB::Database& database, std::span<uint8> workspace, const EbdbStore& live) {
+static bool ReloadMatches(Ebdb::Database& database, std::span<uint8> workspace, const EbdbStore& live) {
 	EbdbStore reloaded = LoadedStore(database, workspace);
 	return SameMessages(live, reloaded);
 }
@@ -251,15 +251,15 @@ static void Serve(BrokerType& broker) {
 // the topic, a delete removes it, and a store that is full refuses a new topic with filled and keeps the others.
 static void TestEveryChangePersists() {
 	TestFileSystem fileSystem(41U);
-	EBDB::Config config = TestConfig();
-	std::vector<uint8> arena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
+	Ebdb::Config config = TestConfig();
+	std::vector<uint8> arena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> created = Ebdb::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
 	VHAL_CHECK(created.IsOk());
 	if (!created.IsOk()) {
 		return;
 	}
 
-	EBDB::Database& database = created.Value();
+	Ebdb::Database& database = created.Value();
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	EbdbStore store = LoadedStore(database, workspace);
 	VHAL_CHECK_EQ(store.GetCount(), 0U);
@@ -309,15 +309,15 @@ static void TestEveryChangePersists() {
 // After a Load, the messages are in the byte order of their topics, which RetainedStore.h allows (rule 6). The live order is not promised.
 static void TestOrderAfterLoadIsTopicOrder() {
 	TestFileSystem fileSystem(42U);
-	EBDB::Config config = TestConfig();
-	std::vector<uint8> arena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
+	Ebdb::Config config = TestConfig();
+	std::vector<uint8> arena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> created = Ebdb::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
 	VHAL_CHECK(created.IsOk());
 	if (!created.IsOk()) {
 		return;
 	}
 
-	EBDB::Database& database = created.Value();
+	Ebdb::Database& database = created.Value();
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	EbdbStore store = LoadedStore(database, workspace);
 	const std::array<uint8, 1> single = { 1U };
@@ -336,15 +336,15 @@ static void TestOrderAfterLoadIsTopicOrder() {
 // Nothing is written before Load: every change is refused with noInit, and the tree is not created.
 static void TestNothingIsWrittenBeforeLoad() {
 	TestFileSystem fileSystem(43U);
-	EBDB::Config config = TestConfig();
-	std::vector<uint8> arena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
+	Ebdb::Config config = TestConfig();
+	std::vector<uint8> arena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> created = Ebdb::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
 	VHAL_CHECK(created.IsOk());
 	if (!created.IsOk()) {
 		return;
 	}
 
-	EBDB::Database& database = created.Value();
+	Ebdb::Database& database = created.Value();
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	EbdbStore store(database, TestTreeName, workspace);
 	const std::array<uint8, 1> single = { 1U };
@@ -353,7 +353,7 @@ static void TestNothingIsWrittenBeforeLoad() {
 	VHAL_CHECK_EQ(store.GetCount(), 0U);
 	VHAL_CHECK_EQ(store.GetPersistenceStatus(), ResultStatus::noInit);
 
-	const Result<EBDB::TreeId> found = database.FindTree(TestTreeName);
+	const Result<Ebdb::TreeId> found = database.FindTree(TestTreeName);
 	VHAL_CHECK(!found.IsOk() && found.Error() == ResultStatus::notFound);
 
 	VHAL_CHECK_EQ(store.Load(), ResultStatus::ok);
@@ -367,15 +367,15 @@ static void TestNothingIsWrittenBeforeLoad() {
 // Each one gets RETAIN 1 and the lower of the stored QoS and its grant (MQTT-3.3.1-8 and MQTT-3.8.4-6). The bytes are checked.
 static void TestRebootBrokerSendsTheRetainedMessage() {
 	TestFileSystem fileSystem(31U);
-	EBDB::Config config = TestConfig();
-	std::vector<uint8> arena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
+	Ebdb::Config config = TestConfig();
+	std::vector<uint8> arena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> created = Ebdb::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
 	VHAL_CHECK(created.IsOk());
 	if (!created.IsOk()) {
 		return;
 	}
 
-	EBDB::Database& database = created.Value();
+	Ebdb::Database& database = created.Value();
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	ebdbNowMs = 0U;
 	{
@@ -425,15 +425,15 @@ static void TestRebootBrokerSendsTheRetainedMessage() {
 // of the write that succeeded, and nothing of the writes that failed.
 static void TestFailedWritesKeepRamAndSetTheStatus() {
 	TestFileSystem fileSystem(44U);
-	EBDB::Config config = TestConfig();
-	std::vector<uint8> arena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
+	Ebdb::Config config = TestConfig();
+	std::vector<uint8> arena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> created = Ebdb::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
 	VHAL_CHECK(created.IsOk());
 	if (!created.IsOk()) {
 		return;
 	}
 
-	EBDB::Database& database = created.Value();
+	Ebdb::Database& database = created.Value();
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	EbdbStore store = LoadedStore(database, workspace);
 	const std::array<uint8, 2> payload = { 1U, 2U };
@@ -461,8 +461,8 @@ static void TestFailedWritesKeepRamAndSetTheStatus() {
 
 	database.Close();
 	fileSystem.RestorePower();
-	std::vector<uint8> rebootArena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> reopened = EBDB::Database::Open(fileSystem, "", config, rebootArena);
+	std::vector<uint8> rebootArena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> reopened = Ebdb::Database::Open(fileSystem, "", config, rebootArena);
 	VHAL_CHECK(reopened.IsOk());
 	if (!reopened.IsOk()) {
 		return;
@@ -479,15 +479,15 @@ static void TestFailedWritesKeepRamAndSetTheStatus() {
 // message is removed in RAM and on disk (RetainedStore.h, rule 5). A payload of exactly the bound is kept.
 static void TestOverTheLimitsIsOutOfRange() {
 	TestFileSystem fileSystem(45U);
-	EBDB::Config config = TestConfig();
-	std::vector<uint8> arena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
+	Ebdb::Config config = TestConfig();
+	std::vector<uint8> arena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> created = Ebdb::Database::Create(fileSystem, "", config, TestStoreIdentity, arena);
 	VHAL_CHECK(created.IsOk());
 	if (!created.IsOk()) {
 		return;
 	}
 
-	EBDB::Database& database = created.Value();
+	Ebdb::Database& database = created.Value();
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	EbdbStore store = LoadedStore(database, workspace);
 	const std::array<uint8, 1> single = { 1U };
@@ -496,7 +496,7 @@ static void TestOverTheLimitsIsOutOfRange() {
 	VHAL_CHECK_EQ(store.Store(tooLongTopic, single, Mqtt::QualityOfService::AtMostOnce), ResultStatus::outOfRange);
 	VHAL_CHECK_EQ(store.GetCount(), 0U);
 	VHAL_CHECK_EQ(store.GetPersistenceStatus(), ResultStatus::ok);
-	const Result<EBDB::TreeId> found = database.FindTree(TestTreeName);
+	const Result<Ebdb::TreeId> found = database.FindTree(TestTreeName);
 	VHAL_CHECK(!found.IsOk() && found.Error() == ResultStatus::notFound);
 
 	VHAL_CHECK_EQ(store.Store(fittingTopic, single, Mqtt::QualityOfService::AtMostOnce), ResultStatus::ok);
@@ -524,7 +524,7 @@ static void TestOverTheLimitsIsOutOfRange() {
 // in the byte order of their topics. The deleted message is absent.
 static void TestBrokerEbdbRetainedStoreSurvivesAReopen() {
 	TestFileSystem fileSystem(42U);
-	EBDB::Config config = TestConfig();
+	Ebdb::Config config = TestConfig();
 	const std::array<uint8, 1> one = { '1' };
 	const std::array<uint8, 1> two = { '2' };
 	const std::array<uint8, 1> three = { '3' };
@@ -532,15 +532,15 @@ static void TestBrokerEbdbRetainedStoreSurvivesAReopen() {
 	ebdbNowMs = 0U;
 
 	{
-		std::vector<uint8> firstArena(EBDB::Database::RequiredArenaBytes(config));
-		Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, firstArena);
+		std::vector<uint8> firstArena(Ebdb::Database::RequiredArenaBytes(config));
+		Result<Ebdb::Database> created = Ebdb::Database::Create(fileSystem, "", config, TestStoreIdentity, firstArena);
 		VHAL_CHECK(created.IsOk());
 		if (!created.IsOk()) {
 			return;
 		}
 
 		{
-			EBDB::Database& database = created.Value();
+			Ebdb::Database& database = created.Value();
 			std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 			EbdbStore store = LoadedStore(database, workspace);
 			VHAL_CHECK_EQ(store.Store("sensor/a", one, Mqtt::QualityOfService::AtLeastOnce), ResultStatus::ok);
@@ -553,14 +553,14 @@ static void TestBrokerEbdbRetainedStoreSurvivesAReopen() {
 		VHAL_CHECK_EQ(created.Value().Close(), ResultStatus::ok);
 	}
 
-	std::vector<uint8> rebootArena(EBDB::Database::RequiredArenaBytes(config));
-	Result<EBDB::Database> reopened = EBDB::Database::Open(fileSystem, "", config, rebootArena);
+	std::vector<uint8> rebootArena(Ebdb::Database::RequiredArenaBytes(config));
+	Result<Ebdb::Database> reopened = Ebdb::Database::Open(fileSystem, "", config, rebootArena);
 	VHAL_CHECK(reopened.IsOk());
 	if (!reopened.IsOk()) {
 		return;
 	}
 
-	EBDB::Database& database = reopened.Value();
+	Ebdb::Database& database = reopened.Value();
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	{
 		EbdbStore reloaded = LoadedStore(database, workspace);

@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the STM32F1 DAC for the host tests, high-density and connectivity-line parts (RM0008 section 12). It has the
-// LL functions and constants that DACAdapterF1.h reaches, and nothing else. The names are the F1 ones (stm32f1xx_ll_dac.h and the
+// LL functions and constants that DacAdapterF1.h reaches, and nothing else. The names are the F1 ones (stm32f1xx_ll_dac.h and the
 // CMSIS header of the part). The model keeps CR with the CMSIS bit positions, so a test reads the enable, trigger, DMA request
 // and buffer bits that the adapter wrote, and the TSELx code that LL_DAC_Init wrote for the channel. The F1 DAC has no status
 // register and no underrun flag, so the model has none either.

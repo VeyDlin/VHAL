@@ -5,27 +5,27 @@
 #include <stm32f1xx.h>
 #include <VHALConfig.h>
 #include <Adapter/Port/STM32/Platform.h>
-#include <Adapter/Port/STM32/F1/I2SAdapterF1.h>
+#include <Adapter/Port/STM32/F1/I2sAdapterF1.h>
 
 
 namespace {
 
 
-I2SAdapterF1 i2s2(SPI2, 72000000);
-I2SAdapterF1 i2s3(SPI3, 72000000);
+I2sAdapterF1 i2s2(SPI2, 72000000);
+I2sAdapterF1 i2s3(SPI3, 72000000);
 
 
 }
 
 
 ResultStatus SizeI2sF1Probe() {
-	I2SAdapterF1::Parameters parameters;
-	parameters.mode = I2SAdapterF1::Mode::Master;
+	I2sAdapterF1::Parameters parameters;
+	parameters.mode = I2sAdapterF1::Mode::Master;
 	parameters.sampleRateHz = 48000;
 	ResultStatus status = i2s2.SetParameters(parameters);
 
-	parameters.mode = I2SAdapterF1::Mode::Slave;
-	parameters.standard = I2SAdapterF1::Standard::MSB;
+	parameters.mode = I2sAdapterF1::Mode::Slave;
+	parameters.standard = I2sAdapterF1::Standard::Msb;
 	status = i2s3.SetParameters(parameters);
 
 	uint16 samples[4] = { 0x100, 0x200, 0x300, 0x400 };

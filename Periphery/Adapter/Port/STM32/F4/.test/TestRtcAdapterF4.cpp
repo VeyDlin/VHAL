@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4RtcSim.h>
-#include <Adapter/Port/STM32/F4/RTCAdapterF4.h>
+#include <Adapter/Port/STM32/F4/RtcAdapterF4.h>
 #include <cstdio>
 
 
@@ -56,7 +56,7 @@ void ResetCase() {
 }
 
 
-void WireCallbacks(RTCAdapterF4 &adapter) {
+void WireCallbacks(RtcAdapterF4 &adapter) {
 	adapter.SetOnAlarm([](uint8 alarmIndex) {
 		alarmCalls++;
 		lastAlarmIndex = alarmIndex;
@@ -74,7 +74,7 @@ void TestEnabledAlarmIsServedOnce() {
 	regs.CR = RTC_CR_ALRAIE;
 	simExtiPending = LL_EXTI_LINE_17;
 
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	WireCallbacks(rtc);
 	rtc.IrqHandler();
 
@@ -93,7 +93,7 @@ void TestDisabledAlarmFlagIsClearedWithoutCallback() {
 	regs.CR = 0;
 	simExtiPending = LL_EXTI_LINE_17;
 
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	WireCallbacks(rtc);
 	rtc.IrqHandler();
 
@@ -112,7 +112,7 @@ void TestDisarmedAlarmClearsExtiPending() {
 	regs.CR = 0;
 	simExtiPending = LL_EXTI_LINE_17;
 
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	WireCallbacks(rtc);
 	rtc.IrqHandler();
 
@@ -128,7 +128,7 @@ void TestEnabledAlarmBIsServedWithIndexOne() {
 	regs.CR = RTC_CR_ALRBIE;
 	simExtiPending = LL_EXTI_LINE_17;
 
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	WireCallbacks(rtc);
 	rtc.IrqHandler();
 
@@ -146,7 +146,7 @@ void TestEnabledWakeupIsServedOnce() {
 	regs.CR = RTC_CR_WUTIE;
 	simExtiPending = LL_EXTI_LINE_22;
 
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	WireCallbacks(rtc);
 	rtc.IrqHandler();
 
@@ -163,7 +163,7 @@ void TestDisarmedWakeupClearsExtiPending() {
 	regs.CR = 0;
 	simExtiPending = LL_EXTI_LINE_22;
 
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	WireCallbacks(rtc);
 	rtc.IrqHandler();
 
@@ -179,7 +179,7 @@ void TestWakeupFlagWithInterruptOffIsClearedWithoutCallback() {
 	regs.CR = 0;
 	simExtiPending = LL_EXTI_LINE_22;
 
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	WireCallbacks(rtc);
 	rtc.IrqHandler();
 
@@ -191,9 +191,9 @@ void TestWakeupFlagWithInterruptOffIsClearedWithoutCallback() {
 
 // A running RTC: the clock is on and SetParameters() has run once, so the prescalers are in place and the subsecond counter is in
 // the middle of a second.
-void StartRtcF4(RTCAdapterF4 &rtc, RTC_TypeDef &regs) {
+void StartRtcF4(RtcAdapterF4 &rtc, RTC_TypeDef &regs) {
 	simRtcClockEnabled = true;
-	EXPECT(rtc.SetParameters(RTCAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetParameters(RtcAdapterF4::Parameters{}) == ResultStatus::ok);
 	regs.SSR = SubSecondPhase;
 }
 
@@ -202,13 +202,13 @@ void StartRtcF4(RTCAdapterF4 &rtc, RTC_TypeDef &regs) {
 void TestSetParametersWithSameValuesKeepsCalendarRunning() {
 	ResetCase();
 	RTC_TypeDef regs;
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	StartRtcF4(rtc, regs);
 	uint32 entriesBefore = simRtcInitModeEntries;
 	uint32 prerBefore = regs.PRER;
 	uint32 calrBefore = regs.CALR;
 
-	EXPECT(rtc.SetParameters(RTCAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetParameters(RtcAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT_EQ(simRtcInitModeEntries, entriesBefore);
 	EXPECT_EQ(regs.SSR, SubSecondPhase);
 	EXPECT_EQ(regs.PRER, prerBefore);
@@ -220,12 +220,12 @@ void TestSetParametersWithSameValuesKeepsCalendarRunning() {
 void TestCalibrationChangeKeepsCalendarRunning() {
 	ResetCase();
 	RTC_TypeDef regs;
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	StartRtcF4(rtc, regs);
 	uint32 entriesBefore = simRtcInitModeEntries;
 
 	// -100000 ppb slows the clock by 100 ppm: 105 CALM counts over the 32 s window, no CALP pulse.
-	RTCAdapterF4::Parameters parameters;
+	RtcAdapterF4::Parameters parameters;
 	parameters.calibrationPpb = -100000;
 	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT_EQ(simRtcInitModeEntries, entriesBefore);
@@ -240,13 +240,13 @@ void TestCalibrationChangeKeepsCalendarRunning() {
 void TestChangedClockFrequencyEntersInitModeOnce() {
 	ResetCase();
 	RTC_TypeDef regs;
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	StartRtcF4(rtc, regs);
 	uint32 entriesBefore = simRtcInitModeEntries;
 
 	// 32000 Hz is divided by 128 and 250, so the synchronous prescaler is 249 where the 32768 Hz clock has 255.
-	RTCAdapterF4 other(&regs, 32000);
-	EXPECT(other.SetParameters(RTCAdapterF4::Parameters{}) == ResultStatus::ok);
+	RtcAdapterF4 other(&regs, 32000);
+	EXPECT(other.SetParameters(RtcAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT_EQ(simRtcInitModeEntries, entriesBefore + 1);
 	EXPECT_EQ(LL_RTC_GetAsynchPrescaler(&regs), 127);
 	EXPECT_EQ(LL_RTC_GetSynchPrescaler(&regs), 249);

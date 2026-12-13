@@ -2,8 +2,8 @@
 
 
 // The 512-byte SRAM of the STM32F103 is the packet memory of the USB (RM0008 section 23.2) and the mailboxes and filters of the bxCAN
-// (RM0008 section 24). Only one of them can run in it. The USB refuses to start while the CAN1 clock is on (USBFsdevF1.h,
-// Initialization()), and the CAN refuses to start while the USB clock is on (CANAdapterF1.h, Initialization()). Both sides read the
+// (RM0008 section 24). Only one of them can run in it. The USB refuses to start while the CAN1 clock is on (UsbFsdevF1.h,
+// Initialization()), and the CAN refuses to start while the USB clock is on (CanAdapterF1.h, Initialization()). Both sides read the
 // clock bits in RCC->APB1ENR through this header, so the rule is written in one place. It compiles only where both peripherals exist.
 #if defined(USB) && defined(CAN1)
 

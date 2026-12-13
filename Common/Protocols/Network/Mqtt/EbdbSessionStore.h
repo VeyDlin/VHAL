@@ -1,6 +1,6 @@
 #pragma once
 // The EBDB session store of the MQTT client (ClientSessionStore.h). The outbound entries that wait for their acknowledgement, and the
-// inbound identifiers of QoS 2, are kept in an EBDB tree (Utilities/Database/EBDB/Database.h), so that a session resumes after a reboot
+// inbound identifiers of QoS 2, are kept in an EBDB tree (Utilities/Database/Ebdb/Database.h), so that a session resumes after a reboot
 // (MQTT 3.1.1 sections 3.1.2.4 and 4.4). This header includes EBDB, and the MQTT headers do not include this header. So only a program that
 // includes it and names the store in SessionStore<EbdbSessionStore<...>>() compiles EBDB.
 //
@@ -63,7 +63,7 @@
 #include <Protocols/Network/Mqtt/ClientSessionStore.h>
 #include <Protocols/Network/Mqtt/MemorySessionStore.h>
 #include <Protocols/Network/Mqtt/Packet.h>
-#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/Ebdb/Database.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -113,7 +113,7 @@ public:
 private:
 	using MemoryStoreType = MemorySessionStore<outboundCount, inboundCount, messageBytes, messageBytes>;
 
-	EBDB::Database& database;
+	Ebdb::Database& database;
 	std::string_view treeName;
 	std::span<uint8> cursorWorkspace;
 	MemoryStoreType memoryStore;
@@ -139,7 +139,7 @@ private:
 
 public:
 	// The store on the tree of this name in the database. It is empty until Load() succeeds.
-	EbdbSessionStore(EBDB::Database& databaseReference, std::string_view name, std::span<uint8> workspace) :
+	EbdbSessionStore(Ebdb::Database& databaseReference, std::string_view name, std::span<uint8> workspace) :
 		database(databaseReference), treeName(name), cursorWorkspace(workspace) {
 	}
 
@@ -204,7 +204,7 @@ public:
 		outboundSequences[memoryStore.GetOutboundCount() - 1U] = sequence;
 		std::array<uint8, maximumRecordBytes> record{};
 		const std::size_t length = EncodeRecord(entry, propertyBlock, record);
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			return database.Insert(tree, OutboundKey(sequence), std::span<const uint8>(record).first(length));
 		});
 		if (written != ResultStatus::ok) {
@@ -239,7 +239,7 @@ public:
 		std::array<uint8, maximumRecordBytes> record{};
 		const std::size_t length = EncodeRecord(entry, std::span<const uint8>{}, record);
 		const uint32 sequence = outboundSequences[index];
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			return database.Update(tree, OutboundKey(sequence), std::span<const uint8>(record).first(length));
 		});
 		if (written != ResultStatus::ok) {
@@ -267,7 +267,7 @@ public:
 		}
 
 		memoryStore.RemoveOutbound(packetIdentifier);
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			return DeleteRow(tree, OutboundKey(sequence));
 		});
 		if (written != ResultStatus::ok) {
@@ -300,7 +300,7 @@ public:
 			return status;
 		}
 
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			return database.Insert(tree, InboundKey(packetIdentifier), std::span<const uint8>());
 		});
 		if (written != ResultStatus::ok) {
@@ -333,7 +333,7 @@ public:
 
 		memoryStore.RemoveInbound(packetIdentifier);
 		EraseInbound(packetIdentifier);
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			return DeleteRow(tree, InboundKey(packetIdentifier));
 		});
 		if (written != ResultStatus::ok) {
@@ -359,7 +359,7 @@ public:
 
 		memoryStore.Clear();
 		inboundTotal = 0U;
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			for (std::size_t index = 0U; index < outboundToDelete; index++) {
 				const ResultStatus deleted = DeleteRow(tree, OutboundKey(sequencesToDelete[index]));
 				if (deleted != ResultStatus::ok) {
@@ -398,7 +398,7 @@ public:
 		std::array<uint8, ebdbIdentityBytes> value{};
 		PutUint32(value, 0U, key);
 		const std::array<uint8, 1> identityKey = { ebdbIdentityKey };
-		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
+		const ResultStatus written = WriteBatch([&](Ebdb::TreeId tree) -> ResultStatus {
 			return database.Update(tree, identityKey, value);
 		});
 		if (written != ResultStatus::ok) {
@@ -425,7 +425,7 @@ private:
 			return begun;
 		}
 
-		Result<EBDB::TreeId> tree = ResolveTree();
+		Result<Ebdb::TreeId> tree = ResolveTree();
 		if (!tree.IsOk()) {
 			database.Abort();
 			return tree.Error();
@@ -437,7 +437,7 @@ private:
 			return status;
 		}
 
-		Result<EBDB::CommitReceipt> committed = database.Commit();
+		Result<Ebdb::CommitReceipt> committed = database.Commit();
 		if (!committed.IsOk()) {
 			database.Abort();
 			return committed.Error();
@@ -448,8 +448,8 @@ private:
 
 
 	// The tree of the store, found in the batch. A tree that does not exist yet is created with its format version, in the same batch.
-	Result<EBDB::TreeId> ResolveTree() {
-		Result<EBDB::TreeId> found = database.FindTree(treeName);
+	Result<Ebdb::TreeId> ResolveTree() {
+		Result<Ebdb::TreeId> found = database.FindTree(treeName);
 		if (found.IsOk()) {
 			return found.Value();
 		}
@@ -458,7 +458,7 @@ private:
 			return found.Error();
 		}
 
-		Result<EBDB::TreeId> created = database.CreateTree(treeName, EBDB::TreeKind::ordered);
+		Result<Ebdb::TreeId> created = database.CreateTree(treeName, Ebdb::TreeKind::ordered);
 		if (!created.IsOk()) {
 			return created.Error();
 		}
@@ -474,7 +474,7 @@ private:
 	}
 
 
-	ResultStatus DeleteRow(EBDB::TreeId tree, std::span<const uint8> key) {
+	ResultStatus DeleteRow(Ebdb::TreeId tree, std::span<const uint8> key) {
 		Result<bool> deleted = database.Delete(tree, key);
 		if (!deleted.IsOk()) {
 			return deleted.Error();
@@ -486,7 +486,7 @@ private:
 
 	// Reads the tree into the RAM mirror. It is called by Load after the mirror is cleared.
 	ResultStatus ReadTree() {
-		Result<EBDB::TreeId> tree = database.FindTree(treeName);
+		Result<Ebdb::TreeId> tree = database.FindTree(treeName);
 		if (!tree.IsOk()) {
 			// A tree that does not exist yet is an empty session.
 			if (tree.Error() == ResultStatus::notFound) {
@@ -537,10 +537,10 @@ private:
 
 
 	// Reads the outbound entries in key order, which is the order they were added, and gives the highest sequence number found.
-	ResultStatus LoadOutbound(EBDB::TreeId tree, uint32& highestSequence) {
+	ResultStatus LoadOutbound(Ebdb::TreeId tree, uint32& highestSequence) {
 		const std::array<uint8, 1> startKey = { ebdbOutboundPrefix };
 		const std::array<uint8, 1> endKey = { ebdbInboundPrefix };
-		Result<EBDB::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
+		Result<Ebdb::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
 		if (!cursor.IsOk()) {
 			return cursor.Error();
 		}
@@ -548,7 +548,7 @@ private:
 		std::array<uint8, ebdbOutboundKeyBytes> keyBuffer{};
 		std::array<uint8, maximumRecordBytes> valueBuffer{};
 		while (true) {
-			Result<std::optional<EBDB::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
+			Result<std::optional<Ebdb::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
 			if (!row.IsOk()) {
 				return row.Error();
 			}
@@ -557,7 +557,7 @@ private:
 				return ResultStatus::ok;
 			}
 
-			const EBDB::CursorRow& found = *row.Value();
+			const Ebdb::CursorRow& found = *row.Value();
 			if (found.keyLength != ebdbOutboundKeyBytes) {
 				return ResultStatus::dataCorrupted;
 			}
@@ -581,10 +581,10 @@ private:
 
 
 	// Reads the inbound identifiers.
-	ResultStatus LoadInbound(EBDB::TreeId tree) {
+	ResultStatus LoadInbound(Ebdb::TreeId tree) {
 		const std::array<uint8, 1> startKey = { ebdbInboundPrefix };
 		const std::array<uint8, 1> endKey = { static_cast<uint8>(ebdbInboundPrefix + 1U) };
-		Result<EBDB::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
+		Result<Ebdb::Cursor> cursor = database.OpenCursor(tree, startKey, std::span<const uint8>(endKey), cursorWorkspace);
 		if (!cursor.IsOk()) {
 			return cursor.Error();
 		}
@@ -592,7 +592,7 @@ private:
 		std::array<uint8, ebdbInboundKeyBytes> keyBuffer{};
 		std::array<uint8, 1> valueBuffer{};
 		while (true) {
-			Result<std::optional<EBDB::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
+			Result<std::optional<Ebdb::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
 			if (!row.IsOk()) {
 				return row.Error();
 			}
@@ -601,7 +601,7 @@ private:
 				return ResultStatus::ok;
 			}
 
-			const EBDB::CursorRow& found = *row.Value();
+			const Ebdb::CursorRow& found = *row.Value();
 			if (found.keyLength != ebdbInboundKeyBytes || found.valueLength != 0U) {
 				return ResultStatus::dataCorrupted;
 			}

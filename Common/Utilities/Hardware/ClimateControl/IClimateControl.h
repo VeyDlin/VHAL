@@ -34,7 +34,7 @@ public:
 
 public:
 	void Start() {
-		RTOS::CreateThread(*this);
+		Rtos::CreateThread(*this);
 	}
 
 

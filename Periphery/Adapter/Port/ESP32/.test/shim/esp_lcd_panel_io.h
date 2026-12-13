@@ -1,5 +1,5 @@
 #pragma once
-// Desktop stand-in for the ESP-IDF panel IO operations used by DSIAdapterESP (components/esp_lcd/include/esp_lcd_panel_io.h,
+// Desktop stand-in for the ESP-IDF panel IO operations used by DsiAdapterESP (components/esp_lcd/include/esp_lcd_panel_io.h,
 // v5.5.2). esp_lcd_panel_io_del() frees the IO and drops its live count. The parameter transfers are recorded and can fail once.
 #include <cstddef>
 

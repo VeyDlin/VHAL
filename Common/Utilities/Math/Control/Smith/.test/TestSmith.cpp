@@ -1,6 +1,6 @@
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
 #include <Utilities/Math/Filter/FirstOrderSection.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Signal/DelayLine.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
@@ -93,16 +93,16 @@ void RunAgainstUndelayed(
 
 
 template<typename T>
-using SmallestPid = PID::Controller<+[] {
-	return PID::Builder<T>()
+using SmallestPid = Pid::Controller<+[] {
+	return Pid::Builder<T>()
 		.Proportional(T(1))
 		.FixedRate(10);
 }>;
 
 
 template<typename T>
-using LargestPid = PID::Controller<+[] {
-	return PID::Builder<T>()
+using LargestPid = Pid::Controller<+[] {
+	return Pid::Builder<T>()
 		.Proportional(T(1))
 		.Integral(T(0.5))
 		.FixedRate(10);
@@ -276,8 +276,8 @@ constexpr std::size_t MismatchNominalDelay = 4;
 constexpr double MismatchGain = 2.0;
 
 
-using MismatchPid = PID::Controller<+[] {
-	return PID::Builder<double>()
+using MismatchPid = Pid::Controller<+[] {
+	return Pid::Builder<double>()
 		.Proportional(2.0)
 		.FixedRate(10);
 }>;

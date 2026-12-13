@@ -9,7 +9,7 @@
 #include <Protocols/Network/Http/HttpClient.h>
 #include <Protocols/Network/Http/ServerSentEvents.h>
 #include <Utilities/Memory/Heap.h>
-#include <Utilities/Serialization/JSON/JSON.h>
+#include <Utilities/Serialization/Json/Json.h>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -66,11 +66,11 @@ std::string Get(const char *path, ResultStatus& sendStatus, ResultStatus& bodySt
 
 // Decodes choices[0].delta.content from one chat chunk. Returns false when the chunk has no content.
 bool DeltaContent(std::string_view chunk, std::string& content) {
-	std::string_view choice = JSON::GetArrayElement(JSON::GetRaw(chunk, "choices"), 0);
-	std::string_view delta = JSON::GetRaw(choice, "delta");
+	std::string_view choice = Json::GetArrayElement(Json::GetRaw(chunk, "choices"), 0);
+	std::string_view delta = Json::GetRaw(choice, "delta");
 	char text[256];
 	size_t length = 0;
-	if (!JSON::GetString(delta, "content", std::span<char>(text, sizeof(text)), length)) {
+	if (!Json::GetString(delta, "content", std::span<char>(text, sizeof(text)), length)) {
 		return false;
 	}
 

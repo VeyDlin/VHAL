@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4IwdgSim.h>
-#include <Adapter/Port/STM32/F4/IWDGAdapterF4.h>
+#include <Adapter/Port/STM32/F4/IwdgAdapterF4.h>
 #include "IwdgAdapterScenarios.h"
 
 
@@ -8,5 +8,5 @@
 
 
 int main() {
-	return IwdgAdapterScenarios::RunIwdgScenarios<IWDGAdapterF4>("F4");
+	return IwdgAdapterScenarios::RunIwdgScenarios<IwdgAdapterF4>("F4");
 }

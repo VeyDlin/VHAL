@@ -3,7 +3,7 @@
 // the 16-bit transfer counters, and continuous receive stopping without touching a write. A test includes VHAL.h, the register
 // model (shim/Stm32F1SpiSim.h) and its adapter, then calls RunSpiScenarios<Adapter>(name). Each interrupt is driven by hand, so
 // every step is fixed.
-#include <Adapter/Port/STM32/F1/SPIAdapterF1.h>
+#include <Adapter/Port/STM32/F1/SpiAdapterF1.h>
 #include <cstdio>
 #include <vector>
 
@@ -17,7 +17,7 @@ inline int failureCount = 0;
 inline const char* scenarioName = "";
 
 inline SPI_TypeDef regs;
-inline std::vector<SPIAdapterF1::Error> errors;
+inline std::vector<SpiAdapterF1::Error> errors;
 inline int txInterruptCount = 0;
 
 
@@ -140,13 +140,13 @@ inline void TestSizeOf65535IsAccepted() {
 
 
 // Stands in for the chip-select pin. It records every drive of the pin, so a test can see whether a call touched it.
-class RecordingChipSelect : public GPIOAdapter<> {
+class RecordingChipSelect : public GpioAdapter<> {
 public:
 	bool state = true;
 	std::vector<bool> transitions;
 
 
-	RecordingChipSelect() : GPIOAdapter(static_cast<uint8>(7)) { }
+	RecordingChipSelect() : GpioAdapter(static_cast<uint8>(7)) { }
 
 
 	ResultStatus Initialization() override {

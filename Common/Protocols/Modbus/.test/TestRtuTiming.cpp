@@ -1,5 +1,5 @@
 #include "SimCheck.h"
-#include <Protocols/Modbus/RTU/RtuTiming.h>
+#include <Protocols/Modbus/Rtu/RtuTiming.h>
 
 
 // The gaps are 16.5 and 38.5 bit times, truncated to microseconds. Expected values below are worked out from that rule by hand.

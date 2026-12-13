@@ -1,6 +1,6 @@
 #pragma once
 #include "AciProtocol.h"
-#include <Adapter/BLEAdapter.h>
+#include <Adapter/BleAdapter.h>
 #include <cstring>
 
 
@@ -27,7 +27,7 @@ class AciSetup {
 public:
 	// The pipes and the handles of one piped characteristic. A pipe of 0 is not present; the pipes start at 1.
 	struct Binding {
-		BLEAdapter::Characteristic *characteristic = nullptr;
+		BleAdapter::Characteristic *characteristic = nullptr;
 		uint16 valueHandle = 0;
 		uint16 configHandle = 0;
 		uint8 notifyPipe = 0;
@@ -46,7 +46,7 @@ public:
 
 		// The service UUID of the advertising element, or empty for none. The UUID must be a service of the table; the caller
 		// checks that. The element is the one the old driver writes when it has advertisement data (nRF8001.h:280 to :305).
-		BLEAdapter::Uuid advertisingServiceUuid;
+		BleAdapter::Uuid advertisingServiceUuid;
 	};
 
 
@@ -120,16 +120,16 @@ private:
 public:
 	// Checks the table: the sizes the setup can hold, the access levels the chip has, and the attributes the stack owns.
 	// Returns notSupported for what the chip cannot do, and invalidParameter for a table the stack refuses.
-	static ResultStatus Validate(BLEAdapter::Service *services, const Options &options, uint8 bindingCapacity) {
+	static ResultStatus Validate(BleAdapter::Service *services, const Options &options, uint8 bindingCapacity) {
 		uint8 pipedCharacteristics = 0;
 		uint16 pipeCount = stackPipeCount;
 
-		for (BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
+		for (BleAdapter::Service *service = services; service != nullptr; service = service->next) {
 			if (!service->uuid.IsValid()) {
 				return ResultStatus::invalidParameter;
 			}
 
-			for (BLEAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
+			for (BleAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
 				if (!characteristic->uuid.IsValid()) {
 					return ResultStatus::invalidParameter;
 				}
@@ -147,17 +147,17 @@ public:
 					return securityStatus;
 				}
 
-				for (BLEAdapter::Descriptor *descriptor = characteristic->descriptors; descriptor != nullptr; descriptor = descriptor->next) {
+				for (BleAdapter::Descriptor *descriptor = characteristic->descriptors; descriptor != nullptr; descriptor = descriptor->next) {
 					if (descriptor->uuid.size != 2) {
 						return ResultStatus::notSupported;
 					}
 
-					// The stack owns the client configuration descriptor, BLEAdapter.h:36.
-					if (descriptor->uuid == BLEAdapter::Uuid(BLEAdapter::clientCharacteristicConfigurationUuid)) {
+					// The stack owns the client configuration descriptor, BleAdapter.h:36.
+					if (descriptor->uuid == BleAdapter::Uuid(BleAdapter::clientCharacteristicConfigurationUuid)) {
 						return ResultStatus::invalidParameter;
 					}
 
-					if (descriptor->permissions.write || descriptor->readSecurity != BLEAdapter::Security::Open || descriptor->writeSecurity != BLEAdapter::Security::Open) {
+					if (descriptor->permissions.write || descriptor->readSecurity != BleAdapter::Security::Open || descriptor->writeSecurity != BleAdapter::Security::Open) {
 						return ResultStatus::notSupported;
 					}
 
@@ -197,12 +197,12 @@ public:
 	// table, in table order, and count is the number of entries. The stack's characteristics have no entries. The caller checks
 	// Validate() first.
 	template <typename Sink>
-	static ResultStatus Build(BLEAdapter::Service *services, const Options &options, Binding *bindings, uint8 bindingCapacity, uint8 &count, Sink &&sink) {
+	static ResultStatus Build(BleAdapter::Service *services, const Options &options, Binding *bindings, uint8 bindingCapacity, uint8 &count, Sink &&sink) {
 		count = 0;
 		uint8 pipedCharacteristics = stackPipedCharacteristics;
 		uint8 pipeCount = stackPipeCount;
-		for (BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
-			for (BLEAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
+		for (BleAdapter::Service *service = services; service != nullptr; service = service->next) {
+			for (BleAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
 				uint8 pipes = PipeCount(characteristic->properties);
 				if (pipes > 0) {
 					pipedCharacteristics++;
@@ -284,7 +284,7 @@ public:
 
 
 	// The number of pipes a set of properties takes: one for each of notify, indicate, write without response, write and read.
-	static uint8 PipeCount(const BLEAdapter::Properties &properties) {
+	static uint8 PipeCount(const BleAdapter::Properties &properties) {
 		uint8 count = 0;
 		count = static_cast<uint8>(count + (properties.notify ? 1 : 0));
 		count = static_cast<uint8>(count + (properties.indicate ? 1 : 0));
@@ -304,19 +304,19 @@ private:
 		uint8 appearanceStorage[appearanceCapacity] = {};
 		uint8 servicesChangedStorage[servicesChangedCapacity] = {};
 
-		BLEAdapter::Characteristic deviceName;
-		BLEAdapter::Characteristic appearance;
-		BLEAdapter::Characteristic servicesChanged;
-		BLEAdapter::Service genericAccessService;
-		BLEAdapter::Service genericAttributeService;
+		BleAdapter::Characteristic deviceName;
+		BleAdapter::Characteristic appearance;
+		BleAdapter::Characteristic servicesChanged;
+		BleAdapter::Service genericAccessService;
+		BleAdapter::Service genericAttributeService;
 		Binding bindings[stackCharacteristicCount];
 
 		explicit StackAttributes(const Options &options)
-			: deviceName(BLEAdapter::Uuid(typeDeviceName), ReadOnly(), nameStorage, deviceNameCapacity),
-			appearance(BLEAdapter::Uuid(typeAppearance), ReadOnly(), appearanceStorage, appearanceCapacity),
-			servicesChanged(BLEAdapter::Uuid(typeServicesChanged), IndicateOnly(), servicesChangedStorage, servicesChangedCapacity),
-			genericAccessService(BLEAdapter::Uuid(typeGenericAccessService)),
-			genericAttributeService(BLEAdapter::Uuid(typeGenericAttributeService)) {
+			: deviceName(BleAdapter::Uuid(typeDeviceName), ReadOnly(), nameStorage, deviceNameCapacity),
+			appearance(BleAdapter::Uuid(typeAppearance), ReadOnly(), appearanceStorage, appearanceCapacity),
+			servicesChanged(BleAdapter::Uuid(typeServicesChanged), IndicateOnly(), servicesChangedStorage, servicesChangedCapacity),
+			genericAccessService(BleAdapter::Uuid(typeGenericAccessService)),
+			genericAttributeService(BleAdapter::Uuid(typeGenericAttributeService)) {
 			uint8 length = options.nameLength > deviceNameCapacity ? deviceNameCapacity : options.nameLength;
 			if (length > 0) {
 				std::memcpy(nameStorage, options.name, length);
@@ -346,8 +346,8 @@ private:
 
 
 	// The UUID in the order it is sent: least significant byte first, which is how the old driver copies it (nRF8001.h:346,
-	// :422). The UUID bytes are stored most significant first, BLEAdapter.h:39.
-	static uint8 WriteUuidLittleEndian(const BLEAdapter::Uuid &uuid, uint8 *destination) {
+	// :422). The UUID bytes are stored most significant first, BleAdapter.h:39.
+	static uint8 WriteUuidLittleEndian(const BleAdapter::Uuid &uuid, uint8 *destination) {
 		for (uint8 index = 0; index < uuid.size; index++) {
 			destination[index] = uuid.bytes[uuid.size - 1 - index];
 		}
@@ -356,7 +356,7 @@ private:
 
 
 	// A 16-bit UUID in the most significant byte first order the type fields use (nRF8001.h:341, :472). A 128-bit UUID gives zeros.
-	static void WriteShortUuidBigEndian(const BLEAdapter::Uuid &uuid, uint8 *destination) {
+	static void WriteShortUuidBigEndian(const BleAdapter::Uuid &uuid, uint8 *destination) {
 		if (uuid.size == 2) {
 			destination[0] = uuid.bytes[0];
 			destination[1] = uuid.bytes[1];
@@ -368,16 +368,16 @@ private:
 
 
 	// The properties of a value the peer reads and the application does not write from the link.
-	static BLEAdapter::Properties ReadOnly() {
-		BLEAdapter::Properties properties;
+	static BleAdapter::Properties ReadOnly() {
+		BleAdapter::Properties properties;
 		properties.read = true;
 		return properties;
 	}
 
 
 	// The properties of Service Changed, which only indicates.
-	static BLEAdapter::Properties IndicateOnly() {
-		BLEAdapter::Properties properties;
+	static BleAdapter::Properties IndicateOnly() {
+		BleAdapter::Properties properties;
 		properties.indicate = true;
 		return properties;
 	}
@@ -406,7 +406,7 @@ private:
 
 	// The pipes of one characteristic, in the order the old driver numbers them (nRF8001.h:363 to :396).
 	static void AssignPipes(Binding &binding, uint8 &pipe) {
-		const BLEAdapter::Properties &properties = binding.characteristic->properties;
+		const BleAdapter::Properties &properties = binding.characteristic->properties;
 		if (properties.notify) {
 			binding.notifyPipe = pipe++;
 		}
@@ -425,12 +425,12 @@ private:
 	}
 
 
-	static ResultStatus ValidateSecurity(BLEAdapter::Security readSecurity, BLEAdapter::Security writeSecurity, const Options &options) {
-		if (readSecurity == BLEAdapter::Security::Authenticated || writeSecurity == BLEAdapter::Security::Authenticated) {
+	static ResultStatus ValidateSecurity(BleAdapter::Security readSecurity, BleAdapter::Security writeSecurity, const Options &options) {
+		if (readSecurity == BleAdapter::Security::Authenticated || writeSecurity == BleAdapter::Security::Authenticated) {
 			return ResultStatus::notSupported;
 		}
 
-		if ((readSecurity == BLEAdapter::Security::Encrypted || writeSecurity == BLEAdapter::Security::Encrypted) && !options.bonding) {
+		if ((readSecurity == BleAdapter::Security::Encrypted || writeSecurity == BleAdapter::Security::Encrypted) && !options.bonding) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -524,14 +524,14 @@ private:
 	// Emits the services of a chain in order, each with its characteristics. Every characteristic gets a binding in bindings, which
 	// keeps its handles and pipes for the pipe block; count is the number of bindings written.
 	template <typename Sink>
-	static ResultStatus EmitServices(Emitter<Sink> &emitter, BLEAdapter::Service *services, Binding *bindings, uint8 bindingCapacity, uint8 &count, uint8 &pipe, uint16 &handle, uint16 &offset) {
-		for (BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
+	static ResultStatus EmitServices(Emitter<Sink> &emitter, BleAdapter::Service *services, Binding *bindings, uint8 bindingCapacity, uint8 &count, uint8 &pipe, uint16 &handle, uint16 &offset) {
+		for (BleAdapter::Service *service = services; service != nullptr; service = service->next) {
 			ResultStatus status = EmitService(emitter, *service, handle, offset);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			for (BLEAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
+			for (BleAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
 				if (count >= bindingCapacity) {
 					return ResultStatus::outOfRange;
 				}
@@ -555,7 +555,7 @@ private:
 
 
 	template <typename Sink>
-	static ResultStatus EmitService(Emitter<Sink> &emitter, BLEAdapter::Service &service, uint16 &handle, uint16 &offset) {
+	static ResultStatus EmitService(Emitter<Sink> &emitter, BleAdapter::Service &service, uint16 &handle, uint16 &offset) {
 		uint8 uuidLength = service.uuid.size;
 		AciFrame frame;
 		frame.bytes[0] = static_cast<uint8>(12 + uuidLength);
@@ -576,8 +576,8 @@ private:
 
 
 	template <typename Sink>
-	static ResultStatus EmitCharacteristic(Emitter<Sink> &emitter, BLEAdapter::Characteristic &characteristic, Binding &binding, uint16 &handle, uint16 &offset) {
-		const BLEAdapter::Properties &properties = characteristic.properties;
+	static ResultStatus EmitCharacteristic(Emitter<Sink> &emitter, BleAdapter::Characteristic &characteristic, Binding &binding, uint16 &handle, uint16 &offset) {
+		const BleAdapter::Properties &properties = characteristic.properties;
 		uint8 uuidLength = characteristic.uuid.size;
 
 		// The declaration, with the handle of the value it introduces (nRF8001.h:400 to :420). The value handle is stored low byte
@@ -639,7 +639,7 @@ private:
 			}
 		}
 
-		for (BLEAdapter::Descriptor *descriptor = characteristic.descriptors; descriptor != nullptr; descriptor = descriptor->next) {
+		for (BleAdapter::Descriptor *descriptor = characteristic.descriptors; descriptor != nullptr; descriptor = descriptor->next) {
 			status = EmitDescriptor(emitter, *descriptor, handle, offset);
 			if (status != ResultStatus::ok) {
 				return status;
@@ -650,7 +650,7 @@ private:
 	}
 
 
-	static uint8 PropertyByte(const BLEAdapter::Properties &properties) {
+	static uint8 PropertyByte(const BleAdapter::Properties &properties) {
 		uint8 value = 0;
 		if (properties.read) {
 			value = static_cast<uint8>(value | propertyRead);
@@ -674,8 +674,8 @@ private:
 	// The value declaration: the access bits of the value (nRF8001.h:459 to :482). Security sets the bit the old driver sets
 	// for a bonded table (nRF8001.h:439 to :444).
 	template <typename Sink>
-	static ResultStatus EmitValueDeclaration(Emitter<Sink> &emitter, const BLEAdapter::Characteristic &characteristic, const Binding &binding, uint16 &offset) {
-		const BLEAdapter::Properties &properties = characteristic.properties;
+	static ResultStatus EmitValueDeclaration(Emitter<Sink> &emitter, const BleAdapter::Characteristic &characteristic, const Binding &binding, uint16 &offset) {
+		const BleAdapter::Properties &properties = characteristic.properties;
 		AciFrame frame;
 		frame.bytes[0] = 12;
 		uint8 *data = &frame.bytes[AciProtocol::setupMessageHeaderSize];
@@ -694,7 +694,7 @@ private:
 		if (properties.read) {
 			data[1] = static_cast<uint8>(data[1] | 0x04);
 		}
-		if (characteristic.readSecurity != BLEAdapter::Security::Open || characteristic.writeSecurity != BLEAdapter::Security::Open) {
+		if (characteristic.readSecurity != BleAdapter::Security::Open || characteristic.writeSecurity != BleAdapter::Security::Open) {
 			data[1] = static_cast<uint8>(data[1] | 0x08);
 		}
 		data[2] = static_cast<uint8>(characteristic.GetCapacity());
@@ -737,7 +737,7 @@ private:
 
 
 	template <typename Sink>
-	static ResultStatus EmitDescriptor(Emitter<Sink> &emitter, BLEAdapter::Descriptor &descriptor, uint16 &handle, uint16 &offset) {
+	static ResultStatus EmitDescriptor(Emitter<Sink> &emitter, BleAdapter::Descriptor &descriptor, uint16 &handle, uint16 &offset) {
 		AciFrame frame;
 		frame.bytes[0] = 12;
 		uint8 *data = &frame.bytes[AciProtocol::setupMessageHeaderSize];

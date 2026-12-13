@@ -11,13 +11,13 @@ McuWatchDogTask Application::mcuWatchDog;
 void Application::Init() {
 	InitSystemHandle();
 
-	RTOS::CreateThread(main);
+	Rtos::CreateThread(main);
 
 	if (useWatchDog) {
-		RTOS::CreateThread(mcuWatchDog, ThreadPriority::realtime);
+		Rtos::CreateThread(mcuWatchDog, ThreadPriority::realtime);
 	}
 
-	RTOS::Start();
+	Rtos::Start();
 }
 
 
@@ -46,8 +46,8 @@ extern "C" void vApplicationGetTimerTaskMemory(StaticTask_t **ppxTimerTaskTCBBuf
 void Application::InitSystemHandle() {
 	// For use System::DelayMs() in RTOS
 	System::rtosDelayMsHandle = [](auto delay) {
-		if (RTOS::IsSchedulerRun()) {
-			RTOS::Sleep(std::chrono::milliseconds(delay));
+		if (Rtos::IsSchedulerRun()) {
+			Rtos::Sleep(std::chrono::milliseconds(delay));
 			return true;
 		}
 		return false;

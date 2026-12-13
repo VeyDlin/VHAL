@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/GPIOAdapter001.h>
+#include <Adapter/Port/ENS/001/GpioAdapter001.h>
 
 
 namespace {
@@ -30,8 +30,8 @@ bool SameOutside(uint32 before, uint32 after, uint32 mask) {
 // is set. ALTF and ANAEN are not changed, because the ENS sources do not document the GPIO value of ALTF.
 void TestDeinitializationMakesPinInputWithoutPull() {
 	ResetRegisters();
-	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::Output, GPIOAdapter001::Pull::Up }) == ResultStatus::ok);
+	GpioAdapter001 gpio(CMSDK_GPIO, 3);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::Output, GpioAdapter001::Pull::Up }) == ResultStatus::ok);
 	VHAL_CHECK(simGpio.OE & testedPin);
 	VHAL_CHECK(simGpio.PU & testedPin);
 	CMSDK_GPIO_TypeDef before = simGpio;
@@ -52,8 +52,8 @@ void TestDeinitializationMakesPinInputWithoutPull() {
 // they were before the call.
 void TestOtherPinsOfPortAreUntouched() {
 	ResetRegisters();
-	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::OpenDrain, GPIOAdapter001::Pull::Down }) == ResultStatus::ok);
+	GpioAdapter001 gpio(CMSDK_GPIO, 3);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::OpenDrain, GpioAdapter001::Pull::Down }) == ResultStatus::ok);
 	simGpio.DATAOUT = 0x00A5A5A5;
 	simGpio.PU = 0x00F0F0F0;
 	simGpio.PD = 0x000F0F0F;
@@ -84,11 +84,11 @@ void TestOtherPinsOfPortAreUntouched() {
 // interrupt mask and the edges of another pin's line stay.
 void TestDeinitializationReleasesOwnInterruptLine() {
 	ResetRegisters();
-	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
+	GpioAdapter001 gpio(CMSDK_GPIO, 3);
 	gpio.interruptPeripheryInitialization = []() -> ResultStatus { return ResultStatus::ok; };
 	simExti.IMR = otherPin;
 	simExti.RTSR = otherPin;
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::InterruptRisingFalling }) == ResultStatus::ok);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::InterruptRisingFalling }) == ResultStatus::ok);
 	VHAL_CHECK(simExti.IMR & testedPin);
 	VHAL_CHECK(simExti.FTSR & testedPin);
 
@@ -106,10 +106,10 @@ void TestDeinitializationReleasesOwnInterruptLine() {
 // An event pin releases its own event mask and its rising edge.
 void TestDeinitializationReleasesOwnEventLine() {
 	ResetRegisters();
-	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
+	GpioAdapter001 gpio(CMSDK_GPIO, 3);
 	gpio.eventPeripheryInitialization = []() -> ResultStatus { return ResultStatus::ok; };
 	simExti.EMR = otherPin;
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::EventRising }) == ResultStatus::ok);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::EventRising }) == ResultStatus::ok);
 	VHAL_CHECK(simExti.EMR & testedPin);
 
 	VHAL_CHECK(gpio.Deinitialization() == ResultStatus::ok);
@@ -123,8 +123,8 @@ void TestDeinitializationReleasesOwnEventLine() {
 // after-hook.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::Output }) == ResultStatus::ok);
+	GpioAdapter001 gpio(CMSDK_GPIO, 3);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::Output }) == ResultStatus::ok);
 	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
 	struct HookTrail {
 		int step = 0;
@@ -153,8 +153,8 @@ void TestHooksRunInOrder() {
 // A before-hook that refuses stops Deinitialization with its status and changes nothing: the pin keeps its output enable.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::Output }) == ResultStatus::ok);
+	GpioAdapter001 gpio(CMSDK_GPIO, 3);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::Output }) == ResultStatus::ok);
 	gpio.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::busy; };
 
 	VHAL_CHECK(gpio.Deinitialization() == ResultStatus::busy);
@@ -166,11 +166,11 @@ void TestFailingBeforeHookChangesNothing() {
 // SetParameters configures the pin again after Deinitialization.
 void TestSetParametersWorksAfterDeinitialization() {
 	ResetRegisters();
-	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::Output }) == ResultStatus::ok);
+	GpioAdapter001 gpio(CMSDK_GPIO, 3);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::Output }) == ResultStatus::ok);
 	VHAL_CHECK(gpio.Deinitialization() == ResultStatus::ok);
 
-	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::Output }) == ResultStatus::ok);
+	VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::Output }) == ResultStatus::ok);
 	VHAL_CHECK_EQ(simGpio.OE & testedPin, testedPin);
 }
 
@@ -179,7 +179,7 @@ void TestSetParametersWorksAfterDeinitialization() {
 // resets the pin.
 void TestAlternateInitLeavesPinAlternate() {
 	ResetRegisters();
-	VHAL_CHECK(GPIOAdapter001::AlternateInit({ CMSDK_GPIO, 3, 2, GPIOAdapter001::Pull::None, GPIOAdapter001::Speed::Low }) == ResultStatus::ok);
+	VHAL_CHECK(GpioAdapter001::AlternateInit({ CMSDK_GPIO, 3, 2, GpioAdapter001::Pull::None, GpioAdapter001::Speed::Low }) == ResultStatus::ok);
 	VHAL_CHECK_EQ((simGpio.ALTFL & testedPinAltfl) >> 6, 2);
 	VHAL_CHECK_EQ(simGpio.ANAEN & testedPin, 0);
 }
@@ -189,8 +189,8 @@ void TestAlternateInitLeavesPinAlternate() {
 void TestLocalAdapterLeavesPinConfigured() {
 	ResetRegisters();
 	{
-		GPIOAdapter001 gpio(CMSDK_GPIO, 3);
-		VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::Output }) == ResultStatus::ok);
+		GpioAdapter001 gpio(CMSDK_GPIO, 3);
+		VHAL_CHECK(gpio.SetParameters({ GpioAdapter001::Mode::Output }) == ResultStatus::ok);
 	}
 
 	VHAL_CHECK_EQ(simGpio.OE & testedPin, testedPin);

@@ -3,11 +3,11 @@
 #include <DemoUsbBench/Flash/BenchFlash.h>
 #include <DemoUsbBench/Function/BenchFunction.h>
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
-#include <Drivers/Memory/NOR/IC/W25Q128JV.h>
-#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/Nor/IC/W25Q128JV.h>
+#include <Drivers/Memory/Nor/SpiNor.h>
 #include <Protocols/Rtt/RttChannel.h>
-#include <Protocols/USB/Descriptor/USBSerialNumber.h>
-#include <Protocols/USB/Device/USBDevice.h>
+#include <Protocols/USB/Descriptor/UsbSerialNumber.h>
+#include <Protocols/USB/Device/UsbDevice.h>
 #include <array>
 
 
@@ -41,13 +41,13 @@ constexpr uint32 flashClockHz = flashClockMhz * 1000000U;
 constexpr uint32 deviceIdBytes = 8U;
 
 // The flash of the module: the same chip and the same bus as the NOR test.
-SpiFlashBus<SPIAdapterNRF52> bus(BSP::flashSpi);
+SpiFlashBus<SpiAdapterNRF52> bus(Bsp::flashSpi);
 SpiNor<Address3> flash(bus, SpiNor<Address3>::Config{ .busyTimeoutMs = 0, .chipIndex = 0, .part = &SpiNorIC::W25Q128JV });
 BenchFlash benchFlash(flash);
 BenchFunction benchFunction(BenchUsb::Function(0), benchFlash);
-std::array<USBFunction*, 1> functions = { &benchFunction };
-USBDeviceAdapter::Parameters usbParameters;
-USBDevice usbDevice(BSP::usbAdapter, BenchUsb::Set, functions);
+std::array<UsbFunction*, 1> functions = { &benchFunction };
+UsbDeviceAdapter::Parameters usbParameters;
+UsbDevice usbDevice(Bsp::usbAdapter, BenchUsb::Set, functions);
 
 // The serial number descriptor, kept in static storage, as the device requires.
 std::array<uint8, 2 + 4 * deviceIdBytes> serialDescriptor{};
@@ -70,7 +70,7 @@ ResultStatus SetDeviceSerialNumber() {
 	std::array<uint8, deviceIdBytes> deviceId{};
 	ReadDeviceId(deviceId);
 
-	ResultStatus status = MakeUSBSerialNumberDescriptor(deviceId, serialDescriptor);
+	ResultStatus status = MakeUsbSerialNumberDescriptor(deviceId, serialDescriptor);
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -128,13 +128,13 @@ bool HandleReconnect() {
 
 
 // Prints the device state when it changed since the last call. Connect, the bus reset, suspend and resume all show here.
-bool PrintStateChange(USBDeviceState& lastState) {
-	USBDeviceState state = usbDevice.GetState();
+bool PrintStateChange(UsbDeviceState& lastState) {
+	UsbDeviceState state = usbDevice.GetState();
 	if (state == lastState) {
 		return false;
 	}
 
-	System::console << "usb state " << USBDeviceStateName(lastState) << " -> " << USBDeviceStateName(state) << Console::endl;
+	System::console << "usb state " << UsbDeviceStateName(lastState) << " -> " << UsbDeviceStateName(state) << Console::endl;
 	lastState = state;
 	return true;
 }
@@ -166,7 +166,7 @@ void PrintStatus() {
 	benchCounters.busResets = counters.busResets;
 	benchCounters.usbErrors = counters.usbErrors;
 
-	const char* stateName = USBDeviceStateName(usbDevice.GetState());
+	const char* stateName = UsbDeviceStateName(usbDevice.GetState());
 
 	const char* modeName = "Unknown";
 	switch (benchFunction.GetMode()) {
@@ -234,10 +234,10 @@ void Run(ResultStatus initStatus) {
 	}
 
 	// The flash clock: the fastest the adapter installs at or below the option. The NOR test gets 8 MHz from the same adapter.
-	SPIAdapterNRF52::Parameters flashParameters;
+	SpiAdapterNRF52::Parameters flashParameters;
 	flashParameters.maxSpeedHz = flashClockHz;
-	flashParameters.chipSelectPin = &BSP::flashChipSelect;
-	Result<uint32> flashSet = BSP::flashSpi.SetParameters(flashParameters);
+	flashParameters.chipSelectPin = &Bsp::flashChipSelect;
+	Result<uint32> flashSet = Bsp::flashSpi.SetParameters(flashParameters);
 	if (!flashSet.IsOk()) {
 		System::console << "spi setup failed, the flash source is not usable" << Console::endl;
 	} else {
@@ -247,7 +247,7 @@ void Run(ResultStatus initStatus) {
 	ResultStatus flashStatus = flash.Init();
 	System::console << "flash init status " << static_cast<uint32>(flashStatus) << Console::endl;
 
-	ResultStatus usbInitStatus = BSP::InitUsb();
+	ResultStatus usbInitStatus = Bsp::InitUsb();
 	if (usbInitStatus != ResultStatus::ok) {
 		System::console << "USB adapter init failed, status " << static_cast<uint32>(usbInitStatus) << Console::endl;
 		return;
@@ -261,7 +261,7 @@ void Run(ResultStatus initStatus) {
 		return;
 	}
 
-	USBDeviceState lastState = usbDevice.GetState();
+	UsbDeviceState lastState = usbDevice.GetState();
 	uint64 nextStatusMs = System::GetMs() + statusIntervalMs;
 	while (true) {
 		bool didWork = false;

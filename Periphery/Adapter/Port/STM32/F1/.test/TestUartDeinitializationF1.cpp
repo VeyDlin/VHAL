@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1UartSim.h>
-#include <Adapter/Port/STM32/F1/UARTAdapterF1.h>
+#include <Adapter/Port/STM32/F1/UartAdapterF1.h>
 #include <cstdio>
 
 
@@ -37,9 +37,9 @@ void ResetCase() {
 }
 
 
-UARTAdapterF1::Parameters Configured() {
-	UARTAdapterF1::Parameters parameters;
-	parameters.overSampling = UARTAdapterF1::OverSampling::B16;
+UartAdapterF1::Parameters Configured() {
+	UartAdapterF1::Parameters parameters;
+	parameters.overSampling = UartAdapterF1::OverSampling::B16;
 	return parameters;
 }
 
@@ -57,8 +57,8 @@ void TestDeinitializationResetsOnlyItsOwnInstance() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
 	USART_TypeDef otherRegisters = ResetRegisters();
-	UARTAdapterF1 uart(&portRegisters);
-	UARTAdapterF1 other(&otherRegisters);
+	UartAdapterF1 uart(&portRegisters);
+	UartAdapterF1 other(&otherRegisters);
 	EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	EXPECT(other.SetParameters(Configured()) == ResultStatus::ok);
 	uint32 otherCr1Before = otherRegisters.CR1;
@@ -75,7 +75,7 @@ void TestDeinitializationResetsOnlyItsOwnInstance() {
 void TestTransferInterruptsEndBeforeTheReset() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
-	UARTAdapterF1 uart(&portRegisters);
+	UartAdapterF1 uart(&portRegisters);
 	EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	uint8 buffer[2] = { 0, 0 };
 	EXPECT(uart.ReadArrayAsync(buffer, 2) == ResultStatus::ok);
@@ -91,7 +91,7 @@ void TestTransferInterruptsEndBeforeTheReset() {
 void TestOperationsReturnNoInitAfterDeinitialization() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
-	UARTAdapterF1 uart(&portRegisters);
+	UartAdapterF1 uart(&portRegisters);
 	EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	EXPECT(uart.Deinitialization() == ResultStatus::ok);
 	uint8 buffer[1] = { 0 };
@@ -109,7 +109,7 @@ void TestOperationsReturnNoInitAfterDeinitialization() {
 void TestSetParametersAfterDeinitializationWorks() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
-	UARTAdapterF1 uart(&portRegisters);
+	UartAdapterF1 uart(&portRegisters);
 	EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	EXPECT(uart.Deinitialization() == ResultStatus::ok);
 
@@ -124,7 +124,7 @@ void TestSetParametersAfterDeinitializationWorks() {
 void TestBeforeHookFailureChangesNothing() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
-	UARTAdapterF1 uart(&portRegisters);
+	UartAdapterF1 uart(&portRegisters);
 	EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	int afterCalls = 0;
 	uart.beforePeripheryDeinitialization = []() -> ResultStatus {
@@ -147,7 +147,7 @@ void TestBeforeHookFailureChangesNothing() {
 void TestHooksRunInOrder() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
-	UARTAdapterF1 uart(&portRegisters);
+	UartAdapterF1 uart(&portRegisters);
 	EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	size_t resetsSeenByBefore = 99;
 	size_t resetsSeenByAfter = 99;
@@ -170,7 +170,7 @@ void TestHooksRunInOrder() {
 void TestResetFailureKeepsThePortInitialized() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
-	UARTAdapterF1 uart(&portRegisters);
+	UartAdapterF1 uart(&portRegisters);
 	EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	int afterCalls = 0;
 	uart.afterPeripheryDeinitialization = [&afterCalls]() -> ResultStatus {
@@ -192,7 +192,7 @@ void TestDestructorTurnsInitializedPortOff() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
 	{
-		UARTAdapterF1 uart(&portRegisters);
+		UartAdapterF1 uart(&portRegisters);
 		EXPECT(uart.SetParameters(Configured()) == ResultStatus::ok);
 	}
 	EXPECT(simUsartDeInitCalls.size() == 1);
@@ -205,7 +205,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 	ResetCase();
 	USART_TypeDef portRegisters = ResetRegisters();
 	{
-		UARTAdapterF1 uart(&portRegisters);
+		UartAdapterF1 uart(&portRegisters);
 	}
 	EXPECT(simUsartDeInitCalls.empty());
 }

@@ -3,7 +3,7 @@
 #include <vector>
 
 
-// A GPIO pin of the simulator, with the Set and Reset calls of GPIOAdapter. Every level change is logged with the simulated time
+// A GPIO pin of the simulator, with the Set and Reset calls of GpioAdapter. Every level change is logged with the simulated time
 // of the change, so a test can check the order and the times of DE and RE against the frame.
 class FakeGpio {
 public:

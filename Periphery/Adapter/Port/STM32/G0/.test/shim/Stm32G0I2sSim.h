@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 I2S for the host tests (RM0444, the I2S section). The I2S block is the SPI block, so this model takes
-// the SPI register model of shim/Stm32G0SpiSim.h and adds the I2S names that I2SAdapterG0.h reaches. The I2S configuration is
+// the SPI register model of shim/Stm32G0SpiSim.h and adds the I2S names that I2sAdapterG0.h reaches. The I2S configuration is
 // kept in I2SCFG and I2SPR, as the reference manual has it, and the flags and interrupt enables are the SPI ones.
 #include <Stm32G0SpiSim.h>
 

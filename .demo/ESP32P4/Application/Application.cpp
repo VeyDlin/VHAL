@@ -8,7 +8,7 @@ MainTask Application::main;
 void Application::Init() {
 	InitSystemHandle();
 
-	RTOS::CreateThread(main, ThreadPriority::normal, "main");
+	Rtos::CreateThread(main, ThreadPriority::normal, "main");
 
 	// ESP-IDF starts the scheduler before app_main(), so there is no RTOS::Start() here.
 }

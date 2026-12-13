@@ -1,6 +1,6 @@
 #include <Application.h>
 
 int main(void) {
- 	BSP::Init();
+ 	Bsp::Init();
 	Application::Init();
 }

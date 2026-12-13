@@ -1,7 +1,7 @@
 #define STM32F103xG
 #include <VHAL.h>
 #include <Stm32F1FlashSim.h>
-#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>
 #include <cstdio>
 
 
@@ -32,9 +32,9 @@ constexpr uint32 PageBytes = 2048;
 constexpr uint32 BankOneBytes = 512 * Kb;
 
 
-void Bind(FLASHAdapterF1& adapter, uint32 flashKb) {
+void Bind(FlashAdapterF1& adapter, uint32 flashKb) {
 	FakeFlashSizeRegister = static_cast<uint16>(flashKb);
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = static_cast<uint32>(FLASH_BASE) + flashKb * Kb;
 	adapter.SetParameters(parameters);
@@ -43,21 +43,21 @@ void Bind(FLASHAdapterF1& adapter, uint32 flashKb) {
 
 void TestPagesAcrossBothBanks() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 1024);
 	XL_EQ(adapter.GetSectorSize(0), PageBytes);
 	XL_EQ(adapter.GetSectorNumber(FLASH_BASE + BankOneBytes - 1), 255);
 	XL_EQ(adapter.GetSectorNumber(FLASH_BASE + BankOneBytes), 256);
 	XL_EQ(adapter.GetSectorStart(256), FLASH_BASE + BankOneBytes);
 	XL_EQ(adapter.GetSectorNumber(FLASH_BASE + 1024 * Kb - 1), 511);
-	XL_EQ(adapter.GetSectorNumber(FLASH_BASE + 1024 * Kb), FLASHAdapterF1::NoSector);
+	XL_EQ(adapter.GetSectorNumber(FLASH_BASE + 1024 * Kb), FlashAdapterF1::NoSector);
 }
 
 
 // Both banks are locked after a reset, and the unlock sends the keys to KEYR and KEYR2. A page in bank 2 is refused while bank 2 is locked.
 void TestUnlockReachesBothBanks() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 1024);
 
 	XL_EQ(adapter.StartSectorErase(300), ResultStatus::accessError);
@@ -72,7 +72,7 @@ void TestUnlockReachesBothBanks() {
 // A page in bank 2 starts its erase in CR2 with the page address in AR2, and bank 1 keeps its own registers untouched.
 void TestBankTwoErase() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 1024);
 	adapter.Unlock();
 
@@ -101,7 +101,7 @@ void TestBankTwoErase() {
 // A status error of bank 2 is reported by GetStatus(), and ClearStatusFlags() clears it in SR2.
 void TestBankTwoStatus() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 1024);
 
 	FakeFlashRegisters.SR2.flags |= FLASH_SR2_PGERR_Msk;
@@ -115,7 +115,7 @@ void TestBankTwoStatus() {
 // Mass erase runs on both banks, one after the other, and each one clears its own MER bit.
 void TestMassEraseBothBanks() {
 	ResetFlashModel();
-	FLASHAdapterF1 adapter;
+	FlashAdapterF1 adapter;
 	Bind(adapter, 1024);
 	adapter.Unlock();
 

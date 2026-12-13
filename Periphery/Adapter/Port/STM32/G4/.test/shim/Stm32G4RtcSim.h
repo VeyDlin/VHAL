@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the G4 RTC, its TAMP backup registers and the clock and backup-domain bits that RTCAdapterG4.h reaches, for the
+// Register model of the G4 RTC, its TAMP backup registers and the clock and backup-domain bits that RtcAdapterG4.h reaches, for the
 // host tests. The alarm and wakeup flags, their interrupt enables and their enables, the init mode and the calendar registers TR and
 // DR are modelled. LL_RTC_DeInit() is recorded and clears the calendar, as the vendor call does, so a test sees a call that must not
 // happen. The other LL calls of the adapter are declared with their vendor names and do nothing; no test relies on their results.

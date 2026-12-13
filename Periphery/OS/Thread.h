@@ -16,7 +16,7 @@ namespace OS {
 
 	class IThread {
 	public:
-		friend class RTOS;
+		friend class Rtos;
 		friend class RtosWrapper;
 
 
@@ -73,7 +73,7 @@ namespace OS {
 
 	template<std::size_t stackSize>
 	class ThreadStatic: public IThread {
-		friend class RTOS;
+		friend class Rtos;
 		friend class RtosWrapper;
 
 		static constexpr std::size_t stackDepth = stackSize;
@@ -83,7 +83,7 @@ namespace OS {
 
 	template<std::size_t stackSize>
 	class Thread: public IThread {
-		friend class RTOS;
+		friend class Rtos;
 
 		static constexpr std::size_t stackDepth = stackSize;
 	};

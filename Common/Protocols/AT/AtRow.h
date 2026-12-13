@@ -77,12 +77,12 @@ struct AtFieldDecl {
 
 
 	// Narrows the range of an integer field to low through high. Other types have no range, so the call is refused for them.
-	template<typename Number>
-	constexpr AtFieldDecl Range(Number low, Number high) const {
+	template<typename Bound>
+	constexpr AtFieldDecl Range(Bound low, Bound high) const {
 		Require<"AT: a range is for an integer field">(AtIsRangedType<Base>);
 
 		if constexpr (AtIsRangedType<Base>) {
-			Require<"AT: a range takes integers">(std::is_integral_v<Number>);
+			Require<"AT: a range takes integers">(std::is_integral_v<Bound>);
 			Require<"AT: a range bound is outside the type of the field">(CommandFitsType<Base>(low) && CommandFitsType<Base>(high));
 			Require<"AT: a range has its minimum above its maximum">(low <= high);
 

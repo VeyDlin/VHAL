@@ -2,13 +2,13 @@
 // part. The probe calls each public member. The virtual table keeps every override, so the object holds the master code as well as
 // the slave code: a slave-only user pays for the master bodies the table forces.
 #include <stm32g4xx.h>
-#include <Adapter/Port/STM32/G4/I2CAdapterG4.h>
+#include <Adapter/Port/STM32/G4/I2cAdapterG4.h>
 
 
 namespace {
 
 
-I2CAdapterG4 adapter(I2C1, 16000000);
+I2cAdapterG4 adapter(I2C1, 16000000);
 uint8 buffer[16] = {};
 
 
@@ -16,7 +16,7 @@ uint8 buffer[16] = {};
 
 
 ResultStatus SizeG4I2cProbe() {
-	I2CAdapterG4::Parameters parameters;
+	I2cAdapterG4::Parameters parameters;
 	ResultStatus status = adapter.SetParameters(parameters);
 	adapter.SetTimeout(100);
 	status = adapter.CheckDevice(0x50, 2);

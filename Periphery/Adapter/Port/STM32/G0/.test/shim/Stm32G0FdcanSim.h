@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 FDCAN1 for the host tests (RM0444, the FDCAN section). It has the CMSIS names of the registers and
-// bits that CANAdapterG0.h reaches, the bus clock check and the PRIMASK intrinsics, and nothing else. The bit positions are the
+// bits that CanAdapterG0.h reaches, the bus clock check and the PRIMASK intrinsics, and nothing else. The bit positions are the
 // model's own, except INIT, CCE, CSA and CSR, which follow the device. The controller answers at once: INIT and CSA follow the
 // writes, and the transmit FIFO reports three free slots. The message RAM is a host array, and SRAMCAN_BASE points at it, so a
 // test can check the bytes that the adapter leaves alone.

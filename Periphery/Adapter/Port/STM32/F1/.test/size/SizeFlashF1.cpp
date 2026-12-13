@@ -5,20 +5,20 @@
 #include <stm32f1xx.h>
 #include <VHALConfig.h>
 #include <Adapter/Port/STM32/Platform.h>
-#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>
 
 
 namespace {
 
 
-FLASHAdapterF1 flash(FLASH);
+FlashAdapterF1 flash(FLASH);
 
 
 }
 
 
 ResultStatus SizeFlashF1Probe() {
-	FLASHAdapterF1::Parameters parameters;
+	FlashAdapterF1::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = FLASH_BASE + 128 * 1024;
 	ResultStatus status = flash.SetParameters(parameters);
@@ -41,7 +41,7 @@ ResultStatus SizeFlashF1Probe() {
 
 	uint32 sector = flash.GetSectorNumber(FLASH_BASE + 1024);
 	sector += flash.GetSectorStart(sector) + flash.GetSectorSize(sector) + flash.GetEraseTimeoutMs(sector);
-	status = flash.SetReadProtectionLevel(FLASHAdapterF1::FlashProtectionLevel::Level1);
+	status = flash.SetReadProtectionLevel(FlashAdapterF1::FlashProtectionLevel::Level1);
 	status = flash.DisableReadProtection();
 	status = flash.UnlockOptionBytes();
 	status = flash.LockOptionBytes();

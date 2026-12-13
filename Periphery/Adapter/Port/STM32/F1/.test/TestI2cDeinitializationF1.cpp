@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1I2cSim.h>
-#include <Adapter/Port/STM32/F1/I2CAdapterF1.h>
+#include <Adapter/Port/STM32/F1/I2cAdapterF1.h>
 #include <cstdio>
 
 
@@ -68,9 +68,9 @@ void ResetCase() {
 }
 
 
-I2CAdapterF1::Parameters Configured() {
-	I2CAdapterF1::Parameters parameters;
-	parameters.speed = I2CAdapterF1::Speed::Standard;
+I2cAdapterF1::Parameters Configured() {
+	I2cAdapterF1::Parameters parameters;
+	parameters.speed = I2cAdapterF1::Speed::Standard;
 	return parameters;
 }
 
@@ -80,8 +80,8 @@ void TestDeinitializationResetsOnlyItsOwnInstance() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
 	I2C_TypeDef otherRegisters;
-	I2CAdapterF1 i2c(&portRegisters, 36'000'000);
-	I2CAdapterF1 other(&otherRegisters, 36'000'000);
+	I2cAdapterF1 i2c(&portRegisters, 36'000'000);
+	I2cAdapterF1 other(&otherRegisters, 36'000'000);
 	EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	EXPECT(other.SetParameters(Configured()) == ResultStatus::ok);
 	uint32 otherCr2Before = otherRegisters.CR2;
@@ -96,7 +96,7 @@ void TestDeinitializationResetsOnlyItsOwnInstance() {
 void TestRunningTransferIsEndedBeforeTheReset() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
-	I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+	I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 	EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	uint8 data[1] = { 0x55 };
 	EXPECT(i2c.WriteByteArrayAsync(0x50, 0, 1, data, 1) == ResultStatus::ok);
@@ -112,7 +112,7 @@ void TestRunningTransferIsEndedBeforeTheReset() {
 void TestOperationsReturnNoInitAfterDeinitialization() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
-	I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+	I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 	EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
 	uint8 data[1] = { 0 };
@@ -140,7 +140,7 @@ void TestOperationsReturnNoInitAfterDeinitialization() {
 void TestSetParametersAfterDeinitializationWorks() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
-	I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+	I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 	EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
 
@@ -154,7 +154,7 @@ void TestSetParametersAfterDeinitializationWorks() {
 void TestBeforeHookFailureChangesNothing() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
-	I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+	I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 	EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	int afterCalls = 0;
 	i2c.beforePeripheryDeinitialization = []() -> ResultStatus {
@@ -176,7 +176,7 @@ void TestBeforeHookFailureChangesNothing() {
 void TestHooksRunInOrder() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
-	I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+	I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 	EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	size_t resetsSeenByBefore = 99;
 	size_t resetsSeenByAfter = 99;
@@ -199,7 +199,7 @@ void TestHooksRunInOrder() {
 void TestResetFailureKeepsThePortInitialized() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
-	I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+	I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 	EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	int afterCalls = 0;
 	i2c.afterPeripheryDeinitialization = [&afterCalls]() -> ResultStatus {
@@ -220,7 +220,7 @@ void TestDestructorTurnsInitializedPortOff() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
 	{
-		I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+		I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 		EXPECT(i2c.SetParameters(Configured()) == ResultStatus::ok);
 	}
 	EXPECT(simI2cDeInitCalls.size() == 1 && simI2cDeInitCalls[0].instance == &portRegisters);
@@ -232,7 +232,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 	ResetCase();
 	I2C_TypeDef portRegisters;
 	{
-		I2CAdapterF1 i2c(&portRegisters, 36'000'000);
+		I2cAdapterF1 i2c(&portRegisters, 36'000'000);
 	}
 	EXPECT(simI2cDeInitCalls.empty());
 }

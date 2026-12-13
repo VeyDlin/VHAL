@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/VUB/Requests.h>
+#include <Protocols/Vub/Requests.h>
 #include <Utilities/Bootloader/ImageCore.h>
 #include <Utilities/DataTypes.h>
 #include <array>
@@ -167,7 +167,7 @@ struct UserDataReply {
 }
 
 
-namespace VUB {
+namespace Vub {
 
 template<>
 struct BodyOf<VubBootloader::InfoReply> {
@@ -310,7 +310,7 @@ constexpr auto WithUserData(ChainT chain) {
 template<BootloaderOptions options>
 constexpr auto DescribeBootloader() {
 	return WithUserData<options>(WithUnlockDevice<options>(
-		WithRead<options>(VUB::Commands()
+		WithRead<options>(Vub::Commands()
 			.Command<BootloaderCommand::getInfo>()
 				.Reply<BootloaderStatus, InfoReply>()
 				.ReplyTimeoutMs(1000)
@@ -356,7 +356,7 @@ constexpr auto DescribeBootloader() {
 
 // The command set of the options: the required commands, and the optional ones that the options turn on.
 template<BootloaderOptions options>
-using BootloaderCommandsOf = VUB::CommandSet<&DescribeBootloader<options>>;
+using BootloaderCommandsOf = Vub::CommandSet<&DescribeBootloader<options>>;
 
 
 }

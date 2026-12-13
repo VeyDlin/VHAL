@@ -9,11 +9,11 @@ using Trajectory = Robotics::Spline::Cubic<+[] {
 
 float SizeRun(float target, float dt) {
 	Trajectory curve;
-	Robotics::Point<float> knots[4] = {
-		Robotics::Point<float>{0.0f, 0.0f},
-		Robotics::Point<float>{1.0f, target},
-		Robotics::Point<float>{2.0f, dt},
-		Robotics::Point<float>{3.0f, 1.0f}};
+	Robotics::PlanePoint<float> knots[4] = {
+		Robotics::PlanePoint<float>{0.0f, 0.0f},
+		Robotics::PlanePoint<float>{1.0f, target},
+		Robotics::PlanePoint<float>{2.0f, dt},
+		Robotics::PlanePoint<float>{3.0f, 1.0f}};
 	curve.Fit(knots);
 	return curve.Value(1.5f);
 }

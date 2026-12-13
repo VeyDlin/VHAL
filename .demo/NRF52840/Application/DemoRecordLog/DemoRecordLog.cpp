@@ -1,9 +1,9 @@
 #include <DemoRecordLog/DemoRecordLog.h>
 #include <BSP.h>
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
-#include <Drivers/Memory/NOR/IC/W25Q128JV.h>
-#include <Drivers/Memory/NOR/SpiNor.h>
-#include <Drivers/Memory/NOR/SpiNorBlockView.h>
+#include <Drivers/Memory/Nor/IC/W25Q128JV.h>
+#include <Drivers/Memory/Nor/SpiNor.h>
+#include <Drivers/Memory/Nor/SpiNorBlockView.h>
 #include <Protocols/Rtt/RttChannel.h>
 #include <Utilities/Database/RecordLog/Format.h>
 #include <Utilities/Database/RecordLog/Log.h>
@@ -26,7 +26,7 @@ RttChannel<1024, 64> rtt;
 
 
 // The flash of the module: the same chip and bus as the NOR test.
-SpiFlashBus<SPIAdapterNRF52> bus(BSP::flashSpi);
+SpiFlashBus<SpiAdapterNRF52> bus(BSP::flashSpi);
 SpiNor<Address3> flash(bus, SpiNor<Address3>::Config{ .busyTimeoutMs = 0, .chipIndex = 0, .part = &SpiNorIC::W25Q128JV });
 
 
@@ -536,7 +536,7 @@ void Run() {
 	Out() << "nRF52840 record log: spi " << flashClockMhz << " MHz, erase " << eraseKb << " KB, region " << regionKb << " KB at " << regionStart
 		<< ", slots per sector " << slotsPerSector << ", record " << static_cast<uint32>(sizeof(SensorRecord)) << " B" << Console::endl;
 
-	SPIAdapterNRF52::Parameters parameters;
+	SpiAdapterNRF52::Parameters parameters;
 	parameters.maxSpeedHz = flashClockMhz * 1000000U;
 	parameters.chipSelectPin = &BSP::flashChipSelect;
 	Result<uint32> set = BSP::flashSpi.SetParameters(parameters);

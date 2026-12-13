@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 USART for the host tests (RM0444, the USART section). It has the CMSIS bit names of the registers that
-// UARTAdapterG0.h reaches, and the LL functions with their vendor signatures, and nothing else. The test puts a received byte in
+// UartAdapterG0.h reaches, and the LL functions with their vendor signatures, and nothing else. The test puts a received byte in
 // with SimUsartReceive(), which raises RXNE as the hardware does. Reading RDR clears RXNE. The transmitter is always empty, so a
 // write is accepted at once. LL_USART_DeInit records the call and the CR1 the reset found, then resets only the instance it was
 // given, as the vendor does through its own RCC reset bit.

@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/PMUAdapter001.h>
+#include <Adapter/Port/ENS/001/PmuAdapter001.h>
 
 #include <vector>
 
@@ -27,7 +27,7 @@ void ResetRegisters() {
 // threshold field and bit 8 here, stay set.
 void TestDeinitializationClearsOnlyBitsItSwitchedOn() {
 	ResetRegisters();
-	PMUAdapter001 pmu(&simAnac);
+	PmuAdapter001 pmu(&simAnac);
 	simAnac.PMU_CTRL |= ThresholdBit | OutsideBit;
 	pmu.EnableLvd(true);
 	pmu.EnableTemperatureProtection(true);
@@ -46,7 +46,7 @@ void TestDeinitializationClearsOnlyBitsItSwitchedOn() {
 // The bandgap buffer is shared with the boost converter, so Deinitialization keeps it set even though the adapter switched it on.
 void TestBandgapBufferStaysSet() {
 	ResetRegisters();
-	PMUAdapter001 pmu(&simAnac);
+	PmuAdapter001 pmu(&simAnac);
 	pmu.EnableBandgap(true);
 
 	VHAL_CHECK(pmu.Deinitialization() == ResultStatus::ok);
@@ -57,7 +57,7 @@ void TestBandgapBufferStaysSet() {
 // Bits that another user set, and that the adapter did not switch on, stay set through Deinitialization().
 void TestBitNotSwitchedOnByAdapterStaysSet() {
 	ResetRegisters();
-	PMUAdapter001 pmu(&simAnac);
+	PmuAdapter001 pmu(&simAnac);
 	simAnac.PMU_CTRL |= LvdEnableBit | TemperatureEnableBit;
 
 	VHAL_CHECK(pmu.Deinitialization() == ResultStatus::ok);
@@ -68,7 +68,7 @@ void TestBitNotSwitchedOnByAdapterStaysSet() {
 // The before-hook runs while the LVD is still enabled, and the after-hook runs once the port has cleared its bits.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	PMUAdapter001 pmu(&simAnac);
+	PmuAdapter001 pmu(&simAnac);
 	pmu.EnableLvd(true);
 	std::vector<int> order;
 	uint32 lvdInBeforeHook = 0;
@@ -94,7 +94,7 @@ void TestHooksRunInOrder() {
 // A before-hook that fails leaves every bit as it is.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	PMUAdapter001 pmu(&simAnac);
+	PmuAdapter001 pmu(&simAnac);
 	pmu.EnableLvd(true);
 	pmu.EnableTemperatureProtection(true);
 	uint32 control = simAnac.PMU_CTRL;
@@ -111,7 +111,7 @@ void TestFailingBeforeHookChangesNothing() {
 void TestDestructorClearsBitsItSwitchedOn() {
 	ResetRegisters();
 	{
-		PMUAdapter001 pmu(&simAnac);
+		PmuAdapter001 pmu(&simAnac);
 		pmu.EnableLvd(true);
 		pmu.EnableTemperatureProtection(true);
 		simAnac.PMU_CTRL |= OutsideBit;
@@ -126,7 +126,7 @@ void TestDestructorClearsBitsItSwitchedOn() {
 void TestDestructorWithEmptyMaskLeavesRegister() {
 	ResetRegisters();
 	{
-		PMUAdapter001 pmu(&simAnac);
+		PmuAdapter001 pmu(&simAnac);
 		simAnac.PMU_CTRL = LvdEnableBit | BandgapBit;
 	}
 
@@ -138,7 +138,7 @@ void TestDestructorWithEmptyMaskLeavesRegister() {
 void TestDestructorAfterDeinitializationLeavesRegister() {
 	ResetRegisters();
 	{
-		PMUAdapter001 pmu(&simAnac);
+		PmuAdapter001 pmu(&simAnac);
 		pmu.EnableLvd(true);
 		VHAL_CHECK(pmu.Deinitialization() == ResultStatus::ok);
 		simAnac.PMU_CTRL = LvdEnableBit;

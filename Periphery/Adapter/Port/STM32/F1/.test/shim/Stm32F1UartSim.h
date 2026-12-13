@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the USART of the STM32F1 (USART v1) for the host tests. It has the CMSIS bit names and the LL functions that
-// UARTAdapterF1.h reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises RXNE as the
+// UartAdapterF1.h reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises RXNE as the
 // hardware does. Reading the data register clears RXNE. The transmitter is always empty, so a write is accepted at once. The F1
 // has no 8x oversampling bit (RM0008, CR1 bit 15 is reserved), so no OVER8 name is defined here.
 #include <System/System.h>

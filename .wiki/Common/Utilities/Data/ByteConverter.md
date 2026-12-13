@@ -33,8 +33,8 @@ uint32 dataRev = ByteConverter::GetType<uint32>(buffer, true);  // reversed byte
 
 // Get/set individual bytes
 uint32 word = 0xAABBCCDD;
-uint8 byte1 = ByteConverter::GetByte(word, 0);  // 0xDD (LSB)
-uint8 byte3 = ByteConverter::GetByte(word, 3);  // 0xAA (MSB)
+uint8 byte1 = ByteConverter::GetByte(word, 0);  // 0xDD (Lsb)
+uint8 byte3 = ByteConverter::GetByte(word, 3);  // 0xAA (Msb)
 
 // Reverse byte order (endian swap)
 ByteConverter::ReverseArray(word);  // 0xDDCCBBAA

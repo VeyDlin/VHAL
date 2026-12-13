@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include "ScriptedF1Adapter.h"
-#include <Protocols/USB/.test/AdapterRules.h>
+#include <Protocols/Usb/.test/AdapterRules.h>
 
 
 // The fixture of the F1 port: the adapter, the endpoints the hardware has, and what the port does not support. Each false trait states
@@ -14,13 +14,13 @@ struct F1Fixture {
 	// The F1 has isochronous endpoints, and their behaviour rules run here. The packet memory budget rules (AdapterMemoryRules.h) are
 	// written for the 1024 bytes of the G4 packet memory, with byte counts that come from that size, and the F1 has 512. So the
 	// isochronous budget rules and the double-buffer packet memory rule are skipped here, and the 512-byte bounds, derived from
-	// USBFsdevF1Limits.h, are checked in TestUsbF1Port.cpp (TestPacketMemoryBudget and TestIsochronousBudget).
+	// UsbFsdevF1Limits.h, are checked in TestUsbF1Port.cpp (TestPacketMemoryBudget and TestIsochronousBudget).
 	static constexpr bool SupportsIsochronous = true;
 	static constexpr bool SupportsIsochronousBudget = false;
 	static constexpr bool SupportsDoubleBuffer = false;
 	static constexpr bool SharesNumberRegister = true;
 	static constexpr bool HasHighestEndpointTable = true;
-	// A second RemoteWakeup() during the signalling returns notReady, as on the G4 port (USBFsdevF1.h, RemoteWakeup()).
+	// A second RemoteWakeup() during the signalling returns notReady, as on the G4 port (UsbFsdevF1.h, RemoteWakeup()).
 	static constexpr bool RefusesRepeatedWakeup = true;
 	static constexpr bool ControlToggleVisible = true;
 };

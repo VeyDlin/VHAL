@@ -1,5 +1,5 @@
 #include <DemoVubSd/Storage/SdStorage.h>
-#include <Adapter/Port/ESP32/Common/SDMMCAdapterESP.h>
+#include <Adapter/Port/ESP32/Common/SdmmcAdapterESP.h>
 #include <Drivers/Memory/BlockDevice/BlockDeviceMemory.h>
 #include <Drivers/Memory/BlockDevice/PrefetchBlockDevice.h>
 #include <OS/Event.h>
@@ -14,7 +14,7 @@
 namespace DemoVubSd {
 	namespace {
 		// The on-chip LDO channel that powers the SDMMC IO: LDO_VO4 (sd_pwr_ctrl_by_on_chip_ldo.h, the field's comment). The demo takes no other
-		// channel through LDOAdapter, because the power driver holds this one as adjustable.
+		// channel through LdoAdapter, because the power driver holds this one as adjustable.
 		constexpr int CardPowerLdoChannel = 4;
 		// The card's clock limit of the host, in kHz. 40 MHz is the rate of this demo. Measured on 2026-12-09 on this demo's board, 4 MB of 64 KB
 		// reads at 40 MHz, every status ok, 139 Mbit/s.
@@ -89,7 +89,7 @@ namespace DemoVubSd {
 		};
 
 
-		ASDMMC card;
+		ASdmmc card;
 		PrefetchRunner prefetchRunner;
 		alignas(64) std::array<uint8, PrefetchWindowBytes> prefetchWindow{};
 		// Measured on the demo's board, 2026-12-10: an 8 MB transfer took about 1.5 s, and about 0.84 s of it was the task blocked in the card
@@ -106,7 +106,7 @@ namespace DemoVubSd {
 	ResultStatus InitializeStorage() {
 		// The prefetch thread is made once, before the card is used. A second call reuses it.
 		if (!prefetchThreadStarted) {
-			OS::RTOS::CreateThread(prefetchRunner, OS::ThreadPriority::aboveNormal, "prefetch");
+			OS::Rtos::CreateThread(prefetchRunner, OS::ThreadPriority::aboveNormal, "prefetch");
 			prefetchThreadStarted = true;
 		}
 
@@ -123,7 +123,7 @@ namespace DemoVubSd {
 				return initializationStatus;
 			}
 
-			OS::RTOS::Sleep(std::chrono::milliseconds(CardPowerOffMs));
+			OS::Rtos::Sleep(std::chrono::milliseconds(CardPowerOffMs));
 			if (sd_pwr_ctrl_new_on_chip_ldo(&ldoConfig, &cardPower) != ESP_OK) {
 				cardPower = nullptr;
 				initializationStatus = ResultStatus::notReady;
@@ -134,7 +134,7 @@ namespace DemoVubSd {
 		// The host's supply is SDMMC_HOST_DEFAULT().io_voltage = 3.3f (components/esp_driver_sdmmc/include/driver/sdmmc_default_configs.h:33),
 		// which sdmmc_card_init() sets as 3300 mV through the power handle (components/sdmmc/sdmmc_init.c:55-59).
 		// The pins are the slot 0 IOMUX pins of the P4 (components/soc/esp32p4/include/soc/sdmmc_pins.h:9-14).
-		ASDMMC::Parameters parameters = {
+		ASdmmc::Parameters parameters = {
 			.slot = SDMMC_HOST_SLOT_0,
 			.busWidth = 4,
 			.frequencyKhz = CardFrequencyKhz,

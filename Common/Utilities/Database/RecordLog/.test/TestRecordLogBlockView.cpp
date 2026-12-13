@@ -1,4 +1,4 @@
-#include <Drivers/Memory/NOR/SpiNorBlockView.h>
+#include <Drivers/Memory/Nor/SpiNorBlockView.h>
 #include <Utilities/Database/RecordLog/Log.h>
 #include "TestSupport.h"
 #include <cstdio>

@@ -90,12 +90,12 @@ struct AtArgument {
 
 	// Narrows the range of an integer argument to low through high. Both bounds must fit the type, and low must not be above high. Other
 	// types have no range, so the call is refused for them.
-	template<typename Number>
-	constexpr AtArgument Range(Number low, Number high) const {
+	template<typename Bound>
+	constexpr AtArgument Range(Bound low, Bound high) const {
 		Require<"AT: a range is for an integer argument">(AtIsRangedType<T>);
 
 		if constexpr (AtIsRangedType<T>) {
-			Require<"AT: a range takes integers">(std::is_integral_v<Number>);
+			Require<"AT: a range takes integers">(std::is_integral_v<Bound>);
 			Require<"AT: a range bound is outside the type of the argument">(CommandFitsType<T>(low) && CommandFitsType<T>(high));
 			Require<"AT: a range has its minimum above its maximum">(low <= high);
 

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4SpiSim.h>
-#include <Adapter/Port/STM32/F4/SPIAdapterF4.h>
+#include <Adapter/Port/STM32/F4/SpiAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -16,7 +16,7 @@ namespace {
 int failureCount = 0;
 
 SPI_TypeDef regs;
-std::vector<SPIAdapterF4::Error> errors;
+std::vector<SpiAdapterF4::Error> errors;
 int txInterruptCount = 0;
 
 
@@ -48,12 +48,12 @@ void ResetCase() {
 }
 
 
-void WireCallbacks(SPIAdapterF4 &adapter) {
-	adapter.onError = [](SPIAdapterF4::Error error) {
+void WireCallbacks(SpiAdapterF4 &adapter) {
+	adapter.onError = [](SpiAdapterF4::Error error) {
 		errors.push_back(error);
 	};
-	adapter.onInterrupt = [](SPIAdapterF4::Irq irq) {
-		if (irq == SPIAdapterF4::Irq::Tx) {
+	adapter.onInterrupt = [](SpiAdapterF4::Irq irq) {
+		if (irq == SpiAdapterF4::Irq::Tx) {
 			txInterruptCount++;
 		}
 	};
@@ -64,7 +64,7 @@ void WireCallbacks(SPIAdapterF4 &adapter) {
 // device. The write is not a fault, and it must not be reported.
 void TestWriteOnlyDoesNotReportOverrun() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	WireCallbacks(adapter);
 	uint8 data[3] = { 0x41, 0x42, 0x43 };
 
@@ -83,7 +83,7 @@ void TestWriteOnlyDoesNotReportOverrun() {
 // An overrun during a read is still a fault: the byte that was read is lost.
 void TestOverrunDuringReadIsReported() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	WireCallbacks(adapter);
 	uint8 buffer[1] = { 0 };
 
@@ -93,7 +93,7 @@ void TestOverrunDuringReadIsReported() {
 
 	EXPECT_EQ(errors.size(), 1);
 	if (!errors.empty()) {
-		EXPECT(errors[0] == SPIAdapterF4::Error::Overrun);
+		EXPECT(errors[0] == SpiAdapterF4::Error::Overrun);
 	}
 }
 
@@ -102,7 +102,7 @@ void TestOverrunDuringReadIsReported() {
 // The transfer counters are 16 bits. A longer transfer is refused, and it is not cut to its low 16 bits.
 void TestSizesAboveSixteenBitsAreRefused() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	std::vector<uint8> big(65536, 0);
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
@@ -121,13 +121,13 @@ void TestSizeOf65535IsAccepted() {
 	ResetCase();
 	std::vector<uint8> big(65535, 0);
 
-	SPIAdapterF4 writer(&regs);
+	SpiAdapterF4 writer(&regs);
 	EXPECT(writer.WriteArrayAsync<uint8>(big.data(), 65535) == ResultStatus::ok);
 
-	SPIAdapterF4 reader(&regs);
+	SpiAdapterF4 reader(&regs);
 	EXPECT(reader.ReadArrayAsync<uint8>(big.data(), 65535) == ResultStatus::ok);
 
-	SPIAdapterF4 duplex(&regs);
+	SpiAdapterF4 duplex(&regs);
 	EXPECT(duplex.WriteReadArrayAsync<uint8>(big.data(), big.data(), 65535) == ResultStatus::ok);
 }
 
@@ -136,7 +136,7 @@ void TestSizeOf65535IsAccepted() {
 // A master read has to run the clock: each byte is clocked out as 0xFF, and the received byte is taken after it.
 void TestBlockingMasterReadRunsClock() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	simSpiRxQueue = { 0x41, 0x42 };
 	uint8 buffer[2] = { 0, 0 };
 
@@ -152,8 +152,8 @@ void TestBlockingMasterReadRunsClock() {
 // must disable it first; otherwise the second call returns error and the clock never changes.
 void TestSetParametersTwiceChangesTheClock() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
-	SPIAdapterF4::Parameters parameters;
+	SpiAdapterF4 adapter(&regs);
+	SpiAdapterF4::Parameters parameters;
 	parameters.maxSpeedHz = 1'000'000;
 	EXPECT(adapter.SetParameters(parameters).IsOk());
 	EXPECT((regs.CR1 & SPI_CR1_SPE) != 0);
@@ -169,7 +169,7 @@ void TestSetParametersTwiceChangesTheClock() {
 // byte is the write phase's byte and every byte is shifted. The PSRAM ID read is a command/address write and then a three-byte read.
 void TestWritePhaseByteIsDroppedBeforeRead() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	simSpiRxQueue = { 0xA0, 0xA1, 0xA2, 0xA3, 0x11, 0x22, 0x33 };
 	uint8 header[4] = { 0x9F, 0x00, 0x00, 0x00 };
 	uint8 id[3] = { 0, 0, 0 };
@@ -184,9 +184,9 @@ void TestWritePhaseByteIsDroppedBeforeRead() {
 
 
 // The adapter in slave mode, which only receives when the master clocks a byte in. The test sets the mode through this subclass.
-class SlaveAdapter : public SPIAdapterF4 {
+class SlaveAdapter : public SpiAdapterF4 {
 public:
-	SlaveAdapter(SPI_TypeDef *spi): SPIAdapterF4(spi) {
+	SlaveAdapter(SPI_TypeDef *spi): SpiAdapterF4(spi) {
 		parameters.mode = Mode::Slave;
 	}
 };
@@ -212,7 +212,7 @@ void TestSlaveReadTimesOutWithoutMasterClock() {
 // returns with the bus still busy.
 void TestAbortWaitForIdleBusTimesOut() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	adapter.SetTimeout(20);
 	regs.SR = SPI_SR_BSY;
 
@@ -226,7 +226,7 @@ void TestAbortWaitForIdleBusTimesOut() {
 // A single Read() is a master read of one byte: the byte is clocked out as 0xFF, and the byte that comes back is returned.
 void TestSingleReadClocksOneByte() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	simSpiRxQueue = { 0x5A };
 
 	Result<uint8> result = adapter.Read<uint8>();
@@ -243,7 +243,7 @@ void TestSingleReadClocksOneByte() {
 // An async read clocks 0xFF for each byte and fills the buffer in order. Both interrupts are off when the read has ended.
 void TestAsyncReadClocksAndFillsBuffer() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	WireCallbacks(adapter);
 	simSpiRxQueue = { 0x41, 0x42 };
 	uint8 buffer[2] = { 0, 0 };
@@ -267,7 +267,7 @@ void TestAsyncReadClocksAndFillsBuffer() {
 // Stopping continuous receive stops the receive side only. A write that is running keeps going.
 void TestStopContinuousReceiveKeepsWriteRunning() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	WireCallbacks(adapter);
 	uint8 data[2] = { 0x51, 0x52 };
 
@@ -288,8 +288,8 @@ void TestStopContinuousReceiveKeepsWriteRunning() {
 // with a 33 MHz limit takes the /4 prescaler: 21 MHz.
 void TestReturnedClockIsTheInstalledPrescaler() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs, 84'000'000);
-	SPIAdapterF4::Parameters parameters;
+	SpiAdapterF4 adapter(&regs, 84'000'000);
+	SpiAdapterF4::Parameters parameters;
 	parameters.maxSpeedHz = 33'000'000;
 	Result<uint32> result = adapter.SetParameters(parameters);
 	EXPECT(result.IsOk());
@@ -302,8 +302,8 @@ void TestReturnedClockIsTheInstalledPrescaler() {
 // a register value. The bus clock is 84 MHz, so the clock is 328125 Hz.
 void TestBelowRangeInstallsSlowestClock() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs, 84'000'000);
-	SPIAdapterF4::Parameters parameters;
+	SpiAdapterF4 adapter(&regs, 84'000'000);
+	SpiAdapterF4::Parameters parameters;
 	parameters.maxSpeedHz = 100;
 	Result<uint32> result = adapter.SetParameters(parameters);
 	EXPECT(result.IsOk());
@@ -315,8 +315,8 @@ void TestBelowRangeInstallsSlowestClock() {
 // SetClock keeps the other parameters, and sets the fastest clock at or below its limit.
 void TestSetClockKeepsParametersAndSetsLimit() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs, 84'000'000);
-	SPIAdapterF4::Parameters parameters;
+	SpiAdapterF4 adapter(&regs, 84'000'000);
+	SpiAdapterF4::Parameters parameters;
 	parameters.maxSpeedHz = 1'000'000;
 	EXPECT(adapter.SetParameters(parameters).IsOk());
 
@@ -331,8 +331,8 @@ void TestSetClockKeepsParametersAndSetsLimit() {
 // A port with no bus clock does not know its clock: it returns zero, and the clock is unknown.
 void TestUnknownBusClockIsZero() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
-	SPIAdapterF4::Parameters parameters;
+	SpiAdapterF4 adapter(&regs);
+	SpiAdapterF4::Parameters parameters;
 	parameters.maxSpeedHz = 1'000'000;
 	Result<uint32> result = adapter.SetParameters(parameters);
 	EXPECT(result.IsOk());
@@ -342,13 +342,13 @@ void TestUnknownBusClockIsZero() {
 
 
 // Stands in for the chip-select pin. It records every drive of the pin, so a test can see whether a call touched it.
-class RecordingChipSelect : public GPIOAdapter<> {
+class RecordingChipSelect : public GpioAdapter<> {
 public:
 	bool state = true;
 	std::vector<bool> transitions;
 
 
-	RecordingChipSelect() : GPIOAdapter(static_cast<uint8>(7)) { }
+	RecordingChipSelect() : GpioAdapter(static_cast<uint8>(7)) { }
 
 
 	ResultStatus Initialization() override {
@@ -378,7 +378,7 @@ public:
 // by every call, blocking or asynchronous, and nothing reaches the port.
 void TestSixteenBitItemsAboveLimitAreRefused() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	std::vector<uint16> big(32768, 0);
 
 	EXPECT(adapter.WriteArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
@@ -396,17 +396,17 @@ void TestSixteenBitItemsAtLimitAreAccepted() {
 	ResetCase();
 	std::vector<uint16> big(32767, 0);
 
-	SPIAdapterF4 writer(&regs);
+	SpiAdapterF4 writer(&regs);
 	EXPECT(writer.WriteArrayAsync<uint16>(big.data(), 32767) == ResultStatus::ok);
 
-	SPIAdapterF4 reader(&regs);
+	SpiAdapterF4 reader(&regs);
 	EXPECT(reader.ReadArrayAsync<uint16>(big.data(), 32767) == ResultStatus::ok);
 
-	SPIAdapterF4 duplex(&regs);
+	SpiAdapterF4 duplex(&regs);
 	EXPECT(duplex.WriteReadArrayAsync<uint16>(big.data(), big.data(), 32767) == ResultStatus::ok);
 
 	ResetCase();
-	SPIAdapterF4 blocking(&regs);
+	SpiAdapterF4 blocking(&regs);
 	EXPECT(blocking.WriteArray<uint16>(big.data(), 32767) == ResultStatus::ok);
 }
 
@@ -415,7 +415,7 @@ void TestSixteenBitItemsAtLimitAreAccepted() {
 // the adapter is ready for the next read.
 void TestStuckRxneTimesOut() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	adapter.SetTimeout(20);
 	simSpiRxneStuck = true;
 	uint8 buffer[2] = { 0, 0 };
@@ -439,7 +439,7 @@ void TestStuckRxneTimesOut() {
 // they send their first byte.
 void TestStuckTxeTimesOut() {
 	ResetCase();
-	SPIAdapterF4 adapter(&regs);
+	SpiAdapterF4 adapter(&regs);
 	adapter.SetTimeout(20);
 	simSpiTxeStuck = true;
 	uint8 data[3] = { 0x41, 0x42, 0x43 };
@@ -460,8 +460,8 @@ void TestStuckTxeTimesOut() {
 void TestBlockingRefusalLeavesChipSelectUntouched() {
 	ResetCase();
 	RecordingChipSelect chipSelect;
-	SPIAdapterF4 adapter(&regs);
-	SPIAdapterF4::Parameters parameters;
+	SpiAdapterF4 adapter(&regs);
+	SpiAdapterF4::Parameters parameters;
 	parameters.chipSelectPin = &chipSelect;
 	EXPECT(adapter.SetParameters(parameters).IsOk());
 	chipSelect.transitions.clear();
@@ -481,7 +481,7 @@ void TestBlockingRefusalLeavesChipSelectUntouched() {
 template<typename Adapter>
 concept ReadTakesCount = requires(Adapter &adapter) { adapter.template Read<uint8>(3); };
 
-static_assert(!ReadTakesCount<SPIAdapterF4>, "SPIAdapter::Read<T>() takes no count");
+static_assert(!ReadTakesCount<SpiAdapterF4>, "SPIAdapter::Read<T>() takes no count");
 
 
 } // namespace

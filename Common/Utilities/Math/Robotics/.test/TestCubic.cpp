@@ -62,27 +62,27 @@ double CubicCurvature(double x) {
 }
 
 
-constexpr std::array<Robotics::Point<double>, 5> CubicKnots() {
+constexpr std::array<Robotics::PlanePoint<double>, 5> CubicKnots() {
 	return {
-		Robotics::Point<double>{0.0, 1.0},
-		Robotics::Point<double>{0.5, 1.125},
-		Robotics::Point<double>{1.0, 1.0},
-		Robotics::Point<double>{1.7, 1.833},
-		Robotics::Point<double>{2.0, 3.0}};
+		Robotics::PlanePoint<double>{0.0, 1.0},
+		Robotics::PlanePoint<double>{0.5, 1.125},
+		Robotics::PlanePoint<double>{1.0, 1.0},
+		Robotics::PlanePoint<double>{1.7, 1.833},
+		Robotics::PlanePoint<double>{2.0, 3.0}};
 }
 
 
 void CheckNotAKnotReproducesCubic() {
 	NotAKnotSpline spline;
-	const std::array<Robotics::Point<double>, 5> knots = {
-		Robotics::Point<double>{0.0, Cubic(0.0)},
-		Robotics::Point<double>{0.5, Cubic(0.5)},
-		Robotics::Point<double>{1.0, Cubic(1.0)},
-		Robotics::Point<double>{1.7, Cubic(1.7)},
-		Robotics::Point<double>{2.0, Cubic(2.0)}};
+	const std::array<Robotics::PlanePoint<double>, 5> knots = {
+		Robotics::PlanePoint<double>{0.0, Cubic(0.0)},
+		Robotics::PlanePoint<double>{0.5, Cubic(0.5)},
+		Robotics::PlanePoint<double>{1.0, Cubic(1.0)},
+		Robotics::PlanePoint<double>{1.7, Cubic(1.7)},
+		Robotics::PlanePoint<double>{2.0, Cubic(2.0)}};
 	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
 
-	for (const Robotics::Point<double>& knot : knots) {
+	for (const Robotics::PlanePoint<double>& knot : knots) {
 		VHAL_CHECK_NEAR(spline.Value(knot.x), knot.y, 1e-12);
 	}
 
@@ -97,7 +97,7 @@ void CheckNotAKnotReproducesCubic() {
 
 void CheckClampedReproducesCubic() {
 	ClampedSpline spline;
-	const std::array<Robotics::Point<double>, 5> knots = CubicKnots();
+	const std::array<Robotics::PlanePoint<double>, 5> knots = CubicKnots();
 	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
 
 	const std::array<double, 4> samples = {0.25, 0.8, 1.4, 1.9};
@@ -114,16 +114,16 @@ void CheckClampedReproducesCubic() {
 
 void CheckNaturalEnds() {
 	NaturalSpline spline;
-	const std::array<Robotics::Point<double>, 6> knots = {
-		Robotics::Point<double>{0.0, std::sin(0.0)},
-		Robotics::Point<double>{0.5, std::sin(0.5)},
-		Robotics::Point<double>{1.1, std::sin(1.1)},
-		Robotics::Point<double>{1.8, std::sin(1.8)},
-		Robotics::Point<double>{2.6, std::sin(2.6)},
-		Robotics::Point<double>{3.0, std::sin(3.0)}};
+	const std::array<Robotics::PlanePoint<double>, 6> knots = {
+		Robotics::PlanePoint<double>{0.0, std::sin(0.0)},
+		Robotics::PlanePoint<double>{0.5, std::sin(0.5)},
+		Robotics::PlanePoint<double>{1.1, std::sin(1.1)},
+		Robotics::PlanePoint<double>{1.8, std::sin(1.8)},
+		Robotics::PlanePoint<double>{2.6, std::sin(2.6)},
+		Robotics::PlanePoint<double>{3.0, std::sin(3.0)}};
 	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
 
-	for (const Robotics::Point<double>& knot : knots) {
+	for (const Robotics::PlanePoint<double>& knot : knots) {
 		VHAL_CHECK_NEAR(spline.Value(knot.x), knot.y, 1e-12);
 	}
 
@@ -134,13 +134,13 @@ void CheckNaturalEnds() {
 
 void CheckCurvatureContinuity() {
 	NaturalSpline spline;
-	const std::array<Robotics::Point<double>, 6> knots = {
-		Robotics::Point<double>{0.0, std::sin(0.0)},
-		Robotics::Point<double>{0.5, std::sin(0.5)},
-		Robotics::Point<double>{1.1, std::sin(1.1)},
-		Robotics::Point<double>{1.8, std::sin(1.8)},
-		Robotics::Point<double>{2.6, std::sin(2.6)},
-		Robotics::Point<double>{3.0, std::sin(3.0)}};
+	const std::array<Robotics::PlanePoint<double>, 6> knots = {
+		Robotics::PlanePoint<double>{0.0, std::sin(0.0)},
+		Robotics::PlanePoint<double>{0.5, std::sin(0.5)},
+		Robotics::PlanePoint<double>{1.1, std::sin(1.1)},
+		Robotics::PlanePoint<double>{1.8, std::sin(1.8)},
+		Robotics::PlanePoint<double>{2.6, std::sin(2.6)},
+		Robotics::PlanePoint<double>{3.0, std::sin(3.0)}};
 	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
 
 	const double delta = 1e-9;
@@ -156,9 +156,9 @@ void CheckCurvatureContinuity() {
 // S(x) = 1 + 2 x on [0, 2]. The value at 1 is 3, the slope 2, the curvature 0 (exact, no rounding beyond the slope's).
 void CheckTwoKnotNaturalIsLine() {
 	NaturalSpline spline;
-	const std::array<Robotics::Point<double>, 2> knots = {
-		Robotics::Point<double>{0.0, 1.0},
-		Robotics::Point<double>{2.0, 5.0}};
+	const std::array<Robotics::PlanePoint<double>, 2> knots = {
+		Robotics::PlanePoint<double>{0.0, 1.0},
+		Robotics::PlanePoint<double>{2.0, 5.0}};
 	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
 
 	VHAL_CHECK_NEAR(spline.Value(1.0), 3.0, 1e-12);
@@ -176,9 +176,9 @@ void CheckTwoKnotNaturalIsLine() {
 // four-knot case.
 void CheckTwoKnotClampedReproducesCubic() {
 	TwoKnotClampedSpline spline;
-	const std::array<Robotics::Point<double>, 2> knots = {
-		Robotics::Point<double>{1.0, Cubic(1.0)},
-		Robotics::Point<double>{2.0, Cubic(2.0)}};
+	const std::array<Robotics::PlanePoint<double>, 2> knots = {
+		Robotics::PlanePoint<double>{1.0, Cubic(1.0)},
+		Robotics::PlanePoint<double>{2.0, Cubic(2.0)}};
 	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
 
 	const std::array<double, 4> samples = {0.25, 0.8, 1.4, 1.9};
@@ -194,11 +194,11 @@ void CheckTwoKnotClampedReproducesCubic() {
 // intervals are one cubic. That cubic passes through the four samples of p, and p is the only cubic through them: the spline is p.
 void CheckFourKnotNotAKnotReproducesCubic() {
 	NotAKnotSpline spline;
-	const std::array<Robotics::Point<double>, 4> knots = {
-		Robotics::Point<double>{0.0, Cubic(0.0)},
-		Robotics::Point<double>{0.5, Cubic(0.5)},
-		Robotics::Point<double>{1.5, Cubic(1.5)},
-		Robotics::Point<double>{2.0, Cubic(2.0)}};
+	const std::array<Robotics::PlanePoint<double>, 4> knots = {
+		Robotics::PlanePoint<double>{0.0, Cubic(0.0)},
+		Robotics::PlanePoint<double>{0.5, Cubic(0.5)},
+		Robotics::PlanePoint<double>{1.5, Cubic(1.5)},
+		Robotics::PlanePoint<double>{2.0, Cubic(2.0)}};
 	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
 
 	const std::array<double, 4> samples = {0.25, 0.8, 1.4, 1.9};
@@ -213,8 +213,8 @@ void CheckFourKnotNotAKnotReproducesCubic() {
 // Below the minimum of each condition: one knot is refused for Natural and Clamped (the two knots are their minimum, so one is below
 // it), and three knots for NotAKnot in CheckRefusedFits.
 void CheckRefusedBelowMinimum() {
-	const std::array<Robotics::Point<double>, 1> oneKnot = {
-		Robotics::Point<double>{0.0, 0.0}};
+	const std::array<Robotics::PlanePoint<double>, 1> oneKnot = {
+		Robotics::PlanePoint<double>{0.0, 0.0}};
 
 	NaturalSpline natural;
 	VHAL_CHECK(natural.Fit(oneKnot) == ResultStatus::invalidParameter);
@@ -228,22 +228,22 @@ void CheckRefusedFits() {
 	NotAKnotSpline spline;
 	VHAL_CHECK(spline.Fit(CubicKnots()) == ResultStatus::ok);
 
-	const std::array<Robotics::Point<double>, 3> fewKnots = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{1.0, 1.0},
-		Robotics::Point<double>{2.0, 2.0}};
+	const std::array<Robotics::PlanePoint<double>, 3> fewKnots = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{1.0, 1.0},
+		Robotics::PlanePoint<double>{2.0, 2.0}};
 	VHAL_CHECK(spline.Fit(fewKnots) == ResultStatus::invalidParameter);
 
-	const std::array<Robotics::Point<double>, 4> unsorted = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{2.0, 1.0},
-		Robotics::Point<double>{1.0, 1.0},
-		Robotics::Point<double>{3.0, 2.0}};
+	const std::array<Robotics::PlanePoint<double>, 4> unsorted = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{2.0, 1.0},
+		Robotics::PlanePoint<double>{1.0, 1.0},
+		Robotics::PlanePoint<double>{3.0, 2.0}};
 	VHAL_CHECK(spline.Fit(unsorted) == ResultStatus::invalidParameter);
 
-	std::array<Robotics::Point<double>, 9> tooMany{};
+	std::array<Robotics::PlanePoint<double>, 9> tooMany{};
 	for (std::size_t index = 0; index < tooMany.size(); ++index) {
-		tooMany[index] = Robotics::Point<double>{static_cast<double>(index), 0.0};
+		tooMany[index] = Robotics::PlanePoint<double>{static_cast<double>(index), 0.0};
 	}
 	VHAL_CHECK(spline.Fit(tooMany) == ResultStatus::outOfRange);
 
@@ -262,30 +262,30 @@ void CheckRefusedNonFinite() {
 	const double nan = std::numeric_limits<double>::quiet_NaN();
 	const double infinity = std::numeric_limits<double>::infinity();
 
-	const std::array<Robotics::Point<double>, 4> nanY = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{1.0, 1.0},
-		Robotics::Point<double>{2.0, nan},
-		Robotics::Point<double>{3.0, 3.0}};
+	const std::array<Robotics::PlanePoint<double>, 4> nanY = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{1.0, 1.0},
+		Robotics::PlanePoint<double>{2.0, nan},
+		Robotics::PlanePoint<double>{3.0, 3.0}};
 	VHAL_CHECK(spline.Fit(nanY) == ResultStatus::invalidParameter);
 
-	const std::array<Robotics::Point<double>, 4> infiniteY = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{1.0, 1.0},
-		Robotics::Point<double>{2.0, infinity},
-		Robotics::Point<double>{3.0, 3.0}};
+	const std::array<Robotics::PlanePoint<double>, 4> infiniteY = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{1.0, 1.0},
+		Robotics::PlanePoint<double>{2.0, infinity},
+		Robotics::PlanePoint<double>{3.0, 3.0}};
 	VHAL_CHECK(spline.Fit(infiniteY) == ResultStatus::invalidParameter);
 
-	const std::array<Robotics::Point<double>, 4> nanX = {
-		Robotics::Point<double>{0.0, 0.0},
-		Robotics::Point<double>{1.0, 1.0},
-		Robotics::Point<double>{nan, 2.0},
-		Robotics::Point<double>{3.0, 3.0}};
+	const std::array<Robotics::PlanePoint<double>, 4> nanX = {
+		Robotics::PlanePoint<double>{0.0, 0.0},
+		Robotics::PlanePoint<double>{1.0, 1.0},
+		Robotics::PlanePoint<double>{nan, 2.0},
+		Robotics::PlanePoint<double>{3.0, 3.0}};
 	VHAL_CHECK(spline.Fit(nanX) == ResultStatus::invalidParameter);
 
-	const std::array<Robotics::Point<float>, 2> overflowSpacing = {
-		Robotics::Point<float>{-3.0e38f, 0.0f},
-		Robotics::Point<float>{3.0e38f, 1.0f}};
+	const std::array<Robotics::PlanePoint<float>, 2> overflowSpacing = {
+		Robotics::PlanePoint<float>{-3.0e38f, 0.0f},
+		Robotics::PlanePoint<float>{3.0e38f, 1.0f}};
 	NaturalFloatSpline floatSpline;
 	VHAL_CHECK(floatSpline.Fit(overflowSpacing) == ResultStatus::invalidParameter);
 

@@ -42,7 +42,7 @@ endif()
 
 # --- Build type ---
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
+    set(CMAKE_BUILD_TYPE "Debug" CACHE String "Build type" FORCE)
 endif()
 message(STATUS "VHAL: port=${VHAL_PORT}, build=${CMAKE_BUILD_TYPE}")
 
@@ -50,9 +50,9 @@ message(STATUS "VHAL: port=${VHAL_PORT}, build=${CMAKE_BUILD_TYPE}")
 set(_VHAL_BASE_C_FLAGS "${VHAL_CPU_FLAGS} -fdata-sections -ffunction-sections -Wall")
 set(_VHAL_BASE_CXX_FLAGS "${_VHAL_BASE_C_FLAGS} -fno-rtti -fno-exceptions -Wno-register")
 
-set(CMAKE_C_FLAGS   "${_VHAL_BASE_C_FLAGS}"   CACHE STRING "" FORCE)
-set(CMAKE_CXX_FLAGS "${_VHAL_BASE_CXX_FLAGS}" CACHE STRING "" FORCE)
-set(CMAKE_ASM_FLAGS "${VHAL_CPU_FLAGS} -x assembler-with-cpp -MMD -MP" CACHE STRING "" FORCE)
+set(CMAKE_C_FLAGS   "${_VHAL_BASE_C_FLAGS}"   CACHE String "" FORCE)
+set(CMAKE_CXX_FLAGS "${_VHAL_BASE_CXX_FLAGS}" CACHE String "" FORCE)
+set(CMAKE_ASM_FLAGS "${VHAL_CPU_FLAGS} -x assembler-with-cpp -MMD -MP" CACHE String "" FORCE)
 
 
 # --- Linker flags (if VHAL_LINKER_SCRIPT is set) ---
@@ -63,7 +63,7 @@ if(DEFINED VHAL_LINKER_SCRIPT)
     endif()
     set(CMAKE_EXE_LINKER_FLAGS
         "${VHAL_CPU_FLAGS} -T${VHAL_LINKER_SCRIPT} -Wl,--gc-sections -specs=nano.specs -specs=nosys.specs -Wl,-Map=${PROJECT_NAME}.map -Wl,--print-memory-usage"
-        CACHE STRING "" FORCE
+        CACHE String "" FORCE
     )
 endif()
 

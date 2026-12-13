@@ -1,5 +1,5 @@
 #pragma once
-#include <Adapter/Port/STM32/F1/UARTAdapterF1.h>
+#include <Adapter/Port/STM32/F1/UartAdapterF1.h>
 #include <Utilities/Console/Print.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
@@ -10,12 +10,12 @@ namespace DemoUartConsole {
 	// blocking transfer of the USART: at 115200 baud a 200-byte reply takes about 17 ms, which the demo's main loop allows.
 	class UartPrint : public Print {
 	private:
-		AUART& serial;
+		AUart& serial;
 		uint32 dropped = 0;
 
 
 	public:
-		explicit UartPrint(AUART& consoleSerial)
+		explicit UartPrint(AUart& consoleSerial)
 			: serial(consoleSerial) {
 		}
 

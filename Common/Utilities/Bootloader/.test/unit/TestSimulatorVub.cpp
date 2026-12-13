@@ -1,13 +1,13 @@
 #include "Harness.h"
 #include <TestRunner.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/TestKit/Loopback.h>
-#include <Protocols/VUB/Transform/Crc.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/TestKit/Loopback.h>
+#include <Protocols/Vub/Transform/Crc.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -22,8 +22,8 @@ using namespace VubBootloader;
 // the device stack through the line, and the device's core is the simulator's adapter with a plain FLASH loader emplaced in it. The
 // test is the only TEST_CASE of the binary: the adapter takes one loader per process.
 
-using VubStreamEnd = VUB::StreamEnd<128, 512>;
-using VubLine = VUB::StreamLine<128, 512>;
+using VubStreamEnd = Vub::StreamEnd<128, 512>;
+using VubLine = Vub::StreamLine<128, 512>;
 using SimulatorStack = VubSimulatorDevice::Stack<VubStreamEnd>;
 
 constexpr std::size_t PayloadBytes = 96;
@@ -37,17 +37,17 @@ inline uint32 RequesterClockUs() {
 }
 
 
-inline void RequesterReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void RequesterReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-using RequesterStack = VUB::Stack<+[]() {
-	return VUB::Builder()
+using RequesterStack = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.Framing<VUB::Cobs>()
+		.Layer<Vub::Requests<BootloaderCommandsOf<AllOptions>, Vub::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<Vub::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
 		.Link<VubStreamEnd>()
 		.MaxPayload(PayloadBytes)
 		.ReceiveRing(1024)
@@ -69,7 +69,7 @@ inline std::array<Outcome, 4> outcomes{};
 
 
 template<std::size_t Slot>
-void RecordStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
+void RecordStatus(const Vub::Final<BootloaderStatus, Vub::NoBody>& final) {
 	outcomes[Slot].done = true;
 	outcomes[Slot].result = final.result;
 	outcomes[Slot].status = final.status;
@@ -77,7 +77,7 @@ void RecordStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
 
 
 template<std::size_t Slot>
-void RecordInfo(const VUB::Final<BootloaderStatus, InfoReply>& final) {
+void RecordInfo(const Vub::Final<BootloaderStatus, InfoReply>& final) {
 	outcomes[Slot].done = true;
 	outcomes[Slot].result = final.result;
 	outcomes[Slot].status = final.status;
@@ -86,13 +86,13 @@ void RecordInfo(const VUB::Final<BootloaderStatus, InfoReply>& final) {
 
 
 template<std::size_t Slot>
-void RecordInterim(const VUB::Progress<BootloaderStatus>& progress) {
+void RecordInterim(const Vub::Progress<BootloaderStatus>& progress) {
 	(void)progress;
 }
 
 
 // The image of an upload, read by the requester's transfer.
-class ImageSource : public VUB::ISource {
+class ImageSource : public Vub::ISource {
 public:
 	explicit ImageSource(const std::vector<uint8>& data) :
 		bytes(data)
@@ -158,9 +158,9 @@ public:
 		toDevice(device),
 		toRequester(requester)
 	{
-		requester.template Find<VUB::ReliableOf<PayloadBytes, 4>>().SetStart(uint16{0x1234});
+		requester.template Find<Vub::ReliableOf<PayloadBytes, 4>>().SetStart(uint16{0x1234});
 		auto probe = requester.Requests();
-		static_cast<void>(probe.template Send<BootloaderCommand::getInfo, &RecordInfo<0>>(VUB::NoBody{}));
+		static_cast<void>(probe.template Send<BootloaderCommand::getInfo, &RecordInfo<0>>(Vub::NoBody{}));
 		for (uint32 round = 0; round < 50; round++) {
 			Step(10);
 		}
@@ -186,7 +186,7 @@ public:
 	}
 
 
-	VubLine line{VUB::Faults{}};
+	VubLine line{Vub::Faults{}};
 	SimulatorStack device;
 	RequesterStack requester;
 	ByteFeed<SimulatorStack> toDevice;
@@ -212,7 +212,7 @@ template<std::size_t Slot>
 bool SendGetInfo(SimRig& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::getInfo, &RecordInfo<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::getInfo, &RecordInfo<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -220,7 +220,7 @@ template<std::size_t Slot>
 bool SendErase(SimRig& rig) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::erase, &RecordStatus<Slot>, &RecordInterim<Slot>>(VUB::NoBody{}).IsOk();
+	return handle.template Send<BootloaderCommand::erase, &RecordStatus<Slot>, &RecordInterim<Slot>>(Vub::NoBody{}).IsOk();
 }
 
 
@@ -228,7 +228,7 @@ template<std::size_t Slot>
 bool SendUpload(SimRig& rig, ImageSource& source) {
 	outcomes[Slot] = Outcome{};
 	auto handle = rig.requester.Requests();
-	return handle.template Send<BootloaderCommand::upload, &RecordStatus<Slot>>(VUB::NoBody{}, source).IsOk();
+	return handle.template Send<BootloaderCommand::upload, &RecordStatus<Slot>>(Vub::NoBody{}, source).IsOk();
 }
 
 
