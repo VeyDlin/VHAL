@@ -75,10 +75,12 @@ After the transfer, the tool prints:
 
 - sectors valid, blank and damaged
 - good records and CRC failures
-- the first and last record, as Unix milliseconds and as UTC text
+- the first and last position: the store's number of each record, which only grows (`(sequence - 1)` times the slots of a sector, plus the slot)
+- the first and last record, as Unix milliseconds and as UTC text, read from the record's own time field
+- one line per backward step of the record time, for example `time moved back 900000 ms at position 103680`
 - the first and last sequence number
 
-A CRC failure is a slot that was programmed and does not match its checksum. A damaged sector has a header that does not check out. Both are normal after a power cut, so they do not change the exit code.
+A CRC failure is a slot that was programmed and does not match its checksum. A damaged sector has a header that does not check out. Both are normal after a power cut, so they do not change the exit code. The tool reads format version 1 and version 2 sector headers; the version 1 time in a header is not used.
 
 ## Progress lines
 

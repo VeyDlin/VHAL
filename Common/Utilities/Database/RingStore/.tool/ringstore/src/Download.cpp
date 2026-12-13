@@ -338,9 +338,18 @@ int RunDownload(const CommandLine& line) {
 	std::printf("good records %llu\n", static_cast<unsigned long long>(totals.records));
 	std::printf("CRC failures %llu\n", static_cast<unsigned long long>(totals.crcFailures));
 	if (totals.haveRecords) {
+		std::printf("first position %llu\n", static_cast<unsigned long long>(totals.firstPosition));
+		std::printf("last position %llu\n", static_cast<unsigned long long>(totals.lastPosition));
 		std::printf("first record %llu ms, %s\n", static_cast<unsigned long long>(totals.firstRecordMs), FormatUtc(totals.firstRecordMs).c_str());
 		std::printf("last record %llu ms, %s\n", static_cast<unsigned long long>(totals.lastRecordMs), FormatUtc(totals.lastRecordMs).c_str());
+		for (const TimeStep& step : totals.timeSteps) {
+			std::printf(
+				"time moved back %llu ms at position %llu\n",
+				static_cast<unsigned long long>(step.movedBackMs),
+				static_cast<unsigned long long>(step.position));
+		}
 	} else {
+		std::printf("first position none\nlast position none\n");
 		std::printf("first record none\nlast record none\n");
 	}
 
