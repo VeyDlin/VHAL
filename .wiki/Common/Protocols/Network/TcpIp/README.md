@@ -17,6 +17,7 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 - [UDP](#udp)
 - [Interface](#interface)
 - [DNS Client](#dns-client)
+- [DHCP Client](#dhcp-client)
 - [Status Values](#status-values)
 - [Example: an Echo Request Through All Layers](#example-an-echo-request-through-all-layers)
 - [Tests](#tests)
@@ -28,8 +29,9 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 | 1a | The wire codecs of this page: Ethernet, ARP, IPv4, ICMP, UDP and the Internet checksum. Done |
 | 1b-1 | The interface of this page: an ARP cache, IPv4 in and out, and the ICMP echo responder, over a simulated link between two stack instances. Done |
 | 1b-2 | UDP sockets on the `DatagramAdapter` contract, the ICMP Port Unreachable that goes with them, and the receive of multicast. Done |
+| 1c-1 | The DHCP client: the codec, the states, the lease timers and the interface hook of [DHCP Client](#dhcp-client). Done |
+| 1c-2 | The DHCP server, and the DHCP options that the client does not send yet |
 | 1c-3 | The DNS client: one query over the UDP sockets, the RFC 5452 acceptance rules, the timers, the answers and the cache. Done |
-| 1c | The DHCP client and server, and the DNS client |
 | 2 | One TCP connection |
 | 3 | Several connections and the server side |
 
@@ -62,6 +64,8 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 | `ArpCacheTable.h` | The ARP cache: lifetime, lookup, the RFC 826 merge, and the replacement of the least recently used entry |
 | `InterfaceBuilder.h` | The consteval builder of the interface, with its options and their compile-time checks |
 | `Interface.h` | The interface: receive and send paths, ARP resolution, the echo responder, the UDP sockets, and the statistics |
+| `DhcpMessage.h` | The DHCP message of RFC 2131 section 2, its options of RFC 2132, and the option writer |
+| `DhcpClient.h` | The DHCP client of RFC 2131: the states, the lease timers, and the counters |
 
 ## Internet Checksum
 
@@ -335,6 +339,7 @@ inline ResultStatus UdpRoundTrip() {
 | `Statistics()` | off | Keeps the counters of `InterfaceStatistics`. Without it `GetStatistics()` returns an empty `NoInterfaceStatistics`. |
 | `Udp(sockets, receiveBytesPerSocket = 1536U)` | off | Adds the UDP sockets: at most 255, each with a receive queue of `receiveBytesPerSocket` bytes, record headers included. The minimum is 9 bytes: one 1-byte datagram with its 8-byte record header. |
 | `MulticastGroups(count = 4U)` | off | The multicast memberships of all sockets together. It needs `Udp()`. |
+| `Dhcp()` | off | The hooks of the DHCP client (see [DHCP Client](#dhcp-client)): a socket that the client marks may send from 0.0.0.0 and receive with no address. It needs `Udp()`, and `DhcpClient` needs it. Without it the interface has none of that code. |
 | `IcmpErrorInterval(milliseconds)` | 100 | The least time between two ICMP Port Unreachable messages. |
 
 ```cpp
@@ -679,6 +684,79 @@ inline Result<Ipv4Address> ResolveExample(DnsExampleInterface& stack) {
 }
 ```
 
+## DHCP Client
+
+`DhcpClient<InterfaceType>` in `DhcpClient.h` is the client of RFC 2131, with the options of RFC 2132 (`DhcpMessage.h` holds the codec). It needs an interface built with `Udp()`, since it runs on one UDP socket on port 68, and it keeps its state in one object. Its functions never block: `Poll()` takes the replies that are waiting and runs the timers, and the application calls it from the same task as the interface's `Poll()`.
+
+| State | Meaning |
+|-------|---------|
+| `init` | No lease. A transient state: `EnterInit()` sends the DHCPDISCOVER at once and the client is in `selecting` |
+| `selecting` | DHCPDISCOVER sent; waits for an offer (RFC 2131 section 4.4.1) |
+| `requesting` | DHCPREQUEST for the offer sent, broadcast, with options 50 and 54; waits for the ACK or NAK of the selected server (section 4.3.2) |
+| `bound` | Leased; the address is set on the interface |
+| `renewing` | T1 has passed; DHCPREQUEST unicast to the lease's server, with ciaddr set (section 4.4.5) |
+| `rebinding` | T2 has passed; DHCPREQUEST broadcast, and any server may answer (section 4.4.5) |
+
+Its events, passed to `SetEventHandler()`, are `bound`, `renewed`, `lost` (the lease expired) and `negativeAcknowledged`.
+
+**Replies.** A reply is used only when it is a BOOTREPLY with the current transaction identifier, the interface's hardware address in chaddr, and option 53 (RFC 2131 section 4.1). An offer is taken in `selecting` only, with option 54 and a usable yiaddr. An ACK or NAK is taken in `requesting` and `renewing` only from the server that was selected, and in `rebinding` from any server. A NAK clears the address and restarts from `init` with a new transaction identifier. Every reply that is not used is counted under the first reason it fails.
+
+**Timers.** The first DHCPDISCOVER and each DHCPREQUEST are resent on the backoff of RFC 2131 section 4.1: 4 seconds, doubled up to 64, with a jitter of plus or minus 1 second from the random function. After six sends the client restarts from `init`. The lease's times are T1 and T2 from options 58 and 59; without them T1 is half the lease and T2 is seven eighths of it. Each is capped by the lease, and T1 by T2. A lease under 60 seconds is raised to 60. A lease of 0xFFFFFFFF is infinite, and then no timer runs. A renewal or rebinding is resent after the greater of 60 seconds and half the time left to its deadline (section 4.4.5). At the expiry the address is cleared, the client raises `lost` and restarts from `init`.
+
+**Lease.** The netmask is option 1; without it the classful mask of the address is used, which is a choice of this stage, since RFC 2131 requires option 1 only when it is sent. The router is option 3's first address, and it is kept only when it lies on the lease's subnet. The DNS servers are the first two of option 6, read with `GetDnsServers()`. `SetAddress()` sends one gratuitous ARP for the new address.
+
+**The interface hook.** The interface built with `Dhcp()` does two things it does not do for other sockets, and the client uses both on its one socket. Without `Dhcp()` none of this code is built, and `DhcpClient` refuses such an interface at compile time:
+
+- `MarkUnaddressed(socket)` is called by the client on its socket. With no address, only that socket may send, and only to the limited broadcast, from 0.0.0.0 (RFC 2131 section 4.1; RFC 1122 section 3.2.1.3). Every other send with no address is still `notReady`.
+- With no address, a datagram is taken only when it is sent to the limited broadcast on the marked socket. Any other frame is counted as not for us.
+- `InterfaceType::statisticsEnabled` is a public constant, so the client's counters exist only with `Statistics()`.
+
+**The limits of this stage.** These are not done yet:
+
+- INIT-REBOOT (section 4.3.2) is not implemented: a client that restarts does not ask for its last address.
+- The duplicate-address check (DHCPDECLINE and the ARP probe of RFC 5227) belongs to the RFC 5227 module, which is a later stage.
+- Option 52 (overload) is not parsed, so the `sname` and `file` fields are ignored. The client does not send options 12 or 57.
+- The random startup delay of section 4.4.1 is skipped, so the first DHCPDISCOVER goes out at `Start()`.
+- `Start()` clears any address the interface has, since the client owns the address while it runs. `Release()` sends DHCPRELEASE and stops the client.
+- The client is not a server: the DHCP server is stage 1c-2.
+
+The size of the client on `Udp(2)`, without `Statistics()`, is in the `ConfigInterfaceDhcp` row of `size/`: 9696 bytes of text and 7272 of RAM on a Cortex-M4, and 10452 of text on a Cortex-M0+.
+
+```cpp
+#include <Protocols/Network/TcpIp/DhcpClient.h>
+#include <Protocols/Network/TcpIp/Interface.h>
+#include <Protocols/Network/TcpIp/InterfaceBuilder.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+
+
+// The application's clock and random function. The random function must not repeat its sequence after a reset.
+uint32 ApplicationNowMs();
+uint32 ApplicationRandom();
+
+
+inline constexpr auto BuildApplicationInterface() {
+	return TcpIp::InterfaceBuilder().Clock<&ApplicationNowMs>().Udp(2U).Dhcp().Statistics();
+}
+
+
+using ApplicationInterface = TcpIp::Interface<&BuildApplicationInterface>;
+using ApplicationClient = TcpIp::DhcpClient<ApplicationInterface>;
+
+
+// The client starts once, and the task then runs the same step for ever: the interface takes the frames that waited, then the client takes
+// its replies and runs its timers. Both are called from this one task.
+inline ResultStatus StartAddressing(ApplicationClient& client) {
+	return client.Start();
+}
+
+
+inline void AddressingStep(ApplicationInterface& networkInterface, ApplicationClient& client) {
+	networkInterface.Poll();
+	client.Poll();
+}
+```
+
 ## Status Values
 
 The codecs use the existing `ResultStatus` values. No value was added.
@@ -802,7 +880,10 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `TestDatagramPort` | The `DatagramAdapter` contract between two interfaces end to end, the non-blocking and the timed receive, and the statuses around `Close()` and reopening |
 | `TestDnsMessage` | The query byte for byte, the name rules, a response with an A record, a CNAME chain with compression, the compression refusals (forward and self pointers, loops, the 16-pointer limit, pointers past the end, reserved labels, names over 255 bytes), and the case-insensitive compare |
 | `TestDnsClient` | The query frame byte for byte, the responses ignored by each acceptance rule, NXDOMAIN, SERVFAIL, a truncated answer, the CNAME chain and its limit, the retransmissions and the timeout on the fake clock, the failover, the IPv4 literal, the cache with its TTL and its cap, and the blocking `Resolve` |
-| `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, a transmit buffer outside its range, `Udp(0)`, `MulticastGroups(0)`, `OpenUdp` without `Udp()`, and a `DnsClient` on an interface without `Udp()` |
+| `TestDhcpMessage` | The OFFER decoded to its fields, a DISCOVER encoded byte for byte, the decode refusals, pad and a missing End, and the writer's refusals |
+| `TestDhcpClient` | The exchange of DISCOVER, OFFER, REQUEST and ACK byte for byte, the replies for another transaction, client or server ignored, a NAK restarting with a new DISCOVER, and the socket that cannot send without an address |
+| `TestDhcpLease` | The unicast renewal at T1 and its retry no sooner than 60 seconds, the broadcast rebinding at T2, the expiry, the 60-second floor, the infinite lease, Release, and the backoff with its jitter |
+| `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, a transmit buffer outside its range, `Udp(0)`, `MulticastGroups(0)`, `OpenUdp` without `Udp()`, a `DnsClient` on an interface without `Udp()`, `Dhcp()` without `Udp()`, and a `DhcpClient` on an interface without `Dhcp()` |
 | `TestInterfaceSource` | Each forbidden source class (limited and directed broadcast, 0.0.0.0, multicast, class E, loopback) dropped and counted, and a unicast source still answered |
 | `TestInterfaceReplies` | An echo from a host outside the cache answered at once to its MAC, with no ARP and no pending slot, and the replies not displacing the queued sends |
 | `TestInterfaceArpSender` | Each ARP sender drop (group and broadcast MAC, the bad source classes, an address conflict, a probe) with no reply, no learning and one counter, and a valid request still answered and learned |

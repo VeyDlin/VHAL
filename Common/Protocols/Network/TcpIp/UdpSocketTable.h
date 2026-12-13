@@ -15,14 +15,26 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
+#include <type_traits>
 
 
 namespace TcpIp {
 
 
+// The DHCP client's mark of a socket (Interface::MarkUnaddressed): the socket may send from 0.0.0.0 and receive with no address. It exists only
+// in an interface built with Dhcp(); the other kind is empty, and takes no bytes.
+struct DhcpSocketMark {
+	bool unaddressed = false;
+};
+
+
+struct NoDhcpSocketMark {
+};
+
+
 // The table of an interface built with Udp(sockets, receiveBytes) and MulticastGroups(groups). Sockets is at most 255, since a handle keeps the
-// index in a byte. Groups is zero when the interface has no multicast, and the table then holds no memberships.
-template <std::size_t Sockets, std::size_t ReceiveBytes, std::size_t Groups>
+// index in a byte. Groups is zero when the interface has no multicast, and the table then holds no memberships. DhcpEnabled is Dhcp().
+template <std::size_t Sockets, std::size_t ReceiveBytes, std::size_t Groups, bool DhcpEnabled = false>
 class UdpSocketTable {
 public:
 	struct Socket {
@@ -30,6 +42,7 @@ public:
 		bool allowBroadcast = false;
 		uint16 generation = 0U;
 		uint16 localPort = 0U;
+		[[no_unique_address]] std::conditional_t<DhcpEnabled, DhcpSocketMark, NoDhcpSocketMark> dhcp{};
 		UdpReceiveQueue<ReceiveBytes> queue{};
 	};
 
@@ -122,6 +135,9 @@ public:
 			if (!slot.open) {
 				slot.open = true;
 				slot.allowBroadcast = allowBroadcast;
+				if constexpr (DhcpEnabled) {
+					slot.dhcp.unaddressed = false;
+				}
 				slot.localPort = port;
 				slot.generation = NextGeneration(slot.generation);
 				slot.queue.Clear();

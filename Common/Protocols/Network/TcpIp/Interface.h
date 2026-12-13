@@ -30,7 +30,8 @@
 //   stage; there is no ping client yet to take a reply.
 //
 // Send. SendIpv4() (protected: the internal entry of the protocol modules) takes a destination, a protocol and a payload.
-// - With no address set, a send is refused with notReady.
+// - With no address set, a send is refused with notReady. With Dhcp(), a socket the DHCP client marked sends from 0.0.0.0 to the limited
+//   broadcast, and only that (RFC 2131 section 4.1).
 // - A limited broadcast and the directed broadcast of our subnet go to the broadcast MAC address, with no ARP.
 // - A destination on our subnet (destination AND netmask equal to our network) is the next hop. Any other destination goes to the gateway.
 //   With no gateway set, the send is refused with networkIsUnreachable.
@@ -81,6 +82,11 @@
 namespace TcpIp {
 
 
+// The DHCP client (DhcpClient.h). It is a friend of the interface, for the hooks that Dhcp() builds (LinkMacAddress and MarkUnaddressed).
+template <typename ClientInterface>
+class DhcpClient;
+
+
 // The counts of the interface, each of them an event counted once. A frame is counted in framesReceived when it is taken, and then in
 // exactly one of the drops, or in the counter of what it did.
 struct InterfaceStatistics {
@@ -117,9 +123,14 @@ public:
 	// True when the builder has Udp(), and when it has MulticastGroups() too. The UDP members exist only then (see the UDP functions below).
 	static constexpr bool udpEnabled = build().GetSettings().udpSockets > 0U;
 	static constexpr bool multicastEnabled = build().GetSettings().multicastGroups > 0U;
+	static constexpr bool statisticsEnabled = BuilderType::statisticsEnabled;
+	static constexpr bool dhcpEnabled = build().GetSettings().dhcpEnabled;
 
 
 private:
+	template <typename ClientInterface>
+	friend class DhcpClient;
+
 	// The time between two ARP requests of one resolution, and the number of requests sent before the packets are dropped (RFC 826).
 	static constexpr uint32 arpRetryIntervalMs = 1000U;
 	static constexpr uint8 arpRequestLimit = 3U;
@@ -144,7 +155,7 @@ private:
 	static constexpr std::size_t multicastGroupCount = settings.multicastGroups;
 	static constexpr uint32 icmpErrorIntervalMs = settings.icmpErrorIntervalMs;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
-	using UdpTableType = std::conditional_t<udpEnabled, UdpSocketTable<udpSocketCount, udpReceiveBytes, multicastGroupCount>, NoUdpSocketTable>;
+	using UdpTableType = std::conditional_t<udpEnabled, UdpSocketTable<udpSocketCount, udpReceiveBytes, multicastGroupCount, dhcpEnabled>, NoUdpSocketTable>;
 	using UdpStatisticsType = std::conditional_t<udpStatisticsBuilt, UdpStatistics, NoUdpStatistics>;
 
 
@@ -313,6 +324,13 @@ public:
 			return ResultStatus::permissionDenied;
 		}
 
+		if constexpr (dhcpEnabled) {
+			// With no address, a socket that the DHCP client marked sends from 0.0.0.0 to the limited broadcast, and nothing else does.
+			if (!hasAddress && open->dhcp.unaddressed && to.address == limitedBroadcast) {
+				return SendUnaddressedBroadcast(open->localPort, to, data);
+			}
+		}
+
 		ResultStatus checked = CheckIpv4Payload(UdpPacket::headerSize + data.size());
 		if (checked != ResultStatus::ok) {
 			return checked;
@@ -421,6 +439,24 @@ protected:
 	}
 
 
+	// The DHCP client's hooks, built with Dhcp() and used by the client only (a friend): the link's MAC address, which a reply carries as its
+	// client hardware address, and the marking of a UDP socket that may send and receive with no address (SendTo and HandleUdp).
+	MacAddress LinkMacAddress() const requires (dhcpEnabled) {
+		return link.GetMacAddress();
+	}
+
+
+	ResultStatus MarkUnaddressed(UdpSocket socket) requires (udpEnabled && dhcpEnabled) {
+		typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		open->dhcp.unaddressed = true;
+		return ResultStatus::ok;
+	}
+
+
 	// Sends one IPv4 datagram to destination, with protocol and payload, by the routing of the send path. The payload is copied into the frame
 	// first, so it may be any span that is not inside frameBuffer. Returns ok when the frame was sent or queued for its ARP reply, or the status
 	// that refused it.
@@ -492,6 +528,60 @@ protected:
 		}
 
 		return TransmitFrame(destinationMac, Ipv4Packet::minimumHeaderSize + payloadLength);
+	}
+
+
+	// The DHCP client's one send with no address, built with Dhcp(): a datagram from 0.0.0.0 to the limited broadcast, to the broadcast MAC
+	// address, with no ARP. The source is the one RFC 1122 section 3.2.1.3 (a) allows during initialization, and DHCPDISCOVER and DHCPREQUEST
+	// use it (RFC 2131 section 4.1). SendTo calls it only for a socket that the client marked, and only when no address is set. The checks are
+	// those of SendTo's ordinary path, without the address check.
+	ResultStatus SendUnaddressedBroadcast(uint16 localPort, Endpoint to, std::span<const uint8> data) requires (dhcpEnabled) {
+		std::size_t datagramLength = UdpPacket::headerSize + data.size();
+		if (Ipv4Packet::minimumHeaderSize + datagramLength > link.GetMtu()) {
+			return ResultStatus::messageTooLong;
+		}
+
+		if (ipPayloadOffset + datagramLength > frameBuffer.size()) {
+			return ResultStatus::bufferOverflow;
+		}
+
+		std::span<uint8> area = IpPayloadArea();
+		if (!data.empty()) {
+			CopyBytes(area.data() + UdpPacket::headerSize, data.data(), data.size());
+		}
+
+		UdpPacket packet;
+		packet.sourcePort = localPort;
+		packet.destinationPort = to.port;
+		Result<std::size_t> written = packet.EncodeHeader(Ipv4Address(), limitedBroadcast, area, data.size());
+		if (written.IsErr()) {
+			return written.Error();
+		}
+
+		ResultStatus header = WriteUnaddressedIpv4Header(limitedBroadcast, Ipv4Packet::protocolUdp, written.Value());
+		if (header != ResultStatus::ok) {
+			return header;
+		}
+
+		return TransmitFrame(broadcastMac, Ipv4Packet::minimumHeaderSize + written.Value());
+	}
+
+
+	// The IPv4 header of the unaddressed datagram: the fields of WriteIpv4Header, with 0.0.0.0 as the source. Built with Dhcp() only.
+	ResultStatus WriteUnaddressedIpv4Header(Ipv4Address destination, uint8 protocol, std::size_t payloadLength) requires (dhcpEnabled) {
+		Ipv4Packet datagram;
+		datagram.identification = NextIdentification();
+		datagram.dontFragment = true;
+		datagram.timeToLive = defaultTimeToLive;
+		datagram.protocol = protocol;
+		datagram.source = Ipv4Address();
+		datagram.destination = destination;
+		Result<std::size_t> header = datagram.EncodeHeader(std::span<uint8>(frameBuffer).subspan(EthernetFrame::headerSize), payloadLength);
+		if (header.IsErr()) {
+			return header.Error();
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -711,8 +801,8 @@ private:
 	// True for a source address that no received datagram may carry (RFC 1122 section 3.2.1.3): the limited broadcast and the directed
 	// broadcast of our subnet, 0.0.0.0, multicast (224.0.0.0/4), class E (240.0.0.0/4) and loopback (127.0.0.0/8). A datagram that carries one
 	// is dropped before any protocol sees it, so a spoofed broadcast source cannot draw a reply from the whole subnet.
-	// 0.0.0.0 is refused for now. RFC 1122 permits it only for a host that is learning its own address, which is the DHCP client of stage 1c;
-	// that client will accept it here for its own exchange, and no other datagram.
+	// 0.0.0.0 is refused on receive. RFC 1122 permits it only as a source during initialization (section 3.2.1.3 (a)), and a DHCP server sends
+	// from its own address (RFC 2131 section 4.1): the DHCP client's own sends carry 0.0.0.0, and no received datagram does.
 	bool IsBadSourceAddress(Ipv4Address source) const {
 		if (source.IsZero() || IsBroadcastAddress(source)) {
 			return true;
@@ -724,6 +814,13 @@ private:
 
 
 	bool ReceiveAcceptsDestinationAddress(Ipv4Address destination) const {
+		if constexpr (dhcpEnabled) {
+			// With no address the interface takes the limited broadcast, which only the DHCP client's socket receives (HandleUdp).
+			if (!hasAddress) {
+				return destination == limitedBroadcast;
+			}
+		}
+
 		return hasAddress && (destination == address || IsBroadcastAddress(destination));
 	}
 
@@ -776,6 +873,14 @@ private:
 				}
 
 				return;
+			}
+
+			if constexpr (dhcpEnabled) {
+				// With no address, only the DHCP client's socket takes a datagram (the limited broadcast, see ReceiveAcceptsDestinationAddress).
+				if (!hasAddress && !udp.sockets[receiver].dhcp.unaddressed) {
+					CountStatistic(&InterfaceStatistics::framesNotForUs);
+					return;
+				}
 			}
 
 			Endpoint from;

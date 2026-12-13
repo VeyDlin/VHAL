@@ -40,6 +40,9 @@ struct InterfaceSettings {
 
 	// The least time between two Port Unreachable messages, in milliseconds (RFC 1122 section 3.2.2). IcmpErrorInterval() sets it.
 	uint32 icmpErrorIntervalMs = 100U;
+
+	// The DHCP client's hooks in the interface (DhcpClient.h). Dhcp() sets it; it needs Udp(). Off, the interface has none of that code.
+	bool dhcpEnabled = false;
 };
 
 
@@ -136,6 +139,15 @@ public:
 	}
 
 
+	// The DHCP client's hooks (DhcpClient.h): a UDP socket that the client marks may send from 0.0.0.0 to the limited broadcast, and receive while
+	// the interface has no address. Off unless this is called, and then the interface has none of that code. It needs Udp(), which Check() enforces.
+	constexpr InterfaceBuilder Dhcp() const {
+		InterfaceBuilder next = *this;
+		next.settings.dhcpEnabled = true;
+		return next;
+	}
+
+
 	// The least time between two Port Unreachable messages, in milliseconds. Default 100. Zero sends every one.
 	constexpr InterfaceBuilder IcmpErrorInterval(uint32 milliseconds) const {
 		InterfaceBuilder next = *this;
@@ -154,6 +166,7 @@ public:
 		Require<"TcpIp: Clock<&fn>() is missing: the interface reads its time from it, for example .Clock<&NowMs>()">(ClockFn != nullptr);
 		Require<"TcpIp: MulticastGroups() needs Udp(): the groups are joined by UDP sockets">(
 			settings.multicastGroups == 0U || settings.udpSockets > 0U);
+		Require<"TcpIp: Dhcp() needs Udp(): the DHCP client's socket is a UDP socket">(!settings.dhcpEnabled || settings.udpSockets > 0U);
 		return true;
 	}
 };
