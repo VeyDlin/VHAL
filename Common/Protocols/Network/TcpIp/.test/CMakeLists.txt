@@ -17,7 +17,10 @@ vhal_declared(Test*.cpp
   TestInterfaceStatistics.cpp
   TestHeaderEncoders.cpp
   TestInterfaceSource.cpp
-  TestInterfaceReplies.cpp)
+  TestInterfaceReplies.cpp
+  TestInterfaceArpSender.cpp
+  TestUdpSocket.cpp
+  TestDatagramPort.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -148,6 +151,34 @@ vhal_test(TestInterfaceSource.cpp
 # The replies of the interface: an echo reply goes at once to the request's source MAC, with no ARP and no pending slot, and the replies do not
 # displace the sends that wait in the pending table.
 vhal_test(TestInterfaceReplies.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The ARP senders the interface refuses before it learns or answers: a broadcast or group sender MAC, the bad source classes, an address
+# conflict and a probe are dropped and counted, and a valid request is still answered and learned.
+vhal_test(TestInterfaceArpSender.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The UDP module on a simulated wire: a hand-built datagram byte-exact with its checksum worked in the comment, the ephemeral and refused ports,
+# the stale handles, truncation, a full queue, the checksum rules, the Port Unreachable with its rate limit, broadcast, multicast with the join
+# and the leave, and the interface without Udp() counting the datagrams as unsupported.
+vhal_test(TestUdpSocket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DatagramAdapter port over the UDP sockets: the contract between two interfaces, the non-blocking receive, the timeout on the interface's
+# clock, the statuses around SetParameters() and Close(), and the join on an interface without MulticastGroups().
+vhal_test(TestDatagramPort.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

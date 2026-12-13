@@ -1,22 +1,28 @@
 #pragma once
-// The TCP/IP interface of stage 1b-1: one IPv4 address on an EthernetLink, with the ARP cache, the IPv4 receive and send paths, and the
+// The TCP/IP interface of stages 1b-1 and 1b-2: one IPv4 address on an EthernetLink, with the ARP cache, the IPv4 receive and send paths, the UDP sockets (Udp()), and the
 // ICMP echo responder. It is built by InterfaceBuilder (InterfaceBuilder.h), as TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder()...; }>,
 // and it is driven by Poll(). It never blocks, and it has no task of its own.
 //
 // Receive. Poll() takes every waiting frame in place: PeekFrame(), handle the bytes, ReleaseFrame(). A frame is never copied, except that
 // an outgoing packet waiting for its ARP reply is copied into the pending table, where it is kept as a built frame.
-// - A frame whose destination MAC is neither ours nor the broadcast address is dropped. Multicast is dropped too, in ReceiveAcceptsDestination:
-//   the check is in one function, so the UDP multicast of stage 1b-2 extends it there.
+// - A frame whose destination MAC is neither ours nor the broadcast address is dropped, in ReceiveAcceptsDestination. A multicast MAC address is
+//   taken for an IPv4 frame only, and only with MulticastGroups(); HandleMulticastIpv4 then checks the mapped MAC address of the group (RFC 1112
+//   section 6.4) and that the group is joined.
 // - EtherType ARP (0x0806) goes to the ARP handler, EtherType IPv4 (0x0800) to the IPv4 handler, and any other EtherType is unsupported.
 // - ARP (RFC 826): an ARP packet whose sender pair is in the cache updates that entry, whoever the packet is for. A pair that is not in the
 //   cache is added only when the packet is for this interface, the target protocol address being ours. A request for our address is answered
 //   with a reply (RFC 826, the ARP packet generation). A packet whose sender address is 0.0.0.0 teaches nothing. A learned pair releases the
 //   packets that wait for it.
+//   A packet is dropped before any of that, and counted in arpBadSender, when its sender MAC is a group address (the broadcast included), or its
+//   sender address is one that no sender may claim (the source classes of RFC 1122 section 3.2.1.3). A sender address that is ours is an
+//   address conflict (RFC 5227 section 2.4): it is counted in arpAddressConflicts and neither learned nor answered. The sender MAC is not
+//   required to equal the Ethernet source MAC, since proxy ARP and bridges may differ, and RFC 826 does not require it.
 // - IPv4 (RFC 791, RFC 1122 section 3.2.1.3): a datagram whose source is a broadcast, 0.0.0.0, multicast, class E or loopback is dropped and
 //   counted in framesBadSource, before any protocol sees it. A datagram is then accepted for our address, for the limited broadcast 255.255.255.255,
 //   and for the directed broadcast of our subnet. A fragment, a datagram with MF set or a non-zero offset (RFC 791 section 3.2), is dropped and counted.
 //   The datagram then goes to the one dispatch point, DispatchIpv4, by its protocol. ICMP is handled; UDP, TCP and every other protocol are
-//   counted as unsupported and not answered. Stage 1b-2 adds UDP to DispatchIpv4 and ICMP Port Unreachable beside it.
+//   counted as unsupported and not answered, unless the builder has Udp(). With Udp() a UDP datagram goes to the socket on its port, or is
+//   answered with ICMP Port Unreachable when no socket holds the port (HandleUdp and SendPortUnreachable, RFC 1122 section 4.1.3.1).
 // - ICMP (RFC 792, RFC 1122 section 3.2.2.6): an Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our
 //   address to the frame's source MAC, at once. A reply never waits for ARP and never takes a pending slot, and it adds no cache entry (see
 //   SendEchoReply). A request from a broadcast or multicast source MAC is not answered. A request to a broadcast address is not answered: RFC 1122 section 3.2.2.6 lets a host ignore it, and answering
@@ -59,6 +65,9 @@
 #include <Protocols/Network/TcpIp/IcmpPacket.h>
 #include <Protocols/Network/TcpIp/InterfaceBuilder.h>
 #include <Protocols/Network/TcpIp/Ipv4Packet.h>
+#include <Protocols/Network/TcpIp/UdpPacket.h>
+#include <Protocols/Network/TcpIp/UdpSocket.h>
+#include <Protocols/Network/TcpIp/UdpSocketTable.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -86,6 +95,8 @@ struct InterfaceStatistics {
 	uint32 arpRepliesSent = 0U;
 	uint32 arpRequestsReceived = 0U;
 	uint32 arpRepliesReceived = 0U;
+	uint32 arpBadSender = 0U;
+	uint32 arpAddressConflicts = 0U;
 	uint32 echoRepliesSent = 0U;
 	uint32 icmpIgnored = 0U;
 	uint32 pendingPacketsDropped = 0U;
@@ -102,6 +113,10 @@ class Interface {
 public:
 	using BuilderType = decltype(build());
 	using StatisticsType = std::conditional_t<BuilderType::statisticsEnabled, InterfaceStatistics, NoInterfaceStatistics>;
+
+	// True when the builder has Udp(), and when it has MulticastGroups() too. The UDP members exist only then (see the UDP functions below).
+	static constexpr bool udpEnabled = build().GetSettings().udpSockets > 0U;
+	static constexpr bool multicastEnabled = build().GetSettings().multicastGroups > 0U;
 
 
 private:
@@ -123,7 +138,14 @@ private:
 	static constexpr std::size_t arpPendingFrames = settings.arpPendingFrames;
 	static constexpr std::size_t transmitBufferSize = settings.transmitBufferSize;
 	static constexpr bool statisticsBuilt = BuilderType::statisticsEnabled;
+	static constexpr bool udpStatisticsBuilt = udpEnabled && statisticsBuilt;
+	static constexpr std::size_t udpSocketCount = settings.udpSockets;
+	static constexpr std::size_t udpReceiveBytes = settings.udpReceiveBytes;
+	static constexpr std::size_t multicastGroupCount = settings.multicastGroups;
+	static constexpr uint32 icmpErrorIntervalMs = settings.icmpErrorIntervalMs;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
+	using UdpTableType = std::conditional_t<udpEnabled, UdpSocketTable<udpSocketCount, udpReceiveBytes, multicastGroupCount>, NoUdpSocketTable>;
+	using UdpStatisticsType = std::conditional_t<udpStatisticsBuilt, UdpStatistics, NoUdpStatistics>;
 
 
 	// One outgoing IPv4 packet that waits for the ARP reply of its next hop. The frame is built, and the destination MAC address is written in
@@ -151,6 +173,8 @@ private:
 	std::array<PendingPacket, arpPendingFrames> pending{};
 	std::array<uint8, transmitBufferSize> frameBuffer{};
 	[[no_unique_address]] StatisticsType statistics{};
+	[[no_unique_address]] UdpTableType udp{};
+	[[no_unique_address]] UdpStatisticsType udpStatistics{};
 
 
 public:
@@ -225,6 +249,164 @@ public:
 	// The counters. Without Statistics() in the builder the value has no members.
 	StatisticsType GetStatistics() const {
 		return statistics;
+	}
+
+
+	// The clock of the interface, in milliseconds. A caller that waits on the sockets reads its timeouts with it.
+	uint32 Now() const {
+		return clockFunction();
+	}
+
+
+	// The counters of the UDP module. The function exists only with both Udp() and Statistics().
+	UdpStatisticsType GetUdpStatistics() const requires (udpEnabled && statisticsBuilt) {
+		return udpStatistics;
+	}
+
+
+	// Opens a UDP socket on localPort. Port 0 picks a free ephemeral port (RFC 6335 section 6). A port that an open socket holds is refused with
+	// addressAlreadyInUse. busy means that every socket is open, or that no ephemeral port is free. allowBroadcast lets SendTo reach a broadcast
+	// address, as SO_BROADCAST does on other stacks: the flag is the caller's choice, and it is off by default.
+	Result<UdpSocket> OpenUdp(uint16 localPort, bool allowBroadcast = false) requires (udpEnabled) {
+		uint16 port = localPort;
+		if (port == 0U) {
+			bool found = false;
+			port = udp.ChooseEphemeralPort(found);
+			if (!found) {
+				return ResultStatus::busy;
+			}
+		} else if (udp.PortInUse(port)) {
+			return ResultStatus::addressAlreadyInUse;
+		}
+
+		UdpSocket handle = udp.Open(port, allowBroadcast);
+		if (!handle.IsValid()) {
+			return ResultStatus::busy;
+		}
+
+		return handle;
+	}
+
+
+	// The local port of an open socket: the one OpenUdp chose for port 0. notExist for a stale handle.
+	Result<uint16> LocalPortOf(UdpSocket socket) const requires (udpEnabled) {
+		const typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		return open->localPort;
+	}
+
+
+	// Sends one datagram from the socket's port to to. The data is copied into IpPayloadArea() after the UDP header, the checksum is computed over
+	// the pseudo-header (RFC 768), and the datagram goes out by SendIpv4InPlace, so it waits for ARP like any other. data must not lie inside the
+	// interface's own frame buffer. A datagram that the frame cannot carry is refused with messageTooLong: this stack does not fragment. A broadcast
+	// destination needs a socket opened with allowBroadcast, and is refused with permissionDenied otherwise. notExist for a stale handle.
+	ResultStatus SendTo(UdpSocket socket, Endpoint to, std::span<const uint8> data) requires (udpEnabled) {
+		const typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		if (!open->allowBroadcast && IsBroadcastAddress(to.address)) {
+			return ResultStatus::permissionDenied;
+		}
+
+		ResultStatus checked = CheckIpv4Payload(UdpPacket::headerSize + data.size());
+		if (checked != ResultStatus::ok) {
+			return checked;
+		}
+
+		std::span<uint8> area = IpPayloadArea();
+		if (!data.empty()) {
+			CopyBytes(area.data() + UdpPacket::headerSize, data.data(), data.size());
+		}
+
+		UdpPacket packet;
+		packet.sourcePort = open->localPort;
+		packet.destinationPort = to.port;
+		Result<std::size_t> written = packet.EncodeHeader(address, to.address, area, data.size());
+		if (written.IsErr()) {
+			return written.Error();
+		}
+
+		// A group's frame goes to the group's mapped MAC address, at once: a group is not routed, and it is not resolved by ARP (RFC 1112 section 6.4).
+		if (IsMulticastAddress(to.address)) {
+			return SendIpv4ToMac(UdpTableType::MulticastMacOf(to.address), to.address, Ipv4Packet::protocolUdp, written.Value());
+		}
+
+		return SendIpv4InPlace(to.address, Ipv4Packet::protocolUdp, written.Value());
+	}
+
+
+	// Takes the oldest datagram of the socket's queue, copies it into buffer and removes it. A datagram longer than the buffer is truncated, and
+	// truncated is set. It does not wait: timeout when the queue is empty. notExist for a stale handle.
+	Result<UdpDatagram> ReceiveFrom(UdpSocket socket, std::span<uint8> buffer) requires (udpEnabled) {
+		typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		Endpoint from;
+		std::span<const uint8> data;
+		ResultStatus status = open->queue.Front(from, data);
+		if (status == ResultStatus::empty) {
+			return ResultStatus::timeout;
+		}
+
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		UdpDatagram result;
+		result.truncated = data.size() > buffer.size();
+		std::size_t copied = result.truncated ? buffer.size() : data.size();
+		if (copied > 0U) {
+			CopyBytes(buffer.data(), data.data(), copied);
+		}
+
+		result.size = static_cast<uint32>(copied);
+		result.from = from;
+		open->queue.Pop();
+		return result;
+	}
+
+
+	// Closes the socket: its queue is emptied and its memberships are dropped. notExist for a stale handle.
+	ResultStatus CloseUdp(UdpSocket socket) requires (udpEnabled) {
+		if (!udp.Close(socket)) {
+			return ResultStatus::notExist;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Joins a multicast group for the socket (RFC 1112 section 5). The group must be a class D address, and the socket receives its datagrams
+	// on its port. busy when the MulticastGroups() table is full, and notExist for a stale handle. No IGMP report is sent in this stage.
+	ResultStatus JoinMulticast(UdpSocket socket, Ipv4Address group) requires (udpEnabled && multicastEnabled) {
+		const typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		if (!IsMulticastAddress(group)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return udp.Join(socket.index, group);
+	}
+
+
+	// Leaves a multicast group that the socket joined. notFound when it had not joined, and notExist for a stale handle.
+	ResultStatus LeaveMulticast(UdpSocket socket, Ipv4Address group) requires (udpEnabled && multicastEnabled) {
+		const typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		return udp.Leave(socket.index, group);
 	}
 
 
@@ -376,7 +558,7 @@ private:
 		}
 
 		const EthernetFrame& ethernet = decoded.Value();
-		if (!ReceiveAcceptsDestination(ethernet.destination)) {
+		if (!ReceiveAcceptsDestination(ethernet.destination, ethernet.etherType)) {
 			CountStatistic(&InterfaceStatistics::framesNotForUs);
 			return;
 		}
@@ -384,22 +566,27 @@ private:
 		if (ethernet.etherType == EthernetFrame::etherTypeArp) {
 			HandleArp(ethernet.payload, now);
 		} else if (ethernet.etherType == EthernetFrame::etherTypeIpv4) {
-			HandleIpv4(ethernet.payload, ethernet.source);
+			HandleIpv4(ethernet.payload, ethernet.source, ethernet.destination);
 		} else {
 			CountStatistic(&InterfaceStatistics::framesUnsupported);
 		}
 	}
 
 
-	// The one place that decides which destination MAC addresses are taken: ours and the broadcast address. Multicast is refused for now.
-	// UDP multicast in stage 1b-2 takes its groups here.
-	bool ReceiveAcceptsDestination(const MacAddress& destination) const {
+	// The one place that decides which destination MAC addresses are taken: ours and the broadcast address. A multicast MAC address is taken
+	// for an IPv4 frame only, and only with MulticastGroups(): HandleMulticastIpv4 then checks that it is the mapped address of the datagram's
+	// group, and that the group is joined. Every other multicast frame is refused here, as before.
+	bool ReceiveAcceptsDestination(const MacAddress& destination, uint16 etherType) const {
 		if (destination == broadcastMac) {
 			return true;
 		}
 
 		if (IsMulticast(destination)) {
-			return false;
+			if constexpr (multicastEnabled) {
+				return etherType == EthernetFrame::etherTypeIpv4;
+			} else {
+				return false;
+			}
 		}
 
 		return destination == link.GetMacAddress();
@@ -421,7 +608,28 @@ private:
 			CountStatistic(&InterfaceStatistics::arpRepliesReceived);
 		}
 
+		// A sender MAC that is a group address, the broadcast address included, is no station (RFC 826 names a unicast sender).
+		if (IsMulticast(arp.senderMacAddress)) {
+			CountStatistic(&InterfaceStatistics::arpBadSender);
+			return;
+		}
+
+		// A sender address of 0.0.0.0 is an ARP probe (RFC 5227 section 2.1.1): it teaches nothing. Answering probes for our address is
+		// the RFC 5227 module of a later stage.
 		if (arp.senderAddress.IsZero()) {
+			return;
+		}
+
+		// Another host that claims our address is an address conflict (RFC 5227 section 2.4). It is neither learned nor answered here:
+		// the conflict defence is the RFC 5227 module of a later stage.
+		if (hasAddress && arp.senderAddress == address) {
+			CountStatistic(&InterfaceStatistics::arpAddressConflicts);
+			return;
+		}
+
+		// The source classes of RFC 1122 section 3.2.1.3 that no sender may claim, as for a datagram's source.
+		if (IsBadSourceAddress(arp.senderAddress)) {
+			CountStatistic(&InterfaceStatistics::arpBadSender);
 			return;
 		}
 
@@ -443,7 +651,9 @@ private:
 
 
 	// The IPv4 receive path. The frame's source MAC is kept with the datagram, because a reply goes to it (see SendEchoReply).
-	void HandleIpv4(std::span<const uint8> payload, const MacAddress& sourceMac) {
+	// The destination MAC address is the frame's, kept with the datagram, because a multicast datagram must match its group's MAC address
+	// (HandleMulticastIpv4), and a Port Unreachable must not go to a broadcast or multicast frame.
+	void HandleIpv4(std::span<const uint8> payload, const MacAddress& sourceMac, const MacAddress& destinationMac) {
 		Result<Ipv4Packet> decoded = Ipv4Packet::Decode(payload);
 		if (decoded.IsErr()) {
 			CountDecodeError(decoded.Error());
@@ -456,6 +666,14 @@ private:
 			return;
 		}
 
+		// Without MulticastGroups() a multicast destination is not ours, and it takes the path below, as in stage 1b-1.
+		if constexpr (multicastEnabled) {
+			if (IsMulticastAddress(datagram.destination)) {
+				HandleMulticastIpv4(datagram, payload, sourceMac, destinationMac);
+				return;
+			}
+		}
+
 		if (!ReceiveAcceptsDestinationAddress(datagram.destination)) {
 			CountStatistic(&InterfaceStatistics::framesNotForUs);
 			return;
@@ -466,7 +684,27 @@ private:
 			return;
 		}
 
-		DispatchIpv4(datagram, sourceMac);
+		DispatchIpv4(datagram, payload, sourceMac, destinationMac);
+	}
+
+
+	// A multicast datagram (RFC 1112 section 6.4): taken for UDP only, when its frame's destination MAC address is the mapped address of its
+	// group, and the group is joined by a socket on the datagram's port (HandleUdp). The mapping is checked first: a frame to another group's
+	// address is not for us. A group that no socket on the port has joined is counted in multicastNotJoined.
+	void HandleMulticastIpv4(const Ipv4Packet& datagram, std::span<const uint8> ipDatagram, const MacAddress& sourceMac, const MacAddress& destinationMac) {
+		if constexpr (multicastEnabled) {
+			if (!hasAddress || datagram.protocol != Ipv4Packet::protocolUdp || destinationMac != UdpTableType::MulticastMacOf(datagram.destination)) {
+				CountStatistic(&InterfaceStatistics::framesNotForUs);
+				return;
+			}
+
+			if (datagram.IsFragment()) {
+				CountStatistic(&InterfaceStatistics::framesFragment);
+				return;
+			}
+
+			HandleUdp(datagram, ipDatagram, sourceMac, destinationMac);
+		}
 	}
 
 
@@ -490,12 +728,107 @@ private:
 	}
 
 
-	// The one dispatch point of the IPv4 protocols. Stage 1b-2 adds UDP here.
-	void DispatchIpv4(const Ipv4Packet& datagram, const MacAddress& sourceMac) {
+	// The one dispatch point of the IPv4 protocols: ICMP, and UDP when the builder has Udp(). Any other protocol, and UDP without Udp(), is
+	// counted as unsupported and not answered.
+	void DispatchIpv4(const Ipv4Packet& datagram, std::span<const uint8> ipDatagram, const MacAddress& sourceMac, const MacAddress& destinationMac) {
 		if (datagram.protocol == protocolIcmp) {
 			HandleIcmp(datagram, sourceMac);
-		} else {
-			CountStatistic(&InterfaceStatistics::framesUnsupported);
+			return;
+		}
+
+		if constexpr (udpEnabled) {
+			if (datagram.protocol == Ipv4Packet::protocolUdp) {
+				HandleUdp(datagram, ipDatagram, sourceMac, destinationMac);
+				return;
+			}
+		}
+
+		CountStatistic(&InterfaceStatistics::framesUnsupported);
+	}
+
+
+	// A UDP datagram (RFC 768). It is checked (a checksum that does not verify is dropped and counted, a zero checksum is accepted), and then it is
+	// given to the socket bound to its destination port. A broadcast datagram goes to the socket on its port, whatever the socket's broadcast flag
+	// (there is none on receive). A multicast datagram goes to a socket on its port that joined the group. A datagram for a port with no socket
+	// is answered with Port Unreachable (SendPortUnreachable), unless it was sent to a broadcast or multicast address.
+	void HandleUdp(const Ipv4Packet& datagram, std::span<const uint8> ipDatagram, const MacAddress& sourceMac, const MacAddress& destinationMac) {
+		if constexpr (udpEnabled) {
+			CountUdpStatistic(&UdpStatistics::datagramsReceived);
+			Result<UdpPacket> decoded = UdpPacket::Decode(datagram.source, datagram.destination, datagram.payload);
+			if (decoded.IsErr()) {
+				if (decoded.Error() == ResultStatus::checksumMismatch) {
+					CountUdpStatistic(&UdpStatistics::datagramsBadChecksum);
+				} else {
+					CountDecodeError(decoded.Error());
+				}
+
+				return;
+			}
+
+			const UdpPacket& packet = decoded.Value();
+			bool multicast = IsMulticastAddress(datagram.destination);
+			std::size_t receiver = udp.FindReceiver(packet.destinationPort, multicast, datagram.destination);
+			if (receiver == UdpTableType::noSocket) {
+				if (multicast) {
+					CountUdpStatistic(&UdpStatistics::multicastNotJoined);
+				} else if (!IsBroadcastAddress(datagram.destination) && destinationMac != broadcastMac) {
+					SendPortUnreachable(datagram, ipDatagram, sourceMac, destinationMac);
+				}
+
+				return;
+			}
+
+			Endpoint from;
+			from.address = datagram.source;
+			from.port = packet.sourcePort;
+			if (udp.sockets[receiver].queue.Push(from, packet.data) != ResultStatus::ok) {
+				CountUdpStatistic(&UdpStatistics::datagramsDroppedQueueFull);
+			}
+		}
+	}
+
+
+	// The ICMP Port Unreachable of RFC 792 and RFC 1122 section 4.1.3.1: code 3, with the IP header of the datagram and the first 8 bytes of its
+	// data. It is sent with SendIpv4ToMac, to the source MAC of the datagram's frame, at once: it never waits for ARP and takes no pending slot,
+	// as the echo replies do. RFC 1122 section 3.2.2 forbids an answer to a broadcast or multicast destination, or from a frame whose source is not
+	// a unicast address, and lets the errors be rate-limited: at most one per icmpErrorIntervalMs (IcmpErrorInterval()). A suppressed error is
+	// counted in portUnreachableSuppressed.
+	void SendPortUnreachable(const Ipv4Packet& datagram, std::span<const uint8> ipDatagram, const MacAddress& sourceMac, const MacAddress& destinationMac) {
+		if constexpr (udpEnabled) {
+			if (destinationMac == broadcastMac || IsMulticast(destinationMac) || IsBroadcastAddress(datagram.destination) ||
+				IsMulticastAddress(datagram.destination)) {
+				return;
+			}
+
+			if (IsBadSourceAddress(datagram.source) || IsMulticast(sourceMac)) {
+				return;
+			}
+
+			uint32 now = clockFunction();
+			if (udp.hasLastPortUnreachable && !Ticks::Elapsed(now, udp.lastPortUnreachableMs, icmpErrorIntervalMs)) {
+				CountUdpStatistic(&UdpStatistics::portUnreachableSuppressed);
+				return;
+			}
+
+			// The quoted part: the IP header, with its options, and the first 8 bytes of the UDP datagram. It is contiguous in the received frame.
+			std::size_t headerLength = Ipv4Packet::minimumHeaderSize + datagram.options.size();
+			std::size_t quotedData = datagram.payload.size() < UdpPacket::headerSize ? datagram.payload.size() : UdpPacket::headerSize;
+			IcmpPacket message;
+			message.type = IcmpPacket::typeDestinationUnreachable;
+			message.code = IcmpPacket::codePortUnreachable;
+			message.data = ipDatagram.first(headerLength + quotedData);
+			Result<std::size_t> size = message.Encode(IpPayloadArea());
+			if (size.IsErr()) {
+				return;
+			}
+
+			if (SendIpv4ToMac(sourceMac, datagram.source, protocolIcmp, size.Value()) != ResultStatus::ok) {
+				return;
+			}
+
+			udp.hasLastPortUnreachable = true;
+			udp.lastPortUnreachableMs = now;
+			CountUdpStatistic(&UdpStatistics::portUnreachableSent);
 		}
 	}
 
@@ -780,6 +1113,12 @@ private:
 	}
 
 
+	// True for a class D address, 224.0.0.0/4 (RFC 1112 section 4).
+	static bool IsMulticastAddress(Ipv4Address destination) {
+		return (destination.bytes[0] & 0xF0U) == 0xE0U;
+	}
+
+
 	static uint32 ToWord(Ipv4Address address) {
 		return (static_cast<uint32>(address.bytes[0]) << 24U) | (static_cast<uint32>(address.bytes[1]) << 16U) |
 			(static_cast<uint32>(address.bytes[2]) << 8U) | static_cast<uint32>(address.bytes[3]);
@@ -807,6 +1146,16 @@ private:
 	void CountStatistic(uint32 InterfaceStatistics::* counter) {
 		if constexpr (statisticsBuilt) {
 			statistics.*counter = statistics.*counter + 1U;
+		} else {
+			static_cast<void>(counter);
+		}
+	}
+
+
+	// Adds one to a UDP counter, when the builder has Udp() and Statistics(). Otherwise the call compiles to nothing.
+	void CountUdpStatistic(uint32 UdpStatistics::* counter) {
+		if constexpr (udpStatisticsBuilt) {
+			udpStatistics.*counter = udpStatistics.*counter + 1U;
 		} else {
 			static_cast<void>(counter);
 		}
