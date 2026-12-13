@@ -7,6 +7,8 @@
 #include <DemoRingStoreDownload/DemoRingStoreDownload.h>
 #elif defined(VHAL_TIMING_TEST)
 #include <DemoTimingTest/DemoTimingTest.h>
+#elif defined(VHAL_ANALOG_TEST)
+#include <DemoAnalogTest/DemoAnalogTest.h>
 #else
 #include <DemoNor/DemoNor.h>
 #endif
@@ -31,6 +33,9 @@ void Application::Init() {
 #elif defined(VHAL_TIMING_TEST)
 	// The timing self-test runs once. With VHAL_TIMING_TEST_WDT it ends in a watchdog reset.
 	DemoTimingTest::Run();
+#elif defined(VHAL_ANALOG_TEST)
+	// The analog self-test prints its PASS and FAIL lines once, over RTT.
+	DemoAnalogTest::Run();
 #else
 	DemoNor::Run();
 #endif

@@ -207,3 +207,27 @@ endif()
 target_link_options(NRF52840TimingTest PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840TimingTest PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- Analog self-test ---
+# The board self-test of the SAADC, the COMP, the NVMC with a KeyValueStore over two pages, and the POWER reset reason and sleep. It prints
+# PASS and FAIL lines and a summary over RTT. The image is NRF52840AnalogTest.elf, .hex and .bin in the build folder. The test pins and pages
+# are in DemoAnalogTest.cpp.
+vhal_target(NRF52840AnalogTest
+    SOURCES
+        main.cpp
+        Bsp
+        Application/Application.cpp
+        Application/DemoAnalogTest
+    INCLUDES
+        Bsp
+        Application
+)
+
+# VHAL_ANALOG_TEST selects the analog self-test in Application.cpp.
+target_compile_definitions(NRF52840AnalogTest PRIVATE
+    VHAL_ANALOG_TEST
+)
+
+target_link_options(NRF52840AnalogTest PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840AnalogTest PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
