@@ -4,7 +4,8 @@
 // and a new store and a new client resend both with DUP 1, the same identifiers and the same order; another host then discards the session and
 // reports both. A failed write: AddOutbound returns the error and leaves the RAM store as it was, and the database after a reboot too;
 // SetOutboundState keeps its change in RAM and sets the persistence status. Clear keeps the identity across a reload. A payload one byte over the
-// store's bound gets outOfRange, and a full-size message round-trips through the overflow pages. Nothing is written before Load.
+// store's bound gets outOfRange, and a full-size message round-trips through the overflow pages. Nothing is written before Load. An MQTT 5.0 QoS 1
+// PUBLISH with its properties survives a reboot and is resent byte for byte, with the property block kept before its payload.
 #include "FakeTransport.h"
 #include <VhalCheck.h>
 #include <Protocols/Network/Mqtt/Client.h>
@@ -635,6 +636,117 @@ static void TestClientEbdbSessionStoreSurvivesAReopen() {
 }
 
 
+// The MQTT 5.0 client on the EBDB store, at QoS 1: the store keeps the property block of a PUBLISH with its payload (AddOutboundWithProperties).
+using EbdbClient5 = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Version5()
+		.Transport<FakeTransport>()
+		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
+		.SessionStore<EbdbStore>()
+		.Clock<&FakeNowMs>();
+}>;
+
+
+// The CONNECT of EbdbClient5 with Clean Start 0 and a Session Expiry Interval of 300 (the store keeps the session only when it lasts), the Receive
+// Maximum 4 and the Maximum Packet Size 256, with the client identifier "c" (MQTT 5.0 section 3.1).
+static std::vector<uint8> Connect5Kept() {
+	return Bytes({ 0x10U, 0x1BU, 0x00U, 0x04U, 'M', 'Q', 'T', 'T', 0x05U, 0x00U, 0x00U, 0x3CU, 0x0DU, 0x11U, 0x00U, 0x00U, 0x01U, 0x2CU, 0x21U,
+		0x00U, 0x04U, 0x27U, 0x00U, 0x00U, 0x01U, 0x00U, 0x00U, 0x01U, 'c' });
+}
+
+
+// A PUBLISH with the first byte given (0x32 at QoS 1, 0x3A with DUP) on topic "a", the identifier, the property block of the test (Payload Format
+// Indicator 1, Message Expiry 60, Content Type "t", Response Topic "r", Correlation Data 0x7F, the User Property "k" with "v") and the payload "x"
+// (MQTT 5.0 section 3.3).
+static std::vector<uint8> Publish5WithProperties(uint8 header, uint16 identifier) {
+	return Bytes({ header, 0x21U, 0x00U, 0x01U, 'a', HighByte(identifier), LowByte(identifier), 0x1AU, 0x01U, 0x01U,
+		0x02U, 0x00U, 0x00U, 0x00U, 0x3CU, 0x08U, 0x00U, 0x01U, 'r', 0x09U, 0x00U, 0x01U, 0x7FU, 0x26U, 0x00U, 0x01U, 'k', 0x00U, 0x01U, 'v', 0x03U,
+		0x00U, 0x01U, 't', 'x' });
+}
+
+
+// The property block of the same PUBLISH as the store holds it before its payload: the Property Length (26), then the properties.
+static std::vector<uint8> PropertyBlock5() {
+	return Bytes({ 0x1AU, 0x01U, 0x01U, 0x02U, 0x00U, 0x00U, 0x00U, 0x3CU, 0x08U, 0x00U, 0x01U, 'r', 0x09U, 0x00U, 0x01U, 0x7FU, 0x26U, 0x00U, 0x01U, 'k',
+		0x00U, 0x01U, 'v', 0x03U, 0x00U, 0x01U, 't' });
+}
+
+
+// A QoS 1 PUBLISH with properties is kept in the EBDB database with its property block, and it survives a reboot: a new store and a new client
+// resend it after the reconnect with DUP 1, the same identifier and the same properties, byte for byte (MQTT 5.0 section 4.4).
+static void TestRebootResendsAQoSOneMessageWithItsProperties() {
+	TestFileSystem fileSystem(29U);
+	EBDB::Config config = TestConfig();
+	std::vector<uint8> workspace(2U * config.maximumKeyBytes);
+	std::vector<uint8> firstArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, firstArena);
+	VHAL_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+
+	{
+		EBDB::Database& database = created.Value();
+		FakeTransport transport;
+		transport.Queue(Bytes({ 0x20U, 0x03U, 0x00U, 0x00U, 0x00U }));
+		fakeNowMs = 0U;
+		EbdbClient5 client(transport, LoadedStore(database, workspace));
+		EbdbClient5::ConnectOptions options;
+		options.clientIdentifier = "c";
+		options.cleanSession = false;
+		options.properties.sessionExpiryIntervalSeconds = 300U;
+		VHAL_CHECK_EQ(client.Connect("broker", 1883U, options), ResultStatus::ok);
+		VHAL_CHECK(transport.written == Connect5Kept());
+
+		std::vector<uint8> payload = Bytes({ 'x' });
+		std::vector<uint8> correlation = Bytes({ 0x7FU });
+		std::array<Mqtt::Version5::StringPair, 1> pairs = { Mqtt::Version5::StringPair{ "k", "v" } };
+		EbdbClient5::PublishOptions publishOptions;
+		publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
+		publishOptions.properties.payloadFormatIndicator = 1U;
+		publishOptions.properties.messageExpiryIntervalSeconds = 60U;
+		publishOptions.properties.contentType = "t";
+		publishOptions.properties.responseTopic = "r";
+		publishOptions.properties.correlationData = SpanOf(correlation);
+		publishOptions.properties.userProperties = pairs;
+		Result<uint16> published = client.Publish("a", SpanOf(payload), publishOptions);
+		VHAL_CHECK(published.IsOk());
+		VHAL_CHECK(published.Value() == 1U);
+		VHAL_CHECK(transport.written == Join({ Connect5Kept(), Publish5WithProperties(0x32U, 1U) }));
+		VHAL_CHECK(client.GetSessionStore().GetOutboundCount() == 1U);
+	}
+
+	// The reboot: the database is closed, and a new one is opened on the same files with a new arena.
+	VHAL_CHECK_EQ(created.Value().Close(), ResultStatus::ok);
+	std::vector<uint8> rebootArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> reopened = EBDB::Database::Open(fileSystem, "", config, rebootArena);
+	VHAL_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+
+	EBDB::Database& database = reopened.Value();
+	{
+		EbdbStore kept = LoadedStore(database, workspace);
+		VHAL_CHECK_EQ(kept.GetOutboundCount(), 1U);
+		const Mqtt::OutboundEntry entry = kept.GetOutbound(0U);
+		VHAL_CHECK_EQ(entry.packetIdentifier, static_cast<uint16>(1U));
+		VHAL_CHECK(entry.state == Mqtt::OutboundState::AwaitingAcknowledge);
+		VHAL_CHECK(std::vector<uint8>(entry.payload.begin(), entry.payload.end()) == Join({ PropertyBlock5(), Bytes({ 'x' }) }));
+
+		FakeTransport transport;
+		transport.Queue(Bytes({ 0x20U, 0x03U, 0x01U, 0x00U, 0x00U }));
+		EbdbClient5 client(transport, std::move(kept));
+		EbdbClient5::ConnectOptions options;
+		options.clientIdentifier = "c";
+		options.cleanSession = false;
+		options.properties.sessionExpiryIntervalSeconds = 300U;
+		VHAL_CHECK_EQ(client.Connect("broker", 1883U, options), ResultStatus::ok);
+		VHAL_CHECK(transport.written == Join({ Connect5Kept(), Publish5WithProperties(0x3AU, 1U) }));
+	}
+}
+
+
 int main() {
 	TestEveryChangePersists();
 	TestNothingIsWrittenBeforeLoad();
@@ -644,5 +756,6 @@ int main() {
 	TestClearKeepsTheIdentity();
 	TestOversizedMessageIsOutOfRange();
 	TestClientEbdbSessionStoreSurvivesAReopen();
+	TestRebootResendsAQoSOneMessageWithItsProperties();
 	return VhalCheck::Finish("TestClientEbdbSessionStore");
 }

@@ -22,7 +22,8 @@
 // properties of ConnectOptions, the properties of the will, the server limits, the last Reason Code and the assigned Client Identifier buffer) are
 // [[no_unique_address]] empty storage in a 3.1.1 client. The server's limits are enforced on what the client sends and on what it receives. A
 // refusal in CONNACK is a Connect that fails with the status of its Reason Code, and a server DISCONNECT closes the connection with its reason kept.
-// The topic aliases, the subscription identifiers and the enhanced authentication are not built yet.
+// The PUBLISH properties, the properties of an incoming PUBLISH (with the subscription identifiers) and the SUBSCRIBE options are built, as the
+// Version 5.0 section of the wiki describes. The topic aliases and the enhanced authentication are not built yet.
 //
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
@@ -219,8 +220,37 @@ public:
 	};
 
 
-	// One PUBLISH that the server sent. The views are valid only during the call of the handler: they point into the receive buffer.
-	struct Message {
+	// The MQTT 5.0 properties of a PUBLISH that the client sends (section 3.3.2.3). Each one is left out when it is not given. The views must stay valid
+	// during the call that gives them. Only the PublishOptions of a 5.0 client hold them (see the properties member there).
+	struct PublishProperties {
+		// 0 for unspecified bytes and 1 for UTF-8 character data (section 3.3.2.3.2). Any other value returns invalidParameter.
+		std::optional<uint8> payloadFormatIndicator;
+		std::optional<uint32> messageExpiryIntervalSeconds;
+		std::optional<std::string_view> contentType;
+		// A Topic Name with no wildcard (MQTT-3.3.2-14). Anything else returns invalidParameter.
+		std::optional<std::string_view> responseTopic;
+		// The Correlation Data is binary, of at most 65535 bytes (section 3.3.2.3.6).
+		std::optional<std::span<const uint8>> correlationData;
+		std::span<const UserProperty> userProperties;
+	};
+
+
+	// The MQTT 5.0 properties of a PUBLISH that the client receives (section 3.3.2.3). The views are valid only during the call of the handler, as the
+	// fields of Message are. subscriptionIdentifiers has one value for each subscription that matched the PUBLISH (section 3.3.2.3.8).
+	struct MessageProperties {
+		std::optional<uint8> payloadFormatIndicator;
+		std::optional<uint32> messageExpiryIntervalSeconds;
+		std::optional<std::string_view> contentType;
+		std::optional<std::string_view> responseTopic;
+		std::optional<std::span<const uint8>> correlationData;
+		// The User Properties in the order the server sent them. Read them with GetCursor(), and each entry with AsStringPair().
+		Version5::UserPropertyView userProperties;
+		Version5::SubscriptionIdentifierList subscriptionIdentifiers;
+	};
+
+
+	// The fields of one PUBLISH that the server sent. The views are valid only during the call of the handler: they point into the receive buffer.
+	struct MessageFields {
 		std::string_view topic;
 		std::span<const uint8> payload;
 		QualityOfService quality = QualityOfService::AtMostOnce;
@@ -228,10 +258,36 @@ public:
 		bool duplicate = false;
 	};
 
-	// The arguments of the Publish overload that takes a quality. A quality above the one the builder built returns notSupported.
+
+	// A 5.0 client's Message adds the MQTT 5.0 properties (MessageProperties). A 3.1.1 client's Message is MessageFields alone, so its code is the same
+	// as before the properties.
+	struct MessageVersion5 : MessageFields {
+		MessageProperties properties{};
+	};
+
+
+	using Message = std::conditional_t<buildsVersion5<build>, MessageVersion5, MessageFields>;
+
+	// The arguments of the Publish overload that takes a quality. A quality above the one the builder built returns notSupported. The properties are the
+	// MQTT 5.0 properties of the PUBLISH (PublishProperties); a 3.1.1 client has an empty member there.
 	struct PublishOptions {
 		QualityOfService quality = QualityOfService::AtMostOnce;
 		bool retain = false;
+		[[no_unique_address]] std::conditional_t<buildsVersion5<build>, PublishProperties, Empty> properties{};
+	};
+
+
+	// The arguments of the Subscribe overload of MQTT 5.0 that takes them (sections 3.8.2.1 and 3.8.3.1). The defaults are those of the Subscribe without
+	// options: all flags false, Retain Handling 0, and no Subscription Identifier. No Local on a Shared Subscription is refused (MQTT-3.8.3-4). The views of
+	// the user properties must stay valid during the call, and, with the reconnect module, for as long as the subscription exists, because the resubscribe
+	// after a lost session sends them again.
+	struct SubscribeOptions {
+		bool noLocal = false;
+		bool retainAsPublished = false;
+		Version5::RetainHandling retainHandling = Version5::RetainHandling::SendAtSubscribe;
+		// 1 to 268,435,455 (section 3.8.2.1.2). Zero and a larger value return invalidParameter.
+		std::optional<uint32> subscriptionIdentifier;
+		std::span<const UserProperty> userProperties;
 	};
 
 	// The handler that a message goes to: the handler of a subscription, or the catch-all of SetMessageHandler.
@@ -291,8 +347,11 @@ private:
 	static constexpr bool version5 = version == ProtocolVersion::Version5;
 	static constexpr std::size_t assignedIdentifierLength = settings.assignedIdentifierLength;
 
+	// The options that a slot keeps for the resubscribe of the reconnect module: the SubscribeOptions of a 5.0 client, and nothing under 3.1.1.
+	using SlotOptionsType = std::conditional_t<version5, SubscribeOptions, NoSlotOptions>;
+
 	// One subscription slot of the table, with its handler and its filter.
-	using SlotType = SubscriptionSlot<HandlerType, subscriptionMaxFilterLength, reconnectBuilt>;
+	using SlotType = SubscriptionSlot<HandlerType, subscriptionMaxFilterLength, reconnectBuilt, SlotOptionsType>;
 
 	// The Client Identifier that the server assigned in its CONNACK (MQTT 5.0 section 3.2.2.3.7), copied into the buffer that the builder sized. The
 	// client keeps it, so the next connect and the session identity use it. A 5.0 client only.
@@ -333,7 +392,7 @@ private:
 
 	// The subscriptions and the acknowledgement that a Subscribe or an Unsubscribe waits for. With no Subscriptions() in the builder this is
 	// an empty class with no members, and it takes no space.
-	[[no_unique_address]] SubscriptionTable<HandlerType, subscriptionCount, subscriptionMaxFilterLength, reconnectBuilt> subscriptions{};
+	[[no_unique_address]] SubscriptionTable<HandlerType, subscriptionCount, subscriptionMaxFilterLength, reconnectBuilt, SlotOptionsType> subscriptions{};
 
 	// The handler of the QoS 1 and QoS 2 outcomes (SetDeliveryHandler). With the QoS 1 module off it has no member.
 	[[no_unique_address]] DeliveryHandlerField<DeliveryHandlerType, qualityOneBuilt> deliveryHandler{};
@@ -432,7 +491,7 @@ public:
 		}
 
 		if constexpr (version5) {
-			return PublishVersion5(topic, payload, retain);
+			return PublishVersion5(topic, payload, retain, PublishProperties{});
 		}
 
 		PublishPacket packet;
@@ -481,17 +540,9 @@ public:
 			return ResultStatus::notSupported;
 		}
 
-		// Under MQTT 5.0 the server's Maximum QoS and Retain Available refuse a PUBLISH before anything is sent (MQTT-3.2.2-11, MQTT-3.2.2-14).
+		// Under MQTT 5.0 the publish is PublishOptionsVersion5: the server's limits, the properties, and the quality.
 		if constexpr (version5) {
-			ResultStatus limitStatus = CheckServerQuality(options.quality);
-			if (limitStatus != ResultStatus::ok) {
-				return limitStatus;
-			}
-
-			limitStatus = CheckServerRetain(options.retain);
-			if (limitStatus != ResultStatus::ok) {
-				return limitStatus;
-			}
+			return PublishOptionsVersion5(topic, payload, options);
 		}
 
 		if (options.quality == QualityOfService::AtMostOnce) {
@@ -505,6 +556,42 @@ public:
 
 		if constexpr (qualityOneBuilt) {
 			return PublishInFlight(topic, payload, options.retain, options.quality);
+		}
+
+		return ResultStatus::notSupported;
+	}
+
+
+	// The Publish with options under MQTT 5.0. The server's Maximum QoS and Retain Available refuse a PUBLISH before anything is sent (MQTT-3.2.2-11 and
+	// MQTT-3.2.2-14), and so do the PUBLISH properties (CheckPublishProperties): a refused PUBLISH sends and stores nothing. Then a QoS 0 PUBLISH is
+	// written with its properties, or a QoS 1 or QoS 2 one is put in flight with them.
+	Result<uint16> PublishOptionsVersion5(std::string_view topic, std::span<const uint8> payload, const PublishOptions& options) requires version5 {
+		ResultStatus limitStatus = CheckServerQuality(options.quality);
+		if (limitStatus != ResultStatus::ok) {
+			return limitStatus;
+		}
+
+		limitStatus = CheckServerRetain(options.retain);
+		if (limitStatus != ResultStatus::ok) {
+			return limitStatus;
+		}
+
+		ResultStatus propertyStatus = CheckPublishProperties(options.properties);
+		if (propertyStatus != ResultStatus::ok) {
+			return propertyStatus;
+		}
+
+		if (options.quality == QualityOfService::AtMostOnce) {
+			ResultStatus status = PublishVersion5(topic, payload, options.retain, options.properties);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			return static_cast<uint16>(0U);
+		}
+
+		if constexpr (qualityOneBuilt) {
+			return PublishInFlightVersion5(topic, payload, options.retain, options.quality, options.properties);
 		}
 
 		return ResultStatus::notSupported;
@@ -681,6 +768,10 @@ public:
 	template <bool built = subscriptionsBuilt>
 	ResultStatus Subscribe(std::string_view filter, HandlerType handler, QualityOfService quality, uint32 timeoutMs = 5000U) {
 		static_assert(built, "MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)");
+		if constexpr (version5) {
+			return SubscribeVersion5(filter, handler, quality, SubscribeOptions{}, timeoutMs);
+		}
+
 		if (dispatching) {
 			return ResultStatus::busy;
 		}
@@ -703,14 +794,6 @@ public:
 
 		if (static_cast<uint8>(quality) > static_cast<uint8>(highestQuality)) {
 			return ResultStatus::notSupported;
-		}
-
-		// A wildcard or a shared filter that the server does not support is refused before anything is sent (MQTT 5.0 sections 3.2.2.3.11 and 3.2.2.3.13).
-		if constexpr (version5) {
-			ResultStatus filterStatus = CheckFilter(filter);
-			if (filterStatus != ResultStatus::ok) {
-				return filterStatus;
-			}
 		}
 
 		// A repeated filter takes its own slot again, so its handler is replaced (MQTT 3.1.1 section 3.8.4).
@@ -736,6 +819,84 @@ public:
 		}
 
 		// The granted QoS is the code itself (0, 1 or 2), and it may be lower than the one requested, never higher (MQTT 3.8.4).
+		return SendSubscribe(*slot, quality, identifier, length, timeoutMs);
+	}
+
+
+	// Subscribes to a Topic Filter with the options of MQTT 5.0 (sections 3.8.2.1 and 3.8.3.1): No Local, Retain As Published, Retain Handling, the
+	// Subscription Identifier and the User Properties. The result is that of the Subscribe above, with these refusals, all made before anything is sent or
+	// stored: invalidParameter for a Subscription Identifier of 0 or above 268,435,455, for a Retain Handling of 3, for a No Local on a Shared Subscription
+	// (MQTT-3.8.3-4), and for a User Property that is not valid UTF-8; notSupported for a Subscription Identifier when the server gave Subscription
+	// Identifiers Available 0 (section 3.2.2.3.12). The slot keeps the options, so the reconnect module resubscribes with them. The Reason Code of the SUBACK
+	// is kept, and GetLastReasonCode returns it after the call, since the call sends one Topic Filter.
+	template <bool built = subscriptionsBuilt>
+	ResultStatus Subscribe(std::string_view filter, HandlerType handler, QualityOfService quality, const SubscribeOptions& options, uint32 timeoutMs = 5000U) requires version5 {
+		static_assert(built, "MQTT: Subscribe() needs a subscription table: give the builder .Subscriptions(count)");
+		return SubscribeVersion5(filter, handler, quality, options, timeoutMs);
+	}
+
+
+	// The Subscribe of MQTT 5.0 (sections 3.8 and 3.9): the checks and the wait of the Subscribe above, with the SUBSCRIBE that EncodeSubscribeVersion5
+	// encodes from the options. The filter checks of the server's limits (CheckFilter) and the options checks (CheckSubscribeOptions) run before the slot.
+	ResultStatus SubscribeVersion5(std::string_view filter, HandlerType handler, QualityOfService quality, const SubscribeOptions& options, uint32 timeoutMs) requires version5 && subscriptionsBuilt {
+		if (dispatching) {
+			return ResultStatus::busy;
+		}
+
+		if (!connected) {
+			return ResultStatus::noConnection;
+		}
+
+		if (!handler) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!Topic::IsValidFilter(filter)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (filter.size() > subscriptionMaxFilterLength) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (static_cast<uint8>(quality) > static_cast<uint8>(highestQuality)) {
+			return ResultStatus::notSupported;
+		}
+
+		// A wildcard or a shared filter that the server does not support is refused before anything is sent (MQTT 5.0 sections 3.2.2.3.11 and 3.2.2.3.13).
+		ResultStatus filterStatus = CheckFilter(filter);
+		if (filterStatus != ResultStatus::ok) {
+			return filterStatus;
+		}
+
+		ResultStatus optionsStatus = CheckSubscribeOptions(filter, options);
+		if (optionsStatus != ResultStatus::ok) {
+			return optionsStatus;
+		}
+
+		// A repeated filter takes its own slot again, so its handler is replaced (MQTT 3.1.1 section 3.8.4).
+		SlotType* slot = subscriptions.FindFilter(filter);
+		if (slot == nullptr) {
+			slot = subscriptions.FindFreeSlot();
+			if (slot == nullptr) {
+				return ResultStatus::filled;
+			}
+		}
+
+		uint16 identifier = TakePacketIdentifier();
+		std::size_t length = 0U;
+		ResultStatus status = EncodeSubscribeVersion5(identifier, filter, quality, options, length);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// The slot takes the handler, and the quality and the options for a resubscribe, before the packet is sent: a PUBLISH may come before the SUBACK.
+		subscriptions.Store(*slot, filter, handler);
+		if constexpr (reconnectBuilt) {
+			slot->requested.quality = quality;
+			slot->requested.options = options;
+		}
+
 		return SendSubscribe(*slot, quality, identifier, length, timeoutMs);
 	}
 
@@ -790,8 +951,10 @@ public:
 	}
 
 
-	// The UNSUBSCRIBE of MQTT 5.0 for a slot that is found: the packet must fit the server's Maximum Packet Size (MQTT-3.2.2-15). The rest is the same
-	// as Unsubscribe of 3.1.1: the slot stays active until the UNSUBACK arrives.
+	// The UNSUBSCRIBE of MQTT 5.0 for a slot that is found: the packet must fit the server's Maximum Packet Size (MQTT-3.2.2-15). The UNSUBACK's Reason
+	// Code decides the slot (section 3.11.3, Table 3-9). 0x00 Success (the subscription is deleted) and 0x11 No subscription existed (the client's slot is
+	// the stale one) both free the slot, and return ok. A Reason Code of 0x80 or above means the Unsubscribe could not be completed, so the server may still
+	// hold the subscription: the slot stays active, so its messages still reach the handler, and the call returns nack. Otherwise it waits as 3.1.1 does.
 	ResultStatus UnsubscribeVersion5(SlotType* slot, uint32 timeoutMs) requires version5 && subscriptionsBuilt {
 		uint16 identifier = TakePacketIdentifier();
 		std::array<std::string_view, 1> filters{ slot->Filter() };
@@ -817,6 +980,10 @@ public:
 		status = WaitForAcknowledgement(PacketType::UnsubscribeAcknowledge, identifier, timeoutMs);
 		if (status != ResultStatus::ok) {
 			return status;
+		}
+
+		if (IsFailureReason(static_cast<Version5::ReasonCode>(subscriptions.pending.returnCode))) {
+			return ResultStatus::nack;
 		}
 
 		slot->active = false;
@@ -1148,22 +1315,7 @@ private:
 	// by SendSubscribe, after the slot is stored.
 	ResultStatus EncodeSubscribe(uint16 identifier, std::string_view filter, QualityOfService quality, std::size_t& length) {
 		if constexpr (version5) {
-			Version5::Subscription entry5;
-			entry5.filter = filter;
-			entry5.options.maximumQualityOfService = quality;
-			std::array<Version5::Subscription, 1> entries5{ entry5 };
-			Version5::SubscribePacket packet5;
-			packet5.packetIdentifier = identifier;
-			packet5.subscriptions = Version5::SubscriptionList(std::span<const Version5::Subscription>(entries5));
-			Writer writer5{ std::span<uint8>(sendBuffer) };
-			ResultStatus status5 = packet5.Encode(writer5);
-			length = writer5.GetSize();
-			if (status5 != ResultStatus::ok) {
-				return status5;
-			}
-
-			// The SUBSCRIBE that is larger than the server's Maximum Packet Size is not sent, and nothing is stored for it (MQTT-3.2.2-15).
-			return CheckServerPacketSize(length);
+			return EncodeSubscribeVersion5(identifier, filter, quality, SubscribeOptions{}, length);
 		}
 
 		std::array<Subscription, 1> entries{ Subscription{ filter, quality } };
@@ -1172,6 +1324,66 @@ private:
 		ResultStatus status = packet.Encode(version, writer);
 		length = writer.GetSize();
 		return status;
+	}
+
+
+	// Encodes the SUBSCRIBE of MQTT 5.0 for one filter at one quality with the options (section 3.8.2 and section 3.8.3) into the send buffer, and returns its
+	// length. A SUBSCRIBE larger than the server's Maximum Packet Size is not sent, and nothing is stored for it (MQTT-3.2.2-15).
+	ResultStatus EncodeSubscribeVersion5(uint16 identifier, std::string_view filter, QualityOfService quality, const SubscribeOptions& options,
+		std::size_t& length) requires version5 {
+		Version5::Subscription entry5;
+		entry5.filter = filter;
+		entry5.options.maximumQualityOfService = quality;
+		entry5.options.noLocal = options.noLocal;
+		entry5.options.retainAsPublished = options.retainAsPublished;
+		entry5.options.retainHandling = options.retainHandling;
+		std::array<Version5::Subscription, 1> entries5{ entry5 };
+		Version5::SubscribePacket packet5;
+		packet5.packetIdentifier = identifier;
+		packet5.subscriptionIdentifier = options.subscriptionIdentifier;
+		packet5.userPropertyPairs = options.userProperties;
+		packet5.subscriptions = Version5::SubscriptionList(std::span<const Version5::Subscription>(entries5));
+		Writer writer5{ std::span<uint8>(sendBuffer) };
+		ResultStatus status5 = packet5.Encode(writer5);
+		length = writer5.GetSize();
+		if (status5 != ResultStatus::ok) {
+			return status5;
+		}
+
+		return CheckServerPacketSize(length);
+	}
+
+
+	// The checks of the SUBSCRIBE options that the server's limits and the spec give before anything is sent (see Subscribe with options). The
+	// Subscription Identifier is checked for its range, and then for the server's Subscription Identifiers Available (section 3.2.2.3.12).
+	ResultStatus CheckSubscribeOptions(std::string_view filter, const SubscribeOptions& options) requires version5 && subscriptionsBuilt {
+		if (options.subscriptionIdentifier.has_value()) {
+			if (*options.subscriptionIdentifier == 0U || *options.subscriptionIdentifier > MaxVariableByteInteger) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (!serverLimits.value.subscriptionIdentifiersAvailable) {
+				return ResultStatus::notSupported;
+			}
+		}
+
+		if (static_cast<uint8>(options.retainHandling) > static_cast<uint8>(Version5::RetainHandling::DoNotSend)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		// MQTT-3.8.3-4: No Local is a Protocol Error on a Shared Subscription.
+		if (options.noLocal) {
+			Result<std::optional<Version5::SharedSubscriptionFilter>> shared = Version5::ParseSharedSubscriptionFilter(filter);
+			if (shared.IsOk() && shared.Value().has_value()) {
+				return ResultStatus::invalidParameter;
+			}
+		}
+
+		if (!Version5::AreStringPairsValid(options.userProperties)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -1214,6 +1426,10 @@ private:
 	// active slot, at the quality the slot asked for, each awaited as Subscribe awaits it. A slot the server refuses (0x80) is freed and the loop goes
 	// on. A write or a wait that fails stops the loop and returns its error, which has closed the connection.
 	ResultStatus ResubscribeAll(uint32 timeoutMs) requires reconnectBuilt && subscriptionsBuilt {
+		if constexpr (version5) {
+			return ResubscribeAllVersion5(timeoutMs);
+		}
+
 		for (SlotType& slot : subscriptions.slots) {
 			if (!slot.active) {
 				continue;
@@ -1222,6 +1438,35 @@ private:
 			uint16 identifier = TakePacketIdentifier();
 			std::size_t length = 0U;
 			ResultStatus status = EncodeSubscribe(identifier, slot.Filter(), slot.requested.quality, length);
+			if (status != ResultStatus::ok) {
+				return CloseConnection(status);
+			}
+
+			status = SendSubscribe(slot, slot.requested.quality, identifier, length, timeoutMs);
+			if (status == ResultStatus::nack) {
+				continue;
+			}
+
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// The resubscribe of MQTT 5.0: the same loop as ResubscribeAll, with each slot's kept options (the SUBSCRIBE carries the No Local, the Retain As
+	// Published, the Retain Handling, the Subscription Identifier and the User Properties that the slot was subscribed with).
+	ResultStatus ResubscribeAllVersion5(uint32 timeoutMs) requires reconnectBuilt && subscriptionsBuilt && version5 {
+		for (SlotType& slot : subscriptions.slots) {
+			if (!slot.active) {
+				continue;
+			}
+
+			uint16 identifier = TakePacketIdentifier();
+			std::size_t length = 0U;
+			ResultStatus status = EncodeSubscribeVersion5(identifier, slot.Filter(), slot.requested.quality, slot.requested.options, length);
 			if (status != ResultStatus::ok) {
 				return CloseConnection(status);
 			}
@@ -1476,7 +1721,7 @@ private:
 
 
 	// A SUBSCRIBE whose filter is a wildcard the server does not support, or a shared subscription it does not support, returns notSupported before
-	// anything is sent (MQTT 5.0 sections 3.2.2.3.11 and 3.2.2.3.13). Subscription identifiers are not sent by this client.
+	// anything is sent (MQTT 5.0 sections 3.2.2.3.11 and 3.2.2.3.13).
 	ResultStatus CheckFilter(std::string_view filter) requires version5 && subscriptionsBuilt {
 		if (!serverLimits.value.wildcardSubscriptionAvailable && HasWildcard(filter)) {
 			return ResultStatus::notSupported;
@@ -1635,19 +1880,16 @@ private:
 	}
 
 
-	// Publishes at QoS 0 under MQTT 5.0: the retain check, the head, the server's size limit (MQTT-3.2.2-15), then the payload. A failed write closes
+	// Publishes at QoS 0 under MQTT 5.0: the retain check, the head with its properties, the server's size limit (MQTT-3.2.2-15), then the payload. The
+	// payload is written from the caller's span after the head, so it is not bounded by MaxPacketSize, as the 3.1.1 Publish is not. A failed write closes
 	// the connection in Send, as the 3.1.1 Publish does.
-	ResultStatus PublishVersion5(std::string_view topic, std::span<const uint8> payload, bool retain) requires version5 {
+	ResultStatus PublishVersion5(std::string_view topic, std::span<const uint8> payload, bool retain, const PublishProperties& properties) requires version5 {
 		ResultStatus status = CheckServerRetain(retain);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		Version5::PublishPacket packet;
-		packet.topic = topic;
-		packet.payload = payload;
-		packet.retain = retain;
-
+		Version5::PublishPacket packet = MakeVersion5Publish(topic, payload, retain, QualityOfService::AtMostOnce, 0U, properties);
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		status = packet.EncodeHead(writer);
 		if (status != ResultStatus::ok) {
@@ -1720,6 +1962,14 @@ private:
 			if (acknowledge.Value().packetIdentifier != subscriptions.pending.packetIdentifier) {
 				return CloseConnection(ResultStatus::protocolError);
 			}
+
+			// One Reason Code for the one Topic Filter sent (MQTT-3.11.3-1), kept for UnsubscribeVersion5.
+			if (acknowledge.Value().reasonCodes.size() != 1U) {
+				return CloseConnection(ResultStatus::protocolError);
+			}
+
+			subscriptions.pending.returnCode = acknowledge.Value().reasonCodes[0];
+			lastReasonCode.value = static_cast<Version5::ReasonCode>(acknowledge.Value().reasonCodes[0]);
 		}
 
 		subscriptions.pending.arrived = true;
@@ -2028,20 +2278,40 @@ private:
 	}
 
 
-	// The resend of MQTT 5.0: the PUBLISH with DUP set, whose head must fit the server's Maximum Packet Size with its payload (MQTT-3.2.2-15).
+	// The resend of MQTT 5.0: the PUBLISH with DUP set, whose head must fit the server's Maximum Packet Size with its payload (MQTT-3.2.2-15). The stored
+	// form is the Property Length and the properties, then the payload (see PublishInFlightVersion5). The properties are read back from it, and the
+	// packet is encoded from them, so the resend carries the same properties, byte for byte (MQTT-4.4.0-1). The views point into the store, which does not
+	// change during the resend.
 	ResultStatus ResendPublishVersion5(const OutboundEntry& entry) requires version5 {
+		Reader reader{ entry.payload };
+		Result<Version5::PropertyReader> stored = Version5::PropertyReader::Read(Version5::PacketBit(PacketType::Publish), reader);
+		if (stored.IsErr()) {
+			return CloseConnection(ResultStatus::invalidData);
+		}
+
+		Version5::PropertyReader readStored = stored.Value();
 		Version5::PublishPacket packet;
 		packet.topic = entry.topic;
-		packet.payload = entry.payload;
+		packet.payload = entry.payload.last(reader.GetRemaining());
 		packet.quality = entry.quality;
 		packet.retain = entry.retain;
 		packet.duplicate = true;
 		packet.packetIdentifier = entry.packetIdentifier;
+		std::optional<uint8> indicator = readStored.FindByte(Version5::PropertyIdentifier::PayloadFormatIndicator);
+		if (indicator.has_value()) {
+			packet.payloadFormatIndicator = *indicator == 1U;
+		}
+
+		packet.messageExpiryInterval = readStored.FindFourByteInteger(Version5::PropertyIdentifier::MessageExpiryInterval);
+		packet.responseTopic = readStored.FindUtf8String(Version5::PropertyIdentifier::ResponseTopic);
+		packet.correlationData = readStored.FindBinaryData(Version5::PropertyIdentifier::CorrelationData);
+		packet.contentType = readStored.FindUtf8String(Version5::PropertyIdentifier::ContentType);
+		packet.userProperties = Version5::UserPropertyView(readStored.GetBlock());
 
 		Writer writer{ std::span<uint8>(sendBuffer) };
 		ResultStatus status = packet.EncodeHead(writer);
 		if (status == ResultStatus::ok) {
-			status = CheckServerPacketSize(writer.GetSize() + entry.payload.size());
+			status = CheckServerPacketSize(writer.GetSize() + packet.payload.size());
 		}
 
 		if (status != ResultStatus::ok) {
@@ -2049,8 +2319,8 @@ private:
 		}
 
 		status = Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
-		if (status == ResultStatus::ok && !entry.payload.empty()) {
-			status = Transmit(entry.payload);
+		if (status == ResultStatus::ok && !packet.payload.empty()) {
+			status = Transmit(packet.payload);
 		}
 
 		if (status != ResultStatus::ok) {
@@ -2493,7 +2763,7 @@ private:
 			}
 		}
 
-		Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
+		Message message = MakeMessageVersion5(received);
 		DispatchMessage(message);
 		if constexpr (qualityOneBuilt) {
 			if (received.quality == QualityOfService::AtLeastOnce && connected) {
@@ -2502,6 +2772,24 @@ private:
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+	// The message of a received PUBLISH of MQTT 5.0: its views, and its properties (MessageProperties) with each Subscription Identifier it carries. The
+	// views point into the receive buffer, as they do for a 3.1.1 message.
+	static Message MakeMessageVersion5(const Version5::PublishPacket& received) requires version5 {
+		Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
+		if (received.payloadFormatIndicator.has_value()) {
+			message.properties.payloadFormatIndicator = static_cast<uint8>(*received.payloadFormatIndicator ? 1U : 0U);
+		}
+
+		message.properties.messageExpiryIntervalSeconds = received.messageExpiryInterval;
+		message.properties.contentType = received.contentType;
+		message.properties.responseTopic = received.responseTopic;
+		message.properties.correlationData = received.correlationData;
+		message.properties.userProperties = received.userProperties;
+		message.properties.subscriptionIdentifiers = received.subscriptionIdentifiers;
+		return message;
 	}
 
 
@@ -2573,7 +2861,7 @@ private:
 				return CloseConnection(added);
 			}
 
-			Message message{ received.topic, received.payload, received.quality, received.retain, received.duplicate };
+			Message message = MakeMessageVersion5(received);
 			DispatchMessage(message);
 		}
 
@@ -2752,10 +3040,6 @@ private:
 	// closes, so no delivery report follows that error, as the caller has the error. The identifier is chosen by TakePacketIdentifier, so it is
 	// not one that is in flight (MQTT 3.1.1 section 2.3.1).
 	Result<uint16> PublishInFlight(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality) {
-		if constexpr (version5) {
-			return PublishInFlightVersion5(topic, payload, retain, quality);
-		}
-
 		uint16 previousIdentifier = nextPacketIdentifier;
 		uint16 identifier = TakePacketIdentifier();
 		OutboundEntry entry;
@@ -2799,9 +3083,12 @@ private:
 	}
 
 
-	// The QoS 1 or QoS 2 PUBLISH of MQTT 5.0 (see PublishInFlight): the in-flight window is checked first (CheckInFlightWindow), and the packet must fit
-	// the server's Maximum Packet Size (MQTT-3.2.2-15), so a refused packet is not stored.
-	Result<uint16> PublishInFlightVersion5(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality) requires version5 {
+	// The QoS 1 or QoS 2 PUBLISH of MQTT 5.0 (see PublishInFlight). The in-flight window is checked first (CheckInFlightWindow). The whole packet is built
+	// in the send buffer, so it must fit MaxPacketSize and the server's Maximum Packet Size (MQTT-3.2.2-15), and a refused packet is not stored. The store
+	// keeps the entry's payload as one run of bytes: the Property Length and the properties, then the payload (the stored form, see ResendPublishVersion5).
+	// That run is the tail of the packet in the send buffer, so the store copies it from there. Nothing is written to the transport before AddOutbound.
+	Result<uint16> PublishInFlightVersion5(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality,
+		const PublishProperties& properties) requires version5 {
 		ResultStatus windowStatus = CheckInFlightWindow();
 		if (windowStatus != ResultStatus::ok) {
 			return windowStatus;
@@ -2809,6 +3096,23 @@ private:
 
 		uint16 previousIdentifier = nextPacketIdentifier;
 		uint16 identifier = TakePacketIdentifier();
+		Version5::PublishPacket packet = MakeVersion5Publish(topic, payload, retain, quality, identifier, properties);
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = packet.EncodeHead(writer);
+		if (status != ResultStatus::ok) {
+			nextPacketIdentifier = previousIdentifier;
+			return status;
+		}
+
+		// The head (the fixed header, the topic, the identifier and the property block) is in sendBuffer, and the payload is sent after it, as the
+		// MQTT 3.1.1 PUBLISH is (PublishInFlight). So only the head must fit MaxPacketSize; the whole packet must fit the server's Maximum Packet Size.
+		const std::size_t headSize = writer.GetSize();
+		status = CheckServerPacketSize(headSize + payload.size());
+		if (status != ResultStatus::ok) {
+			nextPacketIdentifier = previousIdentifier;
+			return status;
+		}
+
 		OutboundEntry entry;
 		entry.packetIdentifier = identifier;
 		entry.quality = quality;
@@ -2816,31 +3120,14 @@ private:
 		entry.retain = retain;
 		entry.topic = topic;
 		entry.payload = payload;
-		ResultStatus status = sessionStore.AddOutbound(entry);
+		const std::span<const uint8> propertyBlock(sendBuffer.data() + headSize - packet.GetPropertyBlockSize(), packet.GetPropertyBlockSize());
+		status = sessionStore.AddOutboundWithProperties(entry, propertyBlock);
 		if (status != ResultStatus::ok) {
 			nextPacketIdentifier = previousIdentifier;
 			return status;
 		}
 
-		Version5::PublishPacket packet;
-		packet.topic = topic;
-		packet.payload = payload;
-		packet.quality = quality;
-		packet.retain = retain;
-		packet.packetIdentifier = identifier;
-
-		Writer writer{ std::span<uint8>(sendBuffer) };
-		status = packet.EncodeHead(writer);
-		if (status == ResultStatus::ok) {
-			status = CheckServerPacketSize(writer.GetSize() + payload.size());
-		}
-
-		if (status != ResultStatus::ok) {
-			sessionStore.RemoveOutbound(identifier);
-			return status;
-		}
-
-		status = Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		status = Transmit(std::span<const uint8>(sendBuffer.data(), headSize));
 		if (status == ResultStatus::ok && !payload.empty()) {
 			status = Transmit(payload);
 		}
@@ -2851,6 +3138,56 @@ private:
 		}
 
 		return identifier;
+	}
+
+
+	// The PUBLISH of MQTT 5.0 that the arguments give (section 3.3): the Topic Name, the payload, the flags, the Packet Identifier at QoS above 0, and the
+	// properties that PublishProperties gives. The packet is checked by its Encode, so an invalid field is refused there.
+	static Version5::PublishPacket MakeVersion5Publish(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality,
+		uint16 identifier, const PublishProperties& properties) requires version5 {
+		Version5::PublishPacket packet;
+		packet.topic = topic;
+		packet.payload = payload;
+		packet.retain = retain;
+		packet.quality = quality;
+		packet.packetIdentifier = identifier;
+		if (properties.payloadFormatIndicator.has_value()) {
+			packet.payloadFormatIndicator = *properties.payloadFormatIndicator == 1U;
+		}
+
+		packet.messageExpiryInterval = properties.messageExpiryIntervalSeconds;
+		packet.contentType = properties.contentType;
+		packet.responseTopic = properties.responseTopic;
+		packet.correlationData = properties.correlationData;
+		packet.userPropertyPairs = properties.userProperties;
+		return packet;
+	}
+
+
+	// The refusals of the PUBLISH properties, before anything is sent (section 3.3.2.3). The Payload Format Indicator is 0 or 1, the Response Topic is a
+	// Topic Name with no wildcard (MQTT-3.3.2-14), the Correlation Data and the strings fit their types, and each User Property is valid UTF-8.
+	ResultStatus CheckPublishProperties(const PublishProperties& properties) requires version5 {
+		if (properties.payloadFormatIndicator.has_value() && *properties.payloadFormatIndicator > 1U) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (properties.responseTopic.has_value() && !Topic::IsValidName(*properties.responseTopic)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (properties.contentType.has_value() && !IsValidString(*properties.contentType)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (properties.correlationData.has_value() && properties.correlationData->size() > MaxStringBytes) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (!Version5::AreStringPairsValid(properties.userProperties)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return ResultStatus::ok;
 	}
 
 

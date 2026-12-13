@@ -267,6 +267,13 @@ public:
 	}
 
 
+	// The MQTT 5.0 form of AddOutbound. The property block is not kept either, since the store keeps no copies of the message.
+	ResultStatus AddOutboundWithProperties(const OutboundEntry& entry, std::span<const uint8> propertyBlock) {
+		(void)propertyBlock;
+		return AddOutbound(entry);
+	}
+
+
 	std::optional<OutboundState> GetOutboundState(uint16 packetIdentifier) const {
 		std::size_t index = this->FindSlot(packetIdentifier);
 		if (index == OutboundCount) {

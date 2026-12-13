@@ -25,6 +25,7 @@ vhal_declared(Test*.cpp
   TestClientReconnect.cpp
   TestClientInstantiation.cpp
   TestClientVersion5Connect.cpp
+  TestClientVersion5Publish.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
@@ -285,6 +286,16 @@ vhal_test(TestClientReconnect.cpp
 # packet too large and a malformed packet of the server, the QoS 1 and QoS 2 failure codes, the SUBACK codes, the session expiry of 0 and above 0,
 # the basic QoS 0, 1 and 2 flows, and the server's limits on what the client sends.
 vhal_test(TestClientVersion5Connect.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The MQTT 5.0 client's PUBLISH and SUBSCRIBE with properties over FakeTransport and the simulated clock: the PUBLISH properties at QoS 0, 1 and 2 byte
+# for byte, the refusals that send nothing, the resend after a reconnect with the properties kept (QoS 1 and QoS 2, MemorySessionStore), the inbound
+# PUBLISH with every property in order and its malformed properties, the SUBSCRIBE options byte for byte and their refusals, the resubscribe after a
+# reconnect with the options, and the UNSUBACK reason codes.
+vhal_test(TestClientVersion5Publish.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

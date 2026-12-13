@@ -177,12 +177,19 @@ public:
 	// than messageBytes, and a full store are refused by the RAM mirror, with nothing written. A failed write returns its status, and the entry is
 	// not kept.
 	ResultStatus AddOutbound(const OutboundEntry& entry) {
+		return AddOutboundWithProperties(entry, std::span<const uint8>{});
+	}
+
+
+	// The same, for an MQTT 5.0 PUBLISH whose property block is propertyBlock. The record keeps the block before the payload, so the entry that
+	// Load returns is the form a resend reads. The block and the payload together are bounded by messageBytes.
+	ResultStatus AddOutboundWithProperties(const OutboundEntry& entry, std::span<const uint8> propertyBlock) {
 		if (!loaded) {
 			RecordFailure(ResultStatus::noInit);
 			return ResultStatus::noInit;
 		}
 
-		ResultStatus status = memoryStore.AddOutbound(entry);
+		ResultStatus status = memoryStore.AddOutboundWithProperties(entry, propertyBlock);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -196,7 +203,7 @@ public:
 		nextSequence = sequence + 1U;
 		outboundSequences[memoryStore.GetOutboundCount() - 1U] = sequence;
 		std::array<uint8, maximumRecordBytes> record{};
-		const std::size_t length = EncodeRecord(entry, record);
+		const std::size_t length = EncodeRecord(entry, propertyBlock, record);
 		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
 			return database.Insert(tree, OutboundKey(sequence), std::span<const uint8>(record).first(length));
 		});
@@ -230,7 +237,7 @@ public:
 		memoryStore.SetOutboundState(packetIdentifier, state);
 		const OutboundEntry entry = memoryStore.GetOutbound(index);
 		std::array<uint8, maximumRecordBytes> record{};
-		const std::size_t length = EncodeRecord(entry, record);
+		const std::size_t length = EncodeRecord(entry, std::span<const uint8>{}, record);
 		const uint32 sequence = outboundSequences[index];
 		const ResultStatus written = WriteBatch([&](EBDB::TreeId tree) -> ResultStatus {
 			return database.Update(tree, OutboundKey(sequence), std::span<const uint8>(record).first(length));
@@ -637,9 +644,9 @@ private:
 	}
 
 
-	// The record of an entry, written into record. It returns the record's length. record holds at least maximumRecordBytes bytes, and the entry
-	// is within messageBytes, as the RAM mirror checked.
-	static std::size_t EncodeRecord(const OutboundEntry& entry, std::span<uint8> record) {
+	// The record of an entry, written into record, with the property block (empty for MQTT 3.1.1) before the entry's payload. It returns the record's
+	// length. record holds at least maximumRecordBytes bytes, and the entry and the block are within messageBytes, as the RAM mirror checked.
+	static std::size_t EncodeRecord(const OutboundEntry& entry, std::span<const uint8> propertyBlock, std::span<uint8> record) {
 		PutUint16(record, 0U, entry.packetIdentifier);
 		record[2] = static_cast<uint8>(entry.quality);
 		record[3] = static_cast<uint8>(entry.state);
@@ -649,8 +656,10 @@ private:
 			record[ebdbRecordHeaderBytes + index] = static_cast<uint8>(entry.topic[index]);
 		}
 
-		std::ranges::copy(entry.payload, record.subspan(ebdbRecordHeaderBytes + entry.topic.size()).begin());
-		return ebdbRecordHeaderBytes + entry.topic.size() + entry.payload.size();
+		const std::size_t blockStart = ebdbRecordHeaderBytes + entry.topic.size();
+		std::ranges::copy(propertyBlock, record.subspan(blockStart).begin());
+		std::ranges::copy(entry.payload, record.subspan(blockStart + propertyBlock.size()).begin());
+		return blockStart + propertyBlock.size() + entry.payload.size();
 	}
 
 
