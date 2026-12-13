@@ -2,9 +2,9 @@
 #include <LogDownloadProtocol.h>
 #include <SensorRecord.h>
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
-#include <Protocols/USB/Class/Vendor/VendorBulkStreamFunction.h>
-#include <Protocols/USB/Device/UsbFunction.h>
-#include <Protocols/USB/UsbProtocol.h>
+#include <Protocols/Usb/Class/Vendor/VendorBulkStreamFunction.h>
+#include <Protocols/Usb/Device/UsbFunction.h>
+#include <Protocols/Usb/UsbProtocol.h>
 #include <Utilities/Database/RecordLog/Format.h>
 #include <System/System.h>
 #include <algorithm>

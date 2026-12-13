@@ -1,11 +1,11 @@
 #pragma once
 #include <DemoProducts.h>
 #include <LogDownloadProtocol.h>
-#include <Protocols/USB/Class/Vendor/UsbVendorBuilder.h>
-#include <Protocols/USB/Descriptor/Builder/UsbConfigurationBuilder.h>
-#include <Protocols/USB/Descriptor/Builder/UsbDescriptors.h>
-#include <Protocols/USB/Descriptor/MsOs20/UsbMsOs20DescriptorSet.h>
-#include <Protocols/USB/Descriptor/UsbDescriptorComposition.h>
+#include <Protocols/Usb/Class/Vendor/UsbVendorBuilder.h>
+#include <Protocols/Usb/Descriptor/Builder/UsbConfigurationBuilder.h>
+#include <Protocols/Usb/Descriptor/Builder/UsbDescriptors.h>
+#include <Protocols/Usb/Descriptor/MsOs20/UsbMsOs20DescriptorSet.h>
+#include <Protocols/Usb/Descriptor/UsbDescriptorComposition.h>
 
 
 // The descriptors of the log download device: one vendor bulk function with WinUSB, so Windows binds the driver with no install. The
