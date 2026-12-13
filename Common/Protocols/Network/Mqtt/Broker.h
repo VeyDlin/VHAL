@@ -868,7 +868,19 @@ private:
 
 
 public:
-	explicit Broker(ListenerType& listenerRef) : listener(listenerRef) {
+	explicit Broker(ListenerType& listenerRef) requires (std::is_default_constructible_v<RetainedStoreType> && std::is_default_constructible_v<SessionStoreType>) :
+		listener(listenerRef) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
+	}
+
+
+	// Takes the retained store by value, for a store that cannot be default-constructed, such as the EBDB store, which needs its database. The
+	// application builds the store, calls its Load(), and then passes std::move(store) here (as Client takes its session store). The session store
+	// is still default-constructed, so this needs one that is.
+	explicit Broker(ListenerType& listenerRef, RetainedStoreType&& retainedStore) requires std::is_default_constructible_v<SessionStoreType> :
+		listener(listenerRef), retained(std::move(retainedStore)) {
 		if constexpr (sessionExpiryEnabled) {
 			expiry.lastScanMs = Now();
 		}
@@ -993,6 +1005,18 @@ public:
 
 	const SessionStoreType& GetSessionStore() const {
 		return sessionStore;
+	}
+
+
+	// The retained store of the broker, for the application: for example, to call Load() on an EBDB store before Poll, or to read its persistence
+	// status (EbdbRetainedStore.h). The broker stores each retained PUBLISH through it (RetainedStore.h).
+	RetainedStoreType& GetRetainedStore() {
+		return retained;
+	}
+
+
+	const RetainedStoreType& GetRetainedStore() const {
+		return retained;
 	}
 
 
