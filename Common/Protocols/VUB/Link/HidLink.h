@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/VUB/Link/HidReport.h>
+#include <Protocols/VUB/Link/HidReportFrame.h>
 #include <Protocols/VUB/LinkTraits.h>
 #include <Protocols/VUB/Receiver.h>
 #include <System/System.h>

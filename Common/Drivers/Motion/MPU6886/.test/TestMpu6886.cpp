@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Drivers/Motion/MPU-6886/MPU6886.h>
+#include <Drivers/Motion/MPU6886/MPU6886.h>
 #include <VhalCheck.h>
 #include <utility>
 #include <vector>

@@ -40,7 +40,7 @@ using LowBusPlant = Simulation::Plant<+[] {
 		.Add<Simulation::ConstantLoad>()
 		.Add<Simulation::Inverter>()
 			.DcBus(lowBusVolts)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 		.Substeps(4);
 }>;
 

@@ -11,7 +11,7 @@ namespace Buttons {
 
 
 template<size_t MaxSequences = 8>
-class Event {
+class ButtonEvent {
 public:
 	template<size_t ClickMaxButtons = 4>
 	struct ClickAction {
@@ -94,7 +94,7 @@ private:
 	size_t globalHoldCount = 0;
 
 public:
-	Event(std::initializer_list<ClickAction<>> actionList) {
+	ButtonEvent(std::initializer_list<ClickAction<>> actionList) {
 		for (const ClickAction<>& ca : actionList) {
 			if (!AddStep(ca)) {
 				allStepsAccepted = false;
@@ -102,13 +102,13 @@ public:
 		}
 	}
 
-	Event(ClickAction<>& clickAction) {
+	ButtonEvent(ClickAction<>& clickAction) {
 		if (!AddStep(clickAction)) {
 			allStepsAccepted = false;
 		}
 	}
 
-	Event(const ClickAction<>& clickAction) {
+	ButtonEvent(const ClickAction<>& clickAction) {
 		if (!AddStep(clickAction)) {
 			allStepsAccepted = false;
 		}
@@ -288,6 +288,6 @@ private:
 	}
 };
 
-using EventDefault = Event<8>;
+using EventDefault = ButtonEvent<8>;
 
 }

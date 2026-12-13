@@ -1,7 +1,7 @@
 #include "SimCheck.h"
 #include <Protocols/VUB/Requests/Commands.h>
 #include <Protocols/VUB/Requests/CrcEngine.h>
-#include <Protocols/VUB/Requests/Receiver.h>
+#include <Protocols/VUB/Requests/TransferReceiver.h>
 #include <Protocols/VUB/Requests/Sender.h>
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>

@@ -1,5 +1,5 @@
 #include "SimCheck.h"
-#include <Protocols/VUB/Link/HidReport.h>
+#include <Protocols/VUB/Link/HidReportFrame.h>
 #include <Utilities/DataTypes.h>
 #include <array>
 #include <cstddef>

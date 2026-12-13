@@ -1,6 +1,6 @@
 # BQ34Z100
 
-Driver for the TI BQ34Z100 battery fuel gauge, in `Common/Drivers/Battery/BQ34Z100-G1/BQ34Z100.h`, with the register map in
+Driver for the TI BQ34Z100 battery fuel gauge, in `Common/Drivers/Battery/BQ34Z100G1/BQ34Z100.h`, with the register map in
 `BQ34Z100Registers.h`. It is an I2C driver: it reads the gauge's measurements (voltage, current, temperature, capacity, time
 to empty or full) and writes its flash subclasses, and it converts the sense resistor and the gauge's own float format.
 

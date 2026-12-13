@@ -1,7 +1,7 @@
 # VUB::HidReport
 
 The report layout of a HID packet link, as two functions: `HidReportPack` writes a payload into a report, and `HidReportPayload` reads the
-payload of a received report. Header: `Common/Protocols/VUB/Link/HidReport.h`. The same layout is on the device (the
+payload of a received report. Header: `Common/Protocols/VUB/Link/HidReportFrame.h`. The same layout is on the device (the
 [HidLink](HidLink) writes and reads it) and on the PC, where a PC API puts the report ID in front of the report (ID 0) outside this layout.
 
 ## The layout

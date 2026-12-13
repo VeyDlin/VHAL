@@ -2,7 +2,7 @@
 #include "ReliableChains.h"
 #include <Protocols/VUB/Layer/Reliable.h>
 #include <Protocols/VUB/TestKit/Loopback.h>
-#include <Protocols/VUB/TestKit/Wire.h>
+#include <Protocols/VUB/TestKit/SimulatedWire.h>
 #include <Protocols/VUB/Bytes.h>
 #include <Protocols/VUB/Meta.h>
 #include <Protocols/VUB/Outbox.h>

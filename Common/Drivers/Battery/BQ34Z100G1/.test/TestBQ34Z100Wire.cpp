@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Drivers/Battery/BQ34Z100-G1/BQ34Z100.h>
+#include <Drivers/Battery/BQ34Z100G1/BQ34Z100.h>
 #include <VhalCheck.h>
 #include <array>
 

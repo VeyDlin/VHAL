@@ -3,7 +3,7 @@
 InvenSense/TDK MPU-6886 accelerometer, gyroscope and temperature sensor on I2C. It sits at address 0x68 by default, and
 `WHO_AM_I` (0x75) reads 0x19.
 
-`VHAL/Common/Drivers/Motion/MPU-6886/MPU6886.h`. It takes an `AI2C&` and an address. It is header-only and uses VHAL's
+`VHAL/Common/Drivers/Motion/MPU6886/MPU6886.h`. It takes an `AI2C&` and an address. It is header-only and uses VHAL's
 `Result` and `ResultStatus`.
 
 ## Bus and hardware notes
@@ -105,7 +105,7 @@ device to device, so it is measured on each device with the device still.
 
 ## Tests
 
-`Drivers/Motion/MPU-6886/.test/TestMpu6886.cpp` (`./test.cmd MPU-6886`). The driver compiles against `.test/shim/VHAL.h`, a simulated
+`Drivers/Motion/MPU6886/.test/TestMpu6886.cpp` (`./test.cmd MPU-6886`). The driver compiles against `.test/shim/VHAL.h`, a simulated
 device with a register file, a write log, the FIFO, read-to-clear INT_STATUS and FIFO_RST. The tests check the write
 sequence of `Init`, a dropped configuration write (readback mismatch), wrong `WHO_AM_I`, the burst decode and scaling,
 gyroscope bias calibration (and that it rejects motion), the FIFO drain, the overflow reset and the sleep write (`Sleep`:

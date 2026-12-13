@@ -1,6 +1,6 @@
 # VUB::PC::HidLink
 
-A HID device as a packet link, with the report layout of the device's `HidLink` (`Link/HidReport.h`): byte 0 is the length of the payload,
+A HID device as a packet link, with the report layout of the device's `HidLink` (`Link/HidReportFrame.h`): byte 0 is the length of the payload,
 the payload follows it, and the rest of the report is zero.
 Header: `Common/Protocols/VUB/PC/HidLink.h`. Namespace `VUB::PC`. See the [PC page](README) for the chain and the reopening rules.
 

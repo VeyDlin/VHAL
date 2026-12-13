@@ -12,7 +12,7 @@
 #include <Protocols/VUB/LinkTraits.h>
 #include <Protocols/VUB/Meta.h>
 #include <Protocols/VUB/Outbox.h>
-#include <Protocols/VUB/Storage.h>
+#include <Protocols/VUB/TimedRing.h>
 #include <System/System.h>
 #include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/PacketQueue.h>

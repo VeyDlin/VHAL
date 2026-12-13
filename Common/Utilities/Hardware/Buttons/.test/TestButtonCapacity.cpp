@@ -102,7 +102,7 @@ void ClickConstructorOverflowRejectedByCore() {
 }
 
 
-// --------------------------------------------------------------- Event
+// --------------------------------------------------------------- ButtonEvent
 
 
 void EventAddStepBeyondCapacity() {

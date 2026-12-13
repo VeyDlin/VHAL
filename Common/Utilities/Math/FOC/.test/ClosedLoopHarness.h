@@ -9,7 +9,7 @@
 #include <Utilities/Math/Simulation/Motors/Pmsm.h>
 #include <Utilities/Math/Simulation/Plant.h>
 #include <Utilities/Math/NumberRange.h>
-#include <Utilities/Math/Simulation/Sensors/CurrentSense.h>
+#include <Utilities/Math/Simulation/Sensors/CurrentSensor.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,7 +35,7 @@
 //      the Pmsm command, so they are held in the dq frame. The stationary hold (VoltageHold::stationary) gives the stationary voltages
 //      to Pmsm::SetStationaryVoltage, so they are held in the stator frame and the dq voltage turns with the rotor within the tick, as
 //      an inverter's duties do.
-// The alpha-beta to dq map is the Park transform, and the phase transforms are those of the sensor block (Simulation/Sensors/CurrentSense.h,
+// The alpha-beta to dq map is the Park transform, and the phase transforms are those of the sensor block (Simulation/Sensors/CurrentSensor.h,
 // Krause et al.): the plant's own
 // phase voltages are the inverse of its own phase currents, so a loop that is right about the phases is right about the plant.
 //
@@ -125,7 +125,7 @@ using Plant = Simulation::Plant<+[] {
 		.Add<Simulation::ConstantLoad>()
 		.Add<Simulation::Inverter>()
 			.DcBus(busVolts)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 		.Substeps(4);
 }>;
 
@@ -138,7 +138,7 @@ using HeavyPlant = Simulation::Plant<+[] {
 		.Add<Simulation::ConstantLoad>()
 		.Add<Simulation::Inverter>()
 			.DcBus(busVolts)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 		.Substeps(4);
 }>;
 
@@ -311,7 +311,7 @@ enum class VoltageHold : std::uint8_t {
 // (1 + gainError) i + offset. The offsets and the gain error are the sensor's; the loop is calibrated to them by CalibrateSense.
 template<typename PlantType>
 void SetSenseError(PlantType& plant, double offsetA, double offsetB, double gainError) {
-	Simulation::CurrentSense<double>& sense = plant.template Get<Simulation::CurrentSense>();
+	Simulation::CurrentSensor<double>& sense = plant.template Get<Simulation::CurrentSensor>();
 	sense.SetOffsetA(offsetA);
 	sense.SetOffsetB(offsetB);
 	sense.SetGainError(gainError);
@@ -354,7 +354,7 @@ LimitActs Tick(PlantType& plant, LoopType& loop) {
 template<VoltageHold Hold, typename PlantType, typename LoopType>
 LimitActs TickSensed(PlantType& plant, LoopType& loop) {
 	using T = typename LoopType::ValueType;
-	const Simulation::CurrentSense<double>& sense = plant.template Get<Simulation::CurrentSense>();
+	const Simulation::CurrentSensor<double>& sense = plant.template Get<Simulation::CurrentSensor>();
 
 	loop.SetPhaseCurrents(Checked<T>(sense.PhaseA() / currentBase, "phase current A (per unit)"),
 			Checked<T>(sense.PhaseB() / currentBase, "phase current B (per unit)"))

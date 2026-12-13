@@ -1,7 +1,7 @@
 #include "SimCheck.h"
 #include "ReliableChains.h"
 #include <Protocols/VUB/TestKit/Loopback.h>
-#include <Protocols/VUB/TestKit/Wire.h>
+#include <Protocols/VUB/TestKit/SimulatedWire.h>
 #include <Protocols/VUB/Transform/Crc.h>
 #include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
 #include <Utilities/DataTypes.h>

@@ -18,7 +18,7 @@ namespace Simulation {
 
 
 template<std::floating_point T>
-class CurrentSense {
+class CurrentSensor {
 public:
 	struct Signals {
 		T phaseA = 0;
@@ -40,7 +40,7 @@ private:
 
 
 public:
-	constexpr CurrentSense() = default;
+	constexpr CurrentSensor() = default;
 
 
 	// The offset of each phase sensor, A.

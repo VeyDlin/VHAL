@@ -65,7 +65,7 @@ The main loop passes the measured elapsed time, not the nominal period. `osDelay
 The library follows a layered design where each layer builds on the previous:
 
 ```
-Button  ->  Click  ->  Action + Click  ->  Event  ->  Core
+Button  ->  Click  ->  Action + Click  ->  ButtonEvent  ->  Core
 (GPIO)     (combo)     (type & count)     (sequence)  (manager)
 ```
 
@@ -148,7 +148,7 @@ combo.AddButton(btnC);      // true
 
 A constructor cannot return a value. If it is given more buttons than `MaxButtons`, the first `MaxButtons` are kept and `IsComplete()` returns `false`. `Core::RegisterClick` and `Core::AddEvent` refuse an incomplete click, so the overflow cannot go unnoticed.
 
-`ClickDefault` is the only click type that `Event` and `Core` accept. A `Click<8>` cannot be used with `MakeClickAction` yet (see [Known limitation](#known-limitation)).
+`ClickDefault` is the only click type that `ButtonEvent` and `Core` accept. A `Click<8>` cannot be used with `MakeClickAction` yet (see [Known limitation](#known-limitation)).
 
 ### Push-to-talk
 
@@ -176,7 +176,7 @@ Call `core.ProcessEvents(...)` from the main loop as in the Quick Start. To stop
 
 ## Action
 
-Defines the expected click type and repetition count. The count must be at least 1: `SetClicksCount(0)` returns `false` and leaves the count unchanged, and an `Action` constructed with 0 is invalid (`IsValid()` is `false`). `Event` and `Core::AddEvent` refuse an invalid action.
+Defines the expected click type and repetition count. The count must be at least 1: `SetClicksCount(0)` returns `false` and leaves the count unchanged, and an `Action` constructed with 0 is invalid (`IsValid()` is `false`). `ButtonEvent` and `Core::AddEvent` refuse an invalid action.
 
 ### Click Types
 
@@ -304,7 +304,7 @@ event.SetMultiClickGap(300ms);                 // Max gap between repeated click
 
 `sequenceTimeout` is idle time: holding a click does not count towards it. A press that lasts longer than the timeout is still a valid `VeryLong` or `Infinitely` action.
 
-The template parameter `MaxSequences` (default 8) controls the maximum number of steps per event. `EventDefault` is an alias for `Event<8>`.
+The template parameter `MaxSequences` (default 8) controls the maximum number of steps per event. `EventDefault` is an alias for `ButtonEvent<8>`.
 
 ## Core
 
@@ -399,9 +399,9 @@ Every operation with a fixed capacity returns `false` when the item does not fit
 | Call | Returns `false` when | Object left unchanged |
 |------|----------------------|------------------------|
 | `Click::AddButton(Button&)` | all `MaxButtons` slots are used | yes |
-| `Event::AddStep(ClickAction&)` | all `MaxSequences` steps are used, or the step is not complete | yes |
-| `Event::WhileHolding(Button&)` | all 4 global hold slots are used | yes |
-| `Event::WhileHolding({...})` | the list does not fit in the remaining slots | yes (none added) |
+| `ButtonEvent::AddStep(ClickAction&)` | all `MaxSequences` steps are used, or the step is not complete | yes |
+| `ButtonEvent::WhileHolding(Button&)` | all 4 global hold slots are used | yes |
+| `ButtonEvent::WhileHolding({...})` | the list does not fit in the remaining slots | yes (none added) |
 | `ClickAction::WhileHolding(Button&)` | all 4 per-action hold slots are used | yes |
 | `ClickAction::WhileHolding({...})` | the list does not fit in the remaining slots | yes (none added) |
 | `Action::SetClicksCount(0)` | count is 0 | yes |
@@ -413,7 +413,7 @@ Every operation with a fixed capacity returns `false` when the item does not fit
 Constructors cannot return a value, so an overflow in a constructor is recorded instead:
 
 - `Click({...})` keeps the first `MaxButtons` buttons. `IsComplete()` is `false` when any were dropped.
-- `Event({...})` keeps the first `MaxSequences` steps. `IsComplete()` is `false` when any were dropped, or a step is not complete.
+- `ButtonEvent({...})` keeps the first `MaxSequences` steps. `IsComplete()` is `false` when any were dropped, or a step is not complete.
 - `MakeClickActionWithHold({...})` adds none of the hold buttons when they do not all fit in 4 slots. The returned action's `IsComplete()` is `false` in that case.
 - `Action(type, 0)` is invalid: `IsValid()` is `false`.
 
@@ -423,7 +423,7 @@ Constructors cannot return a value, so an overflow in a constructor is recorded 
 
 ### Known limitation
 
-`MakeClickAction` and `MakeClickActionWithHold` take `ClickDefault&` (`Click<4>`). A `Click<8>` is not accepted, because `Event` stores its clicks as `Click<4>`. Supporting a wider click needs a change to `Event`'s storage, not a one-line change.
+`MakeClickAction` and `MakeClickActionWithHold` take `ClickDefault&` (`Click<4>`). A `Click<8>` is not accepted, because `ButtonEvent` stores its clicks as `Click<4>`. Supporting a wider click needs a change to `ButtonEvent`'s storage, not a one-line change.
 
 ## Migrating from Earlier Versions
 
@@ -483,12 +483,12 @@ Constructors cannot return a value, so an overflow in a constructor is recorded 
 | `IsValid() -> bool` | Count is at least 1 |
 | `IsValidDuration(ms, ms short, ms long) -> bool` | Check if duration matches click type |
 
-### `Event<MaxSequences>`
+### `ButtonEvent<MaxSequences>`
 
 | Method | Description |
 |--------|-------------|
-| `Event(initializer_list<ClickAction<>>)` | Construct with sequence of click-actions |
-| `Event(ClickAction<>&)` | Single click-action |
+| `ButtonEvent(initializer_list<ClickAction<>>)` | Construct with sequence of click-actions |
+| `ButtonEvent(ClickAction<>&)` | Single click-action |
 | `Enable()` | Enable and reset |
 | `Disable()` | Disable processing |
 | `Reset()` | Reset state to Idle |

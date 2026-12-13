@@ -4,7 +4,7 @@
 #include <Protocols/VUB/Drops.h>
 #include <Protocols/VUB/LinkState.h>
 #include <Protocols/VUB/Receiver.h>
-#include <Protocols/VUB/Storage.h>
+#include <Protocols/VUB/TimedRing.h>
 #include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>

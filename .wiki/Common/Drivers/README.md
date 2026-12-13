@@ -78,11 +78,11 @@ exists, and `planned` when it is not written yet.
 | BQ2589x | planned |
 | BQ27220 | planned |
 | BQ2742x | planned |
-| [BQ27441-G1](Battery/BQ27441-G1/README.md) | done |
+| [BQ27441-G1](Battery/BQ27441G1/README.md) | done |
 | BQ27Z561 | planned |
 | BQ28Z610 | planned |
 | BQ2970x | planned |
-| [BQ34Z100-G1](Battery/BQ34Z100-G1/README.md) | done |
+| [BQ34Z100-G1](Battery/BQ34Z100G1/README.md) | done |
 | BQ40Z50 | planned |
 | BQ40Z80 | planned |
 | BQ76952 | planned |
@@ -462,7 +462,7 @@ Shared contract: [Block Device](Memory/BlockDevice/README.md) (`IBlockDevice`, `
 | SC7A20 | planned |
 | TLV493D-A1B6 | planned |
 | TMAG5273 | planned |
-| [MPU-6886](Motion/MPU-6886/README.md) | done |
+| [MPU-6886](Motion/MPU6886/README.md) | done |
 
 ## Motor
 

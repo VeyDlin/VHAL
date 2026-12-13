@@ -2,7 +2,7 @@
 #include <Utilities/Math/Simulation/Motors/Pmsm.h>
 #include <Utilities/Math/Simulation/Mechanics/Rotor.h>
 #include <Utilities/Math/Simulation/Plant.h>
-#include <Utilities/Math/Simulation/Sensors/CurrentSense.h>
+#include <Utilities/Math/Simulation/Sensors/CurrentSensor.h>
 #include <Utilities/Math/Simulation/Sensors/Encoder.h>
 #include <Utilities/Math/Simulation/Sensors/MagneticSensor.h>
 #include <Utilities/Math/Simulation/Angles.h>
@@ -21,7 +21,7 @@ struct EncoderBus : Simulation::Encoder<double>::Signals {
 };
 
 
-struct SenseBus : Simulation::CurrentSense<double>::Signals, Simulation::Pmsm<double>::Signals {
+struct SenseBus : Simulation::CurrentSensor<double>::Signals, Simulation::Pmsm<double>::Signals {
 };
 
 
@@ -68,7 +68,7 @@ void CheckEncoder() {
 
 
 void CheckCurrentSense() {
-	Simulation::CurrentSense<double> sense;
+	Simulation::CurrentSensor<double> sense;
 	sense.SetOffsetA(0.1);
 	sense.SetOffsetB(-0.05);
 	sense.SetOffsetC(0.0);

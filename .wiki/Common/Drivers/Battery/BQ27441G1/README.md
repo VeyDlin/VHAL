@@ -3,7 +3,7 @@
 TI BQ27441-G1 fuel gauge (battery monitor) on I2C at address 0x55. It reports voltage, average current, state of charge,
 temperature and status flags, and it can write the battery pack parameters into the chip's Data Memory.
 
-`VHAL/Common/Drivers/Battery/BQ27441-G1/BQ27441.h`. It takes an `AI2C&` and an optional delay function. It is header-only and
+`VHAL/Common/Drivers/Battery/BQ27441G1/BQ27441.h`. It takes an `AI2C&` and an optional delay function. It is header-only and
 uses VHAL's `Result` and `ResultStatus`.
 
 ## API

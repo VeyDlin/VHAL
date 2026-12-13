@@ -298,7 +298,7 @@ using OperatingPlant = Simulation::Plant<+[] {
 		.Add<Simulation::ConstantLoad>()
 		.Add<Simulation::Inverter>()
 			.DcBus(ClosedLoop::busVolts)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 		.Substeps(4);
 }>;
 

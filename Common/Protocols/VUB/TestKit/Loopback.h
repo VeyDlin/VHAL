@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/VUB/TestKit/Wire.h>
+#include <Protocols/VUB/TestKit/SimulatedWire.h>
 #include <Protocols/VUB/LinkState.h>
 #include <Protocols/VUB/LinkTraits.h>
 #include <Utilities/DataTypes.h>

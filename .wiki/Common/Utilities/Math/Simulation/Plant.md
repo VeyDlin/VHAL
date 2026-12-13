@@ -106,7 +106,7 @@ using Largest = Simulation::Plant<+[] {
 		.Add<Simulation::MagneticSensor>()
 			.NoiseDeg(0.05)
 			.Seed(5)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 			.OffsetA(0.002)
 			.OffsetB(-0.001)
 			.OffsetC(0.0)

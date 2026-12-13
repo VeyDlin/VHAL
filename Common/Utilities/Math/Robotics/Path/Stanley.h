@@ -108,12 +108,12 @@ public:
 
 
 	// Computes the steering from the path and the front axle's pose. The speed is in m/s and is not negative.
-	ResultStatus Track(std::span<const Point<Real>> path, PlanarPose<Real> pose, Real speed) {
+	ResultStatus Track(std::span<const PlanePoint<Real>> path, PlanarPose<Real> pose, Real speed) {
 		if (!IsPath(path) || !(speed >= Real(0))) {
 			return ResultStatus::invalidParameter;
 		}
 
-		const Point<Real> front{pose.x, pose.y};
+		const PlanePoint<Real> front{pose.x, pose.y};
 		const PathProjection<Real> projection = cursor.Project(path, front);
 
 		const Real heading = Turns::WrapTurns(pose.theta - projection.direction);

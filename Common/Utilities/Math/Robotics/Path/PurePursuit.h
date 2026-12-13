@@ -170,7 +170,7 @@ public:
 
 
 	// Computes the steering from the path and the rear axle's pose. The speed (m/s) is used by the adaptive lookahead only.
-	ResultStatus Track(std::span<const Point<Real>> path, PlanarPose<Real> pose, [[maybe_unused]] Real speed) {
+	ResultStatus Track(std::span<const PlanePoint<Real>> path, PlanarPose<Real> pose, [[maybe_unused]] Real speed) {
 		if (!IsPath(path)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -183,10 +183,10 @@ public:
 			lookahead = std::clamp(config.GainValue() * speed, config.MinimumValue(), config.MaximumValue());
 		}
 
-		const Point<Real> rear{pose.x, pose.y};
+		const PlanePoint<Real> rear{pose.x, pose.y};
 		cursor.Project(path, rear);
 
-		Point<Real> target{};
+		PlanePoint<Real> target{};
 		const bool found = cursor.Lookahead(path, rear, lookahead, target);
 
 		const Real cosine = TurnTrig::Cos<Real>(pose.theta);

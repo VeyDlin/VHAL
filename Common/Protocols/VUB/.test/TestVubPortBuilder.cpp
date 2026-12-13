@@ -4,7 +4,7 @@
 #include <Protocols/VUB/Blocks.h>
 #include <Protocols/VUB/Hop.h>
 #include <Protocols/VUB/TestKit/Loopback.h>
-#include <Protocols/VUB/TestKit/Wire.h>
+#include <Protocols/VUB/TestKit/SimulatedWire.h>
 #include <Utilities/DataTypes.h>
 #include <array>
 #include <cstddef>

@@ -94,7 +94,7 @@ using SpinPlant = Simulation::Plant<+[] {
 		.Add<Simulation::ConstantLoad>()
 		.Add<Simulation::Inverter>()
 			.DcBus(24.0)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 		.Substeps(4);
 }>;
 
@@ -136,7 +136,7 @@ void SpinChecks(const char* name, double bound) {
 		plant.Get<Simulation::Pmsm>().SetStationaryVoltage(-commandVolts * std::sin(thetaBefore), commandVolts * std::cos(thetaBefore));
 		plant.Advance(plantTs);
 
-		const Simulation::CurrentSense<double>& sense = plant.Get<Simulation::CurrentSense>();
+		const Simulation::CurrentSensor<double>& sense = plant.Get<Simulation::CurrentSensor>();
 		const double a = sense.PhaseA() / 10.0;
 		const double b = sense.PhaseB() / 10.0;
 		const T compensated = estimator.template Resolve<false>(T(0), FOCCheck::FromDouble<T>(commandVolts / 24.0),

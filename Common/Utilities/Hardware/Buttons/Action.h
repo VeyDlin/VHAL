@@ -25,7 +25,7 @@ public:
 	Action() = default;
 
 	// A count of 0 cannot be reported from a constructor. IsValid() is false for it,
-	// and Event and Core reject such an action.
+	// and ButtonEvent and Core reject such an action.
 	Action(ClickType type, uint8 count)
 		: clickType(type), clicksCount(count) { }
 

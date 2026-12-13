@@ -169,7 +169,7 @@ public:
 	// count below the minimum of the end condition (two for Natural and Clamped, four for NotAKnot), an unsorted x, or a value or
 	// spacing that is not finite is refused with invalidParameter, and a count above the capacity with outOfRange. A refused fit
 	// keeps the previous spline.
-	ResultStatus Fit(std::span<const Point<Real>> points) {
+	ResultStatus Fit(std::span<const PlanePoint<Real>> points) {
 		const std::size_t n = points.size();
 		if (n > Capacity) {
 			return ResultStatus::outOfRange;

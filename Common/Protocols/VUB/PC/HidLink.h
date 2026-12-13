@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/VUB/Link/HidReport.h>
+#include <Protocols/VUB/Link/HidReportFrame.h>
 #include <Protocols/VUB/LinkState.h>
 #include <Protocols/VUB/LinkTraits.h>
 #include <Protocols/VUB/PC/TransferRelease.h>
@@ -40,7 +40,7 @@ extern "C" {
 namespace VUB::PC {
 
 
-// A HID device's report link, with the same report layout as the device's HidLink (Link/HidReport.h): a length byte, the payload and
+// A HID device's report link, with the same report layout as the device's HidLink (Link/HidReportFrame.h): a length byte, the payload and
 // zero padding, ReportBytes in all. A packet of up to ReportBytes - 1 bytes goes in one report. The reports carry no report ID, so the
 // output report has the ID 0 in front of it, as the OS API takes it.
 //

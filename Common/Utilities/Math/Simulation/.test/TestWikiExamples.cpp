@@ -16,7 +16,7 @@
 #include <Utilities/Math/Simulation/Motors/Pmsm.h>
 #include <Utilities/Math/Simulation/Noise.h>
 #include <Utilities/Math/Simulation/Plant.h>
-#include <Utilities/Math/Simulation/Sensors/CurrentSense.h>
+#include <Utilities/Math/Simulation/Sensors/CurrentSensor.h>
 #include <Utilities/Math/Simulation/Sensors/Encoder.h>
 #include <Utilities/Math/Simulation/Sensors/MagneticSensor.h>
 #include <Utilities/Math/Simulation/Thermal/DelayLine.h>
@@ -88,7 +88,7 @@ using Largest = Simulation::Plant<+[] {
 		.Add<Simulation::MagneticSensor>()
 			.NoiseDeg(0.05)
 			.Seed(5)
-		.Add<Simulation::CurrentSense>()
+		.Add<Simulation::CurrentSensor>()
 			.OffsetA(0.002)
 			.OffsetB(-0.001)
 			.OffsetC(0.0)
@@ -452,7 +452,7 @@ namespace PageCurrentSense {
 
 
 void Run() {
-	Simulation::CurrentSense<double> sense;
+	Simulation::CurrentSensor<double> sense;
 	sense.SetOffsetA(0.002);
 	sense.SetOffsetB(-0.001);
 	sense.SetOffsetC(0.0);

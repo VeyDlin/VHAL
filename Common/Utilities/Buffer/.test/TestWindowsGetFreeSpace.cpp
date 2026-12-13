@@ -8,7 +8,7 @@
 
 #include <VHAL.h>
 #include <VhalCheck.h>
-#include <Protocols/VUB/Storage.h>
+#include <Protocols/VUB/TimedRing.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
 

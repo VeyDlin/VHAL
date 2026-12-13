@@ -1,6 +1,6 @@
 #include "SimCheck.h"
 #include <Protocols/VUB/Blocks.h>
-#include <Protocols/VUB/Link/HidReport.h>
+#include <Protocols/VUB/Link/HidReportFrame.h>
 #include <Protocols/VUB/PC/HidLink.h>
 #include <Protocols/VUB/Receiver.h>
 #include <Utilities/DataTypes.h>

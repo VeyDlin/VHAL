@@ -11,10 +11,10 @@ Systems). A balanced set sums to zero. The block has no state and needs a PMSM i
 the three phases (dimensionless).
 
 ```cpp
-#include <Utilities/Math/Simulation/Sensors/CurrentSense.h>
+#include <Utilities/Math/Simulation/Sensors/CurrentSensor.h>
 
 void Run() {
-	Simulation::CurrentSense<double> sense;
+	Simulation::CurrentSensor<double> sense;
 	sense.SetOffsetA(0.002);
 	sense.SetOffsetB(-0.001);
 	sense.SetOffsetC(0.0);
@@ -27,7 +27,7 @@ void Run() {
 The measured phase currents (A) at the end of the last period.
 
 ```cpp
-Simulation::CurrentSense<double> sense;
+Simulation::CurrentSensor<double> sense;
 const double a = sense.PhaseA();
 const double b = sense.PhaseB();
 const double c = sense.PhaseC();

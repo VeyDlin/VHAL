@@ -6,7 +6,7 @@
 #include <Protocols/VUB/Requests/Commands.h>
 #include <Protocols/VUB/Requests/Concurrent.h>
 #include <Protocols/VUB/Requests/Handlers.h>
-#include <Protocols/VUB/Requests/Receiver.h>
+#include <Protocols/VUB/Requests/TransferReceiver.h>
 #include <Protocols/VUB/Requests/Sender.h>
 #include <Protocols/VUB/Requests/Ticket.h>
 #include <Protocols/VUB/Requests/Transfer.h>
