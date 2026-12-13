@@ -291,13 +291,15 @@ The size of 256 bytes is the largest packet that this receiver takes. A PUBLISH 
 
 ## Version 5.0
 
-The MQTT 5.0 packets are in `Common/Protocols/Network/Mqtt/Version5/`, in namespace `Mqtt::Version5`. They do not change the MQTT 3.1.1 headers, which still refuse `Version5` with `notSupported`. Part 1a of the 5.0 work, which is here, has the property codec, the reason codes and the connection packets: CONNECT, CONNACK, DISCONNECT and AUTH. PUBLISH, its acknowledgements, SUBSCRIBE and UNSUBSCRIBE come in part 1b, which is not yet written.
+The MQTT 5.0 packets are in `Common/Protocols/Network/Mqtt/Version5/`, in namespace `Mqtt::Version5`. They do not change the MQTT 3.1.1 headers, which still refuse `Version5` with `notSupported`. Part 1a of the 5.0 work has the property codec, the reason codes and the connection packets: CONNECT, CONNACK, DISCONNECT and AUTH. Part 1b, which is here too, has PUBLISH, its four acknowledgements, SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK. The client and the broker do not use the 5.0 packets yet.
 
 | File | Holds |
 |------|-------|
 | `ReasonCode.h` | `ReasonCode`, every reason code of section 2.4, and `IsReasonCodeAllowed`, which checks a code against the packets that may carry it |
 | `Properties.h` | `PropertyReader`, `PropertyWriter`, `PropertyCursor`, `UserPropertyView` and the property table of section 2.2.2.2 |
 | `ConnectPackets.h` | `ConnectPacket`, `WillMessage`, `ConnectAcknowledgePacket`, `DisconnectPacket`, `AuthenticationPacket`, and the 5.0 copies of `PingRequestPacket` and `PingResponsePacket` |
+| `PublishPackets.h` | `PublishPacket` with `EncodeHead`, `PublishResponsePacket` for PUBACK, PUBREC, PUBREL and PUBCOMP, and `SubscriptionIdentifierList` |
+| `SubscribePackets.h` | `SubscribePacket`, `SubscribeAcknowledgePacket`, `UnsubscribePacket`, `UnsubscribeAcknowledgePacket`, `SubscriptionOptions`, `Subscription`, `SubscriptionList`, `TopicFilterList`, and `ParseSharedSubscriptionFilter` |
 
 **Status of a fault.** A body with the wrong layout, a property the packet does not allow, a value that does not fit its type, or a string that is not valid UTF-8 is a Malformed Packet, which `Decode` returns as `invalidData`. A body that parses but breaks a MUST is a Protocol Error, which `Decode` returns as `protocolError`. A CONNECT whose protocol level is not 5 is `notSupported`, so that the server can answer with code 0x84. `Encode` returns `invalidData` for a field that `Decode` would refuse, and it writes nothing.
 
@@ -323,6 +325,23 @@ The MQTT 5.0 packets are in `Common/Protocols/Network/Mqtt/Version5/`, in namesp
 - CONNACK with Session Present 1 needs the reason code 0x00 (MQTT-3.2.2-6). The reserved acknowledge flags are 0 (MQTT-3.2.2-1).
 - A Will Topic with a wildcard is a Protocol Error, because the will is published as a PUBLISH and a Topic Name has no wildcard (MQTT-4.7.0-1).
 - DISCONNECT and AUTH have short forms. A DISCONNECT with the Remaining Length of 0 is Normal disconnection with no properties, and one with Remaining Length 1 is the reason code alone. An AUTH with Remaining Length 0 is Success with no properties. An AUTH of one byte is `invalidData`, since section 3.15.2 has no form for it.
+
+**The PUBLISH packet.** `PublishPacket` has the DUP, QoS and RETAIN flags, the topic, the Packet Identifier, and each property of section 3.3.2.3 as a typed field: `payloadFormatIndicator`, `messageExpiryInterval`, `topicAlias`, `responseTopic`, `correlationData`, `subscriptionIdentifiers`, `contentType` and `userProperties`. The payload is a view. The topic may be empty when a Topic Alias is present (section 3.3.2.3.4). `EncodeHead` writes everything but the payload, and its Remaining Length counts the payload, as the 3.1.1 packet does. Each rule has the status that the spec gives:
+
+- A QoS of 3 is a Malformed Packet (MQTT-3.3.1-4), `invalidData`. DUP 1 with QoS 0 is a Protocol Error (MQTT-3.3.1-2), `protocolError`.
+- A Topic Name with a wildcard is a Protocol Error (MQTT-3.3.2-2). An empty Topic Name with no Topic Alias is a Protocol Error (section 3.3.2.3.4).
+- A Topic Alias of 0 is a Protocol Error (MQTT-3.3.2-8), and so is a Response Topic with a wildcard (MQTT-3.3.2-14). A Packet Identifier of 0 at QoS above 0 is a Protocol Error (MQTT-2.3.1-1).
+- The Subscription Identifiers repeat, one for each subscription that matched. Each is 1 to 268,435,455 (section 3.3.2.3.8), and a value of 0 is a Protocol Error. `SubscriptionIdentifierList` iterates them, both for a list to send and for a decoded one.
+
+**The acknowledgements.** `PublishResponsePacket` is one struct for PUBACK, PUBREC, PUBREL and PUBCOMP, and its `type` says which. Each one has the Packet Identifier, a Reason Code, the Reason String and the User Properties. A Reason Code that the packet may not carry is a Protocol Error when decoded (sections 3.4.2.1 to 3.7.2.1), and `Encode` refuses it with `invalidData`. PUBREL has the fixed header flags 0010, and any other flags are a Malformed Packet (MQTT-3.6.1-1).
+
+**The short forms.** Remaining Length 2 is the Packet Identifier with the Reason Code 0x00 and no properties (sections 3.4.2.1 and 3.4.2.2.1, and the same for the others). Remaining Length 3 is the Packet Identifier and a Reason Code with no properties, and `Decode` reads both. `Encode` writes the Remaining Length 2 form whenever the reason is Success and there are no properties. Any other packet is written with its Property Length, even when that length is 0.
+
+**The subscription options and the shared subscriptions.** `SubscriptionOptions` holds the Maximum QoS, No Local, Retain As Published and `RetainHandling`, and `GetByte` and `FromByte` convert them to and from the options byte (section 3.8.3.1). A `Subscription` is a Topic Filter with its options, and `SubscriptionList` iterates the entries of a SUBSCRIBE as views. `SubscribePacket::Decode` refuses the flags other than 0010 and a Packet Identifier of 0 with `invalidData` and `protocolError` (MQTT-3.8.1-1 and MQTT-2.3.1-1). A reserved bit of the options byte is a Malformed Packet (MQTT-3.8.3-5). A Maximum QoS of 3 and a Retain Handling of 3 are Protocol Errors (section 3.8.3.1). So is No Local on a Shared Subscription (MQTT-3.8.3-4), and so is a payload with no entry (MQTT-3.8.3-2). A Topic Filter that is not valid is a Protocol Error, as the `Topic` rules give it.
+
+`ParseSharedSubscriptionFilter` recognises `$share/{ShareName}/{filter}` (section 4.8.2). A filter that does not start with `$share/` is an ordinary filter, and the result holds nothing. For a shared filter the ShareName must be at least one character and must not contain `/`, `+` or `#` (MQTT-4.8.2-1 and MQTT-4.8.2-2), and the inner filter must be a valid Topic Filter. Otherwise the result is `protocolError`. The packets only parse shared subscriptions. Delivery to one subscriber at a time is the broker's part.
+
+**SUBACK, UNSUBSCRIBE and UNSUBACK.** `SubscribeAcknowledgePacket` carries one Reason Code for each Topic Filter, in order, and each code must be one that SUBACK may carry (section 3.9.3, Table 3-8). `UnsubscribePacket` carries the User Properties and at least one filter (MQTT-3.10.3-2), and an UNSUBSCRIBE with no payload is a Protocol Error. `UnsubscribeAcknowledgePacket` carries one Reason Code for each filter, each one that UNSUBACK may carry (section 3.11.3). The codes of the acknowledgements are views over the payload, so a decoded packet points into its buffer.
 
 `PingRequestPacket` and `PingResponsePacket` are copies of the 3.1.1 packets, without the protocol version. MQTT 5.0 does not change them, and the 3.1.1 headers are not changed.
 
@@ -365,6 +384,62 @@ bool EncodeConnectThenDecodeAcknowledge(std::span<uint8> buffer) {
 
 `Encode` writes the bytes into `buffer`, and the 5.0 CONNECT is one packet with the Property Length before the properties, as section 3.1.2.11 requires. The decoded fields are views into `acknowledgeBytes`, so the bytes must stay valid while the packet is used.
 
+The example encodes a 5.0 PUBLISH with a Topic Alias and a User Property, then decodes a SUBSCRIBE with two entries from the bytes that section 3.8 gives.
+
+```cpp
+#include <Protocols/Network/Mqtt/Data.h>
+#include <Protocols/Network/Mqtt/Version5/PublishPackets.h>
+#include <Protocols/Network/Mqtt/Version5/SubscribePackets.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+// Encodes a 5.0 PUBLISH into buffer, with the topic "sensor/temp" sent as Topic Alias 3 and one User Property. Then decodes a SUBSCRIBE of two
+// entries. Returns true when the PUBLISH encodes, and the SUBSCRIBE decodes with its two entries.
+bool PublishWithAliasThenDecodeSubscribe(std::span<uint8> buffer) {
+	// The payload and the User Property have static storage, so the views in the packet stay valid while it is encoded.
+	static constexpr std::array<uint8, 2> payloadBytes = { 'o', 'k' };
+	static constexpr std::array<uint8, 7> userPropertyBytes = { 0x26U, 0x00U, 0x01U, 'k', 0x00U, 0x01U, 'v' };
+
+	Mqtt::Version5::PublishPacket publish;
+	publish.topic = "sensor/temp";
+	publish.topicAlias = 3U;
+	publish.userProperties = Mqtt::Version5::UserPropertyView(std::span<const uint8>(userPropertyBytes));
+	publish.payload = payloadBytes;
+
+	Mqtt::Writer writer(buffer);
+	if (publish.Encode(writer) != ResultStatus::ok) {
+		return false;
+	}
+
+	// SUBSCRIBE: the fixed header 0x82 and Remaining Length 15, then the Packet Identifier 1, an empty Property Length, and the two entries
+	// "a/b" with QoS 1 and "c/#" with QoS 2. Decode takes the flags and the body, which is the bytes after the fixed header.
+	static constexpr std::array<uint8, 17> subscribeBytes = {
+		0x82U, 0x0FU, 0x00U, 0x01U, 0x00U,
+		0x00U, 0x03U, 'a', '/', 'b', 0x01U,
+		0x00U, 0x03U, 'c', '/', '#', 0x02U
+	};
+	std::span<const uint8> body = std::span<const uint8>(subscribeBytes).subspan(2U);
+	Result<Mqtt::Version5::SubscribePacket> subscribe = Mqtt::Version5::SubscribePacket::Decode(0x02U, body);
+	if (subscribe.IsErr()) {
+		return false;
+	}
+
+	std::size_t entries = 0U;
+	for (Mqtt::Version5::Subscription subscription : subscribe.Value().subscriptions) {
+		static_cast<void>(subscription);
+		entries++;
+	}
+
+	return entries == 2U;
+}
+```
+
+The PUBLISH sends the topic with the alias, so the receiver maps alias 3 to "sensor/temp". A later PUBLISH may send an empty topic with the same alias. The Remaining Length of the PUBLISH counts its payload, and `EncodeHead` writes the bytes before the payload, for a payload that is sent in pieces.
+
 ## Tests
 
 `./test.cmd Mqtt` runs these tests of the packets and the topic rules:
@@ -375,6 +450,8 @@ bool EncodeConnectThenDecodeAcknowledge(std::span<uint8> buffer) {
 - `TestConnectPacket.cpp`: the byte-exact encodings of CONNECT and CONNACK, each rule of the connect flags and the payload with its own failing case, a body cut short at every length, a trailing byte, and the empty packets.
 - `TestVersion5Properties.cpp`: each property data type written and read byte for byte, the Variable Byte Integer at its boundaries and the forms that are refused, the validation of a block by packet, the repeats, the cursors, the User Property view and the writer's refusals.
 - `TestVersion5ConnectPackets.cpp`: the full 5.0 CONNECT, CONNACK, DISCONNECT and AUTH byte for byte and back, the short forms, each value rule with its status, a body cut at every length, the Encode refusals, the reason codes of each packet, and PINGREQ and PINGRESP.
+- `TestVersion5PublishPackets.cpp`: the 5.0 PUBLISH with every field byte for byte and back, EncodeHead followed by the payload, the empty topic with a Topic Alias, each PUBLISH rule with its status, a body cut in its variable header, the four acknowledgements in their short and full forms, their reason codes, the PUBREL flags, and the refusals of Encode.
+- `TestVersion5SubscribePackets.cpp`: the 5.0 SUBSCRIBE with every field byte for byte and back, each Subscription Option byte, each SUBSCRIBE and UNSUBSCRIBE rule with its status, the shared subscription filter and its share name, the empty payloads, the SUBACK and UNSUBACK reason codes, and a body cut in UNSUBACK.
 - `TestPublishPacket.cpp`: the byte-exact encodings at each QoS, `EncodeHead` followed by the payload, the round trips over every combination of QoS, RETAIN and DUP, each rule of PUBLISH, and the four acknowledgements.
 - `TestSubscribePacket.cpp`: the examples of SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK in both directions, the lists, each rule in `Decode` and `Encode`, and a body cut short at every length.
 - `TestPacketReceiver.cpp`: a packet split at every byte, several packets in one chunk, the size limit at the buffer size and one byte over it, the refusal of a bad fixed header, timeouts, a peer close in the middle of a packet, `Reset` after an error, and `Receive` while a packet is held.
