@@ -1,4 +1,5 @@
 #pragma once
+#include <DemoProducts.h>
 #include <LogDownloadProtocol.h>
 #include <SensorRecord.h>
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
@@ -113,6 +114,8 @@ namespace DemoLogDownload {
 		// the request returns.
 		std::array<uint8, LogDownloadProtocol::InfoSize> answer{};
 		std::array<uint8, LogDownloadProtocol::ReadRequestBytes> requestData{};
+		// The bulk OUT endpoint is closed while a stream runs, so the IN chain of the USB adapter can arm (see UsbDeviceAdapterNRF52.h).
+		bool outClosedForStream = false;
 
 
 	public:
@@ -275,6 +278,7 @@ namespace DemoLogDownload {
 
 	protected:
 		ResultStatus OnControlRequest(const UsbSetupPacket& setup, UsbDeviceContext& context) override {
+			ReopenOutAfterStream(context);
 			if (setup.type != UsbRequestType::Vendor || setup.recipient != UsbRecipient::Interface) {
 				return ResultStatus::notSupported;
 			}
@@ -325,7 +329,7 @@ namespace DemoLogDownload {
 		}
 
 
-		ResultStatus OnControlDataReceived(const UsbSetupPacket& setup, std::span<const uint8> data, UsbDeviceContext&) override {
+		ResultStatus OnControlDataReceived(const UsbSetupPacket& setup, std::span<const uint8> data, UsbDeviceContext& context) override {
 			if (setup.request == static_cast<uint8>(LogDownloadProtocol::Request::StartFill)) {
 				if (data.size() != LogDownloadProtocol::FillRequestBytes) {
 					return ResultStatus::invalidParameter;
@@ -339,7 +343,12 @@ namespace DemoLogDownload {
 					return ResultStatus::invalidParameter;
 				}
 
-				return StartReadRequest(GetLittleEndian32(data, 0), GetLittleEndian32(data, 4), GetLittleEndian32(data, 8));
+				ResultStatus status = StartReadRequest(GetLittleEndian32(data, 0), GetLittleEndian32(data, 4), GetLittleEndian32(data, 8));
+				if (status == ResultStatus::ok) {
+					CloseOutForStream(context);
+				}
+
+				return status;
 			}
 
 			return ResultStatus::notSupported;
@@ -471,6 +480,31 @@ namespace DemoLogDownload {
 			fillAbortRequested = false;
 			System::CriticalSection(false);
 			return ResultStatus::ok;
+		}
+
+
+		// Closes the bulk OUT endpoint for the stream. The requests are control transfers, and no consumer is set, so this function never takes
+		// bulk OUT data: closing the endpoint stops it from taking any while the stream runs.
+		void CloseOutForStream(UsbDeviceContext& context) {
+			if (context.CloseEndpoint(DemoProducts::LogDownloadBulkOutAddress) == ResultStatus::ok) {
+				outClosedForStream = true;
+			}
+		}
+
+
+		// Reopens the bulk OUT endpoint as a single-buffered bulk endpoint. It runs at the next control request after the stream.
+		void ReopenOutAfterStream(UsbDeviceContext& context) {
+			if (!outClosedForStream) {
+				return;
+			}
+
+			outClosedForStream = false;
+			UsbDeviceAdapter::EndpointConfig config;
+			config.address = DemoProducts::LogDownloadBulkOutAddress;
+			config.type = UsbEndpointType::Bulk;
+			config.maxPacketSize = LogDownloadProtocol::BulkPacketSize;
+			config.doubleBuffer = false;
+			static_cast<void>(context.OpenEndpoint(config));
 		}
 
 

@@ -168,9 +168,10 @@ vhal_target(NRF52840LogDownload
         ${RECORD_LOG_TOOL_COMMON_DIR}
 )
 
-# VHAL_LOG_DOWNLOAD selects the log download in Application.cpp.
+# VHAL_LOG_DOWNLOAD selects the log download in Application.cpp. Its IN packets use the PPI chain of the USB adapter too.
 target_compile_definitions(NRF52840LogDownload PRIVATE
     VHAL_LOG_DOWNLOAD
+    VHAL_NRF52_USBD_PPI_CHAIN
 )
 
 target_link_options(NRF52840LogDownload PRIVATE -Wl,--no-warn-rwx-segments)
