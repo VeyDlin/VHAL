@@ -59,6 +59,16 @@ constexpr uint32 adcSamplingTimeNs = 10000U;
 constexpr uint32 adcReferenceMv = 600U;
 constexpr uint32 oversampleReadCount = 256U;
 //
+// SAADC: VDDH. In the high-voltage mode, VDD comes from VDDH through the REG0 regulator, so VDDH is at or above VDD; on USB it is near
+// the 5 V bus. The top of the band is 5.5 V, the VDDH maximum in Nordic's nRF52833 recommended operating conditions
+// (https://infocenter.nordicsemi.com/topic/ps_nrf52833/recommended_op_conditions.html); the nRF52840 table was not checked.
+constexpr uint32 vddhBandHighMv = 5500U;
+//
+// SAADC: the 256x oversampled read takes 256 conversions, so it must take at least 100 times as long as one bypass read. The mean of
+// 256 reads must be within 4 codes of the bypass mean: both read the same supply.
+constexpr uint32 oversampleMinimumTimeRatio = 100U;
+constexpr uint32 oversampleCodeTolerance = 4U;
+//
 // POWER: the sleep is 100 ms, and the check accepts up to 110 ms (the tick is 1 ms, so the wake granularity is 1 ms).
 constexpr uint32 sleepMs = 100U;
 constexpr uint32 sleepToleranceMs = 10U;
@@ -154,10 +164,12 @@ ResultStatus ConfigureAndRead(uint8 channel, AAdc::ChannelSettings settings, uin
 }
 
 
-// SAADC: reads oversampleReadCount samples of the configured channel, and returns the spread between the largest and smallest code.
-ResultStatus MeasureSpread(uint32& spread) {
+// SAADC: reads oversampleReadCount samples of the configured channel, and returns the spread between the largest and smallest code, and
+// their mean.
+ResultStatus MeasureSpread(uint32& spread, uint32& mean) {
 	uint16 minimum = 0xFFFFU;
 	uint16 maximum = 0U;
+	uint32 sum = 0U;
 	for (uint32 index = 0U; index < oversampleReadCount; index++) {
 		uint16 code = 0U;
 		ResultStatus status = adc.ReadArray(&code, 1U);
@@ -165,6 +177,7 @@ ResultStatus MeasureSpread(uint32& spread) {
 			return status;
 		}
 
+		sum += code;
 		if (code < minimum) {
 			minimum = code;
 		}
@@ -175,12 +188,23 @@ ResultStatus MeasureSpread(uint32& spread) {
 	}
 
 	spread = static_cast<uint32>(maximum - minimum);
+	mean = (sum + oversampleReadCount / 2U) / oversampleReadCount;
 	return ResultStatus::ok;
 }
 
 
-// SAADC: VDD and VDDHDIV5 at 12 bits with the 1/6 gain, which spans 0 to 3.6 V of the input. VDDHDIV5 is VDD divided by five, so its
-// millivolts are multiplied by five. The VDD band is checked on both. Then the oversampling spread is compared with the bypass spread.
+// SAADC: one read of the configured channel, timed on the DWT cycle counter.
+ResultStatus TimedRead(uint16& code, uint32& cycles) {
+	const uint32 startCycles = DWT->CYCCNT;
+	ResultStatus status = adc.ReadArray(&code, 1U);
+	cycles = DWT->CYCCNT - startCycles;
+	return status;
+}
+
+
+// SAADC: VDD and VDDHDIV5 at 12 bits with the 1/6 gain, which spans 0 to 3.6 V of the input. VDDHDIV5 is VDDH divided by five, so its
+// millivolts are multiplied by five. Then the oversampling: the 256x read must take the time of its 256 conversions and give the bypass
+// code. The spread over 256 reads is printed and must not grow; on a quiet supply both spreads can be 0.
 void RunAdcTests() {
 	Report("adc setparameters", adc.SetParameters(AAdc::Parameters{}) == ResultStatus::ok);
 	Report("adc calibration", adc.Calibration() == ResultStatus::ok);
@@ -200,41 +224,65 @@ void RunAdcTests() {
 	Report("adc read VDDHDIV5", status == ResultStatus::ok);
 	const uint32 dividerMv = SaadcConversion::MillivoltsFromCode(static_cast<int32>(dividerCode), 12U, sixthFraction, adcReferenceMv) * 5U;
 	Out() << "VDDHDIV5 x5 " << dividerMv << " mV" << Console::endl;
-	Report("adc VDDHDIV5 x5 in 3.0 to 3.5 V", dividerMv >= vddBandLowMv && dividerMv <= vddBandHighMv);
+	Report("adc VDDH at or above VDD and at most 5.5 V", dividerMv + oversampleCodeTolerance * 5U >= vddMv && dividerMv <= vddhBandHighMv);
 
-	// Spread without oversampling, then with 256x oversampling. The setting takes effect at the next configuration.
+	// Without oversampling, then with 256x oversampling. The setting takes effect at the next configuration.
 	uint32 bypassSpread = 0U;
 	uint32 oversampledSpread = 0U;
+	uint32 bypassMean = 0U;
+	uint32 oversampledMean = 0U;
+	uint16 bypassCode = 0U;
+	uint16 oversampledCode = 0U;
+	uint32 bypassCycles = 0U;
+	uint32 oversampledCycles = 0U;
 	adc.SetOversample(AAdc::Oversample::Bypass);
 	status = ConfigureAndRead(8U, sixthGain, vddCode);
 	if (status == ResultStatus::ok) {
-		status = MeasureSpread(bypassSpread);
+		status = TimedRead(bypassCode, bypassCycles);
 	}
 
-	Report("adc bypass spread over 256 samples", status == ResultStatus::ok);
+	if (status == ResultStatus::ok) {
+		status = MeasureSpread(bypassSpread, bypassMean);
+	}
+
+	Report("adc bypass reads", status == ResultStatus::ok);
 
 	adc.SetOversample(AAdc::Oversample::Times256);
 	status = ConfigureAndRead(8U, sixthGain, vddCode);
 	if (status == ResultStatus::ok) {
-		status = MeasureSpread(oversampledSpread);
+		status = TimedRead(oversampledCode, oversampledCycles);
 	}
 
-	Report("adc 256x spread over 256 samples", status == ResultStatus::ok);
-	Out() << "spread bypass " << bypassSpread << " codes, 256x " << oversampledSpread << " codes" << Console::endl;
-	Report("adc oversampling reduces the spread", oversampledSpread < bypassSpread);
+	if (status == ResultStatus::ok) {
+		status = MeasureSpread(oversampledSpread, oversampledMean);
+	}
+
+	Report("adc 256x reads", status == ResultStatus::ok);
+	Out() << "bypass: one read " << bypassCode << " in " << bypassCycles << " cycles, mean " << bypassMean << ", spread " << bypassSpread
+		<< "; 256x: one read " << oversampledCode << " in " << oversampledCycles << " cycles, mean " << oversampledMean << ", spread "
+		<< oversampledSpread << Console::endl;
+	Report("adc 256x read takes its 256 conversions", oversampledCycles >= bypassCycles * oversampleMinimumTimeRatio);
+	const uint32 meanDistance = oversampledMean > bypassMean ? oversampledMean - bypassMean : bypassMean - oversampledMean;
+	Report("adc 256x mean matches the bypass mean", meanDistance <= oversampleCodeTolerance);
+	Report("adc 256x spread not above the bypass spread", oversampledSpread <= bypassSpread);
 
 	adc.Deinitialization();
 }
 
 
-// COMP: the comparator compares AIN1 with the internal 1.2 V reference. The probe pin is an output driven low, then high. The input buffer
-// is disconnected, so the pin is driven by this test only. The method is a loopback inside the chip: the GPIO output and the comparator
-// input are the same pin, and nothing is wired.
+// COMP: the probe pin as an input with its pull resistor down or up, and the input buffer disconnected.
+void PullProbe(bool high) {
+	const uint32 pull = high ? GPIO_PIN_CNF_PULL_Pullup : GPIO_PIN_CNF_PULL_Pulldown;
+	NRF_P0->PIN_CNF[probePin] = (GPIO_PIN_CNF_DIR_Input << GPIO_PIN_CNF_DIR_Pos) | (GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos) |
+		(pull << GPIO_PIN_CNF_PULL_Pos);
+}
+
+
+// COMP: the comparator compares AIN1 with the internal 1.2 V reference. Nothing is wired: the probe pin is pulled down, then up, by its
+// own pull resistor. A GPIO output does not reach the comparator: while the COMP selects the pin, the pin read 0 with its output set to 1
+// on the board, and with the COMP off the same pin followed its pull resistor.
 void RunCompTests() {
-	NRF_P0->PIN_CNF[probePin] = (GPIO_PIN_CNF_DIR_Output << GPIO_PIN_CNF_DIR_Pos) |
-		(GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos) |
-		(GPIO_PIN_CNF_PULL_Disabled << GPIO_PIN_CNF_PULL_Pos);
-	NRF_P0->OUTCLR = 1U << probePin;
+	PullProbe(false);
 
 	AComp::Parameters parameters;
 	parameters.inputPlus = AComp::inputPlusAin1;
@@ -243,11 +291,11 @@ void RunCompTests() {
 	parameters.outputBlankingSource = AComp::OutputBlankingSourceOption{ 0U };
 	Report("comp setparameters", comp.SetParameters(parameters) == ResultStatus::ok);
 
-	NRF_P0->OUTCLR = 1U << probePin;
+	PullProbe(false);
 	System::DelayMs(1U);
 	const bool levelWhenLow = comp.GetOutputLevel();
 
-	NRF_P0->OUTSET = 1U << probePin;
+	PullProbe(true);
 	System::DelayMs(1U);
 	const bool levelWhenHigh = comp.GetOutputLevel();
 
