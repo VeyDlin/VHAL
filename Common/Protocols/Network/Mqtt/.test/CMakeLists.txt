@@ -26,6 +26,7 @@ vhal_declared(Test*.cpp
   TestClientInstantiation.cpp
   TestClientVersion5Connect.cpp
   TestClientVersion5Publish.cpp
+  TestClientVersion5TopicAlias.cpp
   TestClientVersion5NoTopicAlias.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
@@ -297,6 +298,17 @@ vhal_test(TestClientVersion5Connect.cpp
 # PUBLISH with every property in order and its malformed properties, the SUBSCRIBE options byte for byte and their refusals, the resubscribe after a
 # reconnect with the options, and the UNSUBACK reason codes.
 vhal_test(TestClientVersion5Publish.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The MQTT 5.0 client's Topic Aliases (TopicAliases()) over FakeTransport and the simulated clock: the CONNECT with the Topic Alias Maximum, and without it
+# when the module is off; the inbound aliases, a topic that sets one, an empty topic that uses one, an unknown alias (0x82), an alias of 0 or above the
+# maximum (0x94), a topic longer than the table (0x97), and the table cleared on a reconnect; the outbound policy, define then use, the least recently
+# used redefinition, the server's maximum as the cap and zero as none, a long topic, QoS 1, a PUBLISH that does not fit the server's packet size, and the
+# resend after a reconnect with the full topic.
+vhal_test(TestClientVersion5TopicAlias.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

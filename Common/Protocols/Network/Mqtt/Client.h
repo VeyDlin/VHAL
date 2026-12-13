@@ -23,7 +23,8 @@
 // [[no_unique_address]] empty storage in a 3.1.1 client. The server's limits are enforced on what the client sends and on what it receives. A
 // refusal in CONNACK is a Connect that fails with the status of its Reason Code, and a server DISCONNECT closes the connection with its reason kept.
 // The PUBLISH properties, the properties of an incoming PUBLISH (with the subscription identifiers) and the SUBSCRIBE options are built, as the
-// Version 5.0 section of the wiki describes. The topic aliases and the enhanced authentication are not built yet.
+// Version 5.0 section of the wiki describes. The topic aliases are the module of TopicAliases() (ClientBuilder.h), and the enhanced authentication
+// is not built yet.
 //
 // The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
@@ -347,6 +348,14 @@ private:
 	static constexpr bool version5 = version == ProtocolVersion::Version5;
 	static constexpr std::size_t assignedIdentifierLength = settings.assignedIdentifierLength;
 
+	// The Topic Alias tables of TopicAliases() (ClientBuilder.h): the two counts, and the longest topic that an entry keeps. Each table is built only
+	// for MQTT 5.0, and every alias code is under an if constexpr on its flag, or constrained by it.
+	static constexpr std::size_t topicAliasInboundCount = settings.topicAliasInbound;
+	static constexpr std::size_t topicAliasOutboundCount = settings.topicAliasOutbound;
+	static constexpr std::size_t topicAliasMaxLength = settings.topicAliasMaxTopicLength;
+	static constexpr bool inboundAliasesBuilt = version5 && topicAliasInboundCount > 0U;
+	static constexpr bool outboundAliasesBuilt = version5 && topicAliasOutboundCount > 0U;
+
 	// The options that a slot keeps for the resubscribe of the reconnect module: the SubscribeOptions of a 5.0 client, and nothing under 3.1.1.
 	using SlotOptionsType = std::conditional_t<version5, SubscribeOptions, NoSlotOptions>;
 
@@ -359,6 +368,37 @@ private:
 		std::array<char, assignedIdentifierLength> bytes{};
 		std::size_t size = 0U;
 	};
+
+	// One entry of a Topic Alias table: the topic that the alias names, its length, and the stamp of its last use, which the outbound policy takes for the
+	// least recently used entry (ChooseOutboundAlias).
+	struct TopicAliasEntry {
+		std::array<char, topicAliasMaxLength> bytes{};
+		std::size_t size = 0U;
+		uint32 lastUse = 0U;
+	};
+
+
+	// The inbound table: one entry for each alias that the client accepts. Entry i is the topic of Topic Alias i + 1 (MQTT 5.0 section 3.3.2.3.4).
+	struct InboundAliasTable {
+		std::array<TopicAliasEntry, topicAliasInboundCount> entries{};
+	};
+
+
+	// The outbound table: one entry for each alias that the client may send, and the stamp that the next use takes.
+	struct OutboundAliasTable {
+		std::array<TopicAliasEntry, topicAliasOutboundCount> entries{};
+		uint32 useStamp = 0U;
+	};
+
+
+	// The result of the outbound policy for one PUBLISH (ChooseOutboundAlias): the alias (0 for none), whether the topic is sent with it, which is when
+	// the alias is new or redefined, and the index of the entry that holds the alias.
+	struct OutboundAliasChoice {
+		uint16 alias = 0U;
+		bool sendTopic = true;
+		std::size_t index = 0U;
+	};
+
 
 	// The transport the client drives. It is not owned: the caller keeps it for the life of the client.
 	TransportType& transport;
@@ -412,6 +452,11 @@ private:
 	[[no_unique_address]] Version5Field<AssignedIdentifier, version5> assignedIdentifier{};
 	// True while a close is the reply to a DISCONNECT of the server, which needs no DISCONNECT of the client (MQTT 5.0 section 3.14.4).
 	[[no_unique_address]] Version5Field<bool, version5> serverDisconnecting{};
+
+	// The Topic Alias tables of TopicAliases(). Each one is empty when its table is not built, and each is cleared on every connection: an alias belongs
+	// to the connection that defined it (MQTT-3.3.2-7).
+	[[no_unique_address]] Version5Field<InboundAliasTable, inboundAliasesBuilt> inboundAliases{};
+	[[no_unique_address]] Version5Field<OutboundAliasTable, outboundAliasesBuilt> outboundAliases{};
 
 
 public:
@@ -1167,6 +1212,15 @@ private:
 
 		receiver.Reset();
 		pingOutstanding = false;
+		// The Topic Aliases belong to one connection (MQTT-3.3.2-7), so both tables start empty on each connection.
+		if constexpr (inboundAliasesBuilt) {
+			inboundAliases.value = InboundAliasTable{};
+		}
+
+		if constexpr (outboundAliasesBuilt) {
+			outboundAliases.value = OutboundAliasTable{};
+		}
+
 		keepAliveSeconds = options.keepAliveSeconds;
 		connectionCleanSession = options.cleanSession;
 		// Under MQTT 5.0 the flag of a close is the Session Expiry Interval: the session ends with the connection when it is 0 (MQTT-3.1.2-23, section
@@ -1500,7 +1554,7 @@ private:
 	// The CONNECT of MQTT 5.0 (section 3.1.2.11). Clean Start is cleanSession. The Session Expiry Interval, Request Problem Information and Request Response
 	// Information are written only when they differ from their defaults, since the spec gives the defaults when they are absent. Receive Maximum is the
 	// capacity of the inbound QoS 2 table, or else the outbound in-flight count, and it is left out when QoS is not built. Maximum Packet Size is the
-	// receive buffer, and Topic Alias Maximum is left out (0) until the topic aliases are built.
+	// receive buffer, and Topic Alias Maximum is the inbound count of TopicAliases(), left out when the inbound table is not built (MQTT 5.0 section 3.1.2.11.5).
 	ResultStatus SendConnectVersion5(const ConnectOptions& options) requires version5 {
 		Version5::ConnectPacket packet;
 		packet.cleanStart = options.cleanSession;
@@ -1532,6 +1586,10 @@ private:
 		}
 
 		packet.maximumPacketSize = static_cast<uint32>(maxPacketSize);
+		if constexpr (inboundAliasesBuilt) {
+			packet.topicAliasMaximum = static_cast<uint16>(topicAliasInboundCount);
+		}
+
 		packet.userPropertyPairs = options.properties.userProperties;
 		if (options.will.has_value()) {
 			packet.will = ToVersion5Will(*options.will);
@@ -1884,6 +1942,10 @@ private:
 	// payload is written from the caller's span after the head, so it is not bounded by MaxPacketSize, as the 3.1.1 Publish is not. A failed write closes
 	// the connection in Send, as the 3.1.1 Publish does.
 	ResultStatus PublishVersion5(std::string_view topic, std::span<const uint8> payload, bool retain, const PublishProperties& properties) requires version5 {
+		if constexpr (outboundAliasesBuilt) {
+			return PublishVersion5WithAliases(topic, payload, retain, properties);
+		}
+
 		ResultStatus status = CheckServerRetain(retain);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -2737,17 +2799,31 @@ private:
 	}
 
 
-	// The PUBLISH of MQTT 5.0 from the server: the same checks, dispatch and PUBACK as HandlePublish of 3.1.1, on the 5.0 packet. This client sends
-	// Topic Alias Maximum 0, so any Topic Alias from the server is a Protocol Error: DISCONNECT 0x94 (MQTT 5.0 section 3.3.4).
+	// The PUBLISH of MQTT 5.0 from the server: the same checks, dispatch and PUBACK as HandlePublish of 3.1.1, on the 5.0 packet. Without the inbound
+	// table this client sends Topic Alias Maximum 0, so any Topic Alias from the server is a Protocol Error: DISCONNECT 0x94 (MQTT 5.0 section 3.3.4).
 	ResultStatus HandlePublishVersion5(const Packet& packet) requires version5 {
-		if (Version5::PublishPacket::ReadTopicAlias(packet.header.flags, packet.body).has_value()) {
-			SendDisconnectPacket(Version5::ReasonCode::TopicAliasInvalid);
-			return CloseConnection(ReasonStatus(static_cast<uint8>(Version5::ReasonCode::TopicAliasInvalid)));
+		if constexpr (inboundAliasesBuilt) {
+			ResultStatus aliasStatus = CheckInboundAliasRange(packet);
+			if (aliasStatus != ResultStatus::ok) {
+				return aliasStatus;
+			}
+		} else {
+			if (Version5::PublishPacket::ReadTopicAlias(packet.header.flags, packet.body).has_value()) {
+				SendDisconnectPacket(Version5::ReasonCode::TopicAliasInvalid);
+				return CloseConnection(ReasonStatus(static_cast<uint8>(Version5::ReasonCode::TopicAliasInvalid)));
+			}
 		}
 
 		Result<Version5::PublishPacket> publish5 = Version5::PublishPacket::Decode(packet.header.flags, packet.body);
 		if (publish5.IsErr()) {
 			return CloseConnection(publish5.Error());
+		}
+
+		if constexpr (inboundAliasesBuilt) {
+			ResultStatus resolved = ResolveInboundAlias(publish5.Value());
+			if (resolved != ResultStatus::ok) {
+				return resolved;
+			}
 		}
 
 		const Version5::PublishPacket& received = publish5.Value();
@@ -2777,6 +2853,56 @@ private:
 			}
 		}
 
+		return ResultStatus::ok;
+	}
+
+
+	// The Topic Alias range of an inbound PUBLISH (MQTT 5.0 section 3.3.4): an alias of 0, or above the Topic Alias Maximum that this client sent in
+	// CONNECT, is a Protocol Error that the receiver answers with DISCONNECT 0x94 (Topic Alias invalid), and the connection closes (MQTT-3.3.2-10, and
+	// section 4.13). It is checked before Decode, which refuses a zero alias with protocolError: the 0x94 is the code for both. Without TopicAliases() the
+	// alias is not checked here, and an alias from the server is not refused (see the wiki).
+	ResultStatus CheckInboundAliasRange(const Packet& packet) requires inboundAliasesBuilt {
+		std::optional<uint16> alias = Version5::PublishPacket::ReadTopicAlias(packet.header.flags, packet.body);
+		if (!alias.has_value()) {
+			return ResultStatus::ok;
+		}
+
+		std::size_t value = static_cast<std::size_t>(*alias);
+		if (value == 0U || value > topicAliasInboundCount) {
+			SendDisconnectPacket(Version5::ReasonCode::TopicAliasInvalid);
+			return CloseConnection(ReasonStatus(static_cast<uint8>(Version5::ReasonCode::TopicAliasInvalid)));
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// The Topic of an inbound PUBLISH with a Topic Alias, once its range is checked (MQTT 5.0 section 3.3.2.3.4 and the rules of section 3.3.4). A PUBLISH
+	// with a topic sets the alias to that topic, and a later one with the alias redefines it (MQTT-3.3.2-10). A PUBLISH with an empty topic takes the topic
+	// of its alias, and an alias that has none yet is a Protocol Error (0x82, sent by CloseConnection). A topic longer than the table entry cannot be
+	// kept, so the client refuses the PUBLISH with DISCONNECT 0x97 (Quota exceeded), which is an implementation limit (section 2.4), and delivers nothing.
+	ResultStatus ResolveInboundAlias(Version5::PublishPacket& received) requires inboundAliasesBuilt {
+		if (!received.topicAlias.has_value()) {
+			return ResultStatus::ok;
+		}
+
+		TopicAliasEntry& entry = inboundAliases.value.entries[static_cast<std::size_t>(*received.topicAlias) - 1U];
+		if (!received.topic.empty()) {
+			if (received.topic.size() > topicAliasMaxLength) {
+				SendDisconnectPacket(Version5::ReasonCode::QuotaExceeded);
+				return CloseConnection(ResultStatus::outOfRange);
+			}
+
+			std::copy(received.topic.begin(), received.topic.end(), entry.bytes.begin());
+			entry.size = received.topic.size();
+			return ResultStatus::ok;
+		}
+
+		if (entry.size == 0U) {
+			return CloseConnection(ResultStatus::protocolError);
+		}
+
+		received.topic = std::string_view(entry.bytes.data(), entry.size);
 		return ResultStatus::ok;
 	}
 
@@ -3095,6 +3221,10 @@ private:
 	// That run is the tail of the packet in the send buffer, so the store copies it from there. Nothing is written to the transport before AddOutbound.
 	Result<uint16> PublishInFlightVersion5(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality,
 		const PublishProperties& properties) requires version5 {
+		if constexpr (outboundAliasesBuilt) {
+			return PublishInFlightWithAliasesVersion5(topic, payload, retain, quality, properties);
+		}
+
 		ResultStatus windowStatus = CheckInFlightWindow();
 		if (windowStatus != ResultStatus::ok) {
 			return windowStatus;
@@ -3133,6 +3263,186 @@ private:
 			return status;
 		}
 
+		status = Transmit(std::span<const uint8>(sendBuffer.data(), headSize));
+		if (status == ResultStatus::ok && !payload.empty()) {
+			status = Transmit(payload);
+		}
+
+		if (status != ResultStatus::ok) {
+			sessionStore.RemoveOutbound(identifier);
+			return CloseConnection(status);
+		}
+
+		return identifier;
+	}
+
+
+	// The automatic policy of the outbound Topic Aliases (MQTT 5.0 section 3.3.2.3.4), for one PUBLISH and the table as it stands. The server takes the
+	// first min(the outbound count, its Topic Alias Maximum) aliases (MQTT-3.3.2-9), and no alias when that is 0. A topic in the table is sent as its
+	// alias with an empty topic. Otherwise a free alias takes the topic, and when none is free the least recently used one is redefined with it, which
+	// section 3.3.2.3.4 allows. A topic longer than the entries, and an empty topic, carry no alias. Nothing is changed here: CommitOutboundAlias records
+	// the choice once the PUBLISH fits the buffer and the server's maximum.
+	OutboundAliasChoice ChooseOutboundAlias(std::string_view topic) const requires outboundAliasesBuilt {
+		OutboundAliasChoice choice;
+		if (topic.empty() || topic.size() > topicAliasMaxLength) {
+			return choice;
+		}
+
+		std::size_t usable = std::min(topicAliasOutboundCount, static_cast<std::size_t>(serverLimits.value.topicAliasMaximum));
+		if (usable == 0U) {
+			return choice;
+		}
+
+		const std::array<TopicAliasEntry, topicAliasOutboundCount>& entries = outboundAliases.value.entries;
+		for (std::size_t index = 0U; index < usable; index++) {
+			if (std::string_view(entries[index].bytes.data(), entries[index].size) == topic) {
+				choice.alias = static_cast<uint16>(index + 1U);
+				choice.sendTopic = false;
+				choice.index = index;
+				return choice;
+			}
+		}
+
+		for (std::size_t index = 0U; index < usable; index++) {
+			if (entries[index].size == 0U) {
+				choice.alias = static_cast<uint16>(index + 1U);
+				choice.index = index;
+				return choice;
+			}
+		}
+
+		// The table is full, so the entry whose last use is the oldest is redefined. The age is the wrap-safe difference of the stamps.
+		std::size_t oldest = 0U;
+		uint32 oldestAge = 0U;
+		for (std::size_t index = 0U; index < usable; index++) {
+			uint32 age = outboundAliases.value.useStamp - entries[index].lastUse;
+			if (age > oldestAge) {
+				oldestAge = age;
+				oldest = index;
+			}
+		}
+
+		choice.alias = static_cast<uint16>(oldest + 1U);
+		choice.index = oldest;
+		return choice;
+	}
+
+
+	// Records the choice of ChooseOutboundAlias once its PUBLISH is going out: the entry takes the topic when the alias is new or redefined, and its last use
+	// becomes the next stamp. A choice with no alias changes nothing.
+	void CommitOutboundAlias(const OutboundAliasChoice& choice, std::string_view topic) requires outboundAliasesBuilt {
+		if (choice.alias == 0U) {
+			return;
+		}
+
+		outboundAliases.value.useStamp++;
+		TopicAliasEntry& entry = outboundAliases.value.entries[choice.index];
+		entry.lastUse = outboundAliases.value.useStamp;
+		if (choice.sendTopic) {
+			std::copy(topic.begin(), topic.end(), entry.bytes.begin());
+			entry.size = topic.size();
+		}
+	}
+
+
+	// The PUBLISH of MQTT 5.0 that a choice sends: the topic is empty when the alias is in use, and the Topic Alias property is the alias. The other fields
+	// are those of MakeVersion5Publish.
+	static Version5::PublishPacket MakeAliasedPublish(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality,
+		uint16 identifier, const PublishProperties& properties, const OutboundAliasChoice& choice) requires outboundAliasesBuilt {
+		Version5::PublishPacket packet = MakeVersion5Publish(choice.sendTopic ? topic : std::string_view(), payload, retain, quality, identifier, properties);
+		if (choice.alias != 0U) {
+			packet.topicAlias = choice.alias;
+		}
+
+		return packet;
+	}
+
+
+	// The QoS 0 PUBLISH of MQTT 5.0 with the outbound aliases: the policy, then the steps of PublishVersion5. The alias is recorded only when the head fits the
+	// send buffer and the whole packet fits the server's Maximum Packet Size (MQTT-3.2.2-15), so a refused PUBLISH records nothing.
+	ResultStatus PublishVersion5WithAliases(std::string_view topic, std::span<const uint8> payload, bool retain, const PublishProperties& properties)
+		requires outboundAliasesBuilt {
+		ResultStatus status = CheckServerRetain(retain);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		OutboundAliasChoice choice = ChooseOutboundAlias(topic);
+		Version5::PublishPacket packet = MakeAliasedPublish(topic, payload, retain, QualityOfService::AtMostOnce, 0U, properties, choice);
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		status = packet.EncodeHead(writer);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		std::size_t headSize = writer.GetSize();
+		status = CheckServerPacketSize(headSize + payload.size());
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		CommitOutboundAlias(choice, topic);
+		status = Send(std::span<const uint8>(sendBuffer.data(), headSize));
+		if (status != ResultStatus::ok || payload.empty()) {
+			return status;
+		}
+
+		return Send(payload);
+	}
+
+
+	// The QoS 1 or QoS 2 PUBLISH of MQTT 5.0 with the outbound aliases (see PublishInFlightVersion5, which it replaces under the aliases). The stored form is
+	// the PUBLISH without its alias: an alias belongs to one connection, and a resend sends the full topic (ResendPublishVersion5). So the property block of
+	// the PUBLISH without the alias goes into the store first, and then the PUBLISH with its alias is built and checked. It is sent only when it fits, and a
+	// refused PUBLISH leaves no entry and takes no identifier.
+	Result<uint16> PublishInFlightWithAliasesVersion5(std::string_view topic, std::span<const uint8> payload, bool retain, QualityOfService quality,
+		const PublishProperties& properties) requires outboundAliasesBuilt {
+		ResultStatus windowStatus = CheckInFlightWindow();
+		if (windowStatus != ResultStatus::ok) {
+			return windowStatus;
+		}
+
+		uint16 previousIdentifier = nextPacketIdentifier;
+		uint16 identifier = TakePacketIdentifier();
+		OutboundAliasChoice choice = ChooseOutboundAlias(topic);
+		Version5::PublishPacket stored = MakeVersion5Publish(topic, payload, retain, quality, identifier, properties);
+		Writer storedWriter{ std::span<uint8>(sendBuffer) };
+		ResultStatus status = stored.EncodeHead(storedWriter);
+		if (status != ResultStatus::ok) {
+			nextPacketIdentifier = previousIdentifier;
+			return status;
+		}
+
+		const std::size_t storedHeadSize = storedWriter.GetSize();
+		const std::span<const uint8> propertyBlock(sendBuffer.data() + storedHeadSize - stored.GetPropertyBlockSize(), stored.GetPropertyBlockSize());
+		OutboundEntry entry;
+		entry.packetIdentifier = identifier;
+		entry.quality = quality;
+		entry.state = quality == QualityOfService::ExactlyOnce ? OutboundState::AwaitingReceived : OutboundState::AwaitingAcknowledge;
+		entry.retain = retain;
+		entry.topic = topic;
+		entry.payload = payload;
+		status = sessionStore.AddOutboundWithProperties(entry, propertyBlock);
+		if (status != ResultStatus::ok) {
+			nextPacketIdentifier = previousIdentifier;
+			return status;
+		}
+
+		Version5::PublishPacket packet = MakeAliasedPublish(topic, payload, retain, quality, identifier, properties, choice);
+		Writer writer{ std::span<uint8>(sendBuffer) };
+		status = packet.EncodeHead(writer);
+		std::size_t headSize = writer.GetSize();
+		if (status == ResultStatus::ok) {
+			status = CheckServerPacketSize(headSize + payload.size());
+		}
+
+		if (status != ResultStatus::ok) {
+			sessionStore.RemoveOutbound(identifier);
+			nextPacketIdentifier = previousIdentifier;
+			return status;
+		}
+
+		CommitOutboundAlias(choice, topic);
 		status = Transmit(std::span<const uint8>(sendBuffer.data(), headSize));
 		if (status == ResultStatus::ok && !payload.empty()) {
 			status = Transmit(payload);

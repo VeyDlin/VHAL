@@ -6,6 +6,7 @@
 //   SIZE_RECONNECT      1: Reconnect(), with its connection handler.
 //   SIZE_PROPERTIES     1: the quality publish carries the PUBLISH properties (a payload format indicator, a message expiry, a content type, a response
 //                          topic and correlation data). It needs SIZE_QUALITY above 0.
+//   SIZE_TOPIC_ALIAS    1: TopicAliases(4, 4), so the CONNECT carries Topic Alias Maximum 4, and the publish takes the outbound aliases.
 #include "SizeWire.h"
 #include <Protocols/Network/Mqtt/Client.h>
 #include <Protocols/Network/Mqtt/ClientBuilder.h>
@@ -32,6 +33,10 @@
 
 #ifndef SIZE_PROPERTIES
 #define SIZE_PROPERTIES 0
+#endif
+
+#ifndef SIZE_TOPIC_ALIAS
+#define SIZE_TOPIC_ALIAS 0
 #endif
 
 
@@ -61,6 +66,12 @@
 #define SIZE_RECONNECT_CALL
 #endif
 
+#if SIZE_TOPIC_ALIAS
+#define SIZE_TOPIC_ALIAS_CALL .TopicAliases(4U, 4U)
+#else
+#define SIZE_TOPIC_ALIAS_CALL
+#endif
+
 
 using SizeClient = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
@@ -70,7 +81,8 @@ using SizeClient = Mqtt::Client<+[] {
 		SIZE_SUBSCRIPTIONS_CALL
 		SIZE_QUALITY_CALL
 		SIZE_STORE_CALL
-		SIZE_RECONNECT_CALL;
+		SIZE_RECONNECT_CALL
+		SIZE_TOPIC_ALIAS_CALL;
 }>;
 
 
