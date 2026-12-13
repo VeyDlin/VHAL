@@ -1,6 +1,7 @@
 #include <Progress.h>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <string>
 
 
@@ -41,6 +42,17 @@ void ExpectNumber(std::uint64_t actual, std::uint64_t expected, const char* expr
 
 #define PL_TEXT(actual, expected) ExpectText((actual), (expected), #actual, __LINE__)
 #define PL_NUMBER(actual, expected) ExpectNumber(static_cast<std::uint64_t>(actual), static_cast<std::uint64_t>(expected), #actual, __LINE__)
+
+
+void ExpectTrue(bool condition, const char* expression, int line) {
+	if (!condition) {
+		failureCount++;
+		std::fprintf(stderr, "line %d: %s is false\n", line, expression);
+	}
+}
+
+
+#define PL_TRUE(condition) ExpectTrue((condition), #condition, __LINE__)
 
 
 // 7,760,000 bytes of 15 MB, after 13.8 s: 49%, 4.5 Mbit/s, and 14 s left at that average rate.
@@ -121,6 +133,30 @@ void TestFillLine() {
 }
 
 
+// The erase line of a format: 120 of 240 blocks with 12 s left (a bar of 10), nothing erased yet (empty bar, ETA "--"), and everything
+// erased (full bar, ETA 0 s).
+void TestEraseLine() {
+	PL_TEXT(
+		LogDump::FormatEraseLine(120U, 240U, std::optional<std::uint64_t>(12U)),
+		"erasing [##########----------] 120 / 240 blocks ETA 12 s");
+	PL_TEXT(
+		LogDump::FormatEraseLine(0U, 240U, std::nullopt),
+		"erasing [--------------------] 0 / 240 blocks ETA --");
+	PL_TEXT(
+		LogDump::FormatEraseLine(240U, 240U, std::optional<std::uint64_t>(0U)),
+		"erasing [####################] 240 / 240 blocks ETA 0 s");
+}
+
+
+// The erase ETA: 120 units left at 120 units in 12 s is 12 s; no unit erased, or no elapsed time, has no ETA; everything erased leaves 0 s.
+void TestEraseEta() {
+	PL_TRUE(LogDump::EraseEtaSeconds(120U, 240U, 12000000U) == std::optional<std::uint64_t>(12U));
+	PL_TRUE(!LogDump::EraseEtaSeconds(0U, 240U, 12000000U).has_value());
+	PL_TRUE(!LogDump::EraseEtaSeconds(120U, 240U, 0U).has_value());
+	PL_TRUE(LogDump::EraseEtaSeconds(240U, 240U, 12000000U) == std::optional<std::uint64_t>(0U));
+}
+
+
 }
 
 
@@ -133,6 +169,8 @@ int main() {
 	TestMegabyteText();
 	TestPercentEdges();
 	TestFillLine();
+	TestEraseLine();
+	TestEraseEta();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestLogDownloadProgress: %d check(s) failed\n", failureCount);

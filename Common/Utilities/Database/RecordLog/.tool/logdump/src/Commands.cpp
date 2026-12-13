@@ -92,6 +92,13 @@ int RunInfo(const CommandLine& line) {
 		static_cast<unsigned int>(info.recordBytes),
 		static_cast<unsigned int>(info.slotBytes));
 	std::printf("state %s\n", StateName(info.state));
+	if (info.state == LogDownloadProtocol::State::Formatting) {
+		std::printf(
+			"erase units done %u of %u\n",
+			static_cast<unsigned int>(info.eraseUnitsDone),
+			static_cast<unsigned int>(info.eraseUnitsTotal));
+	}
+
 	std::printf(
 		"records written %u of %u requested\n",
 		static_cast<unsigned int>(info.recordsWritten),
@@ -140,6 +147,8 @@ int RunFill(const CommandLine& line) {
 
 	std::printf("filling %llu records\n", static_cast<unsigned long long>(requested));
 	const Clock::time_point start = Clock::now();
+	bool haveFirstErase = false;
+	Clock::time_point firstErase = start;
 	bool haveFirstRecord = false;
 	Clock::time_point firstRecord = start;
 	for (;;) {
@@ -165,13 +174,29 @@ int RunFill(const CommandLine& line) {
 		}
 
 		const Clock::time_point now = Clock::now();
-		if (!haveFirstRecord && progress.recordsWritten > 0) {
-			haveFirstRecord = true;
-			firstRecord = now;
-		}
+		std::uint64_t writingUs = 0;
+		if (progress.state == LogDownloadProtocol::State::Formatting) {
+			// The erase rate counts from the first unit erased, so the time before it does not lower the estimate.
+			if (!haveFirstErase && progress.eraseUnitsDone > 0) {
+				haveFirstErase = true;
+				firstErase = now;
+			}
 
-		const std::uint64_t writingUs = haveFirstRecord ? ToMicroseconds(now - firstRecord) : 0;
-		RedrawLine(FormatFillLine(progress.recordsWritten, requested, writingUs));
+			const std::uint64_t erasingUs = haveFirstErase ? ToMicroseconds(now - firstErase) : 0;
+			RedrawLine(FormatEraseLine(
+				progress.eraseUnitsDone,
+				progress.eraseUnitsTotal,
+				EraseEtaSeconds(progress.eraseUnitsDone, progress.eraseUnitsTotal, erasingUs)));
+		}
+		else {
+			if (!haveFirstRecord && progress.recordsWritten > 0) {
+				haveFirstRecord = true;
+				firstRecord = now;
+			}
+
+			writingUs = haveFirstRecord ? ToMicroseconds(now - firstRecord) : 0;
+			RedrawLine(FormatFillLine(progress.recordsWritten, requested, writingUs));
+		}
 
 		// The device reports Idle again when the fill has ended. Its count of requested records shows this is the fill just started.
 		if (progress.state == LogDownloadProtocol::State::Idle && progress.recordsRequested == requested) {
@@ -206,7 +231,7 @@ int RunAbort(const CommandLine& line) {
 		return ExitDevice;
 	}
 
-	if (!SendRequest(*backend, LogDownloadProtocol::Request::Abort, std::span<const std::uint8_t>(), error)) {
+	if (!AbortDevice(*backend, error)) {
 		PrintError(error);
 		return ExitDevice;
 	}

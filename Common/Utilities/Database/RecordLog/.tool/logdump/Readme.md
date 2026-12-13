@@ -29,15 +29,26 @@ logdump download --out first-4mb.bin --mb 4
 logdump abort
 ```
 
-- `info`: the version, the region, the erase unit, the record and slot sizes, the state, the record counts, the error status, the stream counter, and the capacity in records.
-- `fill`: appends records until the log is at its usable capacity. The count is the one `info` shows, so the ring does not wrap.
+- `info`: the protocol version, the region, the erase unit, the record and slot sizes, the state, the record counts, the error status, the stream bytes sent, and the capacity in records. During a format it also shows the erase units done of the total.
+- `fill`: with no arguments, appends records until the log is at its usable capacity. The count is the one `info` shows, so the ring does not wrap. The first part of a fill erases the region; the progress line shows that as an erase bar.
 - `fill --records N`: appends N records. N above the capacity is allowed, and the ring wraps. N is at least 1.
 - `download --out PATH`: reads the whole region (15 MB by default) to PATH, then decodes it and prints the totals.
-- `download --mb N`: reads the first N MB of the region. N is at least 1, and the read must not pass the region.
+- `download --mb N`: reads the first N MB of the region instead of the whole region. N is at least 1, and the read must not pass the region.
 - `download --csv PATH`: also writes one row per good record, in decode order.
-- `abort`: stops a fill or a stream and returns the device to idle. It prints the state after that.
+- `abort`: stops a fill or a stream and returns the device to idle. It drains the data the stopped stream may still have in the USB pipe, then prints the state.
 
-The device must be idle to start a fill or a download. If it is not, the tool prints the state. Run `logdump abort` first. The tool never sends an abort on its own.
+### Before a download
+
+`download` brings the device to idle first. It reads the state with GetInfo, then:
+
+- Streaming: a stream of an earlier run is still going. The tool prints `the device was still streaming for an earlier run; stopped it`, sends Abort and drains the pipe.
+- Error: an earlier run left an error. The tool prints `the device was in an error state from an earlier run; cleared it`, sends Abort and drains the pipe.
+- Filling or Formatting: a fill is running. The tool does not abort it. It prints the fill progress and `a fill is running: wait for it to finish, or run logdump abort`, and exits with code 1.
+- Idle: the tool drains the pipe, so stale data does not reach the download.
+
+The download then starts a stream with a stream id it picks at random for this run. The bytes that arrive before the stream header belong to an earlier stream and are skipped. If more than 65536 such bytes arrive before the header, the tool prints `more than 65536 bytes of stale data before the stream header`, sends Abort and exits with code 1. A failed USB transfer also sends Abort.
+
+`fill` does not stop anything on its own. It refuses to start unless the device is idle, and it prints the state if it is not. Run `logdump abort` first.
 
 Options:
 
@@ -46,8 +57,8 @@ Options:
 | `--serial TEXT` | all | The device with this serial number. Needed when more than one board is attached. |
 | `--out PATH` | download | The raw region bytes. Required. |
 | `--csv PATH` | download | One CSV row per good record. |
-| `--mb N` | download | The first N MB of the region. 1 MB is 1,048,576 bytes. |
-| `--records N` | fill | The number of records to append. |
+| `--mb N` | download | The first N MB of the region. 1 MB is 1,048,576 bytes. Without it the whole region is read. |
+| `--records N` | fill | The number of records to append. Without it the fill goes to the usable capacity. |
 | `--help` | all | Print the usage. |
 
 `fill` takes no `--mb`. Passing it is a usage error.
@@ -82,36 +93,70 @@ The download line is redrawn about every 250 ms:
 - The rate is Mbit/s (10^6 bits per second), the way internet speeds are counted.
 - The ETA uses the average rate so far.
 
-The fill line counts records:
+The erase line shows the erase of a fill's format, in erase units (blocks):
+
+```
+erasing [##########----------] 120 / 240 blocks ETA 12 s
+```
+
+The ETA is `--` until the first unit is erased.
+
+The fill line counts records once the erase is done:
 
 ```
 [##########----------] 217370 / 434741 records  49%  ETA 10 s
 ```
 
-The ETA is `--` until the first record is written. Before that the device erases the region.
+The ETA is `--` until the first record is written.
 
 At the end, each command prints the elapsed time. Download also prints the average Mbit/s. Fill prints the records per second while writing.
 
 ## Protocol
 
-The requests are vendor requests to interface 0 (bmRequestType 0xC1 for GetInfo, 0x41 for the others). The bulk IN endpoint is 0x81. The bulk OUT endpoint is 0x02. Every multi-byte value is little-endian. The definitions are in `Common/Utilities/Database/RecordLog/.tool/common/LogDownloadProtocol.h`.
+The requests are vendor requests to interface 0 (bmRequestType 0xC1 for GetInfo, 0x41 for the others). The bulk IN endpoint is 0x81. The bulk OUT endpoint is 0x02. Every multi-byte value is little-endian. The definitions are in `Common/Utilities/Database/RecordLog/.tool/common/LogDownloadProtocol.h`. The protocol version is 2, and the tool refuses a device that answers another version.
 
 | Request | Code | Direction | wValue | Data stage | Meaning |
 |---|---|---|---|---|---|
-| GetInfo | 0x01 | IN | 0 | 48 bytes | The device state and the log layout. |
+| GetInfo | 0x01 | IN | 0 | 56 bytes | The device state and the log layout. |
 | StartFill | 0x02 | OUT | 0 | 4 bytes: record count (u32) | Appends that many records. Refused unless idle. |
-| StartRead | 0x03 | OUT | 0 | 8 bytes: offset (u32), length (u32) | Streams the raw region bytes on bulk IN, then returns to idle. Refused unless idle, or when the range leaves the region. |
+| StartRead | 0x03 | OUT | 0 | 12 bytes: offset (u32), length (u32), stream id (u32) | Starts a stream on bulk IN, then returns to idle. Refused unless idle, or when the range leaves the region. The stream id is picked by the tool; the stream header carries it back. |
 | Abort | 0x04 | OUT | 0 | none | Stops a fill or a stream and returns to idle. Always accepted. |
 
-The GetInfo answer has these fields, in order: version (u32), region start (u32), region bytes (u32), erase unit bytes (u32), record bytes (u32), slot bytes (u32), state (u32), records written (u32), records requested (u32), error status (u32), stream bytes sent (u64).
+The GetInfo answer has these fields, in order, at these byte offsets:
 
-The states are 0 Idle, 1 Filling, 2 Streaming and 3 Error. An Error holds until `logdump abort`.
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u32 | version (must be 2) |
+| 4 | u32 | region start |
+| 8 | u32 | region bytes |
+| 12 | u32 | erase unit bytes |
+| 16 | u32 | record bytes |
+| 20 | u32 | slot bytes |
+| 24 | u32 | state |
+| 28 | u32 | records written |
+| 32 | u32 | records requested |
+| 36 | u32 | error status |
+| 40 | u64 | stream bytes sent (region bytes only, not the header) |
+| 48 | u32 | erase units done (zero outside a format) |
+| 52 | u32 | erase units total |
+
+The states are 0 Idle, 1 Filling, 2 Streaming, 3 Error and 4 Formatting. Filling is a fill that is accepted and not yet formatted. Formatting is the erase of the region at the start of a fill. An Error holds until `logdump abort`.
+
+Each stream starts with a 16-byte header, then the region bytes. The bulk IN transfer carries 16 plus the length bytes in total.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u16 | magic, 0x4C53 |
+| 2 | u16 | version, 2 |
+| 4 | u32 | stream id, the one of the StartRead request |
+| 8 | u32 | region offset of the first region byte |
+| 12 | u32 | number of region bytes after the header |
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Device or USB failure, or a device that is not idle. |
+| 1 | Device or USB failure, a fill that is still running during a download, or a stream the tool could not synchronise. |
 | 2 | Usage error: a bad command or option. |
 | 3 | Data or file error: a layout the decoder cannot read, or a file that cannot be written. |

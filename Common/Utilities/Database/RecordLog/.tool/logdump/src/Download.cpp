@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <thread>
@@ -21,6 +23,7 @@
 #include "LogImage.h"
 #include "Progress.h"
 #include "SensorRecord.h"
+#include "StreamSync.h"
 #include "UsbBackend.h"
 
 
@@ -50,9 +53,11 @@ struct FileCloser {
 using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
 
 
-// The bytes received so far. The consumer runs on the transfer thread and is the only writer of the image; the progress loop reads
-// received, and the image is read only after the transfer thread has been joined.
+// The region bytes received so far. The consumer runs on the transfer thread and is the only writer of the image; the progress loop reads
+// received, and the image is read only after the transfer thread has been joined. The synchronizer finds the stream header in the bytes and
+// passes the region bytes on to the image.
 struct Receive {
+	StreamSynchronizer& synchronizer;
 	std::vector<std::uint8_t> image;
 	std::atomic<std::uint64_t> received {0};
 };
@@ -73,23 +78,50 @@ std::uint64_t ToMicroseconds(Clock::duration elapsed) {
 }
 
 
-// The consumer of the IN lane: copies a verified slot to the image at the position the bytes so far take.
+// The consumer of the IN lane: the synchronizer takes the bytes, and the region bytes after the stream header reach the image. A failed
+// synchronizer is reported after the lane has finished, so the bytes that follow it are ignored here.
 void ReceiveChunk(void* context, const std::uint8_t* data, std::size_t length) {
 	Receive& receive = *static_cast<Receive*>(context);
-	const std::uint64_t offset = receive.received.load(std::memory_order_relaxed);
-	if (offset + length > receive.image.size()) {
-		// The lane never passes more than its total, which is the image size. Anything else is left for the byte count check.
-		return;
-	}
-
-	std::memcpy(receive.image.data() + static_cast<std::size_t>(offset), data, length);
-	receive.received.store(offset + length, std::memory_order_release);
+	receive.synchronizer.Feed(std::span<const std::uint8_t>(data, length), receive.image);
+	receive.received.store(static_cast<std::uint64_t>(receive.image.size()), std::memory_order_release);
 }
 
 
 void RunTransfer(Transfer& transfer) {
 	transfer.ok = transfer.backend->RunBulk(transfer.lane, nullptr, transfer.error);
 	transfer.finished.store(true, std::memory_order_release);
+}
+
+
+// A stream id for this run: any 32-bit value but zero, drawn at random, so a stream of an earlier run is told apart by its id.
+std::uint32_t DrawStreamId() {
+	std::random_device device;
+	std::mt19937 generator(device());
+	std::uniform_int_distribution<std::uint32_t> distribution(1U, 0xFFFFFFFFU);
+	return distribution(generator);
+}
+
+
+// The progress of a fill the device is still running, for the user who asked for a download meanwhile.
+void PrintFillProgress(const DeviceInfo& info) {
+	if (info.state == LogDownloadProtocol::State::Formatting) {
+		std::printf("%s\n", FormatEraseLine(info.eraseUnitsDone, info.eraseUnitsTotal, std::nullopt).c_str());
+		return;
+	}
+
+	std::printf("%s\n", FormatFillLine(info.recordsWritten, info.recordsRequested, 0U).c_str());
+}
+
+
+// Reports a failed stream and stops the device, so it does not keep streaming into the next run. Returns the exit code of a device failure.
+int StopAfterFailure(IUsbBackend& backend, const std::string& failure) {
+	PrintError(failure);
+	std::string abortError;
+	if (!AbortDevice(backend, abortError)) {
+		PrintError("abort failed too: " + abortError + "; run logdump abort");
+	}
+
+	return ExitDevice;
 }
 
 
@@ -161,9 +193,39 @@ int RunDownload(const CommandLine& line) {
 		return ExitData;
 	}
 
-	if (info.state != LogDownloadProtocol::State::Idle) {
-		PrintError(std::string("the device is ") + StateName(info.state) + "; run logdump abort first");
-		return ExitDevice;
+	// The device is brought to idle first. A stream or an error of an earlier run is stopped and cleared; a fill is left to finish.
+	switch (info.state) {
+		case LogDownloadProtocol::State::Streaming:
+			std::printf("the device was still streaming for an earlier run; stopped it\n");
+			if (!AbortDevice(*backend, error)) {
+				PrintError(error);
+				return ExitDevice;
+			}
+
+			break;
+
+		case LogDownloadProtocol::State::Error:
+			std::printf("the device was in an error state from an earlier run; cleared it\n");
+			if (!AbortDevice(*backend, error)) {
+				PrintError(error);
+				return ExitDevice;
+			}
+
+			break;
+
+		case LogDownloadProtocol::State::Filling:
+		case LogDownloadProtocol::State::Formatting:
+			PrintFillProgress(info);
+			PrintError("a fill is running: wait for it to finish, or run logdump abort");
+			return ExitDevice;
+
+		case LogDownloadProtocol::State::Idle:
+			if (!backend->DrainBulkIn(error)) {
+				PrintError(error);
+				return ExitDevice;
+			}
+
+			break;
 	}
 
 	const std::uint64_t length = line.megabytes != 0 ? line.megabytes * BytesPerMb : info.regionBytes;
@@ -190,17 +252,22 @@ int RunDownload(const CommandLine& line) {
 		WriteCsvHeader(csv.get());
 	}
 
+	const std::uint32_t streamId = DrawStreamId();
 	std::array<std::uint8_t, LogDownloadProtocol::ReadRequestBytes> request {};
 	WriteLittleEndian32(0U, request, 0);
 	WriteLittleEndian32(static_cast<std::uint32_t>(length), request, 4);
+	WriteLittleEndian32(streamId, request, 8);
 	if (!SendRequest(*backend, LogDownloadProtocol::Request::StartRead, request, error)) {
 		PrintError(error);
 		return ExitDevice;
 	}
 
-	Receive receive;
-	receive.image.resize(static_cast<std::size_t>(length));
-	BulkLane lane(BulkDirection::In, length, TransferBytes, SlotCount);
+	// The stream is the header, then the region bytes: the lane carries both.
+	const std::uint64_t laneBytes = static_cast<std::uint64_t>(LogDownloadProtocol::StreamHeaderBytes) + length;
+	StreamSynchronizer synchronizer(streamId, 0U, static_cast<std::uint32_t>(length));
+	Receive receive {synchronizer, {}, 0U};
+	receive.image.reserve(static_cast<std::size_t>(length));
+	BulkLane lane(BulkDirection::In, laneBytes, TransferBytes, SlotCount);
 	lane.SetConsumer(&ReceiveChunk, &receive);
 
 	Transfer transfer;
@@ -225,13 +292,16 @@ int RunDownload(const CommandLine& line) {
 	EndLine();
 
 	if (!transfer.ok) {
-		PrintError(transfer.error + "; the device may still be streaming: run logdump abort");
-		return ExitDevice;
+		return StopAfterFailure(*backend, transfer.error);
 	}
 
-	if (lane.GetVerifiedBytes() != length || receive.received.load() != length) {
+	if (synchronizer.Failed()) {
+		return StopAfterFailure(*backend, synchronizer.GetError());
+	}
+
+	if (lane.GetVerifiedBytes() != laneBytes || receive.image.size() != length) {
 		PrintError(
-			"the device sent " + std::to_string(lane.GetVerifiedBytes()) + " bytes, expected " + std::to_string(length));
+			"the device sent " + std::to_string(lane.GetVerifiedBytes()) + " bytes, expected " + std::to_string(laneBytes));
 		return ExitDevice;
 	}
 

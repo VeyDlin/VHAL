@@ -48,7 +48,7 @@ bool DecodeInfo(std::span<const std::uint8_t> bytes, DeviceInfo& info, std::stri
 	using Layout = LogDownloadProtocol::InfoLayout;
 	info.version = ReadLittleEndian32(bytes, Layout::version);
 	if (info.version != LogDownloadProtocol::Version) {
-		error = "the device answers layout version " + std::to_string(info.version) + "; logdump reads version " +
+		error = "device protocol version " + std::to_string(info.version) + ", this tool needs " +
 			std::to_string(LogDownloadProtocol::Version);
 		return false;
 	}
@@ -63,6 +63,8 @@ bool DecodeInfo(std::span<const std::uint8_t> bytes, DeviceInfo& info, std::stri
 	info.recordsRequested = ReadLittleEndian32(bytes, Layout::recordsRequested);
 	info.errorStatus = ReadLittleEndian32(bytes, Layout::errorStatus);
 	info.streamBytesSent = ReadLittleEndian64(bytes, Layout::streamBytesSent);
+	info.eraseUnitsDone = ReadLittleEndian32(bytes, Layout::eraseUnitsDone);
+	info.eraseUnitsTotal = ReadLittleEndian32(bytes, Layout::eraseUnitsTotal);
 	return true;
 }
 
@@ -163,6 +165,9 @@ const char* StateName(LogDownloadProtocol::State state) {
 
 		case LogDownloadProtocol::State::Error:
 			return "Error";
+
+		case LogDownloadProtocol::State::Formatting:
+			return "Formatting";
 	}
 
 	return "unknown";
@@ -176,6 +181,15 @@ bool SendRequest(
 	std::string& error)
 {
 	return backend.ControlOut(static_cast<std::uint8_t>(request), 0, data, error);
+}
+
+
+bool AbortDevice(IUsbBackend& backend, std::string& error) {
+	if (!SendRequest(backend, LogDownloadProtocol::Request::Abort, std::span<const std::uint8_t>(), error)) {
+		return false;
+	}
+
+	return backend.DrainBulkIn(error);
 }
 
 

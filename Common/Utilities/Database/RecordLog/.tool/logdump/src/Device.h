@@ -22,7 +22,7 @@ inline constexpr UsbDeviceIdentity LogDownloadIdentity = {
 	.interfaceNumber = DemoProducts::LogDownloadVendorBulkInterface,
 	.bulkInAddress = DemoProducts::LogDownloadBulkInAddress,
 	.bulkOutAddress = DemoProducts::LogDownloadBulkOutAddress,
-	.deviceName = "Log Download"
+	.deviceName = "log download"
 };
 
 
@@ -39,6 +39,8 @@ struct DeviceInfo {
 	std::uint32_t recordsRequested = 0;
 	std::uint32_t errorStatus = 0;
 	std::uint64_t streamBytesSent = 0;
+	std::uint32_t eraseUnitsDone = 0;
+	std::uint32_t eraseUnitsTotal = 0;
 };
 
 
@@ -52,7 +54,7 @@ bool ReadInfo(IUsbBackend& backend, DeviceInfo& info, std::string& error);
 // Refuses a layout the decoder cannot read: records that are not SensorRecord, and erase units too small for a slot.
 bool CheckLayout(const DeviceInfo& info, std::string& error);
 
-// The name of a state as the user reads it: "Idle", "Filling", "Streaming", "Error".
+// The name of a state as the user reads it: "Idle", "Filling", "Streaming", "Error", "Formatting".
 const char* StateName(LogDownloadProtocol::State state);
 
 // Sends a request with no wValue: the code is the request, and the data stage is data (empty for none).
@@ -61,6 +63,9 @@ bool SendRequest(
 	LogDownloadProtocol::Request request,
 	std::span<const std::uint8_t> data,
 	std::string& error);
+
+// Sends Abort, then drains the bulk IN data the stopped stream may still have in the pipe. Used by every path that stops the device.
+bool AbortDevice(IUsbBackend& backend, std::string& error);
 
 // Writes a 32-bit value little-endian at offset of bytes.
 void WriteLittleEndian32(std::uint32_t value, std::span<std::uint8_t> bytes, std::size_t offset);

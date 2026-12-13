@@ -21,6 +21,7 @@ vhal_headers(
   ../.tool/common/SensorRecord.h
   ../.tool/logdump/src/LogImage.h
   ../.tool/logdump/src/Progress.h
+  ../.tool/logdump/src/StreamSync.h
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"

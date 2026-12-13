@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <string>
 
 
@@ -110,6 +111,29 @@ inline std::string FormatFillLine(std::uint64_t writtenRecords, std::uint64_t re
 	line += " " + std::to_string(writtenRecords) + " / " + std::to_string(requestedRecords) + " records";
 	line += "  " + std::to_string(ProgressPercent(writtenRecords, requestedRecords)) + "%";
 	line += "  ETA " + FormatEta(remaining, writtenRecords, elapsedUs);
+	return line;
+}
+
+
+// The time left of the erase phase in whole seconds, at the rate of the units erased so far: done units in elapsedUs. No unit erased, or no
+// elapsed time, has no rate, so there is no ETA and the result is empty.
+inline std::optional<std::uint64_t> EraseEtaSeconds(std::uint64_t doneUnits, std::uint64_t totalUnits, std::uint64_t elapsedUs) {
+	if (doneUnits == 0 || elapsedUs == 0) {
+		return std::nullopt;
+	}
+
+	std::uint64_t remaining = doneUnits >= totalUnits ? 0U : totalUnits - doneUnits;
+	std::uint64_t microseconds = remaining * elapsedUs / doneUnits;
+	return (microseconds + MicrosecondsPerSecond / 2U) / MicrosecondsPerSecond;
+}
+
+
+// The erase line of a fill's format: "erasing [bar] done / total blocks ETA N s". The bar is the one of the record line. An empty ETA
+// (no unit erased yet) prints "--".
+inline std::string FormatEraseLine(std::uint64_t doneUnits, std::uint64_t totalUnits, std::optional<std::uint64_t> etaSeconds) {
+	std::string line = "erasing " + FormatProgressBar(doneUnits, totalUnits);
+	line += " " + std::to_string(doneUnits) + " / " + std::to_string(totalUnits) + " blocks";
+	line += " ETA " + (etaSeconds.has_value() ? std::to_string(etaSeconds.value()) + " s" : std::string("--"));
 	return line;
 }
 
