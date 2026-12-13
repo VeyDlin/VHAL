@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -22,6 +24,9 @@ private:
 	std::uint32_t expectedStreamId = 0;
 	std::uint32_t expectedOffset = 0;
 	std::uint32_t expectedLength = 0;
+	// A StartRead stream checks the region offset and length of its header; a StartSectors stream's header has the sectors instead, which the
+	// caller reads from GetHeader().
+	bool checkRegion = true;
 	std::size_t maxSkipBytes = 0;
 	std::size_t skippedBytes = 0;
 	bool synchronized = false;
@@ -29,9 +34,12 @@ private:
 	std::string error;
 	// The bytes not decided yet: fewer than a header, or the start of a header that the next Feed may complete.
 	std::vector<std::uint8_t> pending;
+	// The header the stream started with, once synchronized.
+	std::array<std::uint8_t, RingStoreDownloadProtocol::StreamHeaderBytes> header {};
 
 
 public:
+	// A StartRead stream: the header must carry the region offset and length the PC asked for.
 	StreamSynchronizer(
 		std::uint32_t streamIdentifier,
 		std::uint32_t regionOffset,
@@ -41,6 +49,15 @@ public:
 		expectedStreamId = streamIdentifier;
 		expectedOffset = regionOffset;
 		expectedLength = regionLength;
+		maxSkipBytes = maxSkip;
+	}
+
+
+	// A StartSectors stream: the header must carry the magic, the version and the stream id. The sectors in it are the caller's to check.
+	StreamSynchronizer(std::uint32_t streamIdentifier, std::size_t maxSkip)
+	{
+		expectedStreamId = streamIdentifier;
+		checkRegion = false;
 		maxSkipBytes = maxSkip;
 	}
 
@@ -66,6 +83,8 @@ public:
 					return false;
 				}
 
+				// Skip dropped the stale bytes, so the header is now the first of pending.
+				std::copy_n(pending.begin(), RingStoreDownloadProtocol::StreamHeaderBytes, header.begin());
 				out.insert(
 					out.end(),
 					pending.begin() + static_cast<std::ptrdiff_t>(RingStoreDownloadProtocol::StreamHeaderBytes),
@@ -92,6 +111,13 @@ public:
 	bool Failed() const
 	{
 		return failed;
+	}
+
+
+	// The stream header the stream started with. Valid once IsSynchronized() is true.
+	const std::array<std::uint8_t, RingStoreDownloadProtocol::StreamHeaderBytes>& GetHeader() const
+	{
+		return header;
 	}
 
 
@@ -127,16 +153,20 @@ private:
 	}
 
 
-	// True when a stream header of this stream starts at position of pending: the magic, the version, the stream id, the offset and the length.
+	// True when a stream header of this stream starts at position of pending: the magic, the version, the stream id, and for a StartRead
+	// stream the offset and the length.
 	bool IsHeaderAt(std::size_t position) const
 	{
 		using Layout = RingStoreDownloadProtocol::StreamHeaderLayout;
 		const std::uint8_t* header = pending.data() + position;
-		return ReadLittleEndian16(header, Layout::magic) == RingStoreDownloadProtocol::StreamMagic &&
-			ReadLittleEndian16(header, Layout::version) == static_cast<std::uint16_t>(RingStoreDownloadProtocol::Version) &&
-			ReadLittleEndian32(header, Layout::streamId) == expectedStreamId &&
-			ReadLittleEndian32(header, Layout::offset) == expectedOffset &&
-			ReadLittleEndian32(header, Layout::length) == expectedLength;
+		if (ReadLittleEndian16(header, Layout::magic) != RingStoreDownloadProtocol::StreamMagic ||
+			ReadLittleEndian16(header, Layout::version) != static_cast<std::uint16_t>(RingStoreDownloadProtocol::Version) ||
+			ReadLittleEndian32(header, Layout::streamId) != expectedStreamId)
+		{
+			return false;
+		}
+
+		return !checkRegion || (ReadLittleEndian32(header, Layout::offset) == expectedOffset && ReadLittleEndian32(header, Layout::length) == expectedLength);
 	}
 
 

@@ -28,20 +28,36 @@ namespace DemoRingStoreDownload {
 		uint64 streamBytesSent = 0;
 		uint32 eraseUnitsDone = 0;
 		uint32 eraseUnitsTotal = 0;
+		uint32 streamSectorCount = 0;
+		uint64 oldestPosition = 0;
+		uint64 endPosition = 0;
+		uint32 slotsPerSector = 0;
+		uint32 sectorCount = 0;
+	};
+
+
+	// The store's layout as the main loop last published it: the positions and the sector counts that GetInfo reports.
+	struct RingStoreLayout {
+		uint64 oldestPosition = 0;
+		uint64 endPosition = 0;
+		uint32 slotsPerSector = 0;
+		uint32 sectorCount = 0;
 	};
 
 
 	// The vendor bulk function of the ring store download. The requests are those of DownloadProtocol.h. A fill is only recorded here: the
-	// main loop runs it, and reports its progress with SetFillWritten() and FinishFill(). A stream is read by the main loop from the flash
-	// into a ring of two RAM stages (ReadStage()), and the IN producer copies the stage's next packet into the vendor base's stage, as the
-	// bench's flash source does. A transfer the host abandons gives its bytes back (RollbackIn()), so the stream restarts where it left off.
-	// The OUT endpoint never arms, because no consumer is set: the host only reads.
+	// main loop runs it, and reports its progress with SetFillWritten() and FinishFill(). A StartSectors request is resolved by the main loop,
+	// which asks the store for the sectors that hold the position, and then calls CompleteSectorStream(). A stream is read by the main loop
+	// from the flash into a ring of two RAM stages (ReadStage()), and the IN producer copies the stage's next packet into the vendor base's
+	// stage, as the bench's flash source does. A transfer the host abandons gives its bytes back (RollbackIn()), so the stream restarts where
+	// it left off. The OUT endpoint never arms, because no consumer is set: the host only reads.
 	class RingStoreDownloadFunction : public VendorBulkStreamFunction<ringStoreDownloadPacketsPerTransfer> {
 	public:
 		// The region of the store: 15 MB at address 0, in erase units of 64 KB, which is 240 erase units. The records are SensorRecord.
 		static constexpr uint32 regionStart = 0U;
 		static constexpr uint32 regionBytes = 15U * 1048576U;
 		static constexpr uint32 eraseUnitBytes = 65536U;
+		static constexpr uint32 eraseUnitCount = regionBytes / eraseUnitBytes;
 		static constexpr uint32 recordBytes = static_cast<uint32>(sizeof(SensorRecord));
 		static constexpr uint32 slotBytes = recordBytes + static_cast<uint32>(RingStore::slotChecksumBytes);
 
@@ -89,31 +105,42 @@ namespace DemoRingStoreDownload {
 		uint32 fillWritten = 0;
 		bool fillStarted = false;
 		bool fillAbortRequested = false;
-		// The stream: the region offset it reads from, its region length, the bytes the host has received (region bytes only), and the stream
-		// positions of the next byte the main loop reads and the next byte the producer takes. A stream position counts the header first.
-		uint32 streamRegionOffset = 0;
+		// The StartSectors request the main loop has not taken yet: its start position and its stream id. The number counts the accepted requests,
+		// so a request the main loop resolves late, after an Abort and a new request, is not completed as the new one.
+		bool sectorRequestPending = false;
+		uint64 sectorRequestFrom = 0;
+		uint32 sectorRequestStreamId = 0;
+		uint32 sectorRequestNumber = 0;
+		// The stream: its runs of region bytes, in stream order, the region bytes it has (the runs' total), the bytes the host has received
+		// (region bytes only), and the stream positions of the next byte the main loop reads and the next byte the producer takes. A stream
+		// position counts the header first.
+		std::array<RingStoreDownloadProtocol::StreamRun, RingStoreDownloadProtocol::MaximumStreamRuns> streamRuns{};
+		uint8 streamRunCount = 0;
 		uint32 streamLength = 0;
 		uint32 streamTotal = 0;
 		uint64 streamBytesSent = 0;
+		uint32 streamSectorCount = 0;
 		uint32 readPosition = 0;
 		uint32 consumePosition = 0;
 		// Changes whenever the stream is restarted or rolled back. A read that began before a change is discarded.
 		uint32 generation = 0;
-		// The stream header: built at StartRead. The first stage carries it, so every IN transfer after it is whole packets.
+		// The stream header: built when the stream starts. The first stage carries it, so every IN transfer after it is whole packets.
 		std::array<uint8, RingStoreDownloadProtocol::StreamHeaderBytes> header{};
 		// The format's erase progress: the erase units erased so far, and the total of the region. The erased count is the block view's.
 		uint32 eraseUnitsDone = 0;
 		uint32 eraseUnitsTotal = regionBytes / eraseUnitBytes;
+		// The store's layout as the main loop last published it.
+		RingStoreLayout published;
 		std::array<Stage, flashStageCount> stages{};
 		uint8 loadStage = 0;
 		uint8 consumeStage = 0;
 		// The IN transfers the vendor base has taken and not yet committed or rolled back, oldest first.
 		std::array<StagedIn, VendorBulkFunctionBase::InStageCount> staged{};
 		uint8 stagedCount = 0;
-		// The GetInfo answer and the data stage of StartFill and StartRead. They live in the object because the data stage reads them after
-		// the request returns.
+		// The GetInfo answer and the data stage of StartFill, StartRead and StartSectors. They live in the object because the data stage reads
+		// them after the request returns.
 		std::array<uint8, RingStoreDownloadProtocol::InfoSize> answer{};
-		std::array<uint8, RingStoreDownloadProtocol::ReadRequestBytes> requestData{};
+		std::array<uint8, RingStoreDownloadProtocol::SectorsRequestBytes> requestData{};
 		// The bulk OUT endpoint is closed while a stream runs, so the IN chain of the USB adapter can arm (see UsbDeviceAdapterNRF52.h).
 		bool outClosedForStream = false;
 
@@ -133,6 +160,19 @@ namespace DemoRingStoreDownload {
 			out.streamBytesSent = streamBytesSent;
 			out.eraseUnitsDone = eraseUnitsDone;
 			out.eraseUnitsTotal = eraseUnitsTotal;
+			out.streamSectorCount = streamSectorCount;
+			out.oldestPosition = published.oldestPosition;
+			out.endPosition = published.endPosition;
+			out.slotsPerSector = published.slotsPerSector;
+			out.sectorCount = published.sectorCount;
+			System::CriticalSection(false);
+		}
+
+
+		// Publishes the store's layout for GetInfo. The main loop calls it after the store changes: after the mount and after each step of a fill.
+		void SetStoreLayout(const RingStoreLayout& storeLayout) {
+			System::CriticalSection(true);
+			published = storeLayout;
 			System::CriticalSection(false);
 		}
 
@@ -148,6 +188,60 @@ namespace DemoRingStoreDownload {
 
 			System::CriticalSection(false);
 			return take;
+		}
+
+
+		// Returns true once, when a StartSectors has been accepted and the main loop has not resolved it yet. The position is the one requested,
+		// and number is the request's number, which the completion gives back.
+		bool TakeSectorRequest(uint64& fromPosition, uint32& number) {
+			System::CriticalSection(true);
+			bool take = state == RingStoreDownloadProtocol::State::Preparing && sectorRequestPending;
+			if (take) {
+				sectorRequestPending = false;
+				fromPosition = sectorRequestFrom;
+				number = sectorRequestNumber;
+			}
+
+			System::CriticalSection(false);
+			return take;
+		}
+
+
+		// Starts the stream of the StartSectors request with this number: the sectors are the sectorCount sectors from the erase unit firstIndex, in
+		// ring order, which wrap the region's end once at most. firstSequence is the sequence of the first sector; clamped is the start-clamped flag.
+		// A request that an Abort has dropped, or that a later request replaced, is not started. Main loop only.
+		void CompleteSectorStream(uint32 number, uint32 firstIndex, uint32 firstSequence, uint32 sectorCount, bool clamped) {
+			System::CriticalSection(true);
+			if (state != RingStoreDownloadProtocol::State::Preparing || number != sectorRequestNumber) {
+				System::CriticalSection(false);
+				return;
+			}
+
+			streamRunCount = static_cast<uint8>(RingStoreDownloadProtocol::GetSectorRuns(regionStart, firstIndex, sectorCount, eraseUnitCount, eraseUnitBytes, streamRuns.data()));
+			uint16 flags = clamped ? RingStoreDownloadProtocol::SectorFlagStartClamped : static_cast<uint16>(0);
+			PutLittleEndian(header, RingStoreDownloadProtocol::SectorStreamHeaderLayout::magic, RingStoreDownloadProtocol::StreamMagic, 2);
+			PutLittleEndian(header, RingStoreDownloadProtocol::SectorStreamHeaderLayout::version, RingStoreDownloadProtocol::Version, 2);
+			PutLittleEndian(header, RingStoreDownloadProtocol::SectorStreamHeaderLayout::streamId, sectorRequestStreamId, 4);
+			PutLittleEndian(header, RingStoreDownloadProtocol::SectorStreamHeaderLayout::firstSequence, firstSequence, 4);
+			PutLittleEndian(header, RingStoreDownloadProtocol::SectorStreamHeaderLayout::sectorCount, sectorCount, 2);
+			PutLittleEndian(header, RingStoreDownloadProtocol::SectorStreamHeaderLayout::flags, flags, 2);
+			streamLength = sectorCount * eraseUnitBytes;
+			streamSectorCount = sectorCount;
+			StartStreamLocked(streamLength);
+			System::CriticalSection(false);
+		}
+
+
+		// Ends a StartSectors request that could not be resolved: the device is in Error until an Abort. Main loop only.
+		void FailSectorRequest(uint32 number, ResultStatus status) {
+			System::CriticalSection(true);
+			if (state == RingStoreDownloadProtocol::State::Preparing && number == sectorRequestNumber) {
+				state = RingStoreDownloadProtocol::State::Error;
+				errorStatus = status;
+				sectorRequestPending = false;
+			}
+
+			System::CriticalSection(false);
 		}
 
 
@@ -192,8 +286,9 @@ namespace DemoRingStoreDownload {
 
 		// Reads one stage of the stream into the free stage, when a stream runs and a stage is free. Main loop only. The stream is the header and
 		// then the region bytes, packed with no gap, so every stage but the last holds flashStageBytes stream bytes: a multiple of the packet
-		// size. The first stage holds the header and flashStageBytes minus its length of region bytes. Returns true when a read ran; status is
-		// the result of that read. A failed read ends the stream in Error.
+		// size. The first stage holds the header and flashStageBytes minus its length of region bytes. A stage may cross from one run of the
+		// stream to the next: the pieces of GetStreamPieces are read in order. Returns true when a read ran; status is the result of that
+		// read. A failed read ends the stream in Error.
 		bool ReadStage(ResultStatus& status) {
 			status = ResultStatus::ok;
 			System::CriticalSection(true);
@@ -207,17 +302,25 @@ namespace DemoRingStoreDownload {
 			uint32 generationAtStart = generation;
 			uint32 position = readPosition;
 			uint32 length = std::min(flashStageBytes, streamTotal - position);
-			uint32 regionOffset = streamRegionOffset;
+			std::array<RingStoreDownloadProtocol::StreamRun, RingStoreDownloadProtocol::MaximumStreamRuns> runs = streamRuns;
+			uint8 runCount = streamRunCount;
 			System::CriticalSection(false);
 
-			RingStoreDownloadProtocol::StreamPiece piece = RingStoreDownloadProtocol::GetStreamPiece(regionOffset, position, length);
-			for (size_t offset = 0; offset < piece.headerBytes; offset++) {
-				stages[index].bytes[offset] = header[position + offset];
-			}
-
+			std::array<RingStoreDownloadProtocol::StreamPiece, RingStoreDownloadProtocol::MaximumStreamPieces> pieces{};
+			size_t pieceCount = RingStoreDownloadProtocol::GetStreamPieces(runs.data(), runCount, position, length, pieces.data());
 			ResultStatus readStatus = ResultStatus::ok;
-			if (piece.flashBytes > 0) {
-				readStatus = rawFlash.Read(RawFlashAddress{ piece.flashAddress, 0U }, std::span<uint8>(stages[index].bytes.data() + piece.headerBytes, piece.flashBytes));
+			size_t stageOffset = 0;
+			for (size_t pieceIndex = 0; pieceIndex < pieceCount && readStatus == ResultStatus::ok; pieceIndex++) {
+				const RingStoreDownloadProtocol::StreamPiece& piece = pieces[pieceIndex];
+				for (size_t offset = 0; offset < piece.headerBytes; offset++) {
+					stages[index].bytes[stageOffset + offset] = header[position + offset];
+				}
+
+				stageOffset += piece.headerBytes;
+				if (piece.flashBytes > 0) {
+					readStatus = rawFlash.Read(RawFlashAddress{ piece.flashAddress, 0U }, std::span<uint8>(stages[index].bytes.data() + stageOffset, piece.flashBytes));
+					stageOffset += piece.flashBytes;
+				}
 			}
 
 			System::CriticalSection(true);
@@ -276,85 +379,7 @@ namespace DemoRingStoreDownload {
 		}
 
 
-	protected:
-		ResultStatus OnControlRequest(const UsbSetupPacket& setup, UsbDeviceContext& context) override {
-			ReopenOutAfterStream(context);
-			if (setup.type != UsbRequestType::Vendor || setup.recipient != UsbRecipient::Interface) {
-				return ResultStatus::notSupported;
-			}
-
-			if (setup.index != RingStoreDownloadProtocol::InterfaceNumber) {
-				return ResultStatus::notSupported;
-			}
-
-			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::GetInfo)) {
-				return SendInfo(setup, context);
-			}
-
-			// The other requests take no wValue. A request with a data stage arrives in OnControlDataReceived.
-			if (setup.value != 0) {
-				return ResultStatus::invalidParameter;
-			}
-
-			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::Abort)) {
-				if (setup.direction != UsbDirection::Out || setup.length != 0) {
-					return ResultStatus::invalidParameter;
-				}
-
-				AbortRequest();
-				return ResultStatus::ok;
-			}
-
-			if (setup.direction != UsbDirection::Out) {
-				return ResultStatus::invalidParameter;
-			}
-
-			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartFill)) {
-				if (setup.length != RingStoreDownloadProtocol::FillRequestBytes) {
-					return ResultStatus::invalidParameter;
-				}
-
-				return context.ControlReceiveData(std::span<uint8>(requestData.data(), RingStoreDownloadProtocol::FillRequestBytes));
-			}
-
-			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartRead)) {
-				if (setup.length != RingStoreDownloadProtocol::ReadRequestBytes) {
-					return ResultStatus::invalidParameter;
-				}
-
-				return context.ControlReceiveData(std::span<uint8>(requestData.data(), RingStoreDownloadProtocol::ReadRequestBytes));
-			}
-
-			return ResultStatus::notSupported;
-		}
-
-
-		ResultStatus OnControlDataReceived(const UsbSetupPacket& setup, std::span<const uint8> data, UsbDeviceContext& context) override {
-			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartFill)) {
-				if (data.size() != RingStoreDownloadProtocol::FillRequestBytes) {
-					return ResultStatus::invalidParameter;
-				}
-
-				return StartFillRequest(GetLittleEndian32(data, 0));
-			}
-
-			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartRead)) {
-				if (data.size() != RingStoreDownloadProtocol::ReadRequestBytes) {
-					return ResultStatus::invalidParameter;
-				}
-
-				ResultStatus status = StartReadRequest(GetLittleEndian32(data, 0), GetLittleEndian32(data, 4), GetLittleEndian32(data, 8));
-				if (status == ResultStatus::ok) {
-					CloseOutForStream(context);
-				}
-
-				return status;
-			}
-
-			return ResultStatus::notSupported;
-		}
-
-
+		// The producer of the IN transfers, called by the vendor base. Its bytes come from the ready stage, whole packets while the stage has them.
 		size_t ProduceIn(std::span<uint8> packets) override {
 			System::CriticalSection(true);
 			uint8 index = consumeStage;
@@ -433,6 +458,106 @@ namespace DemoRingStoreDownload {
 		}
 
 
+	protected:
+		ResultStatus OnControlRequest(const UsbSetupPacket& setup, UsbDeviceContext& context) override {
+			ReopenOutAfterStream(context);
+			if (setup.type != UsbRequestType::Vendor || setup.recipient != UsbRecipient::Interface) {
+				return ResultStatus::notSupported;
+			}
+
+			if (setup.index != RingStoreDownloadProtocol::InterfaceNumber) {
+				return ResultStatus::notSupported;
+			}
+
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::GetInfo)) {
+				return SendInfo(setup, context);
+			}
+
+			// The other requests take no wValue. A request with a data stage arrives in OnControlDataReceived.
+			if (setup.value != 0) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::Abort)) {
+				if (setup.direction != UsbDirection::Out || setup.length != 0) {
+					return ResultStatus::invalidParameter;
+				}
+
+				AbortRequest();
+				return ResultStatus::ok;
+			}
+
+			if (setup.direction != UsbDirection::Out) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartFill)) {
+				if (setup.length != RingStoreDownloadProtocol::FillRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return context.ControlReceiveData(std::span<uint8>(requestData.data(), RingStoreDownloadProtocol::FillRequestBytes));
+			}
+
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartRead)) {
+				if (setup.length != RingStoreDownloadProtocol::ReadRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return context.ControlReceiveData(std::span<uint8>(requestData.data(), RingStoreDownloadProtocol::ReadRequestBytes));
+			}
+
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartSectors)) {
+				if (setup.length != RingStoreDownloadProtocol::SectorsRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return context.ControlReceiveData(std::span<uint8>(requestData.data(), RingStoreDownloadProtocol::SectorsRequestBytes));
+			}
+
+			return ResultStatus::notSupported;
+		}
+
+
+		ResultStatus OnControlDataReceived(const UsbSetupPacket& setup, std::span<const uint8> data, UsbDeviceContext& context) override {
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartFill)) {
+				if (data.size() != RingStoreDownloadProtocol::FillRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return StartFillRequest(GetLittleEndian32(data, 0));
+			}
+
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartRead)) {
+				if (data.size() != RingStoreDownloadProtocol::ReadRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				ResultStatus status = StartReadRequest(GetLittleEndian32(data, 0), GetLittleEndian32(data, 4), GetLittleEndian32(data, 8));
+				if (status == ResultStatus::ok) {
+					CloseOutForStream(context);
+				}
+
+				return status;
+			}
+
+			if (setup.request == static_cast<uint8>(RingStoreDownloadProtocol::Request::StartSectors)) {
+				if (data.size() != RingStoreDownloadProtocol::SectorsRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				ResultStatus status = StartSectorsRequest(GetLittleEndian64(data, 0), GetLittleEndian32(data, 8));
+				if (status == ResultStatus::ok) {
+					CloseOutForStream(context);
+				}
+
+				return status;
+			}
+
+			return ResultStatus::notSupported;
+		}
+
+
 	private:
 		// The GetInfo answer. The fields are read under one critical section, so the state and the counters agree.
 		ResultStatus SendInfo(const UsbSetupPacket& setup, UsbDeviceContext& context) {
@@ -455,6 +580,11 @@ namespace DemoRingStoreDownload {
 			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::streamBytesSent, status.streamBytesSent, 8);
 			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::eraseUnitsDone, status.eraseUnitsDone, 4);
 			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::eraseUnitsTotal, status.eraseUnitsTotal, 4);
+			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::oldestPosition, status.oldestPosition, 8);
+			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::endPosition, status.endPosition, 8);
+			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::slotsPerSector, status.slotsPerSector, 4);
+			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::sectorCount, status.sectorCount, 4);
+			PutLittleEndian(answer, RingStoreDownloadProtocol::InfoLayout::streamSectorCount, status.streamSectorCount, 4);
 			return context.ControlSendData(std::span<const uint8>(answer.data(), RingStoreDownloadProtocol::InfoSize));
 		}
 
@@ -483,6 +613,26 @@ namespace DemoRingStoreDownload {
 		}
 
 
+		// StartSectors: the device must be idle. The sectors are found by the main loop, so the state is Preparing until CompleteSectorStream.
+		ResultStatus StartSectorsRequest(uint64 fromPosition, uint32 streamId) {
+			System::CriticalSection(true);
+			if (state != RingStoreDownloadProtocol::State::Idle) {
+				System::CriticalSection(false);
+				return ResultStatus::notReady;
+			}
+
+			state = RingStoreDownloadProtocol::State::Preparing;
+			errorStatus = ResultStatus::ok;
+			sectorRequestPending = true;
+			sectorRequestFrom = fromPosition;
+			sectorRequestStreamId = streamId;
+			sectorRequestNumber++;
+			streamSectorCount = 0;
+			System::CriticalSection(false);
+			return ResultStatus::ok;
+		}
+
+
 		// Closes the bulk OUT endpoint for the stream. The requests are control transfers, and no consumer is set, so this function never takes
 		// bulk OUT data: closing the endpoint stops it from taking any while the stream runs.
 		void CloseOutForStream(UsbDeviceContext& context) {
@@ -492,9 +642,18 @@ namespace DemoRingStoreDownload {
 		}
 
 
-		// Reopens the bulk OUT endpoint as a single-buffered bulk endpoint. It runs at the next control request after the stream.
+		// Reopens the bulk OUT endpoint as a single-buffered bulk endpoint. It runs at the next control request after the stream. A request that
+		// comes while the device is preparing or streaming (the host polls GetInfo for the stream's length) keeps the endpoint closed, so the IN
+		// chain is not disturbed.
 		void ReopenOutAfterStream(UsbDeviceContext& context) {
 			if (!outClosedForStream) {
+				return;
+			}
+
+			System::CriticalSection(true);
+			bool busy = state == RingStoreDownloadProtocol::State::Preparing || state == RingStoreDownloadProtocol::State::Streaming;
+			System::CriticalSection(false);
+			if (busy) {
 				return;
 			}
 
@@ -509,7 +668,7 @@ namespace DemoRingStoreDownload {
 
 
 		// StartRead: the device must be idle, and the range must lie inside the region. The stream starts at the offset, and its header
-		// (version 2, with the stream id the PC picked) leads the first IN transfer.
+		// (version 3, with the stream id the PC picked) leads the first IN transfer.
 		ResultStatus StartReadRequest(uint32 offset, uint32 length, uint32 streamId) {
 			System::CriticalSection(true);
 			if (state != RingStoreDownloadProtocol::State::Idle) {
@@ -527,21 +686,18 @@ namespace DemoRingStoreDownload {
 			PutLittleEndian(header, RingStoreDownloadProtocol::StreamHeaderLayout::streamId, streamId, 4);
 			PutLittleEndian(header, RingStoreDownloadProtocol::StreamHeaderLayout::offset, offset, 4);
 			PutLittleEndian(header, RingStoreDownloadProtocol::StreamHeaderLayout::length, length, 4);
-			state = RingStoreDownloadProtocol::State::Streaming;
-			errorStatus = ResultStatus::ok;
-			streamRegionOffset = offset;
-			streamLength = length;
-			streamTotal = RingStoreDownloadProtocol::StreamHeaderBytes + length;
-			streamBytesSent = 0;
-			stagedCount = 0;
-			ResetStagesLocked(0U);
+			streamRuns[0].flashAddress = regionStart + offset;
+			streamRuns[0].bytes = length;
+			streamRunCount = 1;
+			streamSectorCount = 0;
+			StartStreamLocked(length);
 			System::CriticalSection(false);
 			return ResultStatus::ok;
 		}
 
 
 		// Abort: a fill that has not started is dropped at once. A running fill, or its format, is asked to stop, and the main loop returns the
-		// device to idle when it has stopped. A stream is dropped at once, and so is a failure.
+		// device to idle when it has stopped. A stream is dropped at once, and so is a failure, and a request being resolved.
 		void AbortRequest() {
 			System::CriticalSection(true);
 			if (state == RingStoreDownloadProtocol::State::Filling || state == RingStoreDownloadProtocol::State::Formatting) {
@@ -557,12 +713,29 @@ namespace DemoRingStoreDownload {
 				stagedCount = 0;
 				ResetStagesLocked(consumePosition);
 			}
+			else if (state == RingStoreDownloadProtocol::State::Preparing) {
+				state = RingStoreDownloadProtocol::State::Idle;
+				sectorRequestPending = false;
+			}
 			else if (state == RingStoreDownloadProtocol::State::Error) {
 				state = RingStoreDownloadProtocol::State::Idle;
 				errorStatus = ResultStatus::ok;
 			}
 
 			System::CriticalSection(false);
+		}
+
+
+		// Starts a stream of length region bytes, from the runs that the caller has set and the header it has built. The caller holds the critical
+		// section.
+		void StartStreamLocked(uint32 length) {
+			streamLength = length;
+			streamTotal = RingStoreDownloadProtocol::StreamHeaderBytes + length;
+			state = RingStoreDownloadProtocol::State::Streaming;
+			errorStatus = ResultStatus::ok;
+			streamBytesSent = 0;
+			stagedCount = 0;
+			ResetStagesLocked(0U);
 		}
 
 
@@ -613,6 +786,11 @@ namespace DemoRingStoreDownload {
 		static uint32 GetLittleEndian32(std::span<const uint8> data, size_t offset) {
 			return static_cast<uint32>(data[offset]) | (static_cast<uint32>(data[offset + 1]) << 8U) | (static_cast<uint32>(data[offset + 2]) << 16U) |
 				(static_cast<uint32>(data[offset + 3]) << 24U);
+		}
+
+
+		static uint64 GetLittleEndian64(std::span<const uint8> data, size_t offset) {
+			return static_cast<uint64>(GetLittleEndian32(data, offset)) | (static_cast<uint64>(GetLittleEndian32(data, offset + 4)) << 32U);
 		}
 
 

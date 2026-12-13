@@ -73,6 +73,18 @@ inline uint64 UsableRecordCount(uint32 regionBytes, uint32 eraseUnitBytes, uint3
 }
 
 
+// The slots of a sector of an erase unit: the records one sector holds, as the store lays them out (the header first, then the slots).
+inline uint32 SlotsPerSector(uint32 eraseUnitBytes) {
+	return (eraseUnitBytes - RingStore::sectorHeaderBytes) / (static_cast<uint32>(sizeof(SensorRecord)) + RingStore::slotChecksumBytes);
+}
+
+
+// The position of a slot of a sector: (sequence - 1) times the slots of a sector, plus the slot, as the store numbers its records.
+inline uint64 SlotPosition(uint32 sequence, uint32 slot, uint32 slotsPerSector) {
+	return static_cast<uint64>(sequence - 1U) * slotsPerSector + slot;
+}
+
+
 // Decodes the image in sequence order. image holds whole erase units from the region's first byte; a partial unit at its end is not
 // decoded. Each sector is visited in the order of its sequence, so after a wrap the oldest record comes first. Each good record is passed
 // to onRecord(sequence, slot, record), in that order; a slot with a bad CRC is counted and skipped, and the first erased slot ends a sector.
@@ -149,6 +161,12 @@ DecodeTotals DecodeStoreImage(std::span<const uint8> image, uint32 eraseUnitByte
 	}
 
 	return totals;
+}
+
+
+// The good records of one whole erase unit, counted as the stream hands the sectors over, for the progress line.
+inline uint64 CountSectorRecords(std::span<const uint8> sector, uint32 eraseUnitBytes) {
+	return DecodeStoreImage(sector, eraseUnitBytes, [](uint32, uint32, const SensorRecord&) {}).records;
 }
 
 

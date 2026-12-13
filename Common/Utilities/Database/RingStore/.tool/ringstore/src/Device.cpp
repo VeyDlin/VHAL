@@ -20,14 +20,6 @@ namespace RingStoreTool {
 namespace {
 
 
-// Reads a little-endian uint64 at offset of bytes.
-std::uint64_t ReadLittleEndian64(std::span<const std::uint8_t> bytes, std::size_t offset) {
-	std::uint64_t low = ReadLittleEndian32(bytes, offset);
-	std::uint64_t high = ReadLittleEndian32(bytes, offset + 4U);
-	return low | (high << 32U);
-}
-
-
 // The text for several devices: their count and their serial numbers, so the user can pick one.
 std::string SeveralDevicesText(const std::vector<UsbDeviceInfo>& devices) {
 	std::string text = std::to_string(devices.size()) + " Ring Store Download devices are attached; pick one with --serial TEXT. Serials:";
@@ -36,36 +28,6 @@ std::string SeveralDevicesText(const std::vector<UsbDeviceInfo>& devices) {
 	}
 
 	return text;
-}
-
-
-bool DecodeInfo(std::span<const std::uint8_t> bytes, DeviceInfo& info, std::string& error) {
-	if (bytes.size() < RingStoreDownloadProtocol::InfoSize) {
-		error = "GetInfo answered " + std::to_string(bytes.size()) + " bytes, expected " + std::to_string(RingStoreDownloadProtocol::InfoSize);
-		return false;
-	}
-
-	using Layout = RingStoreDownloadProtocol::InfoLayout;
-	info.version = ReadLittleEndian32(bytes, Layout::version);
-	if (info.version != RingStoreDownloadProtocol::Version) {
-		error = "device protocol version " + std::to_string(info.version) + ", this tool needs " +
-			std::to_string(RingStoreDownloadProtocol::Version);
-		return false;
-	}
-
-	info.regionStart = ReadLittleEndian32(bytes, Layout::regionStart);
-	info.regionBytes = ReadLittleEndian32(bytes, Layout::regionBytes);
-	info.eraseUnitBytes = ReadLittleEndian32(bytes, Layout::eraseUnitBytes);
-	info.recordBytes = ReadLittleEndian32(bytes, Layout::recordBytes);
-	info.slotBytes = ReadLittleEndian32(bytes, Layout::slotBytes);
-	info.state = static_cast<RingStoreDownloadProtocol::State>(ReadLittleEndian32(bytes, Layout::state));
-	info.recordsWritten = ReadLittleEndian32(bytes, Layout::recordsWritten);
-	info.recordsRequested = ReadLittleEndian32(bytes, Layout::recordsRequested);
-	info.errorStatus = ReadLittleEndian32(bytes, Layout::errorStatus);
-	info.streamBytesSent = ReadLittleEndian64(bytes, Layout::streamBytesSent);
-	info.eraseUnitsDone = ReadLittleEndian32(bytes, Layout::eraseUnitsDone);
-	info.eraseUnitsTotal = ReadLittleEndian32(bytes, Layout::eraseUnitsTotal);
-	return true;
 }
 
 
@@ -168,6 +130,9 @@ const char* StateName(RingStoreDownloadProtocol::State state) {
 
 		case RingStoreDownloadProtocol::State::Formatting:
 			return "Formatting";
+
+		case RingStoreDownloadProtocol::State::Preparing:
+			return "Preparing";
 	}
 
 	return "unknown";
