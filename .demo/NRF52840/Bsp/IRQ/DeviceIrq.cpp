@@ -2,9 +2,9 @@
 #include <Bsp.h>
 
 
-#if defined(VHAL_BENCH_USB)
-// The USB device controller's interrupt. The adapter serves every USBD event in IrqHandler(), and the bench enables this line in
-// BSP::InitUsb(). The NOR test does not contain this file's handlers.
+#if defined(VHAL_BENCH_USB) || defined(VHAL_LOG_DOWNLOAD)
+// The USB device controller's interrupt. The adapter serves every USBD event in IrqHandler(), and the USB demos enable this line in
+// Bsp::InitUsb(). The NOR test and the record log do not contain this file's handlers.
 extern "C" void USBD_IRQHandler(void) {
 	Bsp::usbAdapter.IrqHandler();
 }
