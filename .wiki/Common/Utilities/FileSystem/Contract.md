@@ -85,4 +85,4 @@ Device errors pass through as the device's status. A bad format is `notRecognize
 
 ## Versions
 
-The contract's version is VHAL's release; a break is in the release notes. Each module's on-disk format is its own: FAT is an external standard, and the flash log carries its format version in its superblock.
+The contract's version is VHAL's release; a break is in the release notes. Each module's on-disk format is its own: FAT is an external standard, and the key-value store carries its format version in its superblock.

@@ -2,10 +2,10 @@
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>
-#include "../../../FlashLog/.test/size/SizeAdapter.h"
+#include "../../../../../Utilities/Database/KeyValueStore/.test/size/SizeAdapter.h"
 
 // The internal flash as an IRawFlash alone, over the same 64 KB region as the FlashEeprom probes: Init and a read of 16 bytes. The cost
-// of the log and of the emulation are the probes minus this one.
+// of the store and of the emulation are the probes minus this one.
 
 
 uint64 SizeRun(const uint8* data, std::size_t length) {

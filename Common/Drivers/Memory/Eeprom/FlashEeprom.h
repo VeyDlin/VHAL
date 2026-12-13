@@ -1,5 +1,5 @@
 #pragma once
-#include <Drivers/Memory/FlashLog/FlashGroupLog.h>
+#include <Utilities/Database/KeyValueStore/KeyValueStore.h>
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
 #include <Utilities/CompileTime/Require.h>
@@ -11,13 +11,13 @@
 #include <span>
 
 
-// A byte-addressed EEPROM of Capacity bytes, emulated over a FlashGroupLog on an IRawFlash. It is for the parts without an EEPROM, such as
+// A byte-addressed EEPROM of Capacity bytes, emulated over a KeyValueStore on an IRawFlash. It is for the parts without an EEPROM, such as
 // the internal flash of the F4, G0 and G4 families, and it is an IRandomAccessMemory, so Record<T> and every other user of the
 // contract work on it unchanged.
 //
 // The device is cut into chunks of ChunkSize bytes, and the key of a chunk is its index. A write that covers part of a chunk merges
-// it with the chunk's current content, so a chunk is always whole in the log. A chunk that was never written reads as 0xFF, as an
-// erased EEPROM does. A write is cut into groups of whole chunks, and each group is one FlashGroupLog::WriteGroup. So after a power cut the
+// it with the chunk's current content, so a chunk is always whole in the store. A chunk that was never written reads as 0xFF, as an
+// erased EEPROM does. A write is cut into groups of whole chunks, and each group is one KeyValueStore::WriteGroup. So after a power cut the
 // chunks of a group read all old or all new. A write of up to GetAtomicBytes() bytes is one group at any address, so it is atomic. A
 // longer write is cut into groups of g chunks, each of them atomic.
 //
@@ -25,11 +25,11 @@
 //   eeprom.Init(part);
 //   IRandomAccessMemory &memory = eeprom;
 //
-// Lookup: scan (the default) keeps no RAM, and a read scans the active unit of the log. mirror keeps the whole device in RAM, filled
-// at Init, so a read is a copy. Init refuses a log that holds another layout, a record of another length or a key past the chunk count,
-// with invalidData and without writing anything. Format empties such a log, so the device can be used again.
+// Lookup: scan (the default) keeps no RAM, and a read scans the active unit of the store. mirror keeps the whole device in RAM, filled
+// at Init, so a read is a copy. Init refuses a store that holds another layout, a record of another length or a key past the chunk count,
+// with invalidData and without writing anything. Format empties such a store, so the device can be used again.
 namespace Eeprom {
-	// How a read finds the bytes of a chunk. scan keeps no RAM, and a read scans the log. mirror keeps Capacity bytes of RAM.
+	// How a read finds the bytes of a chunk. scan keeps no RAM, and a read scans the store. mirror keeps Capacity bytes of RAM.
 	enum class Lookup : uint8 {
 		scan,
 		mirror
@@ -37,13 +37,13 @@ namespace Eeprom {
 
 
 	// The compile-time checks of the emulation: a chunk is 4 to 64 bytes, the capacity is a whole number of chunks, and the chunk count
-	// is at most the keys the log takes below its reserved range.
+	// is at most the keys the store takes below its reserved range.
 	template<uint32 Capacity, uint32 ChunkSize>
 	constexpr bool FlashEepromChecked() {
 		Require<"FlashEeprom: ChunkSize is outside 4 to 64 bytes">(ChunkSize >= 4 && ChunkSize <= 64);
 		Require<"FlashEeprom: Capacity is not a whole number of chunks">(ChunkSize == 0 || Capacity % ChunkSize == 0);
-		Require<"FlashEeprom: the chunk count is more than the keys the log takes">(
-			ChunkSize == 0 || Capacity / ChunkSize <= static_cast<uint32>(FlashGroupLog<1>::FirstReservedKey));
+		Require<"FlashEeprom: the chunk count is more than the keys the store takes">(
+			ChunkSize == 0 || Capacity / ChunkSize <= static_cast<uint32>(KeyValueStore<1>::FirstReservedKey));
 		return true;
 	}
 
@@ -56,18 +56,18 @@ namespace Eeprom {
 		static constexpr uint32 mirrorBytes = lookup == Lookup::mirror ? Capacity : 0;
 		using Chunk = std::array<uint8, ChunkSize>;
 		using MirrorStorage = std::array<uint8, mirrorBytes>;
-		using GroupItem = typename FlashGroupLog<ChunkSize>::GroupItem;
+		using GroupItem = typename KeyValueStore<ChunkSize>::GroupItem;
 
-		FlashGroupLog<ChunkSize> log;
+		KeyValueStore<ChunkSize> store;
 		bool ready = false;
 		uint32 groupChunks = 0;
 		[[no_unique_address]] MirrorStorage mirror{};
 
 
 	public:
-		// Attaches the emulation to a part and recovers its log. The log must fit the live chunks, the copy-complete record and one more
+		// Attaches the emulation to a part and recovers its store. The store must fit the live chunks, the copy-complete record and one more
 		// record in one erase unit; otherwise Init returns outOfMemory and the part is not written. Returns invalidParameter for a
-		// geometry the log refuses, noInit for a part of capacity 0, and invalidData for a log of another layout.
+		// geometry the store refuses, noInit for a part of capacity 0, and invalidData for a store of another layout.
 		ResultStatus Init(IRawFlash& part) {
 			ready = false;
 
@@ -81,7 +81,7 @@ namespace Eeprom {
 				return status;
 			}
 
-			status = log.Init(part);
+			status = store.Init(part);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -103,7 +103,7 @@ namespace Eeprom {
 
 
 		// The largest write that is atomic at any address: a write of this many bytes covers at most groupChunks chunks, so it is one
-		// group of the log. It is 0 before a successful Init.
+		// group of the store. It is 0 before a successful Init.
 		uint32 GetAtomicBytes() const {
 			return ready ? (groupChunks - 1) * ChunkSize + 1 : 0;
 		}
@@ -145,7 +145,7 @@ namespace Eeprom {
 
 
 		// Writes data.size() bytes at address. The range is cut into groups of at most GetAtomicBytes() bytes' worth of chunks, and each
-		// group is one atomic write of the log. A chunk that a group covers only in part is read first, so its other bytes keep their
+		// group is one atomic write of the store. A chunk that a group covers only in part is read first, so its other bytes keep their
 		// values. The first failure stops the write and is returned; the groups before it stay written.
 		ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 			if (!ready) {
@@ -176,12 +176,12 @@ namespace Eeprom {
 		}
 
 
-		// Empties the log, so that the device reads as erased. It also brings back a device that Init refused with invalidData. Returns
-		// noInit when the log was never configured, as for a device too small for a log.
+		// Empties the store, so that the device reads as erased. It also brings back a device that Init refused with invalidData. Returns
+		// noInit when the store was never configured, as for a device too small for a store.
 		ResultStatus Format() {
 			ready = false;
 
-			ResultStatus status = log.Format();
+			ResultStatus status = store.Format();
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -196,15 +196,15 @@ namespace Eeprom {
 
 
 	private:
-		// Sizes the groups from the unit layout of FlashGroupLog. The live chunks take chunkCount records of a unit, so a group has the records
+		// Sizes the groups from the unit layout of KeyValueStore. The live chunks take chunkCount records of a unit, so a group has the records
 		// that are left. Init returns outOfMemory when not even one record is left.
 		ResultStatus CheckFit(const RawFlashGeometry& geometry) {
 			if (geometry.eraseSize == 0 || geometry.writeUnit == 0) {
 				return ResultStatus::invalidParameter;
 			}
 
-			uint32 room = FlashGroupLog<ChunkSize>::UnitRoom(geometry);
-			uint32 record = FlashGroupLog<ChunkSize>::RecordBytes(ChunkSize, geometry.writeUnit);
+			uint32 room = KeyValueStore<ChunkSize>::UnitRoom(geometry);
+			uint32 record = KeyValueStore<ChunkSize>::RecordBytes(ChunkSize, geometry.writeUnit);
 			uint32 records = room / record;
 
 			if (records < chunkCount + 1) {
@@ -223,7 +223,7 @@ namespace Eeprom {
 				return ResultStatus::ok;
 			} else {
 				uint32 length = 0;
-				ResultStatus status = log.Read(static_cast<uint16>(chunk), std::span<uint8>(content), length);
+				ResultStatus status = store.Read(static_cast<uint16>(chunk), std::span<uint8>(content), length);
 
 				if (status == ResultStatus::notFound || status == ResultStatus::outOfRange) {
 					content.fill(0xFF);
@@ -271,7 +271,7 @@ namespace Eeprom {
 		}
 
 
-		// Writes data, which lies in the chunks of one group, as one group of the log. A chunk that data covers in full is written from
+		// Writes data, which lies in the chunks of one group, as one group of the store. A chunk that data covers in full is written from
 		// data. The first and the last chunk are merged with their current content when data covers them in part. The mirror is updated
 		// once the group is committed.
 		ResultStatus WriteGroupAt(uint32 address, std::span<const uint8> data) {
@@ -315,7 +315,7 @@ namespace Eeprom {
 				return item;
 			};
 
-			ResultStatus status = log.WriteGroup(count, source);
+			ResultStatus status = store.WriteGroup(count, source);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -331,7 +331,7 @@ namespace Eeprom {
 		}
 
 
-		// Walks the live records of the log once. A key past the chunk count, or a record whose length is not ChunkSize, is another layout:
+		// Walks the live records of the store once. A key past the chunk count, or a record whose length is not ChunkSize, is another layout:
 		// the device is then not ready, and Init returns invalidData. The mirror is filled in the same walk.
 		ResultStatus Recover() {
 			if constexpr (lookup == Lookup::mirror) {
@@ -340,7 +340,7 @@ namespace Eeprom {
 
 			bool foreign = false;
 
-			ResultStatus status = log.ForEach([&](uint16 key, std::span<const uint8> payload) -> void {
+			ResultStatus status = store.ForEach([&](uint16 key, std::span<const uint8> payload) -> void {
 				if (payload.size() != ChunkSize || static_cast<uint32>(key) >= chunkCount) {
 					foreign = true;
 					return;

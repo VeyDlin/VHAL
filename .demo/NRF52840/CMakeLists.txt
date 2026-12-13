@@ -65,8 +65,8 @@ set_target_properties(${PROJECT_NAME} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SO
 # folder and the bench includes them from there.
 get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/Usb/.tool/common" ABSOLUTE)
 
-# The record log's shared headers: the SensorRecord of the log demos and the LogDownloadProtocol of the log download. The PC tool includes them too.
-get_filename_component(RECORD_LOG_TOOL_COMMON_DIR "${VHAL_DIR}/Common/Utilities/Database/RecordLog/.tool/common" ABSOLUTE)
+# The ring store's shared headers: the SensorRecord of the store demos and the RingStoreDownloadProtocol of the ring store download. The PC tool includes them too.
+get_filename_component(RING_STORE_TOOL_COMMON_DIR "${VHAL_DIR}/Common/Utilities/Database/RingStore/.tool/common" ABSOLUTE)
 
 # The SPIM3 clock of the flash in the bench: 8 MHz by default. 16 and 32 MHz rely on the errata 198 workaround of SpiAdapterNRF52.h.
 set(VHAL_BENCH_SPIM_MHZ 8 CACHE STRING "SPIM3 clock of the USB bench in MHz: 8, 16 or 32")
@@ -99,81 +99,81 @@ target_link_options(NRF52840UsbBench PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840UsbBench PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
 
-# --- Record log write-rate target ---
-# The options of the record log target. The SPI clock of the flash: 8, 16 or 32 MHz (32 is the default, verified on this board). The
-# erase unit of the log: 4 KB sectors of the part, or 64 KB blocks through SpiNorBlockView. The region of the log and its start in bytes.
-set(VHAL_LOG_SPIM_MHZ 32 CACHE STRING "SPIM3 clock of the record log target in MHz: 8, 16 or 32")
-set_property(CACHE VHAL_LOG_SPIM_MHZ PROPERTY STRINGS 8 16 32)
-if(NOT VHAL_LOG_SPIM_MHZ MATCHES "^(8|16|32)$")
-    message(FATAL_ERROR "VHAL_LOG_SPIM_MHZ=${VHAL_LOG_SPIM_MHZ} is not a clock. Choose 8, 16 or 32")
+# --- Record store write-rate target ---
+# The options of the ring store target. The SPI clock of the flash: 8, 16 or 32 MHz (32 is the default, verified on this board). The
+# erase unit of the store: 4 KB sectors of the part, or 64 KB blocks through SpiNorBlockView. The region of the store and its start in bytes.
+set(VHAL_RING_STORE_SPIM_MHZ 32 CACHE STRING "SPIM3 clock of the ring store target in MHz: 8, 16 or 32")
+set_property(CACHE VHAL_RING_STORE_SPIM_MHZ PROPERTY STRINGS 8 16 32)
+if(NOT VHAL_RING_STORE_SPIM_MHZ MATCHES "^(8|16|32)$")
+    message(FATAL_ERROR "VHAL_RING_STORE_SPIM_MHZ=${VHAL_RING_STORE_SPIM_MHZ} is not a clock. Choose 8, 16 or 32")
 endif()
 
-set(VHAL_LOG_ERASE_KB 64 CACHE STRING "Erase unit of the record log in KB: 4 (a sector of the part) or 64 (a block through SpiNorBlockView)")
-set_property(CACHE VHAL_LOG_ERASE_KB PROPERTY STRINGS 4 64)
-if(NOT VHAL_LOG_ERASE_KB MATCHES "^(4|64)$")
-    message(FATAL_ERROR "VHAL_LOG_ERASE_KB=${VHAL_LOG_ERASE_KB} is not an erase unit. Choose 4 or 64")
+set(VHAL_RING_STORE_ERASE_KB 64 CACHE STRING "Erase unit of the ring store in KB: 4 (a sector of the part) or 64 (a block through SpiNorBlockView)")
+set_property(CACHE VHAL_RING_STORE_ERASE_KB PROPERTY STRINGS 4 64)
+if(NOT VHAL_RING_STORE_ERASE_KB MATCHES "^(4|64)$")
+    message(FATAL_ERROR "VHAL_RING_STORE_ERASE_KB=${VHAL_RING_STORE_ERASE_KB} is not an erase unit. Choose 4 or 64")
 endif()
 
-set(VHAL_LOG_REGION_KB 1024 CACHE STRING "Size of the record log region in KB, a whole number of erase units")
-if(NOT VHAL_LOG_REGION_KB MATCHES "^[0-9]+$")
-    message(FATAL_ERROR "VHAL_LOG_REGION_KB=${VHAL_LOG_REGION_KB} is not a number of KB")
+set(VHAL_RING_STORE_REGION_KB 1024 CACHE STRING "Size of the ring store region in KB, a whole number of erase units")
+if(NOT VHAL_RING_STORE_REGION_KB MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "VHAL_RING_STORE_REGION_KB=${VHAL_RING_STORE_REGION_KB} is not a number of KB")
 endif()
 
-set(VHAL_LOG_REGION_START 0x000000 CACHE STRING "Start of the record log region in bytes (decimal or 0x hex), a multiple of the erase unit")
-if(NOT VHAL_LOG_REGION_START MATCHES "^(0x[0-9A-Fa-f]+|[0-9]+)$")
-    message(FATAL_ERROR "VHAL_LOG_REGION_START=${VHAL_LOG_REGION_START} is not a byte address")
+set(VHAL_RING_STORE_REGION_START 0x000000 CACHE STRING "Start of the ring store region in bytes (decimal or 0x hex), a multiple of the erase unit")
+if(NOT VHAL_RING_STORE_REGION_START MATCHES "^(0x[0-9A-Fa-f]+|[0-9]+)$")
+    message(FATAL_ERROR "VHAL_RING_STORE_REGION_START=${VHAL_RING_STORE_REGION_START} is not a byte address")
 endif()
 
-# The record log target: a bulk write-rate run over the flash, through RecordLog. It shares the BSP with the NOR test, and its main loop
-# is in the application folder. The image is NRF52840RecordLog.elf, .hex and .bin in the build folder.
-vhal_target(NRF52840RecordLog
+# The ring store target: a bulk write-rate run over the flash, through RingStore. It shares the BSP with the NOR test, and its main loop
+# is in the application folder. The image is NRF52840RingStore.elf, .hex and .bin in the build folder.
+vhal_target(NRF52840RingStore
     SOURCES
         main.cpp
         Bsp
         Application/Application.cpp
-        Application/DemoRecordLog
+        Application/DemoRingStore
     INCLUDES
         Bsp
         Application
-        ${RECORD_LOG_TOOL_COMMON_DIR}
+        ${RING_STORE_TOOL_COMMON_DIR}
 )
 
-# VHAL_RECORD_LOG selects the record log in main.cpp. The options above are the macros of the demo.
-target_compile_definitions(NRF52840RecordLog PRIVATE
-    VHAL_RECORD_LOG
-    VHAL_LOG_SPIM_MHZ=${VHAL_LOG_SPIM_MHZ}
-    VHAL_LOG_ERASE_KB=${VHAL_LOG_ERASE_KB}
-    VHAL_LOG_REGION_KB=${VHAL_LOG_REGION_KB}
-    VHAL_LOG_REGION_START=${VHAL_LOG_REGION_START}
+# VHAL_RING_STORE selects the ring store in main.cpp. The options above are the macros of the demo.
+target_compile_definitions(NRF52840RingStore PRIVATE
+    VHAL_RING_STORE
+    VHAL_RING_STORE_SPIM_MHZ=${VHAL_RING_STORE_SPIM_MHZ}
+    VHAL_RING_STORE_ERASE_KB=${VHAL_RING_STORE_ERASE_KB}
+    VHAL_RING_STORE_REGION_KB=${VHAL_RING_STORE_REGION_KB}
+    VHAL_RING_STORE_REGION_START=${VHAL_RING_STORE_REGION_START}
 )
 
-target_link_options(NRF52840RecordLog PRIVATE -Wl,--no-warn-rwx-segments)
+target_link_options(NRF52840RingStore PRIVATE -Wl,--no-warn-rwx-segments)
 
-set_target_properties(NRF52840RecordLog PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+set_target_properties(NRF52840RingStore PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
 
-# --- Log download ---
-# The record log of SensorRecord over the 15 MB region of the flash, with a vendor bulk device that fills it and streams the raw region to the
-# logdump PC tool. The identities (DemoProducts.h) and the requests (LogDownloadProtocol.h) are shared with the tool. The flash runs at 32 MHz.
-# The image is NRF52840LogDownload.elf, .hex and .bin in the build folder.
-vhal_target(NRF52840LogDownload
+# --- Store download ---
+# The ring store of SensorRecord over the 15 MB region of the flash, with a vendor bulk device that fills it and streams the raw region to the
+# ringstore PC tool. The identities (DemoProducts.h) and the requests (DownloadProtocol.h) are shared with the tool. The flash runs at 32 MHz.
+# The image is NRF52840RingStoreDownload.elf, .hex and .bin in the build folder.
+vhal_target(NRF52840RingStoreDownload
     SOURCES
         main.cpp
         Bsp
         Application/Application.cpp
-        Application/DemoLogDownload
+        Application/DemoRingStoreDownload
     INCLUDES
         Bsp
         Application
         ${TOOL_COMMON_DIR}
-        ${RECORD_LOG_TOOL_COMMON_DIR}
+        ${RING_STORE_TOOL_COMMON_DIR}
 )
 
-# VHAL_LOG_DOWNLOAD selects the log download in Application.cpp. Its IN packets use the PPI chain of the USB adapter too.
-target_compile_definitions(NRF52840LogDownload PRIVATE
-    VHAL_LOG_DOWNLOAD
+# VHAL_RING_STORE_DOWNLOAD selects the ring store download in Application.cpp. Its IN packets use the PPI chain of the USB adapter.
+target_compile_definitions(NRF52840RingStoreDownload PRIVATE
+    VHAL_RING_STORE_DOWNLOAD
     VHAL_NRF52_USBD_PPI_CHAIN
 )
 
-target_link_options(NRF52840LogDownload PRIVATE -Wl,--no-warn-rwx-segments)
+target_link_options(NRF52840RingStoreDownload PRIVATE -Wl,--no-warn-rwx-segments)
 
-set_target_properties(NRF52840LogDownload PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+set_target_properties(NRF52840RingStoreDownload PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)

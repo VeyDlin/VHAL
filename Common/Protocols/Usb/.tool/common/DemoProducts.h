@@ -92,15 +92,15 @@ struct DemoProducts {
 	static constexpr std::uint8_t P4StorageMsOs20VendorCode = 0x25;
 	static constexpr const char* P4StorageInterfaceGuid = "{AEFEB9A2-CB91-431F-8803-0EA1A0338E83}";
 
-	// The record log download demo on the nRF52840 (DemoLogDownload in .demo/NRF52840): a vendor bulk interface with WinUSB only. Its
-	// requests are in Common/Utilities/Database/RecordLog/.tool/common/LogDownloadProtocol.h. The interface is number 0, and the bulk
-	// endpoints are IN 0x81 and OUT 0x02. LogDownloadDescriptors.h asserts these values.
-	static constexpr std::uint16_t LogDownloadProductId = 0x000B;
-	static constexpr std::uint8_t LogDownloadVendorBulkInterface = 0;
-	static constexpr std::uint8_t LogDownloadBulkInAddress = 0x81;
-	static constexpr std::uint8_t LogDownloadBulkOutAddress = 0x02;
-	static constexpr std::uint8_t LogDownloadMsOs20VendorCode = 0x26;
-	static constexpr const char* LogDownloadInterfaceGuid = "{B8E4C2A1-5D3F-4A7B-9C61-2E0F8D4A3B57}";
+	// The ring store download demo on the nRF52840 (DemoRingStoreDownload in .demo/NRF52840): a vendor bulk interface with WinUSB only. Its
+	// requests are in Common/Utilities/Database/RingStore/.tool/common/DownloadProtocol.h. The interface is number 0, and the bulk
+	// endpoints are IN 0x81 and OUT 0x02. RingStoreDownloadDescriptors.h asserts these values.
+	static constexpr std::uint16_t RingStoreDownloadProductId = 0x000B;
+	static constexpr std::uint8_t RingStoreDownloadVendorBulkInterface = 0;
+	static constexpr std::uint8_t RingStoreDownloadBulkInAddress = 0x81;
+	static constexpr std::uint8_t RingStoreDownloadBulkOutAddress = 0x02;
+	static constexpr std::uint8_t RingStoreDownloadMsOs20VendorCode = 0x26;
+	static constexpr const char* RingStoreDownloadInterfaceGuid = "{B8E4C2A1-5D3F-4A7B-9C61-2E0F8D4A3B57}";
 
 
 	// The network demo (DemoUsbNetwork): a CDC-NCM Ethernet link with a minimal IPv4 responder (ARP, ICMP echo and DHCP). The board

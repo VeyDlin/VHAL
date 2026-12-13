@@ -7,7 +7,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/.test"
-    "${VHAL_ROOT}/Common/Drivers/Memory/FlashLog/.test")
+    "${VHAL_ROOT}/Common/Utilities/Database/KeyValueStore/.test")
 
 vhal_size(size/Size.cmake)
 

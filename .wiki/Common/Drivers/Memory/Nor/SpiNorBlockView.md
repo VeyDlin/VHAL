@@ -1,6 +1,6 @@
 # SPI NOR Block View
 
-A view of a `SpiNor` part whose erase unit is a 32 KB or a 64 KB block, in `Common/Drivers/Memory/Nor/SpiNorBlockView.h`, `SpiNorBlockView<Nor, blockBytes>`. The part keeps its 4 KB sector. The view reports `blockBytes` as the `eraseSize` of its geometry, so a user of `IRawFlash` (the record log, for one) lays its erase units on the blocks, and each unit is one block erase of the part (52h for 32 KB, D8h or DCh for 64 KB).
+A view of a `SpiNor` part whose erase unit is a 32 KB or a 64 KB block, in `Common/Drivers/Memory/Nor/SpiNorBlockView.h`, `SpiNorBlockView<Nor, blockBytes>`. The part keeps its 4 KB sector. The view reports `blockBytes` as the `eraseSize` of its geometry, so a user of `IRawFlash` (the ring store, for one) lays its erase units on the blocks, and each unit is one block erase of the part (52h for 32 KB, D8h or DCh for 64 KB).
 
 Header:
 
@@ -48,7 +48,7 @@ The part's answers pass through, so `accessError` (a block in the protected regi
 
 ## Limits
 
-- **Only whole blocks.** The view erases one block at a time. The record log's `Region` counts erase units of the view, that is blocks of the part, so a log over the view starts on a block boundary.
+- **Only whole blocks.** The view erases one block at a time. The ring store's `Region` counts erase units of the view, that is blocks of the part, so a store over the view starts on a block boundary.
 - **Block erase time.** The W25Q128JV's 64 KB erase takes up to 2000 ms, and its 32 KB erase up to 1600 ms (9.6, the `tBE` maxima). `WaitReady` needs a bound of that size, or the caller polls with `IsBusy()`.
 - **No 32 KB erase on a 4-byte part.** `SpiNor<Address4>` has no 32 KB opcode, so `Erase` on a 32 KB view returns `notSupported` there. The 64 KB view uses DCh on that part.
 - **The part's limits remain.** A stacked part with a protection bit set, or a part with CMP set, refuses the erase in the part's own way (see [SPI NOR Flash](Readme.md)).
@@ -56,4 +56,4 @@ The part's answers pass through, so `accessError` (a block in the protected regi
 ## Tests
 
 - `Common/Drivers/Memory/Nor/.test/TestSpiNorBlockView.cpp` (label `NOR`): the geometry before and after `Init`, a 64 KB and a 32 KB erase that blank exactly their block with the 4 KB sectors on both sides untouched, a misaligned address refused with no command sent, the forwarded program, read, `EraseAll` and `IsBusy`, and the part's `noInit` and `accessError` passed through.
-- `Common/Utilities/Database/RecordLog/.test/TestRecordLogBlockView.cpp` (label `RecordLog`): Format, Append across two 64 KB sectors, Mount again, and Find, over the 64 KB view.
+- `Common/Utilities/Database/RingStore/.test/TestRingStoreBlockView.cpp` (label `RingStore`): Format, Append across two 64 KB sectors, Mount again, and Find, over the 64 KB view.
