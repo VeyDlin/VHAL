@@ -78,6 +78,15 @@ public:
 	// The number of polls for the USBD READY event after ENABLE is written. The event follows within microseconds.
 	static constexpr uint32 readyPollLimit = 1000000U;
 
+#ifdef VHAL_NRF52_USBD_PPI_CHAIN
+	// The PPI channels of the nRF52840 (PPI_CH[20] in nrf52840.h), and the channel value that keeps the chain off.
+	static constexpr uint8 ppiChannelCount = 20U;
+	static constexpr uint8 noPpiChannel = 0xFFU;
+
+	// The polls for the end of a chained DMA, when a transfer is released after the chain has started it.
+	static constexpr uint32 chainDmaWaitLimit = 100000U;
+#endif
+
 
 private:
 	// The state of one direction of one endpoint number. The transfer is armed by StartInTransfer() or StartOutTransfer() and
@@ -129,9 +138,35 @@ private:
 	bool resumeSignalling = false;
 	bool firstEnable = true;
 
+#ifdef VHAL_NRF52_USBD_PPI_CHAIN
+	// The PPI channel of the IN chain, given by the BSP; noPpiChannel keeps the chain off. While chainArmed, the channel is enabled
+	// and dmaSlot is reserved for chainSlot: the next packet of that IN endpoint starts by EPDATA, with no CPU (see ArmChain()).
+	uint8 ppiChannel = noPpiChannel;
+	bool chainArmed = false;
+	uint8 chainSlot = noDmaSlot;
+#endif
+
 
 public:
 	UsbDeviceAdapterNRF52() = default;
+
+
+#ifdef VHAL_NRF52_USBD_PPI_CHAIN
+	// Gives the PPI channel of the IN chain. The BSP calls it before the device starts, as it gives a pin. Refused (busy) while a chained
+	// DMA is armed, and invalidParameter for a channel the chip does not have.
+	ResultStatus SetInChainChannel(uint8 channel) {
+		if (channel >= ppiChannelCount) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (chainArmed) {
+			return ResultStatus::busy;
+		}
+
+		ppiChannel = channel;
+		return ResultStatus::ok;
+	}
+#endif
 
 
 	~UsbDeviceAdapterNRF52() {
@@ -257,6 +292,7 @@ public:
 		SetEndpointEnable(config.address, true);
 		ResetDataToggle(config.address);
 		if (!UsbEndpoint::IsIn(config.address)) {
+			ReleaseChain();
 			AcceptOut(number);
 		}
 
@@ -463,6 +499,7 @@ public:
 		WriteEndpointStall(endpointAddress, false);
 		ResetDataToggle(endpointAddress);
 		if (wasStalled && !UsbEndpoint::IsIn(endpointAddress)) {
+			ReleaseChain();
 			AcceptOut(number);
 		}
 
@@ -524,6 +561,7 @@ public:
 		for (uint8 number = 0U; number < hardwareEndpointCount; number++) {
 			if (NRF_USBD->EVENTS_ENDEPIN[number] != 0U) {
 				NRF_USBD->EVENTS_ENDEPIN[number] = 0U;
+				ServeChainAckBeforeDmaEnd(number);
 				HandleInDmaEnd(number);
 			}
 		}
@@ -637,6 +675,10 @@ protected:
 		suspended = false;
 		resumeSignalling = false;
 		firstEnable = true;
+#ifdef VHAL_NRF52_USBD_PPI_CHAIN
+		chainArmed = false;
+		chainSlot = noDmaSlot;
+#endif
 
 		slots[0].open = true;
 		slots[0].maxPacketSize = ControlMaxPacketSize;
@@ -817,6 +859,7 @@ private:
 		slots[slot].armed = false;
 		slots[slot].awaitingAck = false;
 		slots[slot].statusPending = false;
+		AbandonChain(slot);
 		if (dmaSlot == slot) {
 			dmaAbandoned = true;
 		}
@@ -831,14 +874,249 @@ private:
 	}
 
 
-	// Starts the DMA of the next transfer that can run, lowest slot first, so endpoint 0 IN comes first. Only one DMA runs at a time.
+#ifdef VHAL_NRF52_USBD_PPI_CHAIN
+	// True while the chain reserves dmaSlot. ServiceDma() starts another slot's DMA only after the reservation is released.
+	bool IsChainArmed() const {
+		return chainArmed;
+	}
+
+
+	// True when an EPDATA of this IN endpoint is the chain's: the channel is armed on it, so the ACK has started the next packet.
+	bool ChainOwnsAck(uint8 number) const {
+		return chainArmed && chainSlot == number;
+	}
+
+
+	// Enables or disables the PPI channel of the chain. The read-back makes sure the write has reached the peripheral (see AcceptOut()).
+	void EnableChainChannel(bool enable) {
+		uint32 bit = 1UL << ppiChannel;
+		if (enable) {
+			NRF_PPI->CHENSET = bit;
+		} else {
+			NRF_PPI->CHENCLR = bit;
+		}
+
+		__DSB();
+		static_cast<void>(NRF_PPI->CHEN);
+	}
+
+
+	// Turns the chain off. The channel is disabled before anything else, so no later EPDATA starts a DMA.
+	void DisarmChain() {
+		EnableChainChannel(false);
+		chainArmed = false;
+	}
+
+
+	// Clears the ACK of an IN endpoint: its EPDATASTATUS bit and the EPDATA event. The chain is armed only while no other endpoint can
+	// raise EPDATA (see ChainCanArm()), so the event belongs to this endpoint.
+	static void ClearInAck(uint8 number) {
+		NRF_USBD->EPDATASTATUS = 1UL << number;
+		NRF_USBD->EVENTS_EPDATA = 0U;
+	}
+
+
+	// The chain's ACK has been seen, and the channel has started the next packet. The ACK of the packet before is accounted for here; the
+	// end of the next packet is accounted for by HandleInDmaEnd().
+	void ConsumeChainAck(uint8 number) {
+		DisarmChain();
+		ClearInAck(number);
+		slots[number].awaitingAck = false;
+	}
+
+
+	// The ENDEPIN of the chained packet and the ACK of the packet before it can be pending in one interrupt. The ACK must be accounted for
+	// first, or the end of the next packet would be taken for the ACK's packet.
+	void ServeChainAckBeforeDmaEnd(uint8 number) {
+		if (!ChainOwnsAck(number)) {
+			return;
+		}
+
+		if ((NRF_USBD->EPDATASTATUS & (1UL << number)) == 0U && NRF_USBD->EVENTS_EPDATA == 0U) {
+			return;
+		}
+
+		ConsumeChainAck(number);
+	}
+
+
+	// The chain can arm on an IN endpoint only when that endpoint is the only source of EPDATA. No other IN endpoint may have a transfer
+	// armed, and no OUT endpoint of 1 to 7 may be open, because an open one has SIZE.EPOUT written and takes data (see AcceptOut()).
+	// Endpoint 0 is acknowledged by EP0DATADONE, not EPDATA (see HandleEp0DataDone()). The next packet must be a data packet in RAM.
+	bool ChainCanArm(uint8 number) const {
+		if (number == 0U || chainArmed || dmaSlot != noDmaSlot) {
+			return false;
+		}
+
+		const Slot& state = slots[number];
+		if (!state.armed || !state.awaitingAck || state.stalled || state.offset >= state.total) {
+			return false;
+		}
+
+		uint32 remaining = state.total - state.offset;
+		uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
+		if (!IsInRam(std::span<const uint8>(state.inData + state.offset, length))) {
+			return false;
+		}
+
+		for (uint8 other = 1U; other < hardwareEndpointCount; other++) {
+			if (other != number && slots[other].armed) {
+				return false;
+			}
+
+			if (slots[outSlotBase + other].open) {
+				return false;
+			}
+		}
+
+		// An ACK that is already in is served by the CPU path. The channel would not start the packet for it.
+		return NRF_USBD->EVENTS_EPDATA == 0U && (NRF_USBD->EPDATASTATUS & (1UL << number)) == 0U;
+	}
+
+
+	// Arms the chain for the next packet of an IN endpoint, after the packet's DMA has ended and before its host ACK. The channel starts the
+	// DMA on EPDATA, so the packet goes out with no CPU. The errata 199 DMA pending value is written here, as the start of that DMA (see
+	// Errata199DmaPending()). The packet's registers are latched only by STARTEPIN, so writing them while the packet waits is safe.
+	void ArmChain(uint8 number) {
+		if (ppiChannel == noPpiChannel || !ChainCanArm(number)) {
+			return;
+		}
+
+		Slot& state = slots[number];
+		uint32 remaining = state.total - state.offset;
+		uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
+		const uint8* source = state.inData + state.offset;
+		NRF_USBD->EVENTS_STARTED = 0U;
+		NRF_USBD->EPIN[number].PTR = static_cast<uint32>(reinterpret_cast<uintptr_t>(source));
+		NRF_USBD->EPIN[number].MAXCNT = length;
+		NRF_PPI->CH[ppiChannel].EEP = static_cast<uint32>(reinterpret_cast<uintptr_t>(&NRF_USBD->EVENTS_EPDATA));
+		NRF_PPI->CH[ppiChannel].TEP = static_cast<uint32>(reinterpret_cast<uintptr_t>(&NRF_USBD->TASKS_STARTEPIN[number]));
+		Errata199DmaPending();
+		chainArmed = true;
+		chainSlot = number;
+		dmaSlot = number;
+		dmaLength = length;
+		dmaAbandoned = false;
+		EnableChainChannel(true);
+
+		if (NRF_USBD->EVENTS_EPDATA == 0U && (NRF_USBD->EPDATASTATUS & (1UL << number)) == 0U) {
+			return;
+		}
+
+		// The ACK came in around the enable, so the channel may or may not have started the DMA. The STARTEPIN capture raises
+		// EVENTS_STARTED (MDK nrf52840.h, USBD EVENTS_STARTED), and that tells the two apart. The channel is disabled either way.
+		bool started = NRF_USBD->EVENTS_STARTED != 0U;
+		DisarmChain();
+		if (started) {
+			ClearInAck(number);
+			state.awaitingAck = false;
+			return;
+		}
+
+		dmaSlot = noDmaSlot;
+		dmaLength = 0U;
+		Errata199DmaDone();
+	}
+
+
+	// Abandons the chain of a slot (close, stall, bus reset, disconnect, disable). The channel is disabled first. When the channel has
+	// started the packet, its DMA runs to its end, and AbandonSlot() marks that DMA abandoned.
+	void AbandonChain(uint8 slot) {
+		if (!chainArmed || chainSlot != slot) {
+			return;
+		}
+
+		DisarmChain();
+		if (NRF_USBD->EVENTS_STARTED != 0U) {
+			ClearInAck(slot);
+			return;
+		}
+
+		dmaSlot = noDmaSlot;
+		dmaLength = 0U;
+		Errata199DmaDone();
+	}
+
+
+	// Releases the chain before another DMA of the USBD starts, and before the event sources of EPDATA change (suspend, OUT opened, stall
+	// cleared). When the channel has not started the packet, the reservation is dropped, and the packet waits for the CPU path as before.
+	// When it has, its ACK is accounted for, and the DMA's end is waited for (bounded), so the slot is free after the call.
+	void ReleaseChain() {
+		if (!chainArmed) {
+			return;
+		}
+
+		uint8 slot = chainSlot;
+		DisarmChain();
+		if (NRF_USBD->EVENTS_STARTED == 0U) {
+			dmaSlot = noDmaSlot;
+			dmaLength = 0U;
+			Errata199DmaDone();
+			return;
+		}
+
+		ClearInAck(slot);
+		slots[slot].awaitingAck = false;
+		uint32 poll = 0U;
+		while (NRF_USBD->EVENTS_ENDEPIN[slot] == 0U && poll < chainDmaWaitLimit) {
+			poll++;
+		}
+
+		if (NRF_USBD->EVENTS_ENDEPIN[slot] != 0U) {
+			NRF_USBD->EVENTS_ENDEPIN[slot] = 0U;
+			static_cast<void>(ConcludeInDma(slot));
+			return;
+		}
+
+		// The DMA did not end in time. It is abandoned, and its late end is ignored (see ConcludeInDma()).
+		dmaAbandoned = true;
+	}
+#else
+	bool IsChainArmed() const {
+		return false;
+	}
+
+
+	bool ChainOwnsAck(uint8) const {
+		return false;
+	}
+
+
+	void ConsumeChainAck(uint8) {
+	}
+
+
+	void ServeChainAckBeforeDmaEnd(uint8) {
+	}
+
+
+	void ArmChain(uint8) {
+	}
+
+
+	void AbandonChain(uint8) {
+	}
+
+
+	void ReleaseChain() {
+	}
+#endif
+
+
+	// Starts the DMA of the next transfer that can run, lowest slot first, so endpoint 0 IN comes first. Only one DMA runs at a time, and
+	// an armed chain holds the DMA slot of its endpoint, so the chain is released before another slot's DMA starts.
 	void ServiceDma() {
-		if (dmaSlot != noDmaSlot) {
+		if (dmaSlot != noDmaSlot && !IsChainArmed()) {
 			return;
 		}
 
 		for (uint8 slot = 0U; slot < slotCount; slot++) {
 			if (CanStartDma(slot)) {
+				ReleaseChain();
+				if (dmaSlot != noDmaSlot) {
+					return;
+				}
+
 				StartDma(slot);
 				return;
 			}
@@ -905,17 +1183,18 @@ private:
 	}
 
 
-	// ENDEPIN of an IN endpoint: its packet is in the endpoint's buffer. The packet's length counts once the DMA has run.
-	void HandleInDmaEnd(uint8 number) {
+	// Accounts for the end of the DMA of an IN packet: the packet's length counts once the DMA has run. Returns true when the packet
+	// was accounted for, which is the only case in which the next packet may be chained.
+	bool ConcludeInDma(uint8 number) {
 		Errata199DmaDone();
 		if (dmaSlot != number) {
-			return;
+			return false;
 		}
 
 		dmaSlot = noDmaSlot;
 		if (dmaAbandoned) {
 			dmaAbandoned = false;
-			return;
+			return false;
 		}
 
 		Slot& state = slots[number];
@@ -926,6 +1205,15 @@ private:
 		}
 
 		state.awaitingAck = true;
+		return true;
+	}
+
+
+	// ENDEPIN of an IN endpoint: its packet is in the endpoint's buffer. Then the next packet may start by EPDATA (see ArmChain()).
+	void HandleInDmaEnd(uint8 number) {
+		if (ConcludeInDma(number)) {
+			ArmChain(number);
+		}
 	}
 
 
@@ -992,9 +1280,16 @@ private:
 				continue;
 			}
 
+			// The chain's ACK: the channel has started the next packet already, so only the acknowledgement is accounted for. The DMA's
+			// end of that packet is served later, by the ENDEPIN of the loop in IrqHandler().
+			if (ChainOwnsAck(number)) {
+				ConsumeChainAck(number);
+				continue;
+			}
+
 			if (NRF_USBD->EVENTS_ENDEPIN[number] != 0U) {
 				NRF_USBD->EVENTS_ENDEPIN[number] = 0U;
-				HandleInDmaEnd(number);
+				static_cast<void>(ConcludeInDma(number));
 			}
 
 			AcknowledgeIn(number);
@@ -1010,6 +1305,8 @@ private:
 
 		state.awaitingAck = false;
 		if (state.offset == state.total && (!state.zeroLengthRequired || state.zeroLengthDone)) {
+			// A transfer ends with its last packet, and no chain is armed for that packet, so this only keeps the release honest.
+			ReleaseChain();
 			state.armed = false;
 			CallTransferComplete(UsbEndpoint::MakeIn(number), state.total);
 		}
@@ -1128,6 +1425,7 @@ private:
 
 		if ((cause & USBD_EVENTCAUSE_SUSPEND_Msk) != 0U) {
 			suspended = true;
+			ReleaseChain();
 			CallSuspend();
 		}
 

@@ -27,6 +27,11 @@ constexpr uint32 powerClockInterruptPriority = 3;
 constexpr uint8 usbEndpointCount = 4;
 #endif
 
+#if defined(VHAL_NRF52_USBD_PPI_CHAIN)
+// The PPI channel of the IN chain of the USB adapter (UsbDeviceAdapterNRF52.h). The demos use no other PPI channel.
+constexpr uint8 usbInChainPpiChannel = 0;
+#endif
+
 
 }
 
@@ -63,6 +68,13 @@ ResultStatus Bsp::InitUsb() {
 
 	// The lines are enabled after SetParameters(): the adapter's Initialization() clears the pending bits, and an event raised during it
 	// would be served by the handler before the adapter is ready.
+#if defined(VHAL_NRF52_USBD_PPI_CHAIN)
+	ResultStatus chainStatus = usbAdapter.SetInChainChannel(usbInChainPpiChannel);
+	if (chainStatus != ResultStatus::ok) {
+		return chainStatus;
+	}
+#endif
+
 	UsbDeviceAdapterNRF52::Parameters parameters;
 	parameters.endpointCount = usbEndpointCount;
 	ResultStatus status = usbAdapter.SetParameters(parameters);

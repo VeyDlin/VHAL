@@ -95,6 +95,15 @@ target_compile_definitions(NRF52840UsbBench PRIVATE
     VHAL_BENCH_SPIM_MHZ=${VHAL_BENCH_SPIM_MHZ}
 )
 
+# VHAL_BENCH_USBD_CHAIN builds the bench with the PPI chain of the USB adapter (UsbDeviceAdapterNRF52.h): the next IN packet starts on the
+# host's ACK with no CPU. OFF builds the CPU path only, which is the baseline to compare against. The BSP gives the channel when it is set.
+option(VHAL_BENCH_USBD_CHAIN "The USB bench uses the PPI chain of the USB adapter for its IN packets" ON)
+if(VHAL_BENCH_USBD_CHAIN)
+    target_compile_definitions(NRF52840UsbBench PRIVATE
+        VHAL_NRF52_USBD_PPI_CHAIN
+    )
+endif()
+
 target_link_options(NRF52840UsbBench PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840UsbBench PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
@@ -168,9 +177,10 @@ vhal_target(NRF52840LogDownload
         ${RECORD_LOG_TOOL_COMMON_DIR}
 )
 
-# VHAL_LOG_DOWNLOAD selects the log download in Application.cpp.
+# VHAL_LOG_DOWNLOAD selects the log download in Application.cpp. Its IN packets use the PPI chain of the USB adapter too.
 target_compile_definitions(NRF52840LogDownload PRIVATE
     VHAL_LOG_DOWNLOAD
+    VHAL_NRF52_USBD_PPI_CHAIN
 )
 
 target_link_options(NRF52840LogDownload PRIVATE -Wl,--no-warn-rwx-segments)
