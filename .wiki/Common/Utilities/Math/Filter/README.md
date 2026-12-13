@@ -6,7 +6,6 @@ A collection of lightweight signal filtering utilities for embedded systems.
 
 - [Quick Start](#quick-start)
 - [Hysteresis](#hysteresis)
-- [KalmanFilter](#kalmanfilter)
 - [LowPassFilter](#lowpassfilter)
 - [ComplementaryFilter](#complementaryfilter)
 - [Second-order sections](#second-order-sections): [Discretize](Discretize.md), [Biquad](Biquad.md), [BiquadCascade](BiquadCascade.md), [FirstOrderSection](FirstOrderSection.md)
@@ -19,28 +18,23 @@ A collection of lightweight signal filtering utilities for embedded systems.
 ```cpp
 #include <Utilities/Math/Filter/ComplementaryFilter.h>
 #include <Utilities/Math/Filter/Hysteresis.h>
-#include <Utilities/Math/Filter/KalmanFilter.h>
 #include <Utilities/Math/Filter/LowPassFilter.h>
 #include <Utilities/Math/IQMath/IQ.h>
 
 float QuickStart(float rawSensorValue, float rawValue) {
-	// Smooth a noisy sensor reading with a Kalman filter
-	KalmanFilter<float> kf(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
-	float filtered = kf.Filter(rawSensorValue, 0.0f);
-
-	// Simple low-pass filter
+	// Smooth a noisy sensor reading with a low-pass filter
 	LowPassFilter<float> lpf(10.0f, 1.0f);
-	float smooth = lpf.Set(rawValue).Resolve().Get();
+	float smooth = lpf.Set(rawSensorValue).Resolve().Get();
 
 	// Hysteresis to suppress jitter
 	Hysteresis<float> hyst(5.0f);
 	float stable = hyst.Get(rawValue);
 
-	return filtered + smooth + stable;
+	return smooth + stable;
 }
 ```
 
-The same filters with IQ fixed-point math take the IQ type as their template argument, for example `KalmanFilter<IQ<16>>` and `LowPassFilter<IQ<16>>`. The attitude filter takes its sample from the sensor (`ComplementaryFilter<>::Sample`, see [ComplementaryFilter](#complementaryfilter)).
+The same filters with IQ fixed-point math take the IQ type as their template argument, for example `LowPassFilter<IQ<16>>`. The attitude filter takes its sample from the sensor (`ComplementaryFilter<>::Sample`, see [ComplementaryFilter](#complementaryfilter)).
 
 ## Second-order sections
 
@@ -115,61 +109,6 @@ Hysteresis(ValueType halfGap, PullType pull = PullType::NoPull);
 | Method | Description |
 |--------|-------------|
 | `ValueType Get(ValueType value)` | Processes a new input value. Returns the filtered (stable) output. |
-
-## KalmanFilter
-
-`template <RealType Type = float>`
-
-A scalar (1D) Kalman filter suitable for smoothing noisy sensor data with an optional control input.
-
-### Constructor
-
-```text
-KalmanFilter(
-    Type processNoise,        // R - process noise covariance
-    Type measurementNoise,    // Q - measurement noise covariance
-    Type stateTransition,     // A - state transition coefficient
-    Type controlInputEffect,  // B - control input coefficient
-    Type measurementMapping   // C - measurement mapping coefficient
-);
-```
-
-### Usage
-
-```cpp
-#include <Utilities/Math/Filter/KalmanFilter.h>
-
-float Track(float readADC, float encoderReading, float appliedVoltage) {
-	// Typical sensor filtering (no control input)
-	KalmanFilter<float> kf(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
-
-	// In a periodic loop:
-	float filtered = kf.Filter(readADC, 0.0f);
-
-	// With control input (e.g., motor model with known acceleration)
-	KalmanFilter<float> motorFilter(0.02f, 1.0f, 1.0f, 0.5f, 1.0f);
-	float state = motorFilter.Filter(encoderReading, appliedVoltage);
-
-	// Tune noise parameters at runtime
-	kf.SetProcessNoise(0.05f);
-	kf.SetMeasurementNoise(2.0f);
-
-	// Retrieve last estimate without new measurement
-	float last = kf.GetLastStateEstimate();
-	return filtered + state + last;
-}
-```
-
-### Methods
-
-| Method | Description |
-|--------|-------------|
-| `Type Filter(Type measurement, Type controlInput)` | Runs one predict-correct cycle. Returns the updated state estimate. |
-| `Type GetLastStateEstimate() const` | Returns the most recent state estimate without processing new data. |
-| `void SetMeasurementNoise(Type noise)` | Updates the measurement noise covariance (Q) at runtime. |
-| `void SetProcessNoise(Type noise)` | Updates the process noise covariance (R) at runtime. |
-
-The first call to `Filter` sets the state estimate to `measurement / measurementMapping`, returns it, and ignores `controlInput`. Before the first call to `Filter`, `GetLastStateEstimate()` returns 0.
 
 ## LowPassFilter
 
@@ -339,16 +278,6 @@ The 32 bytes of RAM are the filter's own state: the tuning and the four angles, 
 | `Hysteresis(ValueType halfGap, PullType pull)` | constructor | Initializes with half-gap and pull mode. |
 | `Get(ValueType value)` | method | Processes input, returns filtered value. |
 | `PullType` | enum class | `NoPull`, `PullUp`, `PullDown`. |
-
-### KalmanFilter\<Type\>
-
-| Member | Type | Description |
-|--------|------|-------------|
-| `KalmanFilter(Type, Type, Type, Type, Type)` | constructor | See constructor section above. |
-| `Filter(Type measurement, Type controlInput)` | method | Predict-correct cycle. |
-| `GetLastStateEstimate()` | method | Returns last estimate. |
-| `SetMeasurementNoise(Type)` | method | Runtime noise tuning. |
-| `SetProcessNoise(Type)` | method | Runtime noise tuning. |
 
 ### LowPassFilter\<Type\>
 

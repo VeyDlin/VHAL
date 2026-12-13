@@ -1,4 +1,4 @@
-# Host tests of the filters: the complementary filter, the low-pass filter, the hysteresis window, the Kalman filter, the second-order
+# Host tests of the filters: the complementary filter, the low-pass filter, the hysteresis window, the second-order
 # and first-order sections, the cascade, the median, the moving average, the discretization and the constexpr tangent and exponential.
 # The shim replaces the umbrella header VHAL.h and comes first, then Periphery (for the System declaration), then Common.
 # RejectAngleRange.cpp must not compile, and the scripted check reads its diagnostic. CheckWikiSnippets.cmake compiles the C++ blocks of

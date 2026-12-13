@@ -195,12 +195,6 @@ positive definite.
 | `SetMeasurementNoise(R)`, a matrix | `outOfRange` when an element is not finite; `invalidParameter` when `R` is not symmetric or a diagonal element is not above zero | the old `R` |
 | `SetMeasurementNoise(r)`, one measurement | `outOfRange` for NaN; `invalidParameter` when `r` is not above zero | the old `r` |
 
-## Equivalence with the scalar filter
-
-For one state and one measurement, `Filter/KalmanFilter.h` is the same filter. Started from the state `z0 / h` and the covariance
-`r / h^2` that the scalar class takes at its first measurement, the one-state matrix filter in float gives the same estimates bit for bit
-(the test compares them with `==` over 50 ticks). The scalar class is kept unchanged.
-
 ## Cost
 
 Measured with the size probe at `-Os`, for two states and one measurement in float. The text is the cost over the baseline program, and

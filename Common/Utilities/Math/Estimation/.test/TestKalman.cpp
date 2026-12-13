@@ -1,5 +1,4 @@
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
-#include <Utilities/Math/Filter/KalmanFilter.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <cmath>
@@ -21,11 +20,6 @@
 //
 // Control: the same step with B = (0, 1)' and u = 2 gives x- = (0, 2) and x = (2/3, 7/3). The covariance does not change: the control
 // does not enter P.
-//
-// Reference 2 (scalar equivalence): the one-state matrix filter in float reproduces Filter/KalmanFilter.h bit for bit. The scalar class
-// takes its first measurement as the state with the covariance R / H^2. The matrix filter is reset to the same state and covariance, and
-// every later tick uses the same operations in the same order (a product with a one-element sum, the same reciprocal of S), so the
-// results are equal with ==.
 //
 // Reference 3 (steady state): the scalar random walk, F = 1, Q = q = 0.5, H = 1, R = r = 2. The a priori covariance satisfies
 // P- = P- r / (P- + r) + q, so P- = (q + sqrt(q^2 + 4 q r)) / 2 = 1.280776 and the steady gain is K = P- / (P- + r) = 0.390388. The
@@ -160,32 +154,6 @@ int main() {
 		VHAL_CHECK_NEAR(static_cast<double>(filter.State()(1, 0)), 1.0 / 3.0, 1e-5);
 		VHAL_CHECK_NEAR(static_cast<double>(filter.Covariance()(0, 0)), 2.0 / 3.0, 1e-5);
 		VHAL_CHECK_NEAR(static_cast<double>(filter.Covariance()(0, 1)), 1.0 / 3.0, 1e-5);
-	}
-
-	// Reference 2: the scalar class and the one-state matrix filter, float, equal bit for bit over 50 ticks.
-	{
-		const float a = 0.9f;
-		const float q = 0.01f;
-		const float h = 2.0f;
-		const float r = 0.1f;
-
-		KalmanFilter<float> scalar(q, r, a, 0.0f, h);
-		const float first = 0.5f;
-		const float firstEstimate = scalar.Filter(first, 0.0f);
-
-		OneState filter;
-		const float inverseH = 1.0f / h;
-		const float initialCovariance = inverseH * r * inverseH;
-		filter.Reset(ColumnVector<1, float>{{inverseH * first}}, Matrix<1, 1, float>{{initialCovariance}});
-		VHAL_CHECK(filter.State()(0, 0) == firstEstimate);
-
-		for (int k = 1; k <= 50; ++k) {
-			const float measurement = 0.5f + 0.01f * static_cast<float>(k);
-			const float expected = scalar.Filter(measurement, 0.0f);
-			filter.Predict();
-			filter.Update(measurement);
-			VHAL_CHECK(filter.State()(0, 0) == expected);
-		}
 	}
 
 	// Reference 3: the steady gain and covariance of the random walk, after 200 ticks.
