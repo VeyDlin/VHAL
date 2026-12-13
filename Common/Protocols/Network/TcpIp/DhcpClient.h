@@ -79,6 +79,7 @@ struct NoDhcpStatistics {
 template <typename InterfaceType>
 class DhcpClient {
 	static_assert(InterfaceType::udpEnabled, "TcpIp: DhcpClient needs an interface built with Udp()");
+	static_assert(InterfaceType::dhcpEnabled, "TcpIp: DhcpClient needs an interface built with Dhcp(): its socket is marked by the interface");
 
 private:
 	using DhcpStatisticsType = std::conditional_t<InterfaceType::statisticsEnabled, DhcpStatistics, NoDhcpStatistics>;

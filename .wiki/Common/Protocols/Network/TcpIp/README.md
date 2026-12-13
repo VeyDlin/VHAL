@@ -335,6 +335,7 @@ inline ResultStatus UdpRoundTrip() {
 | `Statistics()` | off | Keeps the counters of `InterfaceStatistics`. Without it `GetStatistics()` returns an empty `NoInterfaceStatistics`. |
 | `Udp(sockets, receiveBytesPerSocket = 1536U)` | off | Adds the UDP sockets: at most 255, each with a receive queue of `receiveBytesPerSocket` bytes, record headers included. The minimum is 9 bytes: one 1-byte datagram with its 8-byte record header. |
 | `MulticastGroups(count = 4U)` | off | The multicast memberships of all sockets together. It needs `Udp()`. |
+| `Dhcp()` | off | The hooks of the DHCP client (see [DHCP Client](#dhcp-client)): a socket that the client marks may send from 0.0.0.0 and receive with no address. It needs `Udp()`, and `DhcpClient` needs it. Without it the interface has none of that code. |
 | `IcmpErrorInterval(milliseconds)` | 100 | The least time between two ICMP Port Unreachable messages. |
 
 ```cpp
@@ -595,7 +596,7 @@ Its events, passed to `SetEventHandler()`, are `bound`, `renewed`, `lost` (the l
 
 **Lease.** The netmask is option 1; without it the classful mask of the address is used, which is a choice of this stage, since RFC 2131 requires option 1 only when it is sent. The router is option 3's first address, and it is kept only when it lies on the lease's subnet. The DNS servers are the first two of option 6, read with `GetDnsServers()`. `SetAddress()` sends one gratuitous ARP for the new address.
 
-**The interface hook.** The client needs two things the interface does not do for other sockets, so the interface marks the one socket of the client:
+**The interface hook.** The interface built with `Dhcp()` does two things it does not do for other sockets, and the client uses both on its one socket. Without `Dhcp()` none of this code is built, and `DhcpClient` refuses such an interface at compile time:
 
 - `MarkUnaddressed(socket)` is called by the client on its socket. With no address, only that socket may send, and only to the limited broadcast, from 0.0.0.0 (RFC 2131 section 4.1; RFC 1122 section 3.2.1.3). Every other send with no address is still `notReady`.
 - With no address, a datagram is taken only when it is sent to the limited broadcast on the marked socket. Any other frame is counted as not for us.
@@ -626,7 +627,7 @@ uint32 ApplicationRandom();
 
 
 inline constexpr auto BuildApplicationInterface() {
-	return TcpIp::InterfaceBuilder().Clock<&ApplicationNowMs>().Udp(2U).Statistics();
+	return TcpIp::InterfaceBuilder().Clock<&ApplicationNowMs>().Udp(2U).Dhcp().Statistics();
 }
 
 

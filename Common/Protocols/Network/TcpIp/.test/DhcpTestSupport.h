@@ -17,7 +17,7 @@ namespace DhcpTest {
 
 // The interface of the client tests: one UDP socket for the client's port, and the statistics that the client counts into.
 inline constexpr auto BuildDhcpInterface() {
-	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Udp(2U).Statistics();
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Udp(2U).Dhcp().Statistics();
 }
 
 

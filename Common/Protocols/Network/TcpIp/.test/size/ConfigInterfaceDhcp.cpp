@@ -10,7 +10,7 @@
 
 
 inline constexpr auto BuildSizeDhcpInterface() {
-	return TcpIp::InterfaceBuilder().Clock<&SizeNowMs>().Udp(2);
+	return TcpIp::InterfaceBuilder().Clock<&SizeNowMs>().Udp(2).Dhcp();
 }
 
 
