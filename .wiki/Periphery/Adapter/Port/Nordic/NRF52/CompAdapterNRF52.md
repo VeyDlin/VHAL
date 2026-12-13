@@ -37,7 +37,7 @@ The register values are in `nrf52840_bitfields.h`: `PSEL` 2715 to 2722, `REFSEL`
 | `SetParameters()` | Calls `Initialization()` and then `Enable()`. The configuration order is the nRF52 one: reference, external reference, mode, speed, hysteresis, input (`nrfy_comp.h` 100 to 117). |
 | `Enable()` | Sets `ENABLE` to enabled, clears `EVENTS_READY`, sends `TASKS_START`, and waits for READY up to 10 ms. |
 | `Disable()` | Clears the interrupts, sends `TASKS_STOP`, and disables. |
-| `GetOutputLevel()` | `RESULT`: above the reference is true. Inverted when the polarity is inverted. |
+| `GetOutputLevel()` | Triggers `TASKS_SAMPLE`, then reads `RESULT`: above the reference is true. Inverted when the polarity is inverted. `RESULT` holds the level of the last sample, as nrfx reads it (`nrfy_comp_sample`, `nrfy_comp.h` 183 to 190). |
 | `SetInputPlus()`, `SetInputMinus()`, `SetInputHysteresis()` | Each disables the comparator while it writes the field, and enables it again. |
 | `SetOutputPolarity()`, `SetTriggerMode()` | `SetTriggerMode()` enables the UP, DOWN and CROSS interrupts that match the flags. |
 | `IrqHandler()` | Clears the UP, DOWN and CROSS events, and calls `onInterrupt` with the current output level. The COMP and LPCOMP share `COMP_LPCOMP_IRQn`; LPCOMP is not implemented, so the line is the COMP's alone. |
@@ -51,7 +51,7 @@ The nRF52840 has a second comparator, LPCOMP, with the same inputs but a differe
 
 ## Self-test method
 
-The board self-test (`DemoAnalogTest`) checks the comparator by loopback. The probe is AIN1, driven by a GPIO output of the test with its input buffer disconnected, so the pin is driven by the test alone. With the pin at 0 V the output is below the 1.2 V reference; with the pin at VDD it is above. No wire is needed. The AIN1 pin number is confirmed on the board before the run, because the local nRF sources give no AIN-to-pin table.
+The board self-test (`DemoAnalogTest`) checks the comparator by loopback. The probe is AIN1 (P0.03), pulled down and then up by its own pull resistor, with its input buffer disconnected. With the pin at 0 V the output is below the 1.2 V reference; with the pin at VDD it is above. No wire is needed. A GPIO output does not work for this: while the COMP selects the pin, the pin read 0 on the board with its output set to 1, and with the COMP off it followed its pull resistor.
 
 ## SoftDevice
 

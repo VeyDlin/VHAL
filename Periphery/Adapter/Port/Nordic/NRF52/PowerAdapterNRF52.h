@@ -186,18 +186,18 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		powerHandle->INTENCLR = POWER_INTENCLR_POFWARN_Clear;
+		powerHandle->INTENCLR = POWER_INTENCLR_POFWARN_Msk;
 		powerHandle->EVENTS_POFWARN = 0U;
 		const uint32 thresholdField = static_cast<uint32>(threshold.Get());
 		powerHandle->POFCON = (thresholdField << POWER_POFCON_THRESHOLD_Pos) | (POWER_POFCON_POF_Enabled << POWER_POFCON_POF_Pos);
 		voltageLow = false;
-		powerHandle->INTENSET = POWER_INTENSET_POFWARN_Set;
+		powerHandle->INTENSET = POWER_INTENSET_POFWARN_Msk;
 		return ResultStatus::ok;
 	}
 
 
 	virtual ResultStatus DisableVoltageMonitor() override {
-		powerHandle->INTENCLR = POWER_INTENCLR_POFWARN_Clear;
+		powerHandle->INTENCLR = POWER_INTENCLR_POFWARN_Msk;
 		powerHandle->POFCON = POWER_POFCON_POF_Disabled << POWER_POFCON_POF_Pos;
 		voltageLow = false;
 		return ResultStatus::ok;
@@ -228,7 +228,7 @@ protected:
 			return status;
 		}
 
-		powerHandle->INTENCLR = POWER_INTENCLR_POFWARN_Clear;
+		powerHandle->INTENCLR = POWER_INTENCLR_POFWARN_Msk;
 		powerHandle->POFCON = POWER_POFCON_POF_Disabled << POWER_POFCON_POF_Pos;
 		return AfterInitialization();
 	}

@@ -77,8 +77,11 @@ public:
 	}
 
 
-	// The output level as the comparator reports it, inverted when the output polarity is inverted.
+	// The output level as the comparator reports it, inverted when the output polarity is inverted. RESULT holds the level of the last
+	// SAMPLE task, so the task is triggered first, as nrfx does (nrfy_comp_sample, nrfy_comp.h lines 183 to 190).
 	virtual bool GetOutputLevel() override {
+		compHandle->TASKS_SAMPLE = COMP_TASKS_SAMPLE_TASKS_SAMPLE_Trigger;
+		__DSB();
 		const bool above = compHandle->RESULT == COMP_RESULT_RESULT_Above;
 		return invertOutput ? !above : above;
 	}
@@ -110,7 +113,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		compHandle->INTENCLR = COMP_INTENCLR_CROSS_Clear | COMP_INTENCLR_UP_Clear | COMP_INTENCLR_DOWN_Clear | COMP_INTENCLR_READY_Clear;
+		compHandle->INTENCLR = COMP_INTENCLR_CROSS_Msk | COMP_INTENCLR_UP_Msk | COMP_INTENCLR_DOWN_Msk | COMP_INTENCLR_READY_Msk;
 		compHandle->TASKS_STOP = COMP_TASKS_STOP_TASKS_STOP_Trigger;
 		compHandle->ENABLE = COMP_ENABLE_ENABLE_Disabled;
 		return ResultStatus::ok;
@@ -122,13 +125,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if(inputPlus.Get() >= analogInputCount) {
-			return ResultStatus::invalidParameter;
-		}
-
-		parameters.inputPlus = inputPlus;
-		compHandle->PSEL = inputPlusFields[inputPlus.Get()];
-		return ResultStatus::ok;
+		return WriteInputPlus(inputPlus);
 	}
 
 
@@ -138,24 +135,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		const uint32 code = inputMinus.Get();
-		if(code < analogInputCount) {
-			compHandle->REFSEL = COMP_REFSEL_REFSEL_ARef;
-			compHandle->EXTREFSEL = externalReferenceFields[code];
-		} else if(code == referenceInt1V2) {
-			compHandle->REFSEL = COMP_REFSEL_REFSEL_Int1V2;
-		} else if(code == referenceInt1V8) {
-			compHandle->REFSEL = COMP_REFSEL_REFSEL_Int1V8;
-		} else if(code == referenceInt2V4) {
-			compHandle->REFSEL = COMP_REFSEL_REFSEL_Int2V4;
-		} else if(code == referenceVdd) {
-			compHandle->REFSEL = COMP_REFSEL_REFSEL_VDD;
-		} else {
-			return ResultStatus::invalidParameter;
-		}
-
-		parameters.inputMinus = inputMinus;
-		return ResultStatus::ok;
+		return WriteInputMinus(inputMinus);
 	}
 
 
@@ -164,13 +144,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if(inputHysteresis.Get() > 1U) {
-			return ResultStatus::invalidParameter;
-		}
-
-		parameters.inputHysteresis = inputHysteresis;
-		compHandle->HYST = inputHysteresis.Get() == 0U ? COMP_HYST_HYST_NoHyst : COMP_HYST_HYST_Hyst50mV;
-		return ResultStatus::ok;
+		return WriteInputHysteresis(inputHysteresis);
 	}
 
 
@@ -202,22 +176,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		const uint8 flags = static_cast<uint8>(triggerMode);
-		const bool interrupt = (flags & TriggerModeFlags::Interrupt) != 0;
-		const bool rising = (flags & TriggerModeFlags::Rising) != 0;
-		const bool falling = (flags & TriggerModeFlags::Falling) != 0;
-
-		compHandle->INTENCLR = COMP_INTENCLR_CROSS_Clear | COMP_INTENCLR_UP_Clear | COMP_INTENCLR_DOWN_Clear;
-		if(interrupt && rising && falling) {
-			compHandle->INTENSET = COMP_INTENSET_CROSS_Set;
-		} else if(interrupt && rising) {
-			compHandle->INTENSET = COMP_INTENSET_UP_Set;
-		} else if(interrupt && falling) {
-			compHandle->INTENSET = COMP_INTENSET_DOWN_Set;
-		}
-
-		parameters.triggerMode = triggerMode;
-		return ResultStatus::ok;
+		return WriteTriggerMode(triggerMode);
 	}
 
 
@@ -248,6 +207,8 @@ public:
 
 
 protected:
+	// Writes every setting from the parameters. The writes go through the Write functions, not the public setters: the setters refuse
+	// before the first SetParameters, and Initialization runs before the state is initialized.
 	virtual ResultStatus Initialization() override {
 		ResultStatus status = BeforeInitialization();
 		if(status != ResultStatus::ok) {
@@ -260,25 +221,25 @@ protected:
 
 		compHandle->ENABLE = COMP_ENABLE_ENABLE_Disabled;
 		compHandle->MODE = (COMP_MODE_MAIN_SE << COMP_MODE_MAIN_Pos) | (COMP_MODE_SP_Normal << COMP_MODE_SP_Pos);
-		compHandle->INTENCLR = COMP_INTENCLR_CROSS_Clear | COMP_INTENCLR_UP_Clear | COMP_INTENCLR_DOWN_Clear | COMP_INTENCLR_READY_Clear;
+		compHandle->INTENCLR = COMP_INTENCLR_CROSS_Msk | COMP_INTENCLR_UP_Msk | COMP_INTENCLR_DOWN_Msk | COMP_INTENCLR_READY_Msk;
 
-		ResultStatus minusStatus = SetInputMinus(parameters.inputMinus);
+		ResultStatus minusStatus = WriteInputMinus(parameters.inputMinus);
 		if(minusStatus != ResultStatus::ok) {
 			return minusStatus;
 		}
 
-		ResultStatus plusStatus = SetInputPlus(parameters.inputPlus);
+		ResultStatus plusStatus = WriteInputPlus(parameters.inputPlus);
 		if(plusStatus != ResultStatus::ok) {
 			return plusStatus;
 		}
 
-		ResultStatus hysteresisStatus = SetInputHysteresis(parameters.inputHysteresis);
+		ResultStatus hysteresisStatus = WriteInputHysteresis(parameters.inputHysteresis);
 		if(hysteresisStatus != ResultStatus::ok) {
 			return hysteresisStatus;
 		}
 
 		invertOutput = parameters.outputPolarity == OutputPolarity::Inverted;
-		ResultStatus triggerStatus = SetTriggerMode(parameters.triggerMode);
+		ResultStatus triggerStatus = WriteTriggerMode(parameters.triggerMode);
 		if(triggerStatus != ResultStatus::ok) {
 			return triggerStatus;
 		}
@@ -301,4 +262,68 @@ private:
 		COMP_EXTREFSEL_EXTREFSEL_AnalogReference4, COMP_EXTREFSEL_EXTREFSEL_AnalogReference5,
 		COMP_EXTREFSEL_EXTREFSEL_AnalogReference6, COMP_EXTREFSEL_EXTREFSEL_AnalogReference7
 	};
+
+
+	ResultStatus WriteInputPlus(InputPlusOption inputPlus) {
+		if(inputPlus.Get() >= analogInputCount) {
+			return ResultStatus::invalidParameter;
+		}
+
+		parameters.inputPlus = inputPlus;
+		compHandle->PSEL = inputPlusFields[inputPlus.Get()];
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus WriteInputMinus(InputMinusOption inputMinus) {
+		const uint32 code = inputMinus.Get();
+		if(code < analogInputCount) {
+			compHandle->REFSEL = COMP_REFSEL_REFSEL_ARef;
+			compHandle->EXTREFSEL = externalReferenceFields[code];
+		} else if(code == referenceInt1V2) {
+			compHandle->REFSEL = COMP_REFSEL_REFSEL_Int1V2;
+		} else if(code == referenceInt1V8) {
+			compHandle->REFSEL = COMP_REFSEL_REFSEL_Int1V8;
+		} else if(code == referenceInt2V4) {
+			compHandle->REFSEL = COMP_REFSEL_REFSEL_Int2V4;
+		} else if(code == referenceVdd) {
+			compHandle->REFSEL = COMP_REFSEL_REFSEL_VDD;
+		} else {
+			return ResultStatus::invalidParameter;
+		}
+
+		parameters.inputMinus = inputMinus;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus WriteInputHysteresis(InputHysteresisOption inputHysteresis) {
+		if(inputHysteresis.Get() > 1U) {
+			return ResultStatus::invalidParameter;
+		}
+
+		parameters.inputHysteresis = inputHysteresis;
+		compHandle->HYST = inputHysteresis.Get() == 0U ? COMP_HYST_HYST_NoHyst : COMP_HYST_HYST_Hyst50mV;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus WriteTriggerMode(TriggerMode triggerMode) {
+		const uint8 flags = static_cast<uint8>(triggerMode);
+		const bool interrupt = (flags & TriggerModeFlags::Interrupt) != 0;
+		const bool rising = (flags & TriggerModeFlags::Rising) != 0;
+		const bool falling = (flags & TriggerModeFlags::Falling) != 0;
+
+		compHandle->INTENCLR = COMP_INTENCLR_CROSS_Msk | COMP_INTENCLR_UP_Msk | COMP_INTENCLR_DOWN_Msk;
+		if(interrupt && rising && falling) {
+			compHandle->INTENSET = COMP_INTENSET_CROSS_Msk;
+		} else if(interrupt && rising) {
+			compHandle->INTENSET = COMP_INTENSET_UP_Msk;
+		} else if(interrupt && falling) {
+			compHandle->INTENSET = COMP_INTENSET_DOWN_Msk;
+		}
+
+		parameters.triggerMode = triggerMode;
+		return ResultStatus::ok;
+	}
 };

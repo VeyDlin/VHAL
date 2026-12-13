@@ -23,7 +23,7 @@ The channel number is the SAADC input:
 |---------|-------|
 | 0 to 7 | AIN0 to AIN7 (analog pins, see the datasheet pin table) |
 | 8 | VDD |
-| 9 | VDDHDIV5 (VDD divided by five) |
+| 9 | VDDHDIV5 (VDDH divided by five) |
 
 The adapter does not choose pins. The caller sets an AIN pin's direction and input buffer (`PIN_CNF`) before the conversion.
 
@@ -52,7 +52,7 @@ The reference is `Internal` (0.6 V) or `Vdd4` (VDD/4). A negative input is `noNe
 | `SetOversample(level)` | Takes effect at the next `ConfigRegularGroup()`. |
 | `ConfigRegularGroup()` | Clears the channel slots, then sets each rank. A scan of up to 8 ranks. `scanMode == Disable` needs one rank. |
 | `SetRegularChannel()` | Returns the sampling time installed, in nanoseconds: the smallest the SAADC supports at or above `maxSamplingTimeNs`, from 3 us to 40 us. |
-| `Calibration()` | Runs the SAADC offset calibration with the timeout of `SetTimeout()`. Needs at least one channel configured. |
+| `Calibration()` | Runs the SAADC offset calibration with the timeout of `SetTimeout()`. It needs no channel, as in nrfx (`nrfx_saadc_offset_calibrate`, `nrfx_saadc.c` 827 to 857). |
 | `ReadByteArray(buffer, size)` | Blocking. `size` is `2 * ranks`. The buffer must be in RAM and 2-byte aligned. One conversion per call; with oversampling the call returns the average. |
 | `Deinitialization()` | Turns the SAADC off. |
 

@@ -152,14 +152,12 @@ public:
 	}
 
 
-	// Blocking. The SAADC is enabled for the conversion and disabled after it. The timeout of SetTimeout() bounds each wait.
+	// Blocking. The SAADC is enabled for the conversion and disabled after it. The timeout of SetTimeout() bounds each wait. The offset
+	// calibration does not use the channels, so it runs before any channel is configured, as nrfx's does (nrfx_saadc_offset_calibrate,
+	// nrfx_saadc.c lines 827 to 857, checks only that no conversion is running).
 	virtual ResultStatus Calibration() override {
 		if(peripheryState != PeripheryState::initialized) {
 			return ResultStatus::noInit;
-		}
-
-		if(activeChannels == 0U) {
-			return ResultStatus::notReady;
 		}
 
 		adcHandle->ENABLE = SAADC_ENABLE_ENABLE_Enabled;
