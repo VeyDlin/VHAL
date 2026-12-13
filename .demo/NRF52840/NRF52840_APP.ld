@@ -127,6 +127,10 @@ SECTIONS
     . = ALIGN(8);
   } > RAM
 
+  /* The startup calls newlib's _start, which loads the stack pointer from __stack. Without the symbol it uses its default 0x80000,
+     which is flash on this chip. nrf52_common.ld provides it the same way. */
+  PROVIDE(__stack = __StackTop);
+
   .heap (NOLOAD) :
   {
     KEEP(*(.heap))

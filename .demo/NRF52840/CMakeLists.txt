@@ -55,3 +55,6 @@ vhal_target(${PROJECT_NAME}
 # The data section is loaded from flash into RAM (AT> FLASH), which newer binutils report as an RWX load segment. The layout is the usual
 # one for these scripts and is correct, so the warning is silenced here, as the STM32 demos do.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--no-warn-rwx-segments)
+
+# A change to the linker script relinks the image. Without this, the generator does not relink when only the script changes.
+set_target_properties(${PROJECT_NAME} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
