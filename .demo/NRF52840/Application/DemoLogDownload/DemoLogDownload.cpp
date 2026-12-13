@@ -110,6 +110,7 @@ void PrintDeviceId() {
 // The pump of the format's waits: the USB device serves its requests while the flash erases. It returns false when an Abort asked the
 // fill to stop, and the wait then ends.
 bool PumpUsb() {
+	logFunction.SetEraseProgress(logView.GetErasedUnits());
 	usbDevice.Process();
 	return !logFunction.IsFillAbortRequested();
 }
@@ -132,6 +133,10 @@ const char* StateName(LogDownloadProtocol::State state) {
 
 		case LogDownloadProtocol::State::Error: {
 			return "error";
+		}
+
+		case LogDownloadProtocol::State::Formatting: {
+			return "formatting";
 		}
 	}
 
@@ -162,7 +167,10 @@ bool StepFill() {
 		fillRunning = true;
 		fillNext = 0;
 		fillTarget = requested;
+		logView.ResetErasedUnits();
+		logFunction.BeginFormat();
 		ResultStatus formatStatus = log.Format();
+		logFunction.EndFormat();
 		if (logFunction.IsFillAbortRequested()) {
 			logFunction.FinishFill(ResultStatus::ok);
 			fillRunning = false;

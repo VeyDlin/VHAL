@@ -19,6 +19,8 @@ namespace DemoLogDownload {
 		static inline PumpFunction pump = nullptr;
 		// The interval between two polls of a busy part, in milliseconds.
 		static constexpr uint32 pollIntervalMs = 1U;
+		// The erase units whose erase the part accepted since the last reset.
+		uint32 erasedUnits = 0;
 
 
 	public:
@@ -29,6 +31,28 @@ namespace DemoLogDownload {
 		// Sets the pump. Called once, before the log is used. Null means no pump: the waits then poll the part alone.
 		static void SetPump(PumpFunction value) {
 			pump = value;
+		}
+
+
+		// The erase units erased since the last reset: the progress of a format.
+		uint32 GetErasedUnits() const {
+			return erasedUnits;
+		}
+
+
+		void ResetErasedUnits() {
+			erasedUnits = 0;
+		}
+
+
+		// Counts the erases the part accepted. The erase itself is the block view's.
+		ResultStatus Erase(RawFlashAddress address) override {
+			ResultStatus status = SpiNorBlockView<SpiNor<Address3>, 65536U>::Erase(address);
+			if (status == ResultStatus::ok) {
+				erasedUnits++;
+			}
+
+			return status;
 		}
 
 

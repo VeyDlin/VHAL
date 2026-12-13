@@ -25,6 +25,8 @@ namespace DemoLogDownload {
 		uint32 fillWritten = 0;
 		uint32 fillRequested = 0;
 		uint64 streamBytesSent = 0;
+		uint32 eraseUnitsDone = 0;
+		uint32 eraseUnitsTotal = 0;
 	};
 
 
@@ -69,10 +71,12 @@ namespace DemoLogDownload {
 		};
 
 
-		// What one IN transfer needs to be committed or rolled back: the region offset its bytes start at, and how many bytes it has.
+		// What one IN transfer needs to be committed or rolled back: the region offset its bytes start at, how many region bytes it has, and
+		// how many header bytes it starts with (the stream header, or none).
 		struct StagedIn {
 			uint32 start = 0;
 			uint32 bytes = 0;
+			uint32 headerBytes = 0;
 		};
 
 
@@ -93,6 +97,12 @@ namespace DemoLogDownload {
 		uint32 consumeAddress = 0;
 		// Changes whenever the stream is restarted or rolled back. A read that began before a change is discarded.
 		uint32 generation = 0;
+		// The stream header: built at StartRead, and sent with the first IN transfer. headerPending stays set until a transfer carrying it commits.
+		std::array<uint8, LogDownloadProtocol::StreamHeaderBytes> header{};
+		bool headerPending = false;
+		// The format's erase progress: the erase units erased so far, and the total of the region. The erased count is the block view's.
+		uint32 eraseUnitsDone = 0;
+		uint32 eraseUnitsTotal = regionBytes / eraseUnitBytes;
 		std::array<Stage, flashStageCount> stages{};
 		uint8 loadStage = 0;
 		uint8 consumeStage = 0;
@@ -118,6 +128,8 @@ namespace DemoLogDownload {
 			out.fillWritten = fillWritten;
 			out.fillRequested = fillRequested;
 			out.streamBytesSent = streamBytesSent;
+			out.eraseUnitsDone = eraseUnitsDone;
+			out.eraseUnitsTotal = eraseUnitsTotal;
 			System::CriticalSection(false);
 		}
 
@@ -215,6 +227,41 @@ namespace DemoLogDownload {
 		}
 
 
+		// Starts the format of the region at the start of a fill: the state is Formatting until EndFormat, and the erase progress starts at zero.
+		// Main loop only.
+		void BeginFormat() {
+			System::CriticalSection(true);
+			state = LogDownloadProtocol::State::Formatting;
+			eraseUnitsDone = 0;
+			eraseUnitsTotal = regionBytes / eraseUnitBytes;
+			System::CriticalSection(false);
+		}
+
+
+		// The erase units erased by the format so far, from the main loop's count. Ignored outside a format.
+		void SetEraseProgress(uint32 erased) {
+			System::CriticalSection(true);
+			if (state == LogDownloadProtocol::State::Formatting) {
+				eraseUnitsDone = erased;
+			}
+
+			System::CriticalSection(false);
+		}
+
+
+		// Ends the format. The fill goes on as Filling, unless an Abort asked the fill to stop: then the state stays Formatting until FinishFill.
+		// A failed format is the one FinishFill reports. Main loop only.
+		void EndFormat() {
+			System::CriticalSection(true);
+			if (state == LogDownloadProtocol::State::Formatting && !fillAbortRequested) {
+				state = LogDownloadProtocol::State::Filling;
+			}
+
+			eraseUnitsDone = 0;
+			System::CriticalSection(false);
+		}
+
+
 	protected:
 		ResultStatus OnControlRequest(const UsbSetupPacket& setup, UsbDeviceContext& context) override {
 			if (setup.type != UsbRequestType::Vendor || setup.recipient != UsbRecipient::Interface) {
@@ -281,7 +328,7 @@ namespace DemoLogDownload {
 					return ResultStatus::invalidParameter;
 				}
 
-				return StartReadRequest(GetLittleEndian32(data, 0), GetLittleEndian32(data, 4));
+				return StartReadRequest(GetLittleEndian32(data, 0), GetLittleEndian32(data, 4), GetLittleEndian32(data, 8));
 			}
 
 			return ResultStatus::notSupported;
@@ -300,18 +347,35 @@ namespace DemoLogDownload {
 			uint32 start = consumeAddress;
 			uint32 offset = stages[index].readOffset;
 			uint32 available = stages[index].validBytes - offset;
+			bool withHeader = headerPending;
 			System::CriticalSection(false);
 
-			size_t count = std::min(packets.size(), static_cast<size_t>(available));
+			// The header leads the first transfer of the stream, and the region bytes fill the rest of the packets. A transfer with no region
+			// bytes is not sent: the header is never sent alone.
+			size_t headerBytes = withHeader ? LogDownloadProtocol::StreamHeaderBytes : 0;
+			size_t room = packets.size() > headerBytes ? packets.size() - headerBytes : 0;
+			size_t count = std::min(room, static_cast<size_t>(available));
+			if (count == 0) {
+				return 0;
+			}
+
+			for (size_t position = 0; position < headerBytes; position++) {
+				packets[position] = header[position];
+			}
+
 			for (size_t position = 0; position < count; position++) {
-				packets[position] = stages[index].bytes[offset + position];
+				packets[headerBytes + position] = stages[index].bytes[offset + position];
 			}
 
 			System::CriticalSection(true);
 			size_t taken = 0;
 			if (generationAtStart == generation && stages[index].state == StageState::Ready && stages[index].readOffset == offset) {
 				taken = count;
-				PushStaged(StagedIn{ start, static_cast<uint32>(count) });
+				PushStaged(StagedIn{ start, static_cast<uint32>(count), static_cast<uint32>(headerBytes) });
+				if (withHeader) {
+					headerPending = false;
+				}
+
 				stages[index].readOffset += static_cast<uint32>(count);
 				consumeAddress = start + static_cast<uint32>(count);
 				if (stages[index].readOffset == stages[index].validBytes) {
@@ -347,6 +411,10 @@ namespace DemoLogDownload {
 			System::CriticalSection(true);
 			if (stagedCount > 0) {
 				consumeAddress = staged[0].start;
+				// The oldest transfer is the stream's first when it carries the header, so the header goes out again with the next transfer.
+				if (staged[0].headerBytes > 0) {
+					headerPending = true;
+				}
 			}
 
 			stagedCount = 0;
@@ -364,17 +432,19 @@ namespace DemoLogDownload {
 
 			LogDownloadStatus status;
 			TakeStatus(status);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::version, LogDownloadProtocol::Version, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::regionStart, regionStart, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::regionBytes, regionBytes, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::eraseUnitBytes, eraseUnitBytes, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::recordBytes, recordBytes, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::slotBytes, slotBytes, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::state, static_cast<uint32>(status.state), 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::recordsWritten, status.fillWritten, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::recordsRequested, status.fillRequested, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::errorStatus, status.errorStatus, 4);
-			PutLittleEndian(LogDownloadProtocol::InfoLayout::streamBytesSent, status.streamBytesSent, 8);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::version, LogDownloadProtocol::Version, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::regionStart, regionStart, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::regionBytes, regionBytes, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::eraseUnitBytes, eraseUnitBytes, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::recordBytes, recordBytes, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::slotBytes, slotBytes, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::state, static_cast<uint32>(status.state), 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::recordsWritten, status.fillWritten, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::recordsRequested, status.fillRequested, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::errorStatus, status.errorStatus, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::streamBytesSent, status.streamBytesSent, 8);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::eraseUnitsDone, status.eraseUnitsDone, 4);
+			PutLittleEndian(answer, LogDownloadProtocol::InfoLayout::eraseUnitsTotal, status.eraseUnitsTotal, 4);
 			return context.ControlSendData(std::span<const uint8>(answer.data(), LogDownloadProtocol::InfoSize));
 		}
 
@@ -403,8 +473,9 @@ namespace DemoLogDownload {
 		}
 
 
-		// StartRead: the device must be idle, and the range must lie inside the region. The stream starts at the offset.
-		ResultStatus StartReadRequest(uint32 offset, uint32 length) {
+		// StartRead: the device must be idle, and the range must lie inside the region. The stream starts at the offset, and its header
+		// (version 2, with the stream id the PC picked) leads the first IN transfer.
+		ResultStatus StartReadRequest(uint32 offset, uint32 length, uint32 streamId) {
 			System::CriticalSection(true);
 			if (state != LogDownloadProtocol::State::Idle) {
 				System::CriticalSection(false);
@@ -416,23 +487,29 @@ namespace DemoLogDownload {
 				return ResultStatus::invalidParameter;
 			}
 
+			PutLittleEndian(header, LogDownloadProtocol::StreamHeaderLayout::magic, LogDownloadProtocol::StreamMagic, 2);
+			PutLittleEndian(header, LogDownloadProtocol::StreamHeaderLayout::version, LogDownloadProtocol::Version, 2);
+			PutLittleEndian(header, LogDownloadProtocol::StreamHeaderLayout::streamId, streamId, 4);
+			PutLittleEndian(header, LogDownloadProtocol::StreamHeaderLayout::offset, offset, 4);
+			PutLittleEndian(header, LogDownloadProtocol::StreamHeaderLayout::length, length, 4);
 			state = LogDownloadProtocol::State::Streaming;
 			errorStatus = ResultStatus::ok;
 			streamLength = length;
 			streamEnd = offset + length;
 			streamBytesSent = 0;
 			stagedCount = 0;
+			headerPending = true;
 			ResetStagesLocked(offset);
 			System::CriticalSection(false);
 			return ResultStatus::ok;
 		}
 
 
-		// Abort: a fill that has not started is dropped at once. A running fill is asked to stop, and the main loop returns the device to idle
-		// when it has stopped. A stream is dropped at once, and so is a failure.
+		// Abort: a fill that has not started is dropped at once. A running fill, or its format, is asked to stop, and the main loop returns the
+		// device to idle when it has stopped. A stream is dropped at once, and so is a failure.
 		void AbortRequest() {
 			System::CriticalSection(true);
-			if (state == LogDownloadProtocol::State::Filling) {
+			if (state == LogDownloadProtocol::State::Filling || state == LogDownloadProtocol::State::Formatting) {
 				if (fillStarted) {
 					fillAbortRequested = true;
 				}
@@ -443,6 +520,7 @@ namespace DemoLogDownload {
 			else if (state == LogDownloadProtocol::State::Streaming) {
 				state = LogDownloadProtocol::State::Idle;
 				stagedCount = 0;
+				headerPending = false;
 				generation++;
 				ResetStagesLocked(consumeAddress);
 			}
@@ -460,6 +538,7 @@ namespace DemoLogDownload {
 			state = LogDownloadProtocol::State::Error;
 			errorStatus = status;
 			stagedCount = 0;
+			headerPending = false;
 			generation++;
 			ResetStagesLocked(consumeAddress);
 		}
@@ -506,10 +585,11 @@ namespace DemoLogDownload {
 		}
 
 
-		// Its own loop, as the bench's answers write theirs (the shared form costs flash in the Cortex-M4 image).
-		void PutLittleEndian(size_t offset, uint64 value, size_t size) {
+		// Writes value into target at offset, little-endian, size bytes. Its own loop, as the bench's answers write theirs (the shared form costs
+		// flash in the Cortex-M4 image).
+		static void PutLittleEndian(std::span<uint8> target, size_t offset, uint64 value, size_t size) {
 			for (size_t index = 0; index < size; index++) {
-				answer[offset + index] = static_cast<uint8>(value >> (8U * index));
+				target[offset + index] = static_cast<uint8>(value >> (8U * index));
 			}
 		}
 	};

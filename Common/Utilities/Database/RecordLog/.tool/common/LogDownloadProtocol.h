@@ -15,8 +15,8 @@ struct LogDownloadProtocol {
 	// 0x02, not 0x01: on fsdev the IN and OUT of one number share a register, so 0x81 and 0x01 would both stay single-buffered.
 	static constexpr std::uint8_t BulkOutAddress = 0x02;
 	static constexpr std::uint16_t BulkPacketSize = 64;
-	// The layout version of GetInfo. The PC tool refuses any other value.
-	static constexpr std::uint32_t Version = 1U;
+	// The protocol version: the GetInfo layout and the stream header. The PC tool refuses any other GetInfo version.
+	static constexpr std::uint32_t Version = 2U;
 
 
 	enum class Request : std::uint8_t {
@@ -25,25 +25,50 @@ struct LogDownloadProtocol {
 		// OUT (0x41), wValue 0, a data stage of 4 bytes: the number of records to append (uint32). Refused unless the device is idle.
 		// The device formats the log, then appends MakeRecord(0..count-1) from its main loop. Progress is in GetInfo.
 		StartFill = 0x02,
-		// OUT (0x41), wValue 0, a data stage of 8 bytes: the region offset (uint32), then the length (uint32). The device streams the
-		// raw region bytes [offset, offset + length) on bulk IN. Refused unless the device is idle, or when the range leaves the region.
+		// OUT (0x41), wValue 0, a data stage of 12 bytes: the region offset (uint32), the length (uint32), then the stream id (uint32) that
+		// the PC picks. The device starts a stream on bulk IN: a stream header (StreamHeaderLayout), then the raw region bytes
+		// [offset, offset + length). Refused unless the device is idle, or when the range leaves the region.
 		StartRead = 0x03,
 		// OUT (0x41), wValue 0, no data. Stops a fill or a stream and returns the device to idle. Always accepted.
 		Abort = 0x04
 	};
 
 
-	// The state of the device, as GetInfo reports it. Error holds the failure until Abort.
+	// The state of the device, as GetInfo reports it. Filling is a fill that is accepted and not yet formatted. Formatting is the erase of
+	// the region at the start of a fill. Error holds the failure until Abort.
 	enum class State : std::uint32_t {
 		Idle = 0,
 		Filling = 1,
 		Streaming = 2,
-		Error = 3
+		Error = 3,
+		Formatting = 4
 	};
 
 
 	static constexpr std::size_t FillRequestBytes = 4;
-	static constexpr std::size_t ReadRequestBytes = 8;
+	static constexpr std::size_t ReadRequestBytes = 12;
+
+
+	// The header that starts every stream, little-endian, no padding, StreamHeaderBytes bytes. The PC skips everything before a header
+	// with its own stream id, so a stream of an earlier run that is still in the pipe is discarded.
+	struct StreamHeaderLayout {
+		// uint16: StreamMagic.
+		static constexpr std::size_t magic = 0;
+		// uint16: Version.
+		static constexpr std::size_t version = 2;
+		// uint32: the stream id of the StartRead request.
+		static constexpr std::size_t streamId = 4;
+		// uint32: the region offset of the first byte after the header.
+		static constexpr std::size_t offset = 8;
+		// uint32: the number of region bytes after the header.
+		static constexpr std::size_t length = 12;
+		// The length of the header.
+		static constexpr std::size_t size = 16;
+	};
+
+
+	static constexpr std::uint16_t StreamMagic = 0x4C53;
+	static constexpr std::size_t StreamHeaderBytes = StreamHeaderLayout::size;
 
 
 	// The GetInfo answer: InfoSize bytes, little-endian, no padding. The offsets are the byte positions of the fields.
@@ -68,10 +93,15 @@ struct LogDownloadProtocol {
 		static constexpr std::size_t recordsRequested = 32;
 		// uint32: the ResultStatus of the failure that put the device in Error, 0 (ok) when there is none.
 		static constexpr std::size_t errorStatus = 36;
-		// uint64: bytes of the current or the last stream that the host has received, counted when each IN transfer completes.
+		// uint64: region bytes (without the stream header) of the current or the last stream that the host has received, counted when each IN
+		// transfer completes.
 		static constexpr std::size_t streamBytesSent = 40;
+		// uint32: erase units erased by the current format. Zero outside a format.
+		static constexpr std::size_t eraseUnitsDone = 48;
+		// uint32: erase units of the region, the total a format erases.
+		static constexpr std::size_t eraseUnitsTotal = 52;
 		// The length of the answer.
-		static constexpr std::size_t size = 48;
+		static constexpr std::size_t size = 56;
 	};
 
 
@@ -79,4 +109,5 @@ struct LogDownloadProtocol {
 };
 
 
-static_assert(LogDownloadProtocol::InfoLayout::streamBytesSent + 8 == LogDownloadProtocol::InfoSize, "the stream counter is the last field");
+static_assert(LogDownloadProtocol::InfoLayout::eraseUnitsTotal + 4 == LogDownloadProtocol::InfoSize, "the erase unit total is the last field");
+static_assert(LogDownloadProtocol::StreamHeaderBytes == 16, "the stream header is 16 bytes");
