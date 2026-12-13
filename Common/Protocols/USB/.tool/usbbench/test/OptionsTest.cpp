@@ -121,6 +121,91 @@ void CheckAll() {
 }
 
 
+void CheckFillFlash() {
+	Options options;
+	std::string error;
+	Expect(ParseWords({ "fillflash", "16m" }, options, error) == ParseResult::Ok, "fillflash 16m parses");
+	Expect(options.command == Command::FillFlash, "fillflash selects the fillflash command");
+	Expect(options.bytes == 16777216U, "fillflash 16m is 16777216 bytes");
+	Expect(FlashBlocksValue(options.bytes) == 4096, "fillflash 16m sends wValue 4096");
+
+	Options small;
+	Expect(ParseWords({ "fillflash", "4k" }, small, error) == ParseResult::Ok, "fillflash 4k parses");
+	Expect(FlashBlocksValue(small.bytes) == 1, "fillflash 4k sends wValue 1");
+
+	Options withSerial;
+	Expect(ParseWords({ "--serial", "ABC", "fillflash", "20k" }, withSerial, error) == ParseResult::Ok, "fillflash with --serial parses");
+	Expect(FlashBlocksValue(withSerial.bytes) == 5, "fillflash 20k sends wValue 5");
+
+	CheckParse("fillflash needs a byte count", { "fillflash" }, ParseResult::Error);
+	CheckParse("fillflash refuses zero", { "fillflash", "0" }, ParseResult::Error);
+	CheckParse("fillflash refuses a length that is not whole blocks", { "fillflash", "4097" }, ParseResult::Error);
+	CheckParse("fillflash refuses 100 bytes", { "fillflash", "100" }, ParseResult::Error);
+	CheckParse("fillflash refuses more than the flash", { "fillflash", "17m" }, ParseResult::Error);
+	CheckParse("fillflash refuses the whole flash plus one block", { "fillflash", "16781312" }, ParseResult::Error);
+	CheckParse("fillflash takes one byte count", { "fillflash", "4k", "4k" }, ParseResult::Error);
+	CheckParse("fillflash refuses --all", { "fillflash", "16m", "--all" }, ParseResult::Error);
+}
+
+
+void CheckSourceCommand() {
+	Options flash;
+	std::string error;
+	Expect(ParseWords({ "source", "flash" }, flash, error) == ParseResult::Ok, "source flash parses");
+	Expect(flash.command == Command::SelectSource, "source selects the source command");
+	Expect(flash.source.value_or(BenchProtocol::Source::Ram) == BenchProtocol::Source::Flash, "source flash selects flash");
+	Expect(SourceValue(flash.source.value_or(BenchProtocol::Source::Ram)) == 1, "source flash sends wValue 1");
+
+	Options ram;
+	Expect(ParseWords({ "source", "ram" }, ram, error) == ParseResult::Ok, "source ram parses");
+	Expect(ram.source.value_or(BenchProtocol::Source::Flash) == BenchProtocol::Source::Ram, "source ram selects ram");
+	Expect(SourceValue(ram.source.value_or(BenchProtocol::Source::Flash)) == 0, "source ram sends wValue 0");
+
+	CheckParse("source needs a name", { "source" }, ParseResult::Error);
+	CheckParse("source refuses an unknown name", { "source", "nope" }, ParseResult::Error);
+	CheckParse("source names are lower case", { "source", "RAM" }, ParseResult::Error);
+	CheckParse("source takes one name", { "source", "ram", "flash" }, ParseResult::Error);
+	CheckParse("source refuses --all", { "source", "flash", "--all" }, ParseResult::Error);
+	CheckParse("source refuses --source", { "source", "flash", "--source", "ram" }, ParseResult::Error);
+}
+
+
+void CheckSourceOption() {
+	Options given;
+	std::string error;
+	Expect(ParseWords({ "in", "64k", "--source", "flash" }, given, error) == ParseResult::Ok, "in --source flash parses");
+	Expect(given.command == Command::In, "in with --source keeps the in command");
+	Expect(given.source.value_or(BenchProtocol::Source::Ram) == BenchProtocol::Source::Flash, "--source flash selects flash");
+
+	Options joined;
+	Expect(ParseWords({ "in", "64k", "--source=ram" }, joined, error) == ParseResult::Ok, "in --source=ram parses");
+	Expect(joined.source.value_or(BenchProtocol::Source::Flash) == BenchProtocol::Source::Ram, "--source=ram selects ram");
+
+	Options omitted;
+	Expect(ParseWords({ "in", "64k" }, omitted, error) == ParseResult::Ok, "in without --source parses");
+	Expect(!omitted.source.has_value(), "without --source no source is selected");
+
+	Options withAll;
+	Expect(ParseWords({ "in", "64k", "--all", "--source", "flash" }, withAll, error) == ParseResult::Ok, "in --all --source flash parses");
+	Expect(withAll.allDevices, "in --all --source keeps --all");
+
+	CheckParse("--source needs a name", { "in", "64k", "--source" }, ParseResult::Error);
+	CheckParse("--source refuses an unknown name", { "in", "64k", "--source", "bogus" }, ParseResult::Error);
+	CheckParse("--source works with in only: info", { "info", "--source", "flash" }, ParseResult::Error);
+	CheckParse("--source works with in only: fillflash", { "fillflash", "16m", "--source", "flash" }, ParseResult::Error);
+	CheckParse("--source works with in only: source", { "source", "flash", "--source", "ram" }, ParseResult::Error);
+}
+
+
+void CheckRequestValues() {
+	Expect(SourceValue(BenchProtocol::Source::Ram) == 0, "the ram source is wValue 0");
+	Expect(SourceValue(BenchProtocol::Source::Flash) == 1, "the flash source is wValue 1");
+	Expect(FlashBlocksValue(4096U) == 1, "one 4 KB block is wValue 1");
+	Expect(FlashBlocksValue(20480U) == 5, "five blocks are wValue 5");
+	Expect(FlashBlocksValue(16777216U) == 4096, "the whole flash is wValue 4096");
+}
+
+
 void CheckExistingRulesStill() {
 	CheckParse("in needs a byte count", { "in" }, ParseResult::Error);
 	CheckParse("in byte count must be whole packets", { "in", "100" }, ParseResult::Error);
@@ -137,6 +222,10 @@ int main() {
 	CheckSerial();
 	CheckAll();
 	CheckExistingRulesStill();
+	CheckFillFlash();
+	CheckSourceCommand();
+	CheckSourceOption();
+	CheckRequestValues();
 
 	std::printf("usbbench options test: %d checks, %d failures\n", checks, failures);
 	return failures == 0 ? 0 : 1;

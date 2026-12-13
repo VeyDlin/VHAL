@@ -2,8 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
+#include "BenchProtocol.h"
 #include "UsbBackend.h"
 
 enum class Command : std::uint8_t {
@@ -15,7 +17,9 @@ enum class Command : std::uint8_t {
 	Out,
 	Loopback,
 	SourceSink,
-	Reconnect
+	Reconnect,
+	FillFlash,
+	SelectSource
 };
 
 inline constexpr std::uint32_t DefaultInflight = 8;
@@ -31,6 +35,8 @@ struct Options {
 	std::size_t transferSize = DefaultTransferBytes;
 	std::uint64_t bytes = 0;
 	std::uint64_t reconnectMs = 0;
+	// The source named by "source ram|flash", or by "--source" on in. Empty when neither is given.
+	std::optional<BenchProtocol::Source> source;
 	std::string serial;
 	bool allDevices = false;
 };
@@ -42,5 +48,11 @@ enum class ParseResult : std::uint8_t {
 };
 
 ParseResult ParseOptions(int argc, char** argv, Options& options, std::string& error);
+
+// wValue of FillFlash: the length in FlashBlockBytes units.
+std::uint16_t FlashBlocksValue(std::uint64_t bytes);
+
+// wValue of SelectSource.
+std::uint16_t SourceValue(BenchProtocol::Source source);
 
 std::string UsageText();
