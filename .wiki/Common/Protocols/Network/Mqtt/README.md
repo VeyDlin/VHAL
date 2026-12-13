@@ -31,13 +31,14 @@ What exists:
 - `PacketReceiver`, which reads one whole packet at a time from a connection, without heap.
 - The client core at QoS 0: CONNECT, PUBLISH, SUBSCRIBE and UNSUBSCRIBE, the keep-alive, and DISCONNECT, built with `ClientBuilder`. [Client](Client.md) describes it.
 - The broker core at QoS 0, built with `BrokerBuilder`: CONNECT, SUBSCRIBE and UNSUBSCRIBE, routing, the keep-alive, and the application's handler and `Publish`. It accepts inbound QoS 1 and routes it at QoS 0. [Broker](Broker.md) describes it.
+- MQTT 5.0 part 1a, in issue #162: the property codec, the reason codes, and the CONNECT, CONNACK, DISCONNECT and AUTH packets, in `Version5/`. [Packets](Packets.md#version-50) describes them.
 
 What comes next:
 
-- The rest of the client, in issue #162: MQTT 5.0. [Client](Client.md) lists it. The EBDB session store, which keeps the session across a reboot, is done ([Session Store](Client.md#session-store)).
+- The rest of the client, in issue #162: MQTT 5.0 part 1b, which is PUBLISH, its four acknowledgements, SUBSCRIBE and UNSUBSCRIBE in 5.0, and then the client's use of 5.0. [Client](Client.md) lists it. The EBDB session store, which keeps the session across a reboot, is done ([Session Store](Client.md#session-store)).
 - The rest of the broker, in issue #163: part B of the session store (the offline queue, the payload copies and the resend of section 4.4), MQTT 5.0 clients and shared subscriptions, `$SYS` statistics, and a WebSocket listener. The EBDB session store, which keeps the sessions across a reboot, is done ([Sessions](Broker.md#sessions)). [Broker](Broker.md) lists them.
 
-Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`.
+The MQTT 3.1.1 packets still refuse `Version5` with `notSupported`. The 5.0 packets are in `Version5/`, and the client and broker do not use them yet.
 
 ## Files
 
@@ -52,6 +53,9 @@ Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`
 | `SocketListener.h` | `SocketListener`, a `Listener` over a `SocketListenerAdapter` |
 | `Packet.h` | `ProtocolVersion`, `PacketType`, `QualityOfService` and `FixedHeader` |
 | `ConnectPacket.h` | CONNECT, CONNACK, PINGREQ, PINGRESP, DISCONNECT and `Will` |
+| `Version5/ReasonCode.h` | `ReasonCode`, the reason codes of MQTT 5.0 section 2.4, and `IsReasonCodeAllowed` |
+| `Version5/Properties.h` | The MQTT 5.0 property codec: `PropertyReader`, `PropertyWriter`, `PropertyCursor` and `UserPropertyView` |
+| `Version5/ConnectPackets.h` | The MQTT 5.0 CONNECT, CONNACK, DISCONNECT and AUTH, `WillMessage`, and the 5.0 PINGREQ and PINGRESP |
 | `PublishPacket.h` | PUBLISH, and `PublishResponsePacket` for PUBACK, PUBREC, PUBREL and PUBCOMP |
 | `SubscribePacket.h` | SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK and the subscription lists |
 | `PacketReceiver.h` | `PacketReceiver<BufferSize>` and `Packet` |
@@ -165,6 +169,7 @@ grows fails the test.
 - `TestTopic.cpp`: the Topic Name and Topic Filter rules and the matcher, with the examples of the spec.
 - `TestTransport.cpp` and `TestListener.cpp`: the concepts, and the socket wrappers over scripted sockets.
 - `TestPacket.cpp`, `TestConnectPacket.cpp`, `TestPublishPacket.cpp` and `TestSubscribePacket.cpp`: the byte-exact encodings, the round trips, and each rule of the packets.
+- `TestVersion5Properties.cpp` and `TestVersion5ConnectPackets.cpp`: the MQTT 5.0 property codec and the 5.0 connection packets, byte for byte, with each rule and its status.
 - `TestPacketReceiver.cpp`: the receiver with the packet split at every byte, the size limit and the busy rule.
 - `TestClient.cpp` and `TestClientSubscribe.cpp`: the client core and its subscriptions, over a fake transport and a fake clock.
 - `TestBroker.cpp` and `TestBrokerRoute.cpp`: the broker core and its routing, over a fake listener and a fake clock.

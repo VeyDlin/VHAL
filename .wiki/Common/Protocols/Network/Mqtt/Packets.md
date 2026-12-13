@@ -289,6 +289,82 @@ Result<bool> ReceivePingResponse(Mqtt::PacketReceiver<256>& receiver, Mqtt::Sock
 
 The size of 256 bytes is the largest packet that this receiver takes. A PUBLISH larger than that is refused with `outOfRange`, and the caller closes the connection and calls `Reset()`.
 
+## Version 5.0
+
+The MQTT 5.0 packets are in `Common/Protocols/Network/Mqtt/Version5/`, in namespace `Mqtt::Version5`. They do not change the MQTT 3.1.1 headers, which still refuse `Version5` with `notSupported`. Part 1a of the 5.0 work, which is here, has the property codec, the reason codes and the connection packets: CONNECT, CONNACK, DISCONNECT and AUTH. PUBLISH, its acknowledgements, SUBSCRIBE and UNSUBSCRIBE come in part 1b, which is not yet written.
+
+| File | Holds |
+|------|-------|
+| `ReasonCode.h` | `ReasonCode`, every reason code of section 2.4, and `IsReasonCodeAllowed`, which checks a code against the packets that may carry it |
+| `Properties.h` | `PropertyReader`, `PropertyWriter`, `PropertyCursor`, `UserPropertyView` and the property table of section 2.2.2.2 |
+| `ConnectPackets.h` | `ConnectPacket`, `WillMessage`, `ConnectAcknowledgePacket`, `DisconnectPacket`, `AuthenticationPacket`, and the 5.0 copies of `PingRequestPacket` and `PingResponsePacket` |
+
+**Status of a fault.** A body with the wrong layout, a property the packet does not allow, a value that does not fit its type, or a string that is not valid UTF-8 is a Malformed Packet, which `Decode` returns as `invalidData`. A body that parses but breaks a MUST is a Protocol Error, which `Decode` returns as `protocolError`. A CONNECT whose protocol level is not 5 is `notSupported`, so that the server can answer with code 0x84. `Encode` returns `invalidData` for a field that `Decode` would refuse, and it writes nothing.
+
+**The property codec.** A property block is a Variable Byte Integer Property Length and then the properties. The codec reads and writes each data type of section 1.5: a Byte, a Two Byte Integer, a Four Byte Integer, a Variable Byte Integer, a UTF-8 string, a UTF-8 string pair and binary data. These are the rules that `PropertyReader::Read` checks, with the status of each:
+
+- The Property Length is a minimal Variable Byte Integer (MQTT-1.5.5-1), and it is no longer than the body: `invalidData` otherwise.
+- An identifier that is not in the table, or one that the packet does not allow, is `invalidData`.
+- A property that repeats, where the table does not allow a repeat, is `protocolError`. A User Property may repeat in every packet, and a Subscription Identifier may repeat only in PUBLISH.
+- A Subscription Identifier of 0 is `protocolError` (section 3.3.2.3.8).
+- A flag property (Request Problem Information, Retain Available and the like) that is not 0 or 1 is `protocolError`.
+- A string with a U+0000 or invalid UTF-8 is `invalidData` (MQTT-1.5.4-1 and -2).
+
+`PropertyReader::Find` and the typed `Find...` functions return the first property with the identifier, or nothing. `GetCursor` walks every property, which is how a repeated User Property is read. `UserPropertyView` holds the User Properties of a packet, and `PropertyWriter` writes each property after checking the room and the value. The writer does not write a property that it would refuse.
+
+**The reason codes.** `ReasonCode` has the 45 codes of section 2.4, with the shared values 0x00 for Success, Normal disconnection and Granted QoS 0. `IsReasonCodeAllowed` checks a code against the packet that carries it, from the Packet column of the table. A code that the packet does not allow is `protocolError` on decode, and `invalidData` when encoded.
+
+**The connection packets.** Each packet has `Encode(Writer&)` and a static `Decode(flags, body)`, as the 3.1.1 packets do. The fields are views into the caller's buffer. The rules that `Decode` checks are the ones of sections 3.1, 3.2, 3.14 and 3.15. Some of them:
+
+- The protocol name is `MQTT`, and the flags of the fixed header are 0 (MQTT-2.1.3-1).
+- The reserved connect flag is 0 (MQTT-3.1.2-3). A Will QoS of 3 is a Malformed Packet (MQTT-3.1.2-12). A Will QoS or a Will Retain without a Will Flag is a Protocol Error (MQTT-3.1.2-11, -13).
+- A Password may come without a User Name. The MQTT 3.1.1 rule that forbids it (MQTT-3.1.2-22) is gone in 5.0.
+- A Receive Maximum or a Maximum Packet Size of 0 is a Protocol Error, in CONNECT and in CONNACK (sections 3.1.2.11.3, 3.1.2.11.4, 3.2.2.3.3 and 3.2.2.3.6).
+- CONNACK with Session Present 1 needs the reason code 0x00 (MQTT-3.2.2-6). The reserved acknowledge flags are 0 (MQTT-3.2.2-1).
+- A Will Topic with a wildcard is a Protocol Error, because the will is published as a PUBLISH and a Topic Name has no wildcard (MQTT-4.7.0-1).
+- DISCONNECT and AUTH have short forms. A DISCONNECT with the Remaining Length of 0 is Normal disconnection with no properties, and one with Remaining Length 1 is the reason code alone. An AUTH with Remaining Length 0 is Success with no properties. An AUTH of one byte is `invalidData`, since section 3.15.2 has no form for it.
+
+`PingRequestPacket` and `PingResponsePacket` are copies of the 3.1.1 packets, without the protocol version. MQTT 5.0 does not change them, and the 3.1.1 headers are not changed.
+
+The example encodes a 5.0 CONNECT with a Session Expiry Interval and a Receive Maximum, then decodes a CONNACK that the spec's layout gives.
+
+```cpp
+#include <Protocols/Network/Mqtt/Data.h>
+#include <Protocols/Network/Mqtt/Version5/ConnectPackets.h>
+#include <Protocols/Network/Mqtt/Version5/ReasonCode.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+// Encodes a 5.0 CONNECT into buffer, then decodes a CONNACK of 5.0. Returns true when both succeed and the CONNACK carries a Receive Maximum of 20.
+bool EncodeConnectThenDecodeAcknowledge(std::span<uint8> buffer) {
+	Mqtt::Version5::ConnectPacket connect;
+	connect.clientIdentifier = "sensor-1";
+	connect.sessionExpiryInterval = 3600U;
+	connect.receiveMaximum = 10U;
+
+	Mqtt::Writer writer(buffer);
+	if (connect.Encode(writer) != ResultStatus::ok) {
+		return false;
+	}
+
+	// CONNACK: the fixed header 0x20 and Remaining Length 6, then Session Present 0, reason 0x00, a Property Length of 3, and Receive Maximum 20.
+	static constexpr std::array<uint8, 8> acknowledgeBytes = { 0x20, 0x06, 0x00, 0x00, 0x03, 0x21, 0x00, 0x14 };
+	std::span<const uint8> body = std::span<const uint8>(acknowledgeBytes).subspan(2);
+	Result<Mqtt::Version5::ConnectAcknowledgePacket> acknowledge = Mqtt::Version5::ConnectAcknowledgePacket::Decode(0U, body);
+	if (acknowledge.IsErr()) {
+		return false;
+	}
+
+	return acknowledge.Value().reasonCode == Mqtt::Version5::ReasonCode::Success &&
+		acknowledge.Value().receiveMaximum.value_or(0U) == 20U;
+}
+```
+
+`Encode` writes the bytes into `buffer`, and the 5.0 CONNECT is one packet with the Property Length before the properties, as section 3.1.2.11 requires. The decoded fields are views into `acknowledgeBytes`, so the bytes must stay valid while the packet is used.
+
 ## Tests
 
 `./test.cmd Mqtt` runs these tests of the packets and the topic rules:
@@ -297,6 +373,8 @@ The size of 256 bytes is the largest packet that this receiver takes. A PUBLISH 
 - `TestTopic.cpp`: the Topic Name and Topic Filter rules, the length limits, and the matcher with the examples of the spec.
 - `TestPacket.cpp`: the first byte of every type with its flags, the Remaining Length at each boundary, the reserved types, the refusal of Version5, and the `Encode` refusals that write nothing.
 - `TestConnectPacket.cpp`: the byte-exact encodings of CONNECT and CONNACK, each rule of the connect flags and the payload with its own failing case, a body cut short at every length, a trailing byte, and the empty packets.
+- `TestVersion5Properties.cpp`: each property data type written and read byte for byte, the Variable Byte Integer at its boundaries and the forms that are refused, the validation of a block by packet, the repeats, the cursors, the User Property view and the writer's refusals.
+- `TestVersion5ConnectPackets.cpp`: the full 5.0 CONNECT, CONNACK, DISCONNECT and AUTH byte for byte and back, the short forms, each value rule with its status, a body cut at every length, the Encode refusals, the reason codes of each packet, and PINGREQ and PINGRESP.
 - `TestPublishPacket.cpp`: the byte-exact encodings at each QoS, `EncodeHead` followed by the payload, the round trips over every combination of QoS, RETAIN and DUP, each rule of PUBLISH, and the four acknowledgements.
 - `TestSubscribePacket.cpp`: the examples of SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK in both directions, the lists, each rule in `Decode` and `Encode`, and a body cut short at every length.
 - `TestPacketReceiver.cpp`: a packet split at every byte, several packets in one chunk, the size limit at the buffer size and one byte over it, the refusal of a bad fixed header, timeouts, a peer close in the middle of a packet, `Reset` after an error, and `Receive` while a packet is held.
