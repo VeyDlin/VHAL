@@ -61,6 +61,7 @@ Until MQTT 5.0 lands, every packet method refuses `Version5` with `notSupported`
 | `EbdbSessionStore.h` | `EbdbSessionStore`, the client's session store on an EBDB tree, which keeps the session across a reboot. It includes EBDB, so only a program that names it includes EBDB |
 | `BrokerBuilder.h` | `BrokerBuilder`, the chain that chooses the listener, the clock, the limits and the subscriptions, and `BrokerSettings` |
 | `BrokerSubscriptions.h` | The subscription pool of the broker, shared by its clients |
+| `EbdbRetainedStore.h` | `EbdbRetainedStore`, the broker's retained store on an EBDB tree, which keeps the retained messages across a reboot. It includes EBDB, so only a program that names it includes EBDB |
 | `BrokerSessionStore.h` | The `BrokerSessionStore` concept, the session store of the broker's Clean Session 0 clients |
 | `NoBrokerSessionStore.h` | `NoBrokerSessionStore`, the default store, which keeps no session |
 | `MemoryBrokerSessionStore.h` | `MemoryBrokerSessionStore`, the RAM session store with fixed arrays |

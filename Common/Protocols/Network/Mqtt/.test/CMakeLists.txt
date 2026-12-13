@@ -24,6 +24,7 @@ vhal_declared(Test*.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
   TestBrokerRetained.cpp
+  TestBrokerEbdbRetainedStore.cpp
   TestBrokerWill.cpp
   TestBrokerAuthentication.cpp
   TestBrokerQualityOfService.cpp
@@ -60,6 +61,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSubscriptions.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/RetainedStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryRetainedStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/EbdbRetainedStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerAuthentication.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemoryBrokerSessionStore.h"
@@ -281,6 +283,17 @@ vhal_test(TestBrokerRetained.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The broker's EBDB retained store (EbdbRetainedStore.h) over an EBDB database on the fault-injecting file system: the concept at compile time and a
+# store that is not default-constructible, every change persisted and reloaded by a second store, the order after a Load, nothing written before Load,
+# the reboot of a broker with it (a retained QoS 1 PUBLISH is sent after a SUBSCRIBE at QoS 1 and at QoS 0, bytes checked), failed writes that leave
+# RAM as it was and set the persistence status, and a topic over the key limit or a payload over the bound that gets outOfRange.
+vhal_test(TestBrokerEbdbRetainedStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common/Utilities/Database/EBDB/.test")
 
 # The broker's will messages over FakeListener and a fake clock with a RAM store: a will published on a peer close, a keep-alive timeout, a protocol
 # error and a takeover (bytes checked), no will after DISCONNECT or on Close, a retained will stored with its QoS, the handler's client identifier,
