@@ -37,15 +37,17 @@ protected:
 
 	uint32 timeout = 1000;
 
+	// The two states are written by the interrupt and polled by the owner through GetRxState and GetTxState, so they are volatile: every
+	// read reaches memory, and a wait loop sees the interrupt's write.
 	bool continuousAsyncRxMode = false;
-	ResultStatus rxState = ResultStatus::ready;
+	volatile ResultStatus rxState = ResultStatus::ready;
 	uint32 rxDataNeed = 0;
 	uint32 rxDataCounter = 0;
 	uint8 *rxDataPointer = nullptr;
 	uint8 lastRxData = 0;
 
 	bool continuousAsyncTxMode = false;
-	ResultStatus txState = ResultStatus::ready;
+	volatile ResultStatus txState = ResultStatus::ready;
 	uint32 txDataNeed = 0;
 	uint32 txDataCounter = 0;
 	uint8 *txDataPointer = nullptr;
