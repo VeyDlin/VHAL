@@ -9,6 +9,8 @@
 #include <DemoTimingTest/DemoTimingTest.h>
 #elif defined(VHAL_ANALOG_TEST)
 #include <DemoAnalogTest/DemoAnalogTest.h>
+#elif defined(VHAL_UART_I2C_TEST)
+#include <DemoUartI2cTest/DemoUartI2cTest.h>
 #else
 #include <DemoNor/DemoNor.h>
 #endif
@@ -36,6 +38,9 @@ void Application::Init() {
 #elif defined(VHAL_ANALOG_TEST)
 	// The analog self-test prints its PASS and FAIL lines once, over RTT.
 	DemoAnalogTest::Run();
+#elif defined(VHAL_UART_I2C_TEST)
+	// The UART and I2C self-test runs once, and then the board idles.
+	DemoUartI2cTest::Run();
 #else
 	DemoNor::Run();
 #endif
