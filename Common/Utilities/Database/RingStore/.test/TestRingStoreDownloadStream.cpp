@@ -1,6 +1,7 @@
 #include <DownloadProtocol.h>
 #include <StreamSync.h>
 #include "TestSupport.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -193,22 +194,37 @@ void TestStagePiecesCoverTheStream() {
 	constexpr std::size_t packetBytes = 64U;
 	const std::size_t streamTotal = headerBytes + stageRegionLength;
 
+	const RingStoreDownloadProtocol::StreamRun run { stageRegionOffset, stageRegionLength };
 	std::size_t position = 0;
 	std::size_t stageCount = 0;
 	std::size_t flashBytesSum = 0;
 	std::uint32_t expectedAddress = stageRegionOffset;
 	while (position < streamTotal) {
 		const std::size_t length = (streamTotal - position) < stageBytes ? (streamTotal - position) : stageBytes;
-		const RingStoreDownloadProtocol::StreamPiece piece = RingStoreDownloadProtocol::GetStreamPiece(stageRegionOffset, position, length);
-		RING_STORE_EQ(piece.headerBytes + piece.flashBytes, length);
-		RING_STORE_EQ(piece.headerBytes, position == 0 ? headerBytes : static_cast<std::size_t>(0U));
-		RING_STORE_EQ(piece.flashAddress, expectedAddress);
+		std::array<RingStoreDownloadProtocol::StreamPiece, RingStoreDownloadProtocol::MaximumStreamPieces> pieces {};
+		const std::size_t pieceCount = RingStoreDownloadProtocol::GetStreamPieces(&run, 1, position, length, pieces.data());
+		RING_STORE_EQ(pieceCount, static_cast<std::size_t>(position == 0 ? 2U : 1U));
+		RING_STORE_EQ(pieces[0].headerBytes, position == 0 ? headerBytes : static_cast<std::size_t>(0U));
+		for (std::size_t index = 0; index < pieceCount; index++) {
+			if (pieces[index].flashBytes == 0) {
+				continue;
+			}
+
+			RING_STORE_EQ(pieces[index].flashAddress, expectedAddress);
+			expectedAddress += static_cast<std::uint32_t>(pieces[index].flashBytes);
+			flashBytesSum += pieces[index].flashBytes;
+		}
+
+		std::size_t pieceBytes = 0;
+		for (std::size_t index = 0; index < pieceCount; index++) {
+			pieceBytes += pieces[index].headerBytes + pieces[index].flashBytes;
+		}
+
+		RING_STORE_EQ(pieceBytes, length);
 		if (position + length < streamTotal) {
 			RING_STORE_EQ(length % packetBytes, static_cast<std::size_t>(0U));
 		}
 
-		expectedAddress += static_cast<std::uint32_t>(piece.flashBytes);
-		flashBytesSum += piece.flashBytes;
 		position += length;
 		stageCount++;
 	}

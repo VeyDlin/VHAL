@@ -28,6 +28,19 @@ struct Region {
 };
 
 
+// The place of the sector that holds a position, for a download that reads whole sectors:
+// index is the sector's erase unit in the region, counted from the region's first erase unit;
+// sequence is the sector's sequence number;
+// sectorsThroughHead is the number of sectors from this one to the head, both included.
+// The store's sectors fill the region contiguously from the tail to the head, so the sectors from index on
+// run forward and wrap at the region's end, with no unused sector in between.
+struct SectorPlace {
+	uint32 index = 0;
+	uint32 sequence = 0;
+	uint32 sectorsThroughHead = 0;
+};
+
+
 // The counts since Mount or Format. They are always kept: they are a few words.
 struct StoreCounts {
 	uint64 recordsAppended = 0;
@@ -440,6 +453,42 @@ public:
 	}
 
 
+	// Sets place to the sector that holds a position: the sector of the record at that position, or of the next record after a skipped run
+	// (as Seek does). A position below GetOldestPosition(), or at or past GetEndPosition(), is outOfRange, and place is unchanged.
+	ResultStatus GetSectorOfPosition(uint64 position, SectorPlace& place) {
+		if (!mounted) {
+			return ResultStatus::noInit;
+		}
+
+		if (position < GetOldestPosition() || position >= GetEndPosition()) {
+			return ResultStatus::outOfRange;
+		}
+
+		uint32 sequence = static_cast<uint32>(position / slotsPerSector) + 1U;
+		uint32 rank = 0;
+		bool found = false;
+		ResultStatus status = LocateRank(sequence, rank, found);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!found) {
+			return ResultStatus::outOfRange;
+		}
+
+		SectorPlace candidate;
+		status = SequenceOfRank(rank, candidate.sequence);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		candidate.index = IndexOfRank(rank);
+		candidate.sectorsThroughHead = ringCount - rank;
+		place = candidate;
+		return ResultStatus::ok;
+	}
+
+
 	// Sets cursor to the first record whose key is at or after key. keyOf gives a record's key, for example its Unix milliseconds, and
 	// the key type is the type keyOf returns. The search is a binary search over the sectors, by the key of each sector's first record,
 	// then over the slots of one sector, which gives a lower bound.
@@ -527,6 +576,12 @@ public:
 	// The sectors in the store, from the oldest (sequence index 0) to the head.
 	uint32 SectorCount() const {
 		return ringCount;
+	}
+
+
+	// The slots of a sector: the records one sector holds, numbered from 0 in each sector. Zero before a Mount or a Format.
+	uint32 GetSlotsPerSector() const {
+		return slotsPerSector;
 	}
 
 
@@ -651,6 +706,19 @@ private:
 	// sector's sequence and index is its place in the region. found is false past the head. A sequence with no sector of the store
 	// (a skipped one) gives the next sector's, so a position in a skipped run is the next record's.
 	ResultStatus LocateSector(uint32& sequence, uint32& index, bool& found) {
+		uint32 rank = 0;
+		ResultStatus status = LocateRank(sequence, rank, found);
+		if (status != ResultStatus::ok || !found) {
+			return status;
+		}
+
+		index = IndexOfRank(rank);
+		return SequenceOfRank(rank, sequence);
+	}
+
+
+	// The lowest ring rank whose sequence is not below sequence. found is false when every sector of the ring is below it.
+	ResultStatus LocateRank(uint32 sequence, uint32& rank, bool& found) {
 		uint32 low = 0;
 		uint32 high = ringCount;
 		while (low < high) {
@@ -669,13 +737,9 @@ private:
 			}
 		}
 
+		rank = low;
 		found = low < ringCount;
-		if (!found) {
-			return ResultStatus::ok;
-		}
-
-		index = IndexOfRank(low);
-		return SequenceOfRank(low, sequence);
+		return ResultStatus::ok;
 	}
 
 

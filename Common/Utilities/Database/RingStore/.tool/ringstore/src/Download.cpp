@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <random>
@@ -20,9 +21,11 @@
 #include "Device.h"
 #include "ExitCodes.h"
 #include "DownloadProtocol.h"
-#include "StoreImage.h"
 #include "Progress.h"
+#include "Resume.h"
+#include "SectorCsv.h"
 #include "SensorRecord.h"
+#include "StoreImage.h"
 #include "StreamSync.h"
 #include "UsbBackend.h"
 
@@ -39,6 +42,9 @@ using Clock = std::chrono::steady_clock;
 // Bulk IN transfers of this size, with this many in flight at once. The lane hands them to the consumer in the order they were sent.
 constexpr std::size_t TransferBytes = 16384U;
 constexpr std::size_t SlotCount = 8U;
+// How long a StartSectors may take to find its sectors on the device, and how often GetInfo is asked meanwhile.
+constexpr std::uint32_t PreparingTimeoutMs = 10000U;
+constexpr std::uint32_t PreparingPollMs = 5U;
 
 
 struct FileCloser {
@@ -53,13 +59,19 @@ struct FileCloser {
 using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
 
 
-// The region bytes received so far. The consumer runs on the transfer thread and is the only writer of the image; the progress loop reads
-// received, and the image is read only after the transfer thread has been joined. The synchronizer finds the stream header in the bytes and
-// passes the region bytes on to the image.
+// The stream bytes received so far. The consumer runs on the transfer thread and is the only writer of the image and of the sector writer; the
+// progress loop reads received and records, and the image and the writer are read only after the transfer thread has been joined. The
+// synchronizer finds the stream header in the bytes and passes the region bytes on to the image. A raw stream (StartRead) keeps the whole
+// image, and every whole sector of it is counted into records as it arrives. A sector stream goes to sectorWriter instead, which writes
+// each sector to the CSV as it completes, so the stream is never held whole.
 struct Receive {
 	StreamSynchronizer& synchronizer;
+	std::uint32_t eraseUnitBytes = 0;
 	std::vector<std::uint8_t> image;
+	std::size_t countedSectors = 0;
 	std::atomic<std::uint64_t> received {0};
+	std::atomic<std::uint64_t> records {0};
+	SectorStreamWriter* sectorWriter = nullptr;
 };
 
 
@@ -82,8 +94,21 @@ std::uint64_t ToMicroseconds(Clock::duration elapsed) {
 // synchronizer is reported after the lane has finished, so the bytes that follow it are ignored here.
 void ReceiveChunk(void* context, const std::uint8_t* data, std::size_t length) {
 	Receive& receive = *static_cast<Receive*>(context);
+	if (receive.sectorWriter != nullptr) {
+		receive.sectorWriter->Feed(std::span<const std::uint8_t>(data, length));
+		receive.received.store(receive.sectorWriter->GetReceivedBytes(), std::memory_order_release);
+		receive.records.store(receive.sectorWriter->GetTotals().records, std::memory_order_release);
+		return;
+	}
+
 	receive.synchronizer.Feed(std::span<const std::uint8_t>(data, length), receive.image);
 	receive.received.store(static_cast<std::uint64_t>(receive.image.size()), std::memory_order_release);
+	const std::size_t sectorBytes = receive.eraseUnitBytes;
+	while (sectorBytes > 0 && (receive.countedSectors + 1U) * sectorBytes <= receive.image.size()) {
+		std::span<const std::uint8_t> sector(receive.image.data() + receive.countedSectors * sectorBytes, sectorBytes);
+		receive.records.fetch_add(CountSectorRecords(sector, receive.eraseUnitBytes), std::memory_order_acq_rel);
+		receive.countedSectors++;
+	}
 }
 
 
@@ -99,6 +124,12 @@ std::uint32_t DrawStreamId() {
 	std::mt19937 generator(device());
 	std::uniform_int_distribution<std::uint32_t> distribution(1U, 0xFFFFFFFFU);
 	return distribution(generator);
+}
+
+
+// The download line with the records counted so far: the bar, MB, rate and ETA, then the records.
+std::string FormatStreamLine(std::uint64_t doneBytes, std::uint64_t totalBytes, std::uint64_t elapsedUs, std::uint64_t records) {
+	return FormatDownloadLine(doneBytes, totalBytes, elapsedUs) + "  " + std::to_string(records) + " records";
 }
 
 
@@ -148,70 +179,117 @@ std::string FormatUtc(std::uint64_t unixMs) {
 }
 
 
-void WriteCsvHeader(std::FILE* csv) {
-	std::fprintf(csv, "unixMs,latitude,longitude,gyro_x,gyro_y,gyro_z,accel_x,accel_y,accel_z,heartRate,altitude\n");
+// Reads a whole file. A missing file is not an error: exists is false and content is empty.
+bool ReadWholeFile(const std::string& path, std::string& content, bool& exists, std::string& error) {
+	std::error_code code;
+	exists = std::filesystem::exists(path, code);
+	content.clear();
+	if (!exists) {
+		return true;
+	}
+
+	ScopedFile file(std::fopen(path.c_str(), "rb"));
+	if (!file) {
+		error = "cannot read " + path;
+		return false;
+	}
+
+	std::array<char, 65536> chunk {};
+	std::size_t count = 0;
+	while ((count = std::fread(chunk.data(), 1, chunk.size(), file.get())) > 0) {
+		content.append(chunk.data(), count);
+	}
+
+	if (std::ferror(file.get()) != 0) {
+		error = "cannot read " + path;
+		return false;
+	}
+
+	return true;
 }
 
 
-void WriteCsvRow(std::FILE* csv, const SensorRecord& record) {
-	std::fprintf(
-		csv,
-		"%llu,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d\n",
-		static_cast<unsigned long long>(record.unixMs),
-		record.latitude,
-		record.longitude,
-		record.gyro[0],
-		record.gyro[1],
-		record.gyro[2],
-		record.accel[0],
-		record.accel[1],
-		record.accel[2],
-		static_cast<unsigned int>(record.heartRate),
-		record.altitude);
+// Runs the lane of a stream into receive, and redraws the progress until the transfer thread ends. The records of the progress are the good
+// records of the whole sectors received. On a failure the device is stopped, and the exit code is returned in exitCode.
+bool ReceiveStream(
+	IUsbBackend& backend,
+	BulkLane& lane,
+	Receive& receive,
+	std::uint64_t regionBytes,
+	std::uint64_t& elapsedUs,
+	int& exitCode)
+{
+	Transfer transfer;
+	transfer.backend = &backend;
+	transfer.lane = &lane;
+
+	const Clock::time_point start = Clock::now();
+	std::thread worker([&transfer]() {
+		RunTransfer(transfer);
+	});
+
+	// The loop only reads the counters; the transfer thread owns the lane and the image until it is joined.
+	while (!transfer.finished.load(std::memory_order_acquire)) {
+		const std::uint64_t done = receive.received.load(std::memory_order_acquire);
+		RedrawLine(FormatStreamLine(done, regionBytes, ToMicroseconds(Clock::now() - start), receive.records.load(std::memory_order_acquire)));
+		std::this_thread::sleep_for(std::chrono::milliseconds(RedrawMs));
+	}
+
+	worker.join();
+	elapsedUs = ToMicroseconds(Clock::now() - start);
+	RedrawLine(FormatStreamLine(receive.received.load(), regionBytes, elapsedUs, receive.records.load()));
+	EndLine();
+
+	if (!transfer.ok) {
+		exitCode = StopAfterFailure(backend, transfer.error);
+		return false;
+	}
+
+	return true;
 }
 
 
+// The line after a download of the device's own totals: the bytes and the rate of the transfer.
+void PrintReceived(std::uint64_t regionBytes, std::uint64_t elapsedUs) {
+	std::printf(
+		"received %s MB in %s, %s Mbit/s average\n",
+		FormatMegabytes(regionBytes).c_str(),
+		FormatSeconds(elapsedUs).c_str(),
+		FormatMbitPerSecond(regionBytes, elapsedUs).c_str());
 }
 
 
-int RunDownload(const CommandLine& line) {
+// Brings the device to idle before a download. A stream or an error of an earlier run is stopped and cleared; a fill is left to finish, and
+// the download is refused. Returns ExitOk when the device is idle, or the exit code of the refusal.
+int PrepareDevice(IUsbBackend& backend, const DeviceInfo& info) {
 	std::string error;
-	std::unique_ptr<IUsbBackend> backend = OpenStoreDevice(line.serial, error);
-	if (!backend) {
-		PrintError(error);
-		return ExitDevice;
-	}
-
-	DeviceInfo info;
-	if (!ReadInfo(*backend, info, error)) {
-		PrintError(error);
-		return ExitDevice;
-	}
-
-	if (!CheckLayout(info, error)) {
-		PrintError(error);
-		return ExitData;
-	}
-
-	// The device is brought to idle first. A stream or an error of an earlier run is stopped and cleared; a fill is left to finish.
 	switch (info.state) {
 		case RingStoreDownloadProtocol::State::Streaming:
 			std::printf("the device was still streaming for an earlier run; stopped it\n");
-			if (!AbortDevice(*backend, error)) {
+			if (!AbortDevice(backend, error)) {
 				PrintError(error);
 				return ExitDevice;
 			}
 
-			break;
+			return ExitOk;
 
 		case RingStoreDownloadProtocol::State::Error:
 			std::printf("the device was in an error state from an earlier run; cleared it\n");
-			if (!AbortDevice(*backend, error)) {
+			if (!AbortDevice(backend, error)) {
 				PrintError(error);
 				return ExitDevice;
 			}
 
-			break;
+			return ExitOk;
+
+		case RingStoreDownloadProtocol::State::Preparing:
+			std::printf("the device was still finding the sectors of an earlier run; stopped it\n");
+			if (!AbortDevice(backend, error)) {
+				PrintError(error);
+				return ExitDevice;
+			}
+
+			return ExitOk;
 
 		case RingStoreDownloadProtocol::State::Filling:
 		case RingStoreDownloadProtocol::State::Formatting:
@@ -220,14 +298,21 @@ int RunDownload(const CommandLine& line) {
 			return ExitDevice;
 
 		case RingStoreDownloadProtocol::State::Idle:
-			if (!backend->DrainBulkIn(error)) {
+			if (!backend.DrainBulkIn(error)) {
 				PrintError(error);
 				return ExitDevice;
 			}
 
-			break;
+			return ExitOk;
 	}
 
+	return ExitOk;
+}
+
+
+// The raw dump: the whole region, or the first --mb, to --out, and the decoded records to --csv when it is given.
+int RunDump(const CommandLine& line, const DeviceInfo& info, IUsbBackend& backend) {
+	std::string error;
 	const std::uint64_t length = line.megabytes != 0 ? line.megabytes * BytesPerMb : info.regionBytes;
 	if (length > info.regionBytes) {
 		PrintError("--mb " + std::to_string(line.megabytes) + " is more than the region of " + FormatMegabytes(info.regionBytes) + " MB");
@@ -257,7 +342,7 @@ int RunDownload(const CommandLine& line) {
 	WriteLittleEndian32(0U, request, 0);
 	WriteLittleEndian32(static_cast<std::uint32_t>(length), request, 4);
 	WriteLittleEndian32(streamId, request, 8);
-	if (!SendRequest(*backend, RingStoreDownloadProtocol::Request::StartRead, request, error)) {
+	if (!SendRequest(backend, RingStoreDownloadProtocol::Request::StartRead, request, error)) {
 		PrintError(error);
 		return ExitDevice;
 	}
@@ -265,38 +350,19 @@ int RunDownload(const CommandLine& line) {
 	// The stream is the header, then the region bytes: the lane carries both.
 	const std::uint64_t laneBytes = static_cast<std::uint64_t>(RingStoreDownloadProtocol::StreamHeaderBytes) + length;
 	StreamSynchronizer synchronizer(streamId, 0U, static_cast<std::uint32_t>(length));
-	Receive receive {synchronizer, {}, 0U};
+	Receive receive {synchronizer, info.eraseUnitBytes, {}, 0U, {0U}, {0U}};
 	receive.image.reserve(static_cast<std::size_t>(length));
 	BulkLane lane(BulkDirection::In, laneBytes, TransferBytes, SlotCount);
 	lane.SetConsumer(&ReceiveChunk, &receive);
 
-	Transfer transfer;
-	transfer.backend = backend.get();
-	transfer.lane = &lane;
-
-	const Clock::time_point start = Clock::now();
-	std::thread worker([&transfer]() {
-		RunTransfer(transfer);
-	});
-
-	// The loop only reads the counter; the transfer thread owns the lane until it is joined.
-	while (!transfer.finished.load(std::memory_order_acquire)) {
-		const std::uint64_t done = receive.received.load(std::memory_order_acquire);
-		RedrawLine(FormatDownloadLine(done, length, ToMicroseconds(Clock::now() - start)));
-		std::this_thread::sleep_for(std::chrono::milliseconds(RedrawMs));
-	}
-
-	worker.join();
-	const std::uint64_t elapsedUs = ToMicroseconds(Clock::now() - start);
-	RedrawLine(FormatDownloadLine(receive.received.load(), length, elapsedUs));
-	EndLine();
-
-	if (!transfer.ok) {
-		return StopAfterFailure(*backend, transfer.error);
+	std::uint64_t elapsedUs = 0;
+	int exitCode = ExitOk;
+	if (!ReceiveStream(backend, lane, receive, length, elapsedUs, exitCode)) {
+		return exitCode;
 	}
 
 	if (synchronizer.Failed()) {
-		return StopAfterFailure(*backend, synchronizer.GetError());
+		return StopAfterFailure(backend, synchronizer.GetError());
 	}
 
 	if (lane.GetVerifiedBytes() != laneBytes || receive.image.size() != length) {
@@ -310,18 +376,15 @@ int RunDownload(const CommandLine& line) {
 		return ExitData;
 	}
 
-	std::printf(
-		"received %s MB in %s, %s Mbit/s average\n",
-		FormatMegabytes(length).c_str(),
-		FormatSeconds(elapsedUs).c_str(),
-		FormatMbitPerSecond(length, elapsedUs).c_str());
+	PrintReceived(length, elapsedUs);
 
+	const std::uint32_t slotsPerSector = SlotsPerSector(info.eraseUnitBytes);
 	const DecodeTotals totals = DecodeStoreImage(
 		std::span<const std::uint8_t>(receive.image),
 		info.eraseUnitBytes,
-		[&csv](std::uint32_t, std::uint32_t, const SensorRecord& record) {
+		[&csv, slotsPerSector](std::uint32_t sequence, std::uint32_t slot, const SensorRecord& record) {
 			if (csv) {
-				WriteCsvRow(csv.get(), record);
+				WriteCsvRow(csv.get(), SlotPosition(sequence, slot, slotsPerSector), record);
 			}
 		});
 
@@ -363,6 +426,215 @@ int RunDownload(const CommandLine& line) {
 	}
 
 	return ExitOk;
+}
+
+
+// The sectors from a position on: the start is the position, or after the last row of the CSV for --resume. The device sends the sectors
+// that hold the start, and the records below the start are dropped; the CSV gets the rows from the start on, appended to the rows that are kept.
+int RunSectorDownload(const CommandLine& line, const DeviceInfo& info, IUsbBackend& backend) {
+	std::string error;
+	if (info.slotsPerSector == 0U) {
+		PrintError("the store is not mounted on the device: it has no positions to read");
+		return ExitDevice;
+	}
+
+	if (info.slotsPerSector != SlotsPerSector(info.eraseUnitBytes)) {
+		PrintError(
+			"the device's sectors hold " + std::to_string(info.slotsPerSector) + " slots, ringstore reads " +
+			std::to_string(SlotsPerSector(info.eraseUnitBytes)));
+		return ExitData;
+	}
+
+	// The start: --from, or the position after the last complete row of the CSV. A torn last row is dropped from the file here, before the
+	// device is asked, so the rows that follow it are the ones of this run.
+	std::uint64_t from = line.fromPosition;
+	std::size_t keepBytes = 0;
+	if (line.resume) {
+		std::string content;
+		bool exists = false;
+		if (!ReadWholeFile(line.csvPath, content, exists, error)) {
+			PrintError(error);
+			return ExitData;
+		}
+
+		ResumePoint point;
+		if (!ReadResumePoint(content, point, error)) {
+			PrintError(error + ": " + line.csvPath);
+			return ExitData;
+		}
+
+		from = point.fromOldest ? info.oldestPosition : point.lastPosition + 1U;
+		keepBytes = point.keepBytes;
+		if (exists && keepBytes < content.size()) {
+			std::error_code code;
+			std::filesystem::resize_file(line.csvPath, keepBytes, code);
+			if (code) {
+				PrintError("cannot cut the torn last row of " + line.csvPath);
+				return ExitData;
+			}
+		}
+	}
+
+	// The CSV is opened before the device starts, so a path that cannot be written fails before any data moves. A new file gets the header; a
+	// resumed one keeps its rows and gets the new ones appended.
+	ScopedFile csv(std::fopen(line.csvPath.c_str(), keepBytes == 0 ? "wb" : "ab"));
+	if (!csv) {
+		PrintError("cannot write " + line.csvPath);
+		return ExitData;
+	}
+
+	if (keepBytes == 0) {
+		WriteCsvHeader(csv.get());
+	}
+
+	const std::uint32_t streamId = DrawStreamId();
+	std::array<std::uint8_t, RingStoreDownloadProtocol::SectorsRequestBytes> request {};
+	WriteLittleEndian32(static_cast<std::uint32_t>(from & 0xFFFFFFFFU), request, 0);
+	WriteLittleEndian32(static_cast<std::uint32_t>(from >> 32U), request, 4);
+	WriteLittleEndian32(streamId, request, 8);
+	if (!SendRequest(backend, RingStoreDownloadProtocol::Request::StartSectors, request, error)) {
+		PrintError(error);
+		return ExitDevice;
+	}
+
+	// The device finds its sectors in its main loop, then it starts the stream. The stream's length is in GetInfo, which the host reads to size
+	// the lane.
+	DeviceInfo progress;
+	const Clock::time_point preparing = Clock::now();
+	while (true) {
+		if (!ReadInfo(backend, progress, error)) {
+			PrintError(error);
+			return ExitDevice;
+		}
+
+		if (progress.state != RingStoreDownloadProtocol::State::Preparing) {
+			break;
+		}
+
+		if (ToMicroseconds(Clock::now() - preparing) > static_cast<std::uint64_t>(PreparingTimeoutMs) * 1000U) {
+			return StopAfterFailure(backend, "the device did not find the sectors within " + std::to_string(PreparingTimeoutMs) + " ms");
+		}
+
+		std::this_thread::sleep_for(std::chrono::milliseconds(PreparingPollMs));
+	}
+
+	if (progress.state == RingStoreDownloadProtocol::State::Error) {
+		return StopAfterFailure(backend, "the device could not find the sectors: error status " + std::to_string(progress.errorStatus));
+	}
+
+	if (progress.state != RingStoreDownloadProtocol::State::Streaming) {
+		PrintError(std::string("the device is ") + StateName(progress.state) + " after the request, not streaming; run ringstore abort");
+		return ExitDevice;
+	}
+
+	const std::uint32_t sectorCount = progress.streamSectorCount;
+	const std::uint64_t regionBytes = static_cast<std::uint64_t>(sectorCount) * info.eraseUnitBytes;
+	const std::uint64_t laneBytes = static_cast<std::uint64_t>(RingStoreDownloadProtocol::SectorStreamHeaderBytes) + regionBytes;
+
+	// Each sector goes to the CSV as soon as it is whole, so a download that stops part way keeps the sectors it has.
+	StreamSynchronizer synchronizer(streamId, 65536U);
+	SectorStreamWriter sectors(synchronizer, csv.get(), from, info.eraseUnitBytes, info.slotsPerSector);
+	Receive receive {synchronizer, info.eraseUnitBytes, {}, 0U, {0U}, {0U}, &sectors};
+	BulkLane lane(BulkDirection::In, laneBytes, TransferBytes, SlotCount);
+	lane.SetConsumer(&ReceiveChunk, &receive);
+
+	std::uint64_t elapsedUs = 0;
+	int exitCode = ExitOk;
+	if (!ReceiveStream(backend, lane, receive, regionBytes, elapsedUs, exitCode)) {
+		return exitCode;
+	}
+
+	if (synchronizer.Failed()) {
+		return StopAfterFailure(backend, synchronizer.GetError());
+	}
+
+	if (lane.GetVerifiedBytes() != laneBytes || sectors.GetReceivedBytes() != regionBytes || sectors.GetSectorsDone() != sectorCount ||
+		sectors.HasPartialSector()) {
+		PrintError("the device sent " + std::to_string(lane.GetVerifiedBytes()) + " bytes, expected " + std::to_string(laneBytes));
+		return ExitDevice;
+	}
+
+	if (sectors.Failed()) {
+		PrintError("cannot write " + line.csvPath);
+		return ExitData;
+	}
+
+	using Header = RingStoreDownloadProtocol::SectorStreamHeaderLayout;
+	const std::array<std::uint8_t, RingStoreDownloadProtocol::StreamHeaderBytes>& header = synchronizer.GetHeader();
+	const std::uint32_t headerSectorCount = static_cast<std::uint32_t>(header[Header::sectorCount]) | (static_cast<std::uint32_t>(header[Header::sectorCount + 1]) << 8U);
+	if (headerSectorCount != sectorCount) {
+		PrintError("the device's stream header has " + std::to_string(headerSectorCount) + " sectors, GetInfo said " + std::to_string(sectorCount));
+		return ExitData;
+	}
+
+	const std::uint32_t flags = static_cast<std::uint32_t>(header[Header::flags]) | (static_cast<std::uint32_t>(header[Header::flags + 1]) << 8U);
+	const bool clamped = (flags & RingStoreDownloadProtocol::SectorFlagStartClamped) != 0U;
+
+	// The rows are already in the CSV, sector by sector; the totals were counted as the sectors arrived.
+	const DecodeTotals& totals = sectors.GetTotals();
+	const std::uint64_t written = sectors.GetWritten();
+	const std::optional<std::uint64_t> firstWritten = sectors.GetFirstWritten();
+	const std::uint64_t lastWritten = sectors.GetLastWritten();
+
+	if (clamped && info.oldestPosition > from) {
+		std::printf("%s\n", OverwrittenText(from, info.oldestPosition).c_str());
+	}
+
+	if (sectorCount == 0) {
+		std::printf("%s\n", NothingNewText(info.endPosition).c_str());
+		return ExitOk;
+	}
+
+	PrintReceived(regionBytes, elapsedUs);
+	std::printf("sectors %u, first sequence %u, last sequence %u\n", static_cast<unsigned int>(sectorCount),
+		static_cast<unsigned int>(totals.firstSequence), static_cast<unsigned int>(totals.lastSequence));
+	std::printf("good records %llu, CRC failures %llu\n", static_cast<unsigned long long>(totals.records), static_cast<unsigned long long>(totals.crcFailures));
+	std::printf("records written %llu\n", static_cast<unsigned long long>(written));
+	if (firstWritten.has_value()) {
+		std::printf("first position %llu\n", static_cast<unsigned long long>(firstWritten.value()));
+		std::printf("last position %llu\n", static_cast<unsigned long long>(lastWritten));
+	}
+	else {
+		std::printf("first position none\nlast position none\n");
+	}
+
+	return ExitOk;
+}
+
+
+}
+
+
+int RunDownload(const CommandLine& line) {
+	std::string error;
+	std::unique_ptr<IUsbBackend> backend = OpenStoreDevice(line.serial, error);
+	if (!backend) {
+		PrintError(error);
+		return ExitDevice;
+	}
+
+	DeviceInfo info;
+	if (!ReadInfo(*backend, info, error)) {
+		PrintError(error);
+		return ExitDevice;
+	}
+
+	if (!CheckLayout(info, error)) {
+		PrintError(error);
+		return ExitData;
+	}
+
+	// The device is brought to idle first. A stream or an error of an earlier run is stopped and cleared; a fill is left to finish.
+	const int prepared = PrepareDevice(*backend, info);
+	if (prepared != ExitOk) {
+		return prepared;
+	}
+
+	if (line.hasFrom || line.resume) {
+		return RunSectorDownload(line, info, *backend);
+	}
+
+	return RunDump(line, info, *backend);
 }
 
 

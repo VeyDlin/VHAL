@@ -22,6 +22,9 @@ vhal_headers(
   ../.tool/ringstore/src/StoreImage.h
   ../.tool/ringstore/src/Progress.h
   ../.tool/ringstore/src/StreamSync.h
+  ../.tool/ringstore/src/InfoDecode.h
+  ../.tool/ringstore/src/Resume.h
+  ../.tool/ringstore/src/SectorCsv.h
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"

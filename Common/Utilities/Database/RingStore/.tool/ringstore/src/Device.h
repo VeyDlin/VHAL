@@ -8,6 +8,7 @@
 
 #include "DemoProducts.h"
 #include "DownloadProtocol.h"
+#include "InfoDecode.h"
 #include "UsbBackend.h"
 
 
@@ -23,24 +24,6 @@ inline constexpr UsbDeviceIdentity RingStoreDownloadIdentity = {
 	.bulkInAddress = DemoProducts::RingStoreDownloadBulkInAddress,
 	.bulkOutAddress = DemoProducts::RingStoreDownloadBulkOutAddress,
 	.deviceName = "ring store download"
-};
-
-
-// The GetInfo answer, decoded. The fields are the ones of RingStoreDownloadProtocol::InfoLayout.
-struct DeviceInfo {
-	std::uint32_t version = 0;
-	std::uint32_t regionStart = 0;
-	std::uint32_t regionBytes = 0;
-	std::uint32_t eraseUnitBytes = 0;
-	std::uint32_t recordBytes = 0;
-	std::uint32_t slotBytes = 0;
-	RingStoreDownloadProtocol::State state = RingStoreDownloadProtocol::State::Idle;
-	std::uint32_t recordsWritten = 0;
-	std::uint32_t recordsRequested = 0;
-	std::uint32_t errorStatus = 0;
-	std::uint64_t streamBytesSent = 0;
-	std::uint32_t eraseUnitsDone = 0;
-	std::uint32_t eraseUnitsTotal = 0;
 };
 
 

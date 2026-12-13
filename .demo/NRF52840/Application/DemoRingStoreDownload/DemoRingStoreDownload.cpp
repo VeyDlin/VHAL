@@ -133,9 +133,61 @@ const char* StateName(RingStoreDownloadProtocol::State state) {
 		case RingStoreDownloadProtocol::State::Formatting: {
 			return "formatting";
 		}
+
+		case RingStoreDownloadProtocol::State::Preparing: {
+			return "preparing";
+		}
 	}
 
 	return "unknown";
+}
+
+
+// Publishes the store's positions and sector counts for GetInfo. The store is only read here, in the main loop.
+void PublishStoreLayout() {
+	RingStoreLayout layout;
+	layout.oldestPosition = store.GetOldestPosition();
+	layout.endPosition = store.GetEndPosition();
+	layout.slotsPerSector = store.GetSlotsPerSector();
+	layout.sectorCount = store.SectorCount();
+	storeFunction.SetStoreLayout(layout);
+}
+
+
+// Resolves a StartSectors request: the store finds the sector of the start position, and the stream of the sectors from it to the newest one
+// starts. A position below the oldest one starts at the oldest sector and is clamped; a position at or past the end has no sector, and the
+// stream is the header alone. Returns true when a request was resolved.
+bool StepSectorRequest() {
+	uint64 fromPosition = 0;
+	uint32 number = 0;
+	if (!storeFunction.TakeSectorRequest(fromPosition, number)) {
+		return false;
+	}
+
+	const uint64 oldestPosition = store.GetOldestPosition();
+	const uint64 endPosition = store.GetEndPosition();
+	if (fromPosition >= endPosition) {
+		storeFunction.CompleteSectorStream(number, 0U, 0U, 0U, false);
+		return true;
+	}
+
+	const bool clamped = fromPosition < oldestPosition;
+	RingStore::SectorPlace place;
+	ResultStatus status = store.GetSectorOfPosition(clamped ? oldestPosition : fromPosition, place);
+	if (status == ResultStatus::outOfRange) {
+		// Every position from here on is a skipped one: the store holds nothing at or after it.
+		storeFunction.CompleteSectorStream(number, 0U, 0U, 0U, false);
+		return true;
+	}
+
+	if (status != ResultStatus::ok) {
+		storeFunction.FailSectorRequest(number, status);
+		System::console << "sector lookup failed, status " << static_cast<uint32>(status) << Console::endl;
+		return true;
+	}
+
+	storeFunction.CompleteSectorStream(number, place.index, place.sequence, place.sectorsThroughHead, clamped);
+	return true;
 }
 
 
@@ -261,6 +313,11 @@ void Run() {
 		return;
 	}
 
+	// The store is read as it is on the flash, so a download after a power cycle finds the records of the last fill. Mount erases nothing.
+	ResultStatus mountStatus = store.Mount();
+	System::console << "store mount status " << static_cast<uint32>(mountStatus) << Console::endl;
+	PublishStoreLayout();
+
 	PumpedBlockView::SetPump(PumpUsb);
 
 	ResultStatus usbInitStatus = Bsp::InitUsb();
@@ -281,6 +338,11 @@ void Run() {
 
 		usbDevice.Process();
 		if (StepFill()) {
+			didWork = true;
+			PublishStoreLayout();
+		}
+
+		if (StepSectorRequest()) {
 			didWork = true;
 		}
 

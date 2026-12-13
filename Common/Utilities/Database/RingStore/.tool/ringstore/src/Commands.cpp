@@ -105,6 +105,8 @@ int RunInfo(const CommandLine& line) {
 		static_cast<unsigned int>(info.recordsRequested));
 	std::printf("error status %u\n", static_cast<unsigned int>(info.errorStatus));
 	std::printf("stream bytes sent %llu\n", static_cast<unsigned long long>(info.streamBytesSent));
+	std::printf("oldest position %llu\n", static_cast<unsigned long long>(info.oldestPosition));
+	std::printf("end position %llu\n", static_cast<unsigned long long>(info.endPosition));
 	std::printf(
 		"capacity %llu records (every usable slot, erase-ahead spare left out)\n",
 		static_cast<unsigned long long>(CapacityRecords(info)));

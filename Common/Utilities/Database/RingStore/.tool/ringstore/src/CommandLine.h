@@ -17,7 +17,8 @@ enum class Command : std::uint8_t {
 };
 
 
-// The parsed command line. A zero count or size means the option was not given: --mb and --records must be at least 1.
+// The parsed command line. A zero count or size means the option was not given: --mb and --records must be at least 1. --from is a
+// position, which may be 0, so it has its own flag.
 struct CommandLine {
 	Command command = Command::None;
 	bool help = false;
@@ -26,6 +27,9 @@ struct CommandLine {
 	std::string csvPath;
 	std::uint64_t megabytes = 0;
 	std::uint64_t records = 0;
+	bool hasFrom = false;
+	std::uint64_t fromPosition = 0;
+	bool resume = false;
 };
 
 
