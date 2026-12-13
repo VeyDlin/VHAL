@@ -97,6 +97,7 @@ struct SimNorCounters {
 	uint32 beginWriteBytes = 0;
 	uint32 waitWriteBytes = 0;
 	uint32 sfdpReads = 0;
+	uint32 ignoredPowerCut = 0;
 };
 
 
@@ -155,6 +156,13 @@ private:
 	uint32 clockHz = 0;
 	std::vector<uint32> windowClocks;
 	std::vector<uint32> setClocks;
+	bool powerLost = false;
+	bool powerCutArmed = false;
+	bool partialCut = false;
+	uint32 writesBeforeCut = 0;
+	uint32 cutProgramBytes = 0;
+	uint32 writeCommandIndex = 0;
+	uint32 partialLimit = 0;
 
 
 public:
@@ -261,6 +269,37 @@ public:
 	}
 
 
+	// Arms a power cut. The write command with index afterWrites (the first write command is 0) is the one the cut stops: with
+	// programBytes 0 the command is not carried out at all, and a program with programBytes above 0 takes that many data bytes and
+	// then the power is lost. A write command that is not a program is refused when programBytes is above 0. Once the power is lost,
+	// every command and data byte is ignored and counted in ignoredPowerCut, until RestorePower.
+	void ArmPowerCut(uint32 afterWrites, uint32 programBytes) {
+		powerCutArmed = true;
+		writesBeforeCut = afterWrites;
+		cutProgramBytes = programBytes;
+		writeCommandIndex = 0;
+	}
+
+
+	// Restores the power after a cut: the chip is idle, write enable is off, and the array keeps what was programmed.
+	void RestorePower() {
+		powerLost = false;
+		powerCutArmed = false;
+		partialCut = false;
+		wel = false;
+		powerDown = false;
+		resetArmed = false;
+		activeDie = 0;
+		dieSelectedSinceAccess = false;
+		busyUntilMs = 0;
+	}
+
+
+	bool PowerLost() const {
+		return powerLost;
+	}
+
+
 private:
 	uint32 DieBytes() const {
 		uint32 dies = fixture.dieCount == 0 ? 1 : fixture.dieCount;
@@ -359,6 +398,12 @@ private:
 		opcode = value;
 		opcodeSeen = true;
 
+		if (powerLost) {
+			counters.ignoredPowerCut++;
+			refused = true;
+			return;
+		}
+
 		if (powerDown && value != 0xAB) {
 			counters.ignoredPowerDown++;
 			refused = true;
@@ -369,6 +414,22 @@ private:
 			counters.ignoredWhileBusy++;
 			refused = true;
 			return;
+		}
+
+		if (IsWriteOpcode(value)) {
+			if (powerCutArmed && writeCommandIndex == writesBeforeCut) {
+				powerCutArmed = false;
+				bool programCommand = value == 0x02 || value == 0x12;
+				if (!programCommand || cutProgramBytes == 0) {
+					powerLost = true;
+					counters.ignoredPowerCut++;
+					refused = true;
+					return;
+				}
+				partialCut = true;
+				partialLimit = cutProgramBytes;
+			}
+			writeCommandIndex++;
 		}
 
 		if (resetArmed && value != 0x99) {
@@ -574,7 +635,7 @@ private:
 
 	// A byte the driver writes after the opcode: the address, the dummy clock, then the data of a program.
 	void WriteByte(uint8 value) {
-		if (!windowOpen) {
+		if (!windowOpen || powerLost) {
 			return;
 		}
 
@@ -669,6 +730,18 @@ private:
 		array[programBase + programColumn] = static_cast<uint8>(array[programBase + programColumn] & value);
 		programColumn = (programColumn + 1) & (pageBytes - 1);
 		programmedBytes++;
+
+		if (partialCut && programmedBytes == partialLimit) {
+			partialCut = false;
+			powerLost = true;
+		}
+	}
+
+
+	// The write commands: write status, program, the erases and the chip erases.
+	static bool IsWriteOpcode(uint8 value) {
+		return value == 0x01 || value == 0x02 || value == 0x12 || value == 0x20 || value == 0x21 || value == 0x52 || value == 0xD8 ||
+			value == 0xDC || value == 0xC7 || value == 0x60;
 	}
 
 
@@ -720,6 +793,10 @@ private:
 	// The window is closed. A command that was accepted and has its whole address is carried out now, as the chip does at the
 	// chip-select rise.
 	void Finish() {
+		if (powerLost) {
+			return;
+		}
+
 		if (kind == Kind::Program) {
 			if (addressBytesLeft > 0) {
 				counters.incompleteCommand++;
