@@ -1,5 +1,9 @@
 #include <Bsp.h>
+#if defined(VHAL_BENCH_USB)
+#include <DemoUsbBench/DemoUsbBench.h>
+#else
 #include <DemoNor/DemoNor.h>
+#endif
 
 
 int main(void) {
@@ -9,7 +13,12 @@ int main(void) {
 		while (true) {}
 	}
 
+#if defined(VHAL_BENCH_USB)
+	// The USB bench runs until the board is reset; its main loop sleeps when there is no work.
+	DemoUsbBench::Run(status);
+#else
 	DemoNor::Run();
+#endif
 
 	// The test has ended. The board idles, and the RTT channel keeps its last text for the host to read.
 	while (true) {

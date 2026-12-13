@@ -66,7 +66,7 @@ The state is `Detached` until the first bus reset.
 | `busy` | The device is started. The string cannot change while the host may read it |
 | `invalidParameter` | Not a string descriptor: fewer than 4 bytes (an empty string), an odd size, `bLength` not equal to the size, or `bDescriptorType` not 3 |
 
-The device keeps the span, not a copy, so the array must have static storage. The helper `MakeUsbSerialNumberDescriptor()` (in `Descriptor/USBSerialNumber.h`) builds the descriptor from an ID's bytes.
+The device keeps the span, not a copy, so the array must have static storage. The helper `MakeUsbSerialNumberDescriptor()` (in `Descriptor/UsbSerialNumber.h`) builds the descriptor from an ID's bytes.
 
 GET_DESCRIPTOR answers iSerialNumber with this string, cut to `wLength` like the other strings. The language in `wIndex` is ignored, as for the other strings.
 

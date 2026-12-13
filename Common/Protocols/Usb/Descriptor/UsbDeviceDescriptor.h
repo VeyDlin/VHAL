@@ -9,7 +9,7 @@
 // Device descriptor, 18 bytes (USB 2.0 section 9.6.1). Every argument is required and none has a default: the identities
 // (idVendor, idProduct, bcdDevice, the string indexes) belong to the application. bMaxPacketSize0 must be the control packet
 // size of the controller, because the host sizes its first GET_DESCRIPTOR from this byte. This builder cannot see the
-// configuration or the BOS, so the rules that join them (device class, bcdUsb) are in USBDescriptorComposition.h.
+// configuration or the BOS, so the rules that join them (device class, bcdUsb) are in UsbDescriptorComposition.h.
 constexpr std::array<uint8, 18> MakeUsbDeviceDescriptor(
 	uint16 bcdUsb,
 	uint8 deviceClass,

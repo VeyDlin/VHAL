@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/SpiAdapter.h>
+#include <nrf52/nrf52_erratas.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstddef>
 #include <cstdint>
@@ -24,8 +25,10 @@ using ASpi = class SpiAdapterNRF52;
 // The FREQUENCY register allows 125 kHz to 8 MHz on SPIM0, SPIM1 and SPIM2, and up to 32 MHz on SPIM3. SetParameters installs the fastest
 // clock at or below maxSpeedHz that the instance allows, and the clock it installed is returned.
 //
-// Errata: the MDK's nrf52_erratas.h lists the errata numbers and their presence, but it gives no text for a SPIM3 anomaly, so none is
-// handled here. Check the nRF52840 errata before a board relies on the 16 MHz and 32 MHz clocks of SPIM3.
+// Errata 198 (SPIM3): transmit data is corrupted when another master uses the same RAM block. On a chip with the errata (nrf52_errata_198()),
+// each SPIM3 transfer writes the RAM blocks its transmit buffer occupies to the block-occupancy register before it starts, and restores the
+// register's saved value when it ends. This is the sequence of the nrfx driver (nrfx_spim.c, anomaly_198_enable and anomaly_198_disable), not a
+// reading of the Product Specification. The transmit buffer is the one checked, as nrfx does.
 //
 // Not supported: slave mode, and the asynchronous calls, which return notSupported. The interrupt handler has no work in blocking mode.
 //
@@ -74,6 +77,14 @@ private:
 	// The RAM of the nRF52840 that EasyDMA reads and writes.
 	static constexpr uint32 ramFirstAddress = 0x20000000U;
 	static constexpr uint32 ramLastAddress = 0x3FFFFFFFU;
+
+	// Errata 198: the register that holds the RAM blocks the SPIM3 transmit buffer occupies, and the block size and the blocks of the RAM
+	// (nrfx_spim.c, anomaly_198_enable). The last block of the nRF52840 RAM, from 0x20010000, is block 8.
+	static constexpr uint32 ramBlockRegisterAddress = 0x40000E00U;
+	static constexpr uint32 ramBlockBytes = 0x2000U;
+	static constexpr uint32 ramBlockLimitAddress = 0x20012000U;
+	static constexpr uint32 ramBlockSharedAddress = 0x20010000U;
+	static constexpr uint32 ramBlockSharedFlag = 1U << 8;
 
 	// The pin numbers per port, and the wait of a stop: an abort gives the transfer this long to report that it stopped.
 	static constexpr uint32 pinsPerPort = 32U;
@@ -281,7 +292,7 @@ private:
 			value |= SPIM_CONFIG_CPHA_Trailing << SPIM_CONFIG_CPHA_Pos;
 		}
 
-		if(parameters.firstBit == FirstBit::Lsb) {
+		if(parameters.firstBit == FirstBit::LSB) {
 			value |= SPIM_CONFIG_ORDER_LsbFirst << SPIM_CONFIG_ORDER_Pos;
 		} else {
 			value |= SPIM_CONFIG_ORDER_MsbFirst << SPIM_CONFIG_ORDER_Pos;
@@ -353,13 +364,60 @@ private:
 	}
 
 
+	// The RAM blocks that the count bytes from address occupy, as one bit per block (nrfx_spim.c, anomaly_198_enable). The first block is
+	// found from the address, and the blocks go on until the end of the buffer; the RAM past the last shared block is one bit.
+	static uint32 OccupiedRamBlocks(const uint8 *address, uint32 count) {
+		const uint32 bufferStart = AddressOf(address);
+		const uint32 bufferEnd = bufferStart + count;
+		uint32 blockAddress = bufferStart & ~(ramBlockBytes - 1U);
+		uint32 blockFlag = 1U << ((blockAddress / ramBlockBytes) & 0xFFFFU);
+		uint32 occupiedBlocks = 0;
+
+		if(blockAddress >= ramBlockSharedAddress) {
+			occupiedBlocks = ramBlockSharedFlag;
+		} else {
+			do {
+				occupiedBlocks |= blockFlag;
+				blockFlag <<= 1;
+				blockAddress += ramBlockBytes;
+			} while(blockAddress < bufferEnd && blockAddress < ramBlockLimitAddress);
+		}
+
+		return occupiedBlocks;
+	}
+
+
+	// Errata 198 is only on the third instance, and only where the MDK says the chip has it.
+	static bool UsesRamBlockWorkaround(const NRF_SPIM_Type *instance) {
+		return instance == NRF_SPIM3 && nrf52_errata_198();
+	}
+
+
+	static void WriteRamBlockRegister(uint32 value) {
+		*reinterpret_cast<volatile uint32 *>(static_cast<std::uintptr_t>(ramBlockRegisterAddress)) = value;
+	}
+
+
+	static uint32 ReadRamBlockRegister() {
+		return *reinterpret_cast<volatile uint32 *>(static_cast<std::uintptr_t>(ramBlockRegisterAddress));
+	}
+
+
 	// One EasyDMA transfer of count bytes, at most 0xFFFF. The transmit and receive pointers must be in RAM. Waits for EVENTS_END, up to
-	// the timeout; on a timeout the transfer is stopped and timeout is returned.
+	// the timeout; on a timeout the transfer is stopped and timeout is returned. SPIM3 on an errata 198 chip writes the RAM blocks of the
+	// transmit buffer before the start and restores the register after the end, as the nrfx driver does.
 	ResultStatus Transfer(const uint8 *transmit, uint8 *receive, uint32 count) {
 		spiHandle->TXD.PTR = AddressOf(transmit);
 		spiHandle->TXD.MAXCNT = count;
 		spiHandle->RXD.PTR = AddressOf(receive);
 		spiHandle->RXD.MAXCNT = count;
+
+		const bool ramBlockWorkaround = UsesRamBlockWorkaround(spiHandle);
+		uint32 savedRamBlocks = 0;
+		if(ramBlockWorkaround) {
+			savedRamBlocks = ReadRamBlockRegister();
+			WriteRamBlockRegister(OccupiedRamBlocks(transmit, count));
+		}
 
 		spiHandle->EVENTS_END = 0;
 		spiHandle->TASKS_START = SPIM_TASKS_START_TASKS_START_Trigger;
@@ -368,8 +426,16 @@ private:
 		while (spiHandle->EVENTS_END == 0) {
 			if(Ticks::Exceeded(System::GetTick32(), startTick, timeout)) {
 				StopTransfer();
+				if(ramBlockWorkaround) {
+					WriteRamBlockRegister(savedRamBlocks);
+				}
+
 				return ResultStatus::timeout;
 			}
+		}
+
+		if(ramBlockWorkaround) {
+			WriteRamBlockRegister(savedRamBlocks);
 		}
 
 		spiHandle->EVENTS_END = 0;

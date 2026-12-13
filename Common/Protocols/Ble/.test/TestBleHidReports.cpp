@@ -14,7 +14,7 @@
 // Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
 //
 // Host tests of the report bytes of the BLE HID devices. The expected bytes are written out here from the references: the letter key codes
-// are the KEYCODE_* defines of the nRF8001 driver's BLEKeyboard.h, the modifiers are the usages 0xE0 to 0xE7 of its descriptor, and the mouse
+// are the KEYCODE_* defines of the nRF8001 driver's BleKeyboard.h, the modifiers are the usages 0xE0 to 0xE7 of its descriptor, and the mouse
 // and consumer layouts are the USB boot descriptors they follow. The code under test computes none of them.
 
 
@@ -40,7 +40,7 @@ void TestKeyPressAndReleaseReports() {
 	BleKeyboard keyboard(ble, hid.KeyboardInput(), hid.KeyboardOutput());
 	hid.KeyboardInput().GetCharacteristic().onSubscribe(0, true, false);
 
-	// KEYCODE_A 0x04 (BLEKeyboard.h).
+	// KEYCODE_A 0x04 (BleKeyboard.h).
 	VHAL_CHECK(keyboard.Press(0x04) == ResultStatus::ok);
 	VHAL_CHECK(ble.notifications.size() == 1);
 	if (ble.notifications.size() == 1) {
@@ -60,7 +60,7 @@ void TestKeyPressAndReleaseReports() {
 }
 
 
-// A modifier is a bit of the first byte: Left Control is usage 0xE0 and bit 0 (BLEKeyboard.h, modifiers 0xE0 to 0xE7). Left Shift is 0xE1
+// A modifier is a bit of the first byte: Left Control is usage 0xE0 and bit 0 (BleKeyboard.h, modifiers 0xE0 to 0xE7). Left Shift is 0xE1
 // and bit 1, the bit BleKeyboard::leftShift names.
 void TestModifierIsAByteBit() {
 	FakeBleAdapter ble;

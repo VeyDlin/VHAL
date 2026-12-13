@@ -136,7 +136,7 @@ The alternate-setting rule for a class builder:
 
 `UsbVendorBuilder` is the vendor bulk class: one interface of class 0xFF with a bulk IN and a bulk OUT endpoint, 64-byte packets, interval 0.
 
-Each class brings its own builder, described on its page: `UsbHidBuilder` ([HID](../Class/HID/README.md)), `UsbCdcAcmBuilder` ([CDC](../Class/CDC/README.md)), `UsbMidiBuilder` ([MIDI](../Class/MIDI/README.md)), `UsbMscBuilder` ([MSC](../Class/MSC/README.md)) and `UsbDfuBuilder` ([DFU](../Class/DFU/README.md)).
+Each class brings its own builder, described on its page: `UsbHidBuilder` ([HID](../Class/Hid/README.md)), `UsbCdcAcmBuilder` ([CDC](../Class/Cdc/Readme.md)), `UsbMidiBuilder` ([MIDI](../Class/Midi/README.md)), `UsbMscBuilder` ([MSC](../Class/Msc/README.md)) and `UsbDfuBuilder` ([DFU](../Class/Dfu/README.md)).
 
 | Method | Description |
 |--------|-------------|

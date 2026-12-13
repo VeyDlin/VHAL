@@ -20,7 +20,7 @@ struct F1Fixture {
 	static constexpr bool SupportsDoubleBuffer = false;
 	static constexpr bool SharesNumberRegister = true;
 	static constexpr bool HasHighestEndpointTable = true;
-	// A second RemoteWakeup() during the signalling returns notReady, as on the G4 port (USBFsdevF1.h, RemoteWakeup()).
+	// A second RemoteWakeup() during the signalling returns notReady, as on the G4 port (UsbFsdevF1.h, RemoteWakeup()).
 	static constexpr bool RefusesRepeatedWakeup = true;
 	static constexpr bool ControlToggleVisible = true;
 };

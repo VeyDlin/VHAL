@@ -165,7 +165,7 @@ file's.
 
 ### network
 
-USBNetwork (`1209:0005`) is a [CDC-NCM](../../Class/CDC/NcmFunction.md) Ethernet device, so Windows shows it as a network adapter. The board answers on `192.168.7.1`
+USBNetwork (`1209:0005`) is a [CDC-NCM](../../Class/Cdc/NcmFunction.md) Ethernet device, so Windows shows it as a network adapter. The board answers on `192.168.7.1`
 and leases `192.168.7.2` to the PC. The steps run in order, and each one prints PASS or FAIL:
 
 - `MAC`: the host's MAC and the board's MAC, derived from the board's serial number with the rule in `DemoProducts.h`

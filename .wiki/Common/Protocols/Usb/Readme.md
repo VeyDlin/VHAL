@@ -32,7 +32,7 @@ The STM32F103 `fsdev` port is in the tree too, see [UsbDeviceAdapterF1](../../..
 
 The STM32F411 OTG FS port (`dwc2`) is in the tree, see [UsbDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.md). Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only), which has no USB adapter yet.
 
-CDC-NCM, the network adapter, carries Ethernet frames and implements the [EthernetLink](../Network/EthernetLink.md) contract (see [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md)). VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/Readme.md) do not run over it. The USBNetwork demo talks to the link through the contract and answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUsbNetwork`.
+CDC-NCM, the network adapter, carries Ethernet frames and implements the [EthernetLink](../Network/EthernetLink.md) contract (see [Class/Cdc/NcmFunction](Class/Cdc/NcmFunction.md)). VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/Readme.md) do not run over it. The USBNetwork demo talks to the link through the contract and answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUsbNetwork`.
 
 ### Host-agnostic
 
@@ -61,14 +61,14 @@ A device built with this stack is written to work with any standard host; only t
 | Descriptor builders: fluent (`Descriptor/Builder/`) and positional (`Descriptor/*.h`) | `Common/Protocols/Usb/Descriptor/` | [Descriptor](Descriptor/README.md) |
 | Microsoft OS 2.0 (optional) | `Common/Protocols/Usb/Descriptor/MsOs20/*.h` | [Descriptor/MsOs20](Descriptor/MsOs20/README.md) |
 | Vendor bulk function | `Common/Protocols/Usb/Class/Vendor/*.h` | [Class/Vendor](Class/Vendor/README.md) |
-| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/Usb/Class/Common/*.h` | [Class/Common](Class/Common/README.md) (packet size per speed), with [Class/CDC](Class/CDC/README.md) and [Class/Vendor](Class/Vendor/README.md) |
-| CDC-ACM serial port | `Common/Protocols/Usb/Class/Cdc/*.h` | [Class/CDC](Class/CDC/README.md) |
-| CDC-NCM network adapter and NTB-16 codec | `Common/Protocols/Usb/Class/Cdc/NcmFunction.h`, `NcmNtb16.h`, `UsbCdcNcmBuilder.h` | [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md) |
-| HID: report descriptors, keyboard, mouse, raw reports | `Common/Protocols/Usb/Class/Hid/*.h` | [Class/HID](Class/HID/README.md) |
-| USB-MIDI 1.0 | `Common/Protocols/Usb/Class/Midi/*.h` | [Class/MIDI](Class/MIDI/README.md) |
+| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/Usb/Class/Common/*.h` | [Class/Common](Class/Common/README.md) (packet size per speed), with [Class/Cdc](Class/Cdc/Readme.md) and [Class/Vendor](Class/Vendor/README.md) |
+| CDC-ACM serial port | `Common/Protocols/Usb/Class/Cdc/*.h` | [Class/Cdc](Class/Cdc/Readme.md) |
+| CDC-NCM network adapter and NTB-16 codec | `Common/Protocols/Usb/Class/Cdc/NcmFunction.h`, `NcmNtb16.h`, `UsbCdcNcmBuilder.h` | [Class/Cdc/NcmFunction](Class/Cdc/NcmFunction.md) |
+| HID: report descriptors, keyboard, mouse, raw reports | `Common/Protocols/Usb/Class/Hid/*.h` | [Class/Hid](Class/Hid/README.md) |
+| USB-MIDI 1.0 | `Common/Protocols/Usb/Class/Midi/*.h` | [Class/Midi](Class/Midi/README.md) |
 | USB Audio 1.0 microphone and speaker | `Common/Protocols/Usb/Class/Audio/*.h` | [Class/Audio](Class/Audio/README.md) |
-| Mass storage (Bulk-Only, SCSI) | `Common/Protocols/Usb/Class/Msc/*.h` | [Class/MSC](Class/MSC/README.md) |
-| DFU 1.1: run-time and mode functions, memory target | `Common/Protocols/Usb/Class/Dfu/*.h` | [Class/DFU](Class/DFU/README.md) |
+| Mass storage (Bulk-Only, SCSI) | `Common/Protocols/Usb/Class/Msc/*.h` | [Class/Msc](Class/Msc/README.md) |
+| DFU 1.1: run-time and mode functions, memory target | `Common/Protocols/Usb/Class/Dfu/*.h` | [Class/Dfu](Class/Dfu/README.md) |
 | WebUSB landing page (optional) | `Common/Protocols/Usb/Descriptor/WebUsb/*.h` | [Descriptor/WebUsb](Descriptor/WebUsb/README.md) |
 | VUB links over CDC-ACM or vendor bulk, which the bootloader uses | `Common/Protocols/Vub/Link/CdcLink.h`, `Common/Protocols/Vub/Link/BulkLink.h` | [Bootloader](../../Utilities/Bootloader/Readme.md#links) |
 | Host tests, test firmware, `usbbench` and test identities | `Common/Protocols/Usb/.tool/` (the pages write it as `.tool/`) | [Tests and tools](#tests-and-tools) |
@@ -344,10 +344,10 @@ The three host tools have a page each. Each tool folder has a short README that 
 - [Descriptor/MsOs20](Descriptor/MsOs20/README.md): the Microsoft OS 2.0 component
 - [Descriptor/WebUsb](Descriptor/WebUsb/README.md): the WebUSB landing page, an optional BOS capability
 - [Class/Vendor](Class/Vendor/README.md): the vendor bulk function
-- [Class/CDC](Class/CDC/README.md): the CDC class, with the CDC-ACM serial port
-- [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md): the CDC-NCM network adapter
-- [Class/HID](Class/HID/README.md): the HID class: report descriptors, the function, keyboard and mouse
-- [Class/MIDI](Class/MIDI/README.md): the USB-MIDI 1.0 function
+- [Class/Cdc](Class/Cdc/Readme.md): the CDC class, with the CDC-ACM serial port
+- [Class/Cdc/NcmFunction](Class/Cdc/NcmFunction.md): the CDC-NCM network adapter
+- [Class/Hid](Class/Hid/README.md): the HID class: report descriptors, the function, keyboard and mouse
+- [Class/Midi](Class/Midi/README.md): the USB-MIDI 1.0 function
 - [Class/Audio](Class/Audio/README.md): the USB Audio 1.0 microphone and speaker function, on isochronous endpoints
-- [Class/MSC](Class/MSC/README.md): the mass storage class, Bulk-Only Transport and SCSI
-- [Class/DFU](Class/DFU/README.md): the DFU 1.1 run-time and mode functions, with the memory target
+- [Class/Msc](Class/Msc/README.md): the mass storage class, Bulk-Only Transport and SCSI
+- [Class/Dfu](Class/Dfu/README.md): the DFU 1.1 run-time and mode functions, with the memory target
