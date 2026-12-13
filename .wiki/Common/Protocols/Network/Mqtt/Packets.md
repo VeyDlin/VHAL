@@ -321,7 +321,7 @@ The MQTT 5.0 packets are in `Common/Protocols/Network/Mqtt/Version5/`, in namesp
 - A Password may come without a User Name. The MQTT 3.1.1 rule that forbids it (MQTT-3.1.2-22) is gone in 5.0.
 - A Receive Maximum or a Maximum Packet Size of 0 is a Protocol Error, in CONNECT and in CONNACK (sections 3.1.2.11.3, 3.1.2.11.4, 3.2.2.3.3 and 3.2.2.3.6).
 - CONNACK with Session Present 1 needs the reason code 0x00 (MQTT-3.2.2-6). The reserved acknowledge flags are 0 (MQTT-3.2.2-1).
-- A Will Topic with a wildcard is a Protocol Error, because the will is published as a PUBLISH (MQTT 4.7.1).
+- A Will Topic with a wildcard is a Protocol Error, because the will is published as a PUBLISH and a Topic Name has no wildcard (MQTT-4.7.0-1).
 - DISCONNECT and AUTH have short forms. A DISCONNECT with the Remaining Length of 0 is Normal disconnection with no properties, and one with Remaining Length 1 is the reason code alone. An AUTH with Remaining Length 0 is Success with no properties. An AUTH of one byte is `invalidData`, since section 3.15.2 has no form for it.
 
 `PingRequestPacket` and `PingResponsePacket` are copies of the 3.1.1 packets, without the protocol version. MQTT 5.0 does not change them, and the 3.1.1 headers are not changed.

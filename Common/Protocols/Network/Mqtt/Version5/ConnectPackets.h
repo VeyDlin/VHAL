@@ -309,7 +309,7 @@ struct ConnectPacket {
 	//   the reserved connect flag bit is 0 (MQTT-3.1.2-3), protocolError;
 	//   a Will QoS of 3 with the Will Flag is a Malformed Packet (MQTT-3.1.2-12), invalidData;
 	//   without the Will Flag, the Will QoS and the Will Retain are 0 (MQTT-3.1.2-11, MQTT-3.1.2-13), protocolError;
-	//   the Will Topic is published as a PUBLISH, so it is a Topic Name with no wildcard (MQTT 4.7.1), protocolError when it is not;
+	//   the Will Topic is published as a PUBLISH, so it is a Topic Name with no wildcard (MQTT-4.7.0-1), protocolError when it is not;
 	//   a Receive Maximum or a Maximum Packet Size of 0 (sections 3.1.2.11.3, 3.1.2.11.4), protocolError;
 	//   a Request Response Information or a Request Problem Information that is not 0 or 1 (sections 3.1.2.11.6, 3.1.2.11.7), protocolError;
 	//   an Authentication Data without an Authentication Method (section 3.1.2.11.10), protocolError;
@@ -684,7 +684,7 @@ private:
 
 	// Reads the Will Properties, the Will Topic and the Will Payload (MQTT 5.0 sections 3.1.3.2 to 3.1.3.4), with the rules that the properties
 	// give. The Will Message is published as a PUBLISH to the Will Topic (section 3.1.2.5), so the topic must be a Topic Name, which has no
-	// wildcard (section 4.7.1): a topic that is not one is a Protocol Error, as it is in MQTT 3.1.1.
+	// wildcard (MQTT-4.7.0-1): a topic that is not one is a Protocol Error, as it is in MQTT 3.1.1.
 	static Result<WillMessage> DecodeWill(Reader& reader, bool willRetain, uint8 willQos) {
 		Result<PropertyReader> willProperties = PropertyReader::Read(WillPropertiesSet, reader);
 		if (willProperties.IsErr()) {
