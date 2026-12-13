@@ -12,7 +12,7 @@
 //
 //   SpiNor<Address3> flash(bus, config);
 //   SpiNorBlockView<SpiNor<Address3>, 65536> view(flash);
-//   RingStore::Store<Sample, SampleTime> store(view, RingStore::Region{ 0, 16 });
+//   RingStore::Store<Sample> store(view, RingStore::Region{ 0, 16 });
 template <class Nor, uint32 blockBytes>
 class SpiNorBlockView : public IRawFlash {
 	static_assert(blockBytes == 32768U || blockBytes == 65536U, "SpiNorBlockView: blockBytes must be 32768 or 65536");

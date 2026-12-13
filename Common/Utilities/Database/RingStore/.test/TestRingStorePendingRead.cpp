@@ -18,7 +18,7 @@ using namespace RingStoreTest;
 // of MakeSample, in order, then the end of the store, and that no slot was skipped for a bad CRC.
 void ExpectRecords(TestStore& store, uint64 fromTime, uint32 firstIndex, uint32 count) {
 	TestStore::Cursor cursor;
-	RING_STORE_EQ(store.Find(fromTime, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find<SampleTime>(fromTime, cursor), ResultStatus::ok);
 	for (uint32 index = 0; index < count; index++) {
 		Sample sample {};
 		RING_STORE_EQ(cursor.Next(sample), ResultStatus::ok);
@@ -58,7 +58,7 @@ void TestOpenCursorSeesLaterRecords() {
 	}
 
 	TestStore::Cursor cursor;
-	RING_STORE_EQ(store.Find(0, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find<SampleTime>(0, cursor), ResultStatus::ok);
 	for (uint32 index = 0; index < 3; index++) {
 		Sample sample {};
 		RING_STORE_EQ(cursor.Next(sample), ResultStatus::ok);

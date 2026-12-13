@@ -46,7 +46,7 @@ The state is idle, filling, streaming, error or formatting. Filling is a fill th
 - The bulk IN transfer of a stream carries 16 plus the requested length bytes, packed with no gap. Every packet is full (64 bytes) except the last packet of the stream, so no short packet ends the host's read in the middle. The device then returns to idle.
 - The PC skips every byte before its own header, so the stale data of an earlier stream in the pipe is discarded. The header may start at any byte, and may be split between two USB transfers. If more than 65536 bytes come before the header, the PC gives up and sends Abort.
 - Before a download the PC reads the state. A stream or an error of an earlier run is stopped or cleared with Abort and a drain of the pipe. A fill that is still running is not aborted: the PC reports it and stops.
-- The PC decodes the image with the on-flash format in `Format.h`: sectors in sequence order, the slots of each sector until the first erased slot, and the CRC of each slot.
+- The PC decodes the image with the on-flash format in `Format.h`: sectors in sequence order, the slots of each sector until the first erased slot, and the CRC of each slot. It reads format version 1 and version 2 sector headers, and it prints the first and last position of the good records, their first and last time from the record's own time field, and one line per backward step of that time, with the position where it happens.
 
 ## Tests
 

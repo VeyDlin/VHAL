@@ -17,6 +17,14 @@
 namespace RingStoreTool {
 
 
+// A place where the record time goes back, in the order the records were decoded: the position of the record that is earlier than the
+// one before it, and by how many milliseconds it is earlier.
+struct TimeStep {
+	uint64 position = 0;
+	uint64 movedBackMs = 0;
+};
+
+
 // The totals of one decode.
 struct DecodeTotals {
 	// Sectors whose header checks out, sectors that are erased, and sectors with another header.
@@ -29,10 +37,15 @@ struct DecodeTotals {
 	// The sequence numbers of the first and the last valid sector in the order they were decoded.
 	uint32 firstSequence = 0;
 	uint32 lastSequence = 0;
-	// The times of the first and the last good record, in the order they were decoded.
+	// The times of the first and the last good record, in the order they were decoded, read from the record's own time field.
 	bool haveRecords = false;
 	uint64 firstRecordMs = 0;
 	uint64 lastRecordMs = 0;
+	// The positions of the first and the last good record: (sequence - 1) times the slots of a sector, plus the slot.
+	uint64 firstPosition = 0;
+	uint64 lastPosition = 0;
+	// Each place where a record's time is earlier than the one before it. A store that keeps the records in order has none.
+	std::vector<TimeStep> timeSteps;
 };
 
 
@@ -118,12 +131,18 @@ DecodeTotals DecodeStoreImage(std::span<const uint8> image, uint32 eraseUnitByte
 
 			SensorRecord record{};
 			std::memcpy(&record, slotBytesView.data(), sizeof(SensorRecord));
+			const uint64 position = static_cast<uint64>(sector.sequence - 1U) * slotsPerSector + slot;
 			if (!totals.haveRecords) {
 				totals.haveRecords = true;
 				totals.firstRecordMs = record.unixMs;
+				totals.firstPosition = position;
+			}
+			else if (record.unixMs < totals.lastRecordMs) {
+				totals.timeSteps.push_back(TimeStep{ position, totals.lastRecordMs - record.unixMs });
 			}
 
 			totals.lastRecordMs = record.unixMs;
+			totals.lastPosition = position;
 			totals.records++;
 			onRecord(sector.sequence, slot, record);
 		}

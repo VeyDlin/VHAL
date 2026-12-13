@@ -1,6 +1,6 @@
 # Ring Store
 
-A store of fixed-size, time-stamped records on a raw flash region, in `Common/Utilities/Database/RingStore/`, namespace `RingStore`. It is the stage 1 of issue #171: a sensor's records go to a region of NOR flash, the region wraps, and the oldest records are dropped when the space is needed again. The store is header-only, makes no heap allocation, and reports every failure as a `ResultStatus`.
+A store of fixed-size records on a raw flash region, in `Common/Utilities/Database/RingStore/`, namespace `RingStore`. It is the stage 1 of issue #171: a sensor's records go to a region of NOR flash, the region wraps, and the oldest records are dropped when the space is needed again. The store numbers each record by its position, which is unique and only grows; a record's time is an ordinary field of the record, and the store keeps no time of its own. The store is header-only, makes no heap allocation, and reports every failure as a `ResultStatus`.
 
 The store is tested on a host against a model of the W25Q16JV, through the SPI NOR driver. It needs a part whose program unit is at least 32 bytes and divides the erase unit, and whose rewrite rule is `clearBits`.
 
@@ -15,6 +15,8 @@ For larger store sectors, a 32 KB or 64 KB erase unit, the store takes a `SpiNor
 - [Write Path](#write-path)
 - [Erase Ahead](#erase-ahead)
 - [Mount and Recovery](#mount-and-recovery)
+- [Positions](#positions)
+- [Find by Key](#find-by-key)
 - [Read Path](#read-path)
 - [Statistics](#statistics)
 - [Limits](#limits)
@@ -58,7 +60,7 @@ inline uint64 SampleTime(const Sample& sample) {
 	return sample.time;
 }
 
-using SampleStore = RingStore::Store<Sample, SampleTime>;
+using SampleStore = RingStore::Store<Sample>;
 
 // Writes one sample, and reads back every sample of the store from the first one at or after fromTime.
 inline ResultStatus RecordAndReadBack(IRawFlash& flash, const Sample& sample, uint64 fromTime) {
@@ -79,7 +81,7 @@ inline ResultStatus RecordAndReadBack(IRawFlash& flash, const Sample& sample, ui
 	}
 
 	SampleStore::Cursor cursor;
-	status = store.Find(fromTime, cursor);
+	status = store.Find<SampleTime>(fromTime, cursor);
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -101,10 +103,10 @@ The region is a run of erase units. Each erase unit is one sector of the store.
 | Offset | Size | Field |
 |-------:|-----:|-------|
 | 0 | 4 | Magic `0x474C5252` ("RRLG" in the order of the bytes) |
-| 4 | 2 | Format version, `1` |
+| 4 | 2 | Format version, `2`. Version `1` is read too, see the version 1 paragraph below this table |
 | 6 | 2 | Record size, `sizeof(Record)` |
-| 8 | 4 | Sequence: 1 for the first sector ever opened, plus 1 for each sector opened after it. It is never reused |
-| 12 | 8 | Time of the sector's first record |
+| 8 | 4 | Sequence: 1 for the first sector ever opened, plus 1 for each sector opened after it, plus 1 for each damaged sector that `Mount` skipped after the newest sector. It is never reused |
+| 12 | 8 | Zero. In version 1 it is the time of the sector's first record, which the store does not read |
 | 20 | 4 | CRC-32 (ISO-HDLC) of bytes 0 to 19 |
 | 24 | 8 | Zero padding |
 
@@ -116,11 +118,13 @@ The region is a run of erase units. Each erase unit is one sector of the store.
 
 **Sequence wrap is out of scope.** The sequence is 32 bits. The store does not handle its wrap at 2^32, which at one sector per second is about 136 years.
 
-A header that is not blank and does not check out (a bad magic, a bad version, a bad record size, a bad CRC, or sequence 0) is damaged. The store erases a damaged sector before it uses it.
+A header that is not blank and does not check out (a bad magic, a version that is neither 1 nor 2, a bad record size, a bad CRC, or sequence 0) is damaged. The store erases a damaged sector before it uses it.
+
+**Format version 1.** The store before this change wrote version 1, which keeps the first record's time in bytes 12 to 19. The store reads a version 1 header as a version 2 one and ignores those bytes; the CRC still covers them. A ring can hold both: the store appends to a version 1 sector until it is full, and then opens version 2 sectors. The `ringstore` tool decodes both versions.
 
 ## Write Path
 
-`Append` adds a record after the last one. It refuses a time earlier than the previous record's with `invalidParameter`, and equal times are allowed.
+`Append` adds a record after the last one, at the position that `GetEndPosition()` gave before the call (see [Positions](#positions)). It refuses no record: the store keeps no time of its own, so a record's time may go back. A time is an ordinary field of the record, and [Find by Key](#find-by-key) searches by it when it is given a key function.
 
 The record goes to a RAM page buffer of the part's `programSize` bytes (at most `maxProgramBytes`). A page is programmed when it is full, so one page of records is in RAM at most. Records that are in RAM are lost at a power cut. `Flush` programs the partial page and waits for the part to be ready. A record that `Flush` has returned for is on the part. Without `Flush`, at most one page of records (256 bytes on a 256-byte-page part, about seven 32-byte records) is lost at a power cut.
 
@@ -139,18 +143,81 @@ The erase ahead is the one place where records are dropped early. When the store
 `Mount` reads the header of every sector, and it erases nothing.
 
 - The head is the valid sector with the highest sequence.
-- The tail is the oldest sector of the unbroken run of sequences that ends at the head. A valid sector behind a gap, for example behind a damaged sector, is not in the store.
+- The tail is the oldest sector of the run of valid sectors that ends at the head. Going back from the head, the sequences fall, and a fall of more than the region's erase unit count ends the run.
+- The sectors right after the newest one are counted. Each damaged sector of that run takes one sequence, so the next sector opened takes the sequence after the last of them, and the positions of the damaged sectors are never numbered again (see [Positions](#positions)).
 - The head's end is found by a binary search for the first erased slot. Then the slots before it are checked from the end back: a torn last slot ends the store before it. The head then takes no more slots, and the next `Append` opens a fresh sector, so the torn slot is never programmed again.
 - A head with no valid slot (a power cut after its header) takes the next record in place.
-- The last time is the time of the last valid record, so an `Append` earlier than it is refused after a Mount.
+- The next position is the one after the last valid slot of the head, or the first slot of the next sector when the head is closed (see [Positions](#positions)).
 
-`Format` erases every sector of the region and starts the sequence again at 1.
+`Format` erases every sector of the region and starts the sequence again at 1, so the positions start again at 0.
+
+## Positions
+
+Each record has a position: a number that the store gives it, unique and increasing for the life of the region. A sector's header sequence is 1 for the first sector ever opened and goes up for each sector opened after it, so the position is `(sequence - 1) × slotsPerSector + slot`. The position of a record does not change when the ring wraps or the store is mounted again.
+
+The rule is that a position never names two different records over the life of the region. The store keeps it this way:
+
+- A damaged sector right after the newest sector takes a sequence of its own, since it may have had records with positions. A torn header write (the sector had no records) or a header that a bit flip damaged both count. Each damaged sector of that run takes one sequence, so the next sector opened is past all of them and its positions are not reused. The positions of the damaged sectors are skipped.
+- A record lost by a power cut before its `Flush` returned was never durable. It has no position on the part, so the next record may be given its position. This is the one reuse the store allows, and it is not a second record at a position: the first record was never kept.
+
+- `GetEndPosition()` is the position the next `Append` gets. It is 0 before the first record, and after a `Format`.
+- `GetOldestPosition()` is the position of the first slot of the oldest sector. It is the oldest record's position unless that slot is torn or damaged. It reads nothing from the flash. An empty store gives `GetEndPosition()`.
+- `Seek(position, cursor)` sets the cursor to the record at `position`, and returns `ok`. A position below `GetOldestPosition()`, at or past `GetEndPosition()`, or with no valid record at or after it, returns `outOfRange`, and the cursor is unchanged. A position inside the range that has no valid record there, a skipped slot or a damaged one with a record after it, sets the cursor to the next valid record, and returns `ok`.
+- `Cursor::GetPosition()` is the position of the record that `Next` reads next. After a `Next` that returns `ok`, the record's own position is `GetPosition() - 1`. A cursor that `Find` or `Seek` has not set gives 0.
+
+```cpp
+#include <Utilities/Database/RingStore/RingStore.h>
+#include <Utilities/DataTypes.h>
+
+struct Sample {
+	uint64 time;
+};
+
+using SampleStore = RingStore::Store<Sample>;
+
+// Sets the cursor to the record a download stopped at. False when the ring has dropped that position, or the store has not reached it.
+inline bool ResumeAt(SampleStore& store, uint64 resumeFrom, SampleStore::Cursor& cursor) {
+	return store.Seek(resumeFrom, cursor) == ResultStatus::ok;
+}
+```
+
+While nothing is lost, the positions are dense: the record of script number `n` has position `n`. They skip where a sector is closed early or a slot is damaged:
+
+- A torn slot that `Mount` finds ends the head, and the next `Append` opens a fresh sector. The positions from the torn slot to the end of that sector are skipped: no record is numbered there.
+- A damaged slot in the middle of a sector keeps its position. `Next` returns `invalidData` for it, and `Seek` passes it.
+
+The exceptions to "never reused" are in [Limits](#limits).
+
+## Find by Key
+
+`Find<keyOf>(key, cursor)` sets the cursor to the first record whose key is at or after `key`. `keyOf` is a function of the form `Key (*)(const Record&)`, for example the record's time, and the key type is the type it returns. `Find` is a member template: a store that never calls it does not compile the search.
+
+```cpp
+#include <Utilities/Database/RingStore/RingStore.h>
+#include <Utilities/DataTypes.h>
+
+struct Sample {
+	uint64 time;
+};
+
+inline uint64 SampleTime(const Sample& sample) {
+	return sample.time;
+}
+
+using SampleStore = RingStore::Store<Sample>;
+
+inline ResultStatus FindFrom(SampleStore& store, uint64 fromTime, SampleStore::Cursor& cursor) {
+	return store.Find<SampleTime>(fromTime, cursor);
+}
+```
+
+The search is a binary search over the sectors by the key of each sector's first record, and then a binary search over the slots of one sector, which gives a lower bound. The keys must not decrease from one record to the next for the result to be exact: then it is the first record at or after the key, and a run of equal keys gives the first record of the run. A key that decreases somewhere, for example a clock that was moved back, gives a lower bound inside one of the non-decreasing runs, which can be before or after the first record at or after the key. For the exact answer on such a store, `Seek` to `GetOldestPosition()` and `Next` read forward, comparing each record's key. A sector whose first slot is torn or erased has no key for the search, and the search takes that sector as at or after the key; the walk that follows still lands on the next valid record.
+
+A key after the last record, and an empty store, give a cursor at the end: `Next` then returns `notFound`.
 
 ## Read Path
 
-`Find(fromTime, cursor)` sets a cursor to the first record whose time is at or after `fromTime`. It is a binary search over the sectors by their first times, then over the slots of the sector. An empty store gives a cursor at the end.
-
-A cursor reads what `Append` has accepted, flushed or not. The head's slots that are still in the RAM page buffer (see [Write Path](#write-path)) are read from there, and the rest of each slot from the part. A slot that straddles the start of the buffer is read partly from each. `Find` and the cursor read the head the same way, and so does `ReadSectorRaw`. Mount reads the part only, because its buffer is empty.
+A cursor reads what `Append` has accepted, flushed or not. The head's slots that are still in the RAM page buffer (see [Write Path](#write-path)) are read from there, and the rest of each slot from the part. A slot that straddles the start of the buffer is read partly from each. `Seek`, `Find` and the cursor read the head the same way, and so does `ReadSectorRaw`. Mount reads the part only, because its buffer is empty.
 
 `Cursor::Next(record)` returns:
 
@@ -176,6 +243,9 @@ Without the option, neither `SetClock` nor `Timing` compiles, and the store make
 ## Limits
 
 - **Sequence wrap at 2^32** is out of scope (see [Format](#format)).
+- **A power cut can give a position again.** A record that a cut lost before its `Flush` returned is not on the part, so `Mount` does not see it, and the next record gets its position. A record that `Flush` has returned keeps its position through a cut.
+- **A region with no valid header restarts its positions.** `Mount` finds no sequence to continue from when every sector header is damaged or blank, so the first sector opened is sequence 1. A damaged sector right after a valid newest sector is counted (see [Positions](#positions)); a region whose every header is damaged has no such sector to count. This needs every header of the region to be corrupted, which a single bit flip does not do.
+- **`GetOldestPosition` reads nothing.** It is the first slot of the oldest sector. When that slot is torn, `Seek` passes it, and when no valid record follows, `Seek` gives `outOfRange` for every position.
 - **A part that is not `clearBits` is refused.** A part whose `RewriteRule` is `once` (the G0 and G4 flash) or whose `writeUnit` is not 1 is `notSupported` at `Mount`, because a flush of a partial page programs a unit twice.
 - **A program unit above `maxProgramBytes`** is `notSupported`, and so is a sector too small for one slot.
 - **The region must lie below 4 GiB**, because the raw addresses are 32-bit.
@@ -190,9 +260,12 @@ The tests are in `Common/Utilities/Database/RingStore/.test/`, label `RingStore`
 
 | Test | Covers |
 |------|--------|
-| `TestRingStoreFormat` | The header bytes against hand-written bytes and the reference CRC, the refusals of the header, the erased rule, the concept and the slot arithmetic |
-| `TestRingStoreWrite` | Append and read back, `Find` at, before, between and after the records, the decreasing-time refusal, the page split of a slot, the wrap-around with the dropped records counted, the raw sector reads, `Poll`, and `Format` |
+| `TestRingStoreFormat` | The header bytes of version 2 against hand-written bytes and the reference CRC, a version 1 header read, the refusals of the header (a version 3 one too), the erased rule, the concept and the slot arithmetic |
+| `TestRingStoreWrite` | Append and read back, `Find` at, before, between and after the records, a decreasing time accepted, the page split of a slot, the wrap-around with the dropped records counted, the raw sector reads, `Poll`, and `Format` |
 | `TestRingStoreRecovery` | `Mount` after a clean `Flush`; a power cut before each write command of a short run, and inside the program of each one; a torn slot; a damaged header |
+| `TestRingStorePositions` | Positions dense across the wrap and after a `Mount`; positions after a power cut at every write command; `Seek` at the oldest, the newest, the end, below the oldest after the wrap, and past the end; a damaged slot passed by `Seek`; a range skipped after a torn slot; `Format`; a bit-flipped newest header, with no position read before the flip naming another record; two damaged sectors after the newest, skipping two sequences; a torn header at every byte of every write of the script |
+| `TestRingStoreKeySearch` | `Find<keyOf>` against the lower bound over runs of equal keys after the wrap; a key of another type; an empty store and a key past the end; one backward step in the time, with the exact answer from `Seek` and `Next` |
+| `TestRingStoreVersion1` | A version 1 sector, written by the store before this change and kept as a fixture: read, appended to across version 2 sectors, and read with `Seek` across the boundary |
 | `TestRingStorePendingRead` | The cursor and `Find` read the head's records still in the page buffer: a slot straddling a page, a slot wholly in RAM, a run ending on a page boundary, each before and after `Flush`; a cursor continued after more appends |
 | `TestRingStoreTiming` | The timing of a small script by hand, the erase-ahead overlap over 1 MB of records, paced and back to back, and the erase wait of a wrapped store with the erase-ahead on and off |
 
@@ -204,5 +277,5 @@ The power-cut sweep cuts the power before every write command of the script, and
 
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| Store, no statistics | 3988 | 404 | 4540 | 404 |
-| Store with statistics | 4460 | 460 | 5112 | 460 |
+| Store, no statistics | 4396 | 396 | 4840 | 396 |
+| Store with statistics | 4888 | 452 | 5384 | 452 |
