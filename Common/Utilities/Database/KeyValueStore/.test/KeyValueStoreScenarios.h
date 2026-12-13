@@ -106,12 +106,13 @@ inline Value Bytes(const char* text) {
 
 template<typename StoreType>
 ResultStatus ApplyOp(StoreType& store, const Op& op) {
+	typename StoreType::KeyType key = static_cast<typename StoreType::KeyType>(op.key);
 	if (op.remove) {
-		return store.Remove(op.key);
+		return store.Remove(key);
 	}
 
 	Value payload = PayloadOf(op);
-	return store.Write(op.key, std::span<const uint8>(payload));
+	return store.Write(key, std::span<const uint8>(payload));
 }
 
 
@@ -120,7 +121,7 @@ template<typename StoreType>
 bool ReadKey(StoreType& store, uint16 key, Value& value) {
 	std::array<uint8, MaxPayloadBytes> buffer{};
 	uint32 length = 0;
-	ResultStatus status = store.Read(key, std::span<uint8>(buffer), length);
+	ResultStatus status = store.Read(static_cast<typename StoreType::KeyType>(key), std::span<uint8>(buffer), length);
 	value.clear();
 
 	if (status == ResultStatus::notFound) {

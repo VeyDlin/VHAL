@@ -26,10 +26,12 @@ set(vhalSizeIncludes
   -I "${VHAL_ROOT}/Periphery")
 
 set(keyValueStoreCpus cortex-m4 cortex-m0plus)
-set(keyValueStoreProbes SizeBaseline SizeInternal SizeKeyValueStore)
+set(keyValueStoreProbes SizeBaseline SizeInternal SizeKeyValueStore SizeKeyValueStoreKey8 SizeKeyValueStoreKey32)
 set(keyValueStoreRows
   "SizeInternal|SizeBaseline|InternalFlash alone, over a 64 KB region"
-  "SizeKeyValueStore|SizeInternal|KeyValueStore<32> with WriteGroup over InternalFlash, on top of the flash")
+  "SizeKeyValueStore|SizeInternal|KeyValueStore<32> with WriteGroup over InternalFlash, on top of the flash"
+  "SizeKeyValueStoreKey8|SizeInternal|KeyValueStore<32, uint8> with WriteGroup over InternalFlash, on top of the flash"
+  "SizeKeyValueStoreKey32|SizeInternal|KeyValueStore<32, uint32> with WriteGroup over InternalFlash, on top of the flash")
 
 vhalSizeTable(
   "KeyValueStore"

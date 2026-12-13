@@ -6,7 +6,9 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <span>
+#include <type_traits>
 
 
 // The compile-time check of the payload bound: a record's length is a 16-bit field, so a payload holds 1 to 65535 bytes.
@@ -29,9 +31,10 @@ constexpr bool KeyValueStorePayloadChecked() {
 // correct under both rewrite rules.
 //
 // Unit layout: a header of the first write unit or of 8 bytes, whichever is larger. The header is a magic byte, a format version, a
-// 32-bit sequence number and a CRC-16 of the first six bytes. Records follow it. A record is a 16-bit key, a 16-bit length, a CRC-16
-// of the key, the length and the payload, a 16-bit marker, then the payload, padded to the write unit. A unit whose copy is complete
-// ends with a copy-complete record (a reserved key, length 0). Compaction writes it last.
+// 32-bit sequence number and a CRC-16 of the first six bytes. Records follow it. A record is a key of sizeof(Key) bytes, a 16-bit
+// length, a CRC-16 of the key, the length and the payload, a 16-bit marker, then the payload, padded to the write unit. The record
+// header is sizeof(Key) + 6 bytes: 7, 8 or 10 for a uint8, uint16 or uint32 key. A unit whose copy is complete ends with a copy-complete
+// record (a reserved key, length 0). Compaction writes it last.
 //
 // Groups: WriteGroup writes several records as one. Every record of a group but the last has the member marker, 0x5AA5, and the last
 // has the commit marker, 0xA55A. A group is committed when its last record holds and no record of it is damaged, so a power cut in the
@@ -51,30 +54,42 @@ constexpr bool KeyValueStorePayloadChecked() {
 //
 // Context: thread context only, like every IRawFlash. Every operation may block for the part's waits: a write that compacts erases one
 // unit, and then copies the live records, so its blocking time is the erase, plus the copies, plus the read-back of each record.
-template<uint32 MaxPayload>
+// Key is the type of a key, and the width of its field in the record header: uint8, uint16 (the default) or uint32.
+template<uint32 MaxPayload, typename Key = uint16>
 class KeyValueStore {
 public:
-	// The keys from this one up are reserved for the store. Write, WriteGroup, Read and Remove refuse them.
-	static constexpr uint16 FirstReservedKey = 0xFFF0;
+	using KeyType = Key;
+
+
+	// The 16 keys from this one to the largest value of Key are reserved for the store: Write, WriteGroup, Read and Remove refuse them.
+	// The copy-complete record has the first of them. The default key gives 0xFFF0, so the default is the same on the flash as before.
+	static constexpr Key FirstReservedKey = static_cast<Key>(std::numeric_limits<Key>::max() - 15);
 
 
 	// One record of a group: its key, and its payload. The payload must stay valid until the WriteGroup call that takes it returns.
 	struct GroupItem {
-		uint16 key = 0;
+		Key key = 0;
 		std::span<const uint8> payload;
 	};
 
 
 private:
+	static_assert(std::is_same_v<Key, uint8> || std::is_same_v<Key, uint16> || std::is_same_v<Key, uint32>,
+		"KeyValueStore: Key must be uint8, uint16 or uint32");
 	static_assert(KeyValueStorePayloadChecked<MaxPayload>(), "KeyValueStore: MaxPayload is outside 1 to 65535 bytes");
-	static constexpr uint32 RecordHeaderBytes = 8;
+	static constexpr uint32 KeyBytes = sizeof(Key);
+	static constexpr uint32 LengthOffset = KeyBytes;
+	static constexpr uint32 CrcOffset = KeyBytes + 2;
+	static constexpr uint32 MarkerOffset = KeyBytes + 4;
+	static constexpr uint32 RecordHeaderBytes = KeyBytes + 6;
 	static constexpr uint16 RecordMarker = 0xA55A;
 	static constexpr uint16 MemberMarker = 0x5AA5;
-	static constexpr uint16 CopyCompleteKey = 0xFFF0;
+	static constexpr Key CopyCompleteKey = FirstReservedKey;
 	static constexpr uint8 UnitMagic = 0xA5;
 	static constexpr uint8 UnitVersion = 1;
 	static constexpr uint32 MaxWriteUnit = 16;
-	static constexpr uint32 MinimumHeader = 8;
+	static constexpr uint32 UnitHeaderBytes = 8;
+	static constexpr uint32 MinimumHeader = UnitHeaderBytes;
 	static constexpr uint32 OperationTimeoutMs = 5000;
 	static constexpr uint32 NoUnit = 0xFFFFFFFFU;
 	static constexpr uint32 RecordBufferBytes = RecordHeaderBytes + MaxPayload + MaxWriteUnit - 1;
@@ -106,7 +121,7 @@ private:
 		uint32 end = 0;
 		EntryKind stop = EntryKind::end;
 		bool committed = false;
-		uint16 key = 0;
+		Key key = 0;
 		uint16 length = 0;
 	};
 
@@ -260,7 +275,7 @@ public:
 
 	// Stores payload under key, replacing the value of the key. The payload holds 1 to MaxPayload bytes. Returns invalidParameter for a
 	// reserved key or a payload of the wrong size, and filled when the live records and this one do not fit in one erase unit.
-	ResultStatus Write(uint16 key, std::span<const uint8> payload) {
+	ResultStatus Write(Key key, std::span<const uint8> payload) {
 		if (!ready) {
 			return ResultStatus::noInit;
 		}
@@ -295,7 +310,7 @@ public:
 
 	// Reads the value of key into data and sets length to its size. Returns notFound when the key has no value, and outOfRange when
 	// data is smaller than the value; length is then set, so the caller can resize.
-	ResultStatus Read(uint16 key, std::span<uint8> data, uint32& length) {
+	ResultStatus Read(Key key, std::span<uint8> data, uint32& length) {
 		length = 0;
 
 		if (!ready) {
@@ -325,7 +340,7 @@ public:
 		}
 
 		EntryKind kind = EntryKind::end;
-		uint16 entryKey = 0;
+		Key entryKey = 0;
 		uint16 entryLength = 0;
 		status = ReadEntry(activeUnit, foundOffset, buffer, kind, entryKey, entryLength);
 		if (status != ResultStatus::ok) {
@@ -345,7 +360,7 @@ public:
 
 
 	// Removes the value of key. The remove is a tombstone record, so it is also a write that can compact.
-	ResultStatus Remove(uint16 key) {
+	ResultStatus Remove(Key key) {
 		if (!ready) {
 			return ResultStatus::noInit;
 		}
@@ -372,7 +387,7 @@ public:
 
 		RecordBuffer buffer{};
 
-		return VisitCommitted(activeUnit, buffer, [&](uint32 offset, uint16 key, uint16 length) -> ResultStatus {
+		return VisitCommitted(activeUnit, buffer, [&](uint32 offset, Key key, uint16 length) -> ResultStatus {
 			if (length == 0) {
 				return ResultStatus::ok;
 			}
@@ -390,7 +405,7 @@ public:
 			}
 
 			EntryKind kind = EntryKind::end;
-			uint16 entryKey = 0;
+			Key entryKey = 0;
 			uint16 entryLength = 0;
 			status = ReadEntry(activeUnit, offset, buffer, kind, entryKey, entryLength);
 			if (status != ResultStatus::ok) {
@@ -448,6 +463,24 @@ private:
 	}
 
 
+	// The key field, little-endian and byte by byte, so no load of it is wider than a byte: the field may start at any offset.
+	static Key LoadKey(const uint8* bytes) {
+		uint32 value = 0;
+		for (uint32 index = 0; index < KeyBytes; index++) {
+			value |= static_cast<uint32>(bytes[index]) << (8 * index);
+		}
+
+		return static_cast<Key>(value);
+	}
+
+
+	static void StoreKey(uint8* bytes, Key value) {
+		for (uint32 index = 0; index < KeyBytes; index++) {
+			bytes[index] = static_cast<uint8>((static_cast<uint32>(value) >> (8 * index)) & 0xFFU);
+		}
+	}
+
+
 	static bool IsErased(const uint8* bytes, uint32 count) {
 		for (uint32 index = 0; index < count; index++) {
 			if (bytes[index] != 0xFF) {
@@ -462,7 +495,7 @@ private:
 	// The CRC of a record: its key and length, then its payload. The CRC field itself is not covered.
 	static uint16 RecordCrc(const uint8* record, uint32 length) {
 		Checksum::Crc16CcittFalse crc;
-		crc.Add(std::span<const uint8>(record, 4));
+		crc.Add(std::span<const uint8>(record, LengthOffset + 2));
 		crc.Add(std::span<const uint8>(record + RecordHeaderBytes, length));
 		return crc.Get();
 	}
@@ -590,7 +623,7 @@ private:
 
 	// Reads the first eight bytes of a unit and checks the unit header. A valid unit has its sequence number.
 	ResultStatus ReadUnitSequence(uint32 unit, bool& valid, uint32& sequence) {
-		std::array<uint8, RecordHeaderBytes> header{};
+		std::array<uint8, UnitHeaderBytes> header{};
 		ResultStatus status = ReadBytes(unit, 0, std::span<uint8>(header));
 		if (status != ResultStatus::ok) {
 			return status;
@@ -619,7 +652,7 @@ private:
 
 
 	// Classifies the entry at offset of a unit. The bytes of the entry are left in buffer: the header, then the payload of a record.
-	ResultStatus ReadEntry(uint32 unit, uint32 offset, RecordBuffer& buffer, EntryKind& kind, uint16& key, uint16& length) {
+	ResultStatus ReadEntry(uint32 unit, uint32 offset, RecordBuffer& buffer, EntryKind& kind, Key& key, uint16& length) {
 		key = 0;
 		length = 0;
 
@@ -638,9 +671,9 @@ private:
 			return ResultStatus::ok;
 		}
 
-		key = LoadUint16(buffer.data());
-		length = LoadUint16(buffer.data() + 2);
-		uint16 marker = LoadUint16(buffer.data() + 6);
+		key = LoadKey(buffer.data());
+		length = LoadUint16(buffer.data() + LengthOffset);
+		uint16 marker = LoadUint16(buffer.data() + MarkerOffset);
 		bool commit = marker == RecordMarker;
 		bool member = marker == MemberMarker;
 
@@ -656,7 +689,7 @@ private:
 			}
 		}
 
-		bool sound = RecordCrc(buffer.data(), length) == LoadUint16(buffer.data() + 4);
+		bool sound = RecordCrc(buffer.data(), length) == LoadUint16(buffer.data() + CrcOffset);
 
 		if (commit) {
 			kind = sound ? EntryKind::record : EntryKind::damagedRecord;
@@ -681,7 +714,7 @@ private:
 
 		for (;;) {
 			EntryKind kind = EntryKind::end;
-			uint16 key = 0;
+			Key key = 0;
 			uint16 length = 0;
 			ResultStatus status = ReadEntry(unit, position, buffer, kind, key, length);
 			if (status != ResultStatus::ok) {
@@ -733,7 +766,7 @@ private:
 
 				while (position < group.end) {
 					EntryKind kind = EntryKind::end;
-					uint16 key = 0;
+					Key key = 0;
 					uint16 length = 0;
 					status = ReadEntry(unit, position, buffer, kind, key, length);
 					if (status != ResultStatus::ok) {
@@ -760,12 +793,12 @@ private:
 
 	// Finds the latest committed record of key in a unit. A tombstone is a committed record too, so found with a length of 0 means the key
 	// was removed. found is false when the unit holds no committed record of key.
-	ResultStatus FindLatest(uint32 unit, uint16 key, RecordBuffer& buffer, bool& found, uint32& foundOffset, uint16& foundLength) {
+	ResultStatus FindLatest(uint32 unit, Key key, RecordBuffer& buffer, bool& found, uint32& foundOffset, uint16& foundLength) {
 		found = false;
 		foundOffset = 0;
 		foundLength = 0;
 
-		return VisitCommitted(unit, buffer, [&](uint32 offset, uint16 entryKey, uint16 length) -> ResultStatus {
+		return VisitCommitted(unit, buffer, [&](uint32 offset, Key entryKey, uint16 length) -> ResultStatus {
 			if (entryKey == key) {
 				found = true;
 				foundOffset = offset;
@@ -818,13 +851,13 @@ private:
 
 	// Writes a record of key at offset of a unit, with the marker. The payload is already in buffer after the header, and the header is
 	// written here. The record is read back and checked, which surfaces a program error or a torn write.
-	ResultStatus CommitRecord(RecordBuffer& buffer, uint32 unit, uint32 offset, uint16 key, uint32 length, uint16 marker) {
+	ResultStatus CommitRecord(RecordBuffer& buffer, uint32 unit, uint32 offset, Key key, uint32 length, uint16 marker) {
 		uint32 size = PaddedSize(RecordHeaderBytes + length);
 
-		StoreUint16(buffer.data(), key);
-		StoreUint16(buffer.data() + 2, static_cast<uint16>(length));
-		StoreUint16(buffer.data() + 4, RecordCrc(buffer.data(), length));
-		StoreUint16(buffer.data() + 6, marker);
+		StoreKey(buffer.data(), key);
+		StoreUint16(buffer.data() + LengthOffset, static_cast<uint16>(length));
+		StoreUint16(buffer.data() + CrcOffset, RecordCrc(buffer.data(), length));
+		StoreUint16(buffer.data() + MarkerOffset, marker);
 
 		for (uint32 index = RecordHeaderBytes + length; index < size; index++) {
 			buffer[index] = 0xFF;
@@ -836,7 +869,7 @@ private:
 		}
 
 		EntryKind kind = EntryKind::end;
-		uint16 readKey = 0;
+		Key readKey = 0;
 		uint16 readLength = 0;
 		status = ReadEntry(unit, offset, buffer, kind, readKey, readLength);
 		if (status != ResultStatus::ok) {
@@ -948,7 +981,7 @@ private:
 		uint32 offset = headerSize;
 
 		if (source != NoUnit) {
-			status = VisitCommitted(source, buffer, [&](uint32 position, uint16 key, uint16 length) -> ResultStatus {
+			status = VisitCommitted(source, buffer, [&](uint32 position, Key key, uint16 length) -> ResultStatus {
 				if (length == 0) {
 					return ResultStatus::ok;
 				}
@@ -971,7 +1004,7 @@ private:
 				}
 
 				EntryKind kind = EntryKind::end;
-				uint16 readKey = 0;
+				Key readKey = 0;
 				uint16 readLength = 0;
 				copyStatus = ReadEntry(source, position, buffer, kind, readKey, readLength);
 				if (copyStatus != ResultStatus::ok) {
