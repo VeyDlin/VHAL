@@ -1,4 +1,4 @@
-// expect: WebUsb needs bcdUsb 0x0210 or later
+// expect: WebUsb needs bcdUSB 0x0210 or later
 #include <Protocols/Usb/Class/Vendor/UsbVendorBuilder.h>
 #include <Protocols/Usb/Descriptor/Builder/UsbDescriptors.h>
 

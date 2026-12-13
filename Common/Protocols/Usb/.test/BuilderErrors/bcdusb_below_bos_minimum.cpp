@@ -1,4 +1,4 @@
-// expect: a device with a BOS has bcdUsb 0x0201 or later
+// expect: a device with a BOS has bcdUSB 0x0201 or later
 #include <Protocols/Usb/Class/Vendor/UsbVendorBuilder.h>
 #include <Protocols/Usb/Descriptor/Builder/UsbDescriptors.h>
 
