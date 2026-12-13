@@ -425,6 +425,96 @@ static_assert(Mqtt::RetainedStore<ForwardingRetainedStore>, "ForwardingRetainedS
 
 The builder takes it the same way, as `.Retained<ForwardingRetainedStore>()`. A store that must be given its storage at run time, through a constructor argument, does not fit this form, because the broker builds the store with no argument.
 
+**The EBDB store** is `EbdbRetainedStore<count, maxTopic, maxPayload>` (`EbdbRetainedStore.h`). It keeps the retained messages in an EBDB tree (`Utilities/Database/EBDB`), so they survive a reboot, and a subscriber after the reboot still gets them. The header includes EBDB, so only a program that names the store in `Retained<EbdbRetainedStore<...>>()` compiles it, and the MQTT headers do not include EBDB.
+
+- **The RAM mirror and the write-through.** The store holds a `MemoryRetainedStore` with the same capacities, and serves every read from it. Each `Store` that replaces, adds or removes a message, and each `Clear`, is one batch that is written before the call returns.
+- **`Load()` before `Poll`.** The application calls `Load()` after it opens the database, and before the broker's first `Poll`. A tree that does not exist yet is an empty store. Before a `Load` that succeeds, every change is refused with `noInit`, so the store never writes over a tree it has not read.
+- **The store is given to the broker by value.** Build the store, call `Load()`, and then pass `std::move(store)` to the broker's constructor, as `Broker broker(listener, std::move(store))`. The broker keeps the moved store for its life. The constructor with the listener alone needs the retained store to be default-constructible, which this store is not. Both forms need the session store to be default-constructible.
+- **`GetPersistenceStatus()` through `GetRetainedStore()`.** The `void` members cannot report a failed write, so a failure sets the persistence status, which keeps the status of the first failed write until the next `Load()`. The application reads it through the broker: `broker.GetRetainedStore().GetPersistenceStatus()`. `Store` returns its own status as well. A failed write leaves RAM as it was, so the store does not hold a message that the tree does not.
+- **The record layout (format version 1).** Keys are bytes. Key `0x01` followed by the topic is a retained message, so a topic has one key, and a new message for the topic replaces the older one (MQTT-3.3.1-5). Its value is the QoS (1 byte), then the payload. Key `0x03` is the format version, 1.
+- **The order.** Within one boot the messages are in the order of `MemoryRetainedStore`, which `RetainedStore.h` does not promise. After a `Load` they are in the byte order of their topics, since the tree gives the keys in that order.
+- **Limits.** A topic of `n` bytes takes a key of `n + 1` bytes, so the database's `maximumKeyBytes` must reach the longest topic plus 1. A topic that does not fit, and a topic or payload that the store does not hold, return `outOfRange` before anything is written. A value is the QoS and the payload, so the database's `maximumValueBytes` must reach `1 + maxPayload`. A value longer than `maximumInlineValueBytes` is kept in overflow pages, so the inline limit does not bound the store.
+- **A failed write and the older message.** `RetainedStore.h` asks a store to remove the older message of a topic when it refuses a new one (rule 5). A failed write is not a refusal the store can act on: the older message stays in RAM and in the tree, so a subscriber can get it after a newer message was refused. The newer message is not kept, so MQTT-3.3.1-5 is broken for a QoS 1 message that the store cannot write, as the concept already says for a store that cannot keep it.
+- **The flash cost.** A retained PUBLISH that changes the store costs one batch and one commit: a message that replaces, adds or removes one. A retained PUBLISH that the store refuses, with `filled`, or with `outOfRange` for a topic that has no message, and an empty payload for a topic that has no message, cost nothing. `Clear` is one batch for all its keys.
+
+The example opens the database on the device's `IFileSystem`, creates it on the first boot, loads the store and runs the broker. The arena is `EBDB::Database::RequiredArenaBytes(config)` bytes, aligned for 16 bytes, and the cursor workspace is `2 * maximumKeyBytes` bytes. Both must outlive the broker.
+
+```cpp
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/EbdbRetainedStore.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/Database/EBDB/Config.h>
+#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/FileSystem/Contract/IFileSystem.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <span>
+#include <utility>
+
+
+inline uint32 MonotonicMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// The store of the retained messages: 16 messages, each with a topic of up to 15 bytes and a payload of up to 256 bytes.
+using PersistentRetainedStore = Mqtt::EbdbRetainedStore<16U, 15U, 256U>;
+
+
+// A broker with QoS 2 whose retained messages survive a reboot.
+using PersistentBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&MonotonicMs>()
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.Retained<PersistentRetainedStore>();
+}>;
+
+
+// The database's configuration. Its maximumKeyBytes reaches the longest topic plus its prefix, and its maximumValueBytes the quality plus the
+// longest payload.
+inline EBDB::Config PersistentConfig() {
+	EBDB::Config config;
+	config.maximumKeyBytes = 16U;
+	config.maximumValueBytes = 257U;
+	return config;
+}
+
+
+// Opens the database, or creates it on the first boot.
+inline Result<EBDB::Database> OpenOrCreate(IFileSystem& fileSystem, std::span<uint8> arena) {
+	const EBDB::Config config = PersistentConfig();
+	Result<EBDB::Database> opened = EBDB::Database::Open(fileSystem, "MQTT", config, arena);
+	if (opened.IsOk() || opened.Error() != ResultStatus::noSuchFileOrDirectory) {
+		return opened;
+	}
+
+	return EBDB::Database::Create(fileSystem, "MQTT", config, 0x4D515454U, arena);
+}
+
+
+// Loads the retained messages of the last boots, and serves the broker on the listener. A message that a client retained before the reboot is sent
+// to the subscribers that come after it.
+ResultStatus RunPersistentBroker(IFileSystem& fileSystem, std::span<uint8> arena, std::span<uint8> workspace, Mqtt::SocketListener<>& listener) {
+	Result<EBDB::Database> database = OpenOrCreate(fileSystem, arena);
+	if (!database.IsOk()) {
+		return database.Error();
+	}
+
+	PersistentRetainedStore store(database.Value(), "retained", workspace);
+	const ResultStatus loaded = store.Load();
+	if (loaded != ResultStatus::ok) {
+		return loaded;
+	}
+
+	PersistentBroker broker(listener, std::move(store));
+	return broker.Poll(1000U);
+}
+```
+
 ## Will Messages
 
 A will (MQTT 3.1.1 section 3.1.2.5) is a message that the broker publishes for a client when the client's connection closes without a DISCONNECT. The module is built only when the builder has `.Will(maxTopicLength, maxPayloadBytes)`, and it is off by default:
@@ -661,6 +751,113 @@ using ExpiringBroker = Mqtt::Broker<+[] {
 ```
 
 The statistic `sessionsExpired` counts the discards of the expiry. It is in `Statistics` only with `SessionExpiry()`, so a broker without it has the same size as before.
+
+**The EBDB store** is `EbdbBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength, MessagesPerSession, MessageBytesPerSession, KeepsLastSeen>` (`EbdbBrokerSessionStore.h`). It takes the same capacities as the RAM store, and it keeps the sessions in an EBDB tree (`Utilities/Database/EBDB`), so a Clean Session 0 client resumes after a reboot with its subscriptions and its queued messages, and a QoS 2 message that waits for its PUBCOMP is sent again as a PUBREL. The header includes EBDB, so only a program that names the store in `SessionStore<Store>()` compiles it, and the MQTT headers do not include EBDB.
+
+- **The RAM mirror and the write-through.** The store holds a `MemoryBrokerSessionStore` with the same capacities, and serves every read from it, so the rules of `BrokerSessionStore.h` hold for the mirror. Each change is also written to the tree in one batch before the call returns: a session's create and discard, each subscription, held identifier and message, each state change, and each last-seen time when `KeepsLastSeen` is true.
+- **`Load()` before the broker starts.** Build the store on the database, call `Load()`, and then pass `std::move(store)` to the broker's constructor. The broker keeps the moved store for its life. A tree that does not exist yet is an empty store. Before a `Load` that succeeds, every change is refused with `noInit`, so the store never writes over a tree it has not read. A broker built with a store of its own is the constructor `Broker(listener, std::move(store))`, and the constructor `Broker(listener)` needs a store that the builder can default-construct, as before.
+- **`GetPersistenceStatus()`.** The application reads it through the broker: `broker.GetSessionStore().GetPersistenceStatus()`, for example after each `Poll`. The `void` members cannot report a failed write, so a failure sets the status, which keeps the status of the first failed write until the next `Load()`. `Create`, `AddSubscription`, `HoldInbound` and `AddMessage` return their error, and they remove what they added from RAM. `MarkMessageSent` keeps its state in RAM and returns the error, so after a reboot the message is queued and it is sent again with a fresh identifier. The RAM state stays correct for this boot.
+- **The last-seen time after a reboot.** The broker's clock starts again at a reboot, so the times in the store are from the last run. The application sets them after `Load()` and before `Poll()`: it calls `SetLastSeen(session, now)` for each session through `GetSessionStore()`, with the time it chooses. Each call is written too, so the new time is kept. The example below does this.
+- **The record layout (format version 1).** Keys are bytes, and integers are big-endian. Each key starts with its type, then the length of the Client Identifier (1 byte), then the identifier. Key `0x00` is the format version, 1. Key `0x01` is a session, with the last-seen time (4 bytes) when `KeepsLastSeen` is true. Key `0x02` followed by a filter is a subscription, with the granted QoS as its value. Key `0x03` followed by a 2-byte Packet Identifier is a held QoS 2 identifier, with an empty value. Key `0x04` followed by a 4-byte sequence number is a message: its state, its Packet Identifier, its QoS, its RETAIN flag, the length of its topic, the topic and the payload. The sequence numbers keep the order of the messages, as section 4.6 needs.
+- **The limits.** `Config::maximumKeyBytes` is the longest key the store may write. A Create, a subscription, a held identifier or a message whose key is longer returns `outOfRange` on add, and nothing is written. A key is 2 bytes, plus the identifier, plus the filter (a subscription), the Packet Identifier (2 bytes, a held identifier) or the sequence number (4 bytes, a message). With 23-byte identifiers and 32-byte filters, a key is 57 bytes at most, so the example's limit is 64. `Config::maximumValueBytes` must reach `7 + MessageBytesPerSession`, and a message whose record is longer returns `outOfRange`. The cursor workspace is `2 * Config::maximumKeyBytes` bytes. The sequence numbers are 32 bits for the whole tree, and after 2^32 - 1 messages `AddMessage` returns `filled`.
+- **The flash cost.** Each change is one batch and one commit. A subscription, its replacement or its removal costs one batch each, so does a held QoS 2 identifier and its release at the PUBREL. A queued message costs one batch, and so does each state change (its sent state, its PUBREC) and each acknowledgement, which removes the message. A session's create and its discard cost one batch each, and a discard deletes all the rows of the session in that batch. With `SessionExpiry()` and `KeepsLastSeen`, the broker also writes the last-seen time at each create, each resume and each close of a Clean Session 0 connection, one batch each. `Load()` reads the tree and writes nothing.
+- **The subscriptions after a reboot.** The store keeps each subscription with its granted QoS, and the layout keeps no order for them. So after a reboot the subscriptions come back in the order of their filters, not of their first SUBSCRIBE. The broker's routing gives the same result for either order, since it sends each message once at the highest grant.
+
+```cpp
+#include <Adapter/SocketListenerAdapter.h>
+#include <Protocols/Network/Mqtt/Broker.h>
+#include <Protocols/Network/Mqtt/BrokerBuilder.h>
+#include <Protocols/Network/Mqtt/EbdbBrokerSessionStore.h>
+#include <Protocols/Network/Mqtt/SocketListener.h>
+#include <System/System.h>
+#include <Utilities/Database/EBDB/Config.h>
+#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/FileSystem/Contract/IFileSystem.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cstddef>
+#include <span>
+#include <string_view>
+#include <utility>
+
+
+// The clock of the broker, in milliseconds. System::GetMs() counts 64 bits, and the broker takes the low 32.
+inline uint32 BrokerMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+// The store of the sessions: four sessions, each with eight subscriptions of up to 32 bytes, four held QoS 2 identifiers, identifiers of up to 23 bytes,
+// and eight messages of up to 64 bytes together, with the last-seen times.
+using PersistentBrokerStore = Mqtt::EbdbBrokerSessionStore<4U, 8U, 32U, 4U, 23U, 8U, 64U, true>;
+
+
+// A broker with a window of four messages in flight per client, whose sessions expire after ten minutes offline and survive a reboot.
+using PersistentBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<Mqtt::SocketListener<>>()
+		.Clock<&BrokerMs>()
+		.MaxClients(4U)
+		.Subscriptions(8U, 32U)
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.SessionStore<PersistentBrokerStore>()
+		.SessionExpiry(600000U);
+}>;
+
+
+// The database's configuration. Its maximumKeyBytes reaches the longest key of the store (57 bytes), and its maximumValueBytes the longest record (71 bytes).
+inline EBDB::Config PersistentConfig() {
+	EBDB::Config config;
+	config.maximumKeyBytes = 64U;
+	config.maximumValueBytes = 256U;
+	return config;
+}
+
+
+// Opens the database, or creates it on the first boot.
+inline Result<EBDB::Database> OpenOrCreate(IFileSystem& fileSystem, std::span<uint8> arena) {
+	const EBDB::Config config = PersistentConfig();
+	Result<EBDB::Database> opened = EBDB::Database::Open(fileSystem, "MQTT", config, arena);
+	if (opened.IsOk() || opened.Error() != ResultStatus::noSuchFileOrDirectory) {
+		return opened;
+	}
+
+	return EBDB::Database::Create(fileSystem, "MQTT", config, 0x4D515442U, arena);
+}
+
+
+// Loads the sessions and serves the clients. After a reboot the broker's clock starts again, so each loaded session gets the time now, through GetSessionStore().
+ResultStatus RunPersistentBroker(IFileSystem& fileSystem, std::span<uint8> arena, std::span<uint8> workspace, SocketListenerAdapter& adapter) {
+	Result<EBDB::Database> database = OpenOrCreate(fileSystem, arena);
+	if (!database.IsOk()) {
+		return database.Error();
+	}
+
+	PersistentBrokerStore store(database.Value(), "sessions", workspace);
+	const ResultStatus loaded = store.Load();
+	if (loaded != ResultStatus::ok) {
+		return loaded;
+	}
+
+	Mqtt::SocketListener<> listener(adapter);
+	PersistentBroker broker(listener, std::move(store));
+	const uint32 now = BrokerMs();
+	broker.GetSessionStore().ForEachSession([&broker, now](std::size_t session, std::string_view) {
+		broker.GetSessionStore().SetLastSeen(session, now);
+	});
+
+	while (true) {
+		const ResultStatus polled = broker.Poll(1000U);
+		if (polled != ResultStatus::ok) {
+			static_cast<void>(broker.Close());
+			return polled;
+		}
+	}
+}
+```
+
+The application owns the adapter and the workspace, and both must outlive the broker. The workspace is `2 * maximumKeyBytes` bytes, from `database.CursorWorkspaceBytes()`, and the arena is `EBDB::Database::RequiredArenaBytes(config)` bytes, aligned for 16 bytes. Check `broker.GetSessionStore().GetPersistenceStatus()` after each `Poll` before a shutdown, as the client does.
 
 ## The Application Side
 
@@ -919,4 +1116,4 @@ The broker core is the first part of issue #163. These are the later modules, in
 - The restore check of the stored filters, with the authorizer, and the session expiry are done ([Sessions](#sessions)). The expiry is in the builder, and it needs a store that keeps the last-seen times.
 - A store of the sessions in flash, which a user writes against `BrokerSessionStore.h`, and the persistence of the store across a reboot. Its messages take the same member rules as the RAM store. Its last-seen times are kept across a reboot too (rule 18), and the application sets them again after the boot, since the clock starts over.
 - MQTT 5.0 clients, and shared subscriptions.
-- `$SYS` statistics, a WebSocket listener and an EBDB session store.
+- `$SYS` statistics and a WebSocket listener.

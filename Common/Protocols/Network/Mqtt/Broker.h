@@ -868,7 +868,35 @@ private:
 
 
 public:
-	explicit Broker(ListenerType& listenerRef) : listener(listenerRef) {
+	explicit Broker(ListenerType& listenerRef) requires (std::is_default_constructible_v<RetainedStoreType> && std::is_default_constructible_v<SessionStoreType>) :
+		listener(listenerRef) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
+	}
+
+
+	// The constructors below take a store by value, for a store that cannot be default-constructed, such as an EBDB store, which needs its
+	// database (EbdbRetainedStore.h, EbdbBrokerSessionStore.h). The application builds the store, calls its Load(), and passes std::move(store)
+	// here, as Client takes its session store. The broker keeps the moved store for its life. A store that is not given is default-constructed.
+	explicit Broker(ListenerType& listenerRef, RetainedStoreType&& retainedStore) requires std::is_default_constructible_v<SessionStoreType> :
+		listener(listenerRef), retained(std::move(retainedStore)) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
+	}
+
+
+	explicit Broker(ListenerType& listenerRef, SessionStoreType&& store) requires std::is_default_constructible_v<RetainedStoreType> :
+		listener(listenerRef), sessionStore(std::move(store)) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
+	}
+
+
+	explicit Broker(ListenerType& listenerRef, RetainedStoreType&& retainedStore, SessionStoreType&& store) :
+		listener(listenerRef), retained(std::move(retainedStore)), sessionStore(std::move(store)) {
 		if constexpr (sessionExpiryEnabled) {
 			expiry.lastScanMs = Now();
 		}
@@ -993,6 +1021,18 @@ public:
 
 	const SessionStoreType& GetSessionStore() const {
 		return sessionStore;
+	}
+
+
+	// The retained store of the broker, for the application: for example, to call Load() on an EBDB store before Poll, or to read its persistence
+	// status (EbdbRetainedStore.h). The broker stores each retained PUBLISH through it (RetainedStore.h).
+	RetainedStoreType& GetRetainedStore() {
+		return retained;
+	}
+
+
+	const RetainedStoreType& GetRetainedStore() const {
+		return retained;
 	}
 
 
