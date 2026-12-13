@@ -177,3 +177,33 @@ target_compile_definitions(NRF52840RingStoreDownload PRIVATE
 target_link_options(NRF52840RingStoreDownload PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840RingStoreDownload PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- Timing self-test ---
+# The board self-test of the TIMER, RTC, RNG and watchdog adapters. It prints PASS or FAIL over RTT. No wiring is needed.
+# VHAL_TIMING_TEST_WDT adds the watchdog phase: the chip is reset by the watchdog at the end, and the next boot reports it. It is OFF by default,
+# because the phase ends in a reset and the self-test then runs only once per boot.
+option(VHAL_TIMING_TEST_WDT "Add the watchdog phase to the timing self-test (ends in a watchdog reset)" OFF)
+
+vhal_target(NRF52840TimingTest
+    SOURCES
+        main.cpp
+        Bsp
+        Application/Application.cpp
+        Application/DemoTimingTest
+    INCLUDES
+        Bsp
+        Application
+)
+
+# VHAL_TIMING_TEST selects the self-test in Application.cpp.
+target_compile_definitions(NRF52840TimingTest PRIVATE
+    VHAL_TIMING_TEST
+)
+
+if(VHAL_TIMING_TEST_WDT)
+    target_compile_definitions(NRF52840TimingTest PRIVATE VHAL_TIMING_TEST_WDT)
+endif()
+
+target_link_options(NRF52840TimingTest PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840TimingTest PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
