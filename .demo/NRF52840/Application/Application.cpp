@@ -5,6 +5,8 @@
 #include <DemoRingStore/DemoRingStore.h>
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 #include <DemoRingStoreDownload/DemoRingStoreDownload.h>
+#elif defined(VHAL_ANALOG_TEST)
+#include <DemoAnalogTest/DemoAnalogTest.h>
 #else
 #include <DemoNor/DemoNor.h>
 #endif
@@ -26,6 +28,9 @@ void Application::Init() {
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 	// The ring store download runs until the board is reset.
 	DemoRingStoreDownload::Run();
+#elif defined(VHAL_ANALOG_TEST)
+	// The analog self-test prints its PASS and FAIL lines once, over RTT.
+	DemoAnalogTest::Run();
 #else
 	DemoNor::Run();
 #endif
