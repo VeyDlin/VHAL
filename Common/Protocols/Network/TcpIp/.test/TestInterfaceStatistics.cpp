@@ -31,11 +31,11 @@ public:
 
 
 // The sizes on the 64-bit host with one transmit buffer and one pending slot: two buffers of 1514 bytes (3028) and the state of the interface,
-// 148 bytes without the counters. The counters add 48 bytes. Without Statistics() the interface keeps its size; a change to it must be made
-// here on purpose.
+// 148 bytes without the counters. The 14 counters take 56 bytes. Without Statistics() the interface keeps its size; a change to it must be
+// made here on purpose.
 static_assert(sizeof(void*) != 8U || sizeof(InterfaceType) == 3176U, "TcpIp: the interface without Statistics() must be 3176 bytes");
-static_assert(sizeof(void*) != 8U || sizeof(StatisticsInterfaceType) == 3224U, "TcpIp: the interface with Statistics() must be 3224 bytes");
-static_assert(sizeof(void*) != 8U || sizeof(TcpIp::InterfaceStatistics) == 52U, "TcpIp: the counters must be 13 uint32 values");
+static_assert(sizeof(void*) != 8U || sizeof(StatisticsInterfaceType) == 3232U, "TcpIp: the interface with Statistics() must be 3232 bytes");
+static_assert(sizeof(void*) != 8U || sizeof(TcpIp::InterfaceStatistics) == 56U, "TcpIp: the counters must be 14 uint32 values");
 
 
 static void CountsEachEventOnce() {

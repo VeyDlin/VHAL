@@ -34,14 +34,14 @@ set(tcpipSizeRows
   "ConfigInterfaceStatistics|Interface with Statistics(): the core and the 13 counters")
 
 # The text and RAM limits in bytes of cost, for each row and CPU. A row over its limit fails the script.
-set(tcpipLimitText_ConfigInterfaceCore_cortex-m4 3574)
+set(tcpipLimitText_ConfigInterfaceCore_cortex-m4 3682)
 set(tcpipLimitRam_ConfigInterfaceCore_cortex-m4 3160)
-set(tcpipLimitText_ConfigInterfaceCore_cortex-m0plus 3906)
+set(tcpipLimitText_ConfigInterfaceCore_cortex-m0plus 4058)
 set(tcpipLimitRam_ConfigInterfaceCore_cortex-m0plus 3160)
-set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m4 3798)
-set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m4 3212)
-set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m0plus 4162)
-set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m0plus 3212)
+set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m4 3910)
+set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m4 3216)
+set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m0plus 4314)
+set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m0plus 3216)
 
 set(tcpipSizeFailures 0)
 

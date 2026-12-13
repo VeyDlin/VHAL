@@ -12,12 +12,14 @@
 //   cache is added only when the packet is for this interface, the target protocol address being ours. A request for our address is answered
 //   with a reply (RFC 826, the ARP packet generation). A packet whose sender address is 0.0.0.0 teaches nothing. A learned pair releases the
 //   packets that wait for it.
-// - IPv4 (RFC 791, RFC 1122 section 3.2.1.3): a datagram is accepted for our address, for the limited broadcast 255.255.255.255, and for the
-//   directed broadcast of our subnet. A fragment, a datagram with MF set or a non-zero offset (RFC 791 section 3.2), is dropped and counted.
+// - IPv4 (RFC 791, RFC 1122 section 3.2.1.3): a datagram whose source is a broadcast, 0.0.0.0, multicast, class E or loopback is dropped and
+//   counted in framesBadSource, before any protocol sees it. A datagram is then accepted for our address, for the limited broadcast 255.255.255.255,
+//   and for the directed broadcast of our subnet. A fragment, a datagram with MF set or a non-zero offset (RFC 791 section 3.2), is dropped and counted.
 //   The datagram then goes to the one dispatch point, DispatchIpv4, by its protocol. ICMP is handled; UDP, TCP and every other protocol are
 //   counted as unsupported and not answered. Stage 1b-2 adds UDP to DispatchIpv4 and ICMP Port Unreachable beside it.
 // - ICMP (RFC 792, RFC 1122 section 3.2.2.6): an Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our
-//   address to the requester. A request to a broadcast address is not answered: RFC 1122 section 3.2.2.6 lets a host ignore it, and answering
+//   address to the frame's source MAC, at once. A reply never waits for ARP and never takes a pending slot, and it adds no cache entry (see
+//   SendEchoReply). A request from a broadcast or multicast source MAC is not answered. A request to a broadcast address is not answered: RFC 1122 section 3.2.2.6 lets a host ignore it, and answering
 //   would let one request draw a reply from every host on the subnet. Other ICMP types, the Echo Reply included, are counted and ignored in this
 //   stage; there is no ping client yet to take a reply.
 //
@@ -79,6 +81,7 @@ struct InterfaceStatistics {
 	uint32 framesBadChecksum = 0U;
 	uint32 framesFragment = 0U;
 	uint32 framesUnsupported = 0U;
+	uint32 framesBadSource = 0U;
 	uint32 arpRequestsSent = 0U;
 	uint32 arpRepliesSent = 0U;
 	uint32 arpRequestsReceived = 0U;
@@ -257,19 +260,12 @@ protected:
 	// header in front of that, with the padding after. The routing is that of SendIpv4(). Returns ok when the frame was sent or queued for its
 	// ARP reply, or the status that refused it.
 	ResultStatus SendIpv4InPlace(Ipv4Address destination, uint8 protocol, std::size_t payloadLength) {
-		if (!hasAddress) {
-			return ResultStatus::notReady;
+		ResultStatus checked = CheckIpv4Payload(payloadLength);
+		if (checked != ResultStatus::ok) {
+			return checked;
 		}
 
 		std::size_t datagramLength = Ipv4Packet::minimumHeaderSize + payloadLength;
-		if (datagramLength > link.GetMtu()) {
-			return ResultStatus::messageTooLong;
-		}
-
-		if (ipPayloadOffset + payloadLength > frameBuffer.size()) {
-			return ResultStatus::bufferOverflow;
-		}
-
 		bool broadcast = IsBroadcastAddress(destination);
 		Ipv4Address nextHop = destination;
 		if (!broadcast && !SameNetwork(destination, address, netmask)) {
@@ -280,16 +276,9 @@ protected:
 			nextHop = gateway;
 		}
 
-		Ipv4Packet datagram;
-		datagram.identification = NextIdentification();
-		datagram.dontFragment = true;
-		datagram.timeToLive = defaultTimeToLive;
-		datagram.protocol = protocol;
-		datagram.source = address;
-		datagram.destination = destination;
-		Result<std::size_t> header = datagram.EncodeHeader(std::span<uint8>(frameBuffer).subspan(EthernetFrame::headerSize), payloadLength);
-		if (header.IsErr()) {
-			return header.Error();
+		ResultStatus header = WriteIpv4Header(destination, protocol, payloadLength);
+		if (header != ResultStatus::ok) {
+			return header;
 		}
 
 		if (broadcast) {
@@ -303,6 +292,61 @@ protected:
 		}
 
 		return QueuePending(nextHop, datagramLength, now);
+	}
+
+
+	// The send path with a known destination MAC: the frame goes to destinationMac at once, with no routing, no ARP and no pending slot. A reply
+	// uses it, to the source MAC of the request. The payload is in IpPayloadArea(), payloadLength bytes long. The routing is not done, so the
+	// destination is only written into the header.
+	ResultStatus SendIpv4ToMac(const MacAddress& destinationMac, Ipv4Address destination, uint8 protocol, std::size_t payloadLength) {
+		ResultStatus checked = CheckIpv4Payload(payloadLength);
+		if (checked != ResultStatus::ok) {
+			return checked;
+		}
+
+		ResultStatus header = WriteIpv4Header(destination, protocol, payloadLength);
+		if (header != ResultStatus::ok) {
+			return header;
+		}
+
+		return TransmitFrame(destinationMac, Ipv4Packet::minimumHeaderSize + payloadLength);
+	}
+
+
+	// The checks of a payload of payloadLength bytes against the state of the interface and the frame buffer: an address is set, the datagram
+	// fits the link's MTU, and the payload fits IpPayloadArea().
+	ResultStatus CheckIpv4Payload(std::size_t payloadLength) const {
+		if (!hasAddress) {
+			return ResultStatus::notReady;
+		}
+
+		if (Ipv4Packet::minimumHeaderSize + payloadLength > link.GetMtu()) {
+			return ResultStatus::messageTooLong;
+		}
+
+		if (ipPayloadOffset + payloadLength > frameBuffer.size()) {
+			return ResultStatus::bufferOverflow;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Writes the IPv4 header of the datagram in front of the payload in IpPayloadArea(), with the fields of the send path. Nothing is sent.
+	ResultStatus WriteIpv4Header(Ipv4Address destination, uint8 protocol, std::size_t payloadLength) {
+		Ipv4Packet datagram;
+		datagram.identification = NextIdentification();
+		datagram.dontFragment = true;
+		datagram.timeToLive = defaultTimeToLive;
+		datagram.protocol = protocol;
+		datagram.source = address;
+		datagram.destination = destination;
+		Result<std::size_t> header = datagram.EncodeHeader(std::span<uint8>(frameBuffer).subspan(EthernetFrame::headerSize), payloadLength);
+		if (header.IsErr()) {
+			return header.Error();
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -340,7 +384,7 @@ private:
 		if (ethernet.etherType == EthernetFrame::etherTypeArp) {
 			HandleArp(ethernet.payload, now);
 		} else if (ethernet.etherType == EthernetFrame::etherTypeIpv4) {
-			HandleIpv4(ethernet.payload);
+			HandleIpv4(ethernet.payload, ethernet.source);
 		} else {
 			CountStatistic(&InterfaceStatistics::framesUnsupported);
 		}
@@ -398,7 +442,8 @@ private:
 	}
 
 
-	void HandleIpv4(std::span<const uint8> payload) {
+	// The IPv4 receive path. The frame's source MAC is kept with the datagram, because a reply goes to it (see SendEchoReply).
+	void HandleIpv4(std::span<const uint8> payload, const MacAddress& sourceMac) {
 		Result<Ipv4Packet> decoded = Ipv4Packet::Decode(payload);
 		if (decoded.IsErr()) {
 			CountDecodeError(decoded.Error());
@@ -406,6 +451,11 @@ private:
 		}
 
 		const Ipv4Packet& datagram = decoded.Value();
+		if (IsBadSourceAddress(datagram.source)) {
+			CountStatistic(&InterfaceStatistics::framesBadSource);
+			return;
+		}
+
 		if (!ReceiveAcceptsDestinationAddress(datagram.destination)) {
 			CountStatistic(&InterfaceStatistics::framesNotForUs);
 			return;
@@ -416,7 +466,22 @@ private:
 			return;
 		}
 
-		DispatchIpv4(datagram);
+		DispatchIpv4(datagram, sourceMac);
+	}
+
+
+	// True for a source address that no received datagram may carry (RFC 1122 section 3.2.1.3): the limited broadcast and the directed
+	// broadcast of our subnet, 0.0.0.0, multicast (224.0.0.0/4), class E (240.0.0.0/4) and loopback (127.0.0.0/8). A datagram that carries one
+	// is dropped before any protocol sees it, so a spoofed broadcast source cannot draw a reply from the whole subnet.
+	// 0.0.0.0 is refused for now. RFC 1122 permits it only for a host that is learning its own address, which is the DHCP client of stage 1c;
+	// that client will accept it here for its own exchange, and no other datagram.
+	bool IsBadSourceAddress(Ipv4Address source) const {
+		if (source.IsZero() || IsBroadcastAddress(source)) {
+			return true;
+		}
+
+		uint8 firstOctet = static_cast<uint8>(ToWord(source) >> 24U);
+		return firstOctet == 127U || (firstOctet & 0xF0U) == 0xE0U || (firstOctet & 0xF0U) == 0xF0U;
 	}
 
 
@@ -426,16 +491,16 @@ private:
 
 
 	// The one dispatch point of the IPv4 protocols. Stage 1b-2 adds UDP here.
-	void DispatchIpv4(const Ipv4Packet& datagram) {
+	void DispatchIpv4(const Ipv4Packet& datagram, const MacAddress& sourceMac) {
 		if (datagram.protocol == protocolIcmp) {
-			HandleIcmp(datagram);
+			HandleIcmp(datagram, sourceMac);
 		} else {
 			CountStatistic(&InterfaceStatistics::framesUnsupported);
 		}
 	}
 
 
-	void HandleIcmp(const Ipv4Packet& datagram) {
+	void HandleIcmp(const Ipv4Packet& datagram, const MacAddress& sourceMac) {
 		Result<IcmpPacket> decoded = IcmpPacket::Decode(datagram.payload);
 		if (decoded.IsErr()) {
 			CountDecodeError(decoded.Error());
@@ -448,13 +513,25 @@ private:
 			return;
 		}
 
-		SendEchoReply(datagram.source, message);
+		// The reply goes to the MAC address the request came from, and that must be a unicast address: a frame from a broadcast or a multicast
+		// source has no one to answer.
+		if (sourceMac == broadcastMac || IsMulticast(sourceMac)) {
+			CountStatistic(&InterfaceStatistics::icmpIgnored);
+			return;
+		}
+
+		SendEchoReply(datagram.source, sourceMac, message);
 	}
 
 
 	// The reply of RFC 1122 section 3.2.2.6: the same identifier, sequence number and data, from our address. The request's data is copied from
 	// the received frame into the IPv4 payload area of frameBuffer, after the echo header, and the header is written in front of it.
-	void SendEchoReply(Ipv4Address destination, const IcmpPacket& request) {
+	//
+	// The reply is sent to the source MAC of the request's frame, at once, with no ARP and no pending slot. Many embedded stacks answer this way.
+	// RFC 826 covers the ARP cache, not the IP packets that teach it, so the reply does not add a cache entry either: the cache is still
+	// filled only by ARP packets. A flood of echo requests from hosts that are not in the cache therefore cannot fill the pending table
+	// that the application's own sends wait in.
+	void SendEchoReply(Ipv4Address destination, const MacAddress& destinationMac, const IcmpPacket& request) {
 		std::span<uint8> area = IpPayloadArea();
 		std::size_t dataOffset = IcmpPacket::echoHeaderSize;
 		if (dataOffset + request.data.size() > area.size()) {
@@ -474,7 +551,7 @@ private:
 			return;
 		}
 
-		if (SendIpv4InPlace(destination, protocolIcmp, size.Value()) == ResultStatus::ok) {
+		if (SendIpv4ToMac(destinationMac, destination, protocolIcmp, size.Value()) == ResultStatus::ok) {
 			CountStatistic(&InterfaceStatistics::echoRepliesSent);
 		}
 	}

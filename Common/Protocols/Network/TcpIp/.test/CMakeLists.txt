@@ -15,7 +15,9 @@ vhal_declared(Test*.cpp
   TestInterfaceAddress.cpp
   TestInterfaceCapture.cpp
   TestInterfaceStatistics.cpp
-  TestHeaderEncoders.cpp)
+  TestHeaderEncoders.cpp
+  TestInterfaceSource.cpp
+  TestInterfaceReplies.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -128,6 +130,24 @@ vhal_test(TestInterfaceCapture.cpp
 
 # The counters of Statistics(): one frame of each kind, each counter checked, and the sizes of the interface with and without them.
 vhal_test(TestInterfaceStatistics.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The source check of the IPv4 receive path: a datagram from a broadcast, 0.0.0.0, multicast, class E or loopback source is dropped and
+# counted, and a unicast source is still answered.
+vhal_test(TestInterfaceSource.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The replies of the interface: an echo reply goes at once to the request's source MAC, with no ARP and no pending slot, and the replies do not
+# displace the sends that wait in the pending table.
+vhal_test(TestInterfaceReplies.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

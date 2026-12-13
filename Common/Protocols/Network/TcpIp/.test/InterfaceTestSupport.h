@@ -136,6 +136,40 @@ inline std::array<uint8, 60> ArpReplyFrame(MacAddress sender, Ipv4Address sender
 }
 
 
+// An echo request as a frame: the ICMP message of EchoRequestMessage() with identifier 0x1234 and sequence 1, in an IPv4 datagram with TTL 64,
+// in an Ethernet frame padded to 60 bytes. The addresses are the caller's, so a test can send from any source.
+inline std::array<uint8, 60> EchoRequestFrame(MacAddress sourceMac, Ipv4Address sourceAddress, MacAddress destinationMac, Ipv4Address destinationAddress) {
+	const std::array<uint8, 8> echoData = { 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68 };
+	TcpIp::IcmpPacket request;
+	request.type = TcpIp::IcmpPacket::typeEchoRequest;
+	request.identifier = 0x1234;
+	request.sequenceNumber = 1;
+	request.data = echoData;
+	std::array<uint8, 16> message{};
+	static_cast<void>(request.Encode(message));
+
+	TcpIp::Ipv4Packet datagram;
+	datagram.identification = 0x1C46;
+	datagram.dontFragment = true;
+	datagram.timeToLive = 64;
+	datagram.protocol = TcpIp::Ipv4Packet::protocolIcmp;
+	datagram.source = sourceAddress;
+	datagram.destination = destinationAddress;
+	datagram.payload = message;
+	std::array<uint8, 36> packet{};
+	static_cast<void>(datagram.Encode(packet));
+
+	TcpIp::EthernetFrame frame;
+	frame.destination = destinationMac;
+	frame.source = sourceMac;
+	frame.etherType = TcpIp::EthernetFrame::etherTypeIpv4;
+	frame.payload = packet;
+	std::array<uint8, 60> bytes{};
+	static_cast<void>(frame.Encode(bytes));
+	return bytes;
+}
+
+
 // Lets each host take its waiting frames, twice, so that an answer to a frame of the first is taken by the second.
 inline void Settle(Host& first, Host& second) {
 	first.Poll();
