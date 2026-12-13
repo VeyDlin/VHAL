@@ -22,6 +22,7 @@ struct BulkTransfer {
 //
 // Transfers may complete in any order the backend reports them, but they are verified strictly in submission order.
 // The pattern is one byte stream, so the check has to see the bytes in the order the device sent them.
+// An IN lane with a consumer hands each verified slot to the consumer instead of checking the pattern.
 class BulkLane {
 private:
 	BulkDirection direction = BulkDirection::In;
@@ -38,6 +39,8 @@ private:
 	std::vector<std::uint8_t> storage;
 	std::vector<std::size_t> slotLength;
 	std::vector<bool> slotDone;
+	void (*consumer)(void* context, const std::uint8_t* data, std::size_t length) = nullptr;
+	void* consumerContext = nullptr;
 
 
 public:
@@ -63,6 +66,11 @@ public:
 
 	// Checks and retires completed slots from the oldest one on; stops at the first slot still in flight.
 	void VerifyCompleted();
+
+
+	// Replaces the pattern check of an IN lane: VerifyCompleted() passes each slot's bytes to the consumer instead.
+	// Without a consumer the lane checks the pattern as before. Only IN lanes call the consumer.
+	void SetConsumer(void (*consumer)(void* context, const std::uint8_t* data, std::size_t length), void* context);
 
 
 	bool IsFinished() const;

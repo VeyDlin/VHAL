@@ -58,4 +58,7 @@ bool SameSerial(const std::string& first, const std::string& second);
 // The message Open returns when it opened no device. A device that was the wanted one and failed is reported as it failed.
 // A wanted serial whose device might be among the unreadable ones is not reported as absent, because that is not known.
 // Otherwise the serial is not attached.
-std::string OpenFailureText(const OpenFailures& failures);
+std::string OpenFailureText(const OpenFailures& failures, const UsbDeviceIdentity& identity);
+
+// The text for a device that is not attached. An empty serial names no serial number.
+std::string DeviceNotAttachedMessage(const UsbDeviceIdentity& identity, const std::string& serial);

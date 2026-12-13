@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "BulkLane.h"
 #include "DeviceSelection.h"
 #include "Text.h"
 
@@ -279,7 +280,11 @@ LibUsbBackend::~LibUsbBackend() {
 }
 
 
-bool LibUsbBackend::Enumerate(std::vector<UsbDeviceInfo>& devices, std::string& error) {
+bool LibUsbBackend::Enumerate(
+	std::vector<UsbDeviceInfo>& devices,
+	const UsbDeviceIdentity& identity,
+	std::string& error)
+{
 	if (!EnsureContext(error)) {
 		return false;
 	}
@@ -298,7 +303,7 @@ bool LibUsbBackend::Enumerate(std::vector<UsbDeviceInfo>& devices, std::string& 
 			continue;
 		}
 
-		if (descriptor.idVendor != BenchProtocol::VendorId || descriptor.idProduct != BenchProtocol::ProductId) {
+		if (descriptor.idVendor != identity.vendorId || descriptor.idProduct != identity.productId) {
 			continue;
 		}
 
@@ -330,8 +335,9 @@ bool LibUsbBackend::Enumerate(std::vector<UsbDeviceInfo>& devices, std::string& 
 }
 
 
-bool LibUsbBackend::Open(const std::string& serial, std::string& error) {
+bool LibUsbBackend::Open(const std::string& serial, const UsbDeviceIdentity& identity, std::string& error) {
 	Close();
+	openedIdentity = identity;
 	if (!EnsureContext(error)) {
 		return false;
 	}
@@ -352,7 +358,7 @@ bool LibUsbBackend::Open(const std::string& serial, std::string& error) {
 			continue;
 		}
 
-		if (descriptor.idVendor != BenchProtocol::VendorId || descriptor.idProduct != BenchProtocol::ProductId) {
+		if (descriptor.idVendor != identity.vendorId || descriptor.idProduct != identity.productId) {
 			continue;
 		}
 
@@ -361,7 +367,7 @@ bool LibUsbBackend::Open(const std::string& serial, std::string& error) {
 		if (result < 0) {
 			// Without an open handle the serial cannot be read, so this device may be the one that was asked for.
 			failures.unreadable++;
-			failures.readError = std::string("cannot open the benchmark device: ") + libusb_error_name(result);
+			failures.readError = std::string("cannot open the device: ") + libusb_error_name(result);
 			continue;
 		}
 
@@ -381,11 +387,11 @@ bool LibUsbBackend::Open(const std::string& serial, std::string& error) {
 			}
 		}
 
-		result = libusb_claim_interface(opened, BenchProtocol::InterfaceNumber);
+		result = libusb_claim_interface(opened, identity.interfaceNumber);
 		if (result < 0) {
 			// Without a claim there is no access to the endpoints; on Windows this usually means WinUSB is not bound.
-			failures.matchError = std::string("cannot claim interface 0: ") + libusb_error_name(result)
-				+ " (on Windows the interface must be bound to WinUSB)";
+			failures.matchError = std::string("cannot claim interface ") + std::to_string(identity.interfaceNumber) + ": "
+				+ libusb_error_name(result) + " (on Windows the interface must be bound to WinUSB)";
 			libusb_close(opened);
 			continue;
 		}
@@ -397,7 +403,7 @@ bool LibUsbBackend::Open(const std::string& serial, std::string& error) {
 	libusb_free_device_list(devices, 1);
 
 	if (!found) {
-		error = OpenFailureText(failures);
+		error = OpenFailureText(failures, identity);
 		return false;
 	}
 
@@ -407,7 +413,7 @@ bool LibUsbBackend::Open(const std::string& serial, std::string& error) {
 
 void LibUsbBackend::Close() {
 	if (handle != nullptr) {
-		libusb_release_interface(handle, BenchProtocol::InterfaceNumber);
+		libusb_release_interface(handle, openedIdentity.interfaceNumber);
 		libusb_close(handle);
 		handle = nullptr;
 	}
@@ -498,7 +504,7 @@ bool LibUsbBackend::Describe(std::string& text, std::string& error) {
 
 
 bool LibUsbBackend::ControlIn(
-	BenchProtocol::Request request,
+	std::uint8_t request,
 	std::uint16_t value,
 	std::span<std::uint8_t> data,
 	std::size_t& received,
@@ -512,9 +518,9 @@ bool LibUsbBackend::ControlIn(
 	int result = libusb_control_transfer(
 		handle,
 		VendorRequestIn,
-		static_cast<std::uint8_t>(request),
+		request,
 		value,
-		BenchProtocol::InterfaceNumber,
+		openedIdentity.interfaceNumber,
 		data.data(),
 		static_cast<std::uint16_t>(data.size()),
 		ControlTimeoutMs);
@@ -528,20 +534,27 @@ bool LibUsbBackend::ControlIn(
 }
 
 
-bool LibUsbBackend::ControlOut(BenchProtocol::Request request, std::uint16_t value, std::string& error) {
+bool LibUsbBackend::ControlOut(
+	std::uint8_t request,
+	std::uint16_t value,
+	std::span<const std::uint8_t> data,
+	std::string& error)
+{
 	if (handle == nullptr) {
 		error = "the device is not open";
 		return false;
 	}
 
+	// libusb takes the data stage as a non-const buffer, so the bytes are copied into one.
+	std::vector<std::uint8_t> buffer(data.begin(), data.end());
 	int result = libusb_control_transfer(
 		handle,
 		VendorRequestOut,
-		static_cast<std::uint8_t>(request),
+		request,
 		value,
-		BenchProtocol::InterfaceNumber,
-		nullptr,
-		0,
+		openedIdentity.interfaceNumber,
+		buffer.data(),
+		static_cast<std::uint16_t>(buffer.size()),
 		ControlTimeoutMs);
 	if (result < 0) {
 		error = std::string("control request failed: ") + libusb_error_name(result);
@@ -564,7 +577,7 @@ bool LibUsbBackend::DrainBulkIn(std::string& error) {
 		int actual = 0;
 		int result = libusb_bulk_transfer(
 			handle,
-			BenchProtocol::BulkInAddress,
+			openedIdentity.bulkInAddress,
 			buffer.data(),
 			static_cast<int>(buffer.size()),
 			&actual,
@@ -596,8 +609,8 @@ bool LibUsbBackend::RunBulk(BulkLane* inLane, BulkLane* outLane, std::string& er
 	LibUsbRun run;
 	std::vector<LibUsbBinding> bindings;
 	bindings.reserve(2);
-	AddBinding(bindings, inLane, BenchProtocol::BulkInAddress, run);
-	AddBinding(bindings, outLane, BenchProtocol::BulkOutAddress, run);
+	AddBinding(bindings, inLane, openedIdentity.bulkInAddress, run);
+	AddBinding(bindings, outLane, openedIdentity.bulkOutAddress, run);
 
 	timeval eventTimeout {};
 	eventTimeout.tv_sec = 0;

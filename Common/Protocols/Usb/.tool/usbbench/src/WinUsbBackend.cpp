@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "BulkLane.h"
 #include "DeviceSelection.h"
 #include "Options.h"
 #include "Text.h"
@@ -216,12 +217,12 @@ bool ReadInterfacePath(HDEVINFO deviceInfo, SP_DEVICE_INTERFACE_DATA& interfaceD
 }
 
 
-// Device paths of every interface with the benchmark GUID and IDs, in SetupAPI order.
-bool FindDevicePaths(std::vector<std::wstring>& paths, std::string& error) {
+// Device paths of every interface with the identity's GUID and IDs, in SetupAPI order.
+bool FindDevicePaths(std::vector<std::wstring>& paths, const UsbDeviceIdentity& identity, std::string& error) {
 	GUID interfaceGuid {};
-	std::wstring guidText = WidenAscii(BenchProtocol::InterfaceGuid);
+	std::wstring guidText = WidenAscii(identity.interfaceGuid);
 	if (CLSIDFromString(guidText.c_str(), &interfaceGuid) != S_OK) {
-		error = "BenchProtocol::InterfaceGuid is not a valid GUID";
+		error = "the interface GUID is not valid";
 		return false;
 	}
 
@@ -231,8 +232,8 @@ bool FindDevicePaths(std::vector<std::wstring>& paths, std::string& error) {
 		idFilter,
 		sizeof(idFilter) / sizeof(idFilter[0]),
 		L"vid_%04x&pid_%04x",
-		static_cast<unsigned int>(BenchProtocol::VendorId),
-		static_cast<unsigned int>(BenchProtocol::ProductId));
+		static_cast<unsigned int>(identity.vendorId),
+		static_cast<unsigned int>(identity.productId));
 
 	ScopedDeviceInfo deviceInfo(SetupDiGetClassDevsW(&interfaceGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE));
 	if (!deviceInfo.IsValid()) {
@@ -292,11 +293,11 @@ bool OpenPath(const std::wstring& path, HANDLE& device, WINUSB_INTERFACE_HANDLE&
 		FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
 		nullptr);
 	if (device == INVALID_HANDLE_VALUE) {
-		error = "cannot open the benchmark device: " + FormatWindowsError(GetLastError());
+		error = "cannot open the device: " + FormatWindowsError(GetLastError());
 		return false;
 	}
 
-	// The first interface of the device is the benchmark interface (BenchProtocol::InterfaceNumber 0).
+	// WinUSB opens the first interface of the device, so the identity's interface must be that one (see Open).
 	interfaceHandle = nullptr;
 	if (!WinUsb_Initialize(device, &interfaceHandle)) {
 		error = "WinUsb_Initialize failed: " + FormatWindowsError(GetLastError());
@@ -317,7 +318,7 @@ bool OpenPath(const std::wstring& path, HANDLE& device, WINUSB_INTERFACE_HANDLE&
 }
 
 
-// The English (US) language ID. The benchmark firmware has one language, and libusb's ASCII string helper uses the same.
+// The English (US) language ID. The device firmware has one language, and libusb's ASCII string helper uses the same.
 constexpr USHORT EnglishLanguageId = 0x0409;
 
 
@@ -378,10 +379,10 @@ bool ReadSerial(WINUSB_INTERFACE_HANDLE interfaceHandle, std::string& serial, st
 // Pipe policies of the bulk endpoints. RAW_IO hands requests straight to the host controller, which is what keeps the
 // throughput up; every request length must then be a multiple of the packet size, which usbbench checks first. The
 // control pipe's timeout is set in OpenPath, before any descriptor read.
-bool ConfigurePipes(WINUSB_INTERFACE_HANDLE interfaceHandle, std::string& error) {
+bool ConfigurePipes(WINUSB_INTERFACE_HANDLE interfaceHandle, const UsbDeviceIdentity& identity, std::string& error) {
 	const std::uint8_t endpoints[2] = {
-		BenchProtocol::BulkInAddress,
-		BenchProtocol::BulkOutAddress
+		identity.bulkInAddress,
+		identity.bulkOutAddress
 	};
 	UCHAR rawIo = 1;
 	UCHAR autoClearStall = 1;
@@ -638,9 +639,13 @@ WinUsbBackend::~WinUsbBackend() {
 }
 
 
-bool WinUsbBackend::Enumerate(std::vector<UsbDeviceInfo>& devices, std::string& error) {
+bool WinUsbBackend::Enumerate(
+	std::vector<UsbDeviceInfo>& devices,
+	const UsbDeviceIdentity& identity,
+	std::string& error)
+{
 	std::vector<std::wstring> paths;
-	if (!FindDevicePaths(paths, error)) {
+	if (!FindDevicePaths(paths, identity, error)) {
 		return false;
 	}
 
@@ -666,11 +671,19 @@ bool WinUsbBackend::Enumerate(std::vector<UsbDeviceInfo>& devices, std::string& 
 }
 
 
-bool WinUsbBackend::Open(const std::string& serial, std::string& error) {
+bool WinUsbBackend::Open(const std::string& serial, const UsbDeviceIdentity& identity, std::string& error) {
 	Close();
+	openedIdentity = identity;
+
+	// The device is opened through its first interface, so any other interface number would talk to the wrong one.
+	if (identity.interfaceNumber != 0) {
+		error = "the WinUSB backend opens the first interface only (interface 0), not interface "
+			+ std::to_string(identity.interfaceNumber);
+		return false;
+	}
 
 	std::vector<std::wstring> paths;
-	if (!FindDevicePaths(paths, error)) {
+	if (!FindDevicePaths(paths, identity, error)) {
 		return false;
 	}
 
@@ -702,7 +715,7 @@ bool WinUsbBackend::Open(const std::string& serial, std::string& error) {
 			}
 		}
 
-		if (!ConfigurePipes(interfaceHandle, error)) {
+		if (!ConfigurePipes(interfaceHandle, identity, error)) {
 			Close();
 			return false;
 		}
@@ -710,7 +723,7 @@ bool WinUsbBackend::Open(const std::string& serial, std::string& error) {
 		return true;
 	}
 
-	error = OpenFailureText(failures);
+	error = OpenFailureText(failures, identity);
 	return false;
 }
 
@@ -792,7 +805,7 @@ bool WinUsbBackend::Describe(std::string& text, std::string& error) {
 
 
 bool WinUsbBackend::ControlIn(
-	BenchProtocol::Request request,
+	std::uint8_t request,
 	std::uint16_t value,
 	std::span<std::uint8_t> data,
 	std::size_t& received,
@@ -805,9 +818,9 @@ bool WinUsbBackend::ControlIn(
 
 	WINUSB_SETUP_PACKET setup {};
 	setup.RequestType = VendorRequestIn;
-	setup.Request = static_cast<UCHAR>(request);
+	setup.Request = request;
 	setup.Value = value;
-	setup.Index = BenchProtocol::InterfaceNumber;
+	setup.Index = openedIdentity.interfaceNumber;
 	setup.Length = static_cast<USHORT>(data.size());
 
 	ULONG transferred = 0;
@@ -821,21 +834,29 @@ bool WinUsbBackend::ControlIn(
 }
 
 
-bool WinUsbBackend::ControlOut(BenchProtocol::Request request, std::uint16_t value, std::string& error) {
+bool WinUsbBackend::ControlOut(
+	std::uint8_t request,
+	std::uint16_t value,
+	std::span<const std::uint8_t> data,
+	std::string& error)
+{
 	if (interfaceHandle == nullptr) {
 		error = "the device is not open";
 		return false;
 	}
 
+	// WinUSB takes the data stage as a non-const buffer, so the bytes are copied into one.
+	std::vector<std::uint8_t> buffer(data.begin(), data.end());
+	ULONG length = static_cast<ULONG>(buffer.size());
 	WINUSB_SETUP_PACKET setup {};
 	setup.RequestType = VendorRequestOut;
-	setup.Request = static_cast<UCHAR>(request);
+	setup.Request = request;
 	setup.Value = value;
-	setup.Index = BenchProtocol::InterfaceNumber;
-	setup.Length = 0;
+	setup.Index = openedIdentity.interfaceNumber;
+	setup.Length = static_cast<USHORT>(length);
 
 	ULONG transferred = 0;
-	if (!WinUsb_ControlTransfer(interfaceHandle, setup, nullptr, 0, &transferred, nullptr)) {
+	if (!WinUsb_ControlTransfer(interfaceHandle, setup, buffer.data(), length, &transferred, nullptr)) {
 		error = "control request failed: " + FormatWindowsError(GetLastError());
 		return false;
 	}
@@ -868,7 +889,7 @@ bool WinUsbBackend::DrainBulkIn(std::string& error) {
 
 		BOOL started = WinUsb_ReadPipe(
 			interfaceHandle,
-			BenchProtocol::BulkInAddress,
+			openedIdentity.bulkInAddress,
 			buffer.data(),
 			static_cast<ULONG>(buffer.size()),
 			nullptr,
@@ -882,7 +903,7 @@ bool WinUsbBackend::DrainBulkIn(std::string& error) {
 			DWORD waitResult = WaitForSingleObject(event.Get(), DrainQuietMs);
 			if (waitResult == WAIT_TIMEOUT) {
 				// Quiet: abort the read that waits for data. It must end before the event and the OVERLAPPED go away.
-				WinUsb_AbortPipe(interfaceHandle, BenchProtocol::BulkInAddress);
+				WinUsb_AbortPipe(interfaceHandle, openedIdentity.bulkInAddress);
 				if (WaitForSingleObject(event.Get(), AbortWaitMs) != WAIT_OBJECT_0) {
 					StopWithPendingRequest("the drain read");
 				}
@@ -895,7 +916,7 @@ bool WinUsbBackend::DrainBulkIn(std::string& error) {
 			if (waitResult != WAIT_OBJECT_0) {
 				// Read the error of this wait before anything else: the abort below replaces the last error.
 				DWORD waitError = GetLastError();
-				WinUsb_AbortPipe(interfaceHandle, BenchProtocol::BulkInAddress);
+				WinUsb_AbortPipe(interfaceHandle, openedIdentity.bulkInAddress);
 				if (WaitForSingleObject(event.Get(), AbortWaitMs) != WAIT_OBJECT_0) {
 					StopWithPendingRequest("the drain read");
 				}
@@ -930,7 +951,7 @@ bool WinUsbBackend::RunBulk(BulkLane* inLane, BulkLane* outLane, std::string& er
 	WinUsbLane outState;
 	std::vector<WinUsbLane*> lanes;
 	if (inLane != nullptr) {
-		if (!PrepareLane(inState, inLane, BenchProtocol::BulkInAddress, true, error)) {
+		if (!PrepareLane(inState, inLane, openedIdentity.bulkInAddress, true, error)) {
 			return false;
 		}
 
@@ -938,7 +959,7 @@ bool WinUsbBackend::RunBulk(BulkLane* inLane, BulkLane* outLane, std::string& er
 	}
 
 	if (outLane != nullptr) {
-		if (!PrepareLane(outState, outLane, BenchProtocol::BulkOutAddress, false, error)) {
+		if (!PrepareLane(outState, outLane, openedIdentity.bulkOutAddress, false, error)) {
 			return false;
 		}
 

@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "BenchDevice.h"
 #include "BenchProtocol.h"
 #include "BulkLane.h"
 #include "DeviceSelection.h"
@@ -67,7 +68,7 @@ std::uint64_t ReadLittleEndian(const std::uint8_t* data, std::size_t size) {
 bool ReadCounters(IUsbBackend& backend, DeviceCounters& counters, std::string& error) {
 	std::array<std::uint8_t, BenchProtocol::CountersSize> bytes {};
 	std::size_t received = 0;
-	if (!backend.ControlIn(BenchProtocol::Request::GetCounters, 0, bytes, received, error)) {
+	if (!BenchControlIn(backend, BenchProtocol::Request::GetCounters, 0, bytes, received, error)) {
 		return false;
 	}
 
@@ -94,7 +95,7 @@ bool ReadCounters(IUsbBackend& backend, DeviceCounters& counters, std::string& e
 bool ReadFlashStatus(IUsbBackend& backend, BenchProtocol::FlashStatus& status, std::string& error) {
 	std::array<std::uint8_t, BenchProtocol::FlashStatusSize> bytes {};
 	std::size_t received = 0;
-	if (!backend.ControlIn(BenchProtocol::Request::GetFlashStatus, 0, bytes, received, error)) {
+	if (!BenchControlIn(backend, BenchProtocol::Request::GetFlashStatus, 0, bytes, received, error)) {
 		return false;
 	}
 
@@ -201,7 +202,7 @@ bool PrepareDevice(
 	std::string& error)
 {
 	std::uint16_t idle = static_cast<std::uint16_t>(BenchProtocol::Mode::Idle);
-	if (!backend.ControlOut(BenchProtocol::Request::SetMode, idle, error)) {
+	if (!BenchControlOut(backend, BenchProtocol::Request::SetMode, idle, error)) {
 		return false;
 	}
 
@@ -211,12 +212,12 @@ bool PrepareDevice(
 
 	// Without --source nothing is sent, and the device keeps the source it has.
 	if (source.has_value()) {
-		if (!backend.ControlOut(BenchProtocol::Request::SelectSource, SourceValue(source.value()), error)) {
+		if (!BenchControlOut(backend, BenchProtocol::Request::SelectSource, SourceValue(source.value()), error)) {
 			return false;
 		}
 	}
 
-	return backend.ControlOut(BenchProtocol::Request::SetMode, static_cast<std::uint16_t>(mode), error);
+	return BenchControlOut(backend, BenchProtocol::Request::SetMode, static_cast<std::uint16_t>(mode), error);
 }
 
 
@@ -282,7 +283,7 @@ std::string RateCell(bool used, double megabytesPerSecond) {
 
 int RunInfo(IUsbBackend& backend, const std::string& serial) {
 	std::string error;
-	if (!backend.Open(serial, error)) {
+	if (!backend.Open(serial, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
@@ -302,7 +303,7 @@ int RunInfo(IUsbBackend& backend, const std::string& serial) {
 
 int RunCounters(IUsbBackend& backend, const std::string& serial) {
 	std::string error;
-	if (!backend.Open(serial, error)) {
+	if (!backend.Open(serial, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
@@ -325,7 +326,7 @@ int RunCounters(IUsbBackend& backend, const std::string& serial) {
 int RunList(const Options& options, IUsbBackend& backend) {
 	std::vector<UsbDeviceInfo> devices;
 	std::string error;
-	if (!backend.Enumerate(devices, error)) {
+	if (!backend.Enumerate(devices, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
@@ -355,7 +356,7 @@ int RunList(const Options& options, IUsbBackend& backend) {
 bool ChooseDevice(IUsbBackend& backend, const Options& options, std::string& serial, int& exitCode) {
 	std::vector<UsbDeviceInfo> devices;
 	std::string error;
-	if (!backend.Enumerate(devices, error)) {
+	if (!backend.Enumerate(devices, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		exitCode = ExitDevice;
 		return false;
@@ -395,12 +396,12 @@ bool ChooseDevice(IUsbBackend& backend, const Options& options, std::string& ser
 // filled length changes. Idle is kept polling: the device runs the job in its main loop, so the first status can be Idle.
 int RunFillFlash(IUsbBackend& backend, const Options& options, const std::string& serial) {
 	std::string error;
-	if (!backend.Open(serial, error)) {
+	if (!backend.Open(serial, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
 
-	if (!backend.ControlOut(BenchProtocol::Request::FillFlash, FlashBlocksValue(options.bytes), error)) {
+	if (!BenchControlOut(backend, BenchProtocol::Request::FillFlash, FlashBlocksValue(options.bytes), error)) {
 		backend.Close();
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
@@ -481,12 +482,12 @@ int RunFillFlash(IUsbBackend& backend, const Options& options, const std::string
 // Selects the source for the next bulk IN stream. The source is kept by the device until it is changed again.
 int RunSelectSource(IUsbBackend& backend, const Options& options, const std::string& serial) {
 	std::string error;
-	if (!backend.Open(serial, error)) {
+	if (!backend.Open(serial, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
 
-	bool selected = backend.ControlOut(BenchProtocol::Request::SelectSource, SourceValue(options.source.value()), error);
+	bool selected = BenchControlOut(backend, BenchProtocol::Request::SelectSource, SourceValue(options.source.value()), error);
 	backend.Close();
 	if (!selected) {
 		std::printf("%s\n", error.c_str());
@@ -500,7 +501,7 @@ int RunSelectSource(IUsbBackend& backend, const Options& options, const std::str
 
 int RunReconnect(IUsbBackend& backend, const Options& options, const std::string& serial) {
 	std::string error;
-	if (!backend.Open(serial, error)) {
+	if (!backend.Open(serial, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
@@ -508,7 +509,7 @@ int RunReconnect(IUsbBackend& backend, const Options& options, const std::string
 	const std::chrono::steady_clock::time_point requestTime = std::chrono::steady_clock::now();
 	const std::chrono::steady_clock::time_point deadline =
 		requestTime + std::chrono::milliseconds(options.reconnectMs + ReconnectGraceMs);
-	bool requested = backend.ControlOut(BenchProtocol::Request::Reconnect, static_cast<std::uint16_t>(options.reconnectMs), error);
+	bool requested = BenchControlOut(backend, BenchProtocol::Request::Reconnect, static_cast<std::uint16_t>(options.reconnectMs), error);
 	backend.Close();
 	if (!requested) {
 		std::printf("%s\n", error.c_str());
@@ -519,7 +520,7 @@ int RunReconnect(IUsbBackend& backend, const Options& options, const std::string
 	bool gone = false;
 	while (std::chrono::steady_clock::now() < deadline) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(ReconnectPollMs));
-		if (!backend.Open(serial, error)) {
+		if (!backend.Open(serial, BenchIdentity(), error)) {
 			gone = true;
 			break;
 		}
@@ -534,7 +535,7 @@ int RunReconnect(IUsbBackend& backend, const Options& options, const std::string
 
 	bool back = false;
 	while (std::chrono::steady_clock::now() < deadline) {
-		if (backend.Open(serial, error)) {
+		if (backend.Open(serial, BenchIdentity(), error)) {
 			back = true;
 			break;
 		}
@@ -703,7 +704,7 @@ void RunOneTransfer(IUsbBackend& backend, const Options& options, TransferReport
 
 int RunTransfer(IUsbBackend& backend, const Options& options, const std::string& serial) {
 	std::string error;
-	if (!backend.Open(serial, error)) {
+	if (!backend.Open(serial, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
@@ -735,7 +736,7 @@ void RunGatedTransfer(IUsbBackend& backend, const Options& options, TransferRepo
 int RunAllDevices(const Options& options, IUsbBackend& probe) {
 	std::vector<UsbDeviceInfo> devices;
 	std::string error;
-	if (!probe.Enumerate(devices, error)) {
+	if (!probe.Enumerate(devices, BenchIdentity(), error)) {
 		std::printf("%s\n", error.c_str());
 		return ExitDevice;
 	}
@@ -763,7 +764,7 @@ int RunAllDevices(const Options& options, IUsbBackend& probe) {
 			return ExitUsage;
 		}
 
-		if (!backend->Open(device.serial, error)) {
+		if (!backend->Open(device.serial, BenchIdentity(), error)) {
 			std::printf("device %s: %s\n", device.serial.c_str(), error.c_str());
 			return ExitDevice;
 		}
