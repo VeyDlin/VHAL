@@ -33,7 +33,9 @@ set(tcpipSizeRows
   "ConfigInterfaceCore|Interface core: SetAddress, Poll with ARP and an echo request, SendIpv4"
   "ConfigInterfaceStatistics|Interface with Statistics(): the core and the 16 counters"
   "ConfigInterfaceUdp|Interface with Udp(4): the core, and the socket calls of open, send, receive and close"
-  "ConfigInterfaceUdpStatistics|Interface with Udp(4) and Statistics(): the Udp row, the 16 counters and the 6 UDP counters")
+  "ConfigInterfaceUdpStatistics|Interface with Udp(4) and Statistics(): the Udp row, the 16 counters and the 6 UDP counters"
+  "ConfigDnsCore|Interface with Udp(2) and a DnsClient without a cache: the client's start, poll, literal and answer"
+  "ConfigDnsCache|Interface with Udp(2) and a DnsClient with a 4-entry cache: the DnsCore row with the cache")
 
 # The text and RAM limits in bytes of cost, for each row and CPU. A row over its limit fails the script.
 set(tcpipLimitText_ConfigInterfaceCore_cortex-m4 3746)
@@ -48,6 +50,14 @@ set(tcpipLimitText_ConfigInterfaceUdp_cortex-m4 5054)
 set(tcpipLimitRam_ConfigInterfaceUdp_cortex-m4 9364)
 set(tcpipLimitText_ConfigInterfaceUdp_cortex-m0plus 5426)
 set(tcpipLimitRam_ConfigInterfaceUdp_cortex-m0plus 9364)
+set(tcpipLimitText_ConfigDnsCore_cortex-m4 7662)
+set(tcpipLimitRam_ConfigDnsCore_cortex-m4 7360)
+set(tcpipLimitText_ConfigDnsCore_cortex-m0plus 8306)
+set(tcpipLimitRam_ConfigDnsCore_cortex-m0plus 7360)
+set(tcpipLimitText_ConfigDnsCache_cortex-m4 7966)
+set(tcpipLimitRam_ConfigDnsCache_cortex-m4 7680)
+set(tcpipLimitText_ConfigDnsCache_cortex-m0plus 8690)
+set(tcpipLimitRam_ConfigDnsCache_cortex-m0plus 7680)
 set(tcpipLimitText_ConfigInterfaceUdpStatistics_cortex-m4 5410)
 set(tcpipLimitRam_ConfigInterfaceUdpStatistics_cortex-m4 9452)
 set(tcpipLimitText_ConfigInterfaceUdpStatistics_cortex-m0plus 5742)
