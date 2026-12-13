@@ -246,7 +246,7 @@ Json::Type type = parser.GetValueType();
 |---------------------|---------------------------|
 | `Type::STRING`      | `"`                       |
 | `Type::OBJECT`      | `{`                       |
-| `Type::ARRAY`       | `[`                       |
+| `Type::ARray`       | `[`                       |
 | `Type::BOOLEAN`     | `t` or `f`                |
 | `Type::NUMBER`      | `0`-`9` or `-`            |
 | `Type::NULL_TYPE`   | `n` or unrecognized       |
@@ -393,7 +393,7 @@ Nesting depth is not limited by recursion: the skipping code is iterative, so de
 | Value        | Meaning         |
 |--------------|-----------------|
 | `OBJECT`     | JSON object `{}`|
-| `ARRAY`      | JSON array `[]` |
+| `ARray`      | JSON array `[]` |
 | `STRING`     | Quoted string   |
 | `NUMBER`     | Numeric literal |
 | `BOOLEAN`    | `true`/`false`  |

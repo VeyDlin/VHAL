@@ -4,13 +4,13 @@ The [COMP adapter](../../../COMPAdapter.md) on the STM32G0 comparators. COMP1 an
 
 Header: `#include <Adapter/Port/STM32/G0/CompAdapterG0.h>`
 
-Class: `CompAdapterG0`. Alias: `ACOMP`. The constructor takes the comparator: `ACOMP comp1 = { COMP1 };`.
+Class: `CompAdapterG0`. Alias: `AComp`. The constructor takes the comparator: `AComp comp1 = { COMP1 };`.
 
 Enabled by `#define VHAL_STM32_G0_COMP`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port.
 
 ## Chips Without a Comparator
 
-The whole class is guarded by the CMSIS define `COMP1`. The STM32G030, G031, G041, G050, G070 and G0B0 have no comparator, and the header compiles to nothing for them. The class and the alias `ACOMP` do not exist on those chips.
+The whole class is guarded by the CMSIS define `COMP1`. The STM32G030, G031, G041, G050, G070 and G0B0 have no comparator, and the header compiles to nothing for them. The class and the alias `AComp` do not exist on those chips.
 
 ## SYSCFG Clock
 

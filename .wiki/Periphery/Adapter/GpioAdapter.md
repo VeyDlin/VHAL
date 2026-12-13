@@ -119,7 +119,7 @@ Replace `onInterrupt` while its interrupt may run with its setter: `SetOnInterru
 
 ## ESP32 Port
 
-`AGPIO` is `GpioAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/GpioAdapterESP.h`). `PortType` is `void`, so the pin is given as a number:
+`AGpio` is `GpioAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/GpioAdapterESP.h`). `PortType` is `void`, so the pin is given as a number:
 
 ```cpp
 AGpio(uint8 gpioPin, bool gpioInversion = false);
@@ -129,9 +129,9 @@ AGpio(uint8 gpioPin, bool gpioInversion = false);
 - `Mode::Alternate`, `Mode::AlternateOpenDrain` and the `Mode::Event*` modes return `ResultStatus::notSupported`.
 - The three interrupt modes (`InterruptRising`, `InterruptFalling`, `InterruptRisingFalling`) register a handler through the shared ESP-IDF GPIO ISR service, which is installed on first use. `onInterrupt` runs in interrupt context.
 - `interruptPeripheryInitialization` is optional on ESP32. When it is not set, initialization succeeds without calling it.
-- A copied `AGPIO` does not take over the interrupt handler of the original. The copy starts without an attached interrupt; assignment detaches the interrupt of the target before copying.
+- A copied `AGpio` does not take over the interrupt handler of the original. The copy starts without an attached interrupt; assignment detaches the interrupt of the target before copying.
 - `Deinitialization()` calls `gpio_reset_pin()` for this pin only, which the ESP-IDF header documents as the GPIO function with input and output disabled, the interrupt off and the pull-up on. So a pin released this way floats up, not down. The call also clears the system reservation of the pin (`esp_gpio_revoke()`), so release only a pin the application owns. It then detaches the pin's interrupt handler. The ISR service stays installed, because other pins may use it. A failed reset returns `error` and changes nothing.
-- The destructor detaches the interrupt handler only and leaves the pin configured, so a temporary `AGPIO` keeps its pin's mode. Call `Deinitialization()` to give the pin back.
+- The destructor detaches the interrupt handler only and leaves the pin configured, so a temporary `AGpio` keeps its pin's mode. Call `Deinitialization()` to give the pin back.
 
 Button interrupt:
 
@@ -150,7 +150,7 @@ button.onInterrupt = [](bool state) {
 
 ## STM32 Ports
 
-`AGPIO` is `GpioAdapterF4`, `GpioAdapterG0` or `GpioAdapterG4`, with `PortType` = `GPIO_TypeDef`.
+`AGpio` is `GpioAdapterF4`, `GpioAdapterG0` or `GpioAdapterG4`, with `PortType` = `GPIO_TypeDef`.
 
 Interrupt and event modes configure the EXTI line of the pin in `SetParameters()`:
 

@@ -4,7 +4,7 @@ The [USB device adapter](../../../USBDeviceAdapter.md) on the STM32G431, G441 an
 
 Header: `#include <Adapter/Port/STM32/G4/UsbDeviceAdapterG4.h>`
 
-Class: `UsbDeviceAdapterG4`. Alias: `AUSB`. The constructor takes the peripheral handle, which defaults to `USB`.
+Class: `UsbDeviceAdapterG4`. Alias: `AUsb`. The constructor takes the peripheral handle, which defaults to `USB`.
 
 Enabled by `#define VHAL_STM32_G4_USB`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port. The port uses the G4 CMSIS device definitions (`USB`, `RCC`, `USB_PMAADDR`), which must be included before this header, as `Adapter.h` does.
 

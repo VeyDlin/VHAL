@@ -7,7 +7,7 @@ template<typename Uart, std::size_t TxBytes = 64, std::size_t MaxPacketBytes = 6
 class UartLink;
 ```
 
-`Uart` is the port class: `AUART` on the G431 (`UartAdapterG4`, on USART1), or `UartAdapterESP` on the ESP32, or any class derived from
+`Uart` is the port class: `AUart` on the G431 (`UartAdapterG4`, on USART1), or `UartAdapterESP` on the ESP32, or any class derived from
 the `UartAdapter<Handle>` base with the same members. `TxBytes` is the size of the link's transmit buffer. `MaxPacketBytes` is the
 largest packet of the link, which sets the stack's buffer for a packet of the framing above it (the packet is the payload and the
 headers of the layers, not the framing bytes).
@@ -92,7 +92,7 @@ come.
 
 ## Snippet
 
-The snippet is compiled in `TestVubLinkWiki.cpp`, where the test gives `AUART` the fake port and `USART1` a null handle, since the G4
+The snippet is compiled in `TestVubLinkWiki.cpp`, where the test gives `AUart` the fake port and `USART1` a null handle, since the G4
 vendor headers are not in the host tree. On the G431 they are the real names.
 
 ```cpp

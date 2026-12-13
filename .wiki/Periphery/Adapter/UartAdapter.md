@@ -114,7 +114,7 @@ Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(
 
 ## ESP32 Port
 
-`AUART` is `UartAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/UartAdapterESP.h`), built on the ESP-IDF UART driver. `HandleType` is `void`.
+`AUart` is `UartAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/UartAdapterESP.h`), built on the ESP-IDF UART driver. `HandleType` is `void`.
 
 ```cpp
 AUart(uart_port_t uartPort, int tx, int rx, int rts = UART_PIN_NO_CHANGE, int cts = UART_PIN_NO_CHANGE, uint32 bufSize = 1024);
@@ -139,7 +139,7 @@ AUart(uart_port_t uartPort, int tx, int rx, int rts = UART_PIN_NO_CHANGE, int ct
 
 ## STM32 Ports
 
-`AUART` is `UartAdapterF4`, `UartAdapterG0` or `UartAdapterG4`, with `HandleType` = `USART_TypeDef`.
+`AUart` is `UartAdapterF4`, `UartAdapterG0` or `UartAdapterG4`, with `HandleType` = `USART_TypeDef`.
 
 - `SetParameters()` waits for the transmitter (TEACK) and the receiver (REACK) that the `mode` enables, up to `SetTimeout()`, and returns `timeout` when one does not come. A receive-only port waits for REACK alone.
 - Continuous TX (`SetContinuousAsyncTxMode(true)`) returns `notSupported`. Continuous RX is supported.

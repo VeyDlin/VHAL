@@ -40,7 +40,7 @@ void CheckDecode() {
 
 
 void CheckInitSequence() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	MPU6886 imu(bus);
 	ResultStatus status = imu.Init();
@@ -61,7 +61,7 @@ void CheckInitSequence() {
 
 
 void CheckReadScaled() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	MPU6886 imu(bus);
 	imu.Init();
@@ -82,7 +82,7 @@ void CheckReadScaled() {
 
 
 void CheckWrongWhoAmI() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x70;
 	MPU6886 imu(bus);
 	VHAL_CHECK(imu.Init() == ResultStatus::notRecognized);
@@ -90,7 +90,7 @@ void CheckWrongWhoAmI() {
 
 
 void CheckReadbackMismatch() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	bus.droppedWriteReg = 0x1A;
 	MPU6886 imu(bus);
@@ -99,7 +99,7 @@ void CheckReadbackMismatch() {
 
 
 void CheckGyroBias() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	MPU6886 imu(bus);
 	imu.Init();
@@ -117,7 +117,7 @@ void CheckGyroBias() {
 
 
 void CheckGyroBiasRejectsMotion() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	bus.swingGyroX = true;
 	MPU6886 imu(bus);
@@ -131,7 +131,7 @@ void CheckGyroBiasRejectsMotion() {
 
 // FIFO: three frames in the FIFO are decoded in order and removed; the write sequence of the start is checked too.
 void CheckFifoDrain() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	MPU6886 imu(bus);
 	imu.Init();
@@ -169,7 +169,7 @@ void CheckFifoDrain() {
 
 
 void CheckSleep() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	MPU6886 imu(bus);
 	VHAL_CHECK(imu.Sleep() == ResultStatus::ok);
@@ -182,7 +182,7 @@ void CheckSleep() {
 
 // An overflow resets the FIFO and returns no frames, and the FIFO reset is written last.
 void CheckFifoOverflow() {
-	AI2C bus;
+	AI2c bus;
 	bus.regs[0x75] = 0x19;
 	MPU6886 imu(bus);
 	imu.Init();

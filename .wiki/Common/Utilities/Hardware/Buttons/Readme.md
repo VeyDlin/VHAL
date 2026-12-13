@@ -77,20 +77,20 @@ Button  ->  Click  ->  Action + Click  ->  ButtonEvent  ->  Core
 
 ## Pin Polarity
 
-Pin polarity belongs to the `AGPIO`, not to the button. Declare an active-low button with `inversion = true`:
+Pin polarity belongs to the `AGpio`, not to the button. Declare an active-low button with `inversion = true`:
 
 ```cpp
 AGpio buttonA = { 37, true };   // pressed = pin low (external pull-up)
 Buttons::Button btnA(buttonA);  // IsPressed() is true while the pin is low
 ```
 
-`Button` uses the logical level (`AGPIO::GetState()`), which already has the inversion applied.
+`Button` uses the logical level (`AGpio::GetState()`), which already has the inversion applied.
 
-**Behaviour change:** earlier versions applied the inversion a second time inside `Button`. A button declared with `inversion = false` on active-low wiring was read correctly, and one declared with `inversion = true` was read backwards. Declare active-low buttons with `inversion = true` on the `AGPIO`.
+**Behaviour change:** earlier versions applied the inversion a second time inside `Button`. A button declared with `inversion = false` on active-low wiring was read correctly, and one declared with `inversion = true` was read backwards. Declare active-low buttons with `inversion = true` on the `AGpio`.
 
 ## Button
 
-Wraps an `AGPIO` reference. Provides debounced state and edge detection. The state follows the logical level of the adapter (`GetState()`), so it is pressed when the adapter reports the button as pressed.
+Wraps an `AGpio` reference. Provides debounced state and edge detection. The state follows the logical level of the adapter (`GetState()`), so it is pressed when the adapter reports the button as pressed.
 
 ```cpp
 Buttons::Button btn(gpioAdapter);
@@ -429,7 +429,7 @@ Constructors cannot return a value, so an overflow in a constructor is recorded 
 
 | Change | Action needed |
 |--------|---------------|
-| Active-low buttons are read through `AGPIO` inversion | Declare active-low buttons with `inversion = true` on the `AGPIO`. A button declared with `inversion = false` on active-low wiring is now read as released while pressed. |
+| Active-low buttons are read through `AGpio` inversion | Declare active-low buttons with `inversion = true` on the `AGpio`. A button declared with `inversion = false` on active-low wiring is now read as released while pressed. |
 | `AddEvent` rejects an event that is already registered | Do not register the same event twice. |
 | Sequence timeouts are idle time only | A long `VeryLong` or `Infinitely` hold no longer fails the event while held. |
 | `Core` has a second template parameter | `Core<N>` still works (`MaxClicks` defaults to 8). |
@@ -445,7 +445,7 @@ Constructors cannot return a value, so an overflow in a constructor is recorded 
 
 | Method | Description |
 |--------|-------------|
-| `Button(AGPIO& gpio)` | Construct from GPIO adapter |
+| `Button(AGpio& gpio)` | Construct from GPIO adapter |
 | `Update(ms currentTime)` | Update debounce state |
 | `SetDebounceTime(ms time)` | Set debounce duration |
 | `IsPressed() -> bool` | Currently pressed (debounced) |

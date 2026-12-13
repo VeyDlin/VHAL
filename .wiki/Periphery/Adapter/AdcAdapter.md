@@ -110,7 +110,7 @@ Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(
 
 ## ESP32 Port
 
-`AADC` is `AdcAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/AdcAdapterESP.h`), built on the ESP-IDF `esp_adc` oneshot and calibration API. `HandleType` is `void`.
+`AAdc` is `AdcAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/AdcAdapterESP.h`), built on the ESP-IDF `esp_adc` oneshot and calibration API. `HandleType` is `void`.
 
 ```cpp
 AAdc(adc_unit_t unit);
@@ -120,7 +120,7 @@ The project must list the `esp_adc` ESP-IDF component in `REQUIRES` of its `main
 
 - Resolution: `SetParameters()` returns `ResultStatus::notSupported` when the resolution is outside `SOC_ADC_RTC_MIN_BITWIDTH` to `SOC_ADC_RTC_MAX_BITWIDTH`. On classic ESP32 this range is 9 to 12 bits. Samples wider than 8 bits are read as 16-bit values.
 - Regular groups hold up to 8 channels. `ConfigInjectedGroup()` returns `notSupported`. `maxSamplingTimeNs` is not used on ESP32.
-- `SetAttenuation(AttenuationOption val)` takes one of `AADC::Attenuation::Db0`, `Db2_5`, `Db6`, `Db12` (default `Db12`). The value applies to channels configured after the call, so call it before `ConfigRegularGroup()`. Channels already configured keep their attenuation.
+- `SetAttenuation(AttenuationOption val)` takes one of `AAdc::Attenuation::Db0`, `Db2_5`, `Db6`, `Db12` (default `Db12`). The value applies to channels configured after the call, so call it before `ConfigRegularGroup()`. Channels already configured keep their attenuation.
 - `Calibration()` creates calibration data for every configured channel of the regular group. Call it after `ConfigRegularGroup()`. It returns `noInit` before `SetParameters()`, `notReady` when no channel is configured, `notSupported` when the ESP-IDF build has no calibration scheme, and `error` on driver failure. Reconfiguring a rank discards its calibration, so run `Calibration()` again.
 - `ReadVoltage(uint8 rank = 1)` converts the channel of the given rank and returns `Result<uint32>` in millivolts. Errors: `noInit` before `SetParameters()`, `outOfRange` when the rank is not configured, `notReady` when that rank has no calibration, `error` on driver failure.
 - `RawToVoltage(uint32 raw, uint8 rank = 1)` converts a raw sample for the given rank without starting a conversion and returns `Result<uint32>` in millivolts. Errors: `outOfRange`, `notReady`, `error`.

@@ -130,7 +130,7 @@ extern "C" void USB_LP_IRQHandler(void) {
 }
 ```
 
-`AUSB` is the alias of `UsbDeviceAdapterG4` on the G4 port. Declare it in the BSP's header: `static AUSB usbAdapter;`. Step 5 must use this same instance.
+`AUsb` is the alias of `UsbDeviceAdapterG4` on the G4 port. Declare it in the BSP's header: `static AUsb usbAdapter;`. Step 5 must use this same instance.
 
 ### 3. Descriptors
 

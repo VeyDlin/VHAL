@@ -4,7 +4,7 @@ The [DMA adapter](../../../DMAAdapter.md) on the STM32F1 DMA controllers: DMA1 w
 
 Header: `#include <Adapter/Port/STM32/F1/DmaAdapterF1.h>`
 
-Class: `DmaAdapterF1`. Alias: `ADMA`. The constructor takes the controller (`DMA1` or `DMA2`) and the channel number, 1 to 7 on DMA1 and 1 to 5 on DMA2. `DMA2` is not defined on the medium-density parts, so the DMA2 code is not compiled there.
+Class: `DmaAdapterF1`. Alias: `ADma`. The constructor takes the controller (`DMA1` or `DMA2`) and the channel number, 1 to 7 on DMA1 and 1 to 5 on DMA2. `DMA2` is not defined on the medium-density parts, so the DMA2 code is not compiled there.
 
 The F1 has channels, not streams, and no request selector. A peripheral's request is wired to one channel (RM0008, section 13.3.7, Table 78 for DMA1 and Table 79 for DMA2). `DmaAdapterF1::Peripheral` names each request, and the request code carries its controller and channel. `Initialization()` returns `invalidParameter` for a request that is not wired to the channel of the adapter, so a USART1 transmit on DMA1 channel 3 is refused before any register is written. Memory-to-memory has no request and skips that check.
 

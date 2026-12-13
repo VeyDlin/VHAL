@@ -4,7 +4,7 @@ The [ADC adapter](../../../ADCAdapter.md) on the STM32F1 ADC (RM0008 section 11)
 
 Header: `#include <Adapter/Port/STM32/F1/AdcAdapterF1.h>`, enabled by `VHAL_STM32_F1_ADC`.
 
-Class: `AdcAdapterF1`. Alias: `AADC`. The constructor takes the ADC handle (`ADC1` or `ADC2`).
+Class: `AdcAdapterF1`. Alias: `AAdc`. The constructor takes the ADC handle (`ADC1` or `ADC2`).
 
 The BSP does the following before the first `SetParameters()`:
 

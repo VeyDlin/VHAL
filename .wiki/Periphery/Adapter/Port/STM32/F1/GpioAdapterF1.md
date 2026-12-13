@@ -4,7 +4,7 @@ The [GPIO adapter](../../../GPIOAdapter.md) on the STM32F1 GPIO ports (GPIOA to 
 
 Header: `#include <Adapter/Port/STM32/F1/GpioAdapterF1.h>`
 
-Class: `GpioAdapterF1`. Alias: `AGPIO`. The constructor takes the port (`GPIOA`, ...) and the pin number.
+Class: `GpioAdapterF1`. Alias: `AGpio`. The constructor takes the port (`GPIOA`, ...) and the pin number.
 
 ## What the BSP must do
 

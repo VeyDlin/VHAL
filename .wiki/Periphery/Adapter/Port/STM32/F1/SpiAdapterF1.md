@@ -4,7 +4,7 @@ The [SPI adapter](../../../SPIAdapter.md) on the STM32F1 SPI1, SPI2 and SPI3 per
 
 Header: `#include <Adapter/Port/STM32/F1/SpiAdapterF1.h>`
 
-Class: `SpiAdapterF1`. Alias: `ASPI`. The class is standalone: it has its own copy of the transfers, the waits, the interrupts and the clock choice, separate from the F4 copy, so each family is edited on its own.
+Class: `SpiAdapterF1`. Alias: `ASpi`. The class is standalone: it has its own copy of the transfers, the waits, the interrupts and the clock choice, separate from the F4 copy, so each family is edited on its own.
 
 ## What the BSP must do
 

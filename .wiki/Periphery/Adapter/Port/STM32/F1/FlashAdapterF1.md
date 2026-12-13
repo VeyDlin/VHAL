@@ -4,7 +4,7 @@ The [FLASH adapter](../../../FLASHAdapter.md) on the STM32F1 embedded flash (RM0
 
 Header: `#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>`, enabled by `VHAL_STM32_F1_FLASH`.
 
-Class: `FlashAdapterF1`. Alias: `AFLASH`. The constructor takes the FLASH block (the default is `FLASH`).
+Class: `FlashAdapterF1`. Alias: `AFlash`. The constructor takes the FLASH block (the default is `FLASH`).
 
 The class is a standalone adapter: it has its own copy of the register code, and the other families keep theirs (the families are kept apart on purpose).
 

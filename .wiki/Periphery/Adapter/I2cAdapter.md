@@ -96,7 +96,7 @@ A slave that is reset in the middle of a transfer can keep SDA low after the mas
 
 ## ESP32 Port
 
-`AI2C` is `I2cAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/I2cAdapterESP.h`), built on the ESP-IDF I2C master driver. `HandleType` is `void`.
+`AI2c` is `I2cAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/I2cAdapterESP.h`), built on the ESP-IDF I2C master driver. `HandleType` is `void`.
 
 ```cpp
 AI2C(i2c_port_num_t port, int sda, int scl);
@@ -114,7 +114,7 @@ AI2C(i2c_port_num_t port, int sda, int scl);
 
 ## STM32 G4 Port
 
-`AI2C` is `I2cAdapterG4` (`Periphery/Adapter/Port/STM32/G4/I2cAdapterG4.h`), on the I2C v2 IP (the same IP as G0). `HandleType` is `I2C_TypeDef`. The G0 port has its own copy of the register code, in `Periphery/Adapter/Port/STM32/G0/I2cAdapterG0.h`, with the same behaviour.
+`AI2c` is `I2cAdapterG4` (`Periphery/Adapter/Port/STM32/G4/I2cAdapterG4.h`), on the I2C v2 IP (the same IP as G0). `HandleType` is `I2C_TypeDef`. The G0 port has its own copy of the register code, in `Periphery/Adapter/Port/STM32/G0/I2cAdapterG0.h`, with the same behaviour.
 
 The master, blocking and asynchronous, is the same on both ports:
 
@@ -130,7 +130,7 @@ The master, blocking and asynchronous, is the same on both ports:
 
 ## STM32 G0 Port
 
-`AI2C` is `I2cAdapterG0` (`Periphery/Adapter/Port/STM32/G0/I2cAdapterG0.h`). The slave and the master are the same as the G4 port's, in its own copy of the code (`G0/I2cAdapterG0.h`). The slave listen, the callbacks, the error abort and the master above apply to it too.
+`AI2c` is `I2cAdapterG0` (`Periphery/Adapter/Port/STM32/G0/I2cAdapterG0.h`). The slave and the master are the same as the G4 port's, in its own copy of the code (`G0/I2cAdapterG0.h`). The slave listen, the callbacks, the error abort and the master above apply to it too.
 
 - Slave listen: `SetSlaveLiisten(true)` enables the own address (`Parameters::slaveAddress`, 7-bit), the address, NACK, error and STOP interrupts. Clock stretching follows `clockStretching` and is enabled by default.
 - Callbacks run from the interrupt, in this order for one transaction:

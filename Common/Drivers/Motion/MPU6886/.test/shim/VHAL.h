@@ -14,7 +14,7 @@
 #include <vector>
 
 
-class AI2C {
+class AI2c {
 public:
 	uint8 regs[256] = {};
 	// Writes to this register are logged but dropped, so the driver's readback check has something to catch.

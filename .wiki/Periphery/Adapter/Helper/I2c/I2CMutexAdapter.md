@@ -27,7 +27,7 @@ template<class AdapterClass>
 class I2cMutexAdapter : public AdapterClass;
 ```
 
-`AdapterClass` — any class that inherits from `I2cAdapter` (e.g. the platform-specific `AI2C`). `I2cMutexAdapter` inherits from it and overrides all virtual methods to wrap them with mutex calls.
+`AdapterClass` — any class that inherits from `I2cAdapter` (e.g. the platform-specific `AI2c`). `I2cMutexAdapter` inherits from it and overrides all virtual methods to wrap them with mutex calls.
 
 ## Constructors
 

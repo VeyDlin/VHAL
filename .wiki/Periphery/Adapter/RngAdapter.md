@@ -67,7 +67,7 @@ The port never sets the interrupt enable bit. `Read()` polls the data-ready flag
 
 The contract has no callbacks and no setters.
 
-The ports have an `IrqHandler()` that is not part of the contract. It is not virtual, so the BSP calls it on the concrete class, such as `ARNG`. It is needed only when the BSP wires the generator interrupt line. The handler latches a seed or clock error, so that the next `Read()` returns `invalidData`, and it clears the error flags. It does not handle data-ready.
+The ports have an `IrqHandler()` that is not part of the contract. It is not virtual, so the BSP calls it on the concrete class, such as `ARng`. It is needed only when the BSP wires the generator interrupt line. The handler latches a seed or clock error, so that the next `Read()` returns `invalidData`, and it clears the error flags. It does not handle data-ready.
 
 ## Deinitialization
 

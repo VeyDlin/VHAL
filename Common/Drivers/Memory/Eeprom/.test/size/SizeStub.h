@@ -11,7 +11,7 @@
 
 // The I2C adapter of a probe: the calls the EEPROM driver makes, with no effect. A read returns 0, and a probe runs no bus
 // transaction.
-struct SizeI2c : public AI2C {
+struct SizeI2c : public AI2c {
 	ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat = 1) override {
 		(void)deviceAddress;
 		(void)repeat;

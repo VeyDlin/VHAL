@@ -38,7 +38,7 @@
 // meets the bus limits for the clock and the filters.
 // The STM32G0 I2C v2 port. The analog filter delay of the G0 is the tAF of its datasheet (STM32G071 datasheet, the tAF row of
 // the I2C characteristics: 50 ns to 260 ns).
-using AI2C = class I2cAdapterG0;
+using AI2c = class I2cAdapterG0;
 
 
 class I2cAdapterG0 : public I2cAdapter<I2C_TypeDef> {

@@ -38,7 +38,7 @@
 // meets the bus limits for the clock and the filters.
 // The STM32G4 I2C v2 port. The analog filter delay of the G4 is the tAF of its datasheet (STM32G431 datasheet, Table 82: tAF
 // from 50 ns to 90 ns).
-using AI2C = class I2cAdapterG4;
+using AI2c = class I2cAdapterG4;
 
 
 class I2cAdapterG4 : public I2cAdapter<I2C_TypeDef> {

@@ -84,7 +84,7 @@ public:
 
 			// Just try again until the command succeeds
 			/*
-				dataPin.SetParameters({ AGPIO::Mode::Output });
+				dataPin.SetParameters({ AGpio::Mode::Output });
 				return Read(ap, reg);
 			*/
 			errors -= 2;
@@ -118,7 +118,7 @@ public:
 			// Just try again until the command succeeds
 			/*
 				clock();
-				dataPin.SetParameters({ AGPIO::Mode::Output });
+				dataPin.SetParameters({ AGpio::Mode::Output });
 				for (unsigned int i = 0; i < 32; i++) {
 					WriteBit(0);
 				}

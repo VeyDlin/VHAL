@@ -47,7 +47,7 @@ namespace Eeprom {
 		I2cEeprom &operator=(const I2cEeprom &) = delete;
 
 
-		I2cEeprom(AI2C &i2cBus, uint8 address7, Geometry chipGeometry):
+		I2cEeprom(AI2c &i2cBus, uint8 address7, Geometry chipGeometry):
 			i2c(&i2cBus),
 			deviceAddress(address7),
 			geometry(chipGeometry)
@@ -57,7 +57,7 @@ namespace Eeprom {
 
 
 	private:
-		AI2C *i2c = nullptr;
+		AI2c *i2c = nullptr;
 		uint8 deviceAddress = 0;
 		Geometry geometry;
 

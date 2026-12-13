@@ -37,7 +37,7 @@ while (rxBuffer.IsReady()) {
 **Header:** `SerialBuffer.h`
 **Depends on:** `RingBuffer<uint8, BufferSize>` (`Utilities/Buffer/RingBuffer.h`)
 
-A template class that wraps a `RingBuffer` and hooks into an `AUART` (platform UART adapter) Rx interrupt to collect incoming bytes automatically. The bytes are kept in the object (`Memory::Inside`, the default storage of `RingBuffer`).
+A template class that wraps a `RingBuffer` and hooks into an `AUart` (platform UART adapter) Rx interrupt to collect incoming bytes automatically. The bytes are kept in the object (`Memory::Inside`, the default storage of `RingBuffer`).
 
 ### Template Parameters
 
@@ -51,7 +51,7 @@ A template class that wraps a `RingBuffer` and hooks into an `AUART` (platform U
 SerialBuffer<256> rxBuf(uart1);
 ```
 
-Accepts an `AUART&`. Registers an interrupt callback that pushes every received byte into the internal ring buffer.
+Accepts an `AUart&`. Registers an interrupt callback that pushes every received byte into the internal ring buffer.
 
 ### Usage Example
 

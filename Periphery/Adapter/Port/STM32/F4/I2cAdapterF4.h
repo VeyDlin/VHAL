@@ -20,7 +20,7 @@
 // and ScanAsync, and continuous reception.
 
 
-using AI2C = class I2cAdapterF4;
+using AI2c = class I2cAdapterF4;
 
 
 class I2cAdapterF4 : public I2cAdapter<I2C_TypeDef> {

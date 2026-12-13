@@ -44,7 +44,7 @@ ITimHelper(TimerChannel& timerChannel);
 | `SetCompare(uint32)` | `void` | Set compare value for the channel |
 | `SetCompareMode(OutputCompareOption)` | `void` | Set output compare mode for the channel |
 | `GetCapture()` | `uint32` | Read capture value from the channel |
-| `GetAdapter()` | `ATIM*` | Get the underlying timer adapter |
+| `GetAdapter()` | `ATim*` | Get the underlying timer adapter |
 | `GetChannel()` | `ChannelOption` | Get the configured channel |
 | `GetChannelNumber()` | `uint8` | Get the 1-based channel number |
 | `SetBaseFrequency(Type)` | `ResultStatus` | Calculate and apply prescaler + period for a target frequency. A refused prescaler returns its status and leaves the period unchanged |

@@ -2,7 +2,7 @@
 
 Adapter for the ESP32 LEDC (LED Control) PWM peripheral. Provides multi-channel PWM generation with configurable frequency, duty resolution, and hardware fade support. Ideal for LED dimming and simple motor control.
 
-Header: `#include <Adapter/Port/ESP32/Common/LedcAdapterESP.h>` (class `ALEDC`, implementation of `LedcAdapter`, which is declared in `#include <Adapter/Port/ESP32/Adapter/LedcAdapter.h>`)
+Header: `#include <Adapter/Port/ESP32/Common/LedcAdapterESP.h>` (class `ALedc`, implementation of `LedcAdapter`, which is declared in `#include <Adapter/Port/ESP32/Adapter/LedcAdapter.h>`)
 
 > **Note:** This adapter does not use a template parameter. ESP-IDF manages LEDC handles internally.
 
@@ -17,17 +17,17 @@ Header: `#include <Adapter/Port/ESP32/Common/LedcAdapterESP.h>` (class `ALEDC`, 
 
 ## Option Values
 
-Values are accessed as static members of `ALEDC`. Groups marked with a capability exist only when the chip defines it (`soc/soc_caps.h`, included by the ESP32 `Platform.h`).
+Values are accessed as static members of `ALedc`. Groups marked with a capability exist only when the chip defines it (`soc/soc_caps.h`, included by the ESP32 `Platform.h`).
 
 | Group | Members | Available when |
 |-------|---------|----------------|
-| `ALEDC::Timer` | `T0`, `T1`, `T2`, `T3` | Always |
-| `ALEDC::SpeedMode` | `Low` | Always |
-| `ALEDC::SpeedMode` | `High` | `SOC_LEDC_SUPPORT_HS_MODE` |
-| `ALEDC::Channel` | `C0`, `C1`, `C2`, `C3`, `C4`, `C5` | Always |
-| `ALEDC::Channel` | `C6`, `C7` | `SOC_LEDC_CHANNEL_NUM > 6` |
-| `ALEDC::Resolution` | `B1` to `B14` | Always |
-| `ALEDC::Resolution` | `B15` to `B20` | `SOC_LEDC_TIMER_BIT_WIDTH > 14` |
+| `ALedc::Timer` | `T0`, `T1`, `T2`, `T3` | Always |
+| `ALedc::SpeedMode` | `Low` | Always |
+| `ALedc::SpeedMode` | `High` | `SOC_LEDC_SUPPORT_HS_MODE` |
+| `ALedc::Channel` | `C0`, `C1`, `C2`, `C3`, `C4`, `C5` | Always |
+| `ALedc::Channel` | `C6`, `C7` | `SOC_LEDC_CHANNEL_NUM > 6` |
+| `ALedc::Resolution` | `B1` to `B14` | Always |
+| `ALedc::Resolution` | `B15` to `B20` | `SOC_LEDC_TIMER_BIT_WIDTH > 14` |
 
 ## Parameters
 
@@ -41,7 +41,7 @@ struct Parameters {
 | Field | Default | Description |
 |-------|---------|-------------|
 | `frequencyHz` | `5000` | PWM frequency |
-| `dutyResolution` | — | Duty cycle bit width, for example `ALEDC::Resolution::B13` (0..8191). Must be set |
+| `dutyResolution` | — | Duty cycle bit width, for example `ALedc::Resolution::B13` (0..8191). Must be set |
 
 ## Channel Config
 

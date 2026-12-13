@@ -4,7 +4,7 @@ The USB device adapter on the ESP32-P4 OTG HS core (Synopsys DWC2 4.00a), throug
 
 Header: `#include <Adapter/Port/ESP32/Common/UsbDeviceAdapterESP.h>`, included by the port when `VHAL_ESP32_USB_DEVICE` is defined. The ESP-IDF component `usb` is in the `REQUIRES` list of `main/CMakeLists.txt`, because the adapter calls `usb_new_phy()` and `usb_del_phy()`. The header stops the build on any ESP32 target other than the P4 (`CONFIG_IDF_TARGET_ESP32P4`).
 
-Class: `UsbDeviceAdapterESP<Family>`. The P4 family is `UsbDwc2FamilyP4`. Alias: `AUSB` is `UsbDeviceAdapterESP<UsbDwc2FamilyP4>`. The register code is `Common/UsbDwc2ESP.h`, a copy of the F4 core changed for the P4. The limits are in `Common/UsbDwc2P4Limits.h`.
+Class: `UsbDeviceAdapterESP<Family>`. The P4 family is `UsbDwc2FamilyP4`. Alias: `AUsb` is `UsbDeviceAdapterESP<UsbDwc2FamilyP4>`. The register code is `Common/UsbDwc2ESP.h`, a copy of the F4 core changed for the P4. The limits are in `Common/UsbDwc2P4Limits.h`.
 
 ## Speed
 
@@ -63,7 +63,7 @@ Until the next successful `SetParameters()`, every operation returns `noInit`. T
 
 The FIFO layout is the same at both speeds, so the full-speed layout does not change when `highSpeed` is clear. A packet size out of its range is `invalidParameter`.
 
-Only endpoints 0 to 7 are used. OUT endpoints 8 to 15 are not opened. The slave family (`UsbDwc2FamilyP4`, `AUSB`) uses no DMA: the core runs with `GAHBCFG.DMAEN = 0`. The buffer DMA family is described below.
+Only endpoints 0 to 7 are used. OUT endpoints 8 to 15 are not opened. The slave family (`UsbDwc2FamilyP4`, `AUsb`) uses no DMA: the core runs with `GAHBCFG.DMAEN = 0`. The buffer DMA family is described below.
 
 The GUSBCFG reset value on the chip is `0x00001408`. Its turnaround field `TRDT` is 5, which is the value for the 16-bit UTMI PHY the adapter uses. The adapter sets `PHYIF` (bit 3), clears `ULPI_UTMI_SEL` (bit 4) and `PHYSEL` (bit 6), and sets `TOUTCAL` to 5 (IDF `usb_dwc_hal.c:118`, the host path).
 

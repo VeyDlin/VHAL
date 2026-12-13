@@ -1,6 +1,6 @@
 # ST7789
 
-Driver for the ST7789V2 colour panel over a transmit-only SPI bus, with a data/command line and a reset line. Portable: it uses only the VHAL adapters `ASPI` and `AGPIO`, so the same code runs on any port that provides them.
+Driver for the ST7789V2 colour panel over a transmit-only SPI bus, with a data/command line and a reset line. Portable: it uses only the VHAL adapters `ASpi` and `AGpio`, so the same code runs on any port that provides them.
 
 The class implements the [`IDisplay`](../README.md) interface, so a renderer depends on the interface and not on this driver. The methods that implement it are marked in the API reference below.
 
@@ -52,15 +52,15 @@ The driver takes its three hardware handles by reference and never owns them:
 
 | Parameter | Type | Role |
 |-----------|------|------|
-| `spiBus` | `ASPI&` | SPI master, transmit only |
-| `dataCommandPin` | `AGPIO&` | Low for a command byte, high for data bytes |
-| `resetPin` | `AGPIO&` | Reset line; `Set()` asserts reset |
+| `spiBus` | `ASpi&` | SPI master, transmit only |
+| `dataCommandPin` | `AGpio&` | Low for a command byte, high for data bytes |
+| `resetPin` | `AGpio&` | Reset line; `Set()` asserts reset |
 
-`Init()` sets the data/command and reset lines to output itself, keeping the inversion of their `AGPIO` objects. A line left as an input drives nothing, so the panel stays in reset while every SPI write still reports success. The caller therefore only declares the pins with the right polarity, in the BSP, and does not set their mode.
+`Init()` sets the data/command and reset lines to output itself, keeping the inversion of their `AGpio` objects. A line left as an input drives nothing, so the panel stays in reset while every SPI write still reports success. The caller therefore only declares the pins with the right polarity, in the BSP, and does not set their mode.
 
 The caller configures the SPI bus before `Init()`: SPI mode 0 (`ClockPolarity::Low`, `ClockPhase::Edge1`), MSB first, `Direction::Tx`, and the highest clock the panel accepts. The driver does not set the bus, because the clock and the pins are a board decision.
 
-Polarity lives in the `AGPIO` objects. An active-low reset line is declared with inversion set to `true`; `Set()` then drives the line low and holds the panel in reset.
+Polarity lives in the `AGpio` objects. An active-low reset line is declared with inversion set to `true`; `Set()` then drives the line low and holds the panel in reset.
 
 The backlight is not part of this driver. It is a board concern (PWM on the BSP).
 

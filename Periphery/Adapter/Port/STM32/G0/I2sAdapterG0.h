@@ -31,7 +31,7 @@
 #if defined(SPI_I2S_SUPPORT)
 
 
-using AI2S = class I2sAdapterG0;
+using AI2s = class I2sAdapterG0;
 
 
 class I2sAdapterG0: public I2sAdapter<SPI_TypeDef> {

@@ -27,7 +27,7 @@
 
 // Not guarded by SPI_I2S_SUPPORT: the F4 CMSIS headers do not define it. Adapter.h includes this file only under
 // VHAL_STM32_F4_I2S.
-using AI2S = class I2sAdapterF4;
+using AI2s = class I2sAdapterF4;
 
 
 class I2sAdapterF4: public I2sAdapter<SPI_TypeDef> {

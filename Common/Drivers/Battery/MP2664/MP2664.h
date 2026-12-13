@@ -30,10 +30,10 @@ public:
     };
 
 private:
-    AI2C& i2c;
+    AI2c& i2c;
 
 public:
-    explicit MP2664(AI2C& bus): i2c(bus) { }
+    explicit MP2664(AI2c& bus): i2c(bus) { }
 
 
     Result<Status> ReadStatus() {

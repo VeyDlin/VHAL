@@ -28,7 +28,7 @@ namespace Eeprom {
 		};
 
 
-		Chip24AA02E48(AI2C &i2cBus):
+		Chip24AA02E48(AI2c &i2cBus):
 			I2cEeprom(i2cBus, 0x50, chipGeometry)
 		{
 

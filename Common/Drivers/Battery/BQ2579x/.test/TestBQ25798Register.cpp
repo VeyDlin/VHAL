@@ -9,7 +9,7 @@ namespace {
 
 
 // A fake I2C bus: a read returns the bytes the device holds, and each write is recorded with its address.
-class FakeI2c : public AI2C {
+class FakeI2c : public AI2c {
 public:
 	struct Transfer {
 		uint8 device = 0;

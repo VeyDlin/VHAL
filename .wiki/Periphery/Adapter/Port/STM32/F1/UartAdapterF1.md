@@ -4,7 +4,7 @@ The [UART adapter](../../../UARTAdapter.md) on the STM32F1 USART1, USART2 and US
 
 Header: `#include <Adapter/Port/STM32/F1/UartAdapterF1.h>`
 
-Class: `UartAdapterF1`. Alias: `AUART`. The constructor takes the peripheral handle (`USART1`, `USART2`, `USART3`). The class derives from `UARTAdapterUsart` (`Adapter/Port/STM32/Common/UARTAdapterUsart.h`), which the F4 adapter also derives from: the frame, the waits and the interrupts are one implementation.
+Class: `UartAdapterF1`. Alias: `AUart`. The constructor takes the peripheral handle (`USART1`, `USART2`, `USART3`). The class derives from `UARTAdapterUsart` (`Adapter/Port/STM32/Common/UARTAdapterUsart.h`), which the F4 adapter also derives from: the frame, the waits and the interrupts are one implementation.
 
 ## What the BSP must do
 

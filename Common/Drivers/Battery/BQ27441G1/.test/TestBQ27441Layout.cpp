@@ -16,7 +16,7 @@
 namespace {
 
 
-class SimulatedGauge : public AI2C {
+class SimulatedGauge : public AI2c {
 public:
 	struct Block {
 		uint8 subclass = 0;

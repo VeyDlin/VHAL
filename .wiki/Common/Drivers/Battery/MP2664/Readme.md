@@ -2,7 +2,7 @@
 
 MPS MP2664 single-cell Li-ion charger with power-path management, on I2C at address 0x09.
 
-`VHAL/Common/Drivers/Battery/MP2664/MP2664.h`. It takes an `AI2C&` and does not configure the bus. It is header-only and
+`VHAL/Common/Drivers/Battery/MP2664/MP2664.h`. It takes an `AI2c&` and does not configure the bus. It is header-only and
 uses VHAL's `Result` and `ResultStatus`.
 
 ## API

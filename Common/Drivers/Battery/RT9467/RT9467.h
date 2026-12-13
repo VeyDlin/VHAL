@@ -107,12 +107,12 @@ public:
 
 
 private:
-    AI2C *i2c = nullptr;
+    AI2c *i2c = nullptr;
 
 
 public:
     RT9467() { }
-    RT9467(AI2C& _i2c): i2c(&_i2c) { }
+    RT9467(AI2c& _i2c): i2c(&_i2c) { }
 
 
 

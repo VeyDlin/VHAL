@@ -429,7 +429,7 @@ The helpers over this contract are in `Common/Protocols/Ble/`: a typed character
 
 ## ESP32 Port
 
-`ABLE` is `BleAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/BleAdapterESP.h`), built on the NimBLE host over the ESP32 Bluetooth controller. The radio is one, so the application holds one instance. Enabled by `#define VHAL_ESP32_BLE`.
+`ABle` is `BleAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/BleAdapterESP.h`), built on the NimBLE host over the ESP32 Bluetooth controller. The radio is one, so the application holds one instance. Enabled by `#define VHAL_ESP32_BLE`.
 
 Header: `#include <Adapter/Port/ESP32/Common/BleAdapterESP.h>`
 

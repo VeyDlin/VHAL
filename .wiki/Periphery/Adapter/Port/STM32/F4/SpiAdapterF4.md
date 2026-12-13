@@ -4,7 +4,7 @@ The [SPI adapter](../../../SPIAdapter.md) on the STM32F4 SPI peripheral, master 
 
 Header: `#include <Adapter/Port/STM32/F4/SpiAdapterF4.h>`
 
-Class: `SpiAdapterF4`. Alias: `ASPI`. The constructor takes the peripheral handle (`SPI1`, `SPI2`, ...) and the bus clock in hertz. The bus clock sets the prescaler together with `Parameters::maxSpeedHz`.
+Class: `SpiAdapterF4`. Alias: `ASpi`. The constructor takes the peripheral handle (`SPI1`, `SPI2`, ...) and the bus clock in hertz. The bus clock sets the prescaler together with `Parameters::maxSpeedHz`.
 
 The BSP enables the instance clock before `SetParameters()`, configures the pins, and forwards `SPIx_IRQn` to `IrqHandler()`.
 

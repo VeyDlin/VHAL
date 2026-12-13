@@ -100,7 +100,7 @@ Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(
 
 ## ESP32 Port
 
-`AI2S` is `I2sAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/I2sAdapterESP.h`), built on the ESP-IDF I2S channel driver. `HandleType` is `void`: the peripheral is selected by an `i2s_port_t`.
+`AI2s` is `I2sAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/I2sAdapterESP.h`), built on the ESP-IDF I2S channel driver. `HandleType` is `void`: the peripheral is selected by an `i2s_port_t`.
 
 Header: `#include <Adapter/Port/ESP32/Common/I2sAdapterESP.h>`
 
@@ -254,7 +254,7 @@ if (mic.Receive(samples, 256) == ResultStatus::ok) {
 
 ## STM32 Ports
 
-`AI2S` is `I2sAdapterF4`, `I2sAdapterG0` or `I2sAdapterG4` (`Periphery/Adapter/Port/STM32/<family>/I2sAdapter<family>.h`). `HandleType` is `SPI_TypeDef`: the SPI block in I2S mode.
+`AI2s` is `I2sAdapterF4`, `I2sAdapterG0` or `I2sAdapterG4` (`Periphery/Adapter/Port/STM32/<family>/I2sAdapter<family>.h`). `HandleType` is `SPI_TypeDef`: the SPI block in I2S mode.
 
 - `SetParameters()` returns `notSupported` for `Standard::PDM`, for `Direction::TxRx` (full duplex needs a second block, which the ports do not model), for a slot count other than two, and for an instance the chip does not have. `sampleRateHz` of 0 returns `invalidParameter`.
 - `TransmitReceive()` and `TransmitReceiveAsync()` return `notSupported` on every STM32 port. They never return `ok` without moving data.

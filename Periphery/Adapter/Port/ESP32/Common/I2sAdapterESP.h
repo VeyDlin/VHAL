@@ -2,7 +2,7 @@
 #include <Adapter/I2sAdapter.h>
 
 
-using AI2S = class I2sAdapterESP;
+using AI2s = class I2sAdapterESP;
 
 
 class I2sAdapterESP : public I2sAdapter<void> {

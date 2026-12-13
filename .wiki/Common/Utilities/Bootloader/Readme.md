@@ -322,7 +322,7 @@ bootloader.SetUserDataHandler(
 
 ## FLASHBootloader -- Flash Memory Bootloader
 
-Extends `ImageCore` with `AFLASH` adapter integration. Provides concrete implementations of `OnWriteMemory`, `OnReadMemory`, `OnCheckAccessLevel`, `GetWriteAlignment`, and memory parameter methods. `OnUnlockDevice` has no default; an inheritor implements it, usually with `UnlockWithPassword`. The loader has no transport: a `Device` over a VUB stack runs it (see Quick Start).
+Extends `ImageCore` with `AFlash` adapter integration. Provides concrete implementations of `OnWriteMemory`, `OnReadMemory`, `OnCheckAccessLevel`, `GetWriteAlignment`, and memory parameter methods. `OnUnlockDevice` has no default; an inheritor implements it, usually with `UnlockWithPassword`. The loader has no transport: a `Device` over a VUB stack runs it (see Quick Start).
 
 ```cpp
 template<size_t AccumBufferSize = 512>

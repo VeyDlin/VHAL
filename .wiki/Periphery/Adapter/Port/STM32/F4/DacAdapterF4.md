@@ -4,7 +4,7 @@ The [DAC adapter](../../../DACAdapter.md) on the STM32F4 DAC, one channel per ad
 
 Header: `#include <Adapter/Port/STM32/F4/DacAdapterF4.h>`
 
-Class: `DacAdapterF4`. Alias: `ADAC`. The constructor takes the DAC handle and the channel (1 or 2).
+Class: `DacAdapterF4`. Alias: `ADac`. The constructor takes the DAC handle and the channel (1 or 2).
 
 The BSP does the following before the first `SetParameters()`:
 
@@ -76,15 +76,15 @@ The DMA must be the stream and request that RM0090 wires to the channel (DMA1 re
 
 | DAC channel | DMA | Stream | Request |
 |-------------|-----|--------|---------|
-| 1 | DMA1 | 5 | `ADMA::Peripheral::Channel7` |
-| 2 | DMA1 | 6 | `ADMA::Peripheral::Channel7` |
+| 1 | DMA1 | 5 | `ADma::Peripheral::Channel7` |
+| 2 | DMA1 | 6 | `ADma::Peripheral::Channel7` |
 
 Before it starts the DMA, the adapter checks the attached DMA:
 
 | Check | Required value |
 |-------|----------------|
 | Stream | Stream 5 of DMA1 for channel 1, stream 6 of DMA1 for channel 2 |
-| Request | `ADMA::Peripheral::Channel7` |
+| Request | `ADma::Peripheral::Channel7` |
 | Direction | `MemoryToPeripheral` |
 | Address mode | `IncrementingToFixed`: the memory side increments and the holding register stays fixed |
 | Peripheral width | 16 bits |

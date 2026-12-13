@@ -24,7 +24,7 @@ This application fragment reads an ADC value and updates a PWM output. It assume
 
 ### ADC to PWM
 
-`ATIM::Channel::C1` is the STM32G0/G4 channel spelling. Check your selected port before reusing a channel identifier.
+`ATim::Channel::C1` is the STM32G0/G4 channel spelling. Check your selected port before reusing a channel identifier.
 
 ```cpp
 #include <Bsp.h>

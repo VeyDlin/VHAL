@@ -12,7 +12,7 @@
 namespace {
 
 
-class SimulatedBus : public AI2C {
+class SimulatedBus : public AI2c {
 public:
 	// The address and size of the last write, and the first two bytes it carried.
 	uint16 lastWriteAddress = 0;

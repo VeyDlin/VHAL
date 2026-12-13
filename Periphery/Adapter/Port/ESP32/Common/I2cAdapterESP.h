@@ -3,7 +3,7 @@
 #include <Utilities/Data/ByteConverter.h>
 
 
-using AI2C = class I2cAdapterESP;
+using AI2c = class I2cAdapterESP;
 
 
 class I2cAdapterESP : public I2cAdapter<void> {

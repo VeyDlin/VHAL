@@ -4,7 +4,7 @@ The [DMA adapter](../../../DMAAdapter.md) on the STM32G0 DMA1 controller. Each c
 
 Header: `#include <Adapter/Port/STM32/G0/DmaAdapterG0.h>`
 
-Alias: `ADMA`. The constructor takes the controller and the 1-based channel: `ADMA dma1ch1 = { DMA1, 1 };`.
+Alias: `ADma`. The constructor takes the controller and the 1-based channel: `ADma dma1ch1 = { DMA1, 1 };`.
 
 Enabled by `#define VHAL_STM32_G0_DMA`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port. The BSP enables the DMA clock and the NVIC line before the first `SetParameters()`, and forwards the channel interrupt to `IrqHandler()`.
 

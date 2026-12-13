@@ -4,7 +4,7 @@ The [TIM adapter](../../../TIMAdapter.md) on the STM32F1 timers: the advanced ti
 
 Header: `#include <Adapter/Port/STM32/F1/TimAdapterF1.h>`, enabled by `VHAL_STM32_F1_TIM`.
 
-Class: `TimAdapterF1`. Alias: `ATIM`. The constructor takes the timer handle, the bus clock in hertz, and the bit width (`Bitness::B16` by default).
+Class: `TimAdapterF1`. Alias: `ATim`. The constructor takes the timer handle, the bus clock in hertz, and the bit width (`Bitness::B16` by default).
 
 Reference: RM0008 section 14 (TIM1 and TIM8, 14.4.9 CCER), section 15 (TIM2 to TIM5, 15.4.9 CCER), section 17 (TIM6 and TIM7), section 9.4.2 (AFIO_MAPR, the timer remapping), and Table 63 (vector table of the F103 xB and xE parts; Table 61 for the F107 connectivity line).
 

@@ -5,7 +5,7 @@
 
 // InvenSense/TDK MPU-6886 accelerometer and gyroscope on I2C, at address 0x68 by default. The driver does not use the
 // INT pin, so every read is polled and no interrupt is set up.
-// The caller starts the bus (AI2C::SetParameters) before Init; the driver never reconfigures the bus.
+// The caller starts the bus (AI2c::SetParameters) before Init; the driver never reconfigures the bus.
 class MPU6886 {
 public:
 	// The enumerator values are the AFS_SEL and FS_SEL fields (bits 4:3 of ACCEL_CONFIG and GYRO_CONFIG).
@@ -103,14 +103,14 @@ private:
 	static constexpr float temperatureLsbPerC = 326.8f;
 	static constexpr float temperatureOffsetC = 25.0f;
 
-	AI2C& bus;
+	AI2c& bus;
 	uint8 address = defaultAddress;
 	float accelLsbPerG = accelLsbPerGTable[1];
 	float gyroLsbPerDps = gyroLsbPerDpsTable[1];
 
 
 public:
-	MPU6886(AI2C& i2cBus, uint8 deviceAddress = defaultAddress)
+	MPU6886(AI2c& i2cBus, uint8 deviceAddress = defaultAddress)
 		: bus(i2cBus), address(deviceAddress) { }
 
 

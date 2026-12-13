@@ -69,7 +69,7 @@ error and does not close the connection.
 
 ## ESP32 Port
 
-`ASOCKET` is `SocketAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/SocketAdapterESP.h`), built on the ESP-IDF lwIP sockets and `esp-tls`. Enabled by `#define VHAL_ESP32_SOCKET`.
+`ASocket` is `SocketAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/SocketAdapterESP.h`), built on the ESP-IDF lwIP sockets and `esp-tls`. Enabled by `#define VHAL_ESP32_SOCKET`.
 
 Header: `#include <Adapter/Port/ESP32/Common/SocketAdapterESP.h>`
 

@@ -4,7 +4,7 @@ An SD card on the ESP32 SDMMC host, as an `IBlockDevice`. The adapter wraps ESP-
 
 Header: `#include <Adapter/Port/ESP32/Common/SdmmcAdapterESP.h>`, included by the port when `VHAL_ESP32_SDMMC` is defined. The ESP-IDF components are `esp_driver_sdmmc` and `sdmmc` in the `REQUIRES` list of `main/CMakeLists.txt`.
 
-Alias: `ASDMMC` is `SdmmcAdapterESP`. The interface is [IBlockDevice](../../../../../Common/Drivers/Memory/BlockDevice/Readme.md).
+Alias: `ASdmmc` is `SdmmcAdapterESP`. The interface is [IBlockDevice](../../../../../Common/Drivers/Memory/BlockDevice/Readme.md).
 
 ## Parameters
 

@@ -4,7 +4,7 @@ The [DMA adapter](../../../DMAAdapter.md) on the STM32G4 DMA1 and DMA2 controlle
 
 Header: `#include <Adapter/Port/STM32/G4/DmaAdapterG4.h>`
 
-Alias: `ADMA`. The constructor takes the controller and the 1-based channel: `ADMA dma2ch8 = { DMA2, 8 };`.
+Alias: `ADma`. The constructor takes the controller and the 1-based channel: `ADma dma2ch8 = { DMA2, 8 };`.
 
 Enabled by `#define VHAL_STM32_G4_DMA`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port. The BSP enables the DMA clock and the NVIC line before the first `SetParameters()`, and forwards the channel interrupt to `IrqHandler()`.
 

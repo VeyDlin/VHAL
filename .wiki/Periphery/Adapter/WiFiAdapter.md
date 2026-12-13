@@ -178,7 +178,7 @@ The events are raised by the ESP32 port. See [ESP32 Port](#esp32-port) for the d
 
 ## ESP32 Port
 
-`AWIFI` is `WiFiAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/WiFiAdapterESP.h`), built on the ESP-IDF `esp_wifi` driver. The chip has one radio, so the application holds one instance. Enabled by `#define VHAL_ESP32_WIFI`.
+`AWifi` is `WiFiAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/WiFiAdapterESP.h`), built on the ESP-IDF `esp_wifi` driver. The chip has one radio, so the application holds one instance. Enabled by `#define VHAL_ESP32_WIFI`.
 
 Header: `#include <Adapter/Port/ESP32/Common/WiFiAdapterESP.h>`
 

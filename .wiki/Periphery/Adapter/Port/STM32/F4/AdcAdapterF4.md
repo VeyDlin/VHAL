@@ -4,7 +4,7 @@ The [ADC adapter](../../../ADCAdapter.md) on the STM32F4 ADC. The regular group,
 
 Header: `#include <Adapter/Port/STM32/F4/AdcAdapterF4.h>`
 
-Class: `AdcAdapterF4`. Alias: `AADC`. The constructor takes the ADC handle (`ADC1`, `ADC2` or `ADC3`).
+Class: `AdcAdapterF4`. Alias: `AAdc`. The constructor takes the ADC handle (`ADC1`, `ADC2` or `ADC3`).
 
 The BSP does the following before the first `SetParameters()`:
 

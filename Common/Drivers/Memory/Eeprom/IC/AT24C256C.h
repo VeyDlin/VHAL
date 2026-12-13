@@ -15,7 +15,7 @@ namespace Eeprom {
 		};
 
 
-		AT24C256C(AI2C &i2cBus, bool a0 = false, bool a1 = false, bool a2 = false):
+		AT24C256C(AI2c &i2cBus, bool a0 = false, bool a1 = false, bool a2 = false):
 			I2cEeprom(i2cBus, static_cast<uint8>(0x50 | (a2 << 2) | (a1 << 1) | a0), chipGeometry)
 		{
 

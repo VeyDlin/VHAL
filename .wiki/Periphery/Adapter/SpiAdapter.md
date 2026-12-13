@@ -121,7 +121,7 @@ Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(
 
 ## ESP32 Port
 
-`ASPI` is `SpiAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/SpiAdapterESP.h`), built on the ESP-IDF SPI master driver. `HandleType` is `void`.
+`ASpi` is `SpiAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/SpiAdapterESP.h`), built on the ESP-IDF SPI master driver. `HandleType` is `void`.
 
 ```cpp
 ASpi(spi_host_device_t spiHost, int mosi, int miso, int sclk, int cs = -1, uint32 maxTransfer = 4096);

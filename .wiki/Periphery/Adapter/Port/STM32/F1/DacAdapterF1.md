@@ -4,7 +4,7 @@ The [DAC adapter](../../../DACAdapter.md) on the STM32F1 DAC (RM0008 section 12)
 
 Header: `#include <Adapter/Port/STM32/F1/DacAdapterF1.h>`
 
-Class: `DacAdapterF1`. Alias: `ADAC`. The constructor takes the DAC handle and the channel (1 or 2). Channel 1 is on PA4 and channel 2 on PA5 (RM0008 12.3).
+Class: `DacAdapterF1`. Alias: `ADac`. The constructor takes the DAC handle and the channel (1 or 2). Channel 1 is on PA4 and channel 2 on PA5 (RM0008 12.3).
 
 The BSP does the following before the first `SetParameters()`:
 

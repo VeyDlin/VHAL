@@ -1,10 +1,10 @@
 # DACAdapterG4
 
-The [DAC adapter](../../../DACAdapter.md) on the STM32G4 DAC channels. The adapter is `DacAdapter<DAC_TypeDef, ADMA>`, so the DMA is the `DmaAdapterG4` attached with `SetDma()`.
+The [DAC adapter](../../../DACAdapter.md) on the STM32G4 DAC channels. The adapter is `DacAdapter<DAC_TypeDef, ADma>`, so the DMA is the `DmaAdapterG4` attached with `SetDma()`.
 
 Header: `#include <Adapter/Port/STM32/G4/DacAdapterG4.h>`
 
-Alias: `ADAC`. The constructor takes the DAC instance and the channel: `ADAC dac1ch1 = { DAC1, 1 };`.
+Alias: `ADac`. The constructor takes the DAC instance and the channel: `ADac dac1ch1 = { DAC1, 1 };`.
 
 Enabled by `#define VHAL_STM32_G4_DAC`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port.
 

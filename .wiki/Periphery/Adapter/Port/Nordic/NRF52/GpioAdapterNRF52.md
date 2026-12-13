@@ -4,7 +4,7 @@ The [GPIO adapter](../../../GPIOAdapter.md) on the nRF52840 GPIO peripheral (P0 
 
 Header: `#include <Adapter/Port/Nordic/NRF52/GpioAdapterNRF52.h>`
 
-Class: `GpioAdapterNRF52`. Alias: `AGPIO`. The adapter has no port type: a pin is its number, `port * 32 + pin` (P0.02 is `2`, P1.15 is `47`). The constructor takes the pin number and an inversion flag:
+Class: `GpioAdapterNRF52`. Alias: `AGpio`. The adapter has no port type: a pin is its number, `port * 32 + pin` (P0.02 is `2`, P1.15 is `47`). The constructor takes the pin number and an inversion flag:
 
 ```cpp
 GpioAdapterNRF52 railEnable(13);

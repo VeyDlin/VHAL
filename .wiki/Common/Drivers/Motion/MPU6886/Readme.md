@@ -3,14 +3,14 @@
 InvenSense/TDK MPU-6886 accelerometer, gyroscope and temperature sensor on I2C. It sits at address 0x68 by default, and
 `WHO_AM_I` (0x75) reads 0x19.
 
-`VHAL/Common/Drivers/Motion/MPU6886/MPU6886.h`. It takes an `AI2C&` and an address. It is header-only and uses VHAL's
+`VHAL/Common/Drivers/Motion/MPU6886/MPU6886.h`. It takes an `AI2c&` and an address. It is header-only and uses VHAL's
 `Result` and `ResultStatus`.
 
 ## Bus and hardware notes
 
 - The driver does not use the INT pin. Every read is polled, and no interrupt is configured. The FIFO is drained on a timer
   instead.
-- The caller starts the bus before `Init`: `imuBus.SetParameters({ .speed = AI2C::Speed::Fast })`. The driver does not
+- The caller starts the bus before `Init`: `imuBus.SetParameters({ .speed = AI2c::Speed::Fast })`. The driver does not
   reconfigure the bus.
 - A reset of the MCU alone does not reset the sensor. If the sensor was in the middle of a burst read, it can keep SDA low
   after the reboot. `SetParameters` releases such a bus before the ESP32 bus is created (see the I2C adapter page), so `Init`

@@ -4,7 +4,7 @@ The [TIM adapter](../../../TIMAdapter.md) on the STM32F4 timers: general purpose
 
 Header: `#include <Adapter/Port/STM32/F4/TimAdapterF4.h>`
 
-Class: `TimAdapterF4`. Alias: `ATIM`. The constructor takes the timer handle, the bus clock in hertz, and the bit width (`Bitness::B16` by default).
+Class: `TimAdapterF4`. Alias: `ATim`. The constructor takes the timer handle, the bus clock in hertz, and the bit width (`Bitness::B16` by default).
 
 The BSP does the following before the first `Initialization()`:
 

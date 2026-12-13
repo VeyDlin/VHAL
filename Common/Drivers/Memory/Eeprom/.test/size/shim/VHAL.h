@@ -17,9 +17,9 @@ inline void System::DelayMs(uint32 delay) {
 }
 
 
-class AI2C {
+class AI2c {
 public:
-	virtual ~AI2C() = default;
+	virtual ~AI2c() = default;
 
 
 	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat = 1) = 0;

@@ -1,10 +1,10 @@
 # ADCAdapterG4
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32G4 ADC instances. With `#define VHAL_STM32_G4_DMA` the adapter is `AdcAdapter<ADC_TypeDef, ADMA>`, so a DMA can serve the regular group. Without that define it is `AdcAdapter<ADC_TypeDef>`: it has no `SetDma()` and no DMA code, and the reads still clear the ADC's DMA request bits. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts, or on the DMA's transfer complete when a DMA is set. The DMA path is described in the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
+The [ADC adapter](../../../ADCAdapter.md) on the STM32G4 ADC instances. With `#define VHAL_STM32_G4_DMA` the adapter is `AdcAdapter<ADC_TypeDef, ADma>`, so a DMA can serve the regular group. Without that define it is `AdcAdapter<ADC_TypeDef>`: it has no `SetDma()` and no DMA code, and the reads still clear the ADC's DMA request bits. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts, or on the DMA's transfer complete when a DMA is set. The DMA path is described in the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
 
 Header: `#include <Adapter/Port/STM32/G4/AdcAdapterG4.h>`
 
-Alias: `AADC`. The constructor takes the ADC instance: `AADC adc1 = { ADC1 };`.
+Alias: `AAdc`. The constructor takes the ADC instance: `AAdc adc1 = { ADC1 };`.
 
 Enabled by `#define VHAL_STM32_G4_ADC`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port.
 

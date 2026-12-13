@@ -4,7 +4,7 @@
 #include <Utilities/Time/Ticks.h>
 
 
-using AI2C = class I2cAdapter001;
+using AI2c = class I2cAdapter001;
 
 class I2cAdapter001 : public I2cAdapter<CMSDK_I2C_TypeDef> {
 public:

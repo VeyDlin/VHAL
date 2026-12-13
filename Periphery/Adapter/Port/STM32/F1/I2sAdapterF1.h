@@ -32,7 +32,7 @@
 
 // Adapter.h includes this file only under VHAL_STM32_F1_I2S and SPI_I2S_SUPPORT, which the high-density and connectivity parts
 // define in their CMSIS headers. The F1 parts without the I2S block do not get this adapter.
-using AI2S = class I2sAdapterF1;
+using AI2s = class I2sAdapterF1;
 
 
 class I2sAdapterF1: public I2sAdapter<SPI_TypeDef> {

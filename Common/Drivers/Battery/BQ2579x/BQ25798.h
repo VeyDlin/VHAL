@@ -100,12 +100,12 @@ public:
 
 
 private:
-    AI2C *i2c = nullptr;
+    AI2c *i2c = nullptr;
 
 
 public:
     BQ25798() { }
-    BQ25798(AI2C& _i2c): i2c(&_i2c) { }
+    BQ25798(AI2c& _i2c): i2c(&_i2c) { }
 
 
 

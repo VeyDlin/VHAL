@@ -4,7 +4,7 @@ The [I2C adapter](../../../I2CAdapter.md) on the STM32F4 I2C peripheral. It is a
 
 Header: `#include <Adapter/Port/STM32/F4/I2cAdapterF4.h>`
 
-Class: `I2cAdapterF4`. Alias: `AI2C`. The constructor takes the peripheral handle (`I2C1`, `I2C2`, ...) and the bus clock in hertz. The bus clock is not used: the speed is computed by the LL driver from the APB1 clock.
+Class: `I2cAdapterF4`. Alias: `AI2c`. The constructor takes the peripheral handle (`I2C1`, `I2C2`, ...) and the bus clock in hertz. The bus clock is not used: the speed is computed by the LL driver from the APB1 clock.
 
 ## What works
 

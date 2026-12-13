@@ -82,7 +82,7 @@ static_assert(!CanPreDecrement<RecordU32>, "Record<T> must not have a pre-decrem
 // 8-bit control byte. Capacity and word address come from the chip model.
 void TestAddressRule() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	EE_EQ(eeprom.IsMemoryReady(), ResultStatus::ok);
@@ -90,7 +90,7 @@ void TestAddressRule() {
 	EE_EQ(eeprom.GetCapacity(), 32768);
 
 	Chip24xx pinnedChip(0x54, 32768, 64, 2, 5);
-	AI2C pinnedBus(pinnedChip);
+	AI2c pinnedBus(pinnedChip);
 	Eeprom::AT24C256C pinned(pinnedBus, false, false, true);
 	EE_EQ(pinned.IsMemoryReady(), ResultStatus::ok);
 	EE_EQ(pinnedBus.lastDevice, 0x54);
@@ -106,7 +106,7 @@ void TestAddressRule() {
 	EE_EQ(chip.memory[0x1234], 0x5A);
 
 	Chip24xx smallChip(0x50, 256, 8, 1, 5, 0x80);
-	AI2C smallBus(smallChip);
+	AI2c smallBus(smallChip);
 	Eeprom::Chip24AA02E48 small(smallBus);
 
 	EE_EQ(small.IsMemoryReady(), ResultStatus::ok);
@@ -123,7 +123,7 @@ void TestAddressRule() {
 // placed, one byte more is refused, and a record of the whole device is refused, so a Record never lands in the protected half.
 void TestCapacityAndWritableRange() {
 	Chip24xx smallChip(0x50, 256, 8, 1, 5, 0x80);
-	AI2C smallBus(smallChip);
+	AI2c smallBus(smallChip);
 	Eeprom::Chip24AA02E48 small(smallBus);
 
 	EE_EQ(small.GetCapacity(), 256);
@@ -147,7 +147,7 @@ void TestCapacityAndWritableRange() {
 	EE_EQ(smallChip.ignoredWrites, 0);
 
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	EE_EQ(eeprom.GetCapacity(), 32768);
@@ -162,7 +162,7 @@ void TestCapacityAndWritableRange() {
 // and 1 must keep their value. Without the split the 24xx model wraps the tail into the start of the page.
 void TestPageWrapSplitsAtEdge() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	uint8 pattern[62];
@@ -192,7 +192,7 @@ void TestPageWrapSplitsAtEdge() {
 // A raw write of 150 bytes from address 10 covers three pages: 54 bytes, 64 bytes and 32 bytes. Each lands at its own address.
 void TestRawWriteSplitsAcrossPages() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	uint8 buffer[150];
@@ -216,7 +216,7 @@ void TestRawWriteSplitsAcrossPages() {
 // The 24AA02E48 has 8-byte pages, so a 10-byte write from address 4 splits into 4 bytes and 6 bytes.
 void TestSmallPageSplit() {
 	Chip24xx chip(0x50, 256, 8, 1, 5, 0x80);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::Chip24AA02E48 small(bus);
 
 	uint8 buffer[10];
@@ -241,7 +241,7 @@ void TestSmallPageSplit() {
 // NACKs a write made while it is busy. A chip that stays busy past the datasheet time gives a timeout.
 void TestWriteCycleWait() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	uint8 value = 1;
@@ -266,7 +266,7 @@ void TestWriteCycleWait() {
 // That is seven probes in all, and the write takes 5 ms.
 void TestAckPollCount() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	uint8 value = 1;
@@ -282,7 +282,7 @@ void TestAckPollCount() {
 // byte reads back.
 void TestBusyChipAtCallTimeIsWaitedOut() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	uint8 earlier = 0x77;
@@ -303,7 +303,7 @@ void TestBusyChipAtCallTimeIsWaitedOut() {
 // retry, so the caller decides whether to repeat it.
 void TestTimeout() {
 	Chip24xx chip(0x50, 32768, 64, 2, 50);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	uint8 value = 1;
@@ -317,7 +317,7 @@ void TestTimeout() {
 // capacity past 65536 bytes wraps the 16-bit word address, and a one-byte word address reaches 256 bytes only.
 void TestGeometryIsChecked() {
 	Chip24xx chip(0x50, 256, 8, 1, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 
 	Eeprom::Geometry noPage;
 	noPage.capacity = 256;
@@ -335,7 +335,7 @@ void TestGeometryIsChecked() {
 	EE_EQ(bus.writeCallCount, 0);
 
 	Chip24xx bigChip(0x50, 131072, 64, 2, 5);
-	AI2C bigBus(bigChip);
+	AI2c bigBus(bigChip);
 
 	Eeprom::Geometry tooBig;
 	tooBig.capacity = 131072;
@@ -375,7 +375,7 @@ void TestGeometryIsChecked() {
 // sent, whatever the port does with it.
 void TestBadAddressIsNotSent() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 
 	Eeprom::Geometry geometry;
 	geometry.capacity = 32768;
@@ -414,7 +414,7 @@ void TestDriverCopyAndConversion() {
 // capacity is accepted, and one past the capacity is refused.
 void TestRawBounds() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	uint8 buffer[4] = { 0, 0, 0, 0 };
@@ -432,7 +432,7 @@ void TestRawBounds() {
 	EE_EQ(chip.acceptedWrites, 1);
 
 	Chip24xx smallChip(0x50, 256, 8, 1, 5, 0x80);
-	AI2C smallBus(smallChip);
+	AI2c smallBus(smallChip);
 	Eeprom::Chip24AA02E48 small(smallBus);
 
 	EE_EQ(small.Write(255, std::span<const uint8>(buffer, 2)), ResultStatus::outOfRange);
@@ -444,7 +444,7 @@ void TestRawBounds() {
 // the six bytes in that order, from address 0xFA with the one-byte word address of the chip.
 void TestEui48Read() {
 	Chip24xx chip(0x50, 256, 8, 1, 5, 0x80);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::Chip24AA02E48 small(bus);
 
 	const uint8 node[6] = { 0x00, 0x04, 0xA3, 0x12, 0x34, 0x56 };
@@ -479,7 +479,7 @@ void TestEui48Read() {
 // writable, and a write that spans the edge is refused whole: no part of it reaches the bus.
 void TestWriteProtection() {
 	Chip24xx chip(0x50, 256, 8, 1, 5, 0x80);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::Chip24AA02E48 small(bus);
 
 	// The model behaves as the datasheet says: a write into the protected part is acknowledged and ignored.
@@ -515,7 +515,7 @@ void TestWriteProtection() {
 // Record<T> over the EEPROM driver and its chip model, with the same body as the PSRAM chip model.
 void TestRecordOverEeprom() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	failureCount += RunRecordTests(eeprom, MemoryRange{ 4, 36 });
@@ -525,7 +525,7 @@ void TestRecordOverEeprom() {
 // Record<T> reports a bus error from the memory contract: a NACKed read is an error Result, and a NACKed write is the status.
 void TestRecordBusErrors() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
+	AI2c bus(chip);
 	Eeprom::AT24C256C eeprom(bus);
 
 	RandomAccess::BumpAllocator allocator(eeprom, eeprom.GetWritableRange());

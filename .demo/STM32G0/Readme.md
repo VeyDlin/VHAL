@@ -152,7 +152,7 @@ Open `Bsp/VHALConfig.h` and configure the defines for your project. Example for 
 | `VHAL_STM32_F4_FLASH` | — | — | AFLASH |
 | — | — | `VHAL_STM32_G4_COMP` | ACOMP |
 
-GPIO (`AGPIO`) is always available — no define needed.
+GPIO (`AGpio`) is always available — no define needed.
 
 **RTOS:**
 
@@ -536,7 +536,7 @@ consoleSerial.beforePeripheryInitialization = []() {
 };
 ```
 
-`EnableClock`, `SetPriority`, `EnableIRQ` — all of these were found in the donor. For GPIO, VHAL provides a convenient `AGPIO::AlternateInit` interface — no need to fill in `GPIO_InitStruct` manually.
+`EnableClock`, `SetPriority`, `EnableIRQ` — all of these were found in the donor. For GPIO, VHAL provides a convenient `AGpio::AlternateInit` interface — no need to fill in `GPIO_InitStruct` manually.
 
 > The peripheral configuration itself (UART baud rate, ADC resolution, etc.) is handled by VHAL — you only need to set up clocks, GPIO, and interrupts.
 

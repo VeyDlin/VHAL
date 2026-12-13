@@ -101,11 +101,11 @@ private:
     // BAT_INSERT is the battery presence source. Low-byte bit 3 is RSVD1 and must stay set.
     static constexpr uint16 OpConfigBieMask = 0x2000;
 
-    AI2C& i2c;
+    AI2c& i2c;
     DelayFunction delayFunction = nullptr;
 
 public:
-    explicit BQ27441(AI2C& bus, DelayFunction delay = nullptr): i2c(bus), delayFunction(delay) { }
+    explicit BQ27441(AI2c& bus, DelayFunction delay = nullptr): i2c(bus), delayFunction(delay) { }
 
 
     Result<Measurements> ReadMeasurements() {

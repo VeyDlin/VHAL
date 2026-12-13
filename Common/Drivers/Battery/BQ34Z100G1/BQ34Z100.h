@@ -71,13 +71,13 @@ public:
 
 
 private:
-    AI2C *i2c = nullptr;
+    AI2c *i2c = nullptr;
     uint8 flashBlock[32] = {};
 
 
 public:
     BQ34Z100() { }
-    BQ34Z100(AI2C& _i2c): i2c(&_i2c) { }
+    BQ34Z100(AI2c& _i2c): i2c(&_i2c) { }
 
 
 

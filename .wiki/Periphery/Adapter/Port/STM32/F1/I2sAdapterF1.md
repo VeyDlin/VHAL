@@ -4,7 +4,7 @@ The [I2S adapter](../../../I2SAdapter.md) on the STM32F1 I2S block (RM0008 secti
 
 Header: `#include <Adapter/Port/STM32/F1/I2sAdapterF1.h>`
 
-Class: `I2sAdapterF1`. Alias: `AI2S`. The constructor takes the SPI handle (`SPI2` or `SPI3`) and the bus clock in hertz. Any other handle is refused with `notSupported`.
+Class: `I2sAdapterF1`. Alias: `AI2s`. The constructor takes the SPI handle (`SPI2` or `SPI3`) and the bus clock in hertz. Any other handle is refused with `notSupported`.
 
 ## What the BSP must do
 

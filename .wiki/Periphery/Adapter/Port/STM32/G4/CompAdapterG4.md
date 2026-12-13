@@ -4,7 +4,7 @@ The [COMP adapter](../../../COMPAdapter.md) on the STM32G4 comparators. COMP1 to
 
 Header: `#include <Adapter/Port/STM32/G4/CompAdapterG4.h>`
 
-Class: `CompAdapterG4`. Alias: `ACOMP`. The constructor takes the comparator: `ACOMP comp1 = { COMP1 };`.
+Class: `CompAdapterG4`. Alias: `AComp`. The constructor takes the comparator: `AComp comp1 = { COMP1 };`.
 
 Enabled by `#define VHAL_STM32_G4_COMP`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port.
 

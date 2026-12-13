@@ -4,7 +4,7 @@ The [SPI adapter](../../../SPIAdapter.md) on the nRF52840 SPIM peripheral (SPI m
 
 Header: `#include <Adapter/Port/Nordic/NRF52/SpiAdapterNRF52.h>`
 
-Class: `SpiAdapterNRF52`. Alias: `ASPI`. The constructor takes the peripheral (`NRF_SPIM0` to `NRF_SPIM3`) and the bus pins, as pin numbers (port * 32 + pin):
+Class: `SpiAdapterNRF52`. Alias: `ASpi`. The constructor takes the peripheral (`NRF_SPIM0` to `NRF_SPIM3`) and the bus pins, as pin numbers (port * 32 + pin):
 
 ```cpp
 SpiAdapterNRF52 spi(NRF_SPIM3, SpiAdapterNRF52::Pins{ .sck = 47, .mosi = 43, .miso = 45 });

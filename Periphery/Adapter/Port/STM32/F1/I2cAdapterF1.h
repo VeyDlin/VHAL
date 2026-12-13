@@ -4,7 +4,7 @@
 #include <Utilities/Time/Ticks.h>
 
 
-using AI2C = class I2cAdapterF1;
+using AI2c = class I2cAdapterF1;
 
 
 // I2C master on the STM32F1 peripheral (I2C v1, RM0008 chapter 26). Blocking calls poll the flags with the adapter timeout.

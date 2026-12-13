@@ -4,7 +4,7 @@ The [CAN adapter](../../../CANAdapter.md) on the STM32F1 bxCAN: classic CAN 2.0A
 
 Header: `#include <Adapter/Port/STM32/F1/CanAdapterF1.h>`, enabled by `VHAL_STM32_F1_CAN` with `CAN1` defined.
 
-Class: `CanAdapterF1`. Alias: `ACAN`. The constructor takes the controller handle (`CAN1` or `CAN2`) and the APB1 clock in hertz. The bit timing is computed from that clock.
+Class: `CanAdapterF1`. Alias: `ACan`. The constructor takes the controller handle (`CAN1` or `CAN2`) and the APB1 clock in hertz. The bit timing is computed from that clock.
 
 Reference: RM0008 section 24 (bxCAN), 24.4 (operating modes), 24.7 (functional description), 24.8 (interrupts), 24.9 (registers, 24.9.4 filters). Section 9.1.11 (GPIO for the CAN pins) and section 9.4.2 (AFIO_MAPR, CAN_REMAP).
 

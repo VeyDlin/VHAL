@@ -4,7 +4,7 @@ The [USB device adapter](../../../USBDeviceAdapter.md) on the STM32F411 USB OTG 
 
 Header: `#include <Adapter/Port/STM32/F4/UsbDeviceAdapterF4.h>`
 
-Class: `UsbDeviceAdapterF4`. Alias: `AUSB`. The constructor takes the peripheral handle, which defaults to `USB_OTG_FS`.
+Class: `UsbDeviceAdapterF4`. Alias: `AUsb`. The constructor takes the peripheral handle, which defaults to `USB_OTG_FS`.
 
 Enabled by `#define VHAL_STM32_F4_USB`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port. The check also needs the device's `USB_OTG_FS` definition, so a part without OTG FS gets no USB port. Including the header directly after the CMSIS device header also works.
 

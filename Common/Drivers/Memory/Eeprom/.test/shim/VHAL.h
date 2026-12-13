@@ -79,7 +79,7 @@ public:
 
 
 // The I2C adapter. It forwards each call to the attached chip, and it NACKs a call while the chip is busy, as the bus does.
-class AI2C {
+class AI2c {
 public:
 	Chip24xx *chip = nullptr;
 	uint8 lastDevice = 0;
@@ -92,10 +92,10 @@ public:
 	int forcedNacks = 0;
 
 
-	AI2C() = default;
+	AI2c() = default;
 
 
-	explicit AI2C(Chip24xx &attached): chip(&attached) { }
+	explicit AI2c(Chip24xx &attached): chip(&attached) { }
 
 
 	ResultStatus CheckDevice(uint8 device, uint16 /*repeat*/ = 1) {

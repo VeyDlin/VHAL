@@ -6,9 +6,9 @@
 #include <Utilities/Result/ResultStatus.h>
 
 
-class AI2C {
+class AI2c {
 public:
-	virtual ~AI2C() = default;
+	virtual ~AI2c() = default;
 
 	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8* writeData, uint32 dataSize) = 0;
 	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8* readData, uint32 dataSize) = 0;
