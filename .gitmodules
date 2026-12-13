@@ -37,3 +37,9 @@
 [submodule "Periphery/Adapter/Port/STM32/F1/Drivers/CMSIS/Core"]
 	path = Periphery/Adapter/Port/STM32/F1/Drivers/CMSIS/Core
 	url = https://github.com/STMicroelectronics/cmsis_core.git
+[submodule "Periphery/Adapter/Port/Nordic/NRF52/Drivers/nrfx"]
+	path = Periphery/Adapter/Port/Nordic/NRF52/Drivers/nrfx
+	url = https://github.com/NordicSemiconductor/nrfx.git
+[submodule "Periphery/Adapter/Port/Nordic/NRF52/Drivers/CMSIS/Core"]
+	path = Periphery/Adapter/Port/Nordic/NRF52/Drivers/CMSIS/Core
+	url = https://github.com/ARM-software/CMSIS_6.git
