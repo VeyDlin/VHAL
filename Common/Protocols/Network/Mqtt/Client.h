@@ -3104,12 +3104,10 @@ private:
 			return status;
 		}
 
-		std::size_t storedOffset = writer.GetSize() - packet.GetPropertyBlockSize();
-		status = writer.WriteBytes(payload);
-		if (status == ResultStatus::ok) {
-			status = CheckServerPacketSize(writer.GetSize());
-		}
-
+		// The head (the fixed header, the topic, the identifier and the property block) is in sendBuffer, and the payload is sent after it, as the
+		// MQTT 3.1.1 PUBLISH is (PublishInFlight). So only the head must fit MaxPacketSize; the whole packet must fit the server's Maximum Packet Size.
+		const std::size_t headSize = writer.GetSize();
+		status = CheckServerPacketSize(headSize + payload.size());
 		if (status != ResultStatus::ok) {
 			nextPacketIdentifier = previousIdentifier;
 			return status;
@@ -3121,14 +3119,19 @@ private:
 		entry.state = quality == QualityOfService::ExactlyOnce ? OutboundState::AwaitingReceived : OutboundState::AwaitingAcknowledge;
 		entry.retain = retain;
 		entry.topic = topic;
-		entry.payload = std::span<const uint8>(sendBuffer.data() + storedOffset, writer.GetSize() - storedOffset);
-		status = sessionStore.AddOutbound(entry);
+		entry.payload = payload;
+		const std::span<const uint8> propertyBlock(sendBuffer.data() + headSize - packet.GetPropertyBlockSize(), packet.GetPropertyBlockSize());
+		status = sessionStore.AddOutboundWithProperties(entry, propertyBlock);
 		if (status != ResultStatus::ok) {
 			nextPacketIdentifier = previousIdentifier;
 			return status;
 		}
 
-		status = Transmit(std::span<const uint8>(sendBuffer.data(), writer.GetSize()));
+		status = Transmit(std::span<const uint8>(sendBuffer.data(), headSize));
+		if (status == ResultStatus::ok && !payload.empty()) {
+			status = Transmit(payload);
+		}
+
 		if (status != ResultStatus::ok) {
 			sessionStore.RemoveOutbound(identifier);
 			return CloseConnection(status);

@@ -178,6 +178,19 @@ using ReconnectClient = Mqtt::Client<+[] {
 }>;
 
 
+// The client with a Maximum Packet Size of 64, so the buffer holds the head of a PUBLISH but not its payload, and the MemorySessionStore that holds a
+// property block and a payload of 128 bytes together. The Receive Maximum is 4 (QoS 2 is built).
+using StreamClient = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Version5()
+		.Transport<FakeTransport>()
+		.MaxPacketSize(64U)
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.SessionStore<Mqtt::MemorySessionStore<4U, 4U, 32U, 128U>>()
+		.Clock<&SimulatedNowMs>();
+}>;
+
+
 // The fields of the last PUBLISH that the server sent, as the catch-all handler records them.
 struct CapturedMessage {
 	bool called = false;
@@ -618,6 +631,114 @@ static void TestUnsubackReasonCodes() {
 }
 
 
+// The bytes that a PUBLISH at QoS 1 or 2 sends before its payload, on topic "a", with the property block of OutboundPropertyBlock and a payload of
+// payloadSize bytes: the fixed header, the Remaining Length (which counts the payload), the topic, the identifier, the property length and the block.
+static std::vector<uint8> OutboundHead(uint8 header, uint16 identifier, std::size_t payloadSize) {
+	const std::vector<uint8> block = OutboundPropertyBlock();
+	std::size_t remaining = 3U + 2U + 1U + block.size() + payloadSize;
+	std::vector<uint8> bytes = { header };
+	do {
+		uint8 digit = static_cast<uint8>(remaining % 128U);
+		remaining /= 128U;
+		if (remaining > 0U) {
+			digit = static_cast<uint8>(digit | 0x80U);
+		}
+
+		bytes.push_back(digit);
+	} while (remaining > 0U);
+
+	bytes.insert(bytes.end(), { 0x00U, 0x01U, 'a', HighByte(identifier), LowByte(identifier), static_cast<uint8>(block.size()) });
+	bytes.insert(bytes.end(), block.begin(), block.end());
+	return bytes;
+}
+
+
+// The CONNECT of StreamClient with Clean Start 0, a Session Expiry Interval of 300, the Receive Maximum 4 and the Maximum Packet Size 64.
+static std::vector<uint8> StreamConnect() {
+	return ConnectWithFlagsAndProperties(0x00U, { 0x11U, 0x00U, 0x00U, 0x01U, 0x2CU, 0x21U, 0x00U, 0x04U, 0x27U, 0x00U, 0x00U, 0x00U, 0x40U }, 0x1BU,
+		{ 0x00U, 0x01U, 'c' });
+}
+
+
+// A payload of 100 bytes, larger than the buffer of 64, is streamed after the head: the head is sent from the buffer and the payload after it, the
+// stored payload is the property block and then the payload (so the store holds 126 bytes), and a resend after the reconnect sends the head with DUP
+// set and the same payload (MQTT 5.0 sections 3.3 and 4.4, and the streaming of the 3.1.1 PUBLISH).
+static void TestLargePayloadIsStreamedAfterTheHeadAndResent() {
+	ResetTest();
+	FakeTransport transport;
+	StreamClient client(transport);
+	transport.Queue(Connack5Ok());
+
+	StreamClient::ConnectOptions options;
+	options.clientIdentifier = "c";
+	options.cleanSession = false;
+	options.properties.sessionExpiryIntervalSeconds = 300U;
+	VHAL_CHECK(client.Connect("h", 1883U, options) == ResultStatus::ok);
+	VHAL_CHECK(transport.written == StreamConnect());
+
+	std::vector<uint8> payload(100U);
+	for (std::size_t index = 0U; index < payload.size(); index++) {
+		payload[index] = static_cast<uint8>(index);
+	}
+
+	std::array<Mqtt::Version5::StringPair, 1> pairs = { Mqtt::Version5::StringPair{ "k", "v" } };
+	std::vector<uint8> correlation = Bytes({ 0x7FU });
+	StreamClient::PublishOptions publishOptions;
+	publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
+	publishOptions.properties.payloadFormatIndicator = 1U;
+	publishOptions.properties.messageExpiryIntervalSeconds = 60U;
+	publishOptions.properties.contentType = "t";
+	publishOptions.properties.responseTopic = "r";
+	publishOptions.properties.correlationData = SpanOf(correlation);
+	publishOptions.properties.userProperties = pairs;
+
+	std::size_t connected = transport.written.size();
+	Result<uint16> published = client.Publish("a", SpanOf(payload), publishOptions);
+	VHAL_CHECK(published.IsOk());
+	VHAL_CHECK(published.Value() == 1U);
+	VHAL_CHECK(WrittenSince(transport, connected) == Join({ OutboundHead(0x32U, 1U, payload.size()), payload }));
+	VHAL_CHECK(client.GetSessionStore().GetOutboundCount() == 1U);
+	// The stored payload is the Property Length (one byte for this block), the block, and the payload.
+	VHAL_CHECK(client.GetSessionStore().GetOutbound(0U).payload.size() == 1U + OutboundPropertyBlock().size() + payload.size());
+
+	VHAL_CHECK(client.Disconnect() == ResultStatus::ok);
+	transport.Queue(Connack5SessionPresent());
+	std::size_t reconnected = transport.written.size();
+	VHAL_CHECK(client.Connect("h", 1883U, options) == ResultStatus::ok);
+	VHAL_CHECK(WrittenSince(transport, reconnected) == Join({ StreamConnect(), OutboundHead(0x3AU, 1U, payload.size()), payload }));
+}
+
+
+// The whole packet of a streamed PUBLISH must fit the server's Maximum Packet Size: the head alone fits the buffer, but a 135-byte packet is above
+// the server's 80, so it returns bufferOverflow, sends nothing, takes no packet identifier, and the next PUBLISH is 1 (MQTT 5.0 section 3.1.2.11.4).
+static void TestStreamedPublishIsRefusedAboveTheServerMaximumPacketSize() {
+	ResetTest();
+	FakeTransport transport;
+	StreamClient client(transport);
+	transport.Queue(Bytes({ 0x20U, 0x08U, 0x00U, 0x00U, 0x05U, 0x27U, 0x00U, 0x00U, 0x00U, 0x50U }));
+
+	StreamClient::ConnectOptions options;
+	options.clientIdentifier = "c";
+	VHAL_CHECK(client.Connect("h", 1883U, options) == ResultStatus::ok);
+	std::size_t connected = transport.written.size();
+
+	std::vector<uint8> payload(100U, 0x55U);
+	StreamClient::PublishOptions publishOptions;
+	publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
+	Result<uint16> refused = client.Publish("a", SpanOf(payload), publishOptions);
+	VHAL_CHECK(refused.IsErr());
+	VHAL_CHECK(refused.Error() == ResultStatus::bufferOverflow);
+	VHAL_CHECK(WrittenSince(transport, connected).empty());
+	VHAL_CHECK(client.GetSessionStore().GetOutboundCount() == 0U);
+
+	std::vector<uint8> small = Bytes({ 'x' });
+	Result<uint16> next = client.Publish("a", SpanOf(small), publishOptions);
+	VHAL_CHECK(next.IsOk());
+	VHAL_CHECK(next.Value() == 1U);
+	VHAL_CHECK(WrittenSince(transport, connected) == Bytes({ 0x32U, 0x07U, 0x00U, 0x01U, 'a', 0x00U, 0x01U, 0x00U, 'x' }));
+}
+
+
 int main() {
 	TestQualityZeroPublishEncodesEveryPublishProperty();
 	TestQualityOneAndTwoPublishEncodeTheIdentifierBeforeTheProperties();
@@ -631,5 +752,7 @@ int main() {
 	TestSubscribeOptionsRefusedBeforeSending();
 	TestResubscribeAfterReconnectSendsTheOptionsAgain();
 	TestUnsubackReasonCodes();
+	TestLargePayloadIsStreamedAfterTheHeadAndResent();
+	TestStreamedPublishIsRefusedAboveTheServerMaximumPacketSize();
 	return VhalCheck::Finish("TestClientVersion5Publish");
 }

@@ -88,9 +88,9 @@ set(mqttLimitText_client5Core_cortex-m4 10620)
 set(mqttLimitRam_client5Core_cortex-m4 676)
 set(mqttLimitText_client5Core_cortex-m0plus 11040)
 set(mqttLimitRam_client5Core_cortex-m0plus 676)
-set(mqttLimitText_client5Everything_cortex-m4 18660)
+set(mqttLimitText_client5Everything_cortex-m4 18676)
 set(mqttLimitRam_client5Everything_cortex-m4 1768)
-set(mqttLimitText_client5Everything_cortex-m0plus 19540)
+set(mqttLimitText_client5Everything_cortex-m0plus 19556)
 set(mqttLimitRam_client5Everything_cortex-m0plus 1768)
 
 # Broker: the core, then each module's row.

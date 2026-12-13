@@ -926,7 +926,7 @@ The Session Expiry Interval that the server gives in its CONNACK is not read. Th
 
 The server's Maximum QoS and Retain Available are checked first, as before, and the properties are checked before the packet identifier is taken. A refused PUBLISH sends and stores nothing, and the next packet identifier is the same as before. The client sends no Topic Alias and no Subscription Identifier, since a PUBLISH of a client must not carry one (MQTT-3.3.4-6).
 
-A PUBLISH at QoS 1 or QoS 2 is written into the send buffer as one packet, so it must fit in `MaxPacketSize` as well as in the server's Maximum Packet Size. A QoS 0 PUBLISH is written head first and then the payload, as it is in MQTT 3.1.1.
+A PUBLISH at QoS 0, 1 or 2 is written head first and then its payload, as it is in MQTT 3.1.1. Only the head (the fixed header, the topic, the packet identifier and the property block) must fit in `MaxPacketSize`, so the payload may be larger than the buffer. The whole packet must fit in the server's Maximum Packet Size, and a PUBLISH that does not returns `bufferOverflow` before anything is sent.
 
 ### Message Properties
 
@@ -960,7 +960,9 @@ A QoS 1 or QoS 2 PUBLISH with properties is kept in the session store with the p
 |-------|-----------------------------------------|
 | `ConnectionSessionStore` (the default) | No. It keeps no copy of the message, as in MQTT 3.1.1. |
 | `MemorySessionStore<OutboundCount, InboundCount, MaxTopicLength, MaxPayloadBytes>` | Yes. `MaxPayloadBytes` bounds the property block and the payload together. |
-| `EbdbSessionStore` | Yes in the code. The store keeps the topic and the payload as bytes, so the property block is kept with the payload. |
+| `EbdbSessionStore` | Yes. The record keeps the property block before the payload, and a reboot resend is tested. |
+
+A resend writes the head again from the stored property block, then the stored payload, as the first send does. A store that a 5.0 client uses has `AddOutboundWithProperties(entry, block)` as well as `AddOutbound` (ClientSessionStore.h): the built-in stores have both, and the 3.1.1 path calls only `AddOutbound`.
 
 ### Unsubscribe
 

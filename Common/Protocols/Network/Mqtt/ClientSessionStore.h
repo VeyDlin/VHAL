@@ -6,6 +6,9 @@
 //
 // ClientSessionStore<S> has these members:
 //   AddOutbound(entry)                    takes an entry for a PUBLISH that is about to be sent at QoS 1 or QoS 2. Returns ResultStatus.
+//   AddOutboundWithProperties(entry, block)  the MQTT 5.0 form of AddOutbound, for a PUBLISH whose property block is block (Property Length and
+//                                         the properties). The stored payload is block followed by entry.payload, so a resend reads the same form.
+//                                         The client calls it only under MQTT 5.0, and a store used there must have it. Returns ResultStatus.
 //   GetOutboundState(identifier) const    the state of the entry that holds identifier, or nothing when none does. Returns
 //                                         std::optional<OutboundState>.
 //   SetOutboundState(identifier, state)   changes the state of the entry that holds identifier. Returns void.
