@@ -227,6 +227,8 @@ A cursor reads what `Append` has accepted, flushed or not. The head's slots that
 
 `SectorCount()` is the number of sectors in the store, and `ReadSectorRaw(sequenceIndex, sector)` reads one whole sector, by its place in the store from the oldest, for a download that another program decodes with the layout above. `sector` must be `eraseSize` bytes.
 
+`GetSectorOfPosition(position, place)` gives the sector that holds a position: its erase unit in the region (`place.index`), its sequence, and the number of sectors from it to the head, both included (`place.sectorsThroughHead`). A position in a run of skipped sequences gives the next sector, as `Seek` does. A position below `GetOldestPosition()`, or at or past `GetEndPosition()`, is `outOfRange`, and `place` is unchanged. The sectors from `place.index` on are contiguous in the region and wrap at its last erase unit, so a download reads them as one run or two. `GetSlotsPerSector()` is the number of records a sector holds.
+
 ## Statistics
 
 `StoreCounts` is always kept: the records appended, the records dropped, the records a cursor skipped for a bad CRC, the programs issued, and the sectors erased. `Counts()` returns it.
