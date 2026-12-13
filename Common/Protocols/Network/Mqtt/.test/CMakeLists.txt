@@ -17,6 +17,7 @@ vhal_declared(Test*.cpp
   TestClientExactlyOnce.cpp
   TestClientSessionStore.cpp
   TestClientResume.cpp
+  TestClientEbdbSessionStore.cpp
   TestClientReconnect.cpp
   TestClientInstantiation.cpp
   TestBroker.cpp
@@ -52,6 +53,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ClientSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/ConnectionSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/MemorySessionStore.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/EbdbSessionStore.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Client.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/BrokerBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Broker.h"
@@ -206,6 +208,17 @@ vhal_test(TestClientResume.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The client's EBDB session store (EbdbSessionStore.h) over an EBDB database on the fault-injecting file system: the concept at compile time, every
+# change persisted and reloaded by a second store, nothing written before Load, the reboot resume of a QoS 1 and a QoS 2 PUBLISH (the database is
+# closed and opened again, and both are resent with DUP 1 in order), the identity check after the reboot, a failed AddOutbound that leaves the RAM
+# store as it was, a failed SetOutboundState that sets the persistence status, Clear keeping the identity, and a payload over the bound.
+vhal_test(TestClientEbdbSessionStore.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common/Utilities/Database/EBDB/.test")
 
 # The client's reconnect module over FakeTransport and the simulated clock: the first attempt at the initial delay and no sooner, failed attempts
 # doubling to the maximum and staying there, a success that resets the delay, Disconnect that stops it, a caller's Connect that resets it, a Poll that
