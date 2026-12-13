@@ -4,6 +4,7 @@
 AUart Bsp::consoleSerial = { USART1 };
 AGpio Bsp::ledPin = { GPIOC, 13 };
 volatile uint32 Bsp::failedStep = 0;
+ResultStatus Bsp::initStatus = ResultStatus::noInit;
 volatile uint32 Bsp::consoleInputDropped = 0;
 RingBuffer<uint8, Bsp::ConsoleInputSize, Memory::Inside, RingAccess::singleWriter> Bsp::consoleInput;
 
@@ -11,7 +12,7 @@ RingBuffer<uint8, Bsp::ConsoleInputSize, Memory::Inside, RingAccess::singleWrite
 namespace {
 	// Clock and flag waits give up after this many passes. HSE and the PLL start in well under a millisecond at 8 MHz.
 	constexpr uint32 WaitPasses = 2000000;
-	// The steps of Initialization() that can fail, as BSP::failedStep reports them.
+	// The steps of Init() that can fail, as BSP::failedStep reports them.
 	constexpr uint32 StepHseReady = 1;
 	constexpr uint32 StepPllReady = 2;
 	constexpr uint32 StepSysClockSwitch = 3;
@@ -36,7 +37,18 @@ namespace {
 }
 
 
-ResultStatus Bsp::Initialization() {
+ResultStatus Bsp::Init() {
+	initStatus = InitSteps();
+	return initStatus;
+}
+
+
+ResultStatus Bsp::GetInitStatus() {
+	return initStatus;
+}
+
+
+ResultStatus Bsp::InitSteps() {
 	failedStep = 0;
 
 	ResultStatus status = ClockInitialization();

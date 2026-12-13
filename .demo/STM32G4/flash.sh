@@ -13,7 +13,7 @@ set -eu
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 cli="${STM32_PROGRAMMER_CLI:-C:/Program Files/STMicroelectronics/STM32Cube/STM32CubeProgrammer/bin/STM32_Programmer_CLI.exe}"
-image="${1:-$script_dir/build/RelSpeed/USBBenchG431.bin}"
+image="${1:-$script_dir/build/RelSpeed/UsbBenchG431.bin}"
 address=0x08000000
 
 if [ ! -f "$image" ]; then

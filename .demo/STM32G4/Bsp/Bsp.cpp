@@ -8,6 +8,7 @@ AUsb Bsp::usbAdapter;
 volatile uint32 Bsp::consoleDropped = 0;
 RingBuffer<uint8, Bsp::ConsoleRingSize> Bsp::consoleRing;
 uint8 Bsp::consoleChunk[Bsp::ConsoleChunkSize] = {};
+ResultStatus Bsp::initStatus = ResultStatus::noInit;
 
 
 ResultStatus Bsp::Init() {
@@ -22,13 +23,18 @@ ResultStatus Bsp::Init() {
 
 	// The caller decides what a failed console means. The application keeps the status for SWD. Without a working USART1 no
 	// write handler is set, so System::console writes nothing and never waits.
-	ResultStatus status = consoleSerial.SetParameters({});
-	if (status == ResultStatus::ok) {
+	initStatus = consoleSerial.SetParameters({});
+	if (initStatus == ResultStatus::ok) {
 		System::SetWriteHandler(ConsoleWrite);
 		System::criticalErrorHandle = FlushConsoleOnError;
 	}
 
-	return status;
+	return initStatus;
+}
+
+
+ResultStatus Bsp::GetInitStatus() {
+	return initStatus;
 }
 
 

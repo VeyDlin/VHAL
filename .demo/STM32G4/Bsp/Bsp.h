@@ -25,11 +25,16 @@ private:
 	static constexpr uint16 ConsoleChunkSize = 32;
 	static RingBuffer<uint8, ConsoleRingSize> consoleRing;
 	static uint8 consoleChunk[ConsoleChunkSize];
+	// The result of the last Init(): the result of USART1's setup.
+	static ResultStatus initStatus;
 
 
 public:
-	// Brings up the clocks, the USB clock and the pins. Returns the result of USART1's setup, which the caller acts on.
+	// Brings up the clocks, the USB clock and the pins. Returns the result of USART1's setup. The result is kept for GetInitStatus(),
+	// which the application reads and acts on.
 	static ResultStatus Init();
+	// The result of Init(). Before Init() it is noInit.
+	static ResultStatus GetInitStatus();
 	// Copies the MCU's unique ID into uniqueId. Every demo reads it here, so the register is read in one place.
 	static void ReadUniqueId(std::span<uint8, UniqueIdSize> uniqueId);
 

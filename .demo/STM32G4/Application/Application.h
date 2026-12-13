@@ -6,6 +6,7 @@
 // whichever demo runs.
 class Application {
 public:
-	// consoleStatus is the result of BSP::Init() for USART1. Without a working console the demo still runs.
-	static void Run(ResultStatus consoleStatus);
+	// Starts the demo. Called once from main, after Bsp::Init(). The result of Bsp::Init() for USART1 is read with GetInitStatus() and
+	// handed to the demo: without a working console the demo still runs.
+	static void Init();
 };

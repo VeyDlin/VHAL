@@ -42,6 +42,7 @@ vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoUsbCdc
     INCLUDES
         Bsp
@@ -59,6 +60,7 @@ vhal_target(USBCdcPsramF411
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoUsbCdc
         Application/DemoPsram
     INCLUDES
@@ -77,6 +79,7 @@ vhal_target(USBCdcFlashF411
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoUsbCdc
         Application/DemoFlash
     INCLUDES
@@ -96,6 +99,7 @@ vhal_target(VubPsramF411
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoVubPsram
     INCLUDES
         Bsp

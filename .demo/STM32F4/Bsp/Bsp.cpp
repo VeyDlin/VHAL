@@ -3,6 +3,7 @@
 
 volatile uint32 Bsp::failedStep = 0;
 AUsb Bsp::usbAdapter;
+ResultStatus Bsp::initStatus = ResultStatus::noInit;
 
 
 namespace {
@@ -35,9 +36,9 @@ namespace {
 ResultStatus Bsp::Init() {
 	failedStep = 0;
 
-	ResultStatus status = InitClock();
-	if (status != ResultStatus::ok) {
-		return status;
+	initStatus = InitClock();
+	if (initStatus != ResultStatus::ok) {
+		return initStatus;
 	}
 
 	// The SysTick runs at 1 kHz from the new clock, and System::Init() reads the tick.
@@ -48,7 +49,12 @@ ResultStatus Bsp::Init() {
 	InitPins();
 	InitInterrupts();
 
-	return ResultStatus::ok;
+	return initStatus;
+}
+
+
+ResultStatus Bsp::GetInitStatus() {
+	return initStatus;
 }
 
 
