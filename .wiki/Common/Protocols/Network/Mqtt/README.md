@@ -122,8 +122,8 @@ The first table gives each row's cost over its baseline. The second gives each r
 | Core + QoS 1 + MemorySessionStore | 5080 | 1180 | 5376 | 1180 |
 | Core + reconnect | 3788 | 672 | 3932 | 672 |
 | Everything on (subscriptions, QoS 2, MemorySessionStore, reconnect) | 8972 | 1492 | 9320 | 1492 |
-| MQTT 5.0 client core: connect, QoS 0 publish, keep-alive, Poll | 10268 | 676 | 10700 | 676 |
-| MQTT 5.0 client everything on (subscriptions, QoS 2, MemorySessionStore, reconnect) | 17616 | 1672 | 18592 | 1672 |
+| MQTT 5.0 client core: connect, QoS 0 publish, keep-alive, Poll | 10748 | 676 | 11148 | 676 |
+| MQTT 5.0 client everything on (subscriptions, QoS 2 with publish properties, MemorySessionStore, reconnect) | 18804 | 1768 | 19688 | 1768 |
 | Broker core: 4 clients, pool of 16, QoS 0 | 6167 | 2864 | 6679 | 2864 |
 | Core + retained (MemoryRetainedStore) | 6995 | 3320 | 7515 | 3320 |
 | Core + will | 6631 | 3692 | 7199 | 3692 |

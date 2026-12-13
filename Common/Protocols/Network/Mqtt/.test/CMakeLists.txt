@@ -26,6 +26,7 @@ vhal_declared(Test*.cpp
   TestClientInstantiation.cpp
   TestClientVersion5Connect.cpp
   TestClientVersion5Publish.cpp
+  TestClientVersion5NoTopicAlias.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
@@ -296,6 +297,14 @@ vhal_test(TestClientVersion5Connect.cpp
 # PUBLISH with every property in order and its malformed properties, the SUBSCRIBE options byte for byte and their refusals, the resubscribe after a
 # reconnect with the options, and the UNSUBACK reason codes.
 vhal_test(TestClientVersion5Publish.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# A 5.0 client built without TopicAliases() sends no Topic Alias Maximum, so a PUBLISH from the server with a Topic Alias (even 0) is a Protocol Error:
+# DISCONNECT 0x94, and a PUBLISH without one is still delivered.
+vhal_test(TestClientVersion5NoTopicAlias.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

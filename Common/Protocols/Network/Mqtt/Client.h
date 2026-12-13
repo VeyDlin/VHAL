@@ -2737,8 +2737,14 @@ private:
 	}
 
 
-	// The PUBLISH of MQTT 5.0 from the server: the same checks, dispatch and PUBACK as HandlePublish of 3.1.1, on the 5.0 packet.
+	// The PUBLISH of MQTT 5.0 from the server: the same checks, dispatch and PUBACK as HandlePublish of 3.1.1, on the 5.0 packet. This client sends
+	// Topic Alias Maximum 0, so any Topic Alias from the server is a Protocol Error: DISCONNECT 0x94 (MQTT 5.0 section 3.3.4).
 	ResultStatus HandlePublishVersion5(const Packet& packet) requires version5 {
+		if (Version5::PublishPacket::ReadTopicAlias(packet.header.flags, packet.body).has_value()) {
+			SendDisconnectPacket(Version5::ReasonCode::TopicAliasInvalid);
+			return CloseConnection(ReasonStatus(static_cast<uint8>(Version5::ReasonCode::TopicAliasInvalid)));
+		}
+
 		Result<Version5::PublishPacket> publish5 = Version5::PublishPacket::Decode(packet.header.flags, packet.body);
 		if (publish5.IsErr()) {
 			return CloseConnection(publish5.Error());
