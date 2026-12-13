@@ -355,6 +355,8 @@ static void TestRebootResumesQoSOneAndQoSTwo() {
 		Result<uint16> second = client.Publish("c/d", SpanOf(two), OptionsAt<EbdbClient>(Mqtt::QualityOfService::ExactlyOnce));
 		VHAL_CHECK(second.IsOk());
 		VHAL_CHECK_EQ(second.Value(), static_cast<uint16>(2U));
+		VHAL_CHECK_EQ(client.GetSessionStore().GetPersistenceStatus(), ResultStatus::ok);
+		VHAL_CHECK_EQ(client.GetSessionStore().GetOutboundCount(), static_cast<std::size_t>(2U));
 		VHAL_CHECK(transport.written == Join({ KeptConnect(), PublishWithIdentifier(0x02U, "a/b", 1U, { 1U }),
 			PublishWithIdentifier(0x04U, "c/d", 2U, { 2U }) }));
 	}

@@ -700,6 +700,18 @@ public:
 	}
 
 
+	// The session store of the client, for the application: for example, to read the persistence status of an EBDB store
+	// (EbdbSessionStore.h). The application does not change the store while the client may use it.
+	SessionStoreType& GetSessionStore() {
+		return sessionStore;
+	}
+
+
+	const SessionStoreType& GetSessionStore() const {
+		return sessionStore;
+	}
+
+
 private:
 	// Opens the transport and sends CONNECT, then waits for the CONNACK, and resumes the session (see Connect for the results). It is the body of
 	// Connect, and it is also the attempt of the reconnect module (automatic true). A caller's Connect discards the subscriptions with Clean
