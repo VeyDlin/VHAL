@@ -21,10 +21,11 @@
 #include "Device.h"
 #include "ExitCodes.h"
 #include "DownloadProtocol.h"
-#include "Resume.h"
-#include "StoreImage.h"
 #include "Progress.h"
+#include "Resume.h"
+#include "SectorCsv.h"
 #include "SensorRecord.h"
+#include "StoreImage.h"
 #include "StreamSync.h"
 #include "UsbBackend.h"
 
@@ -58,9 +59,11 @@ struct FileCloser {
 using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
 
 
-// The stream bytes received so far. The consumer runs on the transfer thread and is the only writer of the image; the progress loop reads
-// received and records, and the image is read only after the transfer thread has been joined. The synchronizer finds the stream header in the
-// bytes and passes the region bytes on to the image. Every whole sector of the image is counted into records as it arrives.
+// The stream bytes received so far. The consumer runs on the transfer thread and is the only writer of the image and of the sector writer; the
+// progress loop reads received and records, and the image and the writer are read only after the transfer thread has been joined. The
+// synchronizer finds the stream header in the bytes and passes the region bytes on to the image. A raw stream (StartRead) keeps the whole
+// image, and every whole sector of it is counted into records as it arrives. A sector stream goes to sectorWriter instead, which writes
+// each sector to the CSV as it completes, so the stream is never held whole.
 struct Receive {
 	StreamSynchronizer& synchronizer;
 	std::uint32_t eraseUnitBytes = 0;
@@ -68,6 +71,7 @@ struct Receive {
 	std::size_t countedSectors = 0;
 	std::atomic<std::uint64_t> received {0};
 	std::atomic<std::uint64_t> records {0};
+	SectorStreamWriter* sectorWriter = nullptr;
 };
 
 
@@ -90,6 +94,13 @@ std::uint64_t ToMicroseconds(Clock::duration elapsed) {
 // synchronizer is reported after the lane has finished, so the bytes that follow it are ignored here.
 void ReceiveChunk(void* context, const std::uint8_t* data, std::size_t length) {
 	Receive& receive = *static_cast<Receive*>(context);
+	if (receive.sectorWriter != nullptr) {
+		receive.sectorWriter->Feed(std::span<const std::uint8_t>(data, length));
+		receive.received.store(receive.sectorWriter->GetReceivedBytes(), std::memory_order_release);
+		receive.records.store(receive.sectorWriter->GetTotals().records, std::memory_order_release);
+		return;
+	}
+
 	receive.synchronizer.Feed(std::span<const std::uint8_t>(data, length), receive.image);
 	receive.received.store(static_cast<std::uint64_t>(receive.image.size()), std::memory_order_release);
 	const std::size_t sectorBytes = receive.eraseUnitBytes;
@@ -165,30 +176,6 @@ std::string FormatUtc(std::uint64_t unixMs) {
 		static_cast<long long>(timeOfDay.seconds().count()),
 		static_cast<long long>(timeOfDay.subseconds().count()));
 	return text.data();
-}
-
-
-void WriteCsvHeader(std::FILE* csv) {
-	std::fprintf(csv, "%s\n", std::string(CsvHeaderLine).c_str());
-}
-
-
-void WriteCsvRow(std::FILE* csv, std::uint64_t position, const SensorRecord& record) {
-	std::fprintf(
-		csv,
-		"%llu,%llu,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d\n",
-		static_cast<unsigned long long>(position),
-		static_cast<unsigned long long>(record.unixMs),
-		record.latitude,
-		record.longitude,
-		record.gyro[0],
-		record.gyro[1],
-		record.gyro[2],
-		record.accel[0],
-		record.accel[1],
-		record.accel[2],
-		static_cast<unsigned int>(record.heartRate),
-		record.altitude);
 }
 
 
@@ -544,9 +531,10 @@ int RunSectorDownload(const CommandLine& line, const DeviceInfo& info, IUsbBacke
 	const std::uint64_t regionBytes = static_cast<std::uint64_t>(sectorCount) * info.eraseUnitBytes;
 	const std::uint64_t laneBytes = static_cast<std::uint64_t>(RingStoreDownloadProtocol::SectorStreamHeaderBytes) + regionBytes;
 
+	// Each sector goes to the CSV as soon as it is whole, so a download that stops part way keeps the sectors it has.
 	StreamSynchronizer synchronizer(streamId, 65536U);
-	Receive receive {synchronizer, info.eraseUnitBytes, {}, 0U, {0U}, {0U}};
-	receive.image.reserve(static_cast<std::size_t>(regionBytes));
+	SectorStreamWriter sectors(synchronizer, csv.get(), from, info.eraseUnitBytes, info.slotsPerSector);
+	Receive receive {synchronizer, info.eraseUnitBytes, {}, 0U, {0U}, {0U}, &sectors};
 	BulkLane lane(BulkDirection::In, laneBytes, TransferBytes, SlotCount);
 	lane.SetConsumer(&ReceiveChunk, &receive);
 
@@ -560,9 +548,15 @@ int RunSectorDownload(const CommandLine& line, const DeviceInfo& info, IUsbBacke
 		return StopAfterFailure(backend, synchronizer.GetError());
 	}
 
-	if (lane.GetVerifiedBytes() != laneBytes || receive.image.size() != regionBytes) {
+	if (lane.GetVerifiedBytes() != laneBytes || sectors.GetReceivedBytes() != regionBytes || sectors.GetSectorsDone() != sectorCount ||
+		sectors.HasPartialSector()) {
 		PrintError("the device sent " + std::to_string(lane.GetVerifiedBytes()) + " bytes, expected " + std::to_string(laneBytes));
 		return ExitDevice;
+	}
+
+	if (sectors.Failed()) {
+		PrintError("cannot write " + line.csvPath);
+		return ExitData;
 	}
 
 	using Header = RingStoreDownloadProtocol::SectorStreamHeaderLayout;
@@ -575,34 +569,12 @@ int RunSectorDownload(const CommandLine& line, const DeviceInfo& info, IUsbBacke
 
 	const std::uint32_t flags = static_cast<std::uint32_t>(header[Header::flags]) | (static_cast<std::uint32_t>(header[Header::flags + 1]) << 8U);
 	const bool clamped = (flags & RingStoreDownloadProtocol::SectorFlagStartClamped) != 0U;
-	const std::uint32_t slotsPerSector = info.slotsPerSector;
 
-	// The sectors are in ring order, which is the order of their sequences: the decoder reads them as the image of the store's sectors.
-	std::uint64_t written = 0;
-	std::optional<std::uint64_t> firstWritten;
-	std::uint64_t lastWritten = 0;
-	const DecodeTotals totals = DecodeStoreImage(
-		std::span<const std::uint8_t>(receive.image),
-		info.eraseUnitBytes,
-		[&](std::uint32_t sequence, std::uint32_t slot, const SensorRecord& record) {
-			const std::uint64_t position = SlotPosition(sequence, slot, slotsPerSector);
-			if (position < from) {
-				return;
-			}
-
-			WriteCsvRow(csv.get(), position, record);
-			written++;
-			if (!firstWritten.has_value()) {
-				firstWritten = position;
-			}
-
-			lastWritten = position;
-		});
-
-	if (std::fflush(csv.get()) != 0) {
-		PrintError("cannot write " + line.csvPath);
-		return ExitData;
-	}
+	// The rows are already in the CSV, sector by sector; the totals were counted as the sectors arrived.
+	const DecodeTotals& totals = sectors.GetTotals();
+	const std::uint64_t written = sectors.GetWritten();
+	const std::optional<std::uint64_t> firstWritten = sectors.GetFirstWritten();
+	const std::uint64_t lastWritten = sectors.GetLastWritten();
 
 	if (clamped && info.oldestPosition > from) {
 		std::printf("%s\n", OverwrittenText(from, info.oldestPosition).c_str());

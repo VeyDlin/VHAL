@@ -113,6 +113,7 @@ A CRC failure is a slot that was programmed and does not match its checksum. A d
 - The resume starts at the position after the last complete line. A torn last line, one with no newline, is cut from the file, and its record is downloaded again.
 - A last complete line that is neither the header nor a record line (no position column, or a position that is not a whole number) is refused with a message, and the file is not changed.
 - A resumed CSV keeps its header and rows. Rows are appended, so the file stays one CSV.
+- The rows of each sector are written, and the file flushed, as soon as the sector is whole. If the tool is killed mid-download, the CSV keeps every whole sector received; at most the sector in flight is lost, and a torn last row is cut by the next `--resume`.
 
 A position restarts from 0 after `fill` formats the store. A CSV from before a format has positions that a new store does not share, so resume into a new file after a format.
 

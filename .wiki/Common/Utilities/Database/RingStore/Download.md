@@ -112,7 +112,7 @@ The bytes after a `StartSectors` header are `sectorCount` whole erase units in r
 
 - The PC skips every byte before its own header, so the stale data of an earlier stream in the pipe is discarded. The header may start at any byte, and may be split between two USB transfers. If more than 65536 bytes come before the header, the PC gives up and sends Abort.
 - Before a download the PC reads the state. A stream or an error of an earlier run is stopped or cleared with Abort and a drain of the pipe. A fill that is still running is not aborted: the PC reports it and stops. A state of preparing is waited for, up to 10 seconds, and then aborted.
-- The PC decodes the sectors with the on-flash format in `Format.h`: the slots of each sector until the first erased slot, and the CRC of each slot. It reads format version 1 and version 2 sector headers. The records of each sector are checked, and each record's position is the sector's first position plus its slot.
+- The PC decodes the sectors with the on-flash format in `Format.h`: the slots of each sector until the first erased slot, and the CRC of each slot. It reads format version 1 and version 2 sector headers. The records of each sector are checked, and each record's position is the sector's first position plus its slot. A sector stream is decoded one sector at a time as it arrives; its summary is counted incrementally.
 - A `StartRead` download prints the first and last position of the good records, their first and last time from the record's own time field, and one line per backward step of that time, with the position where it happens.
 
 ## Resume
@@ -120,6 +120,7 @@ The bytes after a `StartSectors` header are `sectorCount` whole erase units in r
 `ringstore download --from N --csv out.csv` streams from position N. `ringstore download --resume --csv out.csv` continues an earlier CSV after its last complete line.
 
 - The CSV's first column is `position`, in every CSV download. Its header is `position,unixMs,latitude,longitude,gyro_x,gyro_y,gyro_z,accel_x,accel_y,accel_z,heartRate,altitude`.
+- The rows of a sector are written, and the file flushed, as soon as the sector is whole in the stream. A download that stops part way keeps every whole sector it received. A crash loses at most the sector in flight, and the stream is not held whole in memory.
 - A line is complete when it ends in a newline. The resume starts after the position of the last complete line. A torn last line, one with no newline, is cut from the file and downloaded again.
 - A missing, empty, or header-only file starts at the oldest position. A file that holds a torn header is rewritten with the header.
 - A last complete line that is neither the header nor a record line is refused, and the file is not changed.
@@ -134,4 +135,5 @@ The bytes after a `StartSectors` header are `sectorCount` whole erase units in r
 - The protocol is tested on a host: the GetInfo offsets and decoding, the refusal of another version, the split of a sector stream into runs (none, one, or two, with the region start), and the stage pieces of a stream that crosses the region's end.
 - The resume is tested on a host: an empty, header-only, complete, torn-row, torn-header, and foreign-line CSV, and the message texts.
 - The sector download is tested on a host end to end: every start position of a store on the W25Q16JV model, the sector starts, the end, a start past the end, and a start below the oldest position.
+- A sector stream cut after two and a half sectors leaves the rows of the two whole sectors in the CSV, and a resume from that file (with a torn row after it, once from the end and once from inside a sector) gives the CSV of an uncut run, byte for byte.
 - The nRF52840 demo is not tested on a host. It is built for the four nRF targets, and it is run on the board.

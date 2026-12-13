@@ -1,12 +1,17 @@
 #include <DownloadProtocol.h>
+#include <Resume.h>
+#include <SectorCsv.h>
 #include <StoreImage.h>
 #include <StreamSync.h>
 #include <SensorRecord.h>
 #include <Utilities/Database/RingStore/RingStore.h>
 #include "TestSupport.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 
@@ -309,6 +314,159 @@ void TestStartBelowOldestIsClamped() {
 }
 
 
+std::string ReadTextFile(const std::filesystem::path& path) {
+	std::string content;
+	std::FILE* file = std::fopen(path.string().c_str(), "rb");
+	RING_STORE_TRUE(file != nullptr);
+	if (file == nullptr) {
+		return content;
+	}
+
+	std::array<char, 4096> chunk {};
+	size_t count = 0;
+	while ((count = std::fread(chunk.data(), 1, chunk.size(), file)) > 0) {
+		content.append(chunk.data(), count);
+	}
+
+	std::fclose(file);
+	return content;
+}
+
+
+void WriteTextFile(const std::filesystem::path& path, const std::string& content, const char* mode) {
+	std::FILE* file = std::fopen(path.string().c_str(), mode);
+	RING_STORE_TRUE(file != nullptr);
+	if (file == nullptr) {
+		return;
+	}
+
+	std::fwrite(content.data(), 1, content.size(), file);
+	std::fclose(file);
+}
+
+
+// Feeds the first limit bytes of a stream to a sector writer on the CSV at path, in pcChunkBytes transfers. The header is written first when
+// writeHeader is set. Returns the rows the writer wrote.
+uint64 WriteStreamToCsv(const std::vector<uint8>& bytes, size_t limit, uint64 fromPosition, const std::filesystem::path& path, const char* mode,
+	bool writeHeader)
+{
+	std::FILE* file = std::fopen(path.string().c_str(), mode);
+	RING_STORE_TRUE(file != nullptr);
+	if (file == nullptr) {
+		return 0;
+	}
+
+	if (writeHeader) {
+		RingStoreTool::WriteCsvHeader(file);
+	}
+
+	RingStoreTool::StreamSynchronizer synchronizer(static_cast<uint32>(streamId), 65536U);
+	RingStoreTool::SectorStreamWriter writer(synchronizer, file, fromPosition, eraseUnitBytes, RingStoreTool::SlotsPerSector(eraseUnitBytes));
+	for (size_t start = 0; start < limit; start += pcChunkBytes) {
+		const size_t count = limit - start < pcChunkBytes ? limit - start : pcChunkBytes;
+		RING_STORE_TRUE(writer.Feed(std::span<const uint8>(bytes.data() + start, count)));
+	}
+
+	RING_STORE_TRUE(!writer.Failed());
+	std::fclose(file);
+	return writer.GetWritten();
+}
+
+
+// The number of bytes of text through its first lines newlines.
+size_t BytesThroughLines(const std::string& text, size_t lines) {
+	size_t offset = 0;
+	for (size_t line = 0; line < lines; line++) {
+		const size_t newline = text.find('\n', offset);
+		if (newline == std::string::npos) {
+			return offset;
+		}
+
+		offset = newline + 1;
+	}
+
+	return offset;
+}
+
+
+// The resume of a CSV that holds keptBytes of the rows (the rest is the lost tail): the file is cut to the kept bytes, then the stream from
+// the position after its last row is written on. The result is the CSV of an uncut run.
+void ResumeFromCsv(FlashRig& rig, SensorStore& store, const std::filesystem::path& path, const std::string& fullCsv, const std::string& cutCsv,
+	size_t keptBytes, uint64 expectedLastPosition)
+{
+	WriteTextFile(path, cutCsv.substr(0, keptBytes) + "1234,", "wb");
+	std::string content = ReadTextFile(path);
+	RingStoreTool::ResumePoint point;
+	std::string error;
+	RING_STORE_TRUE(RingStoreTool::ReadResumePoint(content, point, error));
+	RING_STORE_TRUE(!point.fromOldest);
+	RING_STORE_EQ(point.keepBytes, keptBytes);
+	RING_STORE_EQ(point.lastPosition, expectedLastPosition);
+	WriteTextFile(path, content.substr(0, point.keepBytes), "wb");
+
+	const uint64 from = point.lastPosition + 1U;
+	DeviceStream rest = BuildDeviceStream(rig, store, from, streamId);
+	WriteStreamToCsv(rest.bytes, rest.bytes.size(), from, path, "ab", false);
+	RING_STORE_TRUE(ReadTextFile(path) == fullCsv);
+}
+
+
+// The CSV of a sector download is written sector by sector. A stream that stops after two and a half sectors leaves the rows of the two whole
+// sectors in the file, and nothing of the third. A resume from that file, with a torn row after it, gives the CSV of an uncut run byte for
+// byte: once from the end of the file, and once from inside a sector, after the file is cut ten rows early.
+void TestCutStreamKeepsWholeSectors() {
+	FlashRig rig;
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
+	SensorStore store(rig.flash, RingStore::Region{ 0, regionUnits });
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
+	for (uint32 index = 0; index < recordsAppended; index++) {
+		RING_STORE_EQ(store.Append(MakeRecord(index)), ResultStatus::ok);
+	}
+
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+	const std::filesystem::path directory = std::filesystem::temp_directory_path();
+	const std::filesystem::path fullPath = directory / "ringstore_cut_full.csv";
+	const std::filesystem::path cutPath = directory / "ringstore_cut_cut.csv";
+	const std::filesystem::path resumePath = directory / "ringstore_cut_resume.csv";
+
+	const std::vector<Positioned> everything = StoreRecordsFrom(store, 0U);
+	DeviceStream full = BuildDeviceStream(rig, store, 0U, streamId);
+	const uint64 fullRows = WriteStreamToCsv(full.bytes, full.bytes.size(), 0U, fullPath, "wb", true);
+	const std::string fullCsv = ReadTextFile(fullPath);
+	RING_STORE_EQ(fullRows, everything.size());
+	RING_STORE_EQ(static_cast<uint64>(std::count(fullCsv.begin(), fullCsv.end(), '\n')), everything.size() + 1U);
+
+	// The stream stops after two and a half sectors of region bytes.
+	const size_t cutBytes = static_cast<size_t>(Protocol::SectorStreamHeaderBytes) + 2U * eraseUnitBytes + eraseUnitBytes / 2U;
+	const uint64 cutRows = WriteStreamToCsv(full.bytes, cutBytes, 0U, cutPath, "wb", true);
+	const std::string cutCsv = ReadTextFile(cutPath);
+	uint64 wholeSectorRecords = 0;
+	for (uint32 index = 0; index < 2U; index++) {
+		const size_t offset = static_cast<size_t>(Protocol::SectorStreamHeaderBytes) + static_cast<size_t>(index) * eraseUnitBytes;
+		wholeSectorRecords += RingStoreTool::CountSectorRecords(std::span<const uint8>(full.bytes.data() + offset, eraseUnitBytes), eraseUnitBytes);
+	}
+
+	RING_STORE_TRUE(wholeSectorRecords > 0);
+	RING_STORE_EQ(cutRows, wholeSectorRecords);
+	RING_STORE_EQ(static_cast<uint64>(std::count(cutCsv.begin(), cutCsv.end(), '\n')), wholeSectorRecords + 1U);
+	RING_STORE_TRUE(fullCsv.compare(0, cutCsv.size(), cutCsv) == 0);
+
+	// Resume from the end of the cut file, with a torn row after it.
+	const size_t wholeBytes = BytesThroughLines(cutCsv, static_cast<size_t>(wholeSectorRecords) + 1U);
+	RING_STORE_EQ(wholeBytes, cutCsv.size());
+	ResumeFromCsv(rig, store, resumePath, fullCsv, cutCsv, cutCsv.size(), everything[static_cast<size_t>(wholeSectorRecords) - 1U].position);
+
+	// Resume from inside the second sector: the file keeps the rows up to ten before the end of the cut.
+	const size_t keptRows = static_cast<size_t>(wholeSectorRecords) - 10U;
+	ResumeFromCsv(rig, store, resumePath, fullCsv, cutCsv, BytesThroughLines(cutCsv, keptRows + 1U), everything[keptRows - 1U].position);
+
+	std::error_code code;
+	std::filesystem::remove(fullPath, code);
+	std::filesystem::remove(cutPath, code);
+	std::filesystem::remove(resumePath, code);
+}
+
+
 }
 
 
@@ -316,6 +474,7 @@ int main() {
 	TestSectorsFromEveryStart();
 	TestStartAtOrPastEndIsEmpty();
 	TestStartBelowOldestIsClamped();
+	TestCutStreamKeepsWholeSectors();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRingStoreDownloadSectors: %d check(s) failed\n", failureCount);
