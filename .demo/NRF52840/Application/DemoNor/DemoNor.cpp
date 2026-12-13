@@ -43,6 +43,8 @@ std::array<uint8, chunkBytes> chunk{};
 std::array<uint8, sectorBytes> pattern{};
 
 SpiFlashBus<SPIAdapterNRF52> bus(BSP::flashSpi);
+
+// The flash is the datasheet entry. SFDP (step 2) only reports the part's own table; it never changes this entry.
 SpiNor<Address3> flash(bus, SpiNor<Address3>::Config{ .busyTimeoutMs = 0, .chipIndex = 0, .part = &SpiNorIC::W25Q128JV });
 
 
@@ -54,6 +56,19 @@ Console& Out() {
 
 void PrintHex(uint32 value) {
 	Out() << "0x" << Print::Format::Hex << value << Print::Format::Dec;
+}
+
+
+// One 64-bit value as a single hex number with all sixteen digits, high word first.
+void PrintHex64(uint32 high, uint32 low) {
+	const char digits[] = "0123456789ABCDEF";
+	char text[17]{};
+	for (uint32 index = 0; index < 8; index++) {
+		text[index] = digits[(high >> (28 - 4 * index)) & 0xFU];
+		text[8 + index] = digits[(low >> (28 - 4 * index)) & 0xFU];
+	}
+
+	Out() << "0x" << static_cast<const char*>(text);
 }
 
 
@@ -120,8 +135,7 @@ void PrintDevice() {
 	Out() << " variant ";
 	PrintHex(NRF_FICR->INFO.VARIANT);
 	Out() << " device id ";
-	PrintHex(deviceId.words[1]);
-	PrintHex(deviceId.words[0]);
+	PrintHex64(deviceId.words[1], deviceId.words[0]);
 	Out() << Console::endl;
 }
 
@@ -144,7 +158,8 @@ ResultStatus ReadJedecId() {
 }
 
 
-// Builds the part from its SFDP table (5Ah) and prints the geometry and the operation maxima it reports.
+// Reads the part's own SFDP table (5Ah) and prints the geometry it reports. A failure is printed and the run goes on with the datasheet
+// entry, which the flash already uses.
 ResultStatus ParseSfdp() {
 	SpiNorChip discovered{};
 	ResultStatus status = SpiNorSfdp::Discover(bus, 0, discovered);
@@ -153,7 +168,8 @@ ResultStatus ParseSfdp() {
 	PrintStatus(status);
 	if (status == ResultStatus::ok) {
 		Out() << " capacity " << discovered.capacity << " page " << discovered.pageBytes << " sector " << discovered.sectorBytes;
-		Out() << " program max " << discovered.programMaxMs << " ms sector erase max " << discovered.sectorEraseMaxMs << " ms";
+	} else {
+		Out() << " (continuing with the datasheet entry)";
 	}
 
 	Out() << Console::endl;
@@ -161,12 +177,18 @@ ResultStatus ParseSfdp() {
 }
 
 
-// Reads the unique ID (4Bh, with four dummy bytes) and the status registers 1 and 2 (05h and 35h).
+// Reads the unique ID (4Bh, with four dummy bytes) and the status registers 1 and 2 (05h and 35h). Each read is printed, and a failed
+// read does not stop the others.
 ResultStatus ReadIdentityAndStatus() {
+	ResultStatus result = ResultStatus::ok;
+
 	FlashTransaction uniqueIdCommand = Command(0x4B);
 	uniqueIdCommand.dummyCycles = uniqueIdDummyClocks;
 	std::array<uint8, uniqueIdBytes> uniqueId{};
 	ResultStatus status = bus.Read(uniqueIdCommand, std::span<uint8>(uniqueId));
+	if (status != ResultStatus::ok) {
+		result = status;
+	}
 
 	Out() << "3 unique ID ";
 	for (uint8 value : uniqueId) {
@@ -176,33 +198,35 @@ ResultStatus ReadIdentityAndStatus() {
 
 	PrintStatus(status);
 	Out() << Console::endl;
-	if (status != ResultStatus::ok) {
-		return status;
-	}
 
 	std::array<uint8, 1> status1{};
 	status = bus.Read(Command(0x05), std::span<uint8>(status1));
+	if (status != ResultStatus::ok) {
+		result = status;
+	}
+
 	Out() << "3 status 1 ";
 	PrintHex(status1[0]);
 	Out() << " ";
 	PrintStatus(status);
 	Out() << Console::endl;
-	if (status != ResultStatus::ok) {
-		return status;
-	}
 
 	std::array<uint8, 1> status2{};
 	status = bus.Read(Command(0x35), std::span<uint8>(status2));
+	if (status != ResultStatus::ok) {
+		result = status;
+	}
+
 	Out() << "3 status 2 ";
 	PrintHex(status2[0]);
 	Out() << " ";
 	PrintStatus(status);
 	Out() << Console::endl;
-	return status;
+	return result;
 }
 
 
-// Reads the sector at address into chunk and returns the number of bytes that are not 0xFF.
+// Reads bytes at address into chunk-sized pieces and counts the bytes that are not 0xFF.
 ResultStatus CountNotBlank(uint32 address, uint32 bytes, uint32& notBlank) {
 	notBlank = 0;
 	for (uint32 offset = 0; offset < bytes; offset += chunkBytes) {
@@ -223,6 +247,7 @@ ResultStatus CountNotBlank(uint32 address, uint32 bytes, uint32& notBlank) {
 
 
 // Erases the 4 KB sector, checks that it reads back as all 0xFF, programs the counter pattern page by page, and reads it back to compare.
+// A failed erase or a sector that is not blank ends this step before any program. The steps after it still run.
 ResultStatus EraseSectorProgramAndVerify() {
 	uint32 start = Mark();
 	ResultStatus status = flash.Erase(RawFlashAddress{ sectorAddress, 0 });
@@ -238,6 +263,7 @@ ResultStatus EraseSectorProgramAndVerify() {
 	PrintTime(start);
 	Out() << Console::endl;
 	if (status != ResultStatus::ok) {
+		Out() << "4 no program after a failed erase" << Console::endl;
 		return status;
 	}
 
@@ -247,6 +273,7 @@ ResultStatus EraseSectorProgramAndVerify() {
 	PrintStatus(status);
 	Out() << Console::endl;
 	if (status != ResultStatus::ok || notBlank != 0) {
+		Out() << "5 no program into a sector that is not blank" << Console::endl;
 		return ResultStatus::error;
 	}
 
@@ -355,7 +382,8 @@ ResultStatus ReadOneMegabyte() {
 }
 
 
-// The whole test, in the order of the brief. Each step prints its result, and the test stops at the first step that fails.
+// The whole test, in the order of the brief. Every step prints its result and the run goes on to the next step, even after a failure.
+// The only skip is the program after a failed erase, which is inside step 4.
 void RunFlashTest() {
 	SPIAdapterNRF52::Parameters parameters;
 	parameters.maxSpeedHz = flashMaxHz;
@@ -363,40 +391,32 @@ void RunFlashTest() {
 
 	Result<uint32> set = BSP::flashSpi.SetParameters(parameters);
 	if (!set.IsOk()) {
-		Out() << "spi setup failed" << Console::endl;
+		Out() << "spi setup failed, no step can run" << Console::endl;
 		return;
 	}
 
 	Out() << "spi clock " << set.Value() << " Hz" << Console::endl;
 
-	if (ReadJedecId() != ResultStatus::ok) {
-		return;
-	}
+	ReadJedecId();
 
 	ResultStatus status = flash.Init();
 	Out() << "init ";
 	PrintStatus(status);
 	Out() << Console::endl;
-	if (status != ResultStatus::ok) {
-		return;
+
+	ParseSfdp();
+	ReadIdentityAndStatus();
+
+	if (!IsTopBlock(sectorAddress, sectorBytes)) {
+		Out() << "4 sector outside the top 64 KB, not erased" << Console::endl;
+	} else {
+		EraseSectorProgramAndVerify();
 	}
 
-	if (ParseSfdp() != ResultStatus::ok) {
-		return;
-	}
-
-	if (ReadIdentityAndStatus() != ResultStatus::ok) {
-		return;
-	}
-
-	if (!IsTopBlock(sectorAddress, sectorBytes) || EraseSectorProgramAndVerify() != ResultStatus::ok) {
-		Out() << "sector test failed" << Console::endl;
-		return;
-	}
-
-	if (!IsTopBlock(topBlockAddress, topBlockBytes) || EraseBlockAndCheckBlank() != ResultStatus::ok) {
-		Out() << "block test failed" << Console::endl;
-		return;
+	if (!IsTopBlock(topBlockAddress, topBlockBytes)) {
+		Out() << "7 block outside the top 64 KB, not erased" << Console::endl;
+	} else {
+		EraseBlockAndCheckBlank();
 	}
 
 	ReadOneMegabyte();
