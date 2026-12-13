@@ -448,7 +448,7 @@ public:
 			}
 
 			position += consumed.Value();
-			if (!onlyIdentifier.has_value() || onlyIdentifier.value() == candidate.identifier) {
+			if (!onlyIdentifier.has_value() || *onlyIdentifier == candidate.identifier) {
 				entry = candidate;
 				return true;
 			}
@@ -643,11 +643,11 @@ public:
 			return std::optional<bool>{};
 		}
 
-		if (value.value() > 1U) {
+		if (*value > 1U) {
 			return ResultStatus::protocolError;
 		}
 
-		return std::optional<bool>{ value.value() == 1U };
+		return std::optional<bool>{ *value == 1U };
 	}
 
 
@@ -895,6 +895,41 @@ inline std::size_t UserPropertyView::GetSize() const {
 	}
 
 	return total;
+}
+
+
+// The User Properties that a client gives as name and value pairs (MQTT 5.0 section 2.2.2.2): one User Property per pair, in the order given. The
+// pairs are checked and written the way UserPropertyView writes a block, so a pair that Decode would refuse is refused here too.
+inline bool AreStringPairsValid(std::span<const StringPair> pairs) {
+	for (const StringPair& pair : pairs) {
+		if (!IsValidString(pair.name) || !IsValidString(pair.value)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+
+inline std::size_t GetStringPairsSize(std::span<const StringPair> pairs) {
+	std::size_t total = 0U;
+	for (const StringPair& pair : pairs) {
+		total += PropertyWriter::GetStringPairSize(pair);
+	}
+
+	return total;
+}
+
+
+inline ResultStatus WriteStringPairs(PropertyWriter& properties, std::span<const StringPair> pairs) {
+	for (const StringPair& pair : pairs) {
+		ResultStatus status = properties.WriteStringPair(PropertyIdentifier::UserProperty, pair);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+	}
+
+	return ResultStatus::ok;
 }
 
 

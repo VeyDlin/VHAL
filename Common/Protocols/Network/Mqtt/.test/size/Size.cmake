@@ -39,6 +39,8 @@ set(mqttSizeRows
   "clientStore|Core + QoS 1 + MemorySessionStore|BaselineClient.cpp||ConfigClient.cpp|-DSIZE_QUALITY=1 -DSIZE_STORE=1"
   "clientReconnect|Core + reconnect|BaselineClient.cpp||ConfigClient.cpp|-DSIZE_RECONNECT=1"
   "clientEverything|Everything on (subscriptions, QoS 2, MemorySessionStore, reconnect)|BaselineClient.cpp||ConfigClient.cpp|-DSIZE_SUBSCRIPTIONS=1 -DSIZE_QUALITY=2 -DSIZE_STORE=1 -DSIZE_RECONNECT=1"
+  "client5Core|MQTT 5.0 client core: connect, QoS 0 publish, keep-alive, Poll|BaselineClient5.cpp||ConfigClient5.cpp|"
+  "client5Everything|MQTT 5.0 client everything on (subscriptions, QoS 2, MemorySessionStore, reconnect)|BaselineClient5.cpp||ConfigClient5.cpp|-DSIZE_SUBSCRIPTIONS=1 -DSIZE_QUALITY=2 -DSIZE_STORE=1 -DSIZE_RECONNECT=1"
   "brokerCore|Broker core: 4 clients, pool of 16, QoS 0|BaselineBroker.cpp||ConfigBroker.cpp|"
   "brokerRetained|Core + retained (MemoryRetainedStore)|BaselineBroker.cpp||ConfigBroker.cpp|-DSIZE_RETAINED=1"
   "brokerWill|Core + will|BaselineBroker.cpp||ConfigBroker.cpp|-DSIZE_WILL=1"
@@ -82,6 +84,14 @@ set(mqttLimitText_clientEverything_cortex-m4 8972)
 set(mqttLimitRam_clientEverything_cortex-m4 1492)
 set(mqttLimitText_clientEverything_cortex-m0plus 9320)
 set(mqttLimitRam_clientEverything_cortex-m0plus 1492)
+set(mqttLimitText_client5Core_cortex-m4 10268)
+set(mqttLimitRam_client5Core_cortex-m4 676)
+set(mqttLimitText_client5Core_cortex-m0plus 10700)
+set(mqttLimitRam_client5Core_cortex-m0plus 676)
+set(mqttLimitText_client5Everything_cortex-m4 17616)
+set(mqttLimitRam_client5Everything_cortex-m4 1672)
+set(mqttLimitText_client5Everything_cortex-m0plus 18592)
+set(mqttLimitRam_client5Everything_cortex-m0plus 1672)
 
 # Broker: the core, then each module's row.
 set(mqttLimitText_brokerCore_cortex-m4 6167)

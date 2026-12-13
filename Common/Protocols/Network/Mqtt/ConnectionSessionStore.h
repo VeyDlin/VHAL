@@ -246,6 +246,9 @@ public:
 	// The session ends with the connection (ClientSessionStore.h, rule 7).
 	static constexpr bool keepsSession = false;
 
+	// The number of inbound QoS 2 identifiers the store holds. A 5.0 client sends it as its Receive Maximum (MQTT 5.0 section 3.1.2.11.3).
+	static constexpr std::size_t inboundCapacity = InboundCount;
+
 
 	// Takes an outbound entry at the end of the order. Identifier 0 and an identifier that is held return invalidParameter, and a full store
 	// returns filled. The topic and the payload are not kept.

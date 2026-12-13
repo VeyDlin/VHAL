@@ -82,6 +82,8 @@ struct WillMessage {
 	std::optional<std::string_view> responseTopic;
 	std::optional<std::span<const uint8>> correlationData;
 	UserPropertyView userProperties;
+	// The User Properties given as name and value pairs, written after the view above (section 3.1.3.2.5).
+	std::span<const StringPair> userPropertyPairs;
 
 
 	// The Will Properties without their Property Length, as they are written.
@@ -112,6 +114,7 @@ struct WillMessage {
 		}
 
 		size += userProperties.GetSize();
+		size += GetStringPairsSize(userPropertyPairs);
 		return size;
 	}
 
@@ -120,49 +123,78 @@ struct WillMessage {
 	ResultStatus WriteProperties(PropertyWriter& properties) const {
 		ResultStatus status = ResultStatus::ok;
 		if (willDelayInterval.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::WillDelayInterval, willDelayInterval.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::WillDelayInterval, *willDelayInterval);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (payloadFormatIndicator.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::PayloadFormatIndicator, GetFlagByte(payloadFormatIndicator.value()));
+			status = properties.WriteByte(PropertyIdentifier::PayloadFormatIndicator, GetFlagByte(*payloadFormatIndicator));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (messageExpiryInterval.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::MessageExpiryInterval, messageExpiryInterval.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::MessageExpiryInterval, *messageExpiryInterval);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (contentType.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ContentType, contentType.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ContentType, *contentType);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (responseTopic.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ResponseTopic, responseTopic.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ResponseTopic, *responseTopic);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (correlationData.has_value()) {
-			status = properties.WriteBinaryData(PropertyIdentifier::CorrelationData, correlationData.value());
+			status = properties.WriteBinaryData(PropertyIdentifier::CorrelationData, *correlationData);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
-		return userProperties.Write(properties);
+		ResultStatus pairsStatus = userProperties.Write(properties);
+		if (pairsStatus != ResultStatus::ok) {
+			return pairsStatus;
+		}
+
+		return WriteStringPairs(properties, userPropertyPairs);
 	}
+};
+
+
+// The Will Properties of MQTT 5.0 section 3.1.3.2, as a client gives them to CONNECT. They are the fields of WillMessage above, grouped so that
+// the client holds them in one member (see Client.h): each optional one is written only when it is set.
+struct WillProperties {
+	std::optional<uint32> willDelayInterval;
+	std::optional<bool> payloadFormatIndicator;
+	std::optional<uint32> messageExpiryInterval;
+	std::optional<std::string_view> contentType;
+	std::optional<std::string_view> responseTopic;
+	std::optional<std::span<const uint8>> correlationData;
+	std::span<const StringPair> userPropertyPairs;
+};
+
+
+// The Will that a 5.0 client gives in its Connect options: the Will (MQTT 5.0 section 3.1.2.5) with its Will Properties. The client converts it
+// into a WillMessage when it sends the CONNECT (Client.h). The 3.1.1 client gives the MQTT 3.1.1 Will, which has no properties.
+struct WillWithProperties {
+	std::string_view topic;
+	std::span<const uint8> message;
+	QualityOfService quality = QualityOfService::AtMostOnce;
+	bool retain = false;
+	WillProperties properties;
 };
 
 
@@ -185,6 +217,8 @@ struct ConnectPacket {
 	std::optional<bool> requestResponseInformation;
 	std::optional<bool> requestProblemInformation;
 	UserPropertyView userProperties;
+	// The User Properties given as name and value pairs, written after the view above (section 3.1.2.11.8).
+	std::span<const StringPair> userPropertyPairs;
 	std::optional<std::string_view> authenticationMethod;
 	// Refused without an Authentication Method (MQTT 5.0 section 3.1.2.11.10).
 	std::optional<std::span<const uint8>> authenticationData;
@@ -375,12 +409,12 @@ struct ConnectPacket {
 
 		PropertyReader connectProperties = properties.Value();
 		std::optional<uint16> receiveMaximum = connectProperties.FindTwoByteInteger(PropertyIdentifier::ReceiveMaximum);
-		if (receiveMaximum.has_value() && receiveMaximum.value() == 0U) {
+		if (receiveMaximum.has_value() && *receiveMaximum == 0U) {
 			return ResultStatus::protocolError;
 		}
 
 		std::optional<uint32> maximumPacketSize = connectProperties.FindFourByteInteger(PropertyIdentifier::MaximumPacketSize);
-		if (maximumPacketSize.has_value() && maximumPacketSize.value() == 0U) {
+		if (maximumPacketSize.has_value() && *maximumPacketSize == 0U) {
 			return ResultStatus::protocolError;
 		}
 
@@ -462,11 +496,19 @@ private:
 			return ResultStatus::invalidData;
 		}
 
-		if (receiveMaximum.has_value() && receiveMaximum.value() == 0U) {
+		if (!AreStringPairsValid(userPropertyPairs)) {
 			return ResultStatus::invalidData;
 		}
 
-		if (maximumPacketSize.has_value() && maximumPacketSize.value() == 0U) {
+		if (will.has_value() && !AreStringPairsValid(will->userPropertyPairs)) {
+			return ResultStatus::invalidData;
+		}
+
+		if (receiveMaximum.has_value() && *receiveMaximum == 0U) {
+			return ResultStatus::invalidData;
+		}
+
+		if (maximumPacketSize.has_value() && *maximumPacketSize == 0U) {
 			return ResultStatus::invalidData;
 		}
 
@@ -575,6 +617,7 @@ private:
 		}
 
 		size += userProperties.GetSize();
+		size += GetStringPairsSize(userPropertyPairs);
 		if (authenticationMethod.has_value()) {
 			size += PropertyWriter::GetUtf8StringSize(*authenticationMethod);
 		}
@@ -596,42 +639,42 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (sessionExpiryInterval.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::SessionExpiryInterval, sessionExpiryInterval.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::SessionExpiryInterval, *sessionExpiryInterval);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (receiveMaximum.has_value()) {
-			status = properties.WriteTwoByteInteger(PropertyIdentifier::ReceiveMaximum, receiveMaximum.value());
+			status = properties.WriteTwoByteInteger(PropertyIdentifier::ReceiveMaximum, *receiveMaximum);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (maximumPacketSize.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::MaximumPacketSize, maximumPacketSize.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::MaximumPacketSize, *maximumPacketSize);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (topicAliasMaximum.has_value()) {
-			status = properties.WriteTwoByteInteger(PropertyIdentifier::TopicAliasMaximum, topicAliasMaximum.value());
+			status = properties.WriteTwoByteInteger(PropertyIdentifier::TopicAliasMaximum, *topicAliasMaximum);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (requestResponseInformation.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::RequestResponseInformation, GetFlagByte(requestResponseInformation.value()));
+			status = properties.WriteByte(PropertyIdentifier::RequestResponseInformation, GetFlagByte(*requestResponseInformation));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (requestProblemInformation.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::RequestProblemInformation, GetFlagByte(requestProblemInformation.value()));
+			status = properties.WriteByte(PropertyIdentifier::RequestProblemInformation, GetFlagByte(*requestProblemInformation));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -642,15 +685,20 @@ private:
 			return status;
 		}
 
+		status = WriteStringPairs(properties, userPropertyPairs);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		if (authenticationMethod.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::AuthenticationMethod, authenticationMethod.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::AuthenticationMethod, *authenticationMethod);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (authenticationData.has_value()) {
-			status = properties.WriteBinaryData(PropertyIdentifier::AuthenticationData, authenticationData.value());
+			status = properties.WriteBinaryData(PropertyIdentifier::AuthenticationData, *authenticationData);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -863,17 +911,17 @@ struct ConnectAcknowledgePacket {
 		packet.reasonCode = static_cast<ReasonCode>(code.Value());
 		packet.sessionExpiryInterval = connectProperties.FindFourByteInteger(PropertyIdentifier::SessionExpiryInterval);
 		packet.receiveMaximum = connectProperties.FindTwoByteInteger(PropertyIdentifier::ReceiveMaximum);
-		if (packet.receiveMaximum.has_value() && packet.receiveMaximum.value() == 0U) {
+		if (packet.receiveMaximum.has_value() && *packet.receiveMaximum == 0U) {
 			return ResultStatus::protocolError;
 		}
 
 		std::optional<uint8> maximumQualityOfService = connectProperties.FindByte(PropertyIdentifier::MaximumQualityOfService);
 		if (maximumQualityOfService.has_value()) {
-			if (maximumQualityOfService.value() > 1U) {
+			if (*maximumQualityOfService > 1U) {
 				return ResultStatus::protocolError;
 			}
 
-			packet.maximumQualityOfService = static_cast<QualityOfService>(maximumQualityOfService.value());
+			packet.maximumQualityOfService = static_cast<QualityOfService>(*maximumQualityOfService);
 		}
 
 		Result<std::optional<bool>> retainAvailable = connectProperties.FindFlag(PropertyIdentifier::RetainAvailable);
@@ -898,7 +946,7 @@ struct ConnectAcknowledgePacket {
 
 		packet.retainAvailable = retainAvailable.Value();
 		packet.maximumPacketSize = connectProperties.FindFourByteInteger(PropertyIdentifier::MaximumPacketSize);
-		if (packet.maximumPacketSize.has_value() && packet.maximumPacketSize.value() == 0U) {
+		if (packet.maximumPacketSize.has_value() && *packet.maximumPacketSize == 0U) {
 			return ResultStatus::protocolError;
 		}
 
@@ -928,15 +976,15 @@ private:
 			return ResultStatus::invalidData;
 		}
 
-		if (receiveMaximum.has_value() && receiveMaximum.value() == 0U) {
+		if (receiveMaximum.has_value() && *receiveMaximum == 0U) {
 			return ResultStatus::invalidData;
 		}
 
-		if (maximumPacketSize.has_value() && maximumPacketSize.value() == 0U) {
+		if (maximumPacketSize.has_value() && *maximumPacketSize == 0U) {
 			return ResultStatus::invalidData;
 		}
 
-		if (maximumQualityOfService.has_value() && static_cast<uint8>(maximumQualityOfService.value()) > 1U) {
+		if (maximumQualityOfService.has_value() && static_cast<uint8>(*maximumQualityOfService) > 1U) {
 			return ResultStatus::invalidData;
 		}
 
@@ -1047,56 +1095,56 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (sessionExpiryInterval.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::SessionExpiryInterval, sessionExpiryInterval.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::SessionExpiryInterval, *sessionExpiryInterval);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (receiveMaximum.has_value()) {
-			status = properties.WriteTwoByteInteger(PropertyIdentifier::ReceiveMaximum, receiveMaximum.value());
+			status = properties.WriteTwoByteInteger(PropertyIdentifier::ReceiveMaximum, *receiveMaximum);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (maximumQualityOfService.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::MaximumQualityOfService, static_cast<uint8>(maximumQualityOfService.value()));
+			status = properties.WriteByte(PropertyIdentifier::MaximumQualityOfService, static_cast<uint8>(*maximumQualityOfService));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (retainAvailable.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::RetainAvailable, GetFlagByte(retainAvailable.value()));
+			status = properties.WriteByte(PropertyIdentifier::RetainAvailable, GetFlagByte(*retainAvailable));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (maximumPacketSize.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::MaximumPacketSize, maximumPacketSize.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::MaximumPacketSize, *maximumPacketSize);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (assignedClientIdentifier.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::AssignedClientIdentifier, assignedClientIdentifier.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::AssignedClientIdentifier, *assignedClientIdentifier);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (topicAliasMaximum.has_value()) {
-			status = properties.WriteTwoByteInteger(PropertyIdentifier::TopicAliasMaximum, topicAliasMaximum.value());
+			status = properties.WriteTwoByteInteger(PropertyIdentifier::TopicAliasMaximum, *topicAliasMaximum);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (reasonString.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, reasonString.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, *reasonString);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -1108,56 +1156,56 @@ private:
 		}
 
 		if (wildcardSubscriptionAvailable.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::WildcardSubscriptionAvailable, GetFlagByte(wildcardSubscriptionAvailable.value()));
+			status = properties.WriteByte(PropertyIdentifier::WildcardSubscriptionAvailable, GetFlagByte(*wildcardSubscriptionAvailable));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (subscriptionIdentifiersAvailable.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::SubscriptionIdentifierAvailable, GetFlagByte(subscriptionIdentifiersAvailable.value()));
+			status = properties.WriteByte(PropertyIdentifier::SubscriptionIdentifierAvailable, GetFlagByte(*subscriptionIdentifiersAvailable));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (sharedSubscriptionAvailable.has_value()) {
-			status = properties.WriteByte(PropertyIdentifier::SharedSubscriptionAvailable, GetFlagByte(sharedSubscriptionAvailable.value()));
+			status = properties.WriteByte(PropertyIdentifier::SharedSubscriptionAvailable, GetFlagByte(*sharedSubscriptionAvailable));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (serverKeepAliveSeconds.has_value()) {
-			status = properties.WriteTwoByteInteger(PropertyIdentifier::ServerKeepAlive, serverKeepAliveSeconds.value());
+			status = properties.WriteTwoByteInteger(PropertyIdentifier::ServerKeepAlive, *serverKeepAliveSeconds);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (responseInformation.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ResponseInformation, responseInformation.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ResponseInformation, *responseInformation);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (serverReference.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ServerReference, serverReference.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ServerReference, *serverReference);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (authenticationMethod.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::AuthenticationMethod, authenticationMethod.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::AuthenticationMethod, *authenticationMethod);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (authenticationData.has_value()) {
-			status = properties.WriteBinaryData(PropertyIdentifier::AuthenticationData, authenticationData.value());
+			status = properties.WriteBinaryData(PropertyIdentifier::AuthenticationData, *authenticationData);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -1324,21 +1372,21 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (sessionExpiryInterval.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::SessionExpiryInterval, sessionExpiryInterval.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::SessionExpiryInterval, *sessionExpiryInterval);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (serverReference.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ServerReference, serverReference.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ServerReference, *serverReference);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (reasonString.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, reasonString.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, *reasonString);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -1510,21 +1558,21 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (authenticationMethod.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::AuthenticationMethod, authenticationMethod.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::AuthenticationMethod, *authenticationMethod);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (authenticationData.has_value()) {
-			status = properties.WriteBinaryData(PropertyIdentifier::AuthenticationData, authenticationData.value());
+			status = properties.WriteBinaryData(PropertyIdentifier::AuthenticationData, *authenticationData);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (reasonString.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, reasonString.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, *reasonString);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
