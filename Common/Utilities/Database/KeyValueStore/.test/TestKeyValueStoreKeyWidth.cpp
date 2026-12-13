@@ -337,10 +337,13 @@ void TestDefaultReadsLegacyImage() {
 
 
 // Every width runs the power-cut sweep of the single records, which covers the writes, the removes and the compactions, then the group
-// sweep, the reserved keys and the basic operations.
+// sweep, the reserved keys and the basic operations. The default width's single-record sweep is TestKeyValueStore's, so it is not repeated.
 template<typename StoreType>
 void RunWidth() {
-	TestPowerCutSweep<StoreType>();
+	if constexpr (!std::is_same_v<typename StoreType::KeyType, uint16>) {
+		TestPowerCutSweep<StoreType>();
+	}
+
 	TestWidthWriteReadRemove<StoreType>();
 	TestWidthGroupWrite<StoreType>();
 	TestWidthGroupPowerCut<StoreType>();
