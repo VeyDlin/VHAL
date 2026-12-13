@@ -182,6 +182,16 @@ void TestWrappedRing() {
 }
 
 
+// The capacity the download tool prints: the region's erase units, less the one kept erased for erase-ahead, times the slots that fit in
+// one unit. The default region is 15 MB (15728640 bytes) of 64 KB units: 240 units, 239 usable. A unit holds (65536 - 32 header) / 36
+// = 1819 slots of a 32-byte record and its 4-byte CRC, so 239 * 1819 = 434741. The 4 KB geometry of this file: 8 units of 4096 bytes,
+// 7 usable, and (4096 - 32) / 36 = 112 slots per unit, so 7 * 112 = 784.
+void TestUsableRecordCount() {
+	RL_EQ(LogDump::UsableRecordCount(15728640U, 65536U, 32U), 434741);
+	RL_EQ(LogDump::UsableRecordCount(imageBytes, eraseUnitBytes, 32U), 784);
+}
+
+
 }
 
 
@@ -189,6 +199,7 @@ int main() {
 	TestNonWrappedImage();
 	TestBrokenCrcIsSkipped();
 	TestWrappedRing();
+	TestUsableRecordCount();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestLogDownloadImage: %d check(s) failed\n", failureCount);

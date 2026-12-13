@@ -106,6 +106,21 @@ void TestPercentEdges() {
 }
 
 
+// The fill line at the erase phase (no record yet: empty bar, 0%, ETA "--"), halfway (217,370 of the 434,741 records of the default region
+// after 10 s of writing: 49%, a bar of 10, and 10 s left at that rate) and done (full bar, 100%, no time left).
+void TestFillLine() {
+	PL_TEXT(
+		LogDump::FormatFillLine(0U, 434741U, 0U),
+		"[--------------------] 0 / 434741 records  0%  ETA --");
+	PL_TEXT(
+		LogDump::FormatFillLine(217370U, 434741U, 10000000U),
+		"[##########----------] 217370 / 434741 records  49%  ETA 10 s");
+	PL_TEXT(
+		LogDump::FormatFillLine(434741U, 434741U, 20000000U),
+		"[####################] 434741 / 434741 records  100%  ETA 0 s");
+}
+
+
 }
 
 
@@ -117,6 +132,7 @@ int main() {
 	TestMbitRate();
 	TestMegabyteText();
 	TestPercentEdges();
+	TestFillLine();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestLogDownloadProgress: %d check(s) failed\n", failureCount);

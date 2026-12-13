@@ -102,4 +102,16 @@ inline std::string FormatDownloadLine(std::uint64_t doneBytes, std::uint64_t tot
 }
 
 
+// The fill line: "[bar] written / requested records  NN%  ETA N s". The counts are records, and elapsedUs is the time since the first
+// record was written, so the erase phase before it does not count toward the rate. With no record written the ETA is "--".
+inline std::string FormatFillLine(std::uint64_t writtenRecords, std::uint64_t requestedRecords, std::uint64_t elapsedUs) {
+	std::uint64_t remaining = writtenRecords >= requestedRecords ? 0U : requestedRecords - writtenRecords;
+	std::string line = FormatProgressBar(writtenRecords, requestedRecords);
+	line += " " + std::to_string(writtenRecords) + " / " + std::to_string(requestedRecords) + " records";
+	line += "  " + std::to_string(ProgressPercent(writtenRecords, requestedRecords)) + "%";
+	line += "  ETA " + FormatEta(remaining, writtenRecords, elapsedUs);
+	return line;
+}
+
+
 }

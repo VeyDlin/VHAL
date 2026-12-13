@@ -50,6 +50,16 @@ inline uint32 ReadLittleEndian32(std::span<const uint8> bytes, size_t offset) {
 }
 
 
+// The records a log holds in the region without a wrap, with erase-ahead on (the log's default): the sector after the head is kept
+// erased, so one erase unit of the region is not usable. Every other sector holds the slots that fit after its header.
+inline uint64 UsableRecordCount(uint32 regionBytes, uint32 eraseUnitBytes, uint32 recordBytes) {
+	uint32 slotBytes = recordBytes + static_cast<uint32>(RecordLog::slotChecksumBytes);
+	uint32 slotsPerSector = (eraseUnitBytes - RecordLog::sectorHeaderBytes) / slotBytes;
+	uint64 sectorCount = regionBytes / eraseUnitBytes;
+	return (sectorCount - 1U) * slotsPerSector;
+}
+
+
 // Decodes the image in sequence order. image holds whole erase units from the region's first byte; a partial unit at its end is not
 // decoded. Each sector is visited in the order of its sequence, so after a wrap the oldest record comes first. Each good record is passed
 // to onRecord(sequence, slot, record), in that order; a slot with a bad CRC is counted and skipped, and the first erased slot ends a sector.
