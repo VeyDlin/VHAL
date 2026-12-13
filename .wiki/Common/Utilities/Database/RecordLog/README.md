@@ -4,6 +4,8 @@ A log of fixed-size, time-stamped records on a raw flash region, in `Common/Util
 
 The log is tested on a host against a model of the W25Q16JV, through the SPI NOR driver. It needs a part whose program unit is at least 32 bytes and divides the erase unit, and whose rewrite rule is `clearBits`.
 
+For larger log sectors, a 32 KB or 64 KB erase unit, the log takes a `SpiNorBlockView` in place of the part: each sector is then one block erase of the part. See [SpiNorBlockView](../../../Drivers/Memory/NOR/SpiNorBlockView.md).
+
 ## Table of Contents
 
 - [Rules](#rules)
