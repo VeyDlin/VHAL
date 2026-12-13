@@ -169,7 +169,7 @@ public:
 	// event is cleared before the callback runs.
 	virtual inline void IrqHandler() override {
 		for (uint8 index = 0; index < compareChannelCount; index++) {
-			uint32 mask = 1U << index;
+			uint32 mask = CompareInterruptMask(index);
 			if (timHandle->EVENTS_COMPARE[index] == 0U || (timHandle->INTENSET & mask) == 0U) {
 				continue;
 			}
@@ -252,9 +252,12 @@ protected:
 		timHandle->PRESCALER = parameters.prescaler;
 		timHandle->CC[0] = parameters.period;
 
-		uint32 shortcut = TIMER_SHORTS_COMPARE0_CLEAR_Enabled;
+		// Periodic: COMPARE0 clears the counter. One-shot: COMPARE0 clears and stops it, so the next EnableCounter(true) runs one more
+		// period from 0 (TIMER_SHORTS_COMPARE0_CLEAR_Pos is bit 0 and TIMER_SHORTS_COMPARE0_STOP_Pos is bit 8, nrf52840_bitfields.h lines
+		// 15198 and 15234).
+		uint32 shortcut = TIMER_SHORTS_COMPARE0_CLEAR_Enabled << TIMER_SHORTS_COMPARE0_CLEAR_Pos;
 		if (parameters.mode.Get() == Counter::OneShot.Get()) {
-			shortcut = TIMER_SHORTS_COMPARE0_STOP_Enabled;
+			shortcut |= TIMER_SHORTS_COMPARE0_STOP_Enabled << TIMER_SHORTS_COMPARE0_STOP_Pos;
 		}
 		timHandle->SHORTS = shortcut;
 
@@ -300,7 +303,7 @@ protected:
 			return ResultStatus::notSupported;
 		}
 
-		uint32 mask = 1U << index;
+		uint32 mask = CompareInterruptMask(index);
 		if (enable) {
 			timHandle->INTENSET = mask;
 		} else {
@@ -308,5 +311,13 @@ protected:
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+private:
+	// The INTEN bit of compare channel index: COMPARE0 is bit 16 and the others follow it (TIMER_INTENSET_COMPARE0_Pos to
+	// TIMER_INTENSET_COMPARE5_Pos, nrf52840_bitfields.h lines 15243 to 15278).
+	static uint32 CompareInterruptMask(uint8 index) {
+		return 1U << (TIMER_INTENSET_COMPARE0_Pos + index);
 	}
 };

@@ -24,7 +24,7 @@ The clock division of the common interface is accepted only as 0 or 1 (`ClockDiv
 
 ## Counter
 
-The timer is 32 bits wide (BITMODE 32-bit). `Counter::Periodic` clears the counter on compare 0 (SHORTS COMPARE0_CLEAR), so the period is the compare 0 value. `Counter::OneShot` stops the counter on compare 0 (SHORTS COMPARE0_STOP).
+The timer is 32 bits wide (BITMODE 32-bit). `Counter::Periodic` clears the counter on compare 0 (SHORTS COMPARE0_CLEAR), so the period is the compare 0 value. `Counter::OneShot` clears and stops the counter on compare 0 (SHORTS COMPARE0_CLEAR and COMPARE0_STOP), so the next `EnableCounter(true)` runs one more period from 0.
 
 Channel 0 holds the period. The update event is the compare 0 event, and the other channels raise output compare events.
 
@@ -38,7 +38,7 @@ Channel 0 holds the period. The update event is the compare 0 event, and the oth
 | `SetCompare(channel, value)` | Writes CC[n]. The channel is one of the compare channels of the instance. |
 | `SetPrescaler(prescaler)` | Stops and clears the counter, then writes PRESCALER. Call `EnableCounter(true)` afterwards. |
 | `GenerateUpdateEvent()` | TASKS_CLEAR. |
-| `EnableInterrupt`, `DisableInterrupt`, `SetInterrupt` | INTENSET and INTENCLR for the compare channels. |
+| `EnableInterrupt`, `DisableInterrupt`, `SetInterrupt` | INTENSET and INTENCLR for the compare channels: COMPARE[n] is bit 16 + n. |
 | `IrqHandler()` | Clears the event, then calls the update callback for compare 0, and the output compare callback for the other channels. |
 | `GetCapture(channel)` | TASKS_CAPTURE, then reads CC[n]. |
 | `Deinitialization()` | Stops the timer, clears the interrupts, the shortcuts and the events. |
