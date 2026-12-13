@@ -315,7 +315,7 @@ void ConcurrentReceive(const VUB::Meta&, std::span<const uint8>) {
 void OnRun(RunTicket ticket, const Job::JobRequest& body) {
 	CheckOutsideSection();
 	runHandlerCalls++;
-	runArrivals.push_back(RunArrival{body.amount, ticket.Number().number});
+	runArrivals.push_back(RunArrival{body.amount, ticket.RequestNumber().number});
 	if (interimFirst) {
 		(void)ticket.Interim(Job::JobStatus::warming);
 	}

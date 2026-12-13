@@ -662,7 +662,7 @@ ModelHeld<Chain>* ModelFreeEntry() {
 template<typename Chain>
 ModelHeld<Chain>* ModelFindOpen(const VUB::Ticket<CommandsOf<Chain>, Model::Command::call>& ticket) {
 	for (ModelHeld<Chain>& entry : modelHeld<Chain>) {
-		if (entry.used && entry.side == activeSide && entry.ticket.Open() && ModelSameNumber(entry.ticket.Number(), ticket.Number())) {
+		if (entry.used && entry.side == activeSide && entry.ticket.Open() && ModelSameNumber(entry.ticket.RequestNumber(), ticket.RequestNumber())) {
 			return &entry;
 		}
 	}

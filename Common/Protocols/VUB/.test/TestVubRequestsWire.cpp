@@ -391,7 +391,7 @@ void TestOpenNumberBytes() {
 	SIM_EXPECT(SentIs(recorder, 0, busyEight));
 	SIM_EXPECT(stopHeld);
 	SIM_EXPECT(heldStop.Open() == true);
-	SIM_EXPECT(heldStop.Number().number == 7);
+	SIM_EXPECT(heldStop.RequestNumber().number == 7);
 }
 
 
@@ -544,7 +544,7 @@ void TestSecondBootIsNotDuplicate() {
 	SIM_EXPECT(seenStartCount == 2);
 	SIM_EXPECT(answers.count == 0);
 	SIM_EXPECT(heldStart.Open());
-	SIM_EXPECT(heldStart.Number().number == 0x736E);
+	SIM_EXPECT(heldStart.RequestNumber().number == 0x736E);
 }
 
 

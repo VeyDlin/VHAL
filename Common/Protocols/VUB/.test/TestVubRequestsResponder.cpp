@@ -197,9 +197,9 @@ void TestStaleTicketAfterSlotReuse() {
 	SIM_EXPECT(probe.count == 256);
 	SIM_EXPECT(first.Open() == false);
 	SIM_EXPECT(first.Finish(Motor::MotorStatus::started) == ResultStatus::notAvailable);
-	SIM_EXPECT(first.Number().number == 1);
+	SIM_EXPECT(first.RequestNumber().number == 1);
 	SIM_EXPECT(heldServeStop.Open());
-	SIM_EXPECT(heldServeStop.Number().number == 257);
+	SIM_EXPECT(heldServeStop.RequestNumber().number == 257);
 	layer.Process(2000, ProbeOutbox(probe));
 	SIM_EXPECT(probe.count == 256);
 	SIM_EXPECT(heldServeStop.Finish(Motor::MotorStatus::started) == ResultStatus::ok);

@@ -469,7 +469,7 @@ inline std::string Quoted(const std::string& text) {
 }
 
 
-inline std::string Number(uint32 value) {
+inline std::string NumberText(uint32 value) {
 	return std::to_string(value);
 }
 
@@ -484,18 +484,18 @@ inline std::string DecodeRequests(std::span<const uint8> packet) {
 
 	if (packet[0] == 0x01 && packet.size() >= 5) {
 		return "{" + Field("kind", Quoted("REQUEST")) + ", " + Field("id", Quoted(HexByte(packet[1]))) + ", "
-			+ Field("number", Number(Le16(packet, 2))) + ", " + Field("tag", Quoted(HexByte(packet[4]))) + ", "
+			+ Field("number", NumberText(Le16(packet, 2))) + ", " + Field("tag", Quoted(HexByte(packet[4]))) + ", "
 			+ Field("body", Quoted(HexOf(packet.subspan(5)))) + "}";
 	}
 
 	if (packet[0] == 0x02 && packet.size() >= 6) {
-		return "{" + Field("kind", Quoted("INTERIM")) + ", " + Field("number", Number(Le16(packet, 1))) + ", "
+		return "{" + Field("kind", Quoted("INTERIM")) + ", " + Field("number", NumberText(Le16(packet, 1))) + ", "
 			+ Field("tag", Quoted(HexByte(packet[3]))) + ", " + Field("index", Quoted(HexByte(packet[4]))) + ", "
 			+ Field("status", Quoted(HexByte(packet[5]))) + "}";
 	}
 
 	if (packet[0] == 0x03 && packet.size() >= 5) {
-		std::string text = "{" + Field("kind", Quoted("FINAL")) + ", " + Field("number", Number(Le16(packet, 1))) + ", "
+		std::string text = "{" + Field("kind", Quoted("FINAL")) + ", " + Field("number", NumberText(Le16(packet, 1))) + ", "
 			+ Field("tag", Quoted(HexByte(packet[3]))) + ", " + Field("code", Quoted(HexByte(packet[4])));
 
 		if (packet[4] == 0 && packet.size() >= 6) {
@@ -506,7 +506,7 @@ inline std::string DecodeRequests(std::span<const uint8> packet) {
 	}
 
 	if (packet[0] == 0x05 && packet.size() >= 4) {
-		return "{" + Field("kind", Quoted("CANCEL")) + ", " + Field("number", Number(Le16(packet, 1))) + ", "
+		return "{" + Field("kind", Quoted("CANCEL")) + ", " + Field("number", NumberText(Le16(packet, 1))) + ", "
 			+ Field("tag", Quoted(HexByte(packet[3]))) + "}";
 	}
 
@@ -534,8 +534,8 @@ inline bool DecodePayload(std::span<const uint8> payload, std::string& reliableJ
 			return false;
 		}
 
-		fields += ", " + Field("sequence", Number(Le16(payload, at)));
-		fields += ", " + Field("delta", Number(payload[at + 2]));
+		fields += ", " + Field("sequence", NumberText(Le16(payload, at)));
+		fields += ", " + Field("delta", NumberText(payload[at + 2]));
 		at += 3;
 	}
 
@@ -544,7 +544,7 @@ inline bool DecodePayload(std::span<const uint8> payload, std::string& reliableJ
 			return false;
 		}
 
-		fields += ", " + Field("ack_number", Number(Le16(payload, at)));
+		fields += ", " + Field("ack_number", NumberText(Le16(payload, at)));
 		at += 2;
 	}
 
@@ -563,7 +563,7 @@ inline bool DecodePayload(std::span<const uint8> payload, std::string& reliableJ
 // One record of the JSON: its index, its direction, the frame, and the decoded fields (or the reason the frame did not decode).
 inline std::string RecordJson(std::size_t index, const Record& record) {
 	std::string direction = record.toDevice ? "host-to-device" : "device-to-host";
-	std::string text = "    {" + Field("index", Number(static_cast<uint32>(index))) + ", " + Field("direction", Quoted(direction)) + ", "
+	std::string text = "    {" + Field("index", NumberText(static_cast<uint32>(index))) + ", " + Field("direction", Quoted(direction)) + ", "
 		+ Field("frame", Quoted(HexOf(record.frame)));
 
 	if (record.frame.size() < 2 || record.frame.back() != 0) {

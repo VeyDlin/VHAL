@@ -359,7 +359,7 @@ public:
 	}
 
 
-	RequestId Number() const {
+	RequestId RequestNumber() const {
 		return RequestId{number};
 	}
 };

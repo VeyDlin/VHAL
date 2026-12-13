@@ -162,7 +162,7 @@ inline SweepJob* FreeSweep() {
 // The running sweep of a stack with the request number. A cancel names its sweep this way: the numbers are unique on one stack.
 inline SweepJob* FindSweep(std::size_t stack, uint16 number) {
 	for (SweepJob& job : sweeps) {
-		if (job.active && job.stack == stack && job.ticket.Number().number == number) {
+		if (job.active && job.stack == stack && job.ticket.RequestNumber().number == number) {
 			return &job;
 		}
 	}
@@ -207,7 +207,7 @@ void OnSweep(SweepTicket ticket, const Actuator::SweepBody& body) {
 template<std::size_t Stack>
 void OnSweepCancel(SweepTicket ticket) {
 	state.counters.cancels++;
-	SweepJob* job = FindSweep(Stack, ticket.Number().number);
+	SweepJob* job = FindSweep(Stack, ticket.RequestNumber().number);
 	if (job == nullptr) {
 		return;
 	}
