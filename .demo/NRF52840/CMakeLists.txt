@@ -58,3 +58,38 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--no-warn-rwx-segments)
 
 # A change to the linker script relinks the image. Without this, the generator does not relink when only the script changes.
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- USB bench ---
+# The demo identities (DemoProducts.h) and the benchmark protocol (BenchProtocol.h) are shared with the PC tools, so they stay in the USB tool
+# folder and the bench includes them from there.
+get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/USB/.tool/common" ABSOLUTE)
+
+# The SPIM3 clock of the flash in the bench: 8 MHz by default. 16 and 32 MHz rely on the errata 198 workaround of SPIAdapterNRF52.h.
+set(VHAL_BENCH_SPIM_MHZ 8 CACHE STRING "SPIM3 clock of the USB bench in MHz: 8, 16 or 32")
+set_property(CACHE VHAL_BENCH_SPIM_MHZ PROPERTY STRINGS 8 16 32)
+if(NOT VHAL_BENCH_SPIM_MHZ MATCHES "^(8|16|32)$")
+    message(FATAL_ERROR "VHAL_BENCH_SPIM_MHZ=${VHAL_BENCH_SPIM_MHZ} is not a clock. Choose 8, 16 or 32")
+endif()
+
+# The USB bench: a bulk device that the usbbench host tool drives. It shares the BSP with the NOR test, and it has its own main loop in the
+# application folder. The image is NRF52840UsbBench.elf, .hex and .bin in the build folder.
+vhal_target(NRF52840UsbBench
+    SOURCES
+        main.cpp
+        BSP
+        Application/DemoUsbBench
+    INCLUDES
+        BSP
+        Application
+        ${TOOL_COMMON_DIR}
+)
+
+# VHAL_BENCH_USB selects the bench in main.cpp. The SPIM3 clock is the option above.
+target_compile_definitions(NRF52840UsbBench PRIVATE
+    VHAL_BENCH_USB
+    VHAL_BENCH_SPIM_MHZ=${VHAL_BENCH_SPIM_MHZ}
+)
+
+target_link_options(NRF52840UsbBench PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840UsbBench PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)

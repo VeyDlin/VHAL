@@ -14,6 +14,16 @@ constexpr uint8 railEnablePin = 13;
 // The time the rail needs after it is switched on. The module's flash is not used before it has passed.
 constexpr uint32 railSettleMs = 10;
 
+#if defined(VHAL_BENCH_USB)
+// The interrupt priorities of the USB device (USBD) and of the POWER events of the supply (POWER_CLOCK). Zero is the most urgent. The
+// USB interrupt is served first; the supply events are rare.
+constexpr uint32 usbInterruptPriority = 2;
+constexpr uint32 powerClockInterruptPriority = 3;
+
+// The endpoint numbers the USB bench uses: 0 (control), 1 (bulk IN 0x81) and 2 (bulk OUT 0x02). Four is the default of the adapter.
+constexpr uint8 usbEndpointCount = 4;
+#endif
+
 
 }
 
@@ -21,6 +31,9 @@ constexpr uint32 railSettleMs = 10;
 GPIOAdapterNRF52 BSP::flashChipSelect(flashChipSelectPin);
 SPIAdapterNRF52 BSP::flashSpi(NRF_SPIM3, SPIAdapterNRF52::Pins{ .sck = flashSckPin, .mosi = flashMosiPin, .miso = flashMisoPin });
 GPIOAdapterNRF52 BSP::railEnable(railEnablePin);
+#if defined(VHAL_BENCH_USB)
+AUSB BSP::usbAdapter;
+#endif
 
 
 ResultStatus BSP::Init() {
@@ -32,3 +45,24 @@ ResultStatus BSP::Init() {
 
 	return ResultStatus::ok;
 }
+
+
+#if defined(VHAL_BENCH_USB)
+ResultStatus BSP::InitUsb() {
+	NVIC_SetPriority(USBD_IRQn, usbInterruptPriority);
+	NVIC_SetPriority(POWER_CLOCK_IRQn, powerClockInterruptPriority);
+
+	// The lines are enabled after SetParameters(): the adapter's Initialization() clears the pending bits, and an event raised during it
+	// would be served by the handler before the adapter is ready.
+	USBDeviceAdapterNRF52::Parameters parameters;
+	parameters.endpointCount = usbEndpointCount;
+	ResultStatus status = usbAdapter.SetParameters(parameters);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	NVIC_EnableIRQ(USBD_IRQn);
+	NVIC_EnableIRQ(POWER_CLOCK_IRQn);
+	return ResultStatus::ok;
+}
+#endif
