@@ -561,11 +561,11 @@ private:
 
 		// Section 3.8.2.1.2: a Subscription Identifier is 1 to 268,435,455.
 		if (subscriptionIdentifier.has_value()) {
-			if (subscriptionIdentifier.value() == 0U) {
+			if (*subscriptionIdentifier == 0U) {
 				return ResultStatus::invalidData;
 			}
 
-			if (subscriptionIdentifier.value() > MaxVariableByteInteger) {
+			if (*subscriptionIdentifier > MaxVariableByteInteger) {
 				return ResultStatus::outOfRange;
 			}
 		}
@@ -597,7 +597,7 @@ private:
 	std::size_t GetPropertiesSize() const {
 		std::size_t size = userProperties.GetSize();
 		if (subscriptionIdentifier.has_value()) {
-			size += PropertyWriter::GetVariableByteIntegerSize(subscriptionIdentifier.value());
+			size += PropertyWriter::GetVariableByteIntegerSize(*subscriptionIdentifier);
 		}
 
 		return size;
@@ -612,7 +612,7 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (subscriptionIdentifier.has_value()) {
-			status = properties.WriteVariableByteInteger(PropertyIdentifier::SubscriptionIdentifier, subscriptionIdentifier.value());
+			status = properties.WriteVariableByteInteger(PropertyIdentifier::SubscriptionIdentifier, *subscriptionIdentifier);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -746,7 +746,7 @@ private:
 			}
 		}
 
-		if (reasonString.has_value() && !IsValidString(reasonString.value())) {
+		if (reasonString.has_value() && !IsValidString(*reasonString)) {
 			return ResultStatus::invalidData;
 		}
 
@@ -757,7 +757,7 @@ private:
 	std::size_t GetPropertiesSize() const {
 		std::size_t size = userProperties.GetSize();
 		if (reasonString.has_value()) {
-			size += PropertyWriter::GetUtf8StringSize(reasonString.value());
+			size += PropertyWriter::GetUtf8StringSize(*reasonString);
 		}
 
 		return size;
@@ -772,7 +772,7 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (reasonString.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, reasonString.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, *reasonString);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -1070,7 +1070,7 @@ private:
 			}
 		}
 
-		if (reasonString.has_value() && !IsValidString(reasonString.value())) {
+		if (reasonString.has_value() && !IsValidString(*reasonString)) {
 			return ResultStatus::invalidData;
 		}
 
@@ -1081,7 +1081,7 @@ private:
 	std::size_t GetPropertiesSize() const {
 		std::size_t size = userProperties.GetSize();
 		if (reasonString.has_value()) {
-			size += PropertyWriter::GetUtf8StringSize(reasonString.value());
+			size += PropertyWriter::GetUtf8StringSize(*reasonString);
 		}
 
 		return size;
@@ -1096,7 +1096,7 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (reasonString.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, reasonString.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, *reasonString);
 			if (status != ResultStatus::ok) {
 				return status;
 			}

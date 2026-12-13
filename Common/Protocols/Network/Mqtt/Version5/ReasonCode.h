@@ -216,4 +216,24 @@ constexpr bool IsReasonCodeAllowed(ReasonCode code, PacketType packet) {
 }
 
 
+// True when a client may send this Reason Code in its DISCONNECT: the rows of MQTT 5.0 Table 3-10 (section 3.14.2.1) whose sender is Client, or
+// Client or Server. These are 0x00, 0x04, 0x80 to 0x83, 0x90, 0x93 to 0x99. A row that is Server only, such as 0x87, is refused.
+constexpr bool IsClientDisconnectReasonCode(ReasonCode code) {
+	uint8 value = static_cast<uint8>(code);
+	if (value == 0x00U || value == 0x04U) {
+		return true;
+	}
+
+	if (value >= 0x80U && value <= 0x83U) {
+		return true;
+	}
+
+	if (value == 0x90U) {
+		return true;
+	}
+
+	return value >= 0x93U && value <= 0x99U;
+}
+
+
 }

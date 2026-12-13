@@ -24,6 +24,7 @@ vhal_declared(Test*.cpp
   TestClientEbdbSessionStore.cpp
   TestClientReconnect.cpp
   TestClientInstantiation.cpp
+  TestClientVersion5Connect.cpp
   TestBroker.cpp
   TestBrokerRoute.cpp
   TestRetainedStore.cpp
@@ -273,6 +274,17 @@ vhal_test(TestClientEbdbSessionStore.cpp
 # that frees its slot, the order of the connection events and a handler that publishes, the clock wrapping past 2^32 during the wait, a QoS 1 entry
 # that a store keeps and the reconnect resends, and the size with the module off and on.
 vhal_test(TestClientReconnect.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The MQTT 5.0 client over FakeTransport and the simulated clock: the CONNECT byte for byte with every property and the Will Properties, the defaults,
+# each CONNACK property that is honored and the spec defaults without them, a CONNACK refusal, the Assigned Client Identifier used by the reconnect
+# and one too long for the buffer, a server DISCONNECT, the client's DISCONNECT in both forms and a refused reason, the Receive Maximum exceeded, a
+# packet too large and a malformed packet of the server, the QoS 1 and QoS 2 failure codes, the SUBACK codes, the session expiry of 0 and above 0,
+# the basic QoS 0, 1 and 2 flows, and the server's limits on what the client sends.
+vhal_test(TestClientVersion5Connect.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

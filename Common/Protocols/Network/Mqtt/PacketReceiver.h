@@ -40,7 +40,9 @@ struct Packet {
 };
 
 
-template <std::size_t BufferSize>
+// acceptVersion5 is false for the MQTT 3.1.1 receiver, which refuses a Version5 with notSupported, as before. A 5.0 client sets it, and its
+// receiver reads the fixed header with FixedHeader::DecodeVersion5. The receiver is otherwise the same, so the 3.1.1 one costs nothing more.
+template <std::size_t BufferSize, bool acceptVersion5 = false>
 class PacketReceiver {
 	static_assert(BufferSize > 0U, "PacketReceiver needs a buffer of at least one byte");
 
@@ -133,6 +135,17 @@ public:
 
 
 private:
+	// The fixed header of the packet, by the receiver's version: the 3.1.1 rules of FixedHeader::Decode, or the 5.0 rules of DecodeVersion5 when
+	// acceptVersion5 is set. The 3.1.1 branch is the only one for the 3.1.1 receiver, so its refusal of Version5 stays as it was.
+	static Result<FixedHeader> ReadHeader(ProtocolVersion version, uint8 firstByte, uint32 remainingLength) {
+		if constexpr (acceptVersion5) {
+			return FixedHeader::DecodeVersion5(firstByte, remainingLength);
+		} else {
+			return FixedHeader::Decode(version, firstByte, remainingLength);
+		}
+	}
+
+
 	// Looks at the bytes in the buffer, from the first one. Returns true, with held and heldSize set, when they start with a complete
 	// packet. Returns false when the packet needs more bytes. Returns the error when the packet cannot be accepted.
 	Result<bool> TryParse(ProtocolVersion version) {
@@ -141,7 +154,7 @@ private:
 		}
 
 		// The type and flags do not depend on the Remaining Length, so they are checked now, with a length of 0.
-		Result<FixedHeader> typeAndFlags = FixedHeader::Decode(version, buffer[0], 0U);
+		Result<FixedHeader> typeAndFlags = ReadHeader(version, buffer[0], 0U);
 		if (typeAndFlags.IsErr()) {
 			return typeAndFlags.Error();
 		}
@@ -170,7 +183,7 @@ private:
 		}
 
 		uint32 remainingLength = decoder.GetValue();
-		Result<FixedHeader> header = FixedHeader::Decode(version, buffer[0], remainingLength);
+		Result<FixedHeader> header = ReadHeader(version, buffer[0], remainingLength);
 		if (header.IsErr()) {
 			return header.Error();
 		}

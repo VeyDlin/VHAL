@@ -355,7 +355,7 @@ struct PublishPacket {
 		PropertyReader readProperties = properties.Value();
 		std::optional<uint16> topicAlias = readProperties.FindTwoByteInteger(PropertyIdentifier::TopicAlias);
 		// MQTT-3.3.2-8: a Topic Alias of 0 is not permitted.
-		if (topicAlias.has_value() && topicAlias.value() == 0U) {
+		if (topicAlias.has_value() && *topicAlias == 0U) {
 			return ResultStatus::protocolError;
 		}
 
@@ -379,7 +379,7 @@ struct PublishPacket {
 		packet.messageExpiryInterval = readProperties.FindFourByteInteger(PropertyIdentifier::MessageExpiryInterval);
 		packet.responseTopic = readProperties.FindUtf8String(PropertyIdentifier::ResponseTopic);
 		// MQTT-3.3.2-14: the Response Topic has no wildcard. It is a Topic Name, so it is not empty (MQTT-4.7.3-1).
-		if (packet.responseTopic.has_value() && !Topic::IsValidName(packet.responseTopic.value())) {
+		if (packet.responseTopic.has_value() && !Topic::IsValidName(*packet.responseTopic)) {
 			return ResultStatus::protocolError;
 		}
 
@@ -416,7 +416,7 @@ private:
 		}
 
 		// MQTT-3.3.2-8: a Topic Alias of 0 is not permitted.
-		if (topicAlias.has_value() && topicAlias.value() == 0U) {
+		if (topicAlias.has_value() && *topicAlias == 0U) {
 			return ResultStatus::invalidData;
 		}
 
@@ -426,7 +426,7 @@ private:
 		}
 
 		// MQTT-3.3.2-14: the Response Topic has no wildcard and is not empty.
-		if (responseTopic.has_value() && !Topic::IsValidName(responseTopic.value())) {
+		if (responseTopic.has_value() && !Topic::IsValidName(*responseTopic)) {
 			return ResultStatus::invalidData;
 		}
 
@@ -500,7 +500,7 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (payloadFormatIndicator.has_value()) {
-			uint8 indicatorValue = payloadFormatIndicator.value() ? static_cast<uint8>(1U) : static_cast<uint8>(0U);
+			uint8 indicatorValue = *payloadFormatIndicator ? static_cast<uint8>(1U) : static_cast<uint8>(0U);
 			status = properties.WriteByte(PropertyIdentifier::PayloadFormatIndicator, indicatorValue);
 			if (status != ResultStatus::ok) {
 				return status;
@@ -508,28 +508,28 @@ private:
 		}
 
 		if (messageExpiryInterval.has_value()) {
-			status = properties.WriteFourByteInteger(PropertyIdentifier::MessageExpiryInterval, messageExpiryInterval.value());
+			status = properties.WriteFourByteInteger(PropertyIdentifier::MessageExpiryInterval, *messageExpiryInterval);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (topicAlias.has_value()) {
-			status = properties.WriteTwoByteInteger(PropertyIdentifier::TopicAlias, topicAlias.value());
+			status = properties.WriteTwoByteInteger(PropertyIdentifier::TopicAlias, *topicAlias);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (responseTopic.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ResponseTopic, responseTopic.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ResponseTopic, *responseTopic);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
 		if (correlationData.has_value()) {
-			status = properties.WriteBinaryData(PropertyIdentifier::CorrelationData, correlationData.value());
+			status = properties.WriteBinaryData(PropertyIdentifier::CorrelationData, *correlationData);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -546,7 +546,7 @@ private:
 		}
 
 		if (contentType.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ContentType, contentType.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ContentType, *contentType);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -721,7 +721,7 @@ private:
 			return ResultStatus::invalidData;
 		}
 
-		if (reasonString.has_value() && !IsValidString(reasonString.value())) {
+		if (reasonString.has_value() && !IsValidString(*reasonString)) {
 			return ResultStatus::invalidData;
 		}
 
@@ -737,7 +737,7 @@ private:
 	std::size_t GetPropertiesSize() const {
 		std::size_t size = userProperties.GetSize();
 		if (reasonString.has_value()) {
-			size += PropertyWriter::GetUtf8StringSize(reasonString.value());
+			size += PropertyWriter::GetUtf8StringSize(*reasonString);
 		}
 
 		return size;
@@ -752,7 +752,7 @@ private:
 
 		PropertyWriter properties{ writer };
 		if (reasonString.has_value()) {
-			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, reasonString.value());
+			status = properties.WriteUtf8String(PropertyIdentifier::ReasonString, *reasonString);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
