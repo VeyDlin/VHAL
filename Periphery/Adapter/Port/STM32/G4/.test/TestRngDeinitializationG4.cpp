@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4RngSim.h>
-#include <Adapter/Port/STM32/G4/RNGAdapterG4.h>
+#include <Adapter/Port/STM32/G4/RngAdapterG4.h>
 #include <cstdio>
 #include <vector>
 
@@ -28,9 +28,9 @@ void Expect(bool condition, const char* expression, int line) {
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class RngStateProbe: public RNGAdapterG4 {
+class RngStateProbe: public RngAdapterG4 {
 public:
-	RngStateProbe(RNG_TypeDef *rng): RNGAdapterG4(rng) { }
+	RngStateProbe(RNG_TypeDef *rng): RngAdapterG4(rng) { }
 
 	IAdapter::PeripheryState State() const {
 		return peripheryState;
@@ -56,7 +56,7 @@ void OfferWord(uint32 value) {
 
 
 // Every operation that returns a status, through the contract's wrappers and the port's Read(), as the caller reaches them.
-void ExpectAllOperationsRefused(RNGAdapterG4& rng) {
+void ExpectAllOperationsRefused(RngAdapterG4& rng) {
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(rng.Read().IsErr());
@@ -70,7 +70,7 @@ void TestDeinitializationPulsesOwnResetBitOnly() {
 	ResetCase();
 	RngStateProbe rng(RNG);
 
-	EXPECT(rng.SetParameters(RNGAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterG4::Parameters{}) == ResultStatus::ok);
 	EXPECT((simRng.CR & RNG_CR_RNGEN) != 0);
 
 	EXPECT(rng.Deinitialization() == ResultStatus::ok);
@@ -87,12 +87,12 @@ void TestDeinitializationPulsesOwnResetBitOnly() {
 void TestOperationsRefusedUntilSetParameters() {
 	ResetCase();
 	RngStateProbe rng(RNG);
-	EXPECT(rng.SetParameters(RNGAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterG4::Parameters{}) == ResultStatus::ok);
 	EXPECT(rng.Deinitialization() == ResultStatus::ok);
 
 	ExpectAllOperationsRefused(rng);
 
-	EXPECT(rng.SetParameters(RNGAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterG4::Parameters{}) == ResultStatus::ok);
 	EXPECT(rng.State() == IAdapter::PeripheryState::initialized);
 	OfferWord(0x12345678U);
 	Result<uint32> word = rng.Read();
@@ -105,7 +105,7 @@ void TestOperationsRefusedUntilSetParameters() {
 void TestRefusedResetReturnsErrorAndKeepsState() {
 	ResetCase();
 	RngStateProbe rng(RNG);
-	EXPECT(rng.SetParameters(RNGAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterG4::Parameters{}) == ResultStatus::ok);
 	int afterCalls = 0;
 	rng.afterPeripheryDeinitialization = [&afterCalls]() -> ResultStatus {
 		afterCalls++;
@@ -129,7 +129,7 @@ void TestRefusedResetReturnsErrorAndKeepsState() {
 void TestHooksRunInOrderAndFailingBeforeHookChangesNothing() {
 	ResetCase();
 	RngStateProbe rng(RNG);
-	EXPECT(rng.SetParameters(RNGAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterG4::Parameters{}) == ResultStatus::ok);
 
 	std::vector<int> order;
 	std::size_t resetsSeenByAfter = 42;
@@ -149,7 +149,7 @@ void TestHooksRunInOrderAndFailingBeforeHookChangesNothing() {
 
 	ResetCase();
 	RngStateProbe other(RNG);
-	EXPECT(other.SetParameters(RNGAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(other.SetParameters(RngAdapterG4::Parameters{}) == ResultStatus::ok);
 	RNG_TypeDef before = simRng;
 	other.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::busy; };
 
@@ -170,7 +170,7 @@ void TestDestructorDeinitializesInitializedAdapterOnly() {
 
 	{
 		RngStateProbe initialized(RNG);
-		EXPECT(initialized.SetParameters(RNGAdapterG4::Parameters{}) == ResultStatus::ok);
+		EXPECT(initialized.SetParameters(RngAdapterG4::Parameters{}) == ResultStatus::ok);
 	}
 	EXPECT(simRngDeInitCalls.size() == 1);
 	EXPECT(simRng.CR == 0);

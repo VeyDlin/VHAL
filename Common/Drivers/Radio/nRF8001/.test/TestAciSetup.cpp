@@ -58,8 +58,8 @@ struct Collected {
 };
 
 
-BLEAdapter::Properties NotifyAndRead() {
-	BLEAdapter::Properties properties;
+BleAdapter::Properties NotifyAndRead() {
+	BleAdapter::Properties properties;
 	properties.read = true;
 	properties.notify = true;
 	return properties;
@@ -67,10 +67,10 @@ BLEAdapter::Properties NotifyAndRead() {
 
 
 // One service with one characteristic: read and notify, one byte of value 0x5A. The device name is VHAL and the appearance 0340h.
-void BuildSample(Collected &collected, std::vector<AciSetup::Binding> &bindings, bool bonding, const BLEAdapter::Uuid &advertisingUuid = BLEAdapter::Uuid()) {
+void BuildSample(Collected &collected, std::vector<AciSetup::Binding> &bindings, bool bonding, const BleAdapter::Uuid &advertisingUuid = BleAdapter::Uuid()) {
 	static uint8 valueStorage[1] = { 0x5A };
-	static BLEAdapter::Characteristic characteristic(BLEAdapter::Uuid(0x2A19), NotifyAndRead(), valueStorage, 1);
-	static BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+	static BleAdapter::Characteristic characteristic(BleAdapter::Uuid(0x2A19), NotifyAndRead(), valueStorage, 1);
+	static BleAdapter::Service service(BleAdapter::Uuid(0x180F));
 	service.AddCharacteristic(characteristic);
 	characteristic.SetValue(valueStorage, 1);
 
@@ -277,7 +277,7 @@ void TestWithoutAdvertisingElementTheBaseRowsStay() {
 void TestAdvertisingElementService128() {
 	Collected collected;
 	std::vector<AciSetup::Binding> bindings;
-	BuildSample(collected, bindings, false, BLEAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BuildSample(collected, bindings, false, BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
 
 	SETUP_BYTES(collected.frames[2], (std::vector<uint8>{
 		0x1F, 0x06, 0x10, 0x1C, 0x00, 0x00, 0x00, 0x00,
@@ -301,7 +301,7 @@ void TestAdvertisingElementService128() {
 void TestAdvertisingElementService16() {
 	Collected collected;
 	std::vector<AciSetup::Binding> bindings;
-	BuildSample(collected, bindings, false, BLEAdapter::Uuid(0x180F));
+	BuildSample(collected, bindings, false, BleAdapter::Uuid(0x180F));
 
 	SETUP_BYTES(collected.frames[2], (std::vector<uint8>{
 		0x1F, 0x06, 0x10, 0x1C, 0x00, 0x00, 0x00, 0x00,
@@ -324,17 +324,17 @@ void TestAdvertisingElementService16() {
 // A characteristic count of five-pipe characteristics, each with the same one-byte storage, and the stack's pipes on top.
 ResultStatus ValidateFivePipeCharacteristics(uint8 count) {
 	static uint8 storage[1] = { 0 };
-	BLEAdapter::Properties all;
+	BleAdapter::Properties all;
 	all.read = true;
 	all.write = true;
 	all.writeWithoutResponse = true;
 	all.notify = true;
 	all.indicate = true;
 
-	BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
-	std::vector<std::unique_ptr<BLEAdapter::Characteristic>> characteristics;
+	BleAdapter::Service service(BleAdapter::Uuid(0x180F));
+	std::vector<std::unique_ptr<BleAdapter::Characteristic>> characteristics;
 	for (uint8 index = 0; index < count; index++) {
-		characteristics.push_back(std::make_unique<BLEAdapter::Characteristic>(BLEAdapter::Uuid(0x2A19), all, storage, 1));
+		characteristics.push_back(std::make_unique<BleAdapter::Characteristic>(BleAdapter::Uuid(0x2A19), all, storage, 1));
 		service.AddCharacteristic(*characteristics.back());
 	}
 
@@ -364,11 +364,11 @@ void TestValidateRefusals() {
 	plain.nameLength = 4;
 
 	{
-		BLEAdapter::Properties readOnly;
+		BleAdapter::Properties readOnly;
 		readOnly.read = true;
-		BLEAdapter::Characteristic secure(BLEAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
-		secure.readSecurity = BLEAdapter::Security::Encrypted;
-		BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+		BleAdapter::Characteristic secure(BleAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
+		secure.readSecurity = BleAdapter::Security::Encrypted;
+		BleAdapter::Service service(BleAdapter::Uuid(0x180F));
 		service.AddCharacteristic(secure);
 		SETUP_EQ(AciSetup::Validate(&service, plain, 16), ResultStatus::invalidParameter);
 
@@ -378,52 +378,52 @@ void TestValidateRefusals() {
 	}
 
 	{
-		BLEAdapter::Properties readOnly;
+		BleAdapter::Properties readOnly;
 		readOnly.read = true;
-		BLEAdapter::Characteristic authenticated(BLEAdapter::Uuid(0x2A19), readOnly, authStorage, 1);
-		authenticated.readSecurity = BLEAdapter::Security::Authenticated;
-		BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+		BleAdapter::Characteristic authenticated(BleAdapter::Uuid(0x2A19), readOnly, authStorage, 1);
+		authenticated.readSecurity = BleAdapter::Security::Authenticated;
+		BleAdapter::Service service(BleAdapter::Uuid(0x180F));
 		service.AddCharacteristic(authenticated);
 		SETUP_EQ(AciSetup::Validate(&service, plain, 16), ResultStatus::notSupported);
 	}
 
 	{
-		BLEAdapter::Properties readOnly;
+		BleAdapter::Properties readOnly;
 		readOnly.read = true;
-		BLEAdapter::Characteristic tooLong(BLEAdapter::Uuid(0x2A19), readOnly, longStorage, 21);
-		BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+		BleAdapter::Characteristic tooLong(BleAdapter::Uuid(0x2A19), readOnly, longStorage, 21);
+		BleAdapter::Service service(BleAdapter::Uuid(0x180F));
 		service.AddCharacteristic(tooLong);
 		SETUP_EQ(AciSetup::Validate(&service, plain, 16), ResultStatus::outOfRange);
 	}
 
 	{
-		BLEAdapter::Properties readOnly;
+		BleAdapter::Properties readOnly;
 		readOnly.read = true;
-		BLEAdapter::Characteristic piped(BLEAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
-		BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+		BleAdapter::Characteristic piped(BleAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
+		BleAdapter::Service service(BleAdapter::Uuid(0x180F));
 		service.AddCharacteristic(piped);
 		SETUP_EQ(AciSetup::Validate(&service, plain, 0), ResultStatus::outOfRange);
 	}
 
 	{
-		BLEAdapter::Properties readOnly;
+		BleAdapter::Properties readOnly;
 		readOnly.read = true;
-		BLEAdapter::Characteristic plainCharacteristic(BLEAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
-		BLEAdapter::Descriptor clientConfiguration(BLEAdapter::Uuid(BLEAdapter::clientCharacteristicConfigurationUuid), BLEAdapter::Descriptor::Permissions{ true, false },
+		BleAdapter::Characteristic plainCharacteristic(BleAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
+		BleAdapter::Descriptor clientConfiguration(BleAdapter::Uuid(BleAdapter::clientCharacteristicConfigurationUuid), BleAdapter::Descriptor::Permissions{ true, false },
 			secureStorage, 1);
 		plainCharacteristic.AddDescriptor(clientConfiguration);
-		BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+		BleAdapter::Service service(BleAdapter::Uuid(0x180F));
 		service.AddCharacteristic(plainCharacteristic);
 		SETUP_EQ(AciSetup::Validate(&service, plain, 16), ResultStatus::invalidParameter);
 	}
 
 	{
-		BLEAdapter::Properties readOnly;
+		BleAdapter::Properties readOnly;
 		readOnly.read = true;
-		BLEAdapter::Characteristic plainCharacteristic(BLEAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
-		BLEAdapter::Descriptor writable(BLEAdapter::Uuid(0x2901), BLEAdapter::Descriptor::Permissions{ true, true }, secureStorage, 1);
+		BleAdapter::Characteristic plainCharacteristic(BleAdapter::Uuid(0x2A19), readOnly, secureStorage, 1);
+		BleAdapter::Descriptor writable(BleAdapter::Uuid(0x2901), BleAdapter::Descriptor::Permissions{ true, true }, secureStorage, 1);
 		plainCharacteristic.AddDescriptor(writable);
-		BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+		BleAdapter::Service service(BleAdapter::Uuid(0x180F));
 		service.AddCharacteristic(plainCharacteristic);
 		SETUP_EQ(AciSetup::Validate(&service, plain, 16), ResultStatus::notSupported);
 	}

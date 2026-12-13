@@ -1,16 +1,16 @@
 #include <VHAL.h>
-#include <Adapter/ADCAdapter.h>
-#include <Adapter/BLEAdapter.h>
-#include <Adapter/DMAAdapter.h>
-#include <Adapter/FLASHAdapter.h>
-#include <Adapter/I2CAdapter.h>
-#include <Adapter/RNGAdapter.h>
+#include <Adapter/AdcAdapter.h>
+#include <Adapter/BleAdapter.h>
+#include <Adapter/DmaAdapter.h>
+#include <Adapter/FlashAdapter.h>
+#include <Adapter/I2cAdapter.h>
+#include <Adapter/RngAdapter.h>
 #include <Adapter/DatagramAdapter.h>
 #include <Adapter/SocketAdapter.h>
 #include <Adapter/SocketListenerAdapter.h>
-#include <Adapter/SPIAdapter.h>
-#include <Adapter/TIMAdapter.h>
-#include <Adapter/UARTAdapter.h>
+#include <Adapter/SpiAdapter.h>
+#include <Adapter/TimAdapter.h>
+#include <Adapter/UartAdapter.h>
 #include <Adapter/WiFiAdapter.h>
 #include <cstdio>
 #include <span>
@@ -114,7 +114,7 @@ void CheckLifecycle(const char* contract, AdapterType& adapter, ResultStatus pro
 }
 
 
-class FakeUart : public PortLike<UARTAdapter<int>> {
+class FakeUart : public PortLike<UartAdapter<int>> {
 public:
 	void IrqHandler() override { }
 	void AbortReceive() override { }
@@ -264,7 +264,7 @@ protected:
 };
 
 
-class FakeRng : public PortLike<RNGAdapter<int>> {
+class FakeRng : public PortLike<RngAdapter<int>> {
 public:
 	Result<uint32> Read() override {
 		return static_cast<uint32>(7);
@@ -278,7 +278,7 @@ protected:
 };
 
 
-class FakeDmaAdapter : public PortLike<DMAAdapter<int>> {
+class FakeDmaAdapter : public PortLike<DmaAdapter<int>> {
 public:
 	void IrqHandler() override { }
 
@@ -302,7 +302,7 @@ protected:
 };
 
 
-class FakeI2cAdapter : public PortLike<I2CAdapter<int>> {
+class FakeI2cAdapter : public PortLike<I2cAdapter<int>> {
 public:
 	ResultStatus CheckDevice(uint8, uint16) override {
 		return ResultStatus::ok;
@@ -347,7 +347,7 @@ protected:
 };
 
 
-class FakeSpi : public PortLike<SPIAdapter<int>> {
+class FakeSpi : public PortLike<SpiAdapter<int>> {
 public:
 	void IrqHandler() override { }
 	void AbortReceive() override { }
@@ -389,7 +389,7 @@ protected:
 };
 
 
-class FakeFlash : public PortLike<FLASHAdapter<int>> {
+class FakeFlash : public PortLike<FlashAdapter<int>> {
 public:
 	ResultStatus Unlock(uint32, uint32) override {
 		return ResultStatus::ok;
@@ -479,7 +479,7 @@ protected:
 };
 
 
-class FakeTim : public PortLike<TIMAdapter<int>> {
+class FakeTim : public PortLike<TimAdapter<int>> {
 public:
 	void EnableCounter(bool) override { }
 	void SetChannelsState(const std::initializer_list<EnableChannelParameters>&) override { }
@@ -532,7 +532,7 @@ protected:
 };
 
 
-class FakeAdc : public PortLike<ADCAdapter<int>> {
+class FakeAdc : public PortLike<AdcAdapter<int>> {
 public:
 	ResultStatus Calibration() override {
 		return ResultStatus::ok;
@@ -577,7 +577,7 @@ protected:
 };
 
 
-class FakeBle : public PortLike<BLEAdapter> {
+class FakeBle : public PortLike<BleAdapter> {
 public:
 	ResultStatus Stop() override {
 		return ResultStatus::ok;
@@ -811,7 +811,7 @@ void TestAdcLifecycle() {
 
 
 // The service is kept by the adapter after AddService(), so it must outlive every call.
-BLEAdapter::Service gBleService{ BLEAdapter::Uuid() };
+BleAdapter::Service gBleService{ BleAdapter::Uuid() };
 
 
 void TestBleLifecycle() {

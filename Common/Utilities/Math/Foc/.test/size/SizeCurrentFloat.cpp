@@ -1,0 +1,22 @@
+#include <Utilities/Math/Foc/Loop.h>
+
+
+// A typical current loop in float: two PI controllers and the two-shunt sensing.
+using CurrentPid = Pid::Controller<+[] {
+	return Pid::Builder<float>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+}>;
+
+
+using Current = Foc::Loop<+[] {
+	return Foc::LoopBuilder<float>().AbsoluteSensor(4).CurrentSense()
+		.template CurrentLoop<CurrentPid, CurrentPid>().SinePwm();
+}>;
+
+
+Current loop;
+
+
+int SizeRun(int step) {
+	loop.SetMechanicalAngle(static_cast<float>(step) * 0.001f).SetPhaseCurrents(0.25f, -0.1f).Resolve();
+	return static_cast<int>(loop.Get().duty[1] * 1000.0f);
+}

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1CanSim.h>
-#include <Adapter/Port/STM32/F1/CANAdapterF1.h>
+#include <Adapter/Port/STM32/F1/CanAdapterF1.h>
 #include <cstdio>
 #include <vector>
 
@@ -53,8 +53,8 @@ void ResetCase() {
 
 
 // A started controller at 500 kbit/s on the 36 MHz APB1 clock of the F1, with the FIFO 0 interrupt on as Start() leaves it.
-void StartController(CANAdapterF1 &adapter) {
-	CANAdapterF1::Parameters params;
+void StartController(CanAdapterF1 &adapter) {
+	CanAdapterF1::Parameters params;
 	params.nominalBitrate = 500000;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
 	EXPECT(adapter.Start() == ResultStatus::ok);
@@ -62,8 +62,8 @@ void StartController(CANAdapterF1 &adapter) {
 
 
 // Installs a handler that records the identifier of each frame it is given.
-void RecordFrames(CANAdapterF1 &adapter) {
-	adapter.SetOnReceive([](const CANAdapterF1::Frame &frame) {
+void RecordFrames(CanAdapterF1 &adapter) {
+	adapter.SetOnReceive([](const CanAdapterF1::Frame &frame) {
 		receivedIds.push_back(frame.id);
 	});
 }
@@ -72,7 +72,7 @@ void RecordFrames(CANAdapterF1 &adapter) {
 // A handler set while a frame waits in FIFO 0 enables FMPIE0, so the pending frame raises the interrupt at once.
 void TestHandlerSetOverPendingFrameEnablesFifoInterrupt() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1 adapter(CAN1, 36000000U);
 	StartController(adapter);
 
 	// The first frame arrives with no handler. The interrupt leaves it for Receive() and switches FMPIE0 off.
@@ -99,7 +99,7 @@ void TestHandlerSetOverPendingFrameEnablesFifoInterrupt() {
 // Clearing the handler switches FMPIE0 off, so the frames left for Receive() do not re-enter the interrupt.
 void TestClearingHandlerDisablesFifoInterrupt() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1 adapter(CAN1, 36000000U);
 	StartController(adapter);
 	RecordFrames(adapter);
 	EXPECT((simCan1.IER & CAN_IER_FMPIE0) != 0);
@@ -113,7 +113,7 @@ void TestClearingHandlerDisablesFifoInterrupt() {
 // A handler set before Start() is not written to IER: Start() enables the interrupt as it always does.
 void TestHandlerSetBeforeStartLeavesStartToEnableInterrupt() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1 adapter(CAN1, 36000000U);
 	RecordFrames(adapter);
 	EXPECT(simCan1.IER == 0);
 
@@ -127,8 +127,8 @@ void TestHandlerSetBeforeStartLeavesStartToEnableInterrupt() {
 // register holds each count less one, so BRP is 8, TS1 is 5, TS2 is 0 and SJW is 0.
 void TestTimingFor500kbitOn36MhzApb1() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
-	CANAdapterF1::Parameters params;
+	CanAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1::Parameters params;
 	params.nominalBitrate = 500000;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
 
@@ -143,8 +143,8 @@ void TestTimingFor500kbitOn36MhzApb1() {
 // A data bitrate asks for CAN FD, which bxCAN does not have, so SetParameters() refuses it and the controller stays stopped.
 void TestDataBitrateIsRefused() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
-	CANAdapterF1::Parameters params;
+	CanAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1::Parameters params;
 	params.nominalBitrate = 500000;
 	params.dataBitrate = 2000000;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::notSupported);
@@ -156,10 +156,10 @@ void TestDataBitrateIsRefused() {
 // CAN1 owns the filter banks 0 to 13. Bank 14 belongs to CAN2, which the F103 does not have, so it is outOfRange.
 void TestCan1OwnsFourteenFilterBanks() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1 adapter(CAN1, 36000000U);
 	EXPECT_EQ(adapter.GetFilterCount(false), 14);
 
-	CANAdapterF1::Filter filter;
+	CanAdapterF1::Filter filter;
 	filter.id = 0x100;
 	filter.mask = 0x7FF;
 	EXPECT(adapter.SetFilter(14, filter) == ResultStatus::outOfRange);
@@ -173,10 +173,10 @@ void TestCan1OwnsFourteenFilterBanks() {
 // Filters are refused while the controller is on the bus, so a bank is never rewritten under a frame.
 void TestFilterWhileStartedIsBusy() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1 adapter(CAN1, 36000000U);
 	StartController(adapter);
 
-	CANAdapterF1::Filter filter;
+	CanAdapterF1::Filter filter;
 	filter.id = 0x100;
 	filter.mask = 0x7FF;
 	EXPECT(adapter.SetFilter(0, filter) == ResultStatus::busy);
@@ -188,10 +188,10 @@ void TestFilterWhileStartedIsBusy() {
 // A frame placed in a free mailbox writes its data, its length and its identifier, and sets TXRQ to start the transmission.
 void TestSendPlacesFrameInFreeMailbox() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1 adapter(CAN1, 36000000U);
 	StartController(adapter);
 
-	CANAdapterF1::Frame frame;
+	CanAdapterF1::Frame frame;
 	frame.id = 0x123;
 	frame.length = 2;
 	frame.data[0] = 0x11;
@@ -208,8 +208,8 @@ void TestSendPlacesFrameInFreeMailbox() {
 // Send() before Start() is refused with notReady, and an fd frame is refused with invalidParameter.
 void TestSendRefusals() {
 	ResetCase();
-	CANAdapterF1 adapter(CAN1, 36000000U);
-	CANAdapterF1::Frame frame;
+	CanAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1::Frame frame;
 	frame.id = 0x10;
 	EXPECT(adapter.Send(frame) == ResultStatus::notReady);
 
@@ -226,8 +226,8 @@ void TestSendRefusals() {
 void TestSharedSramRefusesWhileUsbClockOn() {
 	ResetCase();
 	simRcc.APB1ENR = static_cast<uint32>(simRcc.APB1ENR | RCC_APB1ENR_USBEN);
-	CANAdapterF1 adapter(CAN1, 36000000U);
-	CANAdapterF1::Parameters params;
+	CanAdapterF1 adapter(CAN1, 36000000U);
+	CanAdapterF1::Parameters params;
 	params.nominalBitrate = 500000;
 	uint32 mcrBefore = simCan1.MCR;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);

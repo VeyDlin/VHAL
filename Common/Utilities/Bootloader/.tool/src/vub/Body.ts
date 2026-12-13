@@ -1,6 +1,6 @@
 // The little-endian body codec of the VUB requests. A body is its fields in order: integers little-endian at their fixed width, an array of
 // bytes as its bytes, and an optional field last. A body with a tail ends in the bytes that are left, so a tail has no length prefix. The C++
-// side is Protocols/VUB/Requests/Body.h (EncodeBody, DecodeBody and the Tail, Body.h:174, 126 and 481), and the bootloader's bodies are in
+// side is Protocols/Vub/Requests/Body.h (EncodeBody, DecodeBody and the Tail, Body.h:174, 126 and 481), and the bootloader's bodies are in
 // Common/Utilities/Bootloader/Vub/Commands.h (the BodyOf layouts, which the TypeScript client mirrors in the next step).
 //
 // A required field that finds too few bytes is invalidData (DecodeBody, Body.h:126). A reader that runs past the end throws that, and a

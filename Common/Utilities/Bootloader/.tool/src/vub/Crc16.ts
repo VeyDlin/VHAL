@@ -1,5 +1,5 @@
-// CRC-16/MODBUS, the transform of the bootloader's VUB stack: Checksum::Crc16Modbus (Utilities/Checksum/CRC/Preset/Crc16Modbus.h) with the
-// byte order of VUB::Crc, low byte first (Protocols/VUB/Transform/Crc.h). The CRC covers the whole packet the transform receives.
+// CRC-16/MODBUS, the transform of the bootloader's VUB stack: Checksum::Crc16Modbus (Utilities/Checksum/Crc/Preset/Crc16Modbus.h) with the
+// byte order of Vub::Crc, low byte first (Protocols/Vub/Transform/Crc.h). The CRC covers the whole packet the transform receives.
 
 
 const polynomialReflected: number = 0xA001;

@@ -99,7 +99,7 @@ static void EncodedSurrogatesAreRejected() {
 }
 
 
-static void CodePointsAboveTenFFFFAreRejected() {
+static void CodePointsAboveTenFfffAreRejected() {
 	VHAL_CHECK(BothAgree({ 0xF4, 0x90, 0x80, 0x80 }, false));
 	VHAL_CHECK(BothAgree({ 0xF4, 0xBF, 0xBF, 0xBF }, false));
 	VHAL_CHECK(BothAgree({ 0xF5, 0x80, 0x80, 0x80 }, false));
@@ -176,7 +176,7 @@ int main() {
 	FourByteCharactersAreValidAtTheirRangeEnds();
 	OverlongFormsAreRejected();
 	EncodedSurrogatesAreRejected();
-	CodePointsAboveTenFFFFAreRejected();
+	CodePointsAboveTenFfffAreRejected();
 	TruncatedSequencesAreRejected();
 	ValidatorRejectsAtTheFirstBadByte();
 	ValidatorCarriesACharacterAcrossFeeds();

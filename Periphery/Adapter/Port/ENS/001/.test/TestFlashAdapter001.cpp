@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/FLASHAdapter001.h>
+#include <Adapter/Port/ENS/001/FlashAdapter001.h>
 
 
 namespace {
@@ -15,10 +15,10 @@ void ResetRegisters() {
 // The default keys unlock the controller: the first key goes to the key register.
 void TestDefaultUnlockIsAccepted() {
 	ResetRegisters();
-	FLASHAdapter001 flash(&simMtp, 48000000);
+	FlashAdapter001 flash(&simMtp, 48000000);
 
 	VHAL_CHECK(flash.Unlock() == ResultStatus::ok);
-	VHAL_CHECK_EQ(simMtp.MTP_KEYR, FLASHAdapter001::UnlockKey);
+	VHAL_CHECK_EQ(simMtp.MTP_KEYR, FlashAdapter001::UnlockKey);
 }
 
 
@@ -26,9 +26,9 @@ void TestDefaultUnlockIsAccepted() {
 // written, and the controller stays locked.
 void TestSecondKeyIsRefused() {
 	ResetRegisters();
-	FLASHAdapter001 flash(&simMtp, 48000000);
+	FlashAdapter001 flash(&simMtp, 48000000);
 
-	VHAL_CHECK(flash.Unlock(FLASHAdapter001::UnlockKey, 0x12345678) == ResultStatus::notSupported);
+	VHAL_CHECK(flash.Unlock(FlashAdapter001::UnlockKey, 0x12345678) == ResultStatus::notSupported);
 	VHAL_CHECK_EQ(simMtp.MTP_KEYR, 0);
 	VHAL_CHECK_EQ(simMtp.MTP_CR, 0);
 }
@@ -38,7 +38,7 @@ void TestSecondKeyIsRefused() {
 // Initialization wrote, as Lock() does. The sector lock register is left as it was.
 void TestDeinitializationLocksAndStopsInterrupts() {
 	ResetRegisters();
-	FLASHAdapter001 flash(&simMtp, 48000000);
+	FlashAdapter001 flash(&simMtp, 48000000);
 	VHAL_CHECK(flash.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(flash.Unlock() == ResultStatus::ok);
 	simMtp.MTP_IER = 3;
@@ -55,7 +55,7 @@ void TestDeinitializationLocksAndStopsInterrupts() {
 // SetParameters works again.
 void TestDeinitializedRefusesAndRestores() {
 	ResetRegisters();
-	FLASHAdapter001 flash(&simMtp, 48000000);
+	FlashAdapter001 flash(&simMtp, 48000000);
 	VHAL_CHECK(flash.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(flash.Deinitialization() == ResultStatus::ok);
 	simMtp.MTP_KEYR = 0;
@@ -76,7 +76,7 @@ void TestDeinitializedRefusesAndRestores() {
 	Result<uint32> optionBytes = flash.ReadOptionBytes();
 	VHAL_CHECK(optionBytes.IsErr() && optionBytes.Error() == ResultStatus::noInit);
 	VHAL_CHECK(flash.WriteOptionBytes(0) == ResultStatus::noInit);
-	VHAL_CHECK(flash.SetReadProtectionLevel(FLASHAdapter001::FlashProtectionLevel::Level0) == ResultStatus::noInit);
+	VHAL_CHECK(flash.SetReadProtectionLevel(FlashAdapter001::FlashProtectionLevel::Level0) == ResultStatus::noInit);
 	VHAL_CHECK(flash.DisableReadProtection() == ResultStatus::noInit);
 	VHAL_CHECK(flash.UnlockOptionBytes() == ResultStatus::noInit);
 	VHAL_CHECK(flash.LockOptionBytes() == ResultStatus::noInit);
@@ -84,7 +84,7 @@ void TestDeinitializedRefusesAndRestores() {
 
 	VHAL_CHECK(flash.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(flash.Unlock() == ResultStatus::ok);
-	VHAL_CHECK_EQ(simMtp.MTP_KEYR, FLASHAdapter001::UnlockKey);
+	VHAL_CHECK_EQ(simMtp.MTP_KEYR, FlashAdapter001::UnlockKey);
 }
 
 
@@ -92,7 +92,7 @@ void TestDeinitializedRefusesAndRestores() {
 // controller stays usable.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	FLASHAdapter001 flash(&simMtp, 48000000);
+	FlashAdapter001 flash(&simMtp, 48000000);
 	VHAL_CHECK(flash.SetParameters({}) == ResultStatus::ok);
 	simMtp.MTP_IER = 3;
 	flash.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::busy; };
@@ -107,7 +107,7 @@ void TestFailingBeforeHookChangesNothing() {
 // then the after-hook.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	FLASHAdapter001 flash(&simMtp, 48000000);
+	FlashAdapter001 flash(&simMtp, 48000000);
 	VHAL_CHECK(flash.SetParameters({}) == ResultStatus::ok);
 	simMtp.MTP_IER = 3;
 	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
@@ -139,7 +139,7 @@ void TestHooksRunInOrder() {
 void TestDestructorTurnsInitializedInterruptsOff() {
 	ResetRegisters();
 	{
-		FLASHAdapter001 flash(&simMtp, 48000000);
+		FlashAdapter001 flash(&simMtp, 48000000);
 		VHAL_CHECK(flash.SetParameters({}) == ResultStatus::ok);
 		simMtp.MTP_IER = 3;
 	}
@@ -152,7 +152,7 @@ void TestDestructorTurnsInitializedInterruptsOff() {
 void TestDestructorLeavesNeverInitializedInterrupts() {
 	ResetRegisters();
 	{
-		FLASHAdapter001 flash(&simMtp, 48000000);
+		FlashAdapter001 flash(&simMtp, 48000000);
 		simMtp.MTP_IER = 3;
 	}
 

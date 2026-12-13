@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4UartSim.h>
-#include <Adapter/Port/STM32/G4/UARTAdapterG4.h>
+#include <Adapter/Port/STM32/G4/UartAdapterG4.h>
 #include <cstdio>
 
 
@@ -36,9 +36,9 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class UartStateProbe: public UARTAdapterG4 {
+class UartStateProbe: public UartAdapterG4 {
 public:
-	UartStateProbe(USART_TypeDef *uart): UARTAdapterG4(uart) { }
+	UartStateProbe(USART_TypeDef *uart): UartAdapterG4(uart) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -56,8 +56,8 @@ void ResetSimulation() {
 }
 
 
-UARTAdapterG4::Parameters DefaultParameters() {
-	return UARTAdapterG4::Parameters();
+UartAdapterG4::Parameters DefaultParameters() {
+	return UartAdapterG4::Parameters();
 }
 
 
@@ -188,7 +188,7 @@ void TestDeinitializationAbortsReceiveInFlight() {
 void TestDestructorResetsOnlyInitializedInstance() {
 	ResetSimulation();
 	{
-		UARTAdapterG4 uart(USART1);
+		UartAdapterG4 uart(USART1);
 		EXPECT(uart.SetParameters(DefaultParameters()) == ResultStatus::ok);
 		simDeInitCalls.clear();
 	}
@@ -197,7 +197,7 @@ void TestDestructorResetsOnlyInitializedInstance() {
 
 	simDeInitCalls.clear();
 	{
-		UARTAdapterG4 never(USART2);
+		UartAdapterG4 never(USART2);
 	}
 	EXPECT(simDeInitCalls.empty());
 }

@@ -2,7 +2,7 @@
 #include "ScriptedLink.h"
 #include <Protocols/Modbus/ModbusClient.h>
 #include <Protocols/Modbus/ModbusRegisterBus.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
 #include <Utilities/Data/RegisterMap/BitField.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>

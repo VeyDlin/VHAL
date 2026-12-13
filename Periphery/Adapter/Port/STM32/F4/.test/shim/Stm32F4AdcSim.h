@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the F4 ADC for the host tests. It has the LL functions and constants that ADCAdapterF4.h reaches, and
+// Register model of the F4 ADC for the host tests. It has the LL functions and constants that AdcAdapterF4.h reaches, and
 // nothing else. Most constants are plain zeros, which the paths under test do not depend on. The regular trigger constants are
 // the exception: they are the real values from the ST LL header (lines 655 to 680), and the CR2 register holds EXTSEL and EXTEN as
 // the part does. The model holds the status flags, which the test sets by hand.

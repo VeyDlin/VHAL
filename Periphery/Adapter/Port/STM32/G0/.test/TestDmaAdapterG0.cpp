@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0DmaSim.h>
-#include <Adapter/Port/STM32/G0/DMAAdapterG0.h>
+#include <Adapter/Port/STM32/G0/DmaAdapterG0.h>
 #include <cstdint>
 #include <cstdio>
 
@@ -52,9 +52,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class DmaProbe : public DMAAdapterG0 {
+class DmaProbe : public DmaAdapterG0 {
 public:
-	DmaProbe(DMA_TypeDef *dma, uint32 channel): DMAAdapterG0(dma, channel) { }
+	DmaProbe(DMA_TypeDef *dma, uint32 channel): DmaAdapterG0(dma, channel) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -63,12 +63,12 @@ public:
 
 
 // Peripheral to memory, 16-bit items, on the ADC request.
-DMAAdapterG0::Parameters ReceiveParameters() {
-	DMAAdapterG0::Parameters params;
-	params.peripheral = DMAAdapterG0::Peripheral::Adc1;
-	params.direction = DMAAdapterG0::Direction::PeripheralToMemory;
-	params.addressMode = DMAAdapterG0::AddressMode::FixedToIncrementing;
-	params.dataWidth = DMAAdapterG0::DataWidth::B16;
+DmaAdapterG0::Parameters ReceiveParameters() {
+	DmaAdapterG0::Parameters params;
+	params.peripheral = DmaAdapterG0::Peripheral::Adc1;
+	params.direction = DmaAdapterG0::Direction::PeripheralToMemory;
+	params.addressMode = DmaAdapterG0::AddressMode::FixedToIncrementing;
+	params.dataWidth = DmaAdapterG0::DataWidth::B16;
 	return params;
 }
 
@@ -187,18 +187,18 @@ void TestChannelNotOnTheChipIsRefused() {
 void TestDestructorTurnsOffOnlyAnInitializedChannel() {
 	ResetCase();
 	{
-		DMAAdapterG0 neverInitialized(DMA1, 2);
+		DmaAdapterG0 neverInitialized(DMA1, 2);
 	}
 	EXPECT(simDeInitChannels.empty());
 
 	{
-		DMAAdapterG0 initialized(DMA1, 2);
+		DmaAdapterG0 initialized(DMA1, 2);
 		EXPECT(initialized.SetParameters(ReceiveParameters()) == ResultStatus::ok);
 	}
 	EXPECT_EQ(simDeInitChannels.size(), 1);
 
 	{
-		DMAAdapterG0 deinitialized(DMA1, 2);
+		DmaAdapterG0 deinitialized(DMA1, 2);
 		EXPECT(deinitialized.SetParameters(ReceiveParameters()) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 	}

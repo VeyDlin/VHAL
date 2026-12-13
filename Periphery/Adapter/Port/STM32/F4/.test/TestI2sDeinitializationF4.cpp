@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4I2sSim.h>
-#include <Adapter/Port/STM32/F4/I2SAdapterF4.h>
+#include <Adapter/Port/STM32/F4/I2sAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -38,15 +38,15 @@ void ResetShim() {
 }
 
 
-I2SAdapterF4::Parameters SlaveParameters() {
-	I2SAdapterF4::Parameters parameters;
-	parameters.mode = I2SAdapterF4::Mode::Slave;
+I2sAdapterF4::Parameters SlaveParameters() {
+	I2sAdapterF4::Parameters parameters;
+	parameters.mode = I2sAdapterF4::Mode::Slave;
 	return parameters;
 }
 
 
 // Every operation that returns a status returns noInit, including the stops that the port reaches without a transfer.
-void ExpectAllOperationsRefused(I2SAdapterF4& i2s) {
+void ExpectAllOperationsRefused(I2sAdapterF4& i2s) {
 	uint16 word[1] = { 0x1234 };
 	uint16 other[1] = { 0 };
 
@@ -66,7 +66,7 @@ void ExpectAllOperationsRefused(I2SAdapterF4& i2s) {
 // The call resets the block's own instance, and only that one: the register of the other SPI keeps its value.
 void TestDeinitializationResetsOwnInstanceOnly() {
 	ResetShim();
-	I2SAdapterF4 i2s(SPI2);
+	I2sAdapterF4 i2s(SPI2);
 
 	EXPECT(i2s.SetParameters(SlaveParameters()) == ResultStatus::ok);
 	EXPECT((simSpi2Instance.CR1 & SPI_CR1_SPE) != 0);
@@ -83,7 +83,7 @@ void TestDeinitializationResetsOwnInstanceOnly() {
 // After the call, every operation that returns a status returns noInit. A following SetParameters() brings the block back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetShim();
-	I2SAdapterF4 i2s(SPI2);
+	I2sAdapterF4 i2s(SPI2);
 
 	EXPECT(i2s.SetParameters(SlaveParameters()) == ResultStatus::ok);
 	EXPECT(i2s.Deinitialization() == ResultStatus::ok);
@@ -99,7 +99,7 @@ void TestOperationsRefusedUntilSetParameters() {
 // A transfer that is running when the call comes is ended, so the transmitter is free again after the next SetParameters().
 void TestRunningTransferIsEnded() {
 	ResetShim();
-	I2SAdapterF4 i2s(SPI2);
+	I2sAdapterF4 i2s(SPI2);
 	EXPECT(i2s.SetParameters(SlaveParameters()) == ResultStatus::ok);
 
 	// Four words: a 16-bit frame is two words, and an async transfer must hold whole frames for the left and right channels.
@@ -116,7 +116,7 @@ void TestRunningTransferIsEnded() {
 // The hooks run in order: the before-hook first, with the peripheral still on, then the port's part, then the after-hook.
 void TestHooksRunAroundThePortPart() {
 	ResetShim();
-	I2SAdapterF4 i2s(SPI2);
+	I2sAdapterF4 i2s(SPI2);
 	EXPECT(i2s.SetParameters(SlaveParameters()) == ResultStatus::ok);
 
 	std::vector<int> order;
@@ -143,7 +143,7 @@ void TestHooksRunAroundThePortPart() {
 // A before-hook that fails changes nothing: the status comes back, the register is kept, nothing is reset, and the block still works.
 void TestFailingBeforeHookChangesNothing() {
 	ResetShim();
-	I2SAdapterF4 i2s(SPI2);
+	I2sAdapterF4 i2s(SPI2);
 	EXPECT(i2s.SetParameters(SlaveParameters()) == ResultStatus::ok);
 	uint32 cr1Before = simSpi2Instance.CR1;
 
@@ -170,7 +170,7 @@ void TestFailingBeforeHookChangesNothing() {
 // When the LL reset returns ERROR, the call returns error, the after-hook does not run, and the block stays initialized.
 void TestLlErrorLeavesStateAndAfterHookAlone() {
 	ResetShim();
-	I2SAdapterF4 i2s(SPI2);
+	I2sAdapterF4 i2s(SPI2);
 	EXPECT(i2s.SetParameters(SlaveParameters()) == ResultStatus::ok);
 
 	int afterCount = 0;
@@ -192,7 +192,7 @@ void TestLlErrorLeavesStateAndAfterHookAlone() {
 // A block that was never given a handle has nothing to reset: the call returns notReady and resets nothing.
 void TestNeverConfiguredBlockResetsNothing() {
 	ResetShim();
-	I2SAdapterF4 i2s;
+	I2sAdapterF4 i2s;
 	EXPECT(i2s.Deinitialization() == ResultStatus::notReady);
 	EXPECT(simSpiDeInitCalls.empty());
 }
@@ -203,12 +203,12 @@ void TestNeverConfiguredBlockResetsNothing() {
 void TestDestructorTurnsOwnPeripheryOff() {
 	ResetShim();
 	{
-		I2SAdapterF4 neverInitialized(SPI2);
+		I2sAdapterF4 neverInitialized(SPI2);
 	}
 	EXPECT(simSpiDeInitCalls.empty());
 
 	{
-		I2SAdapterF4 initialized(SPI2);
+		I2sAdapterF4 initialized(SPI2);
 		EXPECT(initialized.SetParameters(SlaveParameters()) == ResultStatus::ok);
 	}
 	EXPECT(simSpiDeInitCalls.size() == 1);
@@ -217,7 +217,7 @@ void TestDestructorTurnsOwnPeripheryOff() {
 
 	simSpiDeInitCalls.clear();
 	{
-		I2SAdapterF4 deinitialized(SPI2);
+		I2sAdapterF4 deinitialized(SPI2);
 		EXPECT(deinitialized.SetParameters(SlaveParameters()) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		simSpiDeInitCalls.clear();

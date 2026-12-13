@@ -8,7 +8,7 @@ The link must be up before `SetParameters()`, which binds the port. The adapter 
 
 Header: `#include <Adapter/DatagramAdapter.h>`
 
-The class is not a template, for the same reason as `SocketAdapter`. The ESP32 port is `DatagramAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/DatagramAdapterESP.h`). The host port for the tests is `DatagramAdapterHost`, see [Host port](Port/Host/README.md).
+The class is not a template, for the same reason as `SocketAdapter`. The ESP32 port is `DatagramAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/DatagramAdapterESP.h`). The host port for the tests is `DatagramAdapterHost`, see [Host port](Port/Host/Readme.md).
 
 ## Parameters
 

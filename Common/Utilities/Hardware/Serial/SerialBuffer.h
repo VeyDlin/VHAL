@@ -7,13 +7,13 @@ template <uint16 BufferSize>
 class SerialBuffer {
 private:
 	RingBuffer<uint8, BufferSize> buffer;
-	AUART *serial;
+	AUart *serial;
 
 
 public:
-	SerialBuffer(AUART &uart): serial(&uart)  {
-		serial->SetOnInterrupt([this](AUART::Irq type) {
-			if(type == AUART::Irq::Rx) {
+	SerialBuffer(AUart &uart): serial(&uart)  {
+		serial->SetOnInterrupt([this](AUart::Irq type) {
+			if(type == AUart::Irq::Rx) {
 				buffer.Push(serial->GetLastRxData());
 			}
 		});

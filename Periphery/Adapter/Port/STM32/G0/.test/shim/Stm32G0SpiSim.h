@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 SPI for the host tests (RM0444, the SPI section). It has the CMSIS bit names and the LL functions with
-// their vendor signatures that SPIAdapterG0.h reaches, and nothing else. A received frame is put in with SimSpiReceive(), which
+// their vendor signatures that SpiAdapterG0.h reaches, and nothing else. A received frame is put in with SimSpiReceive(), which
 // raises RXNE as the hardware does. Reading DR clears RXNE. The transmitter is always empty, so a write is accepted at once.
 // LL_SPI_DeInit records the call and the CR1 the reset found, then resets only the instance it was given, as the vendor does
 // through its own RCC reset bit. The clock enables of SPI1 and SPI2 are model flags, which a test can clear.

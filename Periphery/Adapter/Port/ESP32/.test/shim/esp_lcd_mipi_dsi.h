@@ -1,6 +1,6 @@
 #pragma once
 // Desktop stand-in for ESP-IDF's components/esp_lcd/dsi/include/esp_lcd_mipi_dsi.h (v5.5.2) and the DSI PHY and DPI clock enums of
-// soc/esp32p4/include/soc/clk_tree_defs.h. Only the members and enumerators that DSIAdapterESP uses are kept. Each bus, DBI IO and
+// soc/esp32p4/include/soc/clk_tree_defs.h. Only the members and enumerators that DsiAdapterESP uses are kept. Each bus, DBI IO and
 // DPI panel is a heap object, so a test can check the handle each call used and the live counts in dsiStubRegistry.
 #include <cstdarg>
 #include <cstdint>

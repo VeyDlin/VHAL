@@ -1,7 +1,7 @@
 #include "SimCheck.h"
 #include <Protocols/Modbus/ModbusServer.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>

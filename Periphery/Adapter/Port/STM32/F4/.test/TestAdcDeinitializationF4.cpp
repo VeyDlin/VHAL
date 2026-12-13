@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Stm32F4AdcSim.h>
 #include <Stm32F4DmaSim.h>
-#include <Adapter/Port/STM32/F4/ADCAdapterF4.h>
+#include <Adapter/Port/STM32/F4/AdcAdapterF4.h>
 #include <cstdio>
 #include <cstring>
 #include <span>
@@ -116,8 +116,8 @@ void ResetShim() {
 // After the call, the instance's registers are at reset, and CCR still holds TSVREFE and ADCPRE: the common registers are shared.
 void TestInstanceRegistersReturnToReset() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	SetRunningState(regs);
 
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
@@ -128,8 +128,8 @@ void TestInstanceRegistersReturnToReset() {
 // CCR holds TSVREFE before the call, and the call leaves all of CCR as it was.
 void TestCommonRegisterIsUnchanged() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	SetRunningState(regs);
 	EXPECT((simAdcCommon.CCR & ADC_CCR_TSVREFE) != 0);
 
@@ -141,8 +141,8 @@ void TestCommonRegisterIsUnchanged() {
 // A second ADC instance keeps every register it had, so the reset reaches only the adapter's own instance.
 void TestSecondInstanceIsUntouched() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	SetRunningState(regs);
 	SetRunningState(neighbour);
 	ADC_TypeDef neighbourBefore = neighbour;
@@ -156,8 +156,8 @@ void TestSecondInstanceIsUntouched() {
 // injected length is zero, so StartInjected is refused until a new group is configured.
 void TestRunningGroupsEndAndCachedStateResets() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.ConfigInjectedGroup({ { 1, 0 }, { 2, 0 } }) == ResultStatus::ok);
 
 	simConversionCompletes = false;
@@ -171,7 +171,7 @@ void TestRunningGroupsEndAndCachedStateResets() {
 	EXPECT((regs.CR1 & (ADC_CR1_EOCIE | ADC_CR1_JEOCIE)) == 0);
 
 	simConversionCompletes = true;
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	regs.DR = 0x123;
 	uint16 value = 0;
 	EXPECT(adapter.ReadArray(&value) == ResultStatus::ok);
@@ -184,8 +184,8 @@ void TestRunningGroupsEndAndCachedStateResets() {
 // operations already refused.
 void TestHooksRunInOrderAroundThePortPart() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	SetRunningState(regs);
 
 	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
@@ -225,8 +225,8 @@ void TestHooksRunInOrderAroundThePortPart() {
 // not run, and the instance still converts.
 void TestFailingBeforeHookChangesNothing() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	SetRunningState(regs);
 	ADC_TypeDef before = regs;
 
@@ -254,8 +254,8 @@ void TestFailingBeforeHookChangesNothing() {
 // When the after-hook fails, the status comes back, but the instance is already off: its registers are at reset and it refuses.
 void TestFailingAfterHookKeepsInstanceOff() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	SetRunningState(regs);
 
 	adapter.afterPeripheryDeinitialization = []() -> ResultStatus {
@@ -271,8 +271,8 @@ void TestFailingAfterHookKeepsInstanceOff() {
 // Every operation that returns a status is refused after the call, and SetParameters() brings each one back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetShim();
-	ADCAdapterF4 adapter(&regs);
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	AdcAdapterF4 adapter(&regs);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
 
 	uint16 out[4] = { 0, 0, 0, 0 };
@@ -282,13 +282,13 @@ void TestOperationsRefusedUntilSetParameters() {
 	EXPECT(adapter.StartInjected() == ResultStatus::noInit);
 	EXPECT(adapter.ReadInjected(1).Error() == ResultStatus::noInit);
 	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(out)) == ResultStatus::noInit);
-	EXPECT(adapter.SetWatchdog(ADCAdapterF4::WatchdogParameters{}) == ResultStatus::noInit);
+	EXPECT(adapter.SetWatchdog(AdcAdapterF4::WatchdogParameters{}) == ResultStatus::noInit);
 	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::noInit);
 	EXPECT(adapter.ReadArray(&value) == ResultStatus::noInit);
 
-	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Calibration() == ResultStatus::notSupported);
-	EXPECT(adapter.SetWatchdog(ADCAdapterF4::WatchdogParameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetWatchdog(AdcAdapterF4::WatchdogParameters{}) == ResultStatus::ok);
 	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::ok);
 	regs.DR = 0x55;
 	EXPECT(adapter.ReadArray(&value) == ResultStatus::ok);
@@ -300,8 +300,8 @@ void TestOperationsRefusedUntilSetParameters() {
 void TestDestructorTurnsOwnInstanceOffOnlyWhenInitialized() {
 	ResetShim();
 	{
-		ADCAdapterF4 adapter(&regs);
-		EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
+		AdcAdapterF4 adapter(&regs);
+		EXPECT(adapter.SetParameters(AdcAdapterF4::Parameters{}) == ResultStatus::ok);
 		SetRunningState(regs);
 	}
 	ExpectInstanceAtReset(regs);
@@ -310,7 +310,7 @@ void TestDestructorTurnsOwnInstanceOffOnlyWhenInitialized() {
 	SetRunningState(neighbour);
 	ADC_TypeDef neighbourBefore = neighbour;
 	{
-		ADCAdapterF4 neverInitialized(&neighbour);
+		AdcAdapterF4 neverInitialized(&neighbour);
 	}
 	EXPECT(SameRegisters(neighbour, neighbourBefore));
 }

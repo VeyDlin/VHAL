@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4RtcSim.h>
-#include <Adapter/Port/STM32/F4/RTCAdapterF4.h>
+#include <Adapter/Port/STM32/F4/RtcAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -42,12 +42,12 @@ void ResetCase() {
 
 
 // Every operation that returns a status, as the caller reaches it.
-void ExpectAllOperationsRefused(RTCAdapterF4& rtc) {
-	RTCAdapterF4::DateTime dateTime{};
+void ExpectAllOperationsRefused(RtcAdapterF4& rtc) {
+	RtcAdapterF4::DateTime dateTime{};
 	dateTime.year = 2026;
 	dateTime.month = 12;
 	dateTime.day = 6;
-	RTCAdapterF4::Alarm alarm{};
+	RtcAdapterF4::Alarm alarm{};
 	alarm.time.day = 6;
 
 	EXPECT(rtc.SetDateTime(dateTime) == ResultStatus::noInit);
@@ -66,9 +66,9 @@ void ExpectAllOperationsRefused(RTCAdapterF4& rtc) {
 // The call turns the alarm and wakeup interrupts off and leaves the calendar: LL_RTC_DeInit is never reached.
 void TestDeinitializationStopsAlarmsAndWakeupOnly() {
 	ResetCase();
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 
-	rtc.SetParameters(RTCAdapterF4::Parameters{});
+	rtc.SetParameters(RtcAdapterF4::Parameters{});
 	regs.CR |= rtcInterruptBits;
 
 	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
@@ -80,9 +80,9 @@ void TestDeinitializationStopsAlarmsAndWakeupOnly() {
 // A step that fails returns its status, and the rest of the operations keep working: the state is still initialized.
 void TestFailedStepLeavesStateAlone() {
 	ResetCase();
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 
-	rtc.SetParameters(RTCAdapterF4::Parameters{});
+	rtc.SetParameters(RtcAdapterF4::Parameters{});
 	regs.ISR &= ~RTC_ISR_ALRAWF;
 
 	EXPECT(rtc.Deinitialization() == ResultStatus::timeout);
@@ -93,9 +93,9 @@ void TestFailedStepLeavesStateAlone() {
 // A clock that is off makes the call return notReady with nothing changed, as the port's other operations do.
 void TestClockOffReturnsNotReadyAndChangesNothing() {
 	ResetCase();
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 
-	rtc.SetParameters(RTCAdapterF4::Parameters{});
+	rtc.SetParameters(RtcAdapterF4::Parameters{});
 	regs.CR |= rtcInterruptBits;
 	simRtcClockEnabled = false;
 
@@ -108,10 +108,10 @@ void TestClockOffReturnsNotReadyAndChangesNothing() {
 // The before-hook runs first and returns its error: nothing is changed and the after-hook does not run.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	int afterCalls = 0;
 
-	rtc.SetParameters(RTCAdapterF4::Parameters{});
+	rtc.SetParameters(RtcAdapterF4::Parameters{});
 	regs.CR |= rtcInterruptBits;
 	rtc.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::error; };
 	rtc.afterPeripheryDeinitialization = [&afterCalls]() -> ResultStatus {
@@ -129,11 +129,11 @@ void TestFailingBeforeHookChangesNothing() {
 // The hooks run in order, and the after-hook sees the interrupts off.
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 	std::vector<int> order;
 	bool interruptsOffAtAfter = false;
 
-	rtc.SetParameters(RTCAdapterF4::Parameters{});
+	rtc.SetParameters(RtcAdapterF4::Parameters{});
 	rtc.beforePeripheryDeinitialization = [&order]() -> ResultStatus {
 		order.push_back(1);
 		return ResultStatus::ok;
@@ -153,9 +153,9 @@ void TestHooksRunAroundThePortPart() {
 // After Deinitialization() every operation that returns a status is refused.
 void TestOperationsRefusedAfterDeinitialization() {
 	ResetCase();
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 
-	rtc.SetParameters(RTCAdapterF4::Parameters{});
+	rtc.SetParameters(RtcAdapterF4::Parameters{});
 	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(rtc);
 }
@@ -164,12 +164,12 @@ void TestOperationsRefusedAfterDeinitialization() {
 // A SetParameters() after the deinitialization brings the operations back.
 void TestSetParametersAfterDeinitializationWorksAgain() {
 	ResetCase();
-	RTCAdapterF4 rtc(&regs, 32768);
+	RtcAdapterF4 rtc(&regs, 32768);
 
-	rtc.SetParameters(RTCAdapterF4::Parameters{});
+	rtc.SetParameters(RtcAdapterF4::Parameters{});
 	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
 
-	EXPECT(rtc.SetParameters(RTCAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetParameters(RtcAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(rtc.DisableWakeupTimer() == ResultStatus::ok);
 	EXPECT(!rtc.ReadBackupRegister(0).IsErr());
 }
@@ -180,7 +180,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 	ResetCase();
 	regs.CR = rtcInterruptBits;
 	{
-		RTCAdapterF4 rtc(&regs, 32768);
+		RtcAdapterF4 rtc(&regs, 32768);
 	}
 	EXPECT(regs.CR == rtcInterruptBits);
 	EXPECT(simRtcDeInitCalls == 0);
@@ -191,8 +191,8 @@ void TestNeverInitializedDestructorDoesNothing() {
 void TestInitializedDestructorTurnsInterruptsOff() {
 	ResetCase();
 	{
-		RTCAdapterF4 rtc(&regs, 32768);
-		rtc.SetParameters(RTCAdapterF4::Parameters{});
+		RtcAdapterF4 rtc(&regs, 32768);
+		rtc.SetParameters(RtcAdapterF4::Parameters{});
 		regs.CR |= rtcInterruptBits;
 	}
 	EXPECT((regs.CR & rtcInterruptBits) == 0);

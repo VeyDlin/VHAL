@@ -1,5 +1,5 @@
 #pragma once
-// Desktop stand-in for the ESP-IDF LDO regulator API that LDOAdapterESP.h calls. The names, signatures and config layout follow
+// Desktop stand-in for the ESP-IDF LDO regulator API that LdoAdapterESP.h calls. The names, signatures and config layout follow
 // components/esp_hw_support/ldo/include/esp_ldo_regulator.h of ESP-IDF v5.5.2. The shared channel is modelled the way
 // esp_ldo_regulator.c keeps it: each channel has a reference count, esp_ldo_acquire_channel() adds one, esp_ldo_release_channel()
 // drops one and switches the channel off only when none is left, and it fails with ESP_ERR_INVALID_STATE when the count is

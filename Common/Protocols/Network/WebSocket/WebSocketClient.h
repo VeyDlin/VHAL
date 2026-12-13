@@ -2,7 +2,7 @@
 #include <VHAL.h>
 #include <Adapter/SocketAdapter.h>
 #include <Utilities/Callback/Function.h>
-#include <Utilities/Crypto/SHA/SHA1.h>
+#include <Utilities/Crypto/Sha/Sha1.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Encoding/Base/Base64.h>
 #include <Utilities/Encoding/Utf8/Utf8.h>
@@ -742,7 +742,7 @@ private:
 			return ResultStatus::unknownError;
 		}
 
-		SHA1Hasher hasher;
+		Sha1Hasher hasher;
 		hasher.Update(std::string_view(keyText.data(), keyLength));
 		hasher.Update(kGuid);
 		std::array<uint8, 20> digest = hasher.Finalize();

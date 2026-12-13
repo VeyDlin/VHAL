@@ -1,10 +1,10 @@
 #include <VHAL.h>
 #include <Stm32F1TimSim.h>
-#include <Adapter/Port/STM32/F1/TIMAdapterF1.h>
+#include <Adapter/Port/STM32/F1/TimAdapterF1.h>
 #include <cstdio>
 
 
-// Host tests of the F1 break and dead-time configuration of TIMAdapterF1.h. The dead-time generator follows RM0008 section 14.4.18
+// Host tests of the F1 break and dead-time configuration of TimAdapterF1.h. The dead-time generator follows RM0008 section 14.4.18
 // (TIMx_BDTR, DTG[7:0]), and the dead-time clock tDTS is the timer kernel clock divided by CKD, from section 14.4.1 (CKD[1:0]). The
 // lock rules follow LOCK[1:0] in section 14.4.18, and MOE is bit 15 of the same register. The part has no break filter and no break 2,
 // so a nonzero filter and break 2 are refused.
@@ -49,20 +49,20 @@ void ResetSimulation() {
 }
 
 
-TIMAdapterF1::Parameters ConfiguredParameters() {
-	TIMAdapterF1::Parameters value;
+TimAdapterF1::Parameters ConfiguredParameters() {
+	TimAdapterF1::Parameters value;
 	value.period = 1000;
 	return value;
 }
 
 
 // Every field the F1 part has is set away from its default. The dead time of 1000 ns is 8 ticks at 125 ns.
-TIMAdapterF1::BreakAndDeadTimeParameters FullParameters() {
-	TIMAdapterF1::BreakAndDeadTimeParameters value;
+TimAdapterF1::BreakAndDeadTimeParameters FullParameters() {
+	TimAdapterF1::BreakAndDeadTimeParameters value;
 	value.deadTimeNs = 1000;
 	value.breakEnable = true;
-	value.breakPolarity = TIMAdapterF1::BreakPolarity::High;
-	value.lockLevel = TIMAdapterF1::LockLevel::Off;
+	value.breakPolarity = TimAdapterF1::BreakPolarity::High;
+	value.lockLevel = TimAdapterF1::LockLevel::Off;
 	value.automaticOutput = true;
 	value.offStateIdle = true;
 	value.offStateRun = true;
@@ -104,11 +104,11 @@ const DeadTimeCase deadTimeCases[] = {
 // Each request is rounded up to the next value the encoding can express, and the getter returns the value the timer keeps.
 void TestDeadTimeRoundsUpAndDecodes() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
 	for(const DeadTimeCase &entry : deadTimeCases) {
-		TIMAdapterF1::BreakAndDeadTimeParameters value;
+		TimAdapterF1::BreakAndDeadTimeParameters value;
 		value.deadTimeNs = entry.requestedNs;
 		EXPECT(timer.ConfigBreakAndDeadTimeParameters(value) == ResultStatus::ok);
 		EXPECT_EQ((simTim1.BDTR & TIM_BDTR_DTG), entry.expectedDtg);
@@ -120,16 +120,16 @@ void TestDeadTimeRoundsUpAndDecodes() {
 // The largest value is 126000 ns. One nanosecond more is outOfRange, is never clamped, and writes nothing.
 void TestLargestDeadTimeAndOneNanosecondAboveIsRefused() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters largest;
+	TimAdapterF1::BreakAndDeadTimeParameters largest;
 	largest.deadTimeNs = 126000U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(largest) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 	EXPECT_EQ(before & TIM_BDTR_DTG, 255U);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters above;
+	TimAdapterF1::BreakAndDeadTimeParameters above;
 	above.deadTimeNs = 126001U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(above) == ResultStatus::outOfRange);
 	EXPECT_EQ(simTim1.BDTR, before);
@@ -141,10 +141,10 @@ void TestLargestDeadTimeAndOneNanosecondAboveIsRefused() {
 // request that is not a multiple of tDTS rounds up to it: 125 ns at CKD 4 is one tick of 500 ns.
 void TestCkdChangesDeadTimeClock() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters value;
+	TimAdapterF1::BreakAndDeadTimeParameters value;
 	value.deadTimeNs = 1000U;
 
 	simTim1.CR1 = 0U;
@@ -162,7 +162,7 @@ void TestCkdChangesDeadTimeClock() {
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_DTG, 2U);
 	EXPECT_EQ(timer.GetDeadTimeNs(), 1000U);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters small;
+	TimAdapterF1::BreakAndDeadTimeParameters small;
 	small.deadTimeNs = 125U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(small) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_DTG, 1U);
@@ -173,13 +173,13 @@ void TestCkdChangesDeadTimeClock() {
 // BDTR is written in one write with every field of the part. A second call with no lock rewrites every field.
 void TestAllFieldsWrittenOnceAndRewrittenWhenUnlocked() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR, fullWordWithoutLock);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters second;
+	TimAdapterF1::BreakAndDeadTimeParameters second;
 	second.breakEnable = true;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(second) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR, TIM_BDTR_BKE);
@@ -190,15 +190,15 @@ void TestAllFieldsWrittenOnceAndRewrittenWhenUnlocked() {
 // so they can still change (RM0008 14.4.18, LOCK[1:0]).
 void TestLockLevelOneFreezesDeadTimeAndBreakFields() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
-	locked.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TimAdapterF1::LockLevel::Level1;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 
-	TIMAdapterF1::BreakAndDeadTimeParameters changed = locked;
+	TimAdapterF1::BreakAndDeadTimeParameters changed = locked;
 	changed.deadTimeNs = 2000U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR, before);
@@ -209,7 +209,7 @@ void TestLockLevelOneFreezesDeadTimeAndBreakFields() {
 	EXPECT_EQ(simTim1.BDTR, before);
 
 	changed = locked;
-	changed.breakPolarity = TIMAdapterF1::BreakPolarity::Low;
+	changed.breakPolarity = TimAdapterF1::BreakPolarity::Low;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR, before);
 
@@ -228,15 +228,15 @@ void TestLockLevelOneFreezesDeadTimeAndBreakFields() {
 // LOCK level 2 adds OSSI and OSSR. LOCK level 3 adds nothing more to BDTR, so it also freezes both.
 void TestLockLevelsTwoAndThreeFreezeOffStateBits() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
-	locked.lockLevel = TIMAdapterF1::LockLevel::Level2;
+	TimAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TimAdapterF1::LockLevel::Level2;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 
-	TIMAdapterF1::BreakAndDeadTimeParameters changed = locked;
+	TimAdapterF1::BreakAndDeadTimeParameters changed = locked;
 	changed.offStateRun = false;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR, before);
@@ -247,9 +247,9 @@ void TestLockLevelsTwoAndThreeFreezeOffStateBits() {
 	EXPECT_EQ(simTim1.BDTR, before);
 
 	ResetSimulation();
-	TIMAdapterF1 level3(TIM1, kernelClockHz);
+	TimAdapterF1 level3(TIM1, kernelClockHz);
 	EXPECT(level3.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
-	locked.lockLevel = TIMAdapterF1::LockLevel::Level3;
+	locked.lockLevel = TimAdapterF1::LockLevel::Level3;
 	EXPECT(level3.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
 	before = simTim1.BDTR;
 
@@ -264,32 +264,32 @@ void TestLockLevelsTwoAndThreeFreezeOffStateBits() {
 // not taken, the readback differs, and the call returns error with the register unchanged.
 void TestLockCannotBeSetAfterAnEarlierWrite() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 
-	TIMAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
-	locked.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TimAdapterF1::LockLevel::Level1;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR, before);
-	EXPECT(timer.GetBreakAndDeadTimeParameters().lockLevel == TIMAdapterF1::LockLevel::Off);
+	EXPECT(timer.GetBreakAndDeadTimeParameters().lockLevel == TimAdapterF1::LockLevel::Off);
 }
 
 
 // The first write of BDTR can set the lock. A lock set by the first write is kept, and a locked register cannot be unlocked.
 void TestFirstWriteSetsLockAndLockCannotBeUnlocked() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
-	locked.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TimAdapterF1::LockLevel::Level1;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_LOCK, 1U << TIM_BDTR_LOCK_Pos);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters unlock = FullParameters();
+	TimAdapterF1::BreakAndDeadTimeParameters unlock = FullParameters();
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(unlock) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_LOCK, 1U << TIM_BDTR_LOCK_Pos);
 }
@@ -299,18 +299,18 @@ void TestFirstWriteSetsLockAndLockCannotBeUnlocked() {
 // silently dropped.
 void TestPwmBeforeLockIsAnError() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::OutputCompareParameters compare;
-	compare.channel = TIMAdapterF1::Channel::C1;
-	compare.mode = TIMAdapterF1::OutputCompare::Pwm;
+	TimAdapterF1::OutputCompareParameters compare;
+	compare.channel = TimAdapterF1::Channel::C1;
+	compare.mode = TimAdapterF1::OutputCompare::Pwm;
 	EXPECT(timer.ConfigOutputCompareParameters({ compare }) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 	EXPECT_EQ(before & TIM_BDTR_MOE, TIM_BDTR_MOE);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
-	locked.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TimAdapterF1::LockLevel::Level1;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_LOCK, 0U);
 	// Before a lock is set nothing is frozen, so the fields asked for are written with MOE kept. Only the LOCK bits are not taken.
@@ -321,23 +321,23 @@ void TestPwmBeforeLockIsAnError() {
 // A break set first keeps its fields when PWM sets MOE afterwards, and a lock set first keeps LOCK when PWM is configured later.
 void TestBreakOrLockBeforePwmWorks() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::OutputCompareParameters compare;
-	compare.channel = TIMAdapterF1::Channel::C1;
-	compare.mode = TIMAdapterF1::OutputCompare::Pwm;
+	TimAdapterF1::OutputCompareParameters compare;
+	compare.channel = TimAdapterF1::Channel::C1;
+	compare.mode = TimAdapterF1::OutputCompare::Pwm;
 	EXPECT(timer.ConfigOutputCompareParameters({ compare }) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_MOE, TIM_BDTR_MOE);
 	EXPECT_EQ(simTim1.BDTR & (TIM_BDTR_BKE | TIM_BDTR_DTG), TIM_BDTR_BKE | 8U);
 
 	ResetSimulation();
-	TIMAdapterF1 locking(TIM1, kernelClockHz);
+	TimAdapterF1 locking(TIM1, kernelClockHz);
 	EXPECT(locking.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
-	TIMAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
-	locked.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TimAdapterF1::LockLevel::Level1;
 	EXPECT(locking.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
 	EXPECT(locking.ConfigOutputCompareParameters({ compare }) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_LOCK, 1U << TIM_BDTR_LOCK_Pos);
@@ -351,11 +351,11 @@ void TestLockSurvivesFromBeforeConstruction() {
 	SimTimWriteBDTR(&simTim1, fullWordWithoutLock | (1U << TIM_BDTR_LOCK_Pos));
 	uint32 before = simTim1.BDTR;
 
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters changed = FullParameters();
-	changed.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters changed = FullParameters();
+	changed.lockLevel = TimAdapterF1::LockLevel::Level1;
 	changed.deadTimeNs = 2000U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR, before);
@@ -365,15 +365,15 @@ void TestLockSurvivesFromBeforeConstruction() {
 // TIM2 and TIM6 have no break input, so the call returns notSupported and writes nothing.
 void TestTimerWithoutBreakIsNotSupported() {
 	ResetSimulation();
-	TIMAdapterF1 general(TIM2, kernelClockHz);
+	TimAdapterF1 general(TIM2, kernelClockHz);
 	EXPECT(general.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters value;
+	TimAdapterF1::BreakAndDeadTimeParameters value;
 	value.breakEnable = true;
 	EXPECT(general.ConfigBreakAndDeadTimeParameters(value) == ResultStatus::notSupported);
 	EXPECT_EQ(simTim2.BDTR, 0U);
 
-	TIMAdapterF1 basic(TIM6, kernelClockHz);
+	TimAdapterF1 basic(TIM6, kernelClockHz);
 	EXPECT(basic.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 	EXPECT(basic.ConfigBreakAndDeadTimeParameters(value) == ResultStatus::notSupported);
 	EXPECT_EQ(simTim6.BDTR, 0U);
@@ -383,7 +383,7 @@ void TestTimerWithoutBreakIsNotSupported() {
 // TIM8 is an advanced timer of the high-density part, so it takes the break and dead time the same way as TIM1.
 void TestTim8TakesBreakAndDeadTime() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM8, kernelClockHz);
+	TimAdapterF1 timer(TIM8, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
@@ -396,18 +396,18 @@ void TestTim8TakesBreakAndDeadTime() {
 // nothing is written or stored. A filter above 15 is refused before the port, as invalidParameter.
 void TestFilterAndBreak2AreNotSupported() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters filtered;
+	TimAdapterF1::BreakAndDeadTimeParameters filtered;
 	filtered.breakFilter = 3;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(filtered) == ResultStatus::notSupported);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters break2;
+	TimAdapterF1::BreakAndDeadTimeParameters break2;
 	break2.break2Enable = true;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(break2) == ResultStatus::notSupported);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters break2Filter;
+	TimAdapterF1::BreakAndDeadTimeParameters break2Filter;
 	break2Filter.break2Filter = 1;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(break2Filter) == ResultStatus::notSupported);
 
@@ -416,7 +416,7 @@ void TestFilterAndBreak2AreNotSupported() {
 	EXPECT_EQ(timer.GetBreakAndDeadTimeParameters().break2Filter, 0U);
 	EXPECT(timer.GetBreakAndDeadTimeParameters().break2Enable == false);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters tooLarge;
+	TimAdapterF1::BreakAndDeadTimeParameters tooLarge;
 	tooLarge.breakFilter = 16;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(tooLarge) == ResultStatus::invalidParameter);
 	EXPECT_EQ(simTim1.BDTR, 0U);
@@ -426,30 +426,30 @@ void TestFilterAndBreak2AreNotSupported() {
 // The main output is set last, by the call itself, and a call without it keeps MOE that was already set. A refused call sets nothing.
 void TestMainOutputSetsMoeLast() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters on;
+	TimAdapterF1::BreakAndDeadTimeParameters on;
 	on.breakEnable = true;
 	on.mainOutput = true;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(on) == ResultStatus::ok);
 	EXPECT((simTim1.BDTR & TIM_BDTR_MOE) != 0U);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters off;
+	TimAdapterF1::BreakAndDeadTimeParameters off;
 	off.breakEnable = false;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(off) == ResultStatus::ok);
 	EXPECT((simTim1.BDTR & TIM_BDTR_MOE) != 0U);
 
 	ResetSimulation();
-	TIMAdapterF1 locked(TIM1, kernelClockHz);
+	TimAdapterF1 locked(TIM1, kernelClockHz);
 	EXPECT(locked.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
-	TIMAdapterF1::BreakAndDeadTimeParameters lockedValue = FullParameters();
-	lockedValue.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters lockedValue = FullParameters();
+	lockedValue.lockLevel = TimAdapterF1::LockLevel::Level1;
 	lockedValue.mainOutput = false;
 	EXPECT(locked.ConfigBreakAndDeadTimeParameters(lockedValue) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_MOE, 0U);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters refused = lockedValue;
+	TimAdapterF1::BreakAndDeadTimeParameters refused = lockedValue;
 	refused.deadTimeNs = 2000U;
 	refused.mainOutput = true;
 	EXPECT(locked.ConfigBreakAndDeadTimeParameters(refused) == ResultStatus::error);
@@ -461,12 +461,12 @@ void TestMainOutputSetsMoeLast() {
 // change afterwards, because the manual says the LOCK bits last until the next reset (RM0008 14.4.18).
 void TestDeinitializationClearsMoeBeforeResetAndKeepsLock() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters on = FullParameters();
+	TimAdapterF1::BreakAndDeadTimeParameters on = FullParameters();
 	on.mainOutput = true;
-	on.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	on.lockLevel = TimAdapterF1::LockLevel::Level1;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(on) == ResultStatus::ok);
 	EXPECT((simTim1.BDTR & TIM_BDTR_MOE) != 0U);
 
@@ -477,8 +477,8 @@ void TestDeinitializationClearsMoeBeforeResetAndKeepsLock() {
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_MOE, 0U);
 
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
-	TIMAdapterF1::BreakAndDeadTimeParameters changed = FullParameters();
-	changed.lockLevel = TIMAdapterF1::LockLevel::Level1;
+	TimAdapterF1::BreakAndDeadTimeParameters changed = FullParameters();
+	changed.lockLevel = TimAdapterF1::LockLevel::Level1;
 	changed.deadTimeNs = 2000U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_DTG, 8U);
@@ -489,16 +489,16 @@ void TestDeinitializationClearsMoeBeforeResetAndKeepsLock() {
 // stored before it stays. A zero dead time needs no clock and is accepted.
 void TestZeroKernelClockRefusesNonzeroDeadTime() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, 0U);
+	TimAdapterF1 timer(TIM1, 0U);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters previous;
+	TimAdapterF1::BreakAndDeadTimeParameters previous;
 	previous.breakEnable = true;
 	previous.deadTimeNs = 0U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(previous) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 
-	TIMAdapterF1::BreakAndDeadTimeParameters refused;
+	TimAdapterF1::BreakAndDeadTimeParameters refused;
 	refused.breakEnable = false;
 	refused.deadTimeNs = 100U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(refused) == ResultStatus::invalidParameter);
@@ -506,7 +506,7 @@ void TestZeroKernelClockRefusesNonzeroDeadTime() {
 	EXPECT(timer.GetBreakAndDeadTimeParameters().breakEnable == true);
 	EXPECT_EQ(timer.GetBreakAndDeadTimeParameters().deadTimeNs, 0U);
 
-	TIMAdapterF1::BreakAndDeadTimeParameters zero;
+	TimAdapterF1::BreakAndDeadTimeParameters zero;
 	zero.breakEnable = true;
 	zero.deadTimeNs = 0U;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(zero) == ResultStatus::ok);
@@ -518,7 +518,7 @@ void TestZeroKernelClockRefusesNonzeroDeadTime() {
 // calls stores or writes anything.
 void TestRefusalsBeforeStoring() {
 	ResetSimulation();
-	TIMAdapterF1 timer(TIM1, kernelClockHz);
+	TimAdapterF1 timer(TIM1, kernelClockHz);
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
 	EXPECT(timer.Deinitialization() == ResultStatus::ok);
@@ -530,11 +530,11 @@ void TestRefusalsBeforeStoring() {
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 
-	TIMAdapterF1::BreakAndDeadTimeParameters lock = FullParameters();
-	lock.lockLevel = static_cast<TIMAdapterF1::LockLevel>(4);
+	TimAdapterF1::BreakAndDeadTimeParameters lock = FullParameters();
+	lock.lockLevel = static_cast<TimAdapterF1::LockLevel>(4);
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(lock) == ResultStatus::invalidParameter);
 	EXPECT_EQ(simTim1.BDTR, before);
-	EXPECT(timer.GetBreakAndDeadTimeParameters().lockLevel == TIMAdapterF1::LockLevel::Off);
+	EXPECT(timer.GetBreakAndDeadTimeParameters().lockLevel == TimAdapterF1::LockLevel::Off);
 }
 
 

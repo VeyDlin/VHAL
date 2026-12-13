@@ -102,7 +102,7 @@ below zero and `outOfRange` when `N w` does not fit the type; a lowered bound cl
 The network's state is not atomic. `Update`, `Learn`, `Reset`, `SetFrozen` and the setters share it, so the caller runs them in one
 context, or serializes them. An interrupt that calls `Learn` while a thread calls `SetWeightBound` can see some weights clamped to the
 old bound and others to the new one, so the output can exceed `N` times the new bound. This is the same contract as `StateSpace`
-(`Control/README.md`).
+(`Control/Readme.md`).
 
 ## The IQ form
 

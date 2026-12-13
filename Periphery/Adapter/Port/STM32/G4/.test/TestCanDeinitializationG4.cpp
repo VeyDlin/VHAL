@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4CanSim.h>
-#include <Adapter/Port/STM32/G4/CANAdapterG4.h>
+#include <Adapter/Port/STM32/G4/CanAdapterG4.h>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -34,9 +34,9 @@ constexpr uint32 TxBufferAll = 0x7U;
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class CanStateProbe: public CANAdapterG4 {
+class CanStateProbe: public CanAdapterG4 {
 public:
-	CanStateProbe(FDCAN_GlobalTypeDef *can): CANAdapterG4(can, KernelClockHz) { }
+	CanStateProbe(FDCAN_GlobalTypeDef *can): CanAdapterG4(can, KernelClockHz) { }
 
 	IAdapter::PeripheryState State() const {
 		return peripheryState;
@@ -44,8 +44,8 @@ public:
 };
 
 
-CANAdapterG4::Parameters ConfiguredParameters() {
-	CANAdapterG4::Parameters parameters;
+CanAdapterG4::Parameters ConfiguredParameters() {
+	CanAdapterG4::Parameters parameters;
 	parameters.nominalBitrate = 500000;
 	return parameters;
 }
@@ -80,9 +80,9 @@ bool SameRegisters(const FDCAN_GlobalTypeDef &left, const FDCAN_GlobalTypeDef &r
 
 
 // Every operation that returns a status, as the caller reaches it, is refused with noInit.
-void ExpectAllOperationsRefused(CANAdapterG4& can) {
-	CANAdapterG4::Filter filter;
-	CANAdapterG4::Frame frame;
+void ExpectAllOperationsRefused(CanAdapterG4& can) {
+	CanAdapterG4::Filter filter;
+	CanAdapterG4::Frame frame;
 
 	EXPECT(can.Start() == ResultStatus::noInit);
 	EXPECT(can.Stop() == ResultStatus::noInit);
@@ -112,7 +112,7 @@ void TestDeinitializationStopsAndDisablesInterrupts() {
 	EXPECT(simFdcan1.ILE == 0);
 	EXPECT(simFdcan1.TXBCR == TxBufferAll);
 	EXPECT(can.State() == IAdapter::PeripheryState::deinitialized);
-	EXPECT(can.GetBusState() == CANAdapterG4::BusState::Stopped);
+	EXPECT(can.GetBusState() == CanAdapterG4::BusState::Stopped);
 }
 
 
@@ -121,11 +121,11 @@ void TestMessageRamIsUnchanged() {
 	ResetCase();
 	CanStateProbe can(FDCAN1);
 	EXPECT(can.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
-	CANAdapterG4::Filter standard;
+	CanAdapterG4::Filter standard;
 	standard.id = 0x123;
 	standard.mask = 0x7FF;
 	EXPECT(can.SetFilter(0, standard) == ResultStatus::ok);
-	CANAdapterG4::Filter extended;
+	CanAdapterG4::Filter extended;
 	extended.id = 0x1ABCDEF;
 	extended.mask = 0x1FFFFFFF;
 	extended.extended = true;
@@ -161,7 +161,7 @@ void TestOtherInstanceIsUntouched() {
 	EXPECT(SameRegisters(simFdcan2, otherRegisters));
 	EXPECT(SameRamBlock(1, otherRam));
 	EXPECT(can2.State() == IAdapter::PeripheryState::initialized);
-	EXPECT(can2.GetBusState() == CANAdapterG4::BusState::ErrorActive);
+	EXPECT(can2.GetBusState() == CanAdapterG4::BusState::ErrorActive);
 }
 
 
@@ -254,7 +254,7 @@ void TestSetParametersAfterDeinitializationWorksAgain() {
 
 	EXPECT(can.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 	EXPECT(can.State() == IAdapter::PeripheryState::initialized);
-	CANAdapterG4::Filter filter;
+	CanAdapterG4::Filter filter;
 	filter.id = 0x123;
 	filter.mask = 0x7FF;
 	EXPECT(can.SetFilter(0, filter) == ResultStatus::ok);

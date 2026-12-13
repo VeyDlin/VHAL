@@ -1,5 +1,5 @@
 #include "ProbeUart.h"
-#include <Protocols/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>

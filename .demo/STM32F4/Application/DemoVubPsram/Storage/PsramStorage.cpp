@@ -1,9 +1,9 @@
 #include <DemoVubPsram/Storage/PsramStorage.h>
-#include <Adapter/Port/STM32/F4/GPIOAdapterF4.h>
-#include <Adapter/Port/STM32/F4/SPIAdapterF4.h>
+#include <Adapter/Port/STM32/F4/GpioAdapterF4.h>
+#include <Adapter/Port/STM32/F4/SpiAdapterF4.h>
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
-#include <Drivers/Memory/PSRAM/IC/APS6404L.h>
-#include <Drivers/Memory/PSRAM/SpiPsram.h>
+#include <Drivers/Memory/Psram/IC/APS6404L.h>
+#include <Drivers/Memory/Psram/SpiPsram.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <span>
@@ -33,23 +33,23 @@ namespace DemoVubPsram {
 		};
 
 
-		AGPIO chipSelect(GPIOA, ChipSelectPin);
-		SPIAdapterF4 spi(SPI1, BusClockHz);
+		AGpio chipSelect(GPIOA, ChipSelectPin);
+		SpiAdapterF4 spi(SPI1, BusClockHz);
 
 		// The two DMA2 streams of SPI1 (RM0383 Table 28, channel 3): stream 0 receives, stream 3 transmits.
-		ADMA receiveStream(DMA2, 0);
-		ADMA transmitStream(DMA2, 3);
+		ADma receiveStream(DMA2, 0);
+		ADma transmitStream(DMA2, 3);
 
 
 		// The flash bus adapter: the SPI adapter holds its chip-select window, and this wrapper drives the PSRAM's chip select on PA4.
 		class PsramSpiAdapter {
 		private:
-			SPIAdapterF4& spi;
-			AGPIO& chipSelect;
+			SpiAdapterF4& spi;
+			AGpio& chipSelect;
 
 
 		public:
-			PsramSpiAdapter(SPIAdapterF4& adapter, AGPIO& pin) : spi(adapter), chipSelect(pin) {
+			PsramSpiAdapter(SpiAdapterF4& adapter, AGpio& pin) : spi(adapter), chipSelect(pin) {
 				spi.SetWindowChipSelect(&chipSelect);
 			}
 
@@ -120,12 +120,12 @@ namespace DemoVubPsram {
 
 
 		ResultStatus SetAlternate(uint8 pin) {
-			return AGPIO::AlternateInit({
+			return AGpio::AlternateInit({
 				.port = GPIOA,
 				.pin = pin,
 				.alternate = SpiAlternate,
-				.pull = AGPIO::Pull::None,
-				.speed = AGPIO::Speed::VeryHigh
+				.pull = AGpio::Pull::None,
+				.speed = AGpio::Speed::VeryHigh
 			});
 		}
 
@@ -150,9 +150,9 @@ namespace DemoVubPsram {
 			}
 
 			status = chipSelect.SetParameters({
-				.mode = AGPIO::Mode::Output,
-				.pull = AGPIO::Pull::None,
-				.speed = AGPIO::Speed::Medium
+				.mode = AGpio::Mode::Output,
+				.pull = AGpio::Pull::None,
+				.speed = AGpio::Speed::Medium
 			});
 			if (status != ResultStatus::ok) {
 				return status;
@@ -160,7 +160,7 @@ namespace DemoVubPsram {
 
 			chipSelect.SetState(true);
 
-			SPIAdapterF4::Parameters parameters;
+			SpiAdapterF4::Parameters parameters;
 			parameters.maxSpeedHz = SpiMaxHz;
 			Result<uint32> result = spi.SetParameters(parameters);
 			if (result.IsErr()) {
@@ -172,7 +172,7 @@ namespace DemoVubPsram {
 			}
 
 			// The streams are configured here, after the DMA clock the BSP enabled.
-			return spi.SetDMA(&transmitStream, &receiveStream, ADMA::Peripheral::Channel3);
+			return spi.SetDma(&transmitStream, &receiveStream, ADma::Peripheral::Channel3);
 		}
 	}
 

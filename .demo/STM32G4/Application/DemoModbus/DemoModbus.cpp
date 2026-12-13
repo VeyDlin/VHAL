@@ -1,8 +1,8 @@
 #include <DemoModbus/DemoModbus.h>
 #include <Shared/WrappingClock.h>
 #include <Protocols/Modbus/ModbusServer.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
-#include <Protocols/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 #include <array>
 #include <cstddef>
@@ -124,7 +124,7 @@ using DemoView = RegisterView<+[] {
 
 
 // The RTU transport over USART1 without RS-485 pins. The turnaround is two characters after the transmit completes.
-using Link = RtuTransport<AUART, AGPIO, +[] {
+using Link = RtuTransport<AUart, AGpio, +[] {
 	return RtuBuilder()
 		.Turnaround(2)
 		.Clock<&MicrosecondClock>();
@@ -149,20 +149,20 @@ void Run(ResultStatus consoleStatus) {
 
 	EnableCycleCounter();
 
-	AUART::Parameters parameters{};
+	AUart::Parameters parameters{};
 	parameters.baudRate = LineBaud;
-	parameters.dataBits = AUART::DataBits::B8;
-	parameters.parity = AUART::Parity::Even;
-	parameters.stopBits = AUART::StopBits::B1;
+	parameters.dataBits = AUart::DataBits::B8;
+	parameters.parity = AUart::Parity::Even;
+	parameters.stopBits = AUart::StopBits::B1;
 	modbusStatus.stage = StageSettingSerial;
-	ResultStatus serialStatus = BSP::consoleSerial.SetParameters(parameters);
+	ResultStatus serialStatus = Bsp::consoleSerial.SetParameters(parameters);
 	modbusStatus.serialResult = static_cast<uint32>(serialStatus);
 	if (serialStatus != ResultStatus::ok) {
 		Halt();
 	}
 
 	modbusStatus.stage = StageBeginning;
-	Link link(BSP::consoleSerial);
+	Link link(Bsp::consoleSerial);
 	ResultStatus beginStatus = link.Begin();
 	modbusStatus.beginResult = static_cast<uint32>(beginStatus);
 	if (beginStatus != ResultStatus::ok) {

@@ -1,6 +1,6 @@
 #include <Utilities/Math/Motion/Profile.h>
-#include <Utilities/Math/PID/Cascade.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Cascade.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Simulation/Integrator.h>
 #include <Utilities/Math/Simulation/Mechanics/Loads.h>
 #include <Utilities/Math/Simulation/Mechanics/Rotor.h>
@@ -79,19 +79,19 @@ using Shaft = Simulation::Plant<+[] {
 		.Substeps(4);
 }>;
 
-using SpeedPi = PID::Controller<+[] {
-	return PID::Builder<double>().Proportional(1.0).Integral(1.0).OutputLimits(-24.0, 24.0).FixedRate(20000);
+using SpeedPi = Pid::Controller<+[] {
+	return Pid::Builder<double>().Proportional(1.0).Integral(1.0).OutputLimits(-24.0, 24.0).FixedRate(20000);
 }>;
 
-using Position = PID::Controller<+[] {
-	return PID::Builder<double>()
+using Position = Pid::Controller<+[] {
+	return Pid::Builder<double>()
 		.Proportional(kPositionGain)
 		.CyclicInput(-kPi, kPi)
 		.OutputLimits(-200.0, 200.0)
 		.FixedRate(2000);
 }>;
 
-using PositionCascade = PID::Cascade<Position, SpeedPi, 10>;
+using PositionCascade = Pid::Cascade<Position, SpeedPi, 10>;
 
 // The profiles. The S-curves have the jerk limit; the trapezoids have none, so their acceleration is a step.
 using SCurve = Motion::Profile<+[] {

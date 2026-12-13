@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 RTC, the backup registers of TAMP, and the EXTI line of the RTC alarms, for the host tests (RM0444, the RTC
-// and TAMP sections). It has the CMSIS names of the registers and bits that RTCAdapterG0.h reaches, the LL functions with their
+// and TAMP sections). It has the CMSIS names of the registers and bits that RtcAdapterG0.h reaches, the LL functions with their
 // vendor signatures, and nothing else. The calendar (TR and DR), the prescalers, the calibration, the alarm and wakeup registers and
 // the backup registers hold what the port writes, so a test can read them back. The register and bit names are the vendor's, and their
 // bit positions are the device's. The LL constants that select a mode are the model's own values. LL_RTC_DeInit is modelled as the vendor writes it, and

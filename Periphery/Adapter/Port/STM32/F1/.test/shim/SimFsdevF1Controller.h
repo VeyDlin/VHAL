@@ -1,7 +1,7 @@
 #pragma once
 #include <VHAL.h>
-#include <Adapter/Port/STM32/F1/USBFsdevF1.h>
-#include <Adapter/Port/STM32/F1/USBFsdevF1Limits.h>
+#include <Adapter/Port/STM32/F1/UsbFsdevF1.h>
+#include <Adapter/Port/STM32/F1/UsbFsdevF1Limits.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -24,9 +24,9 @@ enum class SimHandshake : uint8 {
 // clock, and the CAN1 clock that makes the packet memory belong to the CAN.
 struct SimFsdevF1Family {
 	static inline uintptr_t PmaBase = 0;
-	static constexpr uint32 PmaSize = USBFsdevF1Limits::PmaSize;
-	static constexpr uint32 PmaElementStride = USBFsdevF1Limits::PmaElementStride;
-	static constexpr uint8 HardwareEndpointCount = USBFsdevF1Limits::HardwareEndpointCount;
+	static constexpr uint32 PmaSize = UsbFsdevF1Limits::PmaSize;
+	static constexpr uint32 PmaElementStride = UsbFsdevF1Limits::PmaElementStride;
+	static constexpr uint8 HardwareEndpointCount = UsbFsdevF1Limits::HardwareEndpointCount;
 	// Test hook. The USB clock is on by default, and the CAN1 clock off.
 	static inline bool usbClockEnabled = true;
 	static inline bool canClockEnabled = false;
@@ -65,7 +65,7 @@ struct SimFsdevF1Family {
 // SimFsdevF1Family, so every EPnR write is applied with the controller's own rules, and every read shows what the controller
 // shows. The buffer table is read and written by both sides.
 //
-// The packet memory is 512 bytes of halfwords, and the CPU sees halfword k at PmaBase + 4 * k (USBFsdevF1Limits.h). The array holds
+// The packet memory is 512 bytes of halfwords, and the CPU sees halfword k at PmaBase + 4 * k (UsbFsdevF1Limits.h). The array holds
 // the 32-bit words of that layout, and PacketByte() gives the byte of a packet memory offset: byte n is the low byte of halfword
 // n / 2 when n is even, and the high byte when it is odd.
 //
@@ -79,7 +79,7 @@ public:
 	static constexpr uint32 PacketMemorySize = 512;
 
 	// Packet memory, shared with the port through SimFsdevF1Family::PmaBase. Its contents are not reset by the port.
-	alignas(4) uint8 packetMemory[PacketMemorySize / 2U * USBFsdevF1Limits::PmaElementStride] = {};
+	alignas(4) uint8 packetMemory[PacketMemorySize / 2U * UsbFsdevF1Limits::PmaElementStride] = {};
 	// OUT packets the controller ACKed and dropped because their PID was not the expected one.
 	uint32 discardedOutPackets = 0;
 	// Isochronous OUT packets longer than their block. The block takes the first bytes and the rest is not written (see OutToken()).
@@ -106,9 +106,9 @@ public:
 
 private:
 	static constexpr uint32 EndpointRegisterEnd = 4U * EndpointCount;
-	static constexpr uint16 EprMaskToggle = static_cast<uint16>(USBFsdevEpr::DtogRx | USBFsdevEpr::DtogTx | USBFsdevEpr::RxStatus | USBFsdevEpr::TxStatus);
-	static constexpr uint16 EprMaskCtr = static_cast<uint16>(USBFsdevEpr::CtrRx | USBFsdevEpr::CtrTx);
-	static constexpr uint16 EprMaskStatus = static_cast<uint16>(USBFsdevEpr::RxStatus | USBFsdevEpr::TxStatus);
+	static constexpr uint16 EprMaskToggle = static_cast<uint16>(UsbFsdevEpr::DtogRx | UsbFsdevEpr::DtogTx | UsbFsdevEpr::RxStatus | UsbFsdevEpr::TxStatus);
+	static constexpr uint16 EprMaskCtr = static_cast<uint16>(UsbFsdevEpr::CtrRx | UsbFsdevEpr::CtrTx);
+	static constexpr uint16 EprMaskStatus = static_cast<uint16>(UsbFsdevEpr::RxStatus | UsbFsdevEpr::TxStatus);
 
 	// The EPnR values as the hardware holds them. The STAT bits here are the real ones, never the masked read.
 	uint16 epr[EndpointCount] = {};
@@ -158,46 +158,46 @@ public:
 	// The DATA PID the next packet on an address carries: DTOG_TX for IN, DTOG_RX for OUT (true is DATA1). On an isochronous endpoint the same
 	// bit selects the buffer the next packet uses; it is not a PID, and the model asserts none for it.
 	bool GetDataToggle(uint8 address) const {
-		uint8 number = USBEndpoint::Number(address);
-		if (USBEndpoint::IsIn(address)) {
-			return (epr[number] & USBFsdevEpr::DtogTx) != 0;
+		uint8 number = UsbEndpoint::Number(address);
+		if (UsbEndpoint::IsIn(address)) {
+			return (epr[number] & UsbFsdevEpr::DtogTx) != 0;
 		}
 
-		return (epr[number] & USBFsdevEpr::DtogRx) != 0;
+		return (epr[number] & UsbFsdevEpr::DtogRx) != 0;
 	}
 
 
 	// One IN token from the host. The controller sends the packet of the buffer DTOG_TX selects, with that buffer's COUNT: a COUNT of 0 is a
 	// zero-length packet. In double-buffer mode the buffer is DTOG_TX (ADDR_RX for buffer 1). The host always ACKs, so the ACK effects are applied
 	// here: CTR_TX is set, DTOG_TX toggles, and a single-buffered bulk endpoint goes to NAK. packet takes the largest packet the endpoint can, and a longer one is cut to its size (oversizedInPackets). The endpoint can
-	// send (1023 bytes for an isochronous one). The rules for an isochronous endpoint are the isochronous model of USBDeviceAdapter.h, applied
+	// send (1023 bytes for an isochronous one). The rules for an isochronous endpoint are the isochronous model of UsbDeviceAdapter.h, applied
 	// here without the port: the token is always answered, with EP_KIND and SW_BUF ignored, and no PID is returned for it. The token is Ack in
 	// every case but a disabled endpoint, which gives None (no answer at all). A stalled isochronous endpoint cannot occur: the port never stalls one.
 	SimHandshake InToken(uint8 number, std::span<uint8> packet, uint32& length, bool& dataOne) {
 		length = 0;
 		dataOne = false;
 		uint16 value = epr[number];
-		uint16 status = static_cast<uint16>(value & USBFsdevEpr::TxStatus);
-		if (status == USBFsdevEpr::TxStall) {
+		uint16 status = static_cast<uint16>(value & UsbFsdevEpr::TxStatus);
+		if (status == UsbFsdevEpr::TxStall) {
 			return SimHandshake::Stall;
 		}
 
-		if (status == USBFsdevEpr::TxDisabled) {
+		if (status == UsbFsdevEpr::TxDisabled) {
 			return SimHandshake::None;
 		}
 
 		bool doubleBuffer = IsDoubleBuffered(value);
 		bool isochronous = IsIsochronous(value);
 		// The hardware NAKs while the software owns the buffer: DTOG_TX equal to SW_BUF (DTOG_RX) is the buffer conflict. That is a bulk rule.
-		if (!isochronous && (status == USBFsdevEpr::TxNak || (doubleBuffer && IsConflict(value)))) {
+		if (!isochronous && (status == UsbFsdevEpr::TxNak || (doubleBuffer && IsConflict(value)))) {
 			return SimHandshake::Nak;
 		}
 
 		// The buffer is the one DTOG_TX selects. A single-buffered bulk endpoint always uses buffer 0.
-		bool buffer1 = (isochronous || doubleBuffer) && (value & USBFsdevEpr::DtogTx) != 0;
-		uint16 address = ReadBdWord(number, buffer1 ? USBFsdevBuffer::AddrRx : USBFsdevBuffer::AddrTx);
-		uint16 countField = ReadBdWord(number, buffer1 ? USBFsdevBuffer::CountRx : USBFsdevBuffer::CountTx);
-		uint32 count = countField & USBFsdevBuffer::CountMask;
+		bool buffer1 = (isochronous || doubleBuffer) && (value & UsbFsdevEpr::DtogTx) != 0;
+		uint16 address = ReadBdWord(number, buffer1 ? UsbFsdevBuffer::AddrRx : UsbFsdevBuffer::AddrTx);
+		uint16 countField = ReadBdWord(number, buffer1 ? UsbFsdevBuffer::CountRx : UsbFsdevBuffer::CountTx);
+		uint32 count = countField & UsbFsdevBuffer::CountMask;
 		// The copy stops at the end of the span. A packet longer than the span is cut to it and counted, so the caller sees the length it got.
 		std::size_t copied = std::min<std::size_t>(count, packet.size());
 		if (copied != 0) {
@@ -210,13 +210,13 @@ public:
 
 		length = static_cast<uint32>(copied);
 		// No PID is modelled for an isochronous packet, so dataOne stays false there and means nothing.
-		dataOne = !isochronous && (value & USBFsdevEpr::DtogTx) != 0;
-		epr[number] = static_cast<uint16>(epr[number] ^ USBFsdevEpr::DtogTx);
-		epr[number] = static_cast<uint16>(epr[number] | USBFsdevEpr::CtrTx);
+		dataOne = !isochronous && (value & UsbFsdevEpr::DtogTx) != 0;
+		epr[number] = static_cast<uint16>(epr[number] ^ UsbFsdevEpr::DtogTx);
+		epr[number] = static_cast<uint16>(epr[number] | UsbFsdevEpr::CtrTx);
 		// A valid transaction clears SETUP, which the hardware sets only for a SETUP token (RM0008, USB chapter).
-		epr[number] = static_cast<uint16>(epr[number] & ~USBFsdevEpr::Setup);
+		epr[number] = static_cast<uint16>(epr[number] & ~UsbFsdevEpr::Setup);
 		if (!isochronous && !doubleBuffer) {
-			SetStatus(number, USBFsdevEpr::TxStatus, USBFsdevEpr::TxNak);
+			SetStatus(number, UsbFsdevEpr::TxStatus, UsbFsdevEpr::TxNak);
 		}
 
 		return SimHandshake::Ack;
@@ -233,26 +233,26 @@ public:
 	// too large for its block and drops it.
 	SimHandshake OutToken(uint8 number, std::span<const uint8> data, bool dataOne) {
 		uint16 value = epr[number];
-		uint16 status = static_cast<uint16>(value & USBFsdevEpr::RxStatus);
-		if (status == USBFsdevEpr::RxStall) {
+		uint16 status = static_cast<uint16>(value & UsbFsdevEpr::RxStatus);
+		if (status == UsbFsdevEpr::RxStall) {
 			return SimHandshake::Stall;
 		}
 
-		if (status == USBFsdevEpr::RxDisabled) {
+		if (status == UsbFsdevEpr::RxDisabled) {
 			return SimHandshake::None;
 		}
 
 		bool doubleBuffer = IsDoubleBuffered(value);
 		bool isochronous = IsIsochronous(value);
 		// The NAK of a single-buffered endpoint and the buffer conflict of a double-buffered one are bulk rules. An isochronous endpoint has neither.
-		if (!isochronous && (status == USBFsdevEpr::RxNak || (doubleBuffer && IsConflict(value)))) {
+		if (!isochronous && (status == UsbFsdevEpr::RxNak || (doubleBuffer && IsConflict(value)))) {
 			return SimHandshake::Nak;
 		}
 
-		bool buffer0 = (isochronous || doubleBuffer) && (value & USBFsdevEpr::DtogRx) == 0;
-		uint16 address = ReadBdWord(number, buffer0 ? USBFsdevBuffer::AddrTx : USBFsdevBuffer::AddrRx);
-		uint16 countField = ReadBdWord(number, buffer0 ? USBFsdevBuffer::CountTx : USBFsdevBuffer::CountRx);
-		if (!isochronous && dataOne != ((value & USBFsdevEpr::DtogRx) != 0)) {
+		bool buffer0 = (isochronous || doubleBuffer) && (value & UsbFsdevEpr::DtogRx) == 0;
+		uint16 address = ReadBdWord(number, buffer0 ? UsbFsdevBuffer::AddrTx : UsbFsdevBuffer::AddrRx);
+		uint16 countField = ReadBdWord(number, buffer0 ? UsbFsdevBuffer::CountTx : UsbFsdevBuffer::CountRx);
+		if (!isochronous && dataOne != ((value & UsbFsdevEpr::DtogRx) != 0)) {
 			discardedOutPackets++;
 			return SimHandshake::Ack;
 		}
@@ -268,13 +268,13 @@ public:
 		}
 
 		uint16 count = static_cast<uint16>(data.size());
-		WriteBdWord(number, buffer0 ? USBFsdevBuffer::CountTx : USBFsdevBuffer::CountRx, static_cast<uint16>((countField & ~USBFsdevBuffer::CountMask) | count));
-		epr[number] = static_cast<uint16>(epr[number] | USBFsdevEpr::CtrRx);
+		WriteBdWord(number, buffer0 ? UsbFsdevBuffer::CountTx : UsbFsdevBuffer::CountRx, static_cast<uint16>((countField & ~UsbFsdevBuffer::CountMask) | count));
+		epr[number] = static_cast<uint16>(epr[number] | UsbFsdevEpr::CtrRx);
 		// A valid transaction clears SETUP, which the hardware sets only for a SETUP token (RM0008, USB chapter).
-		epr[number] = static_cast<uint16>(epr[number] & ~USBFsdevEpr::Setup);
-		epr[number] = static_cast<uint16>(epr[number] ^ USBFsdevEpr::DtogRx);
+		epr[number] = static_cast<uint16>(epr[number] & ~UsbFsdevEpr::Setup);
+		epr[number] = static_cast<uint16>(epr[number] ^ UsbFsdevEpr::DtogRx);
 		if (!isochronous && !doubleBuffer) {
-			SetStatus(number, USBFsdevEpr::RxStatus, USBFsdevEpr::RxNak);
+			SetStatus(number, UsbFsdevEpr::RxStatus, UsbFsdevEpr::RxNak);
 		}
 
 		return SimHandshake::Ack;
@@ -283,19 +283,19 @@ public:
 
 	// The packet memory offset of the TX buffer of an endpoint number, read from its buffer table entry.
 	uint16 TxBufferAddress(uint8 number) const {
-		return ReadBdWord(number, USBFsdevBuffer::AddrTx);
+		return ReadBdWord(number, UsbFsdevBuffer::AddrTx);
 	}
 
 
 	// The device address the controller answers at (DADDR, RM0008). The port writes it at the status stage of SET_ADDRESS.
 	uint8 DeviceAddress() const {
-		return static_cast<uint8>(daddr & USBFsdevDaddr::AddressMask);
+		return static_cast<uint8>(daddr & UsbFsdevDaddr::AddressMask);
 	}
 
 
 	// True while the controller drives resume signalling (CNTR RESUME). The port sets it in RemoteWakeup() and clears it after its ESOF ticks.
 	bool ResumeSignalling() const {
-		return (cntr & USBFsdevCntr::Resume) != 0;
+		return (cntr & UsbFsdevCntr::Resume) != 0;
 	}
 
 
@@ -303,22 +303,22 @@ public:
 	// and holds both directions at NAK until the software answers (RM0008, USB chapter). The token is always ACKed while the RX side is
 	// enabled, and no answer is given while it is disabled.
 	SimHandshake SetupToken(std::span<const uint8> setup) {
-		if ((epr[0] & USBFsdevEpr::RxStatus) == USBFsdevEpr::RxDisabled) {
+		if ((epr[0] & UsbFsdevEpr::RxStatus) == UsbFsdevEpr::RxDisabled) {
 			return SimHandshake::None;
 		}
 
-		uint16 address = ReadBdWord(0, USBFsdevBuffer::AddrRx);
-		uint16 countField = ReadBdWord(0, USBFsdevBuffer::CountRx);
+		uint16 address = ReadBdWord(0, UsbFsdevBuffer::AddrRx);
+		uint16 countField = ReadBdWord(0, UsbFsdevBuffer::CountRx);
 		WritePacket(address, setup.data(), setup.size());
-		WriteBdWord(0, USBFsdevBuffer::CountRx, static_cast<uint16>((countField & ~USBFsdevBuffer::CountMask) | setup.size()));
-		epr[0] = static_cast<uint16>(epr[0] | USBFsdevEpr::Setup | USBFsdevEpr::CtrRx);
+		WriteBdWord(0, UsbFsdevBuffer::CountRx, static_cast<uint16>((countField & ~UsbFsdevBuffer::CountMask) | setup.size()));
+		epr[0] = static_cast<uint16>(epr[0] | UsbFsdevEpr::Setup | UsbFsdevEpr::CtrRx);
 		// RM0008, USB_EPnR: "if the endpoint is defined as a control one, hardware clears this bit at the reception of a SETUP PID"
 		// (DTOG_RX) and "hardware sets this bit to 1 at the reception of a SETUP PID" (DTOG_TX). The SETUP is DATA0, and its ACK
 		// toggles DTOG_RX, so the next packet in either direction is DATA1 (USB 2.0 section 8.6.4).
-		epr[0] = static_cast<uint16>(epr[0] & ~USBFsdevEpr::DtogRx);
-		epr[0] = static_cast<uint16>(epr[0] | USBFsdevEpr::DtogTx);
-		epr[0] = static_cast<uint16>(epr[0] ^ USBFsdevEpr::DtogRx);
-		SetStatus(0, static_cast<uint16>(USBFsdevEpr::TxStatus | USBFsdevEpr::RxStatus), static_cast<uint16>(USBFsdevEpr::TxNak | USBFsdevEpr::RxNak));
+		epr[0] = static_cast<uint16>(epr[0] & ~UsbFsdevEpr::DtogRx);
+		epr[0] = static_cast<uint16>(epr[0] | UsbFsdevEpr::DtogTx);
+		epr[0] = static_cast<uint16>(epr[0] ^ UsbFsdevEpr::DtogRx);
+		SetStatus(0, static_cast<uint16>(UsbFsdevEpr::TxStatus | UsbFsdevEpr::RxStatus), static_cast<uint16>(UsbFsdevEpr::TxNak | UsbFsdevEpr::RxNak));
 		return SimHandshake::Ack;
 	}
 
@@ -330,23 +330,23 @@ public:
 			return ReadEpr(static_cast<uint8>(offset / 4U));
 		}
 
-		if (offset == USBFsdevRegister::Cntr) {
+		if (offset == UsbFsdevRegister::Cntr) {
 			return cntr;
 		}
 
-		if (offset == USBFsdevRegister::Istr) {
+		if (offset == UsbFsdevRegister::Istr) {
 			return ReadIstr();
 		}
 
-		if (offset == USBFsdevRegister::Daddr) {
+		if (offset == UsbFsdevRegister::Daddr) {
 			return daddr;
 		}
 
-		if (offset == USBFsdevRegister::Btable) {
+		if (offset == UsbFsdevRegister::Btable) {
 			return btable;
 		}
 
-		if (offset == USBFsdevRegister::Fnr) {
+		if (offset == UsbFsdevRegister::Fnr) {
 			return frameNumber;
 		}
 
@@ -363,19 +363,19 @@ public:
 			return;
 		}
 
-		if (offset == USBFsdevRegister::Cntr) {
+		if (offset == UsbFsdevRegister::Cntr) {
 			// FRES set by the port forces the reset of the USB peripheral, on its rising edge (ForceReset()).
-			if ((value & USBFsdevCntr::FRes) != 0 && (cntr & USBFsdevCntr::FRes) == 0) {
+			if ((value & UsbFsdevCntr::FRes) != 0 && (cntr & UsbFsdevCntr::FRes) == 0) {
 				ForceReset();
 			}
 
 			cntr = value;
-		} else if (offset == USBFsdevRegister::Istr) {
+		} else if (offset == UsbFsdevRegister::Istr) {
 			// ISTR flags are cleared by writing 0 and kept by writing 1 (rc_w0).
 			istrFlags = static_cast<uint16>(istrFlags & value);
-		} else if (offset == USBFsdevRegister::Daddr) {
+		} else if (offset == UsbFsdevRegister::Daddr) {
 			daddr = value;
-		} else if (offset == USBFsdevRegister::Btable) {
+		} else if (offset == UsbFsdevRegister::Btable) {
 			btable = value;
 		} else {
 			unknownRegisterAccesses++;
@@ -385,21 +385,21 @@ public:
 
 private:
 	static bool IsDoubleBuffered(uint16 value) {
-		return (value & USBFsdevEpr::Kind) != 0;
+		return (value & UsbFsdevEpr::Kind) != 0;
 	}
 
 
 	// EP_TYPE of the endpoint register. An isochronous endpoint has no handshake and no data toggle PID (USB 2.0 section 5.6.4).
 	static bool IsIsochronous(uint16 value) {
-		return (value & USBFsdevEpr::Type) == USBFsdevEpr::TypeIsochronous;
+		return (value & UsbFsdevEpr::Type) == UsbFsdevEpr::TypeIsochronous;
 	}
 
 
 	// The block of an OUT buffer, from its COUNT_RX field (RM0008, USB chapter): BL_SIZE clear is 2-byte blocks, NUM_BLOCK times 2 bytes;
 	// BL_SIZE set is 32-byte blocks, NUM_BLOCK plus one times 32 bytes. The port writes this field when it opens the endpoint.
 	static uint32 BlockSizeOf(uint16 countField) {
-		uint32 numBlock = (countField >> USBFsdevBuffer::NumBlockShift) & 0x1FU;
-		if ((countField & USBFsdevBuffer::BlockSize32) != 0) {
+		uint32 numBlock = (countField >> UsbFsdevBuffer::NumBlockShift) & 0x1FU;
+		if ((countField & UsbFsdevBuffer::BlockSize32) != 0) {
 			return (numBlock + 1U) * 32U;
 		}
 
@@ -409,7 +409,7 @@ private:
 
 	// A buffer conflict is DTOG_TX equal to SW_BUF (DTOG_RX). RM0008 names the conflict and masks the STAT reads during it.
 	static bool IsConflict(uint16 value) {
-		return ((value & USBFsdevEpr::DtogTx) != 0) == ((value & USBFsdevEpr::DtogRx) != 0);
+		return ((value & UsbFsdevEpr::DtogTx) != 0) == ((value & UsbFsdevEpr::DtogRx) != 0);
 	}
 
 
@@ -419,7 +419,7 @@ private:
 	uint16 ReadEpr(uint8 number) const {
 		uint16 value = epr[number];
 		if (!IsIsochronous(value) && IsDoubleBuffered(value) && IsConflict(value)) {
-			value = static_cast<uint16>((value & ~EprMaskStatus) | USBFsdevEpr::TxNak | USBFsdevEpr::RxNak);
+			value = static_cast<uint16>((value & ~EprMaskStatus) | UsbFsdevEpr::TxNak | UsbFsdevEpr::RxNak);
 		}
 
 		return value;
@@ -436,9 +436,9 @@ private:
 		}
 
 		uint16 stored = epr[number];
-		uint16 stable = static_cast<uint16>(value & USBFsdevEpr::Stable);
+		uint16 stable = static_cast<uint16>(value & UsbFsdevEpr::Stable);
 		uint16 ctr = static_cast<uint16>(stored & value & EprMaskCtr);
-		uint16 setup = static_cast<uint16>(stored & USBFsdevEpr::Setup);
+		uint16 setup = static_cast<uint16>(stored & UsbFsdevEpr::Setup);
 		uint16 toggled = static_cast<uint16>((stored ^ (value & EprMaskToggle)) & EprMaskToggle);
 		epr[number] = static_cast<uint16>(stable | ctr | setup | toggled);
 		if (afterEprWrite != nullptr) {
@@ -456,7 +456,7 @@ private:
 		}
 
 		daddr = 0;
-		istrFlags = static_cast<uint16>(istrFlags | USBFsdevIstr::Reset);
+		istrFlags = static_cast<uint16>(istrFlags | UsbFsdevIstr::Reset);
 	}
 
 
@@ -476,9 +476,9 @@ private:
 				continue;
 			}
 
-			value = static_cast<uint16>(value | USBFsdevIstr::CorrectTransfer | number);
-			if ((epr[number] & USBFsdevEpr::CtrTx) == 0) {
-				value = static_cast<uint16>(value | USBFsdevIstr::Dir);
+			value = static_cast<uint16>(value | UsbFsdevIstr::CorrectTransfer | number);
+			if ((epr[number] & UsbFsdevEpr::CtrTx) == 0) {
+				value = static_cast<uint16>(value | UsbFsdevIstr::Dir);
 			}
 
 			break;
@@ -491,19 +491,19 @@ private:
 	// The buffer table entry of an endpoint: the packet memory offset of a field, which is the table base plus 8 per number.
 	uint16 ReadBdWord(uint8 number, uint32 field) const {
 		uint16 value = 0;
-		ReadPacket(btable + number * USBFsdevBuffer::EntrySize + field, reinterpret_cast<uint8*>(&value), sizeof(value));
+		ReadPacket(btable + number * UsbFsdevBuffer::EntrySize + field, reinterpret_cast<uint8*>(&value), sizeof(value));
 		return value;
 	}
 
 
 	void WriteBdWord(uint8 number, uint32 field, uint16 value) {
-		WritePacket(btable + number * USBFsdevBuffer::EntrySize + field, reinterpret_cast<const uint8*>(&value), sizeof(value));
+		WritePacket(btable + number * UsbFsdevBuffer::EntrySize + field, reinterpret_cast<const uint8*>(&value), sizeof(value));
 	}
 
 
 	// The byte of a packet memory offset, as the CPU sees it: see the class comment.
 	uint8 PacketByte(uint32 offset) const {
-		return packetMemory[(offset / 2U) * USBFsdevF1Limits::PmaElementStride + (offset % 2U)];
+		return packetMemory[(offset / 2U) * UsbFsdevF1Limits::PmaElementStride + (offset % 2U)];
 	}
 
 
@@ -517,7 +517,7 @@ private:
 	void WritePacket(uint32 offset, const uint8* source, std::size_t count) {
 		for (std::size_t index = 0; index < count; ++index) {
 			uint32 byteOffset = offset + static_cast<uint32>(index);
-			packetMemory[(byteOffset / 2U) * USBFsdevF1Limits::PmaElementStride + (byteOffset % 2U)] = source[index];
+			packetMemory[(byteOffset / 2U) * UsbFsdevF1Limits::PmaElementStride + (byteOffset % 2U)] = source[index];
 		}
 	}
 };

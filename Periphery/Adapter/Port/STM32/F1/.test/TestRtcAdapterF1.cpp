@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1RtcSim.h>
-#include <Adapter/Port/STM32/F1/RTCAdapterF1.h>
+#include <Adapter/Port/STM32/F1/RtcAdapterF1.h>
 #include <cstdio>
 
 
@@ -11,7 +11,7 @@
 namespace {
 
 
-using Rtc = RTCAdapterF1;
+using Rtc = RtcAdapterF1;
 using DateTime = Rtc::DateTime;
 using Alarm = Rtc::Alarm;
 using Weekday = Rtc::Weekday;

@@ -1,6 +1,6 @@
 // The requests layer of the bootloader's VUB stack, the wire of its packets: REQUEST, INTERIM and FINAL, the request numbers and tags, the
-// refusal codes and the built-in ping. The C++ side is Protocols/VUB/Requests/Wire.h (the values and the packet layouts) and the requester
-// Protocols/VUB/Requests/Requester.h (the numbering and the handling of a FINAL and an INTERIM). The transfer packets (START, ASK, PART and
+// refusal codes and the built-in ping. The C++ side is Protocols/Vub/Requests/Wire.h (the values and the packet layouts) and the requester
+// Protocols/Vub/Requests/Requester.h (the numbering and the handling of a FINAL and an INTERIM). The transfer packets (START, ASK, PART and
 // END) are in Transfer.ts.
 //
 // A REQUEST is 01 id number(2) tag(1) body, with the upload tail after the body (Wire.h:17, Requester.h:1837 WriteHeader). An INTERIM is

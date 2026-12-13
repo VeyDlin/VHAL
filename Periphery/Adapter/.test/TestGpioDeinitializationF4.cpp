@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include "GpioExtiSim.h"
 #include "GpioExtiShimF4.h"
-#include <Adapter/Port/STM32/F4/GPIOAdapterF4.h>
+#include <Adapter/Port/STM32/F4/GpioAdapterF4.h>
 #include <cstdio>
 
 
@@ -39,12 +39,12 @@ void ResetCase() {
 // The pin is the outcome of AlternateInit(): it stays in alternate mode after the temporary adapter is gone.
 void TestAlternateInitKeepsPinAlternate() {
 	ResetCase();
-	GPIOAdapterF4::AlternateParameters alternate;
+	GpioAdapterF4::AlternateParameters alternate;
 	alternate.port = GPIOA;
 	alternate.pin = 9;
 	alternate.alternate = 7;
 
-	EXPECT(GPIOAdapterF4::AlternateInit(alternate) == ResultStatus::ok);
+	EXPECT(GpioAdapterF4::AlternateInit(alternate) == ResultStatus::ok);
 	EXPECT(simLastInit.Mode == LL_GPIO_MODE_ALTERNATE);
 	EXPECT(simLastInit.Alternate == 7);
 	EXPECT(simLastPinModeWritten != LL_GPIO_MODE_ANALOG);
@@ -55,9 +55,9 @@ void TestAlternateInitKeepsPinAlternate() {
 void TestLocalAdapterLeavesPinConfigured() {
 	ResetCase();
 	{
-		GPIOAdapterF4 gpio(GPIOA, 9);
-		GPIOAdapterF4::Parameters parameters;
-		parameters.mode = GPIOAdapterF4::Mode::Output;
+		GpioAdapterF4 gpio(GPIOA, 9);
+		GpioAdapterF4::Parameters parameters;
+		parameters.mode = GpioAdapterF4::Mode::Output;
 		EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	}
 	EXPECT(simLastInit.Mode == LL_GPIO_MODE_OUTPUT);
@@ -69,9 +69,9 @@ void TestLocalAdapterLeavesPinConfigured() {
 // The call writes only this pin (mask 1 << 9) to analog with no pull, and it does not rewrite the port through LL_GPIO_Init.
 void TestDeinitializationDoesNotRewritePortInit() {
 	ResetCase();
-	GPIOAdapterF4 gpio(GPIOA, 9);
-	GPIOAdapterF4::Parameters parameters;
-	parameters.mode = GPIOAdapterF4::Mode::Output;
+	GpioAdapterF4 gpio(GPIOA, 9);
+	GpioAdapterF4::Parameters parameters;
+	parameters.mode = GpioAdapterF4::Mode::Output;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	int initsBefore = simInitCount;
 
@@ -87,12 +87,12 @@ void TestDeinitializationDoesNotRewritePortInit() {
 // A pin in an interrupt mode whose EXTI line this port owns has its line switched off by the call.
 void TestOwnedExtiLineIsSwitchedOff() {
 	ResetCase();
-	GPIOAdapterF4 gpio(GPIOA, 9);
+	GpioAdapterF4 gpio(GPIOA, 9);
 	gpio.interruptPeripheryInitialization = []() -> ResultStatus {
 		return ResultStatus::ok;
 	};
-	GPIOAdapterF4::Parameters parameters;
-	parameters.mode = GPIOAdapterF4::Mode::InterruptRising;
+	GpioAdapterF4::Parameters parameters;
+	parameters.mode = GpioAdapterF4::Mode::InterruptRising;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(LL_EXTI_IsEnabledIT_0_31(1u << 9) == 1);
 
@@ -104,9 +104,9 @@ void TestOwnedExtiLineIsSwitchedOff() {
 // A line that another port selects keeps its interrupt enable: the call does not touch a line that this port does not own.
 void TestForeignExtiLineIsKept() {
 	ResetCase();
-	GPIOAdapterF4 gpio(GPIOA, 9);
-	GPIOAdapterF4::Parameters parameters;
-	parameters.mode = GPIOAdapterF4::Mode::Output;
+	GpioAdapterF4 gpio(GPIOA, 9);
+	GpioAdapterF4::Parameters parameters;
+	parameters.mode = GpioAdapterF4::Mode::Output;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 
 	simExti.source[9] = static_cast<uint32>(GpioExtiVocabulary::Port::B);

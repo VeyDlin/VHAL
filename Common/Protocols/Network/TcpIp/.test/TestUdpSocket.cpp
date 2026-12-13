@@ -393,7 +393,7 @@ static void BadChecksumIsDroppedAndZeroIsAccepted() {
 // A datagram whose computed checksum is zero goes out as 0xFFFF. The data 45 CE, after the ports, the length 000A and two zero words, makes the
 // one's complement sum 0xFFFF, so the checksum comes out as zero. Worked by hand in the comment of the hello test, with the pseudo-header of A and
 // B and the length 0x000A: the words of the sum are C0A8 + 010A + C0A8 + 0101 + 0011 + 000A + 1388 + 2328 + 000A + 0000 + 45CE, which fold to 0xFFFF.
-static void ComputedZeroChecksumIsSentAsFFFF() {
+static void ComputedZeroChecksumIsSentAsFfff() {
 	simulatedNowMs = 0U;
 	Pair<UdpInterfaceType> pair;
 	AddressBoth(pair);
@@ -600,7 +600,7 @@ int main() {
 	ReceiveTruncatesIntoAShortBuffer();
 	FullQueueDropsAndCounts();
 	BadChecksumIsDroppedAndZeroIsAccepted();
-	ComputedZeroChecksumIsSentAsFFFF();
+	ComputedZeroChecksumIsSentAsFfff();
 	PortUnreachableIsSentByteExactAndRateLimited();
 	PortUnreachableIsNotSentForBroadcast();
 	BroadcastNeedsTheFlagAndGoesWithoutArp();

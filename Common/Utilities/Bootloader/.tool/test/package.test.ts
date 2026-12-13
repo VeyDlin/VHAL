@@ -60,7 +60,7 @@ describe("package encoding", (): void => {
         assert.equal(file[5], 0);
         assert.equal(file[6], 0);
         assert.equal(file[7], 0);
-        assert.equal(JSON.parse(manifestText).cipher, "aes-256-ctr");
+        assert.equal(Json.parse(manifestText).cipher, "aes-256-ctr");
         assert.equal(file.length, 12 + manifestLength + pkg.payload.length);
         assert.deepEqual(Array.from(file.subarray(12 + manifestLength)), Array.from(pkg.payload));
     });

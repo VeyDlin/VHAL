@@ -1,6 +1,6 @@
 # GPTimerAdapter
 
-Abstract adapter for ESP32 General Purpose Timer. Provides a hardware timer with configurable resolution, alarm events, and auto-reload for periodic callbacks. Unlike the generic `TIMAdapter`, this is a simplified interface specific to the ESP-IDF GPTimer peripheral.
+Abstract adapter for ESP32 General Purpose Timer. Provides a hardware timer with configurable resolution, alarm events, and auto-reload for periodic callbacks. Unlike the generic `TimAdapter`, this is a simplified interface specific to the ESP-IDF GPTimer peripheral.
 
 Header: `#include <Adapter/Port/ESP32/Adapter/GPTimerAdapter.h>`
 

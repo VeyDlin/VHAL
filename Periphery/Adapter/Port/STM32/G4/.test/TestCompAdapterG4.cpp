@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4CompSim.h>
-#include <Adapter/Port/STM32/G4/COMPAdapterG4.h>
+#include <Adapter/Port/STM32/G4/CompAdapterG4.h>
 #include <cstdio>
 #include <cstring>
 
@@ -39,9 +39,9 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class CompStateProbe: public COMPAdapterG4 {
+class CompStateProbe: public CompAdapterG4 {
 public:
-	CompStateProbe(COMP_TypeDef *comp): COMPAdapterG4(comp) { }
+	CompStateProbe(COMP_TypeDef *comp): CompAdapterG4(comp) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -49,8 +49,8 @@ public:
 };
 
 
-COMPAdapterG4::Parameters ConfiguredParameters() {
-	COMPAdapterG4::Parameters value;
+CompAdapterG4::Parameters ConfiguredParameters() {
+	CompAdapterG4::Parameters value;
 	return value;
 }
 
@@ -179,12 +179,12 @@ void TestStatusOperationsRefuseWithNoInitAndWriteNothing() {
 
 	EXPECT(comp.Enable() == ResultStatus::noInit);
 	EXPECT(comp.Disable() == ResultStatus::noInit);
-	EXPECT(comp.SetInputPlus(COMPAdapterG4::InputPlusOption(LL_COMP_INPUT_PLUS_IO1)) == ResultStatus::noInit);
-	EXPECT(comp.SetInputMinus(COMPAdapterG4::InputMinusOption(LL_COMP_INPUT_MINUS_VREFINT)) == ResultStatus::noInit);
-	EXPECT(comp.SetInputHysteresis(COMPAdapterG4::InputHysteresisOption(LL_COMP_HYSTERESIS_20MV)) == ResultStatus::noInit);
-	EXPECT(comp.SetOutputPolarity(COMPAdapterG4::OutputPolarity::Inverted) == ResultStatus::noInit);
-	EXPECT(comp.SetOutputBlankingSource(COMPAdapterG4::OutputBlankingSourceOption(LL_COMP_BLANKINGSRC_NONE)) == ResultStatus::noInit);
-	EXPECT(comp.SetTriggerMode(COMPAdapterG4::TriggerMode::InterruptRising) == ResultStatus::noInit);
+	EXPECT(comp.SetInputPlus(CompAdapterG4::InputPlusOption(LL_COMP_INPUT_PLUS_IO1)) == ResultStatus::noInit);
+	EXPECT(comp.SetInputMinus(CompAdapterG4::InputMinusOption(LL_COMP_INPUT_MINUS_VREFINT)) == ResultStatus::noInit);
+	EXPECT(comp.SetInputHysteresis(CompAdapterG4::InputHysteresisOption(LL_COMP_HYSTERESIS_20MV)) == ResultStatus::noInit);
+	EXPECT(comp.SetOutputPolarity(CompAdapterG4::OutputPolarity::Inverted) == ResultStatus::noInit);
+	EXPECT(comp.SetOutputBlankingSource(CompAdapterG4::OutputBlankingSourceOption(LL_COMP_BLANKINGSRC_NONE)) == ResultStatus::noInit);
+	EXPECT(comp.SetTriggerMode(CompAdapterG4::TriggerMode::InterruptRising) == ResultStatus::noInit);
 
 	EXPECT(std::memcmp(&simComp1, &before, sizeof(COMP_TypeDef)) == 0);
 	EXPECT(simExti.interrupt[0] == extiBefore.interrupt[0] && simExti.event[0] == extiBefore.event[0]);
@@ -200,14 +200,14 @@ void TestSetParametersAfterDeinitializationWorksAgain() {
 	EXPECT(comp.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 	EXPECT(comp.Deinitialization() == ResultStatus::ok);
 
-	COMPAdapterG4::Parameters again = ConfiguredParameters();
-	again.triggerMode = COMPAdapterG4::TriggerMode::InterruptRising;
+	CompAdapterG4::Parameters again = ConfiguredParameters();
+	again.triggerMode = CompAdapterG4::TriggerMode::InterruptRising;
 	EXPECT(comp.SetParameters(again) == ResultStatus::ok);
 	EXPECT(comp.State() == IAdapter::PeripheryState::initialized);
 	EXPECT((simComp1.CSR & COMP_CSR_EN) != 0);
 	EXPECT((simExti.interrupt[0] & LL_EXTI_LINE_21) != 0);
-	EXPECT(comp.SetInputMinus(COMPAdapterG4::InputMinusOption(LL_COMP_INPUT_MINUS_VREFINT)) == ResultStatus::ok);
-	EXPECT(comp.SetTriggerMode(COMPAdapterG4::TriggerMode::None) == ResultStatus::ok);
+	EXPECT(comp.SetInputMinus(CompAdapterG4::InputMinusOption(LL_COMP_INPUT_MINUS_VREFINT)) == ResultStatus::ok);
+	EXPECT(comp.SetTriggerMode(CompAdapterG4::TriggerMode::None) == ResultStatus::ok);
 	EXPECT((simExti.interrupt[0] & LL_EXTI_LINE_21) == 0);
 }
 

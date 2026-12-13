@@ -1,10 +1,10 @@
 // expect: Smith: NominalDelay needs 1 to MaxDelay steps
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 
 
-using PidController = PID::Controller<+[] {
-	return PID::Builder<float>()
+using PidController = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
 }>;

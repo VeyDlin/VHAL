@@ -3,35 +3,35 @@
 // prints its text and its data and bss, which is the RAM the adapter takes.
 #include <VHALConfig.h>
 #include <Adapter/Port/STM32/Platform.h>
-#include <Adapter/Port/STM32/F1/ADCAdapterF1.h>
+#include <Adapter/Port/STM32/F1/AdcAdapterF1.h>
 
 
 namespace {
 
 
-ADCAdapterF1 adc(ADC1);
+AdcAdapterF1 adc(ADC1);
 
 
 }
 
 
 ResultStatus SizeAdcF1Probe() {
-	ADCAdapterF1::Parameters parameters;
-	parameters.scanMode = ADCAdapterF1::ScanMode::Enable;
-	parameters.dataAlignment = ADCAdapterF1::DataAlignment::Right;
+	AdcAdapterF1::Parameters parameters;
+	parameters.scanMode = AdcAdapterF1::ScanMode::Enable;
+	parameters.dataAlignment = AdcAdapterF1::DataAlignment::Right;
 	ResultStatus status = adc.SetParameters(parameters);
 
-	ADCAdapterF1::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF1::TriggerSource::Software;
+	AdcAdapterF1::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF1::TriggerSource::Software;
 	status = adc.ConfigRegularGroup(regular, { { 3, 1000 }, { 5, 0 } });
 
-	ADCAdapterF1::InjectedParameters injected;
-	injected.triggerSource = ADCAdapterF1::InjectedTriggerSource::Software;
+	AdcAdapterF1::InjectedParameters injected;
+	injected.triggerSource = AdcAdapterF1::InjectedTriggerSource::Software;
 	status = adc.ConfigInjectedGroup(injected, { { 2, 0 } });
 
 	status = adc.Calibration();
 
-	ADCAdapterF1::WatchdogParameters watchdog;
+	AdcAdapterF1::WatchdogParameters watchdog;
 	watchdog.channel = 5;
 	watchdog.low = 100;
 	watchdog.high = 3000;

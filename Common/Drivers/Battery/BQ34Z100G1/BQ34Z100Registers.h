@@ -34,7 +34,7 @@ struct BQ34Z100Registers {
         static constexpr uint8 LearnedStatus          = 0x63; // 1 byte
         static constexpr uint8 DoDAtEoC               = 0x64; // 16-bit
         static constexpr uint8 QStart                 = 0x66; // 16-bit
-        static constexpr uint8 TrueFCC                = 0x6A; // 16-bit
+        static constexpr uint8 TrueFcc                = 0x6A; // 16-bit
         static constexpr uint8 StateTime              = 0x6C; // 16-bit
         static constexpr uint8 QMaxPassedQ            = 0x6E; // 16-bit
         static constexpr uint8 DoD0                   = 0x70; // 16-bit

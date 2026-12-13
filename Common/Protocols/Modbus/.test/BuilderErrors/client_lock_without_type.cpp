@@ -1,7 +1,7 @@
 // expect: Lock() in the builder needs a lock type
 #include "../ScriptedLink.h"
 #include <Protocols/Modbus/ModbusClient.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
 
 
 using Plc = ModbusClient<ScriptedLink, RtuFramer, +[] {

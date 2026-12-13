@@ -1,5 +1,5 @@
 #pragma once
-// Desktop stand-in for the ESP-IDF SPI master driver API that SPIAdapterESP.h calls. It models the chip-select rules of
+// Desktop stand-in for the ESP-IDF SPI master driver API that SpiAdapterESP.h calls. It models the chip-select rules of
 // ESP-IDF 5.5.2 and records every transaction and every chip-select window. Each rule cites the ESP-IDF source. A transaction
 // runs when it is queued, because a host test has no interrupt context; the result queues keep the driver's order. The model
 // assumes one device is selected per host and that a transaction always finishes before the next one is placed.

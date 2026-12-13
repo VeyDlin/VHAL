@@ -1,9 +1,9 @@
-#include <BSP.h>
+#include <Bsp.h>
 #include <DemoNor/DemoNor.h>
 
 
 int main(void) {
-	ResultStatus status = BSP::Init();
+	ResultStatus status = Bsp::Init();
 	if (status != ResultStatus::ok) {
 		// The clock did not start. The board stays here, so the RTT channel shows nothing and the fault is a stop in the debugger.
 		while (true) {}

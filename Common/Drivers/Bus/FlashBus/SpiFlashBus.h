@@ -10,7 +10,7 @@
 
 
 // An adapter that can set its clock: ClockHz reports the clock it runs at (zero when unknown), and SetClock sets the fastest clock at
-// or below a limit and returns the clock it set. Every SPIAdapter of the port has both.
+// or below a limit and returns the clock it set. Every SpiAdapter of the port has both.
 template<typename Adapter>
 concept SpiClockAdapter = requires(Adapter& spi, uint32 hz) {
 	{ spi.ClockHz() } -> std::convertible_to<uint32>;
@@ -29,7 +29,7 @@ concept WindowDmaAdapter = requires(Adapter& spi, uint8* transmit, uint8* receiv
 };
 
 
-// The plain SPI memory bus over an SPI adapter. Adapter is an SPIAdapter<...> of the port, or any class with Continuous, WriteArray
+// The plain SPI memory bus over an SPI adapter. Adapter is an SpiAdapter<...> of the port, or any class with Continuous, WriteArray
 // and ReadArray. The adapter holds the chip select of its one chip, so each transaction is one chip-select window: the command
 // bytes (opcode, address, mode bytes and dummy clocks), then the data.
 //
@@ -42,7 +42,7 @@ concept WindowDmaAdapter = requires(Adapter& spi, uint8* transmit, uint8* receiv
 // The clock checked against the limit is the one the adapter reports it set. A limit the adapter cannot reach (its clock stays above
 // the limit), a bus clock that is not known, and an adapter with no clock setter each return notSupported before a byte is sent.
 //
-//   SpiFlashBus<SPIAdapterF4> bus(spi1);
+//   SpiFlashBus<SpiAdapterF4> bus(spi1);
 template<typename Adapter>
 class SpiFlashBus : public IFlashBus {
 private:

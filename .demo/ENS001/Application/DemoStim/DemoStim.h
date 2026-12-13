@@ -1,5 +1,5 @@
 #pragma once
-#include <BSP.h>
+#include <Bsp.h>
 #include "Modes/StimMode.h"
 
 

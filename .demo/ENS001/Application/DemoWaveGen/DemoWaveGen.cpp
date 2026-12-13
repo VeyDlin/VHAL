@@ -11,7 +11,7 @@ static void LoadSineWaveform() {
 	for (uint8 i = 0; i < waveformSize; i++) {
 		iq16 angle = twoPi * i / static_cast<int>(waveformSize);
 		uint8 value = static_cast<uint8>((sin(angle) + iq16(1)) * 127);
-		BSP::waveGen.WriteWaveformPoint(i, value);
+		Bsp::waveGen.WriteWaveformPoint(i, value);
 	}
 }
 
@@ -19,7 +19,7 @@ static void LoadSineWaveform() {
 void Run() {
 	LoadSineWaveform();
 
-	BSP::waveGen.SetParameters({
+	Bsp::waveGen.SetParameters({
 		.config = WaveGeneratorAdapter001::Config::ContinueRepeat,
 		.halfWavePeriod = 1000,
 		.negHalfWavePeriod = 1000,
@@ -29,10 +29,10 @@ void Run() {
 
 	// Cycle: 2s stimulation, 1s pause
 	while (true) {
-		BSP::waveGen.Start();
+		Bsp::waveGen.Start();
 		System::DelayMs(2000);
 		
-		BSP::waveGen.Stop();
+		Bsp::waveGen.Stop();
 		System::DelayMs(1000);
 	}
 }

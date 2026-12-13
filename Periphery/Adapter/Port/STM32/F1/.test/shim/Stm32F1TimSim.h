@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the F1 timers for the host tests. It has the LL functions, constants and register bits that
-// TIMAdapterF1.h reaches, and nothing else. The bit positions are the CMSIS ones of the F1 device header, and the LL constants
+// TimAdapterF1.h reaches, and nothing else. The bit positions are the CMSIS ones of the F1 device header, and the LL constants
 // keep the F1 encoding of the input-capture fields: the active input, prescaler and filter values sit 16 bits up.
 //
 // The model follows the F1 vendor rules the adapter depends on. LL_TIM_IC_SetPolarity masks CCxP and CCxNP together, as the

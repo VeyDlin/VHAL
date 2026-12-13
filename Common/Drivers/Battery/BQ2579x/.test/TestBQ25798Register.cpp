@@ -9,7 +9,7 @@ namespace {
 
 
 // A fake I2C bus: a read returns the bytes the device holds, and each write is recorded with its address.
-class FakeI2C : public AI2C {
+class FakeI2c : public AI2C {
 public:
 	struct Transfer {
 		uint8 device = 0;
@@ -47,7 +47,7 @@ public:
 
 // A 16-bit register is big-endian on the bus: the high byte is sent first.
 void CheckRead16() {
-	FakeI2C bus;
+	FakeI2c bus;
 	bus.deviceBytes = { 0x12, 0x34 };
 	BQ25798 driver(bus);
 
@@ -59,13 +59,13 @@ void CheckRead16() {
 
 
 void CheckWrite16() {
-	FakeI2C bus;
+	FakeI2c bus;
 	BQ25798 driver(bus);
 
 	VHAL_CHECK(driver.WriteRegister16(0x10, 0xABCD) == ResultStatus::ok);
 	VHAL_CHECK_EQ(bus.writes.size(), 1);
 	if (bus.writes.size() == 1) {
-		const FakeI2C::Transfer& transfer = bus.writes[0];
+		const FakeI2c::Transfer& transfer = bus.writes[0];
 		VHAL_CHECK_EQ(transfer.device, DeviceInfo::SlaveAddress);
 		VHAL_CHECK_EQ(transfer.address, 0x10);
 		VHAL_CHECK_EQ(transfer.data.size(), 2);

@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0UsartSim.h>
-#include <Adapter/Port/STM32/G0/UARTAdapterG0.h>
+#include <Adapter/Port/STM32/G0/UartAdapterG0.h>
 #include <cstdio>
 
 
@@ -50,9 +50,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class UartProbeG0 : public UARTAdapterG0 {
+class UartProbeG0 : public UartAdapterG0 {
 public:
-	UartProbeG0(USART_TypeDef *uart): UARTAdapterG0(uart) { }
+	UartProbeG0(USART_TypeDef *uart): UartAdapterG0(uart) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -62,7 +62,7 @@ public:
 
 // A running port: the default parameters, with the receive interrupt on for the continuous receive case.
 void StartPort(UartProbeG0 &uart) {
-	UARTAdapterG0::Parameters parameters;
+	UartAdapterG0::Parameters parameters;
 	EXPECT(uart.SetParameters(parameters) == ResultStatus::ok);
 }
 
@@ -192,20 +192,20 @@ void TestUsartDeinitializationDoesNotCallTheLpuartReset() {
 void TestDestructorTurnsOffOnlyAnInitializedUsart() {
 	ResetCase();
 	{
-		UARTAdapterG0 neverInitialized(USART1);
+		UartAdapterG0 neverInitialized(USART1);
 	}
 	EXPECT(simDeInitCalls.empty());
 
 	{
-		UARTAdapterG0 initialized(USART1);
-		UARTAdapterG0::Parameters parameters;
+		UartAdapterG0 initialized(USART1);
+		UartAdapterG0::Parameters parameters;
 		EXPECT(initialized.SetParameters(parameters) == ResultStatus::ok);
 	}
 	EXPECT_EQ(simDeInitCalls.size(), 1);
 
 	{
-		UARTAdapterG0 deinitialized(USART1);
-		UARTAdapterG0::Parameters parameters;
+		UartAdapterG0 deinitialized(USART1);
+		UartAdapterG0::Parameters parameters;
 		EXPECT(deinitialized.SetParameters(parameters) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 	}

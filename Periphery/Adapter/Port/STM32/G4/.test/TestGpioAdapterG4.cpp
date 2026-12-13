@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4GpioSim.h>
-#include <Adapter/Port/STM32/G4/GPIOAdapterG4.h>
+#include <Adapter/Port/STM32/G4/GpioAdapterG4.h>
 #include <cstdio>
 
 
@@ -36,9 +36,9 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 
 
 // The state is readable by a derived class only: the tests read it through this probe.
-class GpioStateProbe: public GPIOAdapterG4 {
+class GpioStateProbe: public GpioAdapterG4 {
 public:
-	GpioStateProbe(GPIO_TypeDef *gpioPort, uint8 gpioPin): GPIOAdapterG4(gpioPort, gpioPin) { }
+	GpioStateProbe(GPIO_TypeDef *gpioPort, uint8 gpioPin): GpioAdapterG4(gpioPort, gpioPin) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -53,11 +53,11 @@ void ResetSimulation() {
 }
 
 
-GPIOAdapterG4::Parameters OutputWithPullUp() {
-	GPIOAdapterG4::Parameters parameters;
-	parameters.mode = GPIOAdapterG4::Mode::Output;
-	parameters.pull = GPIOAdapterG4::Pull::Up;
-	parameters.speed = GPIOAdapterG4::Speed::High;
+GpioAdapterG4::Parameters OutputWithPullUp() {
+	GpioAdapterG4::Parameters parameters;
+	parameters.mode = GpioAdapterG4::Mode::Output;
+	parameters.pull = GpioAdapterG4::Pull::Up;
+	parameters.speed = GpioAdapterG4::Speed::High;
 	return parameters;
 }
 
@@ -84,8 +84,8 @@ void TestInterruptLineMaskedWhenOwned() {
 	ResetSimulation();
 	GpioStateProbe pin(GPIOA, 3);
 	pin.interruptPeripheryInitialization = [] () -> ResultStatus { return ResultStatus::ok; };
-	GPIOAdapterG4::Parameters parameters;
-	parameters.mode = GPIOAdapterG4::Mode::InterruptRising;
+	GpioAdapterG4::Parameters parameters;
+	parameters.mode = GpioAdapterG4::Mode::InterruptRising;
 	EXPECT(pin.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(simExti.imr & (1U << 3));
 	EXPECT_EQ(simExti.source[3], LL_SYSCFG_EXTI_PORTA);
@@ -161,7 +161,7 @@ void TestHookOrderAndFailingHooks() {
 // keeps the mode the helper gave it.
 void TestAlternateInitLeavesPinInAlternateMode() {
 	ResetSimulation();
-	EXPECT(GPIOAdapterG4::AlternateInit({ GPIOA, 5, 7, GPIOAdapterG4::Pull::None, GPIOAdapterG4::Speed::Low }) == ResultStatus::ok);
+	EXPECT(GpioAdapterG4::AlternateInit({ GPIOA, 5, 7, GpioAdapterG4::Pull::None, GpioAdapterG4::Speed::Low }) == ResultStatus::ok);
 	EXPECT_EQ(simInitMode, LL_GPIO_MODE_ALTERNATE);
 	EXPECT(simPinCalls.empty());
 }
@@ -169,7 +169,7 @@ void TestAlternateInitLeavesPinInAlternateMode() {
 
 void TestAnalogInitLeavesPinAsConfigured() {
 	ResetSimulation();
-	EXPECT(GPIOAdapterG4::AnalogInit({ GPIOA, 5, GPIOAdapterG4::Pull::None }) == ResultStatus::ok);
+	EXPECT(GpioAdapterG4::AnalogInit({ GPIOA, 5, GpioAdapterG4::Pull::None }) == ResultStatus::ok);
 	EXPECT_EQ(simInitMode, LL_GPIO_MODE_ANALOG);
 	EXPECT(simPinCalls.empty());
 }
@@ -179,7 +179,7 @@ void TestAnalogInitLeavesPinAsConfigured() {
 void TestLocalAdapterLeavesPinConfigured() {
 	ResetSimulation();
 	{
-		GPIOAdapterG4 pin(GPIOA, 5);
+		GpioAdapterG4 pin(GPIOA, 5);
 		EXPECT(pin.SetParameters(OutputWithPullUp()) == ResultStatus::ok);
 		simPinCalls.clear();
 	}

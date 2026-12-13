@@ -40,7 +40,7 @@ void ZeroCountRejectedBySetter() {
 
 
 void ZeroCountActionRejectedByCore() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	Buttons::Action zero(Buttons::Action::ClickType::Short, 0);
@@ -59,9 +59,9 @@ void ZeroCountActionRejectedByCore() {
 
 
 void ClickAddButtonBeyondCapacity() {
-	AGPIO pin1(1, true);
-	AGPIO pin2(2, true);
-	AGPIO pin3(3, true);
+	AGpio pin1(1, true);
+	AGpio pin2(2, true);
+	AGpio pin3(3, true);
 	Buttons::Button button1(pin1);
 	Buttons::Button button2(pin2);
 	Buttons::Button button3(pin3);
@@ -82,7 +82,7 @@ void ClickAddButtonBeyondCapacity() {
 
 
 void ClickConstructorOverflowRejectedByCore() {
-	AGPIO pins[5] = { AGPIO(1, true), AGPIO(2, true), AGPIO(3, true), AGPIO(4, true), AGPIO(5, true) };
+	AGpio pins[5] = { AGpio(1, true), AGpio(2, true), AGpio(3, true), AGpio(4, true), AGpio(5, true) };
 	Buttons::Button b1(pins[0]);
 	Buttons::Button b2(pins[1]);
 	Buttons::Button b3(pins[2]);
@@ -106,7 +106,7 @@ void ClickConstructorOverflowRejectedByCore() {
 
 
 void EventAddStepBeyondCapacity() {
-	AGPIO pin(1, true);
+	AGpio pin(1, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	Buttons::EventDefault event(Buttons::MakeClickAction(click, ShortOnce()));
@@ -127,7 +127,7 @@ void EventAddStepBeyondCapacity() {
 
 
 void EventConstructorOverflowRejectedByCore() {
-	AGPIO pin(1, true);
+	AGpio pin(1, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	Buttons::EventDefault nine({
@@ -151,7 +151,7 @@ void EventConstructorOverflowRejectedByCore() {
 
 
 void EventWhileHoldingLimitAllOrNothing() {
-	AGPIO pins[5] = { AGPIO(1, true), AGPIO(2, true), AGPIO(3, true), AGPIO(4, true), AGPIO(5, true) };
+	AGpio pins[5] = { AGpio(1, true), AGpio(2, true), AGpio(3, true), AGpio(4, true), AGpio(5, true) };
 	Buttons::Button b1(pins[0]);
 	Buttons::Button b2(pins[1]);
 	Buttons::Button b3(pins[2]);
@@ -171,7 +171,7 @@ void EventWhileHoldingLimitAllOrNothing() {
 
 
 void ClickActionHoldOverflowRejectedByCore() {
-	AGPIO pins[5] = { AGPIO(1, true), AGPIO(2, true), AGPIO(3, true), AGPIO(4, true), AGPIO(5, true) };
+	AGpio pins[5] = { AGpio(1, true), AGpio(2, true), AGpio(3, true), AGpio(4, true), AGpio(5, true) };
 	Buttons::Button b1(pins[0]);
 	Buttons::Button b2(pins[1]);
 	Buttons::Button b3(pins[2]);
@@ -200,7 +200,7 @@ void ClickActionHoldOverflowRejectedByCore() {
 
 
 void CoreAddEventRejectsWhenEventListFull() {
-	AGPIO pin(1, true);
+	AGpio pin(1, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	Buttons::EventDefault first(Buttons::MakeClickAction(click, ShortOnce()));
@@ -216,7 +216,7 @@ void CoreAddEventRejectsWhenEventListFull() {
 
 
 void CoreRegisterClickRejectsWhenClickListFull() {
-	AGPIO pins[3] = { AGPIO(1, true), AGPIO(2, true), AGPIO(3, true) };
+	AGpio pins[3] = { AGpio(1, true), AGpio(2, true), AGpio(3, true) };
 	Buttons::Button b1(pins[0]);
 	Buttons::Button b2(pins[1]);
 	Buttons::Button b3(pins[2]);
@@ -238,10 +238,10 @@ void CoreRegisterClickRejectsWhenClickListFull() {
 
 
 void CoreRejectsWhenButtonListFull() {
-	std::vector<std::unique_ptr<AGPIO>> pins;
+	std::vector<std::unique_ptr<AGpio>> pins;
 	std::vector<std::unique_ptr<Buttons::Button>> buttons;
 	for (int i = 0; i < 33; i++) {
-		pins.push_back(std::make_unique<AGPIO>(uint8(i + 1), true));
+		pins.push_back(std::make_unique<AGpio>(uint8(i + 1), true));
 		buttons.push_back(std::make_unique<Buttons::Button>(*pins.back()));
 	}
 
@@ -272,11 +272,11 @@ void CoreRejectsWhenButtonListFull() {
 
 void CoreProcessEventsUpdatesEveryClickAtMaximumLoad() {
 	// MaxEvents 1, MaxClicks 2: the dedupe bound is 2 + 1 * 8 = 10 clicks, which is exactly what is used here.
-	std::vector<std::unique_ptr<AGPIO>> pins;
+	std::vector<std::unique_ptr<AGpio>> pins;
 	std::vector<std::unique_ptr<Buttons::Button>> buttons;
 	std::vector<std::unique_ptr<Buttons::ClickDefault>> clicks;
 	for (int i = 0; i < 10; i++) {
-		pins.push_back(std::make_unique<AGPIO>(uint8(i + 1), true));
+		pins.push_back(std::make_unique<AGpio>(uint8(i + 1), true));
 		buttons.push_back(std::make_unique<Buttons::Button>(*pins.back()));
 		clicks.push_back(std::make_unique<Buttons::ClickDefault>(*buttons.back()));
 	}
@@ -299,7 +299,7 @@ void CoreProcessEventsUpdatesEveryClickAtMaximumLoad() {
 	VHAL_CHECK(core.RegisterClick(*clicks[9]));
 	core.EnableAll();
 
-	for (std::unique_ptr<AGPIO>& pin : pins) {
+	for (std::unique_ptr<AGpio>& pin : pins) {
 		pin->SetRawLevel(false);  // every active-low button pressed
 	}
 	bool allUpdated = true;

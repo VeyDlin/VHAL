@@ -398,7 +398,7 @@ private:
         len += NumberToString(&timeBuffer[len], 4, seconds, Format::Dec);
 
         // Milliseconds (if requested)
-        if (format == TimestampManipulator::Format::HMSM || format == TimestampManipulator::Format::Auto) {
+        if (format == TimestampManipulator::Format::Hmsm || format == TimestampManipulator::Format::Auto) {
             timeBuffer[len++] = ':';
             if (ms < 100) timeBuffer[len++] = '0';
             if (ms < 10) timeBuffer[len++] = '0';

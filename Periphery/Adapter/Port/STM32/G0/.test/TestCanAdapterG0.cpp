@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0FdcanSim.h>
-#include <Adapter/Port/STM32/G0/CANAdapterG0.h>
+#include <Adapter/Port/STM32/G0/CanAdapterG0.h>
 #include <cstdio>
 #include <vector>
 
@@ -51,9 +51,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps, which the public API does not show.
-class CanProbe : public CANAdapterG0 {
+class CanProbe : public CanAdapterG0 {
 public:
-	CanProbe(): CANAdapterG0(FDCAN1, BusClockHz) { }
+	CanProbe(): CanAdapterG0(FDCAN1, BusClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -63,7 +63,7 @@ public:
 
 // A configured controller: the default parameters, which SetParameters() applies and leaves the controller stopped.
 void StartCan(CanProbe &can) {
-	CANAdapterG0::Parameters parameters;
+	CanAdapterG0::Parameters parameters;
 	EXPECT(can.SetParameters(parameters) == ResultStatus::ok);
 }
 
@@ -165,8 +165,8 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 	EXPECT(can.Deinitialization() == ResultStatus::ok);
 	FDCAN_GlobalTypeDef after = simFdcan1;
 
-	CANAdapterG0::Frame frame;
-	CANAdapterG0::Filter filter;
+	CanAdapterG0::Frame frame;
+	CanAdapterG0::Filter filter;
 	EXPECT(can.Start() == ResultStatus::noInit);
 	EXPECT(can.Stop() == ResultStatus::noInit);
 	EXPECT(can.SetFilter(0, filter) == ResultStatus::noInit);
@@ -202,13 +202,13 @@ void TestStoppedClockRefusesWithoutChange() {
 void TestDestructorTurnsOffOnlyAnInitializedController() {
 	ResetCase();
 	{
-		CANAdapterG0 neverInitialized(FDCAN1, BusClockHz);
+		CanAdapterG0 neverInitialized(FDCAN1, BusClockHz);
 	}
 	EXPECT_EQ(simFdcan1.CCCR, 0);
 
 	{
-		CANAdapterG0 initialized(FDCAN1, BusClockHz);
-		CANAdapterG0::Parameters parameters;
+		CanAdapterG0 initialized(FDCAN1, BusClockHz);
+		CanAdapterG0::Parameters parameters;
 		EXPECT(initialized.SetParameters(parameters) == ResultStatus::ok);
 	}
 	EXPECT(simFdcan1.CCCR & FDCAN_CCCR_INIT);
@@ -217,8 +217,8 @@ void TestDestructorTurnsOffOnlyAnInitializedController() {
 	ResetCase();
 	int afterHookCalls = 0;
 	{
-		CANAdapterG0 deinitialized(FDCAN1, BusClockHz);
-		CANAdapterG0::Parameters parameters;
+		CanAdapterG0 deinitialized(FDCAN1, BusClockHz);
+		CanAdapterG0::Parameters parameters;
 		deinitialized.SetParameters(parameters);
 		deinitialized.afterPeripheryDeinitialization = [&]() -> ResultStatus {
 			afterHookCalls++;

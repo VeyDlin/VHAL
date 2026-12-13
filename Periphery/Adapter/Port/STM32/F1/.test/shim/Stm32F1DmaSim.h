@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the DMA controllers of the STM32F1 for the host tests. It has the channel registers of RM0008 section 13.4
-// (CCR, CNDTR, CPAR and CMAR per channel), the ISR and IFCR registers, and the LL functions and constants that DMAAdapterF1.h
+// (CCR, CNDTR, CPAR and CMAR per channel), the ISR and IFCR registers, and the LL functions and constants that DmaAdapterF1.h
 // reaches, and nothing else. The names and signatures are those of the F1 LL and CMSIS headers.
 //
 // The model does not move data: a test sets the flags that the hardware would set and reads back what the adapter programmed.

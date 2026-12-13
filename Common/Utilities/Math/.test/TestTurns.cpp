@@ -1,4 +1,4 @@
-#include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/Foc/LoopState.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Turns.h>
 #include <VhalCheck.h>
@@ -31,7 +31,7 @@ int main() {
 	CheckWrap<iq24>();
 
 	// The FOC name refers to the same function.
-	VHAL_CHECK(FOC::WrapTurns(0.75f) == -0.25f);
+	VHAL_CHECK(Foc::WrapTurns(0.75f) == -0.25f);
 
 	return VhalCheck::Finish("TestTurns");
 }

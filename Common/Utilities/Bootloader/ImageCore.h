@@ -3,7 +3,7 @@
 #include <Utilities/Callback/Function.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Time/Ticks.h>
-#include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
+#include <Utilities/Checksum/Crc/Preset/Crc32IsoHdlc.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -448,7 +448,7 @@ public:
                 return BootloaderStatus::ChecksumMismatch;
             }
 
-            std::optional<uint32> actualCrc = CalculateFirmwareCRC32(bytesWritten);
+            std::optional<uint32> actualCrc = CalculateFirmwareCrc32(bytesWritten);
             if (!actualCrc.has_value() || *actualCrc != expected->crc32) {
                 return BootloaderStatus::ChecksumMismatch;
             }
@@ -754,7 +754,7 @@ protected:
 
         // The size range check above also rejects an erased header (size 0xFFFFFFFF)
         // CRC32 is the integrity check; CRC value 0 is a valid CRC
-        std::optional<uint32> calculatedCrc = CalculateFirmwareCRC32(header.size);
+        std::optional<uint32> calculatedCrc = CalculateFirmwareCrc32(header.size);
         if (!calculatedCrc.has_value()) {
             return false;  // Read or range error while calculating the CRC
         }
@@ -773,7 +773,7 @@ protected:
         }
 
         // CRC of the image as it is in flash, over the size written in this session
-        std::optional<uint32> crc = CalculateFirmwareCRC32(bytesWritten);
+        std::optional<uint32> crc = CalculateFirmwareCrc32(bytesWritten);
         if (!crc.has_value()) {
             return ResultStatus::error;  // Read or range error
         }
@@ -807,7 +807,7 @@ protected:
 
     // CRC32 of the first 'size' bytes of the firmware in flash.
     // Returns std::nullopt on a size or read error; CRC value 0 is a valid result
-    std::optional<uint32> CalculateFirmwareCRC32(uint32 size) const {
+    std::optional<uint32> CalculateFirmwareCrc32(uint32 size) const {
         if (size == 0) {
             return std::nullopt;
         }

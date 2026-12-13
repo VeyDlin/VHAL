@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/VUB/Requests/Transfer.h>
+#include <Protocols/Vub/Requests/Transfer.h>
 #include <Utilities/Bootloader/ImageCore.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -21,7 +21,7 @@ namespace VubBootloader {
 
 
 template<typename Core>
-class ImageSink : public VUB::ISink {
+class ImageSink : public Vub::ISink {
 public:
 	using BootloaderStatus = typename Core::BootloaderStatus;
 

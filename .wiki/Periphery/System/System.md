@@ -45,8 +45,8 @@ System::DelayUs(100);  // microsecond delay (DWT-based on ARM)
 ```cpp
 // Set up in Application init:
 System::rtosDelayMsHandle = [](auto delay) {
-    if (OS::RTOS::IsSchedulerRun()) {
-        OS::RTOS::Sleep(std::chrono::milliseconds(delay));
+    if (OS::Rtos::IsSchedulerRun()) {
+        OS::Rtos::Sleep(std::chrono::milliseconds(delay));
         return true;
     }
     return false;
@@ -128,7 +128,7 @@ When `VHAL_SYSTEM_CONSOLE` is defined, `System` provides a `Console` instance an
 
 ```cpp
 System::SetWriteHandler([](const char* str, size_t size) {
-    BSP::consoleSerial.WriteArray((uint8*)str, size);
+    Bsp::consoleSerial.WriteArray((uint8*)str, size);
 });
 
 // Now printf works:

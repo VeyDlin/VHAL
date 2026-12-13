@@ -32,4 +32,4 @@ vhal_fail(
 vhal_size(size/Size.cmake)
 
 # The page of the log is compiled by the NOR folder's snippet check, which takes any folder of .wiki.
-vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/FlashLog)
+vhal_check(../../Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/FlashLog)

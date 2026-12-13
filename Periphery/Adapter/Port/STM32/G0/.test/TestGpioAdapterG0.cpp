@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0GpioSim.h>
-#include <Adapter/Port/STM32/G0/GPIOAdapterG0.h>
+#include <Adapter/Port/STM32/G0/GpioAdapterG0.h>
 #include <cstdio>
 
 
@@ -61,11 +61,11 @@ uint32 OutputTypeOf(const GPIO_TypeDef *port, uint32 index) {
 
 
 // A probe is not needed for the GPIO adapter: its state is the registers, and the public API reaches them.
-GPIOAdapterG0::Parameters OutputParameters(GPIOAdapterG0::Pull pull, GPIOAdapterG0::Mode mode) {
-	GPIOAdapterG0::Parameters parameters;
+GpioAdapterG0::Parameters OutputParameters(GpioAdapterG0::Pull pull, GpioAdapterG0::Mode mode) {
+	GpioAdapterG0::Parameters parameters;
 	parameters.mode = mode;
 	parameters.pull = pull;
-	parameters.speed = GPIOAdapterG0::Speed::High;
+	parameters.speed = GpioAdapterG0::Speed::High;
 	return parameters;
 }
 
@@ -73,10 +73,10 @@ GPIOAdapterG0::Parameters OutputParameters(GPIOAdapterG0::Pull pull, GPIOAdapter
 // Deinitialization() puts pin 3 back to analog with no pull and push-pull, and leaves pin 4 of the same port and GPIOB alone.
 void TestDeinitializationResetsOnlyItsPin() {
 	ResetCase();
-	GPIOAdapterG0 pinThree(GPIOA, 3);
-	GPIOAdapterG0 pinFour(GPIOA, 4);
-	EXPECT(pinThree.SetParameters(OutputParameters(GPIOAdapterG0::Pull::Up, GPIOAdapterG0::Mode::Output)) == ResultStatus::ok);
-	EXPECT(pinFour.SetParameters(OutputParameters(GPIOAdapterG0::Pull::Down, GPIOAdapterG0::Mode::OpenDrain)) == ResultStatus::ok);
+	GpioAdapterG0 pinThree(GPIOA, 3);
+	GpioAdapterG0 pinFour(GPIOA, 4);
+	EXPECT(pinThree.SetParameters(OutputParameters(GpioAdapterG0::Pull::Up, GpioAdapterG0::Mode::Output)) == ResultStatus::ok);
+	EXPECT(pinFour.SetParameters(OutputParameters(GpioAdapterG0::Pull::Down, GpioAdapterG0::Mode::OpenDrain)) == ResultStatus::ok);
 	simGpioB.MODER = 0x55555555U;
 	uint32 portBBefore = simGpioB.MODER;
 
@@ -95,7 +95,7 @@ void TestDeinitializationResetsOnlyItsPin() {
 // Deinitialization() releases the EXTI line of the pin when this port owns it, and leaves the lines of another port alone.
 void TestDeinitializationReleasesOnlyAnOwnedExtiLine() {
 	ResetCase();
-	GPIOAdapterG0 pinThree(GPIOA, 3);
+	GpioAdapterG0 pinThree(GPIOA, 3);
 
 	simExti.source[3] = LL_EXTI_CONFIG_PORTA;
 	simExti.imr |= (1U << 3);
@@ -111,7 +111,7 @@ void TestDeinitializationReleasesOnlyAnOwnedExtiLine() {
 	EXPECT_EQ(simExti.imr & (1U << 4), 1U << 4);
 	EXPECT_EQ(simExti.imr & (1U << 5), 1U << 5);
 
-	GPIOAdapterG0 pinFour(GPIOA, 4);
+	GpioAdapterG0 pinFour(GPIOA, 4);
 	EXPECT(pinFour.Deinitialization() == ResultStatus::ok);
 	EXPECT_EQ(simExti.imr & (1U << 4), 1U << 4);
 }
@@ -120,12 +120,12 @@ void TestDeinitializationReleasesOnlyAnOwnedExtiLine() {
 // AlternateInit() leaves the pin in alternate mode with its alternate function after it returns: the temporary adapter is gone.
 void TestAlternateInitLeavesPinInAlternateMode() {
 	ResetCase();
-	GPIOAdapterG0::AlternateParameters parameters;
+	GpioAdapterG0::AlternateParameters parameters;
 	parameters.port = GPIOA;
 	parameters.pin = 6;
 	parameters.alternate = 1;
 
-	EXPECT(GPIOAdapterG0::AlternateInit(parameters) == ResultStatus::ok);
+	EXPECT(GpioAdapterG0::AlternateInit(parameters) == ResultStatus::ok);
 	EXPECT_EQ(ModeOf(GPIOA, 6), LL_GPIO_MODE_ALTERNATE);
 	EXPECT_EQ((GPIOA->AFR[0] >> 24) & 0xFU, 1);
 }
@@ -134,12 +134,12 @@ void TestAlternateInitLeavesPinInAlternateMode() {
 // AnalogInit() leaves the pin in analog mode after it returns, with the pull it was given.
 void TestAnalogInitLeavesPinInAnalogMode() {
 	ResetCase();
-	GPIOAdapterG0::AnalogParameters parameters;
+	GpioAdapterG0::AnalogParameters parameters;
 	parameters.port = GPIOA;
 	parameters.pin = 7;
-	parameters.pull = GPIOAdapterG0::Pull::Up;
+	parameters.pull = GpioAdapterG0::Pull::Up;
 
-	EXPECT(GPIOAdapterG0::AnalogInit(parameters) == ResultStatus::ok);
+	EXPECT(GpioAdapterG0::AnalogInit(parameters) == ResultStatus::ok);
 	EXPECT_EQ(ModeOf(GPIOA, 7), LL_GPIO_MODE_ANALOG);
 	EXPECT_EQ(PullOf(GPIOA, 7), LL_GPIO_PULL_UP);
 }
@@ -149,8 +149,8 @@ void TestAnalogInitLeavesPinInAnalogMode() {
 void TestLocalAdapterLeavesPinConfigured() {
 	ResetCase();
 	{
-		GPIOAdapterG0 pinTwo(GPIOA, 2);
-		EXPECT(pinTwo.SetParameters(OutputParameters(GPIOAdapterG0::Pull::Up, GPIOAdapterG0::Mode::Output)) == ResultStatus::ok);
+		GpioAdapterG0 pinTwo(GPIOA, 2);
+		EXPECT(pinTwo.SetParameters(OutputParameters(GpioAdapterG0::Pull::Up, GpioAdapterG0::Mode::Output)) == ResultStatus::ok);
 	}
 	EXPECT_EQ(ModeOf(GPIOA, 2), LL_GPIO_MODE_OUTPUT);
 	EXPECT_EQ(PullOf(GPIOA, 2), LL_GPIO_PULL_UP);

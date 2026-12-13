@@ -1,5 +1,5 @@
 #include <DemoUartConsole/DemoUartConsole.h>
-#include <BSP.h>
+#include <Bsp.h>
 #include <DemoUartConsole/Console/UartPrint.h>
 #include <Utilities/CommandLine/CommandHelp.h>
 #include <Utilities/CommandLine/CommandLine.h>
@@ -26,7 +26,7 @@ namespace DemoUartConsole {
 	};
 
 
-	static UartPrint printer(BSP::consoleSerial);
+	static UartPrint printer(Bsp::consoleSerial);
 	static DemoContext context;
 	static bool blinkOn = false;
 	static uint64 nextBlinkMs = 0;
@@ -72,8 +72,8 @@ namespace DemoUartConsole {
 
 
 	static ResultStatus IdCommand(CommandCall<DemoContext> call) {
-		std::array<uint8, BSP::UniqueIdSize> uniqueId{};
-		BSP::ReadUniqueId(uniqueId);
+		std::array<uint8, Bsp::UniqueIdSize> uniqueId{};
+		Bsp::ReadUniqueId(uniqueId);
 
 		call.out.Write("device id 0x");
 		call.out.Write(static_cast<uint32>(DBGMCU->IDCODE & DBGMCU_IDCODE_DEV_ID), Print::Format::Hex);
@@ -114,12 +114,12 @@ namespace DemoUartConsole {
 	// The LED follows the led command. In blink mode it toggles every BlinkHalfPeriodMs.
 	static void UpdateLed(uint64 nowMs) {
 		if (context.ledMode == LedMode::On) {
-			BSP::SetLed(true);
+			Bsp::SetLed(true);
 			return;
 		}
 
 		if (context.ledMode == LedMode::Off) {
-			BSP::SetLed(false);
+			Bsp::SetLed(false);
 			return;
 		}
 
@@ -128,14 +128,14 @@ namespace DemoUartConsole {
 			nextBlinkMs = nowMs + BlinkHalfPeriodMs;
 		}
 
-		BSP::SetLed(blinkOn);
+		Bsp::SetLed(blinkOn);
 	}
 
 
 	// Moves the bytes the receive interrupt stored into the console. The console runs its lines in Process.
 	static void ReadInput() {
 		while (true) {
-			Result<uint8> data = BSP::consoleInput.Pop();
+			Result<uint8> data = Bsp::consoleInput.Pop();
 			if (!data.IsOk()) {
 				return;
 			}

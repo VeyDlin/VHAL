@@ -6,35 +6,35 @@
 #include <vector>
 
 
-// Host tests of the buffer DMA family of the ESP32-P4 USB device adapter (USBDwc2FamilyP4BufferDma) on the register model of
+// Host tests of the buffer DMA family of the ESP32-P4 USB device adapter (UsbDwc2FamilyP4BufferDma) on the register model of
 // SimDwc2P4Controller.h, at full and at high speed. The core moves the packets to and from memory at the endpoint's DMA address, and the
 // cache calls are recorded in the model. Each case starts from a power-up of the model and of the stubs, and a new adapter.
 
 
 static_assert(SimDwc2P4BufferDmaFamily::BufferDma, "the buffer DMA family must set BufferDma");
 static_assert(!SimDwc2P4Family::BufferDma, "the slave family must not set BufferDma");
-static_assert(USBDwc2ESPBounce::Bytes(USBDwc2P4Limits::EndpointCount) == 7360, "the bounce store of the P4 is 192 + 7 x 2 x 512 bytes");
+static_assert(UsbDwc2ESPBounce::Bytes(UsbDwc2P4Limits::EndpointCount) == 7360, "the bounce store of the P4 is 192 + 7 x 2 x 512 bytes");
 
 
 namespace {
 
 
 uint32 setupCount = 0;
-uint8 lastSetup[USBSetupBytes::Size] = {};
+uint8 lastSetup[UsbSetupBytes::Size] = {};
 uint32 completeCount = 0;
 uint8 lastCompleteAddress = 0;
 uint32 lastCompleteBytes = 0;
 uint32 dmaErrorCount = 0;
-USBDeviceAdapter::Error lastDmaError = USBDeviceAdapter::Error::Crc;
+UsbDeviceAdapter::Error lastDmaError = UsbDeviceAdapter::Error::Crc;
 
 
 #define EXPECT(condition) VHAL_CHECK(condition)
 #define EXPECT_EQ(actual, expected) VHAL_CHECK_EQ(actual, expected)
 
 
-void OnSetupCount(const USBSetupBytes& setup) {
+void OnSetupCount(const UsbSetupBytes& setup) {
 	setupCount++;
-	for (uint8 i = 0; i < USBSetupBytes::Size; i++) {
+	for (uint8 i = 0; i < UsbSetupBytes::Size; i++) {
 		lastSetup[i] = setup.bytes[i];
 	}
 }
@@ -47,16 +47,16 @@ void OnCompleteCount(uint8 address, uint32 byteCount) {
 }
 
 
-void OnErrorCount(USBDeviceAdapter::Error error) {
+void OnErrorCount(UsbDeviceAdapter::Error error) {
 	dmaErrorCount++;
 	lastDmaError = error;
 }
 
 
 void BindDmaEvents(SimDwc2P4BufferDmaAdapter& adapter) {
-	adapter.onSetup = Callback::Delegate<void(const USBSetupBytes& setup)>::Bind<&OnSetupCount>();
+	adapter.onSetup = Callback::Delegate<void(const UsbSetupBytes& setup)>::Bind<&OnSetupCount>();
 	adapter.onTransferComplete = Callback::Delegate<void(uint8 address, uint32 byteCount)>::Bind<&OnCompleteCount>();
-	adapter.onError = Callback::Delegate<void(USBDeviceAdapter::Error error)>::Bind<&OnErrorCount>();
+	adapter.onError = Callback::Delegate<void(UsbDeviceAdapter::Error error)>::Bind<&OnErrorCount>();
 }
 
 
@@ -81,7 +81,7 @@ void ResetCase() {
 	lastCompleteAddress = 0;
 	lastCompleteBytes = 0;
 	dmaErrorCount = 0;
-	lastDmaError = USBDeviceAdapter::Error::Crc;
+	lastDmaError = UsbDeviceAdapter::Error::Crc;
 }
 
 
@@ -97,7 +97,7 @@ void ServeDma(SimDwc2P4BufferDmaAdapter& adapter) {
 // Connects the device and lets the host reset it at the given speed.
 void Attach(SimDwc2P4BufferDmaAdapter& adapter, bool highSpeed) {
 	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	parameters.highSpeed = highSpeed;
 	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
@@ -106,10 +106,10 @@ void Attach(SimDwc2P4BufferDmaAdapter& adapter, bool highSpeed) {
 }
 
 
-USBDeviceAdapter::EndpointConfig BulkConfig(uint8 address, uint16 size) {
-	USBDeviceAdapter::EndpointConfig config;
+UsbDeviceAdapter::EndpointConfig BulkConfig(uint8 address, uint16 size) {
+	UsbDeviceAdapter::EndpointConfig config;
 	config.address = address;
-	config.type = USBEndpointType::Bulk;
+	config.type = UsbEndpointType::Bulk;
 	config.maxPacketSize = size;
 	return config;
 }
@@ -187,10 +187,10 @@ uint32 DmaRegisterOf(bool input, uint32 endpoint) {
 
 
 // A descriptor request of the host (GET_DESCRIPTOR, device, 18 bytes), and the SET_ADDRESS and SET_CONFIGURATION requests.
-const uint8 getDeviceDescriptor[USBSetupBytes::Size] = { 0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00 };
-const uint8 setAddressSeven[USBSetupBytes::Size] = { 0x00, 0x05, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00 };
-const uint8 setConfigurationOne[USBSetupBytes::Size] = { 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
-const uint8 setLineCodingSeven[USBSetupBytes::Size] = { 0x21, 0x20, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00 };
+const uint8 getDeviceDescriptor[UsbSetupBytes::Size] = { 0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00 };
+const uint8 setAddressSeven[UsbSetupBytes::Size] = { 0x00, 0x05, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00 };
+const uint8 setConfigurationOne[UsbSetupBytes::Size] = { 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
+const uint8 setLineCodingSeven[UsbSetupBytes::Size] = { 0x21, 0x20, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00 };
 const uint8 deviceDescriptor[18] = { 0x12, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40, 0x34, 0x12, 0x78, 0x56, 0x00, 0x01, 0x01, 0x02, 0x03, 0x01 };
 
 
@@ -255,7 +255,7 @@ SimDwc2P4BufferDmaAdapter* controlAdapter = nullptr;
 uint8* controlBuffer = nullptr;
 
 
-void OnSetupArmDataStage(const USBSetupBytes& setup) {
+void OnSetupArmDataStage(const UsbSetupBytes& setup) {
 	OnSetupCount(setup);
 	if (controlAdapter != nullptr && controlBuffer != nullptr && setup.bytes[6] == 7 && (setup.bytes[0] & 0x80) == 0) {
 		EXPECT(controlAdapter->StartOutTransfer(0x00, std::span<uint8>(controlBuffer, 7)) == ResultStatus::ok);
@@ -268,7 +268,7 @@ void TestDmaControlOutDataStage() {
 	ResetCase();
 	SimDwc2P4BufferDmaAdapter adapter;
 	BindDmaEvents(adapter);
-	adapter.onSetup = Callback::Delegate<void(const USBSetupBytes& setup)>::Bind<&OnSetupArmDataStage>();
+	adapter.onSetup = Callback::Delegate<void(const UsbSetupBytes& setup)>::Bind<&OnSetupArmDataStage>();
 	uint8 buffer[7] = {};
 	controlAdapter = &adapter;
 	controlBuffer = buffer;
@@ -507,7 +507,7 @@ void TestDmaBulkOutThroughBounceWithOverrun() {
 	EXPECT(sim.HostOut(1, std::span<const uint8>(packet, sizeof(packet))) == SimDwc2P4Handshake::Ack);
 	ServeDma(adapter);
 	EXPECT_EQ(dmaErrorCount, 1);
-	EXPECT(lastDmaError == USBDeviceAdapter::Error::DataOverrun);
+	EXPECT(lastDmaError == UsbDeviceAdapter::Error::DataOverrun);
 	EXPECT_EQ(completeCount, 1);
 	EXPECT_EQ(lastCompleteBytes, 0);
 	EXPECT_EQ(sim.errorCount, 0);
@@ -583,9 +583,9 @@ void TestDmaOpenInterruptOf1024IsNotSupported() {
 	BindDmaEvents(adapter);
 	Attach(adapter, true);
 
-	USBDeviceAdapter::EndpointConfig config;
+	UsbDeviceAdapter::EndpointConfig config;
 	config.address = 0x82;
-	config.type = USBEndpointType::Interrupt;
+	config.type = UsbEndpointType::Interrupt;
 	config.maxPacketSize = 1024;
 	EXPECT(adapter.OpenEndpoint(config) == ResultStatus::notSupported);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(0x81, 512)) == ResultStatus::ok);
@@ -598,7 +598,7 @@ void TestDmaInitializationSetsDmaAndMasksTheFifo() {
 	ResetCase();
 	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
 	SimDwc2P4BufferDmaAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT((sim.Peek(SimDwc2P4Register::Gahbcfg) & SimDwc2P4Bit::GahbcfgDmaen) != 0);
 	EXPECT((sim.Peek(SimDwc2P4Register::Gahbcfg) & 0x1EU) == 0);
 	EXPECT((sim.Peek(SimDwc2P4Register::Gintmsk) & SimDwc2P4Bit::GintstsRxflvl) == 0);
@@ -611,7 +611,7 @@ void TestSlaveFamilyHasNoDmaAndNoCacheCalls() {
 	ResetCase();
 	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
 	SimDwc2P4Adapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(UsbDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(sim.Peek(SimDwc2P4Register::Gahbcfg) & SimDwc2P4Bit::GahbcfgGint);
 	EXPECT((sim.Peek(SimDwc2P4Register::Gahbcfg) & SimDwc2P4Bit::GahbcfgDmaen) == 0);
 	EXPECT(sim.cacheEvents.empty());

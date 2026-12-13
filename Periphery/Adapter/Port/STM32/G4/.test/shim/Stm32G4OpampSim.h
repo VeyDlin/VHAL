@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the G4 OPAMP for the host tests. It has the LL functions and constants that OPAMPAdapterG4.h reaches, and
+// Register model of the G4 OPAMP for the host tests. It has the LL functions and constants that OpampAdapterG4.h reaches, and
 // nothing else. The control and status register keeps the enable bit, the lock bit, the forced-output bit and the PGA gain field
 // with the RM0440 bit positions. LL_OPAMP_DeInit() refuses while the lock bit is set, as the vendor function does, and resets the
 // control register and the timer-controlled mux register otherwise. The other option constants are the shim's own codes, because

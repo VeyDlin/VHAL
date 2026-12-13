@@ -1,7 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Adapter/SocketAdapter.h>
-#include <Utilities/Crypto/SHA/SHA1.h>
+#include <Utilities/Crypto/Sha/Sha1.h>
 #include <Utilities/Encoding/Base/Base64.h>
 #include <array>
 #include <cstddef>
@@ -208,7 +208,7 @@ private:
 			return ResultStatus::invalidData;
 		}
 
-		SHA1Hasher hasher;
+		Sha1Hasher hasher;
 		hasher.Update(key);
 		hasher.Update(kGuid);
 		std::array<uint8, 20> digest = hasher.Finalize();

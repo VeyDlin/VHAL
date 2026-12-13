@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4AdcSim.h>
-#include <Adapter/Port/STM32/F4/ADCAdapterF4.h>
+#include <Adapter/Port/STM32/F4/AdcAdapterF4.h>
 #include <cstdio>
 #include <span>
 
@@ -36,9 +36,9 @@ void ResetCase() {
 
 
 // The adapter with a chosen resolution. The resolution is protected in the adapter, so the test sets it through this subclass.
-class ResolutionAdapter : public ADCAdapterF4 {
+class ResolutionAdapter : public AdcAdapterF4 {
 public:
-	ResolutionAdapter(ADC_TypeDef *adc, Resolution resolutionValue): ADCAdapterF4(adc) {
+	ResolutionAdapter(ADC_TypeDef *adc, Resolution resolutionValue): AdcAdapterF4(adc) {
 		parameters.resolution = resolutionValue;
 	}
 };
@@ -47,7 +47,7 @@ public:
 // The blocking read already refuses a size that holds no result. It is the reference for the asynchronous read.
 void TestBlockingReadRefusesSizeBelowOneResult() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	uint8 buffer[1] = { 0 };
 
 	EXPECT(adapter.ReadArray<uint8>(buffer, 1) == ResultStatus::invalidParameter);
@@ -59,7 +59,7 @@ void TestBlockingReadRefusesSizeBelowOneResult() {
 // conversion can write past the buffer.
 void TestAsyncReadRefusesSizeBelowOneResult() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	uint8 buffer[2] = { 0, 0 };
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 1) == ResultStatus::invalidParameter);
@@ -72,7 +72,7 @@ void TestAsyncReadRefusesSizeBelowOneResult() {
 void TestBlockingReadTimesOutWhenConversionNeverEnds() {
 	ResetCase();
 	simConversionCompletes = false;
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	adapter.SetTimeout(20);
 	uint8 buffer[2] = { 0, 0 };
 
@@ -85,7 +85,7 @@ void TestBlockingReadTimesOutWhenConversionNeverEnds() {
 // A blocking read stores a 12-bit result as two bytes, the low byte first.
 void TestBlockingReadStoresTwelveBitResultLowByteFirst() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	uint8 buffer[2] = { 0, 0 };
 	regs.DR = 0x0ABC;
 
@@ -98,7 +98,7 @@ void TestBlockingReadStoresTwelveBitResultLowByteFirst() {
 // A blocking read stores an 8-bit result as one byte, the low byte of the result.
 void TestBlockingReadStoresEightBitResult() {
 	ResetCase();
-	ResolutionAdapter adapter(&regs, ADCAdapterF4::Resolution::B8);
+	ResolutionAdapter adapter(&regs, AdcAdapterF4::Resolution::B8);
 	uint8 buffer[1] = { 0 };
 	regs.DR = 0x00C3;
 
@@ -111,7 +111,7 @@ void TestBlockingReadStoresEightBitResult() {
 // end-of-conversion flag, so the test calls the interrupt handler by hand.
 void TestInterruptReadStoresTwelveBitResultLowByteFirst() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	uint8 buffer[2] = { 0, 0 };
 	regs.DR = 0x0ABC;
 
@@ -125,7 +125,7 @@ void TestInterruptReadStoresTwelveBitResultLowByteFirst() {
 // The interrupt path stores an 8-bit result as one byte.
 void TestInterruptReadStoresEightBitResult() {
 	ResetCase();
-	ResolutionAdapter adapter(&regs, ADCAdapterF4::Resolution::B8);
+	ResolutionAdapter adapter(&regs, AdcAdapterF4::Resolution::B8);
 	uint8 buffer[1] = { 0 };
 	regs.DR = 0x00C3;
 
@@ -139,7 +139,7 @@ void TestInterruptReadStoresEightBitResult() {
 // (RM0383 section 11.12.12). JL holds the number of conversions minus one.
 void TestInjectedGroupOfTwoFillsLastSlots() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 
 	EXPECT(adapter.ConfigInjectedGroup({ { 3, 1000 }, { 7, 1000 } }) == ResultStatus::ok);
 	EXPECT(((regs.JSQR >> 20) & 3U) == 1U);
@@ -152,7 +152,7 @@ void TestInjectedGroupOfTwoFillsLastSlots() {
 // A group of one channel takes only JSQ4 (RM0383 section 11.12.12).
 void TestInjectedGroupOfOneFillsLastSlot() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 
 	EXPECT(adapter.ConfigInjectedGroup({ { 5, 1000 } }) == ResultStatus::ok);
 	EXPECT(((regs.JSQR >> 20) & 3U) == 0U);
@@ -164,7 +164,7 @@ void TestInjectedGroupOfOneFillsLastSlot() {
 // The injected group has four ranks at most, so a fifth channel is refused.
 void TestInjectedGroupRefusesFifthChannel() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 
 	EXPECT(adapter.ConfigInjectedGroup({ { 0, 1000 }, { 1, 1000 }, { 2, 1000 }, { 3, 1000 }, { 4, 1000 } }) == ResultStatus::invalidParameter);
 }
@@ -174,7 +174,7 @@ void TestInjectedGroupRefusesFifthChannel() {
 // With the default parameters the trigger is software, so StartInjected sets JSWSTART and enables the end-of-sequence interrupt.
 void TestInjectedStartWithSoftwareTriggerStartsConversion() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
 
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
@@ -187,9 +187,9 @@ void TestInjectedStartWithSoftwareTriggerStartsConversion() {
 // An external trigger is armed: its source goes to CR2 JEXTSEL, the edge to CR2 JEXTEN, and no software start is made.
 void TestInjectedStartWithExternalTriggerArmsIt() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::InjectedParameters parameters;
-	parameters.triggerSource = ADCAdapterF4::TriggerSourceOption { 3U };
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::InjectedParameters parameters;
+	parameters.triggerSource = AdcAdapterF4::TriggerSourceOption { 3U };
 
 	EXPECT(adapter.ConfigInjectedGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
@@ -204,7 +204,7 @@ void TestInjectedStartWithExternalTriggerArmsIt() {
 // ReadInjected returns the JDR of the rank. Ranks 1 to 4 are valid; any other rank is refused.
 void TestReadInjectedReturnsRankData() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	regs.JDR[1] = 0x0123;
 
 	Result<uint16> value = adapter.ReadInjected(2);
@@ -219,7 +219,7 @@ void TestReadInjectedReturnsRankData() {
 // ReadInjectedGroup starts the group and copies the result of each rank. A buffer shorter than the group is refused.
 void TestReadInjectedGroupCopiesRanks() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 }, { 2, 1000 } }) == ResultStatus::ok);
 	regs.JDR[0] = 0x0111;
 	regs.JDR[1] = 0x0222;
@@ -238,7 +238,7 @@ void TestReadInjectedGroupCopiesRanks() {
 void TestReadInjectedGroupTimesOutWhenGroupNeverEnds() {
 	ResetCase();
 	simConversionCompletes = false;
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
 	adapter.SetTimeout(20);
 	uint16 buffer[1] = { 0 };
@@ -249,9 +249,9 @@ void TestReadInjectedGroupTimesOutWhenGroupNeverEnds() {
 
 
 // The adapter that exposes the regular data it stores, so a test can see whether an interrupt touched it.
-class ProbeAdapterF4 : public ADCAdapterF4 {
+class ProbeAdapterF4 : public AdcAdapterF4 {
 public:
-	ProbeAdapterF4(ADC_TypeDef *adc): ADCAdapterF4(adc) { }
+	ProbeAdapterF4(ADC_TypeDef *adc): AdcAdapterF4(adc) { }
 
 	uint16 LastData() const {
 		return lastData;
@@ -273,14 +273,14 @@ void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
 		int calls = 0;
 		uint16 seen = 0;
 		uint8 seenChannel = 0xFF;
-		ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+		AdcAdapterF4::Irq seenIrq = AdcAdapterF4::Irq::Conversion;
 	};
 	InterruptTrail trail;
 	int& calls = trail.calls;
 	uint16& seen = trail.seen;
 	uint8& seenChannel = trail.seenChannel;
-	ADCAdapterF4::Irq& seenIrq = trail.seenIrq;
-	adapter.SetOnInterrupt([&trail, &adapter](ADCAdapterF4::Irq irqType, uint8 channel) {
+	AdcAdapterF4::Irq& seenIrq = trail.seenIrq;
+	adapter.SetOnInterrupt([&trail, &adapter](AdcAdapterF4::Irq irqType, uint8 channel) {
 		trail.calls++;
 		trail.seenIrq = irqType;
 		trail.seenChannel = channel;
@@ -292,7 +292,7 @@ void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
 	adapter.IrqHandler();
 
 	EXPECT(calls == 1);
-	EXPECT(seenIrq == ADCAdapterF4::Irq::Injected);
+	EXPECT(seenIrq == AdcAdapterF4::Irq::Injected);
 	EXPECT(seenChannel == 0);
 	EXPECT(seen == 0x0123);
 	EXPECT(adapter.LastData() == 0);
@@ -304,7 +304,7 @@ void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
 // AbortInjected stops the end-of-sequence interrupt that StartInjected enabled.
 void TestAbortInjectedDisablesEndInterrupt() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
 
@@ -316,8 +316,8 @@ void TestAbortInjectedDisablesEndInterrupt() {
 // The watchdog number is 1: the F4 has one analog watchdog.
 void TestWatchdogRefusesNumberTwo() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.number = 2;
 	parameters.high = 0xE00;
 
@@ -330,8 +330,8 @@ void TestWatchdogRefusesNumberTwo() {
 // A low threshold above the high threshold is refused.
 void TestWatchdogRefusesLowAboveHigh() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.low = 0x800;
 	parameters.high = 0x100;
 
@@ -345,8 +345,8 @@ void TestWatchdogRefusesLowAboveHigh() {
 // 0x1000 is above the 12-bit range, the top of which is FullScale, so it is refused and writes nothing.
 void TestWatchdogRefusesThresholdAboveTwelveBits() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.high = 0x1000;
 
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
@@ -359,8 +359,8 @@ void TestWatchdogRefusesThresholdAboveTwelveBits() {
 // and its interrupt are enabled.
 void TestWatchdogSetWritesThresholdsAndSingleChannel() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.channel = 5;
 	parameters.low = 0x100;
 	parameters.high = 0xE00;
@@ -379,8 +379,8 @@ void TestWatchdogSetWritesThresholdsAndSingleChannel() {
 // All channels: the single-channel bit is cleared, so the watchdog guards every regular channel (RM0383 Table 40).
 void TestWatchdogAllChannelsClearsSingleChannelBit() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.allChannels = true;
 	parameters.high = 0xFFF;
 
@@ -394,8 +394,8 @@ void TestWatchdogAllChannelsClearsSingleChannelBit() {
 // The F4 injects channels 0 to 18 (RM0383 section 11.3.7): channel 19 is refused.
 void TestWatchdogRefusesChannelAboveEighteen() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.channel = 19;
 	parameters.high = 0xFFF;
 
@@ -407,8 +407,8 @@ void TestWatchdogRefusesChannelAboveEighteen() {
 // The watchdog interrupt calls onInterrupt with the watchdog source and its number, and clears the flag.
 void TestWatchdogInterruptReportsNumber() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.allChannels = true;
 	parameters.high = 0xFFF;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
@@ -416,13 +416,13 @@ void TestWatchdogInterruptReportsNumber() {
 	struct InterruptTrail {
 		int calls = 0;
 		uint8 seenChannel = 0xFF;
-		ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+		AdcAdapterF4::Irq seenIrq = AdcAdapterF4::Irq::Conversion;
 	};
 	InterruptTrail trail;
 	int& calls = trail.calls;
 	uint8& seenChannel = trail.seenChannel;
-	ADCAdapterF4::Irq& seenIrq = trail.seenIrq;
-	adapter.SetOnInterrupt([&trail](ADCAdapterF4::Irq irqType, uint8 channel) {
+	AdcAdapterF4::Irq& seenIrq = trail.seenIrq;
+	adapter.SetOnInterrupt([&trail](AdcAdapterF4::Irq irqType, uint8 channel) {
 		trail.calls++;
 		trail.seenIrq = irqType;
 		trail.seenChannel = channel;
@@ -432,7 +432,7 @@ void TestWatchdogInterruptReportsNumber() {
 	adapter.IrqHandler();
 
 	EXPECT(calls == 1);
-	EXPECT(seenIrq == ADCAdapterF4::Irq::Watchdog);
+	EXPECT(seenIrq == AdcAdapterF4::Irq::Watchdog);
 	EXPECT(seenChannel == 1);
 	EXPECT((regs.SR & ADC_SR_AWD) == 0U);
 }
@@ -442,8 +442,8 @@ void TestWatchdogInterruptReportsNumber() {
 // DisableWatchdog turns the watchdog and its interrupt off.
 void TestDisableWatchdogClearsEnableAndInterrupt() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.high = 0xFFF;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
 
@@ -457,8 +457,8 @@ void TestDisableWatchdogClearsEnableAndInterrupt() {
 // AbortWatchDog turns the watchdog and its interrupt off as well.
 void TestAbortWatchDogClearsEnableAndInterrupt() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.high = 0xFFF;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
 
@@ -474,7 +474,7 @@ void TestAbortWatchDogClearsEnableAndInterrupt() {
 // The F4 has no end-of-sampling flag or interrupt (RM0383 section 11.12.1 and Table 44), so the sampling event is refused.
 void TestSetSamplingEventRefusedOnF4() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 
 	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::notSupported);
 	EXPECT(adapter.SetSamplingEvent(false) == ResultStatus::notSupported);
@@ -482,9 +482,9 @@ void TestSetSamplingEventRefusedOnF4() {
 
 
 
-class ResolutionAdapterF4 : public ADCAdapterF4 {
+class ResolutionAdapterF4 : public AdcAdapterF4 {
 public:
-	ResolutionAdapterF4(ADC_TypeDef *adc, Resolution resolutionValue): ADCAdapterF4(adc) {
+	ResolutionAdapterF4(ADC_TypeDef *adc, Resolution resolutionValue): AdcAdapterF4(adc) {
 		parameters.resolution = resolutionValue;
 	}
 };
@@ -494,8 +494,8 @@ public:
 // The default parameters are accepted. Their high is FullScale, the top of the 12-bit range, so HTR is 0xFFF.
 void TestWatchdogDefaultParametersAreAccepted() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::WatchdogParameters parameters;
 
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
 	EXPECT(regs.HTR == 0xFFFU);
@@ -508,8 +508,8 @@ void TestWatchdogDefaultParametersAreAccepted() {
 // the register takes the value as it is.
 void TestWatchdogEightBitThresholdsAreResultUnits() {
 	ResetCase();
-	ResolutionAdapterF4 eight(&regs, ADCAdapterF4::Resolution::B8);
-	ADCAdapterF4::WatchdogParameters parameters;
+	ResolutionAdapterF4 eight(&regs, AdcAdapterF4::Resolution::B8);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.low = 10;
 	parameters.high = 200;
 
@@ -527,8 +527,8 @@ void TestWatchdogEightBitThresholdsAreResultUnits() {
 // At 8 bits a high above 255 is refused, and nothing is written.
 void TestWatchdogRefusesThresholdAboveResolution() {
 	ResetCase();
-	ResolutionAdapterF4 eight(&regs, ADCAdapterF4::Resolution::B8);
-	ADCAdapterF4::WatchdogParameters parameters;
+	ResolutionAdapterF4 eight(&regs, AdcAdapterF4::Resolution::B8);
+	AdcAdapterF4::WatchdogParameters parameters;
 	parameters.high = 256;
 
 	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::invalidParameter);
@@ -540,9 +540,9 @@ void TestWatchdogRefusesThresholdAboveResolution() {
 // AbortWatchDog stops the watchdog and leaves the overrun interrupt alone.
 void TestAbortWatchDogLeavesOverrunInterrupt() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
+	AdcAdapterF4 adapter(&regs);
 	LL_ADC_EnableIT_OVR(&regs);
-	ADCAdapterF4::WatchdogParameters parameters;
+	AdcAdapterF4::WatchdogParameters parameters;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
 
 	adapter.AbortWatchDog();
@@ -555,14 +555,14 @@ void TestAbortWatchDogLeavesOverrunInterrupt() {
 // edge the adapter has, and the event then completes the read. The end of the group clears EXTEN, so no later event converts.
 void TestAsyncExternalTriggerReadArmsRisingEdgeAndEventCompletes() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 
 	uint8 buffer[2] = { 0, 0 };
 	int conversionCalls = 0;
-	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq, uint8) {
+	adapter.SetOnInterrupt([&](AdcAdapterF4::Irq, uint8) {
 		conversionCalls++;
 	});
 
@@ -584,9 +584,9 @@ void TestAsyncExternalTriggerReadArmsRisingEdgeAndEventCompletes() {
 // AbortRegular clears the EXTEN that the read armed, so an event after the abort converts nothing.
 void TestAbortRegularClearsExternalTrigger() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 
 	uint8 buffer[2] = { 0, 0 };
@@ -603,9 +603,9 @@ void TestAbortRegularClearsExternalTrigger() {
 // once the read returns.
 void TestBlockingExternalTriggerReadCompletesOnEventAndDisarms() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 
 	simExternalEventAfterFlagReads = 3;
@@ -621,9 +621,9 @@ void TestBlockingExternalTriggerReadCompletesOnEventAndDisarms() {
 // A blocking read with an external trigger that gets no event ends by its timeout, and it still clears EXTEN.
 void TestBlockingExternalTriggerReadDisarmsAfterTimeout() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 	adapter.SetTimeout(2);
 
@@ -637,9 +637,9 @@ void TestBlockingExternalTriggerReadDisarmsAfterTimeout() {
 // setters take the source (LL_ADC_REG_Init and LL_ADC_REG_SetTriggerSource, stm32f4xx_ll_adc.h 2156), so this is what the part does.
 void TestExternalSourceReadArmsWithoutSoftwareStart() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 
 	uint8 buffer[2] = { 0, 0 };
@@ -652,9 +652,9 @@ void TestExternalSourceReadArmsWithoutSoftwareStart() {
 // A second read re-arms EXTEN after the first one ended with an event, and the second event converts again.
 void TestSecondExternalReadRearms() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 
 	uint8 buffer[2] = { 0, 0 };
@@ -675,9 +675,9 @@ void TestSecondExternalReadRearms() {
 // A software group is started by SWSTART and never armed, so EXTEN stays 00 for the read.
 void TestSoftwareReadStartsBySwstart() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Software;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Software;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 
 	uint8 buffer[2] = { 0, 0 };
@@ -690,10 +690,10 @@ void TestSoftwareReadStartsBySwstart() {
 // A continuous interrupt read never ends by itself, so EXTEN stays armed after an event until AbortRegular clears it.
 void TestContinuousInterruptReadStaysArmedUntilAbort() {
 	ResetCase();
-	ADCAdapterF4 adapter(&regs);
-	ADCAdapterF4::RegularParameters regular;
-	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
-	regular.continuousMode = ADCAdapterF4::ContinuousMode::Continuous;
+	AdcAdapterF4 adapter(&regs);
+	AdcAdapterF4::RegularParameters regular;
+	regular.triggerSource = AdcAdapterF4::TriggerSource::Timer1Channel1;
+	regular.continuousMode = AdcAdapterF4::ContinuousMode::Continuous;
 	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
 
 	uint8 buffer[2] = { 0, 0 };

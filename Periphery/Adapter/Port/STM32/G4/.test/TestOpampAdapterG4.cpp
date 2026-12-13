@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4OpampSim.h>
-#include <Adapter/Port/STM32/G4/OPAMPAdapterG4.h>
+#include <Adapter/Port/STM32/G4/OpampAdapterG4.h>
 #include <cstdio>
 #include <cstring>
 
@@ -37,9 +37,9 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class OpampStateProbe: public OPAMPAdapterG4 {
+class OpampStateProbe: public OpampAdapterG4 {
 public:
-	OpampStateProbe(OPAMP_TypeDef *opamp): OPAMPAdapterG4(opamp) { }
+	OpampStateProbe(OPAMP_TypeDef *opamp): OpampAdapterG4(opamp) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -47,8 +47,8 @@ public:
 };
 
 
-OPAMPAdapterG4::Parameters ConfiguredParameters() {
-	OPAMPAdapterG4::Parameters value;
+OpampAdapterG4::Parameters ConfiguredParameters() {
+	OpampAdapterG4::Parameters value;
 	return value;
 }
 
@@ -173,7 +173,7 @@ void TestStatusOperationsRefuseWithNoInitAndWriteNothing() {
 
 	EXPECT(amp.Enable() == ResultStatus::noInit);
 	EXPECT(amp.Disable() == ResultStatus::noInit);
-	EXPECT(amp.SetGain(OPAMPAdapterG4::GainOption(LL_OPAMP_PGA_GAIN_16_OR_MINUS_15)) == ResultStatus::noInit);
+	EXPECT(amp.SetGain(OpampAdapterG4::GainOption(LL_OPAMP_PGA_GAIN_16_OR_MINUS_15)) == ResultStatus::noInit);
 	EXPECT(amp.Calibrate() == ResultStatus::noInit);
 
 	EXPECT(std::memcmp(&simOpamp1, &before, sizeof(OPAMP_TypeDef)) == 0);

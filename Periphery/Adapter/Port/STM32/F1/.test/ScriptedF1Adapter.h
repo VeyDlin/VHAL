@@ -15,7 +15,7 @@
 // singleton the port's register hooks reach, so each adapter object starts from a reset of it. The bookkeeping the port does not expose
 // (endpoint table, stall count, transfer room, endpoint 0 completions) is kept by ScriptedHostState, and the host's DATA PIDs by
 // SimFsdevHostPids.
-class ScriptedF1Adapter : public ScriptedHostState<USBFsdev<SimFsdevF1Family>> {
+class ScriptedF1Adapter : public ScriptedHostState<UsbFsdev<SimFsdevF1Family>> {
 public:
 	// The F1 board's D+ pull-up is a fixed resistor, so Connect() and Disconnect() report notSupported (the shared helpers read this).
 	static constexpr bool fixedPullUp = true;
@@ -27,7 +27,7 @@ public:
 private:
 	// The DATA PIDs the host expects, as the fsdev host of the port tests does (SimFsdevHostPids.h).
 	SimFsdevHostPids pids;
-	// Endpoint 0 stages whose first packet moved with DATA0, as SimUSBDeviceAdapter counts them. Zero when every stage starts at DATA1.
+	// Endpoint 0 stages whose first packet moved with DATA0, as SimUsbDeviceAdapter counts them. Zero when every stage starts at DATA1.
 	uint32 toggleMismatchCount = 0;
 
 
@@ -44,9 +44,9 @@ public:
 
 
 	// The scripted host. Each event is served by the port's interrupt before the call returns, as the vector would serve it.
-	void InjectBusReset(USBSpeed = USBSpeed::Full) {
+	void InjectBusReset(UsbSpeed = UsbSpeed::Full) {
 		pids.ResetOutPids();
-		simFsdevF1.RaiseIstrFlags(USBFsdevIstr::Reset);
+		simFsdevF1.RaiseIstrFlags(UsbFsdevIstr::Reset);
 		IrqHandler();
 		OpenControlEndpoint(0x80);
 		OpenControlEndpoint(0x00);
@@ -54,29 +54,29 @@ public:
 
 
 	// A SETUP token: the host's next OUT on endpoint 0 is the data stage, which starts at DATA1.
-	void InjectSetup(const USBSetupBytes& setup) {
+	void InjectSetup(const UsbSetupBytes& setup) {
 		pids.StartControlOutStage();
-		simFsdevF1.SetupToken(std::span<const uint8>(setup.bytes, USBSetupBytes::Size));
+		simFsdevF1.SetupToken(std::span<const uint8>(setup.bytes, UsbSetupBytes::Size));
 		IrqHandler();
 	}
 
 
 	void InjectSuspend() {
-		simFsdevF1.RaiseIstrFlags(USBFsdevIstr::Susp);
+		simFsdevF1.RaiseIstrFlags(UsbFsdevIstr::Susp);
 		IrqHandler();
 	}
 
 
 	// The host resumes the bus: the controller raises WKUP, and the port ends its suspend and raises onResume.
 	void InjectResume() {
-		simFsdevF1.RaiseIstrFlags(USBFsdevIstr::Wkup);
+		simFsdevF1.RaiseIstrFlags(UsbFsdevIstr::Wkup);
 		IrqHandler();
 	}
 
 
 	void InjectStartOfFrame(uint16 frame) {
 		simFsdevF1.frameNumber = frame;
-		simFsdevF1.RaiseIstrFlags(USBFsdevIstr::Sof);
+		simFsdevF1.RaiseIstrFlags(UsbFsdevIstr::Sof);
 		IrqHandler();
 	}
 
@@ -89,7 +89,7 @@ public:
 		}
 
 		for (uint32 tick = 0; tick < RemoteWakeupTicks; tick++) {
-			simFsdevF1.RaiseIstrFlags(USBFsdevIstr::Esof);
+			simFsdevF1.RaiseIstrFlags(UsbFsdevIstr::Esof);
 			IrqHandler();
 		}
 
@@ -108,7 +108,7 @@ public:
 	// copied to out from its start, as the contract's HostIn does.
 	ResultStatus HostIn(uint8 address, std::span<uint8> out, uint32& received) {
 		received = 0;
-		if (!USBEndpoint::IsIn(address)) {
+		if (!UsbEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -116,7 +116,7 @@ public:
 			return ResultStatus::notExist;
 		}
 
-		const uint32 endpoint = USBEndpoint::Number(address);
+		const uint32 endpoint = UsbEndpoint::Number(address);
 		std::array<uint8, MaxPacketBytes> packet = {};
 		std::vector<uint8> data;
 		SimHandshake answer = SimHandshake::None;
@@ -129,7 +129,7 @@ public:
 				break;
 			}
 
-			if (token == 0 && USBEndpoint::IsControl(address) && !dataOne) {
+			if (token == 0 && UsbEndpoint::IsControl(address) && !dataOne) {
 				toggleMismatchCount++;
 			}
 
@@ -161,7 +161,7 @@ public:
 	// that does not fit is dropped whole and completes the transfer, so the rest is not sent. The model ACKs that packet, as the core does.
 	// The bytes kept are returned.
 	Result<uint32> HostOut(uint8 address, std::span<const uint8> data) {
-		if (USBEndpoint::IsIn(address)) {
+		if (UsbEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -170,7 +170,7 @@ public:
 			return ResultStatus::notExist;
 		}
 
-		const uint8 endpoint = static_cast<uint8>(USBEndpoint::Number(address));
+		const uint8 endpoint = static_cast<uint8>(UsbEndpoint::Number(address));
 		// One call sends one stage. A control stage starts at DATA1 (USB 2.0 section 8.6.4), so endpoint 0 starts at DATA1 each time.
 		// The port expects DATA0 for this stage's first packet when its OUT toggle is clear at the start.
 		const bool stageStartsWithDataZero = endpoint == 0 && !GetDataToggle(address);
@@ -223,31 +223,31 @@ public:
 
 	// A transfer is armed while the endpoint's status is VALID in its register: the controller holds a packet for the host or takes one.
 	bool HasArmedTransfer(uint8 address) const {
-		const uint16 value = ReadEpr(USBEndpoint::Number(address));
-		if (USBEndpoint::IsIn(address)) {
-			return (value & USBFsdevEpr::TxStatus) == USBFsdevEpr::TxValid;
+		const uint16 value = ReadEpr(UsbEndpoint::Number(address));
+		if (UsbEndpoint::IsIn(address)) {
+			return (value & UsbFsdevEpr::TxStatus) == UsbFsdevEpr::TxValid;
 		}
 
-		return (value & USBFsdevEpr::RxStatus) == USBFsdevEpr::RxValid;
+		return (value & UsbFsdevEpr::RxStatus) == UsbFsdevEpr::RxValid;
 	}
 
 
 	bool GetDataToggle(uint8 address) const {
-		const uint16 value = ReadEpr(USBEndpoint::Number(address));
-		return (value & (USBEndpoint::IsIn(address) ? USBFsdevEpr::DtogTx : USBFsdevEpr::DtogRx)) != 0;
+		const uint16 value = ReadEpr(UsbEndpoint::Number(address));
+		return (value & (UsbEndpoint::IsIn(address) ? UsbFsdevEpr::DtogTx : UsbFsdevEpr::DtogRx)) != 0;
 	}
 
 
 	// True when the endpoint is open and has two buffers: a double-buffered bulk endpoint, or an isochronous one, which has two without the flag.
 	bool IsDoubleBuffered(uint8 address) const {
 		const EndpointConfig* config = FindEndpoint(address);
-		return config != nullptr && (config->doubleBuffer || config->type == USBEndpointType::Isochronous);
+		return config != nullptr && (config->doubleBuffer || config->type == UsbEndpointType::Isochronous);
 	}
 
 
 	// CLEAR_FEATURE(ENDPOINT_HALT) on an OUT address is the host's request: its DATA PID is DATA0 again.
 	ResultStatus ClearStall(uint8 address) override {
-		const ResultStatus status = USBFsdev::ClearStall(address);
+		const ResultStatus status = UsbFsdev::ClearStall(address);
 		if (status == ResultStatus::ok) {
 			pids.ClearHalt(address);
 		}

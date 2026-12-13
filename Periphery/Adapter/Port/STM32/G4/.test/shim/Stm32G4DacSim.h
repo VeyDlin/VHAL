@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the G4 DAC for the host tests. It has the LL functions and constants that DACAdapterG4.h reaches, and
+// Register model of the G4 DAC for the host tests. It has the LL functions and constants that DacAdapterG4.h reaches, and
 // nothing else. The register fields the tests read or write hold the RM0440 bit positions: the channel enables, the triggers,
 // the DMA requests, the DMA underrun interrupt enables and flags, and the data holding registers. The channel constants are the
 // shim's own codes (1 and 2), not the composite values of the vendor header, because only the bits above are modelled.

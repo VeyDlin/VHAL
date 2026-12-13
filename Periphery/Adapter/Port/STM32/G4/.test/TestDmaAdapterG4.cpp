@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4DmaSim.h>
-#include <Adapter/Port/STM32/G4/DMAAdapterG4.h>
+#include <Adapter/Port/STM32/G4/DmaAdapterG4.h>
 #include <cstdio>
 
 
@@ -36,9 +36,9 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 
 
 // The state is readable by a derived class only: the tests read it through this probe.
-class DmaStateProbe: public DMAAdapterG4 {
+class DmaStateProbe: public DmaAdapterG4 {
 public:
-	DmaStateProbe(DMA_TypeDef *dma, uint32 channel): DMAAdapterG4(dma, channel) { }
+	DmaStateProbe(DMA_TypeDef *dma, uint32 channel): DmaAdapterG4(dma, channel) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -58,12 +58,12 @@ void ResetSimulation() {
 }
 
 
-DMAAdapterG4::Parameters ValidParameters() {
-	DMAAdapterG4::Parameters parameters;
-	parameters.peripheral = DMAAdapterG4::Peripheral::Usart1Rx;
-	parameters.direction = DMAAdapterG4::Direction::PeripheralToMemory;
-	parameters.addressMode = DMAAdapterG4::AddressMode::FixedToIncrementing;
-	parameters.dataWidth = DMAAdapterG4::DataWidth::B8;
+DmaAdapterG4::Parameters ValidParameters() {
+	DmaAdapterG4::Parameters parameters;
+	parameters.peripheral = DmaAdapterG4::Peripheral::Usart1Rx;
+	parameters.direction = DmaAdapterG4::Direction::PeripheralToMemory;
+	parameters.addressMode = DmaAdapterG4::AddressMode::FixedToIncrementing;
+	parameters.dataWidth = DmaAdapterG4::DataWidth::B8;
 	return parameters;
 }
 
@@ -218,7 +218,7 @@ void TestLlErrorKeepsStateAndSkipsAfterHook() {
 void TestDestructorTurnsOffOnlyInitializedChannel() {
 	ResetSimulation();
 	{
-		DMAAdapterG4 dma(DMA1, 3);
+		DmaAdapterG4 dma(DMA1, 3);
 		dma.SetParameters(ValidParameters());
 		static uint8 source[4] = { 1, 2, 3, 4 };
 		static uint8 target[4] = {};
@@ -229,7 +229,7 @@ void TestDestructorTurnsOffOnlyInitializedChannel() {
 	EXPECT_EQ(simDeInitCalls.size(), 1);
 
 	{
-		DMAAdapterG4 never(DMA2, 1);
+		DmaAdapterG4 never(DMA2, 1);
 	}
 	EXPECT_EQ(simDeInitCalls.size(), 1);
 }

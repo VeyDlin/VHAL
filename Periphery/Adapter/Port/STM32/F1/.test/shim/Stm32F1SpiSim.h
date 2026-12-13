@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the SPI peripheral of the STM32F1 (SPI v1, RM0008 section 25) for the host tests. It has the CMSIS bit names
-// and the LL functions that SPIAdapterF1.h reaches, and nothing else. The F1 has no protocol select (LL_SPI_SetStandard) and no
+// and the LL functions that SpiAdapterF1.h reaches, and nothing else. The F1 has no protocol select (LL_SPI_SetStandard) and no
 // frame-format flag read (LL_SPI_IsActiveFlag_FRE), so neither is modelled here. The transmitter is always empty (TXE stays set).
 // Each data write clocks one byte in: the next byte of the receive queue, or 0xEE when the queue is empty. If the receive register
 // is still full, the overrun flag is raised instead, as on the device. The test drives the interrupt handler by hand, so each call

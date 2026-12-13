@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1DmaSim.h>
-#include <Adapter/Port/STM32/F1/DMAAdapterF1.h>
+#include <Adapter/Port/STM32/F1/DmaAdapterF1.h>
 #include <cstdio>
 
 
@@ -35,12 +35,12 @@ void ResetWithClocks() {
 
 
 // A transmit of bytes from memory to a peripheral request, with the address and width the tests use.
-DMAAdapterF1::Parameters TxParameters(DMAAdapterF1::DMAPeripheralOption request) {
-	DMAAdapterF1::Parameters parameters;
+DmaAdapterF1::Parameters TxParameters(DmaAdapterF1::DmaPeripheralOption request) {
+	DmaAdapterF1::Parameters parameters;
 	parameters.peripheral = request;
-	parameters.direction = DMAAdapterF1::Direction::MemoryToPeripheral;
-	parameters.addressMode = DMAAdapterF1::AddressMode::IncrementingToFixed;
-	parameters.dataWidth = DMAAdapterF1::DataWidth::B8;
+	parameters.direction = DmaAdapterF1::Direction::MemoryToPeripheral;
+	parameters.addressMode = DmaAdapterF1::AddressMode::IncrementingToFixed;
+	parameters.dataWidth = DmaAdapterF1::DataWidth::B8;
 	return parameters;
 }
 
@@ -53,19 +53,19 @@ uint8 bigBuffer[65537] {};
 void TestChannelRangeIsRefusedWithoutWrites() {
 	ResetWithClocks();
 
-	DMAAdapterF1 zero(DMA1, 0);
-	DMAAdapterF1 eight(DMA1, 8);
-	DMAAdapterF1 dma2Six(DMA2, 6);
-	DMAAdapterF1 dma2Five(DMA2, 5);
+	DmaAdapterF1 zero(DMA1, 0);
+	DmaAdapterF1 eight(DMA1, 8);
+	DmaAdapterF1 dma2Six(DMA2, 6);
+	DmaAdapterF1 dma2Five(DMA2, 5);
 
-	EXPECT(zero.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
-	EXPECT(eight.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
-	EXPECT(dma2Six.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Adc3)) == ResultStatus::invalidParameter);
+	EXPECT(zero.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
+	EXPECT(eight.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
+	EXPECT(dma2Six.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Adc3)) == ResultStatus::invalidParameter);
 	EXPECT(simProtectedWrites == 0);
 	EXPECT(DMA1->channels[0].CCR == 0);
 	EXPECT(DMA2->channels[4].CCR == 0);
 
-	EXPECT(dma2Five.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Adc3)) == ResultStatus::ok);
+	EXPECT(dma2Five.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Adc3)) == ResultStatus::ok);
 }
 
 
@@ -73,8 +73,8 @@ void TestClockOffIsNotReadyWithoutWrites() {
 	ResetWithClocks();
 	simAhbEnabled = 0;
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::notReady);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::notReady);
 	EXPECT(DMA1->channels[3].CCR == 0);
 	EXPECT(DMA1->channels[3].CPAR == 0);
 }
@@ -84,18 +84,18 @@ void TestRequestOnAnotherChannelIsRefused() {
 	ResetWithClocks();
 
 	// USART1_TX is wired to DMA1 channel 4 only.
-	DMAAdapterF1 wrongChannel(DMA1, 3);
-	EXPECT(wrongChannel.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
+	DmaAdapterF1 wrongChannel(DMA1, 3);
+	EXPECT(wrongChannel.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
 
 	// A DMA2 request on a DMA1 channel, and a DMA1 request on a DMA2 channel, are refused as well.
-	DMAAdapterF1 dma1One(DMA1, 1);
-	EXPECT(dma1One.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Spi3Rx)) == ResultStatus::invalidParameter);
-	DMAAdapterF1 dma2Five(DMA2, 5);
-	EXPECT(dma2Five.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
+	DmaAdapterF1 dma1One(DMA1, 1);
+	EXPECT(dma1One.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Spi3Rx)) == ResultStatus::invalidParameter);
+	DmaAdapterF1 dma2Five(DMA2, 5);
+	EXPECT(dma2Five.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::invalidParameter);
 
 	// No request at all (the default code) is refused.
-	DMAAdapterF1 noRequest(DMA1, 4);
-	EXPECT(noRequest.SetParameters(TxParameters(DMAAdapterF1::DMAPeripheralOption { 0 })) == ResultStatus::invalidParameter);
+	DmaAdapterF1 noRequest(DMA1, 4);
+	EXPECT(noRequest.SetParameters(TxParameters(DmaAdapterF1::DmaPeripheralOption { 0 })) == ResultStatus::invalidParameter);
 
 	EXPECT(simProtectedWrites == 0);
 	EXPECT(DMA1->channels[2].CCR == 0);
@@ -106,38 +106,38 @@ void TestRequestOnAnotherChannelIsRefused() {
 void TestRequestOnItsChannelIsAccepted() {
 	ResetWithClocks();
 
-	DMAAdapterF1 usart(DMA1, 4);
-	EXPECT(usart.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 usart(DMA1, 4);
+	EXPECT(usart.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(usart.IsChannel(DMA1, 4));
 	EXPECT(!usart.IsChannel(DMA1, 5));
 	EXPECT(!usart.IsChannel(DMA2, 4));
 
 	// TIM1 has four requests on channel 4 of DMA1 (RM0008 Table 78), and any of them is accepted there.
-	DMAAdapterF1 tim(DMA1, 4);
-	EXPECT(tim.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Tim1Com)) == ResultStatus::ok);
+	DmaAdapterF1 tim(DMA1, 4);
+	EXPECT(tim.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Tim1Com)) == ResultStatus::ok);
 
 	// Channel 1 of DMA1 serves the ADC and TIM2_CH3, and channel 3 of DMA2 serves TIM6_UP and the DAC requests.
-	DMAAdapterF1 adc(DMA1, 1);
-	EXPECT(adc.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Adc1)) == ResultStatus::ok);
-	DMAAdapterF1 tim6(DMA2, 3);
-	EXPECT(tim6.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Tim6Up)) == ResultStatus::ok);
+	DmaAdapterF1 adc(DMA1, 1);
+	EXPECT(adc.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Adc1)) == ResultStatus::ok);
+	DmaAdapterF1 tim6(DMA2, 3);
+	EXPECT(tim6.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Tim6Up)) == ResultStatus::ok);
 }
 
 
 void TestMemoryToMemoryRunsOnAnyChannelButNotCircular() {
 	ResetWithClocks();
 
-	DMAAdapterF1::Parameters parameters;
-	parameters.direction = DMAAdapterF1::Direction::MemoryToMemory;
-	parameters.addressMode = DMAAdapterF1::AddressMode::IncrementingToIncrementing;
-	parameters.dataWidth = DMAAdapterF1::DataWidth::B8;
+	DmaAdapterF1::Parameters parameters;
+	parameters.direction = DmaAdapterF1::Direction::MemoryToMemory;
+	parameters.addressMode = DmaAdapterF1::AddressMode::IncrementingToIncrementing;
+	parameters.dataWidth = DmaAdapterF1::DataWidth::B8;
 
-	DMAAdapterF1 dma(DMA1, 1);
+	DmaAdapterF1 dma(DMA1, 1);
 	EXPECT(dma.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT((DMA1->channels[0].CCR & DMA_CCR_MEM2MEM) != 0);
 
 	parameters.circularMode = true;
-	DMAAdapterF1 circular(DMA1, 2);
+	DmaAdapterF1 circular(DMA1, 2);
 	EXPECT(circular.SetParameters(parameters) == ResultStatus::notSupported);
 	EXPECT(DMA1->channels[1].CCR == 0);
 }
@@ -146,13 +146,13 @@ void TestMemoryToMemoryRunsOnAnyChannelButNotCircular() {
 void TestWidthMismatchAndBadPriorityAreRefused() {
 	ResetWithClocks();
 
-	DMAAdapterF1::Parameters parameters = TxParameters(DMAAdapterF1::Peripheral::Usart1Tx);
-	parameters.periphDataWidth = DMAAdapterF1::DataWidth::B16;
+	DmaAdapterF1::Parameters parameters = TxParameters(DmaAdapterF1::Peripheral::Usart1Tx);
+	parameters.periphDataWidth = DmaAdapterF1::DataWidth::B16;
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	EXPECT(dma.SetParameters(parameters) == ResultStatus::invalidParameter);
 
-	DMAAdapterF1::Parameters priority = TxParameters(DMAAdapterF1::Peripheral::Usart1Tx);
+	DmaAdapterF1::Parameters priority = TxParameters(DmaAdapterF1::Peripheral::Usart1Tx);
 	priority.priority = 4;
 	EXPECT(dma.SetParameters(priority) == ResultStatus::invalidParameter);
 	EXPECT(simProtectedWrites == 0);
@@ -163,8 +163,8 @@ void TestWidthMismatchAndBadPriorityAreRefused() {
 void TestStartProgramsTheChannelAndEnablesIt() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 
 	const DMA_Channel_TypeDef &channel = DMA1->channels[3];
@@ -187,12 +187,12 @@ void TestStartProgramsTheChannelAndEnablesIt() {
 void TestSixteenBitItemsSetPeripheralAndMemorySizes() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	DMAAdapterF1::Parameters parameters;
-	parameters.peripheral = DMAAdapterF1::Peripheral::Usart1Tx;
-	parameters.direction = DMAAdapterF1::Direction::MemoryToPeripheral;
-	parameters.dataWidth = DMAAdapterF1::DataWidth::B16;
-	parameters.periphDataWidth = DMAAdapterF1::DataWidth::B16;
+	DmaAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1::Parameters parameters;
+	parameters.peripheral = DmaAdapterF1::Peripheral::Usart1Tx;
+	parameters.direction = DmaAdapterF1::Direction::MemoryToPeripheral;
+	parameters.dataWidth = DmaAdapterF1::DataWidth::B16;
+	parameters.periphDataWidth = DmaAdapterF1::DataWidth::B16;
 	EXPECT(dma.SetParameters(parameters) == ResultStatus::ok);
 
 	const DMA_Channel_TypeDef &channel = DMA1->channels[3];
@@ -205,10 +205,10 @@ void TestPeripheralSideIsTheDestinationForTransmit() {
 	ResetWithClocks();
 
 	// Transmit with a fixed memory address and an incrementing peripheral address, which the adapter maps to PINC.
-	DMAAdapterF1::Parameters parameters = TxParameters(DMAAdapterF1::Peripheral::Usart1Tx);
-	parameters.addressMode = DMAAdapterF1::AddressMode::FixedToIncrementing;
+	DmaAdapterF1::Parameters parameters = TxParameters(DmaAdapterF1::Peripheral::Usart1Tx);
+	parameters.addressMode = DmaAdapterF1::AddressMode::FixedToIncrementing;
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	EXPECT(dma.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT((DMA1->channels[3].CCR & DMA_CCR_PINC) != 0);
 	EXPECT((DMA1->channels[3].CCR & DMA_CCR_MINC) == 0);
@@ -223,11 +223,11 @@ void TestPeripheralSideIsTheDestinationForTransmit() {
 void TestSizeIsCountedInItemsAndBadSizesAreRefused() {
 	ResetWithClocks();
 
-	DMAAdapterF1::Parameters parameters = TxParameters(DMAAdapterF1::Peripheral::Usart1Tx);
-	parameters.dataWidth = DMAAdapterF1::DataWidth::B16;
-	parameters.periphDataWidth = DMAAdapterF1::DataWidth::B16;
+	DmaAdapterF1::Parameters parameters = TxParameters(DmaAdapterF1::Peripheral::Usart1Tx);
+	parameters.dataWidth = DmaAdapterF1::DataWidth::B16;
+	parameters.periphDataWidth = DmaAdapterF1::DataWidth::B16;
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	EXPECT(dma.SetParameters(parameters) == ResultStatus::ok);
 
 	// Three halfwords are six bytes: the counter holds three items.
@@ -245,8 +245,8 @@ void TestSizeIsCountedInItemsAndBadSizesAreRefused() {
 void TestCountLimitIsSixtyFiveThousandItems() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(bigBuffer, rxBuffer, 65536) == ResultStatus::invalidParameter);
 	EXPECT(DMA1->channels[3].CNDTR == 0);
 
@@ -258,12 +258,12 @@ void TestCountLimitIsSixtyFiveThousandItems() {
 void TestBusyWhileEnabledLeavesTheChannelAlone() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 
 	EXPECT(dma.Start(txBuffer, rxBuffer, 4) == ResultStatus::busy);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::busy);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::busy);
 	EXPECT(DMA1->channels[3].CNDTR == 8);
 	EXPECT(simProtectedWrites == 0);
 }
@@ -272,11 +272,11 @@ void TestBusyWhileEnabledLeavesTheChannelAlone() {
 void TestStopAbortsTheRunAndSilencesItsInterrupts() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	int completeCount = 0;
 	dma.onTransferComplete = [&completeCount]() { completeCount++; };
 
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	EXPECT(dma.Stop() == ResultStatus::ok);
 
@@ -294,7 +294,7 @@ void TestStopAbortsTheRunAndSilencesItsInterrupts() {
 void TestIdleAdapterReportsStop() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	EXPECT(dma.GetStatus() == ResultStatus::stop);
 }
 
@@ -302,11 +302,11 @@ void TestIdleAdapterReportsStop() {
 void TestCompletionCallsBackAndLatchesOk() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	int completeCount = 0;
 	dma.onTransferComplete = [&completeCount]() { completeCount++; };
 
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 
 	SimCompleteNormal(DMA1, 4);
@@ -323,10 +323,10 @@ void TestCompletionCallsBackAndLatchesOk() {
 void TestCompletionWithoutItsInterruptStillLatchesOk() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	int completeCount = 0;
 	dma.onTransferComplete = [&completeCount]() { completeCount++; };
-	DMAAdapterF1::Parameters parameters = TxParameters(DMAAdapterF1::Peripheral::Usart1Tx);
+	DmaAdapterF1::Parameters parameters = TxParameters(DmaAdapterF1::Peripheral::Usart1Tx);
 	parameters.enableTransferCompleteIT = false;
 
 	EXPECT(dma.SetParameters(parameters) == ResultStatus::ok);
@@ -346,11 +346,11 @@ void TestCompletionWithoutItsInterruptStillLatchesOk() {
 void TestHalfTransferIsEnabledOnlyWithItsCallbackAndOnceInNormalMode() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	int halfCount = 0;
 	dma.onHalfTransfer = [&halfCount]() { halfCount++; };
 
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	EXPECT((DMA1->channels[3].CCR & DMA_CCR_HTIE) != 0);
 
@@ -361,8 +361,8 @@ void TestHalfTransferIsEnabledOnlyWithItsCallbackAndOnceInNormalMode() {
 	EXPECT((DMA1->ISR & SimFlagBit(4, 2)) == 0);
 
 	// Without a callback the half-transfer interrupt is not enabled at all.
-	DMAAdapterF1 plain(DMA1, 5);
-	EXPECT(plain.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Rx)) == ResultStatus::ok);
+	DmaAdapterF1 plain(DMA1, 5);
+	EXPECT(plain.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Rx)) == ResultStatus::ok);
 	EXPECT(plain.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	EXPECT((DMA1->channels[4].CCR & DMA_CCR_HTIE) == 0);
 }
@@ -371,11 +371,11 @@ void TestHalfTransferIsEnabledOnlyWithItsCallbackAndOnceInNormalMode() {
 void TestCircularRunStaysOkUntilStopped() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	int completeCount = 0;
 	dma.onTransferComplete = [&completeCount]() { completeCount++; };
 
-	DMAAdapterF1::Parameters parameters = TxParameters(DMAAdapterF1::Peripheral::Usart1Tx);
+	DmaAdapterF1::Parameters parameters = TxParameters(DmaAdapterF1::Peripheral::Usart1Tx);
 	parameters.circularMode = true;
 
 	EXPECT(dma.SetParameters(parameters) == ResultStatus::ok);
@@ -398,11 +398,11 @@ void TestCircularRunStaysOkUntilStopped() {
 void TestTransferErrorDisablesTheChannelAndReportsError() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 dma(DMA1, 4);
 	int errorCount = 0;
 	dma.onError = [&errorCount]() { errorCount++; };
 
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 
 	SimRaiseFlag(DMA1, 4, 3);
@@ -420,10 +420,10 @@ void TestTransferErrorDisablesTheChannelAndReportsError() {
 void TestFlagsOfOtherChannelsAreIgnored() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 3);
+	DmaAdapterF1 dma(DMA1, 3);
 	int completeCount = 0;
 	dma.onTransferComplete = [&completeCount]() { completeCount++; };
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Spi1Tx)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Spi1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 
 	// Channel 2 completes; channel 3 of the same controller is not touched.
@@ -438,8 +438,8 @@ void TestFlagsOfOtherChannelsAreIgnored() {
 void TestStaleFlagsAreClearedAtStart() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 
 	DMA1->ISR = SimFlagBit(4, 1) | SimFlagBit(4, 3) | SimFlagBit(2, 1);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
@@ -453,23 +453,23 @@ void TestStaleFlagsAreClearedAtStart() {
 void TestDma2ChannelFiveUsesItsOwnClock() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA2, 5);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Adc3)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA2, 5);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Adc3)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	EXPECT(DMA2->channels[4].CNDTR == 8);
 	EXPECT((DMA2->channels[4].CCR & DMA_CCR_EN) != 0);
 
 	simAhbEnabled = LL_AHB1_GRP1_PERIPH_DMA1;
-	DMAAdapterF1 off(DMA2, 4);
-	EXPECT(off.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Sdio)) == ResultStatus::notReady);
+	DmaAdapterF1 off(DMA2, 4);
+	EXPECT(off.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Sdio)) == ResultStatus::notReady);
 }
 
 
 void TestGlobalFlagIsNeverWrittenAcrossRuns() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	SimCompleteNormal(DMA1, 4);
@@ -489,10 +489,10 @@ void TestGlobalFlagIsNeverWrittenAcrossRuns() {
 void TestDeinitializationResetsOnlyItsChannel() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	DMAAdapterF1 neighbour(DMA1, 3);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
-	EXPECT(neighbour.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Spi1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	DmaAdapterF1 neighbour(DMA1, 3);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(neighbour.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Spi1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	EXPECT(neighbour.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	SimRaiseFlag(DMA1, 4, 1);
@@ -528,8 +528,8 @@ void TestDeinitializationResetsOnlyItsChannel() {
 void TestDeinitializedAdapterRefusesUntilSetParameters() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Deinitialization() == ResultStatus::ok);
 
 	uint32 writesBefore = simProtectedWrites;
@@ -539,7 +539,7 @@ void TestDeinitializedAdapterRefusesUntilSetParameters() {
 	EXPECT(simProtectedWrites == writesBefore);
 	EXPECT(DMA1->channels[3].CCR == 0);
 
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	EXPECT((DMA1->channels[3].CCR & DMA_CCR_EN) != 0);
 	EXPECT(dma.GetStatus() == ResultStatus::busy);
@@ -550,8 +550,8 @@ void TestDeinitializedAdapterRefusesUntilSetParameters() {
 void TestHooksRunInOrderAndAFailingBeforeHookChangesNothing() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 
 	dma.beforePeripheryDeinitialization = []() { return ResultStatus::busy; };
@@ -579,8 +579,8 @@ void TestHooksRunInOrderAndAFailingBeforeHookChangesNothing() {
 void TestFailingAfterHookIsReportedAfterTheReset() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	dma.afterPeripheryDeinitialization = []() { return ResultStatus::error; };
 
 	EXPECT(dma.Deinitialization() == ResultStatus::error);
@@ -593,8 +593,8 @@ void TestFailingAfterHookIsReportedAfterTheReset() {
 void TestLlErrorKeepsTheStateAndTheAfterHook() {
 	ResetWithClocks();
 
-	DMAAdapterF1 dma(DMA1, 4);
-	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	DmaAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 	int afterCount = 0;
 	dma.afterPeripheryDeinitialization = [&afterCount]() {
 		afterCount++;
@@ -614,21 +614,21 @@ void TestDestructorDeinitializesOnlyAnInitializedChannel() {
 	ResetWithClocks();
 
 	{
-		DMAAdapterF1 idle(DMA1, 4);
+		DmaAdapterF1 idle(DMA1, 4);
 	}
 	EXPECT(simDeInitCalls == 0);
 
 	{
-		DMAAdapterF1 dma(DMA1, 4);
-		EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+		DmaAdapterF1 dma(DMA1, 4);
+		EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 		EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
 	}
 	EXPECT(simDeInitCalls == 1);
 	EXPECT(DMA1->channels[3].CCR == 0);
 
 	{
-		DMAAdapterF1 dma(DMA1, 4);
-		EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+		DmaAdapterF1 dma(DMA1, 4);
+		EXPECT(dma.SetParameters(TxParameters(DmaAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
 		EXPECT(dma.Deinitialization() == ResultStatus::ok);
 	}
 	EXPECT(simDeInitCalls == 2);

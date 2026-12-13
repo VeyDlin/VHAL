@@ -14,7 +14,7 @@ inline void System::CriticalSection(bool isEnable) {
 }
 
 
-class AUART {
+class AUart {
 public:
 	enum class Irq {
 		Rx,

@@ -41,10 +41,10 @@ include(${VHAL_DIR}/vhal.cmake)
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
-        BSP
-        Application/DemoUSBCdc
+        Bsp
+        Application/DemoUsbCdc
     INCLUDES
-        BSP
+        Bsp
         Application
 )
 
@@ -58,11 +58,11 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--no-warn-rwx-segments)
 vhal_target(USBCdcPsramF411
     SOURCES
         main.cpp
-        BSP
-        Application/DemoUSBCdc
+        Bsp
+        Application/DemoUsbCdc
         Application/DemoPsram
     INCLUDES
-        BSP
+        Bsp
         Application
 )
 
@@ -76,11 +76,11 @@ target_link_options(USBCdcPsramF411 PRIVATE -Wl,--no-warn-rwx-segments)
 vhal_target(USBCdcFlashF411
     SOURCES
         main.cpp
-        BSP
-        Application/DemoUSBCdc
+        Bsp
+        Application/DemoUsbCdc
         Application/DemoFlash
     INCLUDES
-        BSP
+        Bsp
         Application
 )
 
@@ -91,14 +91,14 @@ target_link_options(USBCdcFlashF411 PRIVATE -Wl,--no-warn-rwx-segments)
 # The VUB demo on the PSRAM: a CDC-ACM console (status) and a vendor bulk interface with WinUSB, which runs the VUB requests stack. Its
 # Upload writes the PSRAM from offset 0 and its Download reads it back, so vubcheck (--link bulk --target f411) runs the round trip. The
 # device IDs are in the USB tool folder (DemoProducts.h), which vubcheck also reads, so that folder is an include root of this target.
-get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/USB/.tool/common" ABSOLUTE)
+get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/Usb/.tool/common" ABSOLUTE)
 vhal_target(VubPsramF411
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application/DemoVubPsram
     INCLUDES
-        BSP
+        Bsp
         Application
         ${TOOL_COMMON_DIR}
 )

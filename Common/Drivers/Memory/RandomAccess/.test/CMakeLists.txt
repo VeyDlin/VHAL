@@ -26,4 +26,4 @@ vhal_fail(
     -Wconversion)
 
 # The page of the contracts is compiled by the NOR folder's snippet check, which takes any folder of .wiki.
-vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/RandomAccess)
+vhal_check(../../Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/RandomAccess)

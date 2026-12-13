@@ -69,7 +69,7 @@ interface Header {
 }
 
 
-const file: GoldenFile = JSON.parse(readFileSync(vectorsPath, "utf8"));
+const file: GoldenFile = Json.parse(readFileSync(vectorsPath, "utf8"));
 
 
 function byteHex(value: number): string {

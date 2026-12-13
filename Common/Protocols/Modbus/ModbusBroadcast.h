@@ -1,9 +1,9 @@
 #pragma once
 #include <Protocols/Modbus/ModbusResult.h>
-#include <Protocols/Modbus/PDU/WriteMultipleCoils.h>
-#include <Protocols/Modbus/PDU/WriteMultipleRegisters.h>
-#include <Protocols/Modbus/PDU/WriteSingleCoil.h>
-#include <Protocols/Modbus/PDU/WriteSingleRegister.h>
+#include <Protocols/Modbus/Pdu/WriteMultipleCoils.h>
+#include <Protocols/Modbus/Pdu/WriteMultipleRegisters.h>
+#include <Protocols/Modbus/Pdu/WriteSingleCoil.h>
+#include <Protocols/Modbus/Pdu/WriteSingleRegister.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>

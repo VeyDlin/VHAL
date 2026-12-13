@@ -21,7 +21,7 @@ Subclass and override `Execute()`:
 class HeartbeatTimer: public OS::TimerStatic<128> {
 public:
     void Execute() override {
-        BSP::ledPin.Toggle();
+        Bsp::ledPin.Toggle();
     }
 };
 
@@ -30,8 +30,8 @@ HeartbeatTimer heartbeat;
 heartbeat.interval = 500ms;
 heartbeat.autoReload = true;
 
-RTOS::CreateThread(heartbeat, ThreadPriority::normal, "heartbeat");
-// After RTOS::Start(), from another thread:
+Rtos::CreateThread(heartbeat, ThreadPriority::normal, "heartbeat");
+// After Rtos::Start(), from another thread:
 heartbeat.Start();
 ```
 
@@ -44,11 +44,11 @@ OS::TimerHandleStatic<128> watchdogTimer;
 watchdogTimer.interval = 5s;
 watchdogTimer.autoReload = true;
 watchdogTimer.onTick = []() {
-    BSP::watchdog.Reset();
+    Bsp::watchdog.Reset();
 };
 
-RTOS::CreateThread(watchdogTimer, ThreadPriority::realtime, "wdt");
-// After RTOS::Start(), from another thread:
+Rtos::CreateThread(watchdogTimer, ThreadPriority::realtime, "wdt");
+// After Rtos::Start(), from another thread:
 watchdogTimer.Start();
 ```
 
@@ -76,7 +76,7 @@ OS::TimerHandleStatic<128> delayedAction;
 delayedAction.interval = 3s;
 delayedAction.autoReload = false;
 delayedAction.onTick = []() {
-    BSP::motor.Enable();
+    Bsp::motor.Enable();
 };
 // ...
 delayedAction.Start(); // motor enables after 3 seconds, timer stops

@@ -1,7 +1,7 @@
 #pragma once
 // Register model of the DMA controllers and the DMAMUX of the STM32G4 for the host tests. It has the channel registers of RM0440
 // section 20 (CCR, CNDTR, CPAR and CMAR per channel), the ISR flags, the DMAMUX request register of each channel, and the LL functions
-// and constants that DMAAdapterG4.h reaches, and nothing else. The names and signatures are those of the G4 LL and CMSIS headers.
+// and constants that DmaAdapterG4.h reaches, and nothing else. The names and signatures are those of the G4 LL and CMSIS headers.
 //
 // The model does not move data: a test sets the flags that the hardware would set and reads back what the adapter programmed.
 // LL_DMA_DeInit() follows the vendor body of stm32g4xx_ll_dma.c: it resets the CCR, CNDTR, CPAR and CMAR of its channel, sets the

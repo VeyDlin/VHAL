@@ -18,7 +18,7 @@ namespace {
 using WireByte = std::pair<bool, uint8>;
 
 
-class SimulatedPin : public AGPIO {
+class SimulatedPin : public AGpio {
 public:
 	bool high = false;
 
@@ -40,7 +40,7 @@ public:
 };
 
 
-class SimulatedSpi : public ASPI {
+class SimulatedSpi : public ASpi {
 public:
 	std::vector<WireByte> wire;
 

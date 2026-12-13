@@ -98,7 +98,7 @@ public:
 
 An implementation may, in interrupt context, record the event, change the state and call the state handler. It must not deliver or copy frames, or call the application in any other way from an interrupt. `SendFrame()`, `PeekFrame()`, `ReleaseFrame()` and `SetLinkStateHandler()` are thread-context calls.
 
-The contract does not drive the hardware. A link with a task of its own needs nothing from the application; a link that polls (a PHY, a DMA ring) offers its own `Process()` that the application calls from its loop. USB CDC-NCM is driven by `USBDevice::Process()`.
+The contract does not drive the hardware. A link with a task of its own needs nothing from the application; a link that polls (a PHY, a DMA ring) offers its own `Process()` that the application calls from its loop. USB CDC-NCM is driven by `UsbDevice::Process()`.
 
 ## Implementations
 
@@ -108,4 +108,4 @@ The contract does not drive the hardware. A link with a task of its own needs no
 | Wi-Fi chip that moves frames | the driver's buffer; `ReleaseFrame()` frees the slot | reported by the driver task |
 | USB CDC-NCM | a receive-queue slot; `ReleaseFrame()` pops it | `dataPathActive && linkUp`; changes from the USB interrupt and from `SetLinkUp()` |
 
-`NcmFunction` implements the contract; the [NCM page](../USB/Class/CDC/NcmFunction.md) lists its methods. The USBNetwork demo uses it through `EthernetLink&`. The host test of the contract is `TestEthernetLink` on the loopback link, under `./test.cmd Network`.
+`NcmFunction` implements the contract; the [NCM page](../Usb/Class/Cdc/NcmFunction.md) lists its methods. The USBNetwork demo uses it through `EthernetLink&`. The host test of the contract is `TestEthernetLink` on the loopback link, under `./test.cmd Network`.

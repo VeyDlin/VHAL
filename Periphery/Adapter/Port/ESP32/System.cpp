@@ -31,8 +31,8 @@ void System::InitPlatform() {
 #if defined(VHAL_RTOS) && defined(VHAL_RTOS_FREERTOS)
 	// For use System::DelayMs() in RTOS
 	rtosDelayMsHandle = [](auto delay) {
-		if (OS::RTOS::IsSchedulerRun()) {
-			OS::RTOS::Sleep(std::chrono::milliseconds(delay));
+		if (OS::Rtos::IsSchedulerRun()) {
+			OS::Rtos::Sleep(std::chrono::milliseconds(delay));
 			return true;
 		}
 		return false;

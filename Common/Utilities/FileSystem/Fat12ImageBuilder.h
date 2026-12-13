@@ -13,7 +13,7 @@
 // sectors, one or two FAT copies, a root directory with a volume label entry, and the files given to the builder. Windows, Linux
 // and macOS mount such a volume as it is: the BPB, the FAT chains and the 8.3 directory entries are all written here.
 //
-// Usage, as for USBDescriptors: the chain is a captureless lambda, and Fat12Image gives the bytes in an array of exact size.
+// Usage, as for UsbDescriptors: the chain is a captureless lambda, and Fat12Image gives the bytes in an array of exact size.
 //
 //   using Image = Fat12Image<+[] {
 //       return Fat12ImageBuilder()

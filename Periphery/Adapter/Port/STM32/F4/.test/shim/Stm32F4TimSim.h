@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the F4 timers for the host tests. It has the LL functions, constants and register bits that
-// TIMAdapterF4.h reaches, and nothing else. The bit positions are the CMSIS ones, and the LL constants keep the F4 encoding
+// TimAdapterF4.h reaches, and nothing else. The bit positions are the CMSIS ones, and the LL constants keep the F4 encoding
 // of the input-capture fields: the active input, prescaler and filter values sit 16 bits up, as the header defines them.
 // Flags follow the device rule: a flag is cleared by writing 0 to it, so a clear keeps every other flag. LL_TIM_SetRemap
 // stores the value it is given; the remap fields of OR are not split here.

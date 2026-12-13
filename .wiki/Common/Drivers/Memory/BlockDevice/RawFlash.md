@@ -1,6 +1,6 @@
 # Raw Flash Block Device
 
-A block device over a raw flash part (see [Raw Flash](../RawFlash/README.md)). It is the adapter a mass storage function or a file system uses on a serial NOR part. The part's erase unit is 4 KB, and the adapter holds one 4 KB write-back buffer.
+A block device over a raw flash part (see [Raw Flash](../RawFlash/Readme.md)). It is the adapter a mass storage function or a file system uses on a serial NOR part. The part's erase unit is 4 KB, and the adapter holds one 4 KB write-back buffer.
 
 Header:
 

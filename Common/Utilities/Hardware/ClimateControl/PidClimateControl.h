@@ -1,7 +1,7 @@
 #pragma once
 #include "IClimateControl.h"
 #include <Utilities/Math/NumberRange.h>
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 
 
 template <RealType Type = float>
@@ -25,8 +25,8 @@ public:
 
 private:
 	// The modules of the loop are fixed here; the coefficients, the limits and the stabilization band are set at run time.
-	using PidController = PID::Controller<+[] {
-		return PID::Builder<Type>()
+	using PidController = Pid::Controller<+[] {
+		return Pid::Builder<Type>()
 			.Proportional(1.0f)
 			.Integral(0.1f)
 			.Derivative(0.05f)

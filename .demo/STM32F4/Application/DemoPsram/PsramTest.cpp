@@ -1,9 +1,9 @@
 #include <DemoPsram/PsramTest.h>
-#include <Adapter/Port/STM32/F4/GPIOAdapterF4.h>
-#include <Adapter/Port/STM32/F4/SPIAdapterF4.h>
+#include <Adapter/Port/STM32/F4/GpioAdapterF4.h>
+#include <Adapter/Port/STM32/F4/SpiAdapterF4.h>
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
-#include <Drivers/Memory/PSRAM/IC/APS6404L.h>
-#include <Drivers/Memory/PSRAM/SpiPsram.h>
+#include <Drivers/Memory/Psram/IC/APS6404L.h>
+#include <Drivers/Memory/Psram/SpiPsram.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -30,18 +30,18 @@ namespace DemoPsram {
 		constexpr std::size_t InitIdBytes = 3;
 		constexpr std::size_t FullIdBytes = 8;
 
-		AGPIO chipSelect(GPIOA, 4);
-		SPIAdapterF4 spi(SPI1, BusClockHz);
+		AGpio chipSelect(GPIOA, 4);
+		SpiAdapterF4 spi(SPI1, BusClockHz);
 
 		// The flash bus adapter: the SPI adapter holds its chip-select window, and this wrapper drives the PSRAM's chip select on PA4.
 		class PsramSpiAdapter {
 		private:
-			SPIAdapterF4& spi;
-			AGPIO& chipSelect;
+			SpiAdapterF4& spi;
+			AGpio& chipSelect;
 
 
 		public:
-			PsramSpiAdapter(SPIAdapterF4& adapter, AGPIO& pin) : spi(adapter), chipSelect(pin) {
+			PsramSpiAdapter(SpiAdapterF4& adapter, AGpio& pin) : spi(adapter), chipSelect(pin) {
 			}
 
 
@@ -133,19 +133,19 @@ namespace DemoPsram {
 
 
 		ResultStatus SetAlternate(uint8 pin) {
-			return AGPIO::AlternateInit({
+			return AGpio::AlternateInit({
 				.port = GPIOA,
 				.pin = pin,
 				.alternate = SpiAlternate,
-				.pull = AGPIO::Pull::None,
-				.speed = AGPIO::Speed::VeryHigh
+				.pull = AGpio::Pull::None,
+				.speed = AGpio::Speed::VeryHigh
 			});
 		}
 
 
 		// Sets the adapter's clock from the requested maximum. Returns the clock the prescaler gives.
 		ResultStatus SetSpiClock(uint32 maxSpeedHz, uint32& clockHz) {
-			SPIAdapterF4::Parameters parameters;
+			SpiAdapterF4::Parameters parameters;
 			parameters.maxSpeedHz = maxSpeedHz;
 			Result<uint32> result = spi.SetParameters(parameters);
 			if (!result.IsOk()) {
@@ -175,9 +175,9 @@ namespace DemoPsram {
 			}
 
 			status = chipSelect.SetParameters({
-				.mode = AGPIO::Mode::Output,
-				.pull = AGPIO::Pull::None,
-				.speed = AGPIO::Speed::Medium
+				.mode = AGpio::Mode::Output,
+				.pull = AGpio::Pull::None,
+				.speed = AGpio::Speed::Medium
 			});
 			if (status != ResultStatus::ok) {
 				return status;

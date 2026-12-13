@@ -56,15 +56,15 @@ private:
 	static constexpr uint16 ramWidth = 240;
 	static constexpr uint16 ramHeight = 320;
 
-	ASPI& spi;
-	AGPIO& dataCommand;
-	AGPIO& reset;
+	ASpi& spi;
+	AGpio& dataCommand;
+	AGpio& reset;
 	Config config;
 	alignas(4) uint8 wireBuffer[chunkPixels * 2] = {};
 
 
 public:
-	ST7789(ASPI& spiBus, AGPIO& dataCommandPin, AGPIO& resetPin, Config panelConfig)
+	ST7789(ASpi& spiBus, AGpio& dataCommandPin, AGpio& resetPin, Config panelConfig)
 		: spi(spiBus), dataCommand(dataCommandPin), reset(resetPin), config(panelConfig) {
 	}
 
@@ -72,13 +72,13 @@ public:
 	// Configures the data/command and reset lines as outputs: a line left as an input drives nothing, and the panel then
 	// stays in reset while every SPI write still reports success.
 	ResultStatus Init() {
-		ResultStatus status = dataCommand.SetParameters({ AGPIO::Mode::Output });
+		ResultStatus status = dataCommand.SetParameters({ AGpio::Mode::Output });
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		reset.Reset();
-		status = reset.SetParameters({ AGPIO::Mode::Output });
+		status = reset.SetParameters({ AGpio::Mode::Output });
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -259,7 +259,7 @@ public:
 	}
 
 
-	// Whether a buffer can be used for pixel writes on this bus (see SPIAdapter::CheckDmaBuffer).
+	// Whether a buffer can be used for pixel writes on this bus (see SpiAdapter::CheckDmaBuffer).
 	ResultStatus CheckDmaBuffer(const uint8* buffer, uint32 size) override {
 		return spi.CheckDmaBuffer(buffer, size);
 	}

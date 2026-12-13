@@ -34,4 +34,4 @@ vhal_fail(
 
 vhal_size(size/Size.cmake)
 
-vhal_check(../../Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Thermistor)
+vhal_check(../../Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Thermistor)

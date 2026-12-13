@@ -18,7 +18,7 @@
 //     enables UCPD; otherwise the CC pins stay pulled down and the source does not negotiate.
 
 
-using APOWER = class PowerAdapterG4;
+using APower = class PowerAdapterG4;
 
 
 class PowerAdapterG4: public PowerAdapter<PWR_TypeDef> {

@@ -1,13 +1,13 @@
 #pragma once
 #include "../VubSimulator.h"
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/TestKit/Loopback.h>
-#include <Protocols/VUB/Transform/Crc.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/TestKit/Loopback.h>
+#include <Protocols/Vub/Transform/Crc.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <cstdio>
@@ -36,8 +36,8 @@ constexpr uint32 GoldenFlashSize = 0x4000UL;
 constexpr uint32 GoldenHeaderBytes = 8;
 
 
-using VubStreamEnd = VUB::StreamEnd<128, 512>;
-using VubLine = VUB::StreamLine<128, 512>;
+using VubStreamEnd = Vub::StreamEnd<128, 512>;
+using VubLine = Vub::StreamLine<128, 512>;
 using DeviceStack = VubSimulatorDevice::Stack<VubStreamEnd>;
 
 
@@ -50,7 +50,7 @@ inline uint32 RequesterClockUs() {
 }
 
 
-inline void RequesterReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void RequesterReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
@@ -59,12 +59,12 @@ inline void RequesterReceive(const VUB::Meta&, std::span<const uint8>) {
 // The chain as a named function template: a lambda in a header gives the stack a type with internal linkage (GCC's subobject-linkage).
 template<typename LinkT>
 constexpr auto RequesterChain() {
-	return VUB::Builder()
+	return Vub::Builder()
 		.SendQueue(4)
-		.template Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Ping(16).Transfers(1).PartBytes(TransferPartBytes)
-		.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.template Framing<VUB::Cobs>()
+		.template Layer<Vub::Requests<BootloaderCommandsOf<AllOptions>, Vub::Handlers<>>>().Open(4).Ping(16).Transfers(1).PartBytes(TransferPartBytes)
+		.template Layer<Vub::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.template Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.template Framing<Vub::Cobs>()
 		.template Link<LinkT>()
 		.MaxPayload(PayloadBytes)
 		.ReceiveRing(1024)
@@ -75,7 +75,7 @@ constexpr auto RequesterChain() {
 
 template<typename LinkT>
 struct RequesterStackOf {
-	using Type = VUB::Stack<&RequesterChain<LinkT>>;
+	using Type = Vub::Stack<&RequesterChain<LinkT>>;
 };
 
 
@@ -141,7 +141,7 @@ inline ResultStatus pingResult = ResultStatus::notAvailable;
 
 
 template<std::size_t Slot>
-void RecordStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
+void RecordStatus(const Vub::Final<BootloaderStatus, Vub::NoBody>& final) {
 	answers[Slot].done = true;
 	answers[Slot].result = final.result;
 	answers[Slot].status = final.status;
@@ -149,7 +149,7 @@ void RecordStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
 
 
 template<std::size_t Slot>
-void RecordInfo(const VUB::Final<BootloaderStatus, InfoReply>& final) {
+void RecordInfo(const Vub::Final<BootloaderStatus, InfoReply>& final) {
 	answers[Slot].done = true;
 	answers[Slot].result = final.result;
 	answers[Slot].status = final.status;
@@ -157,7 +157,7 @@ void RecordInfo(const VUB::Final<BootloaderStatus, InfoReply>& final) {
 
 
 template<std::size_t Slot>
-void RecordInterim(const VUB::Progress<BootloaderStatus>& progress) {
+void RecordInterim(const Vub::Progress<BootloaderStatus>& progress) {
 	(void)progress;
 	answers[Slot].interims++;
 }
@@ -171,7 +171,7 @@ void OnGoldenPing(ResultStatus result, uint32 roundTripUs) {
 
 
 // The image of an upload, read by the requester's transfer.
-class ImageSource : public VUB::ISource {
+class ImageSource : public Vub::ISource {
 public:
 	explicit ImageSource(const std::vector<uint8>& data, uint32 declaredSize) :
 		bytes(data),
@@ -210,7 +210,7 @@ private:
 
 
 // Keeps the bytes of a read in the answer of its slot.
-class ReadSink : public VUB::ISink {
+class ReadSink : public Vub::ISink {
 public:
 	explicit ReadSink(std::size_t slot) :
 		answerSlot(slot)
@@ -249,7 +249,7 @@ public:
 		toDevice(device, true),
 		toRequester(requester, false)
 	{
-		requester.template Find<VUB::ReliableOf<PayloadBytes, 4>>().SetStart(HostStart);
+		requester.template Find<Vub::ReliableOf<PayloadBytes, 4>>().SetStart(HostStart);
 		for (uint32 round = 0; round < 50; round++) {
 			Step(10);
 		}
@@ -275,7 +275,7 @@ public:
 	}
 
 
-	VubLine line{VUB::Faults{}};
+	VubLine line{Vub::Faults{}};
 	DeviceStack device;
 	RequesterStack requester;
 	RecordingFeed<DeviceStack> toDevice;
@@ -340,19 +340,19 @@ inline bool RunScript(GoldenRig& rig, const std::vector<uint8>& image, const std
 
 	// GetInfo
 	ClearAnswer<0>();
-	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::getInfo, &RecordInfo<0>>(VUB::NoBody{}).IsOk();
+	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::getInfo, &RecordInfo<0>>(Vub::NoBody{}).IsOk();
 	ok = ok && Await<0>(rig, 3000, 20) && answers[0].status == BootloaderStatus::Success;
 
 	// Erase, with its interims
 	ClearAnswer<0>();
-	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::erase, &RecordStatus<0>, &RecordInterim<0>>(VUB::NoBody{}).IsOk();
+	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::erase, &RecordStatus<0>, &RecordInterim<0>>(Vub::NoBody{}).IsOk();
 	ok = ok && Await<0>(rig, 60000, 500) && answers[0].status == BootloaderStatus::Success && answers[0].interims >= 1;
 
 	// A short upload: 100 bytes, which the transfer sends in parts with ASKs
 	std::vector<uint8> shortImage(image.begin(), image.begin() + 100);
 	ImageSource source(shortImage, static_cast<uint32>(shortImage.size()));
 	ClearAnswer<2>();
-	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::upload, &RecordStatus<2>>(VUB::NoBody{}, source).IsOk();
+	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::upload, &RecordStatus<2>>(Vub::NoBody{}, source).IsOk();
 	ok = ok && Await<2>(rig, 60000, 20) && answers[2].status == BootloaderStatus::Success;
 
 	// Finalize with the CRC-32 and the size of the image
@@ -366,7 +366,7 @@ inline bool RunScript(GoldenRig& rig, const std::vector<uint8>& image, const std
 	// A refusal: an upload that declares more bytes than the region holds, so the device answers invalidParameters
 	ImageSource tooBig(oversized, static_cast<uint32>(oversized.size()));
 	ClearAnswer<2>();
-	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::upload, &RecordStatus<2>>(VUB::NoBody{}, tooBig).IsOk();
+	ok = ok && rig.requester.Requests().template Send<BootloaderCommand::upload, &RecordStatus<2>>(Vub::NoBody{}, tooBig).IsOk();
 	ok = ok && Await<2>(rig, 3000, 20) && answers[2].status == BootloaderStatus::InvalidParameters;
 
 	// Read: the first 16 bytes of the image

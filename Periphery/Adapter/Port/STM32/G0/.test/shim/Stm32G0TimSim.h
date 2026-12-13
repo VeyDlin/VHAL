@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 timers for the host tests (RM0444, sections 21 to 25). It has the LL functions, constants and
-// register bits that TIMAdapterG0.h reaches, and nothing else. The bit positions are the CMSIS ones, and the LL constants
+// register bits that TimAdapterG0.h reaches, and nothing else. The bit positions are the CMSIS ones, and the LL constants
 // keep the encoding of the input-capture fields that the F4 model uses: the active input, prescaler and filter values sit 16
 // bits up. Flags follow the device rule: a flag is cleared by writing 0 to it, so a clear keeps every other flag.
 // Timers: TIM1 is advanced; TIM2 has four channels, TIM15 two, and TIM14, TIM16 and TIM17 one each. The model defines the

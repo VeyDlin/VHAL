@@ -1,17 +1,17 @@
 #include "Harness.h"
-#include "../../../../Protocols/BLE/.test/FakeBLEAdapter.h"
+#include "../../../../Protocols/Ble/.test/FakeBleAdapter.h"
 #include <TestRunner.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Link/BleLink.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
-#include <Utilities/Bootloader/Communication/BLEVubCommunication.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Link/BleLink.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
+#include <Utilities/Bootloader/Communication/BleVubCommunication.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
 #include <Utilities/Bootloader/Vub/Device.h>
 #include <Utilities/Bootloader/Vub/ImageSink.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -22,15 +22,15 @@ using namespace VubBootloader;
 
 
 // The bootloader's BLE class on VUB: the GATT it registers, the advertising it runs, and the upload and erase it carries over its link.
-// The device's table is a FakeBLEAdapter, so the requester finds the device's RX and TX by their UUIDs, as a central does.
+// The device's table is a FakeBleAdapter, so the requester finds the device's RX and TX by their UUIDs, as a central does.
 
 
 constexpr const char *serviceUuidText = "00004242-0000-1000-8000-00805F9B34FB";
 constexpr const char *rxUuidText = "00004243-0000-1000-8000-00805F9B34FB";
 constexpr const char *txUuidText = "00004244-0000-1000-8000-00805F9B34FB";
-constexpr BLEAdapter::ConnectionHandle commCentral = 1;
+constexpr BleAdapter::ConnectionHandle commCentral = 1;
 constexpr std::size_t CommPayloadBytes = 96;
-using CommLinkType = VUB::BleLink<128, 128>;
+using CommLinkType = Vub::BleLink<128, 128>;
 
 
 inline uint32 commNowUs = 0;
@@ -42,15 +42,15 @@ inline uint32 CommClockUs() {
 }
 
 
-inline void CommReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void CommReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
 // The requester's end of the connection: its own adapter with the RX and TX of a central's table, and the link over them.
 struct CommCentralEnd {
-	FakeBLEAdapter adapter;
-	BLEAdapter::CharacteristicStatic<20> rx{ BLEAdapter::Uuid(0x4243), { .write = true, .writeWithoutResponse = true } };
-	BLEAdapter::CharacteristicStatic<20> tx{ BLEAdapter::Uuid(0x4244), { .notify = true } };
+	FakeBleAdapter adapter;
+	BleAdapter::CharacteristicStatic<20> rx{ BleAdapter::Uuid(0x4243), { .write = true, .writeWithoutResponse = true } };
+	BleAdapter::CharacteristicStatic<20> tx{ BleAdapter::Uuid(0x4244), { .notify = true } };
 	CommLinkType link{ adapter, rx, tx };
 
 
@@ -61,8 +61,8 @@ struct CommCentralEnd {
 
 
 // Moves the notifications of one adapter into the RX of the other, and clears them.
-void CommCarry(FakeBLEAdapter& from, FakeBLEAdapter& to, BLEAdapter::Characteristic& rx) {
-	for (const FakeBLEAdapter::Notification& notification : from.notifications) {
+void CommCarry(FakeBleAdapter& from, FakeBleAdapter& to, BleAdapter::Characteristic& rx) {
+	for (const FakeBleAdapter::Notification& notification : from.notifications) {
 		to.RemoteWrite(rx, std::span<const uint8>(notification.value.data(), notification.value.size()), commCentral);
 	}
 
@@ -70,13 +70,13 @@ void CommCarry(FakeBLEAdapter& from, FakeBLEAdapter& to, BLEAdapter::Characteris
 }
 
 
-using CommRequesterStack = VUB::Stack<+[]() {
-	return VUB::Builder()
+using CommRequesterStack = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<CommPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.Framing<VUB::Cobs>()
+		.Layer<Vub::Requests<BootloaderCommandsOf<AllOptions>, Vub::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<Vub::ReliableOf<CommPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
 		.Link<CommLinkType>()
 		.MaxPayload(CommPayloadBytes)
 		.ReceiveRing(1024)
@@ -87,13 +87,13 @@ using CommRequesterStack = VUB::Stack<+[]() {
 
 template<typename Core, Core& core, BootloaderOptions options, uint32 interimMs>
 struct CommDeviceStackFor {
-	using Type = VUB::Stack<+[]() {
-		return VUB::Builder()
+	using Type = Vub::Stack<+[]() {
+		return Vub::Builder()
 			.SendQueue(4)
-			.Layer<VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
-			.template Layer<VUB::ReliableOf<CommPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-			.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-			.template Framing<VUB::Cobs>()
+			.Layer<Vub::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+			.template Layer<Vub::ReliableOf<CommPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+			.template Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+			.template Framing<Vub::Cobs>()
 			.template Link<CommLinkType>()
 			.MaxPayload(CommPayloadBytes)
 			.ReceiveRing(1024)
@@ -114,14 +114,14 @@ inline std::array<CommOutcome, 4> commOutcomes{};
 
 
 template<std::size_t Slot>
-void RecordCommStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
+void RecordCommStatus(const Vub::Final<BootloaderStatus, Vub::NoBody>& final) {
 	commOutcomes[Slot].done = true;
 	commOutcomes[Slot].result = final.result;
 	commOutcomes[Slot].status = final.status;
 }
 
 
-class CommImageSource : public VUB::ISource {
+class CommImageSource : public Vub::ISource {
 public:
 	explicit CommImageSource(const std::vector<uint8>& data) :
 		bytes(data)
@@ -180,8 +180,8 @@ public:
 	}
 
 
-	FakeBLEAdapter table;
-	BLEVubCommunication<> communication;
+	FakeBleAdapter table;
+	BleVubCommunication<> communication;
 	CommDeviceStack stack;
 };
 
@@ -208,7 +208,7 @@ public:
 		commNowUs = commClockMs * 1000;
 		VhalSim::SetMs(commClockMs);
 		requester.Process();
-		CommCarry(central.adapter, device.table, *device.table.FindCharacteristic(BLEAdapter::Uuid::FromString(rxUuidText)));
+		CommCarry(central.adapter, device.table, *device.table.FindCharacteristic(BleAdapter::Uuid::FromString(rxUuidText)));
 		device.stack.Process();
 		CommDeviceBootloader::Process(commClockMs);
 		CommCarry(device.table, central.adapter, central.rx);
@@ -217,10 +217,10 @@ public:
 
 	// The central connects and subscribes to the device's TX.
 	void Connect() {
-		central.adapter.Raise(BLEAdapter::Event::Connected, commCentral);
+		central.adapter.Raise(BleAdapter::Event::Connected, commCentral);
 		central.tx.onSubscribe(commCentral, true, false);
-		device.table.Raise(BLEAdapter::Event::Connected, commCentral);
-		device.table.FindCharacteristic(BLEAdapter::Uuid::FromString(txUuidText))->onSubscribe(commCentral, true, false);
+		device.table.Raise(BleAdapter::Event::Connected, commCentral);
+		device.table.FindCharacteristic(BleAdapter::Uuid::FromString(txUuidText))->onSubscribe(commCentral, true, false);
 	}
 
 
@@ -246,19 +246,19 @@ bool AwaitComm(CommRig& rig, uint32 maxMs, uint32 stepMs) {
 
 // A GATT with the bootloader's service and characteristics: the adapter has the service, the RX takes writes and the TX notifies.
 TEST_CASE(RegisterServiceAddsBootloaderGatt) {
-	FakeBLEAdapter adapter;
-	BLEVubCommunication<> communication(adapter);
+	FakeBleAdapter adapter;
+	BleVubCommunication<> communication(adapter);
 
 	CHECK(communication.RegisterService() == ResultStatus::ok);
-	CHECK(adapter.FindService(BLEAdapter::Uuid::FromString(serviceUuidText)) != nullptr);
+	CHECK(adapter.FindService(BleAdapter::Uuid::FromString(serviceUuidText)) != nullptr);
 
-	BLEAdapter::Characteristic *rx = adapter.FindCharacteristic(BLEAdapter::Uuid::FromString(rxUuidText));
+	BleAdapter::Characteristic *rx = adapter.FindCharacteristic(BleAdapter::Uuid::FromString(rxUuidText));
 	CHECK(rx != nullptr);
 	CHECK(rx->properties.write);
 	CHECK(rx->properties.writeWithoutResponse);
 	CHECK(!rx->properties.notify);
 
-	BLEAdapter::Characteristic *tx = adapter.FindCharacteristic(BLEAdapter::Uuid::FromString(txUuidText));
+	BleAdapter::Characteristic *tx = adapter.FindCharacteristic(BleAdapter::Uuid::FromString(txUuidText));
 	CHECK(tx != nullptr);
 	CHECK(tx->properties.notify);
 	CHECK(!tx->properties.write);
@@ -268,21 +268,21 @@ TEST_CASE(RegisterServiceAddsBootloaderGatt) {
 
 // The GATT table is fixed once the radio runs, so the service is added before SetParameters() starts it.
 TEST_CASE(RegisterServiceRefusedOnceRadioStarted) {
-	FakeBLEAdapter adapter;
-	BLEVubCommunication<> communication(adapter);
+	FakeBleAdapter adapter;
+	BleVubCommunication<> communication(adapter);
 	adapter.SetStarted(true);
 
 	CHECK(communication.RegisterService() == ResultStatus::busy);
-	CHECK(adapter.FindService(BLEAdapter::Uuid::FromString(serviceUuidText)) == nullptr);
+	CHECK(adapter.FindService(BleAdapter::Uuid::FromString(serviceUuidText)) == nullptr);
 }
 
 
 // A port that stops advertising at a disconnect is advertised again by the class's Process, and nothing restarts it before a disconnect.
 TEST_CASE(AdvertisingRestartsAfterDisconnect) {
-	FakeBLEAdapter adapter;
-	BLEVubCommunication<> communication(adapter);
+	FakeBleAdapter adapter;
+	BleVubCommunication<> communication(adapter);
 	communication.RegisterService();
-	BLEAdapter::AdvertisingConfig config;
+	BleAdapter::AdvertisingConfig config;
 
 	CHECK(communication.StartAdvertising(config) == ResultStatus::ok);
 	CHECK(adapter.advertising);
@@ -291,8 +291,8 @@ TEST_CASE(AdvertisingRestartsAfterDisconnect) {
 	communication.Process();
 	CHECK(!adapter.advertising);
 
-	adapter.Raise(BLEAdapter::Event::Connected, commCentral);
-	adapter.Raise(BLEAdapter::Event::Disconnected, commCentral);
+	adapter.Raise(BleAdapter::Event::Connected, commCentral);
+	adapter.Raise(BleAdapter::Event::Disconnected, commCentral);
 	communication.Process();
 	CHECK(adapter.advertising);
 }
@@ -300,16 +300,16 @@ TEST_CASE(AdvertisingRestartsAfterDisconnect) {
 
 // A stopped advertising is not restarted by a disconnect.
 TEST_CASE(StoppedAdvertisingStaysStoppedAfterDisconnect) {
-	FakeBLEAdapter adapter;
-	BLEVubCommunication<> communication(adapter);
+	FakeBleAdapter adapter;
+	BleVubCommunication<> communication(adapter);
 	communication.RegisterService();
-	BLEAdapter::AdvertisingConfig config;
+	BleAdapter::AdvertisingConfig config;
 
 	CHECK(communication.StartAdvertising(config) == ResultStatus::ok);
 	CHECK(communication.StopAdvertising() == ResultStatus::ok);
 	CHECK(!adapter.advertising);
 
-	adapter.Raise(BLEAdapter::Event::Disconnected, commCentral);
+	adapter.Raise(BleAdapter::Event::Disconnected, commCentral);
 	communication.Process();
 	CHECK(!adapter.advertising);
 }
@@ -326,7 +326,7 @@ TEST_CASE(UploadOverClassGattFinalizes) {
 	std::vector<uint8> image = MakeImage(2048, 0x42);
 
 	auto eraseHandle = rig.requester.Requests();
-	bool eraseSent = eraseHandle.template Send<BootloaderCommand::erase, &RecordCommStatus<0>>(VUB::NoBody{}).IsOk();
+	bool eraseSent = eraseHandle.template Send<BootloaderCommand::erase, &RecordCommStatus<0>>(Vub::NoBody{}).IsOk();
 	CHECK(eraseSent);
 	CHECK(AwaitComm<0>(rig, 60000, 20));
 	CHECK(commOutcomes[0].result == ResultStatus::ok);
@@ -334,7 +334,7 @@ TEST_CASE(UploadOverClassGattFinalizes) {
 
 	CommImageSource source(image);
 	auto uploadHandle = rig.requester.Requests();
-	bool uploadSent = uploadHandle.template Send<BootloaderCommand::upload, &RecordCommStatus<1>>(VUB::NoBody{}, source).IsOk();
+	bool uploadSent = uploadHandle.template Send<BootloaderCommand::upload, &RecordCommStatus<1>>(Vub::NoBody{}, source).IsOk();
 	CHECK(uploadSent);
 	CHECK(AwaitComm<1>(rig, 60000, 20));
 	CHECK(commOutcomes[1].result == ResultStatus::ok);

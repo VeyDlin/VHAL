@@ -1,9 +1,9 @@
 #include <DemoNor/DemoNor.h>
-#include <BSP.h>
+#include <Bsp.h>
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
-#include <Drivers/Memory/NOR/IC/W25Q128JV.h>
-#include <Drivers/Memory/NOR/SpiNor.h>
-#include <Drivers/Memory/NOR/SpiNorSfdp.h>
+#include <Drivers/Memory/Nor/IC/W25Q128JV.h>
+#include <Drivers/Memory/Nor/SpiNor.h>
+#include <Drivers/Memory/Nor/SpiNorSfdp.h>
 #include <Protocols/Rtt/RttChannel.h>
 #include <array>
 #include <span>
@@ -42,7 +42,7 @@ constexpr uint8 uniqueIdDummyClocks = 32;
 std::array<uint8, chunkBytes> chunk{};
 std::array<uint8, sectorBytes> pattern{};
 
-SpiFlashBus<SPIAdapterNRF52> bus(BSP::flashSpi);
+SpiFlashBus<SpiAdapterNRF52> bus(Bsp::flashSpi);
 
 // The flash is the datasheet entry. SFDP (step 2) only reports the part's own table; it never changes this entry.
 SpiNor<Address3> flash(bus, SpiNor<Address3>::Config{ .busyTimeoutMs = 0, .chipIndex = 0, .part = &SpiNorIC::W25Q128JV });
@@ -385,11 +385,11 @@ ResultStatus ReadOneMegabyte() {
 // The whole test, in the order of the brief. Every step prints its result and the run goes on to the next step, even after a failure.
 // The only skip is the program after a failed erase, which is inside step 4.
 void RunFlashTest() {
-	SPIAdapterNRF52::Parameters parameters;
+	SpiAdapterNRF52::Parameters parameters;
 	parameters.maxSpeedHz = flashMaxHz;
-	parameters.chipSelectPin = &BSP::flashChipSelect;
+	parameters.chipSelectPin = &Bsp::flashChipSelect;
 
-	Result<uint32> set = BSP::flashSpi.SetParameters(parameters);
+	Result<uint32> set = Bsp::flashSpi.SetParameters(parameters);
 	if (!set.IsOk()) {
 		Out() << "spi setup failed, no step can run" << Console::endl;
 		return;

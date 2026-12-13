@@ -17,4 +17,4 @@ vhal_headers(
   OPTIONS
     -Wconversion)
 
-vhal_check(../../../Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Bus/FlashBus)
+vhal_check(../../../Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Bus/FlashBus)

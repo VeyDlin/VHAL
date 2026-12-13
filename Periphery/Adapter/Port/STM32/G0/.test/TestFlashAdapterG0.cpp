@@ -1,6 +1,6 @@
 #include <Stm32G0FlashSim.h>
-#include <Protocols/USB/.test/shim/VHAL.h>
-#include <Adapter/Port/STM32/G0/FLASHAdapterG0.h>
+#include <Protocols/Usb/.test/shim/VHAL.h>
+#include <Adapter/Port/STM32/G0/FlashAdapterG0.h>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -41,8 +41,8 @@ void ResetModel(uint32_t flashKb) {
 }
 
 
-void Bind(FLASHAdapterG0& adapter, uint32_t flashKb) {
-	FLASHAdapterG0::Parameters parameters;
+void Bind(FlashAdapterG0& adapter, uint32_t flashKb) {
+	FlashAdapterG0::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = FLASH_BASE + flashKb * Kb;
 	adapter.SetParameters(parameters);
@@ -52,21 +52,21 @@ void Bind(FLASHAdapterG0& adapter, uint32_t flashKb) {
 // A 128 KB part has 64 pages of 2 KB, and a 64 KB part has 32. Each page starts where the map says, and holds an address at each end.
 void TestPageGeometry() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 	G0_EQ(adapter.GetSectorSize(0), PageBytes);
 	G0_EQ(adapter.GetSectorStart(1), FLASH_BASE + PageBytes);
 	G0_EQ(adapter.GetSectorNumber(FLASH_BASE + PageBytes * 63), 63);
 	G0_EQ(adapter.GetSectorNumber(FLASH_BASE + PageBytes * 63 + PageBytes - 1), 63);
-	G0_EQ(adapter.GetSectorNumber(FLASH_BASE + 128 * Kb), FLASHAdapterG0::NoSector);
+	G0_EQ(adapter.GetSectorNumber(FLASH_BASE + 128 * Kb), FlashAdapterG0::NoSector);
 	G0_EQ(adapter.GetEraseTimeoutMs(0), 40);
 	G0_EQ(adapter.GetEraseTimeoutMs(64), 0);
 
 	ResetModel(64);
-	FLASHAdapterG0 small;
+	FlashAdapterG0 small;
 	Bind(small, 64);
 	G0_EQ(small.GetSectorNumber(FLASH_BASE + 64 * Kb - 1), 31);
-	G0_EQ(small.GetSectorNumber(FLASH_BASE + 64 * Kb), FLASHAdapterG0::NoSector);
+	G0_EQ(small.GetSectorNumber(FLASH_BASE + 64 * Kb), FlashAdapterG0::NoSector);
 }
 
 
@@ -74,7 +74,7 @@ void TestPageGeometry() {
 // caches come back.
 void TestStartAndWaitPageErase() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 
 	G0_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
@@ -92,7 +92,7 @@ void TestStartAndWaitPageErase() {
 // The blocking page erase is a start and a wait, and it finds the page of the address.
 void TestBlockingPageErase() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 
 	uint8_t* page = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(FLASH_BASE + PageBytes * 9 + 100));
@@ -105,13 +105,13 @@ void TestBlockingPageErase() {
 // A page the device does not have, a locked part, and a region that does not hold the page are refused before the flash is touched.
 void TestRefusals() {
 	ResetModel(64);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 64);
 	G0_EQ(adapter.StartSectorErase(32), ResultStatus::invalidParameter);
 	G0_EQ(FakeFlashRegisters.CR & FLASH_CR_PER_Msk, 0);
 
 	ResetModel(128);
-	FLASHAdapterG0 locked;
+	FlashAdapterG0 locked;
 	Bind(locked, 128);
 	FakeFlashRegisters.CR = FLASH_CR_LOCK_Msk;
 	G0_EQ(locked.StartSectorErase(0), ResultStatus::accessError);
@@ -122,7 +122,7 @@ void TestRefusals() {
 // The busy flag is read from SR, and the BSY1 bit is what the wait looks at.
 void TestBusyFlagIsReadFromStatus() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 	G0_EQ(adapter.IsOperationBusy(), false);
 	FakeFlashRegisters.SR.value = FLASH_SR_BSY1_Msk;
@@ -135,14 +135,14 @@ void TestBusyFlagIsReadFromStatus() {
 // the hook's and is left alone.
 void TestEccNmiHook() {
 	ResetModel(128);
-	G0_EQ(FLASHAdapterG0::HandleNmi(), false);
+	G0_EQ(FlashAdapterG0::HandleNmi(), false);
 
 	FakeFlashRegisters.ECCR.value = FLASH_ECCR_ECCD_Msk | 0x1234UL;
-	G0_EQ(FLASHAdapterG0::HandleNmi(), true);
+	G0_EQ(FlashAdapterG0::HandleNmi(), true);
 	G0_EQ(FakeFlashRegisters.ECCR.value, 0x1234);
 
 	FakeFlashRegisters.ECCR.value = FLASH_ECCR_ECCC_Msk | 0x9UL;
-	G0_EQ(FLASHAdapterG0::HandleNmi(), false);
+	G0_EQ(FlashAdapterG0::HandleNmi(), false);
 	G0_EQ(FakeFlashRegisters.ECCR.value, FLASH_ECCR_ECCC_Msk | 0x9UL);
 }
 
@@ -152,7 +152,7 @@ void TestEccNmiHook() {
 void TestDeinitializationKeepsWaitStatesAndCaches() {
 	ResetModel(128);
 	FakeFlashRegisters.ACR = FLASH_ACR_ICEN | (2U << FLASH_ACR_LATENCY_Pos);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 	uint32_t acrBefore = FakeFlashRegisters.ACR;
 
@@ -168,7 +168,7 @@ void TestDeinitializationKeepsWaitStatesAndCaches() {
 // A failing before-hook changes nothing: the erase keeps running, the control register stays unlocked and the adapter stays initialized.
 void TestBeforeHookFailureChangesNothing() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 	G0_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
 
@@ -186,7 +186,7 @@ void TestBeforeHookFailureChangesNothing() {
 // The before-hook runs while the erase is still going, and the after-hook runs once the control register is locked.
 void TestHooksRunAroundTheDeinitialization() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 	G0_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
 
@@ -211,7 +211,7 @@ void TestHooksRunAroundTheDeinitialization() {
 // After Deinitialization(), every operation that returns a status is refused with noInit before it touches the model.
 void TestOperationsRefusedAfterDeinitialization() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
 
@@ -222,15 +222,15 @@ void TestOperationsRefusedAfterDeinitialization() {
 	G0_EQ(adapter.WriteData(nullptr, nullptr, 0), ResultStatus::noInit);
 	G0_EQ(adapter.Write(nullptr, 0), ResultStatus::noInit);
 	G0_EQ(adapter.PageErase(nullptr), ResultStatus::noInit);
-	G0_EQ(adapter.SectorErase(FLASHAdapterG0::NoSector), ResultStatus::noInit);
-	G0_EQ(adapter.StartSectorErase(FLASHAdapterG0::NoSector), ResultStatus::noInit);
+	G0_EQ(adapter.SectorErase(FlashAdapterG0::NoSector), ResultStatus::noInit);
+	G0_EQ(adapter.StartSectorErase(FlashAdapterG0::NoSector), ResultStatus::noInit);
 	G0_EQ(adapter.WaitOperation(0), ResultStatus::noInit);
 	G0_EQ(adapter.MassErase(), ResultStatus::noInit);
 	G0_EQ(adapter.GetStatus(), ResultStatus::noInit);
 	G0_EQ(adapter.ClearStatusFlags(), ResultStatus::noInit);
 	G0_EQ(adapter.ReadOptionBytes().IsErr(), 1);
 	G0_EQ(adapter.WriteOptionBytes(0), ResultStatus::noInit);
-	G0_EQ(adapter.SetReadProtectionLevel(FLASHAdapterG0::FlashProtectionLevel::Level0), ResultStatus::noInit);
+	G0_EQ(adapter.SetReadProtectionLevel(FlashAdapterG0::FlashProtectionLevel::Level0), ResultStatus::noInit);
 	G0_EQ(adapter.DisableReadProtection(), ResultStatus::noInit);
 	G0_EQ(adapter.UnlockOptionBytes(), ResultStatus::noInit);
 	G0_EQ(adapter.LockOptionBytes(), ResultStatus::noInit);
@@ -242,11 +242,11 @@ void TestOperationsRefusedAfterDeinitialization() {
 // by hand, standing in for Unlock(), which the register model does not implement.
 void TestSetParametersRestoresOperations() {
 	ResetModel(128);
-	FLASHAdapterG0 adapter;
+	FlashAdapterG0 adapter;
 	Bind(adapter, 128);
 	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
 
-	FLASHAdapterG0::Parameters parameters;
+	FlashAdapterG0::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = FLASH_BASE + 128 * Kb;
 	G0_EQ(adapter.SetParameters(parameters), ResultStatus::ok);
@@ -262,14 +262,14 @@ void TestSetParametersRestoresOperations() {
 void TestDestructorDeinitializesOnlyAnInitializedAdapter() {
 	ResetModel(128);
 	{
-		FLASHAdapterG0 adapter;
+		FlashAdapterG0 adapter;
 		Bind(adapter, 128);
 	}
 	G0_EQ((FakeFlashRegisters.CR & FLASH_CR_LOCK_Msk) != 0, 1);
 
 	ResetModel(128);
 	{
-		FLASHAdapterG0 adapter;
+		FlashAdapterG0 adapter;
 	}
 	G0_EQ(FakeFlashRegisters.CR & FLASH_CR_LOCK_Msk, 0);
 }

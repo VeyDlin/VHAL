@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the STM32F411 FLASH interface for the host tests: the FLASH block with the CMSIS field names, and the vendor
-// names and bit values that FLASHAdapterF4.h uses (stm32f411xe.h). Plain memory, except SR: its error flags are write-one-to-clear,
+// names and bit values that FlashAdapterF4.h uses (stm32f411xe.h). Plain memory, except SR: its error flags are write-one-to-clear,
 // as on the device, so the adapter's flag clears are checked. The model runs no operation; a test sets the raw state through .value.
 #include <cstdint>
 #include <SimTick.h>

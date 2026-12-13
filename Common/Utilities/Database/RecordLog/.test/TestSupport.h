@@ -1,7 +1,7 @@
 #pragma once
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
-#include <Drivers/Memory/NOR/IC/W25Q16JV.h>
-#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/Nor/IC/W25Q16JV.h>
+#include <Drivers/Memory/Nor/SpiNor.h>
 #include <Utilities/Database/RecordLog/Log.h>
 #include <Utilities/DataTypes.h>
 #include "SimSpiNor.h"

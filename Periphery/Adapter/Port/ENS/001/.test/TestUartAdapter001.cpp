@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/UARTAdapter001.h>
+#include <Adapter/Port/ENS/001/UartAdapter001.h>
 
 #include <vector>
 
@@ -17,9 +17,9 @@ void ResetRegisters() {
 
 
 // Exposes the transfer states the adapter keeps.
-class UARTProbe : public UARTAdapter001 {
+class UartProbe : public UartAdapter001 {
 public:
-	using UARTAdapter001::UARTAdapter001;
+	using UartAdapter001::UartAdapter001;
 
 	ResultStatus RxState() const {
 		return rxState;
@@ -39,7 +39,7 @@ public:
 // returns both states to ready. The other instance and the clock gate are left as they were.
 void TestDeinitializationEndsTransfersAndDisablesInterrupts() {
 	ResetRegisters();
-	UARTProbe uart(CMSDK_UART0, 48000000);
+	UartProbe uart(CMSDK_UART0, 48000000);
 	VHAL_CHECK(uart.SetParameters({}) == ResultStatus::ok);
 	uint8 receiveBuffer[4] = {};
 	uint8 transmitBuffer[2] = {0x11, 0x22};
@@ -61,7 +61,7 @@ void TestDeinitializationEndsTransfersAndDisablesInterrupts() {
 // Deinitialization clears the continuous receive mode, which a fresh adapter does not have, and the receive interrupts it enabled.
 void TestDeinitializationClearsContinuousReceiveMode() {
 	ResetRegisters();
-	UARTProbe uart(CMSDK_UART0, 48000000);
+	UartProbe uart(CMSDK_UART0, 48000000);
 	VHAL_CHECK(uart.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(uart.SetContinuousAsyncRxMode(true) == ResultStatus::ok);
 	VHAL_CHECK(uart.ContinuousAsyncRxMode());
@@ -76,7 +76,7 @@ void TestDeinitializationClearsContinuousReceiveMode() {
 // and receive operations run.
 void TestDeinitializedRefusesAndRestores() {
 	ResetRegisters();
-	UARTProbe uart(CMSDK_UART0, 48000000);
+	UartProbe uart(CMSDK_UART0, 48000000);
 	// The line is idle: the transmitter and the THR are empty, so a blocking write completes. The status is set before the first
 	// call, because the blocking path polls it, and the sim tick that ends a poll is not advanced by the shim.
 	simUart0.LSR = (1 << 5) | (1 << 6);
@@ -100,7 +100,7 @@ void TestDeinitializedRefusesAndRestores() {
 // A before-hook that fails leaves the port running: nothing is changed, and the state stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	UARTProbe uart(CMSDK_UART0, 48000000);
+	UartProbe uart(CMSDK_UART0, 48000000);
 	VHAL_CHECK(uart.SetParameters({}) == ResultStatus::ok);
 	uint8 buffer[2] = {0x55, 0x66};
 	VHAL_CHECK(uart.WriteArrayAsync(buffer, 2) == ResultStatus::ok);
@@ -118,7 +118,7 @@ void TestFailingBeforeHookChangesNothing() {
 // The before-hook runs while the transfer is still enabled, and the after-hook runs once the port has turned off.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	UARTProbe uart(CMSDK_UART0, 48000000);
+	UartProbe uart(CMSDK_UART0, 48000000);
 	VHAL_CHECK(uart.SetParameters({}) == ResultStatus::ok);
 	uint8 buffer[2] = {0x77, 0x88};
 	VHAL_CHECK(uart.WriteArrayAsync(buffer, 2) == ResultStatus::ok);
@@ -147,7 +147,7 @@ void TestHooksRunInOrder() {
 void TestDestructorStopsInitializedUart() {
 	ResetRegisters();
 	{
-		UARTAdapter001 uart(CMSDK_UART0, 48000000);
+		UartAdapter001 uart(CMSDK_UART0, 48000000);
 		VHAL_CHECK(uart.SetParameters({}) == ResultStatus::ok);
 		simUart0.IER = 0x7;
 	}
@@ -160,7 +160,7 @@ void TestDestructorStopsInitializedUart() {
 void TestDestructorLeavesNeverInitializedUart() {
 	ResetRegisters();
 	{
-		UARTAdapter001 uart(CMSDK_UART0, 48000000);
+		UartAdapter001 uart(CMSDK_UART0, 48000000);
 		simUart0.IER = 0x5;
 	}
 

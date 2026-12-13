@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4UartSim.h>
-#include <Adapter/Port/STM32/F4/UARTAdapterF4.h>
+#include <Adapter/Port/STM32/F4/UartAdapterF4.h>
 #include <cstdio>
 
 
@@ -42,10 +42,10 @@ USART_TypeDef regs;
 // Even parity with the default 8 data bits: M is set and a 9-bit frame 0x1A5 gives the data byte 0xA5.
 void TestEvenParityIsNineBitWord() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	UARTAdapterF4::Parameters parameters;
-	parameters.parity = UARTAdapterF4::Parity::Even;
+	UartAdapterF4::Parameters parameters;
+	parameters.parity = UartAdapterF4::Parity::Even;
 
 	EXPECT(uart.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT((regs.CR1 & USART_CR1_M) != 0);
@@ -60,11 +60,11 @@ void TestEvenParityIsNineBitWord() {
 // Even parity with 7 data bits: the word is 8 bits, M is clear and the parity bit 0x80 is masked off.
 void TestSevenDataBitsWithParityIsEightBitWord() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	UARTAdapterF4::Parameters parameters;
-	parameters.parity = UARTAdapterF4::Parity::Even;
-	parameters.dataBits = UARTAdapterF4::DataBits::B7;
+	UartAdapterF4::Parameters parameters;
+	parameters.parity = UartAdapterF4::Parity::Even;
+	parameters.dataBits = UartAdapterF4::DataBits::B7;
 
 	EXPECT(uart.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT((regs.CR1 & USART_CR1_M) == 0);
@@ -79,10 +79,10 @@ void TestSevenDataBitsWithParityIsEightBitWord() {
 // Seven data bits without parity has no F4 word: SetParameters returns notSupported and writes no register.
 void TestSevenDataBitsWithoutParityIsRefused() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	UARTAdapterF4::Parameters parameters;
-	parameters.dataBits = UARTAdapterF4::DataBits::B7;
+	UartAdapterF4::Parameters parameters;
+	parameters.dataBits = UartAdapterF4::DataBits::B7;
 
 	EXPECT(uart.SetParameters(parameters) == ResultStatus::notSupported);
 	EXPECT_EQ(regs.CR1, 0);
@@ -93,18 +93,18 @@ void TestSevenDataBitsWithoutParityIsRefused() {
 // A refused change on a running port leaves the stored frame as it was: 8E1 stays 8E1 and 0x1A5 still reads 0xA5.
 void TestRefusedChangeKeepsStoredFrame() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	UARTAdapterF4::Parameters running;
-	running.parity = UARTAdapterF4::Parity::Even;
+	UartAdapterF4::Parameters running;
+	running.parity = UartAdapterF4::Parity::Even;
 	EXPECT(uart.SetParameters(running) == ResultStatus::ok);
 
-	UARTAdapterF4::Parameters refused;
-	refused.dataBits = UARTAdapterF4::DataBits::B7;
+	UartAdapterF4::Parameters refused;
+	refused.dataBits = UartAdapterF4::DataBits::B7;
 	EXPECT(uart.SetParameters(refused) == ResultStatus::notSupported);
 
-	EXPECT(uart.GetParameters().dataBits == UARTAdapterF4::DataBits::B8);
-	EXPECT(uart.GetParameters().parity == UARTAdapterF4::Parity::Even);
+	EXPECT(uart.GetParameters().dataBits == UartAdapterF4::DataBits::B8);
+	EXPECT(uart.GetParameters().parity == UartAdapterF4::Parity::Even);
 	EXPECT((regs.CR1 & USART_CR1_M) != 0);
 
 	SimUsartReceive(&regs, 0x1A5);
@@ -117,16 +117,16 @@ void TestRefusedChangeKeepsStoredFrame() {
 // A change on a running port is applied: 8N1 at 115200 becomes 8E1 at 9600, so M is set and the port is enabled again.
 void TestChangeOnRunningPortApplies() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 
-	UARTAdapterF4::Parameters first;
+	UartAdapterF4::Parameters first;
 	EXPECT(uart.SetParameters(first) == ResultStatus::ok);
 	EXPECT((regs.CR1 & USART_CR1_UE) != 0);
 	EXPECT((regs.CR1 & USART_CR1_M) == 0);
 
-	UARTAdapterF4::Parameters second;
+	UartAdapterF4::Parameters second;
 	second.baudRate = 9600;
-	second.parity = UARTAdapterF4::Parity::Even;
+	second.parity = UartAdapterF4::Parity::Even;
 	EXPECT(uart.SetParameters(second) == ResultStatus::ok);
 	EXPECT((regs.CR1 & USART_CR1_M) != 0);
 	EXPECT((regs.CR1 & USART_CR1_UE) != 0);
@@ -139,7 +139,7 @@ void TestChangeOnRunningPortApplies() {
 // the read gives up after it. The full clock carries the wrap into its high word.
 void TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 	uart.SetTimeout(50);
 
 	simTickHigh = 0;
@@ -157,7 +157,7 @@ void TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout() {
 // sees the timeout as passed at once and gives up after one poll.
 void TestReadWaitInLaterEpochWaitsItsTimeout() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 	uart.SetTimeout(50);
 
 	simTickHigh = 1;
@@ -172,7 +172,7 @@ void TestReadWaitInLaterEpochWaitsItsTimeout() {
 // The transmit register never empties, so the wait before each byte runs out its timeout and the write gives up at once.
 void TestWriteWaitForEmptyTransmitRegisterTimesOut() {
 	regs = USART_TypeDef{};
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 	uart.SetTimeout(20);
 	uint8 data[1] = { 0x55 };
 
@@ -186,7 +186,7 @@ void TestWriteWaitForEmptyTransmitRegisterTimesOut() {
 void TestWriteWaitForTransmissionCompleteTimesOut() {
 	regs = USART_TypeDef{};
 	regs.SR = USART_SR_TXE;
-	UARTAdapterF4 uart(&regs);
+	UartAdapterF4 uart(&regs);
 	uart.SetTimeout(20);
 	uint8 data[1] = { 0x55 };
 

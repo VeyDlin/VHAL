@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Stm32G4AdcSim.h>
 #include <Stm32G4DmaSim.h>
-#include <Adapter/Port/STM32/G4/ADCAdapterG4.h>
+#include <Adapter/Port/STM32/G4/AdcAdapterG4.h>
 #include <cstdio>
 #include <cstring>
 #include <span>
@@ -41,9 +41,9 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class AdcStateProbe: public ADCAdapterG4 {
+class AdcStateProbe: public AdcAdapterG4 {
 public:
-	AdcStateProbe(ADC_TypeDef *adc): ADCAdapterG4(adc) { }
+	AdcStateProbe(ADC_TypeDef *adc): AdcAdapterG4(adc) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -51,9 +51,9 @@ public:
 };
 
 
-ADCAdapterG4::Parameters ConfiguredParameters() {
-	ADCAdapterG4::Parameters value;
-	value.resolution = ADCAdapterG4::Resolution::B12;
+AdcAdapterG4::Parameters ConfiguredParameters() {
+	AdcAdapterG4::Parameters value;
+	value.resolution = AdcAdapterG4::Resolution::B12;
 	return value;
 }
 
@@ -204,7 +204,7 @@ void TestStatusOperationsRefuseWithNoInitAndWriteNothing() {
 	EXPECT(adc.ReadArrayAsync(buffer, 1) == ResultStatus::noInit);
 	EXPECT(adc.Read<uint16>().IsErr());
 	EXPECT(adc.Read<uint16>().Error() == ResultStatus::noInit);
-	EXPECT(adc.ConfigRegularGroup(ADCAdapterG4::RegularParameters(), {}) == ResultStatus::noInit);
+	EXPECT(adc.ConfigRegularGroup(AdcAdapterG4::RegularParameters(), {}) == ResultStatus::noInit);
 	EXPECT(adc.ConfigInjectedGroup({}) == ResultStatus::noInit);
 	EXPECT(adc.StartInjected() == ResultStatus::noInit);
 	EXPECT(adc.ReadInjected(1).IsErr());
@@ -214,7 +214,7 @@ void TestStatusOperationsRefuseWithNoInitAndWriteNothing() {
 	EXPECT(adc.SetSamplingEvent(true) == ResultStatus::noInit);
 	EXPECT(adc.DisableWatchdog(1) == ResultStatus::noInit);
 
-	ADCAdapterG4::WatchdogParameters watchdog;
+	AdcAdapterG4::WatchdogParameters watchdog;
 	watchdog.number = 1;
 	EXPECT(adc.SetWatchdog(watchdog) == ResultStatus::noInit);
 
@@ -234,7 +234,7 @@ void TestSetParametersAfterDeinitializationWorksAgain() {
 	EXPECT(adc.State() == IAdapter::PeripheryState::initialized);
 	EXPECT(adc.Calibration() == ResultStatus::ok);
 
-	ADCAdapterG4::WatchdogParameters watchdog;
+	AdcAdapterG4::WatchdogParameters watchdog;
 	watchdog.number = 1;
 	EXPECT(adc.SetWatchdog(watchdog) == ResultStatus::ok);
 }
@@ -246,8 +246,8 @@ void TestInjectedGroupIsEmptyAfterReset() {
 	ADC_TypeDef registers;
 	AdcStateProbe adc(&registers);
 	EXPECT(adc.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
-	ADCAdapterG4::InjectedParameters injected;
-	EXPECT(adc.ConfigInjectedGroup(injected, { ADCAdapterG4::InjecteChannel{ 1, 1000 } }) == ResultStatus::ok);
+	AdcAdapterG4::InjectedParameters injected;
+	EXPECT(adc.ConfigInjectedGroup(injected, { AdcAdapterG4::InjecteChannel{ 1, 1000 } }) == ResultStatus::ok);
 	EXPECT(adc.StartInjected() == ResultStatus::ok);
 
 	EXPECT(adc.Deinitialization() == ResultStatus::ok);

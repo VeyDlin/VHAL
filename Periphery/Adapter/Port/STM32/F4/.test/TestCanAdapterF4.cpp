@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4CanSim.h>
-#include <Adapter/Port/STM32/F4/CANAdapterF4.h>
+#include <Adapter/Port/STM32/F4/CanAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -52,8 +52,8 @@ void ResetCase() {
 
 
 // A started controller at 500 kbit/s on a 42 MHz kernel clock, with the FIFO 0 interrupt on as Start() leaves it.
-void StartController(CANAdapterF4 &adapter) {
-	CANAdapterF4::Parameters params;
+void StartController(CanAdapterF4 &adapter) {
+	CanAdapterF4::Parameters params;
 	params.nominalBitrate = 500000;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
 	EXPECT(adapter.Start() == ResultStatus::ok);
@@ -61,8 +61,8 @@ void StartController(CANAdapterF4 &adapter) {
 
 
 // Installs a handler that records the identifier of each frame it is given.
-void RecordFrames(CANAdapterF4 &adapter) {
-	adapter.SetOnReceive([](const CANAdapterF4::Frame &frame) {
+void RecordFrames(CanAdapterF4 &adapter) {
+	adapter.SetOnReceive([](const CanAdapterF4::Frame &frame) {
 		receivedIds.push_back(frame.id);
 	});
 }
@@ -71,7 +71,7 @@ void RecordFrames(CANAdapterF4 &adapter) {
 // A handler set while a frame waits in FIFO 0 enables FMPIE0, so the pending frame raises the interrupt at once.
 void TestHandlerSetOverPendingFrameEnablesFifoInterrupt() {
 	ResetCase();
-	CANAdapterF4 adapter(CAN1, 42000000U);
+	CanAdapterF4 adapter(CAN1, 42000000U);
 	StartController(adapter);
 
 	// The first frame arrives with no handler. The interrupt leaves it for Receive() and switches FMPIE0 off.
@@ -97,7 +97,7 @@ void TestHandlerSetOverPendingFrameEnablesFifoInterrupt() {
 // Clearing the handler switches FMPIE0 off, so the frames left for Receive() do not re-enter the interrupt.
 void TestClearingHandlerDisablesFifoInterrupt() {
 	ResetCase();
-	CANAdapterF4 adapter(CAN1, 42000000U);
+	CanAdapterF4 adapter(CAN1, 42000000U);
 	StartController(adapter);
 	RecordFrames(adapter);
 	EXPECT((simCan1.IER & CAN_IER_FMPIE0) != 0);
@@ -110,7 +110,7 @@ void TestClearingHandlerDisablesFifoInterrupt() {
 // A handler set before Start() is not written to IER: Start() enables the interrupt as it always does.
 void TestHandlerSetBeforeStartLeavesStartToEnableInterrupt() {
 	ResetCase();
-	CANAdapterF4 adapter(CAN1, 42000000U);
+	CanAdapterF4 adapter(CAN1, 42000000U);
 	RecordFrames(adapter);
 	EXPECT(simCan1.IER == 0);
 

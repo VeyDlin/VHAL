@@ -425,7 +425,7 @@ static_assert(Mqtt::RetainedStore<ForwardingRetainedStore>, "ForwardingRetainedS
 
 The builder takes it the same way, as `.Retained<ForwardingRetainedStore>()`. A store that must be given its storage at run time, through a constructor argument, does not fit this form, because the broker builds the store with no argument.
 
-**The EBDB store** is `EbdbRetainedStore<count, maxTopic, maxPayload>` (`EbdbRetainedStore.h`). It keeps the retained messages in an EBDB tree (`Utilities/Database/EBDB`), so they survive a reboot, and a subscriber after the reboot still gets them. The header includes EBDB, so only a program that names the store in `Retained<EbdbRetainedStore<...>>()` compiles it, and the MQTT headers do not include EBDB.
+**The EBDB store** is `EbdbRetainedStore<count, maxTopic, maxPayload>` (`EbdbRetainedStore.h`). It keeps the retained messages in an EBDB tree (`Utilities/Database/Ebdb`), so they survive a reboot, and a subscriber after the reboot still gets them. The header includes EBDB, so only a program that names the store in `Retained<EbdbRetainedStore<...>>()` compiles it, and the MQTT headers do not include EBDB.
 
 - **The RAM mirror and the write-through.** The store holds a `MemoryRetainedStore` with the same capacities, and serves every read from it. Each `Store` that replaces, adds or removes a message, and each `Clear`, is one batch that is written before the call returns.
 - **`Load()` before `Poll`.** The application calls `Load()` after it opens the database, and before the broker's first `Poll`. A tree that does not exist yet is an empty store. Before a `Load` that succeeds, every change is refused with `noInit`, so the store never writes over a tree it has not read.
@@ -437,7 +437,7 @@ The builder takes it the same way, as `.Retained<ForwardingRetainedStore>()`. A 
 - **A failed write and the older message.** `RetainedStore.h` asks a store to remove the older message of a topic when it refuses a new one (rule 5). A failed write is not a refusal the store can act on: the older message stays in RAM and in the tree, so a subscriber can get it after a newer message was refused. The newer message is not kept, so MQTT-3.3.1-5 is broken for a QoS 1 message that the store cannot write, as the concept already says for a store that cannot keep it.
 - **The flash cost.** A retained PUBLISH that changes the store costs one batch and one commit: a message that replaces, adds or removes one. A retained PUBLISH that the store refuses, with `filled`, or with `outOfRange` for a topic that has no message, and an empty payload for a topic that has no message, cost nothing. `Clear` is one batch for all its keys.
 
-The example opens the database on the device's `IFileSystem`, creates it on the first boot, loads the store and runs the broker. The arena is `EBDB::Database::RequiredArenaBytes(config)` bytes, aligned for 16 bytes, and the cursor workspace is `2 * maximumKeyBytes` bytes. Both must outlive the broker.
+The example opens the database on the device's `IFileSystem`, creates it on the first boot, loads the store and runs the broker. The arena is `Ebdb::Database::RequiredArenaBytes(config)` bytes, aligned for 16 bytes, and the cursor workspace is `2 * maximumKeyBytes` bytes. Both must outlive the broker.
 
 ```cpp
 #include <Protocols/Network/Mqtt/Broker.h>
@@ -445,8 +445,8 @@ The example opens the database on the device's `IFileSystem`, creates it on the 
 #include <Protocols/Network/Mqtt/EbdbRetainedStore.h>
 #include <Protocols/Network/Mqtt/SocketListener.h>
 #include <System/System.h>
-#include <Utilities/Database/EBDB/Config.h>
-#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/Ebdb/Config.h>
+#include <Utilities/Database/Ebdb/Database.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 #include <Utilities/Result/Result.h>
@@ -476,8 +476,8 @@ using PersistentBroker = Mqtt::Broker<+[] {
 
 // The database's configuration. Its maximumKeyBytes reaches the longest topic plus its prefix, and its maximumValueBytes the quality plus the
 // longest payload.
-inline EBDB::Config PersistentConfig() {
-	EBDB::Config config;
+inline Ebdb::Config PersistentConfig() {
+	Ebdb::Config config;
 	config.maximumKeyBytes = 16U;
 	config.maximumValueBytes = 257U;
 	return config;
@@ -485,21 +485,21 @@ inline EBDB::Config PersistentConfig() {
 
 
 // Opens the database, or creates it on the first boot.
-inline Result<EBDB::Database> OpenOrCreate(IFileSystem& fileSystem, std::span<uint8> arena) {
-	const EBDB::Config config = PersistentConfig();
-	Result<EBDB::Database> opened = EBDB::Database::Open(fileSystem, "MQTT", config, arena);
+inline Result<Ebdb::Database> OpenOrCreate(IFileSystem& fileSystem, std::span<uint8> arena) {
+	const Ebdb::Config config = PersistentConfig();
+	Result<Ebdb::Database> opened = Ebdb::Database::Open(fileSystem, "MQTT", config, arena);
 	if (opened.IsOk() || opened.Error() != ResultStatus::noSuchFileOrDirectory) {
 		return opened;
 	}
 
-	return EBDB::Database::Create(fileSystem, "MQTT", config, 0x4D515454U, arena);
+	return Ebdb::Database::Create(fileSystem, "MQTT", config, 0x4D515454U, arena);
 }
 
 
 // Loads the retained messages of the last boots, and serves the broker on the listener. A message that a client retained before the reboot is sent
 // to the subscribers that come after it.
 ResultStatus RunPersistentBroker(IFileSystem& fileSystem, std::span<uint8> arena, std::span<uint8> workspace, Mqtt::SocketListener<>& listener) {
-	Result<EBDB::Database> database = OpenOrCreate(fileSystem, arena);
+	Result<Ebdb::Database> database = OpenOrCreate(fileSystem, arena);
 	if (!database.IsOk()) {
 		return database.Error();
 	}
@@ -752,7 +752,7 @@ using ExpiringBroker = Mqtt::Broker<+[] {
 
 The statistic `sessionsExpired` counts the discards of the expiry. It is in `Statistics` only with `SessionExpiry()`, so a broker without it has the same size as before.
 
-**The EBDB store** is `EbdbBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength, MessagesPerSession, MessageBytesPerSession, KeepsLastSeen>` (`EbdbBrokerSessionStore.h`). It takes the same capacities as the RAM store, and it keeps the sessions in an EBDB tree (`Utilities/Database/EBDB`), so a Clean Session 0 client resumes after a reboot with its subscriptions and its queued messages, and a QoS 2 message that waits for its PUBCOMP is sent again as a PUBREL. The header includes EBDB, so only a program that names the store in `SessionStore<Store>()` compiles it, and the MQTT headers do not include EBDB.
+**The EBDB store** is `EbdbBrokerSessionStore<Sessions, SubscriptionsPerSession, MaxFilterLength, InboundPerSession, MaxClientIdentifierLength, MessagesPerSession, MessageBytesPerSession, KeepsLastSeen>` (`EbdbBrokerSessionStore.h`). It takes the same capacities as the RAM store, and it keeps the sessions in an EBDB tree (`Utilities/Database/Ebdb`), so a Clean Session 0 client resumes after a reboot with its subscriptions and its queued messages, and a QoS 2 message that waits for its PUBCOMP is sent again as a PUBREL. The header includes EBDB, so only a program that names the store in `SessionStore<Store>()` compiles it, and the MQTT headers do not include EBDB.
 
 - **The RAM mirror and the write-through.** The store holds a `MemoryBrokerSessionStore` with the same capacities, and serves every read from it, so the rules of `BrokerSessionStore.h` hold for the mirror. Each change is also written to the tree in one batch before the call returns: a session's create and discard, each subscription, held identifier and message, each state change, and each last-seen time when `KeepsLastSeen` is true.
 - **`Load()` before the broker starts.** Build the store on the database, call `Load()`, and then pass `std::move(store)` to the broker's constructor. The broker keeps the moved store for its life. A tree that does not exist yet is an empty store. Before a `Load` that succeeds, every change is refused with `noInit`, so the store never writes over a tree it has not read. A broker built with a store of its own is the constructor `Broker(listener, std::move(store))`, and the constructor `Broker(listener)` needs a store that the builder can default-construct, as before.
@@ -770,8 +770,8 @@ The statistic `sessionsExpired` counts the discards of the expiry. It is in `Sta
 #include <Protocols/Network/Mqtt/EbdbBrokerSessionStore.h>
 #include <Protocols/Network/Mqtt/SocketListener.h>
 #include <System/System.h>
-#include <Utilities/Database/EBDB/Config.h>
-#include <Utilities/Database/EBDB/Database.h>
+#include <Utilities/Database/Ebdb/Config.h>
+#include <Utilities/Database/Ebdb/Database.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 #include <Utilities/Result/Result.h>
@@ -807,8 +807,8 @@ using PersistentBroker = Mqtt::Broker<+[] {
 
 
 // The database's configuration. Its maximumKeyBytes reaches the longest key of the store (57 bytes), and its maximumValueBytes the longest record (71 bytes).
-inline EBDB::Config PersistentConfig() {
-	EBDB::Config config;
+inline Ebdb::Config PersistentConfig() {
+	Ebdb::Config config;
 	config.maximumKeyBytes = 64U;
 	config.maximumValueBytes = 256U;
 	return config;
@@ -816,20 +816,20 @@ inline EBDB::Config PersistentConfig() {
 
 
 // Opens the database, or creates it on the first boot.
-inline Result<EBDB::Database> OpenOrCreate(IFileSystem& fileSystem, std::span<uint8> arena) {
-	const EBDB::Config config = PersistentConfig();
-	Result<EBDB::Database> opened = EBDB::Database::Open(fileSystem, "MQTT", config, arena);
+inline Result<Ebdb::Database> OpenOrCreate(IFileSystem& fileSystem, std::span<uint8> arena) {
+	const Ebdb::Config config = PersistentConfig();
+	Result<Ebdb::Database> opened = Ebdb::Database::Open(fileSystem, "MQTT", config, arena);
 	if (opened.IsOk() || opened.Error() != ResultStatus::noSuchFileOrDirectory) {
 		return opened;
 	}
 
-	return EBDB::Database::Create(fileSystem, "MQTT", config, 0x4D515442U, arena);
+	return Ebdb::Database::Create(fileSystem, "MQTT", config, 0x4D515442U, arena);
 }
 
 
 // Loads the sessions and serves the clients. After a reboot the broker's clock starts again, so each loaded session gets the time now, through GetSessionStore().
 ResultStatus RunPersistentBroker(IFileSystem& fileSystem, std::span<uint8> arena, std::span<uint8> workspace, SocketListenerAdapter& adapter) {
-	Result<EBDB::Database> database = OpenOrCreate(fileSystem, arena);
+	Result<Ebdb::Database> database = OpenOrCreate(fileSystem, arena);
 	if (!database.IsOk()) {
 		return database.Error();
 	}
@@ -857,7 +857,7 @@ ResultStatus RunPersistentBroker(IFileSystem& fileSystem, std::span<uint8> arena
 }
 ```
 
-The application owns the adapter and the workspace, and both must outlive the broker. The workspace is `2 * maximumKeyBytes` bytes, from `database.CursorWorkspaceBytes()`, and the arena is `EBDB::Database::RequiredArenaBytes(config)` bytes, aligned for 16 bytes. Check `broker.GetSessionStore().GetPersistenceStatus()` after each `Poll` before a shutdown, as the client does.
+The application owns the adapter and the workspace, and both must outlive the broker. The workspace is `2 * maximumKeyBytes` bytes, from `database.CursorWorkspaceBytes()`, and the arena is `Ebdb::Database::RequiredArenaBytes(config)` bytes, aligned for 16 bytes. Check `broker.GetSessionStore().GetPersistenceStatus()` after each `Poll` before a shutdown, as the client does.
 
 ## The Application Side
 

@@ -94,7 +94,7 @@ public:
 };
 
 
-using AFLASH = SizeFlash;
+using AFlash = SizeFlash;
 
 
 // The clock of the size programs. Each read advances it, so the value is not known at compile time.

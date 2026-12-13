@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Stm32F4DacSim.h>
 #include <Stm32F4DmaSim.h>
-#include <Adapter/Port/STM32/F4/DACAdapterF4.h>
+#include <Adapter/Port/STM32/F4/DacAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -41,23 +41,23 @@ void ResetCase() {
 
 
 // Every operation that returns a status, as the caller reaches it.
-void ExpectAllOperationsRefused(DACAdapterF4& dac) {
+void ExpectAllOperationsRefused(DacAdapterF4& dac) {
 	uint16 samples[2] = { 0, 0 };
 
 	EXPECT(dac.Write(0x123) == ResultStatus::noInit);
 	EXPECT(dac.Enable() == ResultStatus::noInit);
 	EXPECT(dac.Disable() == ResultStatus::noInit);
 	EXPECT(dac.WriteContinuous(samples, 2) == ResultStatus::noInit);
-	EXPECT(dac.StopDMA() == ResultStatus::noInit);
+	EXPECT(dac.StopDma() == ResultStatus::noInit);
 }
 
 
 // The call turns this channel's enable, trigger, DMA request and underrun interrupt off. The other channel keeps its bits.
 void TestDeinitializationTurnsOwnChannelOffOnly() {
 	ResetCase();
-	DACAdapterF4 dac(&regs, 1);
+	DacAdapterF4 dac(&regs, 1);
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	regs.CR |= channel1Bits | channel2Bits;
 	EXPECT((regs.CR & DAC_CR_EN1) != 0);
 
@@ -71,9 +71,9 @@ void TestDeinitializationTurnsOwnChannelOffOnly() {
 // The same call on channel 2 leaves channel 1 as it was.
 void TestChannel2DeinitializationLeavesChannel1() {
 	ResetCase();
-	DACAdapterF4 dac(&regs, 2);
+	DacAdapterF4 dac(&regs, 2);
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	regs.CR |= channel1Bits | channel2Bits;
 
 	EXPECT(dac.Deinitialization() == ResultStatus::ok);
@@ -84,11 +84,11 @@ void TestChannel2DeinitializationLeavesChannel1() {
 // The before-hook runs first, the channel is turned off, and the after-hook runs last and sees the channel off.
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
-	DACAdapterF4 dac(&regs, 1);
+	DacAdapterF4 dac(&regs, 1);
 	std::vector<int> order;
 	bool channelOffAtAfter = false;
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	dac.beforePeripheryDeinitialization = [&order]() -> ResultStatus {
 		order.push_back(1);
 		return ResultStatus::ok;
@@ -108,10 +108,10 @@ void TestHooksRunAroundThePortPart() {
 // A failing before-hook changes nothing: the channel stays on, the state stays initialized, and the after-hook does not run.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	DACAdapterF4 dac(&regs, 1);
+	DacAdapterF4 dac(&regs, 1);
 	int afterCalls = 0;
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	regs.CR |= channel1Bits;
 	dac.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::error; };
 	dac.afterPeripheryDeinitialization = [&afterCalls]() -> ResultStatus {
@@ -129,9 +129,9 @@ void TestFailingBeforeHookChangesNothing() {
 // A failing after-hook does not undo the turn-off: the state is deinitialized, so the operations are refused.
 void TestFailingAfterHookKeepsTheTurnOff() {
 	ResetCase();
-	DACAdapterF4 dac(&regs, 1);
+	DacAdapterF4 dac(&regs, 1);
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	dac.afterPeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::error; };
 
 	EXPECT(dac.Deinitialization() == ResultStatus::error);
@@ -143,9 +143,9 @@ void TestFailingAfterHookKeepsTheTurnOff() {
 // After Deinitialization() every operation that returns a status is refused, and the IRQ handler is not gated.
 void TestOperationsRefusedAfterDeinitialization() {
 	ResetCase();
-	DACAdapterF4 dac(&regs, 1);
+	DacAdapterF4 dac(&regs, 1);
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	EXPECT(dac.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(dac);
 }
@@ -154,12 +154,12 @@ void TestOperationsRefusedAfterDeinitialization() {
 // A SetParameters() after the deinitialization brings the channel back, and the operations work again.
 void TestSetParametersAfterDeinitializationWorksAgain() {
 	ResetCase();
-	DACAdapterF4 dac(&regs, 1);
+	DacAdapterF4 dac(&regs, 1);
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	EXPECT(dac.Deinitialization() == ResultStatus::ok);
 
-	dac.SetParameters(DACAdapterF4::Parameters{});
+	dac.SetParameters(DacAdapterF4::Parameters{});
 	EXPECT(dac.Write(0x123) == ResultStatus::ok);
 	EXPECT(dac.Enable() == ResultStatus::ok);
 	EXPECT(dac.Disable() == ResultStatus::ok);
@@ -172,7 +172,7 @@ void TestNeverInitializedDestructorDoesNothing() {
 	ResetCase();
 	regs.CR = DAC_CR_EN1;
 	{
-		DACAdapterF4 dac(&regs, 1);
+		DacAdapterF4 dac(&regs, 1);
 	}
 	EXPECT(regs.CR == DAC_CR_EN1);
 }
@@ -183,8 +183,8 @@ void TestInitializedDestructorTurnsChannelOff() {
 	ResetCase();
 	regs.CR = channel2Bits;
 	{
-		DACAdapterF4 dac(&regs, 1);
-		dac.SetParameters(DACAdapterF4::Parameters{});
+		DacAdapterF4 dac(&regs, 1);
+		dac.SetParameters(DacAdapterF4::Parameters{});
 	}
 	EXPECT((regs.CR & DAC_CR_EN1) == 0);
 	EXPECT(regs.CR == channel2Bits);

@@ -1,6 +1,6 @@
 #include <Stm32G4FlashSim.h>
 #include <VHAL.h>
-#include <Adapter/Port/STM32/G4/FLASHAdapterG4.h>
+#include <Adapter/Port/STM32/G4/FlashAdapterG4.h>
 #include <cstdio>
 
 
@@ -40,8 +40,8 @@ void ResetModel(uint32 deviceId, uint32 flashKb, bool dualBank, bool locked) {
 
 
 // An adapter over the whole 512 KB device, or over the first regionBytes of it.
-void Bind(FLASHAdapterG4& adapter, uint32 regionBytes) {
-	FLASHAdapterG4::Parameters parameters;
+void Bind(FlashAdapterG4& adapter, uint32 regionBytes) {
+	FlashAdapterG4::Parameters parameters;
 	parameters.startAddress = FLASH_BASE;
 	parameters.endAddress = FLASH_BASE + regionBytes;
 	adapter.SetParameters(parameters);
@@ -51,13 +51,13 @@ void Bind(FLASHAdapterG4& adapter, uint32 regionBytes) {
 // Category 3 at 512 KB in single-bank mode has 4 KB pages, 128 of them, and the datasheet maximum of 25 ms for an erase.
 void TestCategory3SingleBankHasFourKbPages() {
 	ResetModel(0x469, 512, false, false);
-	FLASHAdapterG4 adapter;
+	FlashAdapterG4 adapter;
 	Bind(adapter, 512 * Kb);
 	G4_EQ(adapter.GetSectorSize(0), 4096);
 	G4_EQ(adapter.GetSectorSize(127), 4096);
 	G4_EQ(adapter.GetSectorStart(1), FLASH_BASE + 4096);
 	G4_EQ(adapter.GetSectorNumber(FLASH_BASE + 4096 * 127), 127);
-	G4_EQ(adapter.GetSectorNumber(FLASH_BASE + 512 * Kb), FLASHAdapterG4::NoSector);
+	G4_EQ(adapter.GetSectorNumber(FLASH_BASE + 512 * Kb), FlashAdapterG4::NoSector);
 	G4_EQ(adapter.GetEraseTimeoutMs(0), 25);
 	G4_EQ(adapter.GetEraseTimeoutMs(128), 0);
 }
@@ -66,24 +66,24 @@ void TestCategory3SingleBankHasFourKbPages() {
 // The other layouts keep 2 KB pages: category 2 and category 4, category 3 with a smaller flash, and category 3 in dual-bank mode.
 void TestOtherLayoutsHaveTwoKbPages() {
 	ResetModel(0x468, 128, false, false);
-	FLASHAdapterG4 category2;
+	FlashAdapterG4 category2;
 	Bind(category2, 128 * Kb);
 	G4_EQ(category2.GetSectorSize(0), 2048);
 	G4_EQ(category2.GetSectorNumber(FLASH_BASE + 2048 * 63), 63);
-	G4_EQ(category2.GetSectorNumber(FLASH_BASE + 2048 * 64), FLASHAdapterG4::NoSector);
+	G4_EQ(category2.GetSectorNumber(FLASH_BASE + 2048 * 64), FlashAdapterG4::NoSector);
 
 	ResetModel(0x479, 512, false, false);
-	FLASHAdapterG4 category4;
+	FlashAdapterG4 category4;
 	Bind(category4, 512 * Kb);
 	G4_EQ(category4.GetSectorSize(0), 2048);
 
 	ResetModel(0x469, 256, false, false);
-	FLASHAdapterG4 smaller;
+	FlashAdapterG4 smaller;
 	Bind(smaller, 256 * Kb);
 	G4_EQ(smaller.GetSectorSize(0), 2048);
 
 	ResetModel(0x469, 512, true, false);
-	FLASHAdapterG4 dual;
+	FlashAdapterG4 dual;
 	Bind(dual, 512 * Kb);
 	G4_EQ(dual.GetSectorSize(0), 2048);
 }
@@ -93,7 +93,7 @@ void TestOtherLayoutsHaveTwoKbPages() {
 // and restores the caches. A second wait with nothing running is ok.
 void TestStartAndWaitErasePage() {
 	ResetModel(0x469, 512, false, false);
-	FLASHAdapterG4 adapter;
+	FlashAdapterG4 adapter;
 	Bind(adapter, 512 * Kb);
 
 	G4_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
@@ -113,7 +113,7 @@ void TestStartAndWaitErasePage() {
 // The blocking PageErase is a start and a wait, and it leaves the part as the start and the wait do.
 void TestBlockingPageErase() {
 	ResetModel(0x469, 512, false, false);
-	FLASHAdapterG4 adapter;
+	FlashAdapterG4 adapter;
 	Bind(adapter, 512 * Kb);
 
 	uint8* page = reinterpret_cast<uint8*>(static_cast<uintptr_t>(FLASH_BASE + 4096 * 2 + 17));
@@ -126,19 +126,19 @@ void TestBlockingPageErase() {
 // Refused before the flash is touched: a page the device does not have, a page outside the region, and a locked flash.
 void TestStartRefusals() {
 	ResetModel(0x469, 512, false, false);
-	FLASHAdapterG4 adapter;
+	FlashAdapterG4 adapter;
 	Bind(adapter, 512 * Kb);
 	G4_EQ(adapter.StartSectorErase(128), ResultStatus::invalidParameter);
 	G4_EQ(FakeFlashRegisters.CR & FLASH_CR_PER, 0);
 
 	ResetModel(0x469, 512, false, false);
-	FLASHAdapterG4 small;
+	FlashAdapterG4 small;
 	Bind(small, 64 * Kb);
 	G4_EQ(small.StartSectorErase(40), ResultStatus::invalidParameter);
 	G4_EQ(FakeFlashRegisters.CR & FLASH_CR_PER, 0);
 
 	ResetModel(0x469, 512, false, true);
-	FLASHAdapterG4 locked;
+	FlashAdapterG4 locked;
 	Bind(locked, 512 * Kb);
 	G4_EQ(locked.StartSectorErase(0), ResultStatus::accessError);
 	G4_EQ(FakeFlashRegisters.CR & FLASH_CR_PER, 0);
@@ -148,7 +148,7 @@ void TestStartRefusals() {
 // The busy flag is read from SR.
 void TestBusyFlagIsReadFromStatus() {
 	ResetModel(0x469, 512, false, false);
-	FLASHAdapterG4 adapter;
+	FlashAdapterG4 adapter;
 	Bind(adapter, 512 * Kb);
 	G4_EQ(adapter.IsOperationBusy(), false);
 	FakeFlashRegisters.SR.value = FLASH_SR_BSY;
@@ -161,18 +161,18 @@ void TestBusyFlagIsReadFromStatus() {
 // error, is not the hook's and is left alone.
 void TestEccNmiHook() {
 	ResetModel(0x469, 512, false, false);
-	G4_EQ(FLASHAdapterG4::HandleNmi(), false);
+	G4_EQ(FlashAdapterG4::HandleNmi(), false);
 
 	FakeFlashRegisters.ECCR.value = FLASH_ECCR_ECCD | 0x1234UL;
-	G4_EQ(FLASHAdapterG4::HandleNmi(), true);
+	G4_EQ(FlashAdapterG4::HandleNmi(), true);
 	G4_EQ(FakeFlashRegisters.ECCR.value, 0x1234);
 
 	FakeFlashRegisters.ECCR.value = FLASH_ECCR_ECCD2 | 0x5678UL;
-	G4_EQ(FLASHAdapterG4::HandleNmi(), true);
+	G4_EQ(FlashAdapterG4::HandleNmi(), true);
 	G4_EQ(FakeFlashRegisters.ECCR.value, 0x5678);
 
 	FakeFlashRegisters.ECCR.value = FLASH_ECCR_ECCC | 0x9UL;
-	G4_EQ(FLASHAdapterG4::HandleNmi(), false);
+	G4_EQ(FlashAdapterG4::HandleNmi(), false);
 	G4_EQ(FakeFlashRegisters.ECCR.value, FLASH_ECCR_ECCC | 0x9UL);
 }
 

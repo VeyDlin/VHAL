@@ -1,18 +1,18 @@
 #include <DemoVubPsram/DemoVubPsram.h>
-#include <BSP.h>
+#include <Bsp.h>
 #include <DemoVubPsram/Clock/WrappingClock.h>
 #include <DemoVubPsram/Console/CdcPrint.h>
 #include <DemoVubPsram/Descriptors/VubPsramF411Descriptors.h>
 #include <DemoVubPsram/Storage/PsramStorage.h>
-#include <Protocols/USB/Class/CDC/CdcAcmFunction.h>
-#include <Protocols/USB/Class/Vendor/VendorBulkFunction.h>
-#include <Protocols/USB/Descriptor/USBSerialNumber.h>
-#include <Protocols/USB/Device/USBDevice.h>
-#include <Protocols/VUB/.tool/common/ActuatorCommands.h>
-#include <Protocols/VUB/Framing/LengthPrefix.h>
-#include <Protocols/VUB/Link/BulkLink.h>
-#include <Protocols/VUB/Requests/Transfer.h>
-#include <Protocols/VUB/Stack.h>
+#include <Protocols/Usb/Class/Cdc/CdcAcmFunction.h>
+#include <Protocols/Usb/Class/Vendor/VendorBulkFunction.h>
+#include <Protocols/Usb/Descriptor/UsbSerialNumber.h>
+#include <Protocols/Usb/Device/UsbDevice.h>
+#include <Protocols/Vub/.tool/common/ActuatorCommands.h>
+#include <Protocols/Vub/Framing/LengthPrefix.h>
+#include <Protocols/Vub/Link/BulkLink.h>
+#include <Protocols/Vub/Requests/Transfer.h>
+#include <Protocols/Vub/Stack.h>
 #include <Utilities/CommandLine/CommandHelp.h>
 #include <Utilities/CommandLine/CommandLine.h>
 #include <Utilities/CommandLine/CommandSet.h>
@@ -35,9 +35,9 @@ namespace DemoVubPsram {
 	using VendorChannel = VendorBulkFunction<4096, 4096, 16, 16>;
 	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
 	// stack checks the payload against.
-	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
-	using DownloadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
-	using UploadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
+	using BulkLinkType = Vub::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
+	using DownloadTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
+	using UploadTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
 
 
 	// What the console's commands act on. The console keeps a reference to it, so it is static.
@@ -51,18 +51,18 @@ namespace DemoVubPsram {
 	struct TransferSlots {
 		DownloadTicket download;
 		UploadTicket upload;
-		std::optional<VUB::MemorySource> source;
-		std::optional<VUB::MemorySink> sink;
+		std::optional<Vub::MemorySource> source;
+		std::optional<Vub::MemorySink> sink;
 	};
 
 
 	static ConsolePort consolePort(VubPsramF411Usb::Function(0));
 	static CdcPrint printer(consolePort);
 	static VendorChannel vendorChannel(VubPsramF411Usb::Function(1));
-	static std::array<USBFunction*, 2> functions = { &consolePort, &vendorChannel };
-	static USBDevice usbDevice(BSP::usbAdapter, VubPsramF411Usb::Set, functions);
+	static std::array<UsbFunction*, 2> functions = { &consolePort, &vendorChannel };
+	static UsbDevice usbDevice(Bsp::usbAdapter, VubPsramF411Usb::Set, functions);
 	// The unique ID as the serial number, kept in static storage as the device requires.
-	static std::array<uint8, 2 + 4 * BSP::UniqueIdSize> serialDescriptor{};
+	static std::array<uint8, 2 + 4 * Bsp::UniqueIdSize> serialDescriptor{};
 	// The result of starting the USB device, readable over SWD.
 	static volatile ResultStatus usbStartStatus = ResultStatus::notReady;
 	// The microsecond clock of the stack: the cycle counter with its wraps counted (WrappingClock).
@@ -98,8 +98,8 @@ namespace DemoVubPsram {
 	// counter. Two boots of one board can give the same value, so the session does not change on every boot. A run of vubcheck picks its own
 	// session from the clock, so each run starts with a value different from the last one on the PC side.
 	static uint16 MakeSession() {
-		std::array<uint8, BSP::UniqueIdSize> uniqueId{};
-		BSP::ReadUniqueId(uniqueId);
+		std::array<uint8, Bsp::UniqueIdSize> uniqueId{};
+		Bsp::ReadUniqueId(uniqueId);
 		uint32 idFold = 0;
 		for (uint8 byte : uniqueId) {
 			idFold = idFold * 31U + byte;
@@ -111,10 +111,10 @@ namespace DemoVubPsram {
 
 	// Gives the device its serial number string from the unique ID. Called once, before the first Start().
 	static ResultStatus SetUniqueSerialNumber() {
-		std::array<uint8, BSP::UniqueIdSize> uniqueId{};
-		BSP::ReadUniqueId(uniqueId);
+		std::array<uint8, Bsp::UniqueIdSize> uniqueId{};
+		Bsp::ReadUniqueId(uniqueId);
 
-		ResultStatus status = MakeUSBSerialNumberDescriptor(uniqueId, serialDescriptor);
+		ResultStatus status = MakeUsbSerialNumberDescriptor(uniqueId, serialDescriptor);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -171,24 +171,24 @@ namespace DemoVubPsram {
 
 
 	// The payloads the requests layer does not take. The transfer check sends none, so they are dropped.
-	static void OnPayload(const VUB::Meta&, std::span<const uint8> payload) {
+	static void OnPayload(const Vub::Meta&, std::span<const uint8> payload) {
 		(void)payload;
 	}
 
 
 	// The handlers of the stack: the two transfers. The other commands of the set have no handler, so the layer refuses them.
-	using DeviceHandlers = VUB::Handlers<
-		VUB::On<Actuator::ActuatorCommand::download, &OnDownload>,
-		VUB::On<Actuator::ActuatorCommand::upload, &OnUpload>
+	using DeviceHandlers = Vub::Handlers<
+		Vub::On<Actuator::ActuatorCommand::download, &OnDownload>,
+		Vub::On<Actuator::ActuatorCommand::upload, &OnUpload>
 	>;
 
 
 	// The chain of the vendor bulk interface: the transfers over the requests layer, with no delivery layer, and a two-byte length prefix. The
 	// options are those of the PC's bulk chain (vubcheck --link bulk --target f411), so the two ends agree on the part size and the CRC engine.
-	using BulkStack = VUB::Stack<+[] {
-		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::table).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
-			.Framing<VUB::LengthPrefix<2>>()
+	using BulkStack = Vub::Stack<+[] {
+		return Vub::Builder()
+			.Layer<Vub::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(Vub::CrcEngine::table).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
+			.Framing<Vub::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)
 			.ReceiveRing(Actuator::BulkReceiveRingBytes)
@@ -223,7 +223,7 @@ namespace DemoVubPsram {
 
 
 	static ResultStatus KeyCommand(CommandCall<DemoContext> call) {
-		call.out.WriteLine(BSP::IsKeyPressed() ? "key pressed" : "key released");
+		call.out.WriteLine(Bsp::IsKeyPressed() ? "key pressed" : "key released");
 		return ResultStatus::ok;
 	}
 
@@ -247,8 +247,8 @@ namespace DemoVubPsram {
 
 
 	static ResultStatus IdCommand(CommandCall<DemoContext> call) {
-		std::array<uint8, BSP::UniqueIdSize> uniqueId{};
-		BSP::ReadUniqueId(uniqueId);
+		std::array<uint8, Bsp::UniqueIdSize> uniqueId{};
+		Bsp::ReadUniqueId(uniqueId);
 
 		call.out.Write("device id 0x");
 		call.out.Write(static_cast<uint32>(DBGMCU->IDCODE & DBGMCU_IDCODE_DEV_ID), Print::Format::Hex);
@@ -290,7 +290,7 @@ namespace DemoVubPsram {
 	// With a terminal open the LED follows the led command. Without one it blinks at 1 Hz.
 	static void UpdateLed(uint64 nowMs) {
 		if (consolePort.IsTerminalOpen()) {
-			BSP::SetLed(context.ledCommanded);
+			Bsp::SetLed(context.ledCommanded);
 			return;
 		}
 
@@ -299,7 +299,7 @@ namespace DemoVubPsram {
 			nextBlinkMs = nowMs + BlinkHalfPeriodMs;
 		}
 
-		BSP::SetLed(blinkOn);
+		Bsp::SetLed(blinkOn);
 	}
 
 
@@ -324,7 +324,7 @@ namespace DemoVubPsram {
 
 		ResultStatus status = SetUniqueSerialNumber();
 		if (status == ResultStatus::ok) {
-			USBDeviceAdapterF4::Parameters parameters;
+			UsbDeviceAdapterF4::Parameters parameters;
 			status = usbDevice.Start(parameters);
 		}
 

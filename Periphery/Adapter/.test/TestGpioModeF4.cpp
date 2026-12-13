@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include "GpioExtiSim.h"
 #include "GpioExtiShimF4.h"
-#include <Adapter/Port/STM32/F4/GPIOAdapterF4.h>
+#include <Adapter/Port/STM32/F4/GpioAdapterF4.h>
 #include <cstdio>
 
 
@@ -27,11 +27,11 @@ void Expect(bool condition, const char* expression, int line) {
 
 
 void TestAlternateOpenDrainIsAlternateWithOpenDrainOutput() {
-	GPIOAdapterF4 gpio(GPIOA, 9);
-	GPIOAdapterF4::Parameters parameters;
-	parameters.mode = GPIOAdapterF4::Mode::AlternateOpenDrain;
-	parameters.pull = GPIOAdapterF4::Pull::None;
-	parameters.speed = GPIOAdapterF4::Speed::Medium;
+	GpioAdapterF4 gpio(GPIOA, 9);
+	GpioAdapterF4::Parameters parameters;
+	parameters.mode = GpioAdapterF4::Mode::AlternateOpenDrain;
+	parameters.pull = GpioAdapterF4::Pull::None;
+	parameters.speed = GpioAdapterF4::Speed::Medium;
 
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(simLastInit.Mode == LL_GPIO_MODE_ALTERNATE);
@@ -40,11 +40,11 @@ void TestAlternateOpenDrainIsAlternateWithOpenDrainOutput() {
 
 
 void TestAlternatePushPullIsAlternateWithPushPullOutput() {
-	GPIOAdapterF4 gpio(GPIOA, 9);
-	GPIOAdapterF4::Parameters parameters;
-	parameters.mode = GPIOAdapterF4::Mode::Alternate;
-	parameters.pull = GPIOAdapterF4::Pull::None;
-	parameters.speed = GPIOAdapterF4::Speed::Medium;
+	GpioAdapterF4 gpio(GPIOA, 9);
+	GpioAdapterF4::Parameters parameters;
+	parameters.mode = GpioAdapterF4::Mode::Alternate;
+	parameters.pull = GpioAdapterF4::Pull::None;
+	parameters.speed = GpioAdapterF4::Speed::Medium;
 
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(simLastInit.Mode == LL_GPIO_MODE_ALTERNATE);

@@ -5,7 +5,7 @@
 #include <vector>
 
 
-// A fake I2C adapter with the public ReadArray and WriteArray of I2CAdapter. It keeps one memory for all devices, indexed by
+// A fake I2C adapter with the public ReadArray and WriteArray of I2cAdapter. It keeps one memory for all devices, indexed by
 // register address, and logs every call in order. failWith, when not ok, is returned and nothing moves.
 
 

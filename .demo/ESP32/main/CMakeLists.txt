@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS
         "../main.cpp"
-        "../BSP/BSP.cpp"
+        "../Bsp/Bsp.cpp"
         "../Application/Application.cpp"
         "${VHAL_DIR}/Periphery/System/System.cpp"
         "${VHAL_DIR}/Periphery/Adapter/Port/ESP32/System.cpp"

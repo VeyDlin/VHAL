@@ -1,5 +1,5 @@
 #pragma once
-// Desktop stand-in for the ESP-IDF MCPWM driver API that MCPWMAdapterESP.h calls. The names, signatures, enumerators and config
+// Desktop stand-in for the ESP-IDF MCPWM driver API that McpwmAdapterESP.h calls. The names, signatures, enumerators and config
 // layouts follow components/esp_driver_mcpwm/include/driver/*.h and hal/include/hal/mcpwm_types.h of ESP-IDF v5.5.2. The objects
 // are modelled with the rules that decide the call order: a timer is enabled (INIT to ENABLE) before it is started, it is
 // stopped, then disabled (ENABLE to INIT), and only an INIT timer can be deleted; an operator can be deleted only after its

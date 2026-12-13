@@ -1,6 +1,6 @@
 #include <Stm32G4RtcSim.h>
 #include <VHAL.h>
-#include <Adapter/Port/STM32/G4/RTCAdapterG4.h>
+#include <Adapter/Port/STM32/G4/RtcAdapterG4.h>
 #include <cstdio>
 
 
@@ -43,9 +43,9 @@ constexpr uint32 SubSecondPhase = 100;
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class RtcStateProbe: public RTCAdapterG4 {
+class RtcStateProbe: public RtcAdapterG4 {
 public:
-	RtcStateProbe(RTC_TypeDef *rtc, uint32 clockHz): RTCAdapterG4(rtc, clockHz) { }
+	RtcStateProbe(RTC_TypeDef *rtc, uint32 clockHz): RtcAdapterG4(rtc, clockHz) { }
 
 	IAdapter::PeripheryState State() const {
 		return peripheryState;
@@ -64,7 +64,7 @@ void ResetCase() {
 
 // A running calendar: the port is initialized, the calendar holds a time, and the subsecond counter is in the middle of a second.
 void StartCalendar(RtcStateProbe &rtc, RTC_TypeDef &regs) {
-	EXPECT(rtc.SetParameters(RTCAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetParameters(RtcAdapterG4::Parameters{}) == ResultStatus::ok);
 	regs.TR = CalendarTime;
 	regs.DR = CalendarDate;
 	regs.SSR = SubSecondPhase;
@@ -81,7 +81,7 @@ void TestSetParametersWithSameValuesKeepsCalendarRunning() {
 	uint32 prerBefore = regs.PRER;
 	uint32 calrBefore = regs.CALR;
 
-	EXPECT(rtc.SetParameters(RTCAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetParameters(RtcAdapterG4::Parameters{}) == ResultStatus::ok);
 	EXPECT_EQ(simRtcInitModeEntries, entriesBefore);
 	EXPECT_EQ(regs.TR, CalendarTime);
 	EXPECT_EQ(regs.DR, CalendarDate);
@@ -101,7 +101,7 @@ void TestCalibrationChangeKeepsCalendarRunning() {
 	uint32 entriesBefore = simRtcInitModeEntries;
 
 	// -100000 ppb slows the clock by 100 ppm: 105 CALM counts over the 32 s window, no CALP pulse.
-	RTCAdapterG4::Parameters parameters;
+	RtcAdapterG4::Parameters parameters;
 	parameters.calibrationPpb = -100000;
 	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT_EQ(simRtcInitModeEntries, entriesBefore);
@@ -124,7 +124,7 @@ void TestChangedClockFrequencyEntersInitModeOnce() {
 
 	// 32000 Hz is divided by 128 and 250, so the synchronous prescaler is 249 where the 32768 Hz clock has 255.
 	RtcStateProbe other(&regs, 32000);
-	EXPECT(other.SetParameters(RTCAdapterG4::Parameters{}) == ResultStatus::ok);
+	EXPECT(other.SetParameters(RtcAdapterG4::Parameters{}) == ResultStatus::ok);
 	EXPECT_EQ(simRtcInitModeEntries, entriesBefore + 1);
 	EXPECT_EQ(LL_RTC_GetAsynchPrescaler(&regs), 127);
 	EXPECT_EQ(LL_RTC_GetSynchPrescaler(&regs), 249);

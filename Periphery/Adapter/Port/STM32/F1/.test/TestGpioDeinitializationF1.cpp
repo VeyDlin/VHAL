@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1GpioSim.h>
-#include <Adapter/Port/STM32/F1/GPIOAdapterF1.h>
+#include <Adapter/Port/STM32/F1/GpioAdapterF1.h>
 #include <cstdio>
 
 
@@ -46,12 +46,12 @@ void ResetCase() {
 // The pin is the outcome of AlternateInit(): it stays in alternate mode after the temporary adapter is gone.
 void TestAlternateInitKeepsPinAlternate() {
 	ResetCase();
-	GPIOAdapterF1::AlternateParameters alternate;
+	GpioAdapterF1::AlternateParameters alternate;
 	alternate.port = GPIOA;
 	alternate.pin = 9;
 	alternate.alternate = 0;
 
-	EXPECT(GPIOAdapterF1::AlternateInit(alternate) == ResultStatus::ok);
+	EXPECT(GpioAdapterF1::AlternateInit(alternate) == ResultStatus::ok);
 	EXPECT(simLastInit.Mode == LL_GPIO_MODE_ALTERNATE);
 	EXPECT(simModeWrites == 0);
 }
@@ -61,9 +61,9 @@ void TestAlternateInitKeepsPinAlternate() {
 void TestLocalAdapterLeavesPinConfigured() {
 	ResetCase();
 	{
-		GPIOAdapterF1 gpio(GPIOA, 9);
-		GPIOAdapterF1::Parameters parameters;
-		parameters.mode = GPIOAdapterF1::Mode::Output;
+		GpioAdapterF1 gpio(GPIOA, 9);
+		GpioAdapterF1::Parameters parameters;
+		parameters.mode = GpioAdapterF1::Mode::Output;
 		EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	}
 	EXPECT(simLastInit.Mode == LL_GPIO_MODE_OUTPUT);
@@ -76,10 +76,10 @@ void TestLocalAdapterLeavesPinConfigured() {
 // not write the pull: an analog pin has no pull, and the ODR bit of the pin keeps its value.
 void TestDeinitializationReturnsOnlyThisPinToAnalog() {
 	ResetCase();
-	GPIOAdapterF1 gpio(GPIOB, 3);
-	GPIOAdapterF1::Parameters parameters;
-	parameters.mode = GPIOAdapterF1::Mode::Input;
-	parameters.pull = GPIOAdapterF1::Pull::Up;
+	GpioAdapterF1 gpio(GPIOB, 3);
+	GpioAdapterF1::Parameters parameters;
+	parameters.mode = GpioAdapterF1::Mode::Input;
+	parameters.pull = GpioAdapterF1::Pull::Up;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	uint32 initCallsBefore = simInitCalls;
 	uint32 pullWritesBefore = simPullWrites;
@@ -97,12 +97,12 @@ void TestDeinitializationReturnsOnlyThisPinToAnalog() {
 // A pin in an interrupt mode whose EXTI line this port owns has its line switched off by the call.
 void TestOwnedExtiLineIsSwitchedOff() {
 	ResetCase();
-	GPIOAdapterF1 gpio(GPIOA, 9);
+	GpioAdapterF1 gpio(GPIOA, 9);
 	gpio.interruptPeripheryInitialization = []() -> ResultStatus {
 		return ResultStatus::ok;
 	};
-	GPIOAdapterF1::Parameters parameters;
-	parameters.mode = GPIOAdapterF1::Mode::InterruptRising;
+	GpioAdapterF1::Parameters parameters;
+	parameters.mode = GpioAdapterF1::Mode::InterruptRising;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(LL_EXTI_IsEnabledIT_0_31(1u << 9) == 1);
 	EXPECT(LL_EXTI_IsEnabledRisingTrig_0_31(1u << 9) == 1);
@@ -116,9 +116,9 @@ void TestOwnedExtiLineIsSwitchedOff() {
 // A line that another port selects keeps its interrupt enable: the call does not touch a line that this port does not own.
 void TestForeignExtiLineIsKept() {
 	ResetCase();
-	GPIOAdapterF1 gpio(GPIOA, 9);
-	GPIOAdapterF1::Parameters parameters;
-	parameters.mode = GPIOAdapterF1::Mode::Output;
+	GpioAdapterF1 gpio(GPIOA, 9);
+	GpioAdapterF1::Parameters parameters;
+	parameters.mode = GpioAdapterF1::Mode::Output;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 
 	simExti.source[9] = static_cast<uint32>(GpioExtiVocabulary::Port::B);
@@ -133,9 +133,9 @@ void TestForeignExtiLineIsKept() {
 // A failing before-hook changes nothing: the status is returned, the pin is not written, and the after-hook does not run.
 void TestBeforeHookFailureChangesNothing() {
 	ResetCase();
-	GPIOAdapterF1 gpio(GPIOA, 9);
-	GPIOAdapterF1::Parameters parameters;
-	parameters.mode = GPIOAdapterF1::Mode::Output;
+	GpioAdapterF1 gpio(GPIOA, 9);
+	GpioAdapterF1::Parameters parameters;
+	parameters.mode = GpioAdapterF1::Mode::Output;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	int afterCalls = 0;
 	gpio.beforePeripheryDeinitialization = []() -> ResultStatus {
@@ -155,9 +155,9 @@ void TestBeforeHookFailureChangesNothing() {
 // The hooks run in order: before, then the pin write, then after.
 void TestHooksRunInOrder() {
 	ResetCase();
-	GPIOAdapterF1 gpio(GPIOA, 9);
-	GPIOAdapterF1::Parameters parameters;
-	parameters.mode = GPIOAdapterF1::Mode::Output;
+	GpioAdapterF1 gpio(GPIOA, 9);
+	GpioAdapterF1::Parameters parameters;
+	parameters.mode = GpioAdapterF1::Mode::Output;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	uint32 writesSeenByBefore = 99;
 	uint32 writesSeenByAfter = 99;
@@ -179,9 +179,9 @@ void TestHooksRunInOrder() {
 // After a deinitialization the adapter can be configured again, and the next configuration writes the port through LL_GPIO_Init.
 void TestSetParametersAfterDeinitializationWorks() {
 	ResetCase();
-	GPIOAdapterF1 gpio(GPIOA, 9);
-	GPIOAdapterF1::Parameters parameters;
-	parameters.mode = GPIOAdapterF1::Mode::Output;
+	GpioAdapterF1 gpio(GPIOA, 9);
+	GpioAdapterF1::Parameters parameters;
+	parameters.mode = GpioAdapterF1::Mode::Output;
 	EXPECT(gpio.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(gpio.Deinitialization() == ResultStatus::ok);
 	uint32 initCallsBefore = simInitCalls;

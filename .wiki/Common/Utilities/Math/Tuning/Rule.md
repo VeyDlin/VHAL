@@ -37,7 +37,7 @@ The model refuses its own values in its constructor: the gain and the time const
 #include <Utilities/Math/Tuning/Model/Fopdt.h>
 
 float TuneFromResults(float ultimateGain, float ultimatePeriod) {
-	Tuning::Gains<float> ziegler = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PID>(ultimateGain, ultimatePeriod);
+	Tuning::Gains<float> ziegler = Tuning::Rule::ZieglerNichols<float, Tuning::Form::Pid>(ultimateGain, ultimatePeriod);
 	Tuning::Gains<float, Tuning::Form::PI> tyreus = Tuning::Rule::TyreusLuyben<float, Tuning::Form::PI>(ultimateGain, ultimatePeriod);
 
 	Tuning::Fopdt<float> model(1.5f, 20.0f, 2.0f);

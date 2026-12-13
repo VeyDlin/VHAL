@@ -1,0 +1,28 @@
+// Configuration (j): (c) with Vub::KeepAlive above the transform, with its default times (quiet 1 s, down 3 s).
+#include "SizeWire.h"
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/KeepAlive.h>
+#include <Protocols/Vub/Transform/Crc.h>
+#include <Protocols/Vub/Stack.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
+
+
+using SizeStack = Vub::Stack<+[] {
+	return Vub::Builder()
+		.Layer<Vub::KeepAlive>()
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
+		.Link<SizeStreamLink>()
+		.MaxPayload(32)
+		.OnReceive<&SizeReceive>()
+		.Clock<&SizeClock>();
+}>;
+
+
+SizeStreamLink sizeLink;
+SizeStack sizeStack(sizeLink);
+
+
+void SizeRun() {
+	SizeRunStream(sizeStack);
+}

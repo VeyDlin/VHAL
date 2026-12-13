@@ -63,7 +63,7 @@ export function writeKeyFile(
         created: new Date().toISOString(),
         comment
     };
-    writeFileSync(path, JSON.stringify(content, null, 4) + "\n", { mode: keyFileMode, flag: force ? "w" : "wx" });
+    writeFileSync(path, Json.stringify(content, null, 4) + "\n", { mode: keyFileMode, flag: force ? "w" : "wx" });
     // The mode option only applies when a file is created, so an overwritten file must be restricted explicitly.
     restrictKeyFileMode(path);
 }
@@ -73,7 +73,7 @@ export function readKeyFile(path: string): Uint8Array {
     const text: string = readFileSync(path, "utf8");
     let parsed: unknown;
     try {
-        parsed = JSON.parse(text);
+        parsed = Json.parse(text);
     } catch (error: unknown) {
         throw new VbootError(`${path} is not a valid key file: ${describeError(error)}`);
     }

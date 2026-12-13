@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1I2sSim.h>
-#include <Adapter/Port/STM32/F1/I2SAdapterF1.h>
+#include <Adapter/Port/STM32/F1/I2sAdapterF1.h>
 #include <cstdio>
 
 
@@ -13,7 +13,7 @@
 namespace {
 
 
-using Adapter = I2SAdapterF1;
+using Adapter = I2sAdapterF1;
 
 
 int failureCount = 0;

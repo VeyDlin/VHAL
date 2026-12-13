@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Protocols/USB/.test/RemoteWakeupRules.h>
+#include <Protocols/Usb/.test/RemoteWakeupRules.h>
 #include "ScriptedF4Adapter.h"
 
 

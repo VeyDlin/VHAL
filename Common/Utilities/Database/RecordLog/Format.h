@@ -1,6 +1,6 @@
 #pragma once
-#include <Utilities/Checksum/CRC/Engine/CrcTable.h>
-#include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
+#include <Utilities/Checksum/Crc/Engine/CrcTable.h>
+#include <Utilities/Checksum/Crc/Preset/Crc32IsoHdlc.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <array>

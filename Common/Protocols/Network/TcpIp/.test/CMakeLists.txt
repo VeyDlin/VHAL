@@ -263,4 +263,4 @@ vhal_fail(BuilderErrors INCLUDES
 vhal_size(size/Size.cmake FORBID abort "__throw_*")
 
 # The wiki snippet check of the TCP/IP page: every C++ block compiles as its own translation unit.
-vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/README.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Readme.md)

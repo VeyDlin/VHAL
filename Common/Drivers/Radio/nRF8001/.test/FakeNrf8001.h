@@ -18,7 +18,7 @@
 class FakeNrf8001;
 
 
-class FakePin : public AGPIO {
+class FakePin : public AGpio {
 public:
 	enum class Role : uint8 {
 		Request,
@@ -62,7 +62,7 @@ inline uint16 ReferenceCrc16(uint16 seed, const uint8 *data, std::size_t length)
 }
 
 
-class FakeNrf8001 : public ASPI {
+class FakeNrf8001 : public ASpi {
 public:
 	static constexpr uint8 totalCredit = 3;
 	static constexpr uint8 statusContinue = 0x01;

@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the F4 USART for the host tests. It has the CMSIS bit names and the LL functions that UARTAdapterF4.h
+// Register model of the F4 USART for the host tests. It has the CMSIS bit names and the LL functions that UartAdapterF4.h
 // reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises RXNE as the hardware
 // does. Reading the data register clears RXNE. The transmitter is always empty, so a write is accepted at once.
 #include <System/System.h>

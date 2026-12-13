@@ -1,9 +1,9 @@
 #include "SizeLink.h"
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <cstddef>
 
 
@@ -20,17 +20,17 @@ inline uint32 SizeVubClockUs() {
 }
 
 
-inline void SizeVubReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void SizeVubReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
 SizeStreamLink sizeStreamLink;
-using SizeVubTransport = VUB::Stack<+[]() {
-	return VUB::Builder()
+using SizeVubTransport = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::ReliableOf<SizeVubPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.Framing<VUB::Cobs>()
+		.Layer<Vub::ReliableOf<SizeVubPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
 		.Link<SizeStreamLink>()
 		.MaxPayload(SizeVubPayloadBytes)
 		.ReceiveRing(1024)

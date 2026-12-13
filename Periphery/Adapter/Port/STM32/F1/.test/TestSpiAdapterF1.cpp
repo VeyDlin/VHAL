@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1SpiSim.h>
-#include <Adapter/Port/STM32/F1/SPIAdapterF1.h>
+#include <Adapter/Port/STM32/F1/SpiAdapterF1.h>
 #include "SpiAdapterScenarios.h"
 
 
@@ -8,5 +8,5 @@
 
 
 int main() {
-	return SpiAdapterScenarios::RunSpiScenarios<SPIAdapterF1>("F1");
+	return SpiAdapterScenarios::RunSpiScenarios<SpiAdapterF1>("F1");
 }

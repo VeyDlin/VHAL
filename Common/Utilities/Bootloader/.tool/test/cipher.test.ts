@@ -219,7 +219,7 @@ describe("KeyFile", (): void => {
         await writeKeyFile(file, key, "test key");
 
         const text: string = await readFile(file, "utf8");
-        const parsed: Record<string, unknown> = JSON.parse(text) as Record<string, unknown>;
+        const parsed: Record<string, unknown> = Json.parse(text) as Record<string, unknown>;
 
         assert.equal(parsed["format"], "vboot-key");
         assert.equal(parsed["version"], 1);
@@ -267,9 +267,9 @@ describe("KeyFile", (): void => {
         const wrongSize: string = path.join(directory, "wrong-size.key");
         const badHex: string = path.join(directory, "bad-hex.key");
 
-        await writeFile(wrongFormat, JSON.stringify({ format: "other", version: 1, bits: 128, key: toHex(keyBytes(16)) }));
-        await writeFile(wrongSize, JSON.stringify({ format: "vboot-key", version: 1, bits: 256, key: toHex(keyBytes(16)) }));
-        await writeFile(badHex, JSON.stringify({ format: "vboot-key", version: 1, bits: 128, key: "zz" }));
+        await writeFile(wrongFormat, Json.stringify({ format: "other", version: 1, bits: 128, key: toHex(keyBytes(16)) }));
+        await writeFile(wrongSize, Json.stringify({ format: "vboot-key", version: 1, bits: 256, key: toHex(keyBytes(16)) }));
+        await writeFile(badHex, Json.stringify({ format: "vboot-key", version: 1, bits: 128, key: "zz" }));
 
         assert.throws((): Uint8Array => readKeyFile(wrongFormat), VbootError);
         assert.throws((): Uint8Array => readKeyFile(wrongSize), VbootError);

@@ -13,7 +13,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   SOURCES
-    ../../Crypto/AES/AES.cpp)
+    ../../Crypto/Aes/Aes.cpp)
 
 vhal_test(
   unit/TestSimulatorVub.cpp
@@ -22,7 +22,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   SOURCES
-    ../../Crypto/AES/AES.cpp)
+    ../../Crypto/Aes/Aes.cpp)
 
 vhal_test(
   unit/TestGoldenVectors.cpp
@@ -31,7 +31,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   SOURCES
-    ../../Crypto/AES/AES.cpp)
+    ../../Crypto/Aes/Aes.cpp)
 
 vhal_test(
   unit/TestBootloaderVubBle.cpp
@@ -40,7 +40,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   SOURCES
-    ../../Crypto/AES/AES.cpp)
+    ../../Crypto/Aes/Aes.cpp)
 
 vhal_test(
   unit/TestBootloaderVubCommunication.cpp
@@ -49,7 +49,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   SOURCES
-    ../../Crypto/AES/AES.cpp)
+    ../../Crypto/Aes/Aes.cpp)
 
 vhal_test(
   unit/TestBootloaderVubNrf8001.cpp
@@ -59,7 +59,7 @@ vhal_test(
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Common/Drivers/Radio/nRF8001/.test/shim"
   SOURCES
-    ../../Crypto/AES/AES.cpp)
+    ../../Crypto/Aes/Aes.cpp)
 
 vhal_test(
   unit/TestBootloaderVubCdc.cpp
@@ -68,7 +68,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   SOURCES
-    ../../Crypto/AES/AES.cpp)
+    ../../Crypto/Aes/Aes.cpp)
 
 vhal_declared(unit/Test*.cpp unit/TestBootloaderVub.cpp unit/TestSimulatorVub.cpp unit/TestGoldenVectors.cpp unit/TestBootloaderVubBle.cpp unit/TestBootloaderVubCommunication.cpp unit/TestBootloaderVubNrf8001.cpp unit/TestBootloaderVubCdc.cpp)
 

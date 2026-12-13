@@ -1,11 +1,11 @@
 #pragma once
-#include <Protocols/VUB/.tool/common/ActuatorCommands.h>
-#include <Protocols/VUB/.tool/common/TransferPattern.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Protocols/Vub/.tool/common/ActuatorCommands.h>
+#include <Protocols/Vub/.tool/common/TransferPattern.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <Utilities/DataTypes.h>
 #include <array>
 #include <cstddef>
@@ -24,12 +24,12 @@
 namespace DemoVub {
 
 
-using SetTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::set>;
-using SweepTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::sweep>;
-using HangTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::hang>;
-using CountersTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::counters>;
-using DownloadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
-using UploadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
+using SetTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::set>;
+using SweepTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::sweep>;
+using HangTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::hang>;
+using CountersTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::counters>;
+using DownloadTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
+using UploadTicket = Vub::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
 
 // The sweeps the device runs at once. Each stack has four tickets, so a sweep that holds one of them is one of eight.
 constexpr std::size_t SweepSlots = 8;
@@ -88,7 +88,7 @@ inline std::array<TickState, ServingStacks> ticks{};
 
 // The sink of an upload on the device: it checks each part against the pattern and keeps none of the bytes. A part past the declared size,
 // or one that differs from the pattern, is refused, and the transfer ends with that error. The bytes it has checked are counted in the state.
-class PatternSink : public VUB::ISink {
+class PatternSink : public Vub::ISink {
 private:
 	uint32 size = 0;
 
@@ -391,7 +391,7 @@ inline void ServeEvents(StackType& stack, uint32 nowMs) {
 
 
 // The receive handler of the stacks: the requests layer takes the packets of the command set, so this gets only the payloads it does not take.
-void OnPayload(const VUB::Meta&, std::span<const uint8> payload) {
+void OnPayload(const Vub::Meta&, std::span<const uint8> payload) {
 	(void)payload;
 	state.unclaimed++;
 }
@@ -399,29 +399,29 @@ void OnPayload(const VUB::Meta&, std::span<const uint8> payload) {
 
 // The handlers of one stack. The sweep handlers carry the stack's index, so a cancel finds the sweep of its own stack.
 template<std::size_t Stack>
-using DeviceHandlersOf = VUB::Handlers<
-	VUB::On<Actuator::ActuatorCommand::set, &OnSet>,
-	VUB::On<Actuator::ActuatorCommand::sweep, &OnSweep<Stack>>,
-	VUB::OnCancel<Actuator::ActuatorCommand::sweep, &OnSweepCancel<Stack>>,
-	VUB::On<Actuator::ActuatorCommand::kick, &OnKick>,
-	VUB::On<Actuator::ActuatorCommand::nudge, &OnNudge>,
-	VUB::On<Actuator::ActuatorCommand::hang, &OnHang>,
-	VUB::On<Actuator::ActuatorCommand::counters, &OnCounters>,
-	VUB::On<Actuator::ActuatorCommand::download, &OnDownload<Stack>>,
-	VUB::On<Actuator::ActuatorCommand::upload, &OnUpload<Stack>>,
-	VUB::OnEvent<Actuator::ActuatorEvent::note, &OnNote>>;
+using DeviceHandlersOf = Vub::Handlers<
+	Vub::On<Actuator::ActuatorCommand::set, &OnSet>,
+	Vub::On<Actuator::ActuatorCommand::sweep, &OnSweep<Stack>>,
+	Vub::OnCancel<Actuator::ActuatorCommand::sweep, &OnSweepCancel<Stack>>,
+	Vub::On<Actuator::ActuatorCommand::kick, &OnKick>,
+	Vub::On<Actuator::ActuatorCommand::nudge, &OnNudge>,
+	Vub::On<Actuator::ActuatorCommand::hang, &OnHang>,
+	Vub::On<Actuator::ActuatorCommand::counters, &OnCounters>,
+	Vub::On<Actuator::ActuatorCommand::download, &OnDownload<Stack>>,
+	Vub::On<Actuator::ActuatorCommand::upload, &OnUpload<Stack>>,
+	Vub::OnEvent<Actuator::ActuatorEvent::note, &OnNote>>;
 
 
 // The chain of the device's UART: the requests over Reliable, CRC-16/MODBUS, then COBS. Four tickets; the payload is 32 bytes, the
 // largest packet of the command set. The layer answers the pings of the PC.
 template<typename LinkType>
 struct UartActuatorStack {
-	using Type = VUB::Stack<+[]() {
-		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<UartStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
-			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
-			.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-			.Framing<VUB::Cobs>()
+	using Type = Vub::Stack<+[]() {
+		return Vub::Builder()
+			.Layer<Vub::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<UartStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
+			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+			.Framing<Vub::Cobs>()
 			.template Link<LinkType>()
 			.MaxPayload(32)
 			.CountDrops()
@@ -434,11 +434,11 @@ struct UartActuatorStack {
 // The chain of the device's CDC-ACM serial port: the requests over Reliable, then COBS. The layer answers the pings of the PC.
 template<typename LinkType>
 struct CdcActuatorStack {
-	using Type = VUB::Stack<+[]() {
-		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<CdcStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
-			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
-			.Framing<VUB::Cobs>()
+	using Type = Vub::Stack<+[]() {
+		return Vub::Builder()
+			.Layer<Vub::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<CdcStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
+			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Framing<Vub::Cobs>()
 			.template Link<LinkType>()
 			.MaxPayload(32)
 			.CountDrops()

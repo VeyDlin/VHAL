@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1UartSim.h>
-#include <Adapter/Port/STM32/F1/UARTAdapterF1.h>
+#include <Adapter/Port/STM32/F1/UartAdapterF1.h>
 #include "UsartAdapterScenarios.h"
 #include <cstdio>
 
@@ -32,10 +32,10 @@ constexpr uint32 f1Over8Bit = 1U << 15;
 
 void TestEightTimesOversamplingIsRefusedWithoutWrites() {
 	USART_TypeDef regs{};
-	UARTAdapterF1 uart(&regs);
+	UartAdapterF1 uart(&regs);
 
-	UARTAdapterF1::Parameters parameters;
-	parameters.overSampling = UARTAdapterF1::OverSampling::B8;
+	UartAdapterF1::Parameters parameters;
+	parameters.overSampling = UartAdapterF1::OverSampling::B8;
 
 	EXPECT(uart.SetParameters(parameters) == ResultStatus::notSupported);
 	EXPECT(regs.CR1 == 0);
@@ -46,10 +46,10 @@ void TestEightTimesOversamplingIsRefusedWithoutWrites() {
 
 void TestSixteenTimesOversamplingIsAcceptedWithoutOver8() {
 	USART_TypeDef regs{};
-	UARTAdapterF1 uart(&regs);
+	UartAdapterF1 uart(&regs);
 
-	UARTAdapterF1::Parameters parameters;
-	parameters.overSampling = UARTAdapterF1::OverSampling::B16;
+	UartAdapterF1::Parameters parameters;
+	parameters.overSampling = UartAdapterF1::OverSampling::B16;
 
 	EXPECT(uart.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT((regs.CR1 & USART_CR1_UE) != 0);
@@ -69,5 +69,5 @@ int main() {
 		return 1;
 	}
 
-	return UsartAdapterScenarios::RunUsartScenarios<UARTAdapterF1>("F1");
+	return UsartAdapterScenarios::RunUsartScenarios<UartAdapterF1>("F1");
 }

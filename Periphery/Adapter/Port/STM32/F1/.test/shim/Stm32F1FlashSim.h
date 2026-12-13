@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the STM32F1 FLASH interface for the host tests: the FLASH block with the CMSIS field names, the option bytes, the flash-size
-// register, and the vendor names and bit values that FLASHAdapterF1.h uses (stm32f103xb.h). A test defines STM32F103xG before it includes this
+// register, and the vendor names and bit values that FlashAdapterF1.h uses (stm32f103xb.h). A test defines STM32F103xG before it includes this
 // file for the XL density, and then the second bank's registers (KEYR2, SR2, CR2, AR2) exist too, as in stm32f103xg.h.
 //
 // The model runs the operations that the adapter starts, so a test sees the device's sequence:

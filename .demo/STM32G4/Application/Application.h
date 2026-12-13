@@ -1,5 +1,5 @@
 #pragma once
-#include <BSP.h>
+#include <Bsp.h>
 
 
 // Starts the demo that the build selected with VHAL_DEMO (see CMakeLists.txt). Only that demo is compiled, so main() stays the same

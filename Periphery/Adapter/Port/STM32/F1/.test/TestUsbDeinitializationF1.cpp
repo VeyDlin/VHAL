@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include "ScriptedF1Adapter.h"
-#include <Protocols/USB/.test/AdapterHelpers.h>
+#include <Protocols/Usb/.test/AdapterHelpers.h>
 #include <vector>
 
 
@@ -38,7 +38,7 @@ void ResetCase() {
 
 // The adapter set up and connected, with the endpoints 0x81 (IN) and 0x01 (OUT) open.
 void StartDevice(ScriptedF1Adapter& sim) {
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 	AdapterRules::ExpectConnected(sim);
 	sim.InjectBusReset();
@@ -124,7 +124,7 @@ void TestOperationsReturnNoInitAfterDeinitialization() {
 	SimFsdevF1Family::onReset = nullptr;
 
 	uint8 payload[2] = {0x11, 0x22};
-	USBDeviceAdapter::EndpointConfig config = AdapterRules::Bulk(0x82, 64);
+	UsbDeviceAdapter::EndpointConfig config = AdapterRules::Bulk(0x82, 64);
 	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::noInit);
 	SIM_EXPECT_EQ(sim.Disconnect(), ResultStatus::noInit);
 	SIM_EXPECT_EQ(sim.SetHighestEndpointNumber(3), ResultStatus::noInit);

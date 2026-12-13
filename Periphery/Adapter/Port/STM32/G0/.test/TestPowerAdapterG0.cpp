@@ -1,5 +1,5 @@
 #include <Stm32G0PwrSim.h>
-#include <Protocols/USB/.test/shim/VHAL.h>
+#include <Protocols/Usb/.test/shim/VHAL.h>
 #include <Adapter/Port/STM32/G0/PowerAdapterG0.h>
 #include <cstdint>
 #include <cstdio>

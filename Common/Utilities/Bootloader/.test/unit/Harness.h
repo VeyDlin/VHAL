@@ -2,8 +2,8 @@
 
 #include <TestHelpers.h>
 #include <VHAL.h>
-#include <Utilities/Bootloader/Loader/AESFLASHBootloader.h>
-#include <Utilities/Crypto/AES/AES.h>
+#include <Utilities/Bootloader/Loader/AesFlashBootloader.h>
+#include <Utilities/Crypto/Aes/Aes.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -146,8 +146,8 @@ protected:
 };
 
 
-using PlainBootloader = TestBootloader<FLASHBootloader<>>;
-using AesBootloader = TestBootloader<AESFLASHBootloader<AESKeySize::AES128>>;
+using PlainBootloader = TestBootloader<FlashBootloader<>>;
+using AesBootloader = TestBootloader<AesFlashBootloader<AesKeySize::AES128>>;
 
 
 // Decryption hook that always fails, for the CryptoError path.
@@ -184,7 +184,7 @@ inline std::vector<uint8> CtrReference(const std::array<uint8, 16>& key, const s
 
 	for (size_t offset = 0; offset < input.size(); offset += 16) {
 		std::array<uint8, 16> keystream = counter;
-		aes.EncryptECB(keystream);
+		aes.EncryptEcb(keystream);
 
 		for (size_t i = 0; i < 16 && offset + i < input.size(); i++) {
 			output[offset + i] = static_cast<uint8>(input[offset + i] ^ keystream[i]);
@@ -210,7 +210,7 @@ inline std::vector<uint8> CbcEncryptReference(const std::array<uint8, 16>& key, 
 			block[i] = static_cast<uint8>(plain[offset + i] ^ chain[i]);
 		}
 
-		aes.EncryptECB(block);
+		aes.EncryptEcb(block);
 		std::copy(block.begin(), block.end(), output.begin() + offset);
 		chain = block;
 	}

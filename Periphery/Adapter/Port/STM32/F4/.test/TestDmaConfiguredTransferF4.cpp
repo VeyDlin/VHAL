@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4DmaSim.h>
-#include <Adapter/Port/STM32/F4/DMAAdapterF4.h>
+#include <Adapter/Port/STM32/F4/DmaAdapterF4.h>
 #include <cstdint>
 #include <cstdio>
 
@@ -58,23 +58,23 @@ void ResetCase() {
 }
 
 
-DMAAdapterF4::Parameters PeripheralToMemory() {
-	DMAAdapterF4::Parameters parameters;
-	parameters.peripheral = DMAAdapterF4::Peripheral::Channel3;
-	parameters.direction = DMAAdapterF4::Direction::PeripheralToMemory;
-	parameters.addressMode = DMAAdapterF4::AddressMode::FixedToIncrementing;
-	parameters.dataWidth = DMAAdapterF4::DataWidth::B8;
+DmaAdapterF4::Parameters PeripheralToMemory() {
+	DmaAdapterF4::Parameters parameters;
+	parameters.peripheral = DmaAdapterF4::Peripheral::Channel3;
+	parameters.direction = DmaAdapterF4::Direction::PeripheralToMemory;
+	parameters.addressMode = DmaAdapterF4::AddressMode::FixedToIncrementing;
+	parameters.dataWidth = DmaAdapterF4::DataWidth::B8;
 	parameters.enableTransferCompleteIT = false;
 	return parameters;
 }
 
 
-DMAAdapterF4::Parameters MemoryToPeripheral() {
-	DMAAdapterF4::Parameters parameters;
-	parameters.peripheral = DMAAdapterF4::Peripheral::Channel3;
-	parameters.direction = DMAAdapterF4::Direction::MemoryToPeripheral;
-	parameters.addressMode = DMAAdapterF4::AddressMode::IncrementingToFixed;
-	parameters.dataWidth = DMAAdapterF4::DataWidth::B8;
+DmaAdapterF4::Parameters MemoryToPeripheral() {
+	DmaAdapterF4::Parameters parameters;
+	parameters.peripheral = DmaAdapterF4::Peripheral::Channel3;
+	parameters.direction = DmaAdapterF4::Direction::MemoryToPeripheral;
+	parameters.addressMode = DmaAdapterF4::AddressMode::IncrementingToFixed;
+	parameters.dataWidth = DmaAdapterF4::DataWidth::B8;
 	parameters.enableTransferCompleteIT = false;
 	return parameters;
 }
@@ -83,7 +83,7 @@ DMAAdapterF4::Parameters MemoryToPeripheral() {
 // A stream that was never configured refuses the re-arm: there is no configuration to re-arm.
 void TestNeverConfiguredRefused() {
 	ResetCase();
-	DMAAdapterF4 stream(DMA2, 0);
+	DmaAdapterF4 stream(DMA2, 0);
 
 	EXPECT(stream.StartConfiguredTransfer(&peripheralRegister, receiveBuffer, 4) == ResultStatus::invalidParameter);
 	EXPECT_EQ(simDma2.CR[0] & DMA_SxCR_EN, 0);
@@ -93,7 +93,7 @@ void TestNeverConfiguredRefused() {
 // A stream still enabled by its last transfer is busy, and the re-arm writes nothing to it.
 void TestEnabledStreamIsBusy() {
 	ResetCase();
-	DMAAdapterF4 stream(DMA2, 0);
+	DmaAdapterF4 stream(DMA2, 0);
 	EXPECT(stream.SetParameters(PeripheralToMemory()) == ResultStatus::ok);
 	EXPECT(stream.StartConfiguredTransfer(&peripheralRegister, receiveBuffer, 4) == ResultStatus::ok);
 	uint32 before = simDma2.M0AR[0];
@@ -107,7 +107,7 @@ void TestEnabledStreamIsBusy() {
 // A stopped stream takes the new memory address and count, clears its flags, and is enabled.
 void TestRearmProgramsAndEnables() {
 	ResetCase();
-	DMAAdapterF4 stream(DMA2, 0);
+	DmaAdapterF4 stream(DMA2, 0);
 	EXPECT(stream.SetParameters(PeripheralToMemory()) == ResultStatus::ok);
 	EXPECT(stream.StartConfiguredTransfer(&peripheralRegister, receiveBuffer, 4) == ResultStatus::ok);
 	simDma2.CR[0] &= ~DMA_SxCR_EN;
@@ -125,7 +125,7 @@ void TestRearmProgramsAndEnables() {
 // The peripheral address is written when it changes, and the stream keeps the direction it was configured with.
 void TestRearmWritesChangedPeripheralAddress() {
 	ResetCase();
-	DMAAdapterF4 stream(DMA2, 0);
+	DmaAdapterF4 stream(DMA2, 0);
 	EXPECT(stream.SetParameters(PeripheralToMemory()) == ResultStatus::ok);
 	EXPECT(stream.StartConfiguredTransfer(&peripheralRegister, receiveBuffer, 4) == ResultStatus::ok);
 	simDma2.CR[0] &= ~DMA_SxCR_EN;
@@ -139,7 +139,7 @@ void TestRearmWritesChangedPeripheralAddress() {
 // A memory-to-peripheral stream takes the source as its memory address and the register as its peripheral address.
 void TestRearmMemoryToPeripheral() {
 	ResetCase();
-	DMAAdapterF4 stream(DMA2, 3);
+	DmaAdapterF4 stream(DMA2, 3);
 	EXPECT(stream.SetParameters(MemoryToPeripheral()) == ResultStatus::ok);
 	EXPECT(stream.StartConfiguredTransfer(transmitBuffer, &peripheralRegister, 8) == ResultStatus::ok);
 	EXPECT_EQ(simDma2.M0AR[3], AddressOf(transmitBuffer));
@@ -152,7 +152,7 @@ void TestRearmMemoryToPeripheral() {
 // The count is in peripheral items, so a size that is not a whole number of items is refused, and no size is zero.
 void TestRearmRefusesBadSize() {
 	ResetCase();
-	DMAAdapterF4 stream(DMA2, 0);
+	DmaAdapterF4 stream(DMA2, 0);
 	EXPECT(stream.SetParameters(PeripheralToMemory()) == ResultStatus::ok);
 
 	EXPECT(stream.StartConfiguredTransfer(&peripheralRegister, receiveBuffer, 0) == ResultStatus::invalidParameter);

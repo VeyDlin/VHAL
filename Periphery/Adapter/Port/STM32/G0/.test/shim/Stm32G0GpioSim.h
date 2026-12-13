@@ -1,7 +1,7 @@
 #pragma once
 // Register model of the G0 GPIO ports and of the EXTI lines for the host tests (RM0444, the GPIO and EXTI sections). It has the
 // MODER, OTYPER, PUPDR, ODR, IDR and AFR registers of each port, the EXTI interrupt, event, trigger and pending bits, and the
-// EXTI source of each line, with the LL names that GPIOAdapterG0.h reaches and nothing else. The pins are bit masks, as the
+// EXTI source of each line, with the LL names that GpioAdapterG0.h reaches and nothing else. The pins are bit masks, as the
 // adapter passes them, and the model turns a mask into its register index. The port selection of a line is kept in source[].
 #include <VHAL.h>
 #include <cstdint>

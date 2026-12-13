@@ -1,11 +1,11 @@
 // Applying a rule's three gains to a float PID controller with the proportional, integral and derivative modules, Cortex-M4 with the
 // single-precision FPU. The probe applies the gains and runs one step, so the compiler keeps the calls and the result.
-#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 
 
-using Tuned = PID::Controller<+[] {
-	return PID::Builder<float>()
+using Tuned = Pid::Controller<+[] {
+	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
 		.Derivative(0.0f)

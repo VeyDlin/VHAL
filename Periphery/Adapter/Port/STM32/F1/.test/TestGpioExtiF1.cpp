@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1GpioSim.h>
-#include <Adapter/Port/STM32/F1/GPIOAdapterF1.h>
+#include <Adapter/Port/STM32/F1/GpioAdapterF1.h>
 #include <GpioExtiScenarios.h>
 
 
@@ -8,5 +8,5 @@
 
 
 int main() {
-	return GpioExtiScenarios::RunGpioExtiScenarios<GPIOAdapterF1>("F1");
+	return GpioExtiScenarios::RunGpioExtiScenarios<GpioAdapterF1>("F1");
 }

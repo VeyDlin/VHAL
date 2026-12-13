@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the GPIO ports and of the EXTI and SYSCFG port selection of the STM32G4, for the host tests of the G4 GPIO
-// adapter. It has the LL names that GPIOAdapterG4.h reaches, with the names and signatures of the G4 LL headers, and nothing else.
+// adapter. It has the LL names that GpioAdapterG4.h reaches, with the names and signatures of the G4 LL headers, and nothing else.
 // The port and line values of the SYSCFG selection are the model's own: a line stores the value of its port, and its index selects
 // its source. Each change of a pin mode or pull is recorded in simPinCalls, so a test can see which pin was touched.
 #include <System/System.h>

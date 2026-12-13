@@ -37,10 +37,10 @@ private:
 	// Bytes of one exchange: the two-byte first part and the longest second part, plus one.
 	static constexpr uint8 exchangeSize = AciProtocol::maxLength + 3;
 
-	ASPI &spi;
-	AGPIO &reqn;
-	AGPIO &rdyn;
-	AGPIO &reset;
+	ASpi &spi;
+	AGpio &reqn;
+	AGpio &rdyn;
+	AGpio &reset;
 
 	AciFrame queue[queueDepth] = {};
 	uint8 queueHead = 0;
@@ -48,7 +48,7 @@ private:
 
 
 public:
-	AciTransport(ASPI &spiBus, AGPIO &requestPin, AGPIO &readyPin, AGPIO &resetPin)
+	AciTransport(ASpi &spiBus, AGpio &requestPin, AGpio &readyPin, AGpio &resetPin)
 		: spi(spiBus),
 		reqn(requestPin),
 		rdyn(readyPin),
@@ -59,13 +59,13 @@ public:
 	// readyInterrupt, RDYN is an interrupt on its falling edge instead, and onReady is set as its callback before the edge is
 	// enabled, so no edge is missed. Poll() reads the level as before.
 	ResultStatus Configure(bool readyInterrupt, Callback::Function<void(bool state)> onReady) {
-		ResultStatus status = reset.SetParameters({ AGPIO::Mode::Output });
+		ResultStatus status = reset.SetParameters({ AGpio::Mode::Output });
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		reset.Set();
-		status = reqn.SetParameters({ AGPIO::Mode::Output });
+		status = reqn.SetParameters({ AGpio::Mode::Output });
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -73,10 +73,10 @@ public:
 		reqn.Set();
 		if (readyInterrupt) {
 			rdyn.SetOnInterrupt(onReady);
-			return rdyn.SetParameters({ AGPIO::Mode::InterruptFalling, AGPIO::Pull::Up });
+			return rdyn.SetParameters({ AGpio::Mode::InterruptFalling, AGpio::Pull::Up });
 		}
 
-		return rdyn.SetParameters({ AGPIO::Mode::Input, AGPIO::Pull::Up });
+		return rdyn.SetParameters({ AGpio::Mode::Input, AGpio::Pull::Up });
 	}
 
 

@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/PGAAdapter001.h>
+#include <Adapter/Port/ENS/001/PgaAdapter001.h>
 
 #include <vector>
 
@@ -19,9 +19,9 @@ void ResetRegisters() {
 
 
 // Exposes the state the adapter keeps.
-class PGAProbe : public PGAAdapter001 {
+class PgaProbe : public PgaAdapter001 {
 public:
-	using PGAAdapter001::PGAAdapter001;
+	using PgaAdapter001::PgaAdapter001;
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -29,12 +29,12 @@ public:
 };
 
 
-PGAAdapter001::Parameters ConfiguredParameters() {
-	PGAAdapter001::Parameters parameters;
-	parameters.negativeInput = PGAAdapter001::NegativeInput::VIN1;
-	parameters.positiveInput = PGAAdapter001::PositiveInput::VIP1;
-	parameters.gain = PGAAdapter001::Gain::X3_X4;
-	parameters.output = PGAAdapter001::Output::ToADC;
+PgaAdapter001::Parameters ConfiguredParameters() {
+	PgaAdapter001::Parameters parameters;
+	parameters.negativeInput = PgaAdapter001::NegativeInput::VIN1;
+	parameters.positiveInput = PgaAdapter001::PositiveInput::VIP1;
+	parameters.gain = PgaAdapter001::Gain::X3_X4;
+	parameters.output = PgaAdapter001::Output::ToAdc;
 	return parameters;
 }
 
@@ -43,7 +43,7 @@ PGAAdapter001::Parameters ConfiguredParameters() {
 // were.
 void TestDeinitializationDisablesAmplifierAndKeepsConfiguration() {
 	ResetRegisters();
-	PGAProbe pga(&simAnac);
+	PgaProbe pga(&simAnac);
 	pga.SetParameters(ConfiguredParameters());
 	VHAL_CHECK(pga.State() == IAdapter::PeripheryState::initialized);
 	VHAL_CHECK_EQ(simAnac.PGA_CTRL & EnableMask, 0);
@@ -64,7 +64,7 @@ void TestDeinitializationDisablesAmplifierAndKeepsConfiguration() {
 // A following SetParameters() configures the amplifier again and initializes the state.
 void TestSetParametersAfterDeinitializationInitializesAgain() {
 	ResetRegisters();
-	PGAProbe pga(&simAnac);
+	PgaProbe pga(&simAnac);
 	pga.SetParameters(ConfiguredParameters());
 	VHAL_CHECK(pga.Deinitialization() == ResultStatus::ok);
 	VHAL_CHECK(pga.State() == IAdapter::PeripheryState::deinitialized);
@@ -78,7 +78,7 @@ void TestSetParametersAfterDeinitializationInitializesAgain() {
 // A before-hook that fails leaves the amplifier running: nothing is changed, and the state stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	PGAProbe pga(&simAnac);
+	PgaProbe pga(&simAnac);
 	pga.SetParameters(ConfiguredParameters());
 	simAnac.PGA_CTRL |= EnableMask;
 	uint32 control = simAnac.PGA_CTRL;
@@ -95,7 +95,7 @@ void TestFailingBeforeHookChangesNothing() {
 // The before-hook runs while the amplifier is still enabled, and the after-hook runs once the port has turned it off.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	PGAProbe pga(&simAnac);
+	PgaProbe pga(&simAnac);
 	pga.SetParameters(ConfiguredParameters());
 	simAnac.PGA_CTRL |= EnableMask;
 	std::vector<int> order;
@@ -123,7 +123,7 @@ void TestHooksRunInOrder() {
 void TestDestructorDisablesInitializedAmplifier() {
 	ResetRegisters();
 	{
-		PGAAdapter001 pga(&simAnac);
+		PgaAdapter001 pga(&simAnac);
 		pga.SetParameters(ConfiguredParameters());
 		simAnac.PGA_CTRL |= EnableMask;
 	}
@@ -136,7 +136,7 @@ void TestDestructorDisablesInitializedAmplifier() {
 void TestDestructorLeavesNeverInitializedAmplifier() {
 	ResetRegisters();
 	{
-		PGAAdapter001 pga(&simAnac);
+		PgaAdapter001 pga(&simAnac);
 		simAnac.PGA_CTRL = EnableMask;
 	}
 
@@ -149,7 +149,7 @@ void TestDestructorLeavesNeverInitializedAmplifier() {
 void TestFailingBeforeHookInSetParametersLeavesNotInitialized() {
 	ResetRegisters();
 	{
-		PGAProbe pga(&simAnac);
+		PgaProbe pga(&simAnac);
 		pga.beforePeripheryInitialization = []() -> ResultStatus {
 			return ResultStatus::error;
 		};

@@ -24,7 +24,7 @@
 //
 // Context. SendFrame(), PeekFrame(), ReleaseFrame() and SetLinkStateHandler() run in thread context. The contract does not drive
 // the hardware: a link with a task of its own needs nothing from the application, and a link that polls (a PHY, a DMA ring) offers
-// its own Process() that the application calls from its loop. USB CDC-NCM is driven by USBDevice::Process().
+// its own Process() that the application calls from its loop. USB CDC-NCM is driven by UsbDevice::Process().
 class EthernetLink {
 public:
 	static constexpr uint16 DefaultMtu = 1500;

@@ -23,7 +23,7 @@ constexpr std::chrono::milliseconds tickPeriod{10};
 
 // Drives the raw pin so that the logical state (GetState) reads as requested.
 // For an inverted (active-low) AGPIO a pressed button pulls the pin low.
-void SetLogical(AGPIO& pin, bool pressed) {
+void SetLogical(AGpio& pin, bool pressed) {
 	pin.SetRawLevel(pin.IsInversion() ? !pressed : pressed);
 }
 
@@ -77,7 +77,7 @@ bool TryRemoveClick(CoreType& core, Buttons::ClickDefault& click) {
 
 // Counts ticks from a raw level change until the debounced state flips. Used for timing checks that must not depend on which
 // logical direction the pin is in.
-std::size_t CountTicksUntilChanged(Buttons::Core<8>& core, Buttons::Button& button, AGPIO& pin, bool rawLevel) {
+std::size_t CountTicksUntilChanged(Buttons::Core<8>& core, Buttons::Button& button, AGpio& pin, bool rawLevel) {
 	pin.SetRawLevel(rawLevel);
 	std::size_t ticks = 0;
 	do {
@@ -88,7 +88,7 @@ std::size_t CountTicksUntilChanged(Buttons::Core<8>& core, Buttons::Button& butt
 }
 
 
-std::size_t MeasureLatency(Buttons::Core<8>& core, Buttons::Button& button, AGPIO& pin, bool rawLevel) {
+std::size_t MeasureLatency(Buttons::Core<8>& core, Buttons::Button& button, AGpio& pin, bool rawLevel) {
 	pin.SetRawLevel(!rawLevel);
 	Advance(core, 200ms);
 	return CountTicksUntilChanged(core, button, pin, rawLevel);
@@ -99,7 +99,7 @@ std::size_t MeasureLatency(Buttons::Core<8>& core, Buttons::Button& button, AGPI
 
 
 void ActiveLowPinLowIsPressed() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	pin.SetRawLevel(false);
 	for (std::chrono::milliseconds now{0}; now <= 100ms; now += tickPeriod) {
@@ -111,7 +111,7 @@ void ActiveLowPinLowIsPressed() {
 
 
 void ActiveLowPinHighIsReleased() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	pin.SetRawLevel(true);
 	for (std::chrono::milliseconds now{0}; now <= 100ms; now += tickPeriod) {
@@ -123,7 +123,7 @@ void ActiveLowPinHighIsReleased() {
 
 
 void ActiveHighNonInvertedPinHighIsPressed() {
-	AGPIO pin(37, false);
+	AGpio pin(37, false);
 	Buttons::Button button(pin);
 	pin.SetRawLevel(true);
 	for (std::chrono::milliseconds now{0}; now <= 100ms; now += tickPeriod) {
@@ -135,7 +135,7 @@ void ActiveHighNonInvertedPinHighIsPressed() {
 
 
 void EdgesFollowLogicalState() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	std::vector<std::chrono::milliseconds> pressEdges;
 	std::vector<std::chrono::milliseconds> releaseEdges;
@@ -159,7 +159,7 @@ void EdgesFollowLogicalState() {
 // Settle low, bounce from 100 ms to 160 ms, then hold high. Only the state change after the bounce is checked, and it must come
 // exactly 50 ms after the last bounce. Written as "state changed" rather than press/release so it does not depend on polarity.
 void BounceFilteredByDebounce() {
-	AGPIO pin(37, false);
+	AGpio pin(37, false);
 	Buttons::Button button(pin);
 	std::vector<std::chrono::milliseconds> changes;
 	for (std::chrono::milliseconds now{0}; now <= 300ms; now += tickPeriod) {
@@ -181,7 +181,7 @@ void BounceFilteredByDebounce() {
 
 
 void ZeroDebounceReactsSameTick() {
-	AGPIO pin(37, false);
+	AGpio pin(37, false);
 	Buttons::Button button(pin);
 	button.SetDebounceTime(0ms);
 	std::vector<std::chrono::milliseconds> changes;
@@ -213,7 +213,7 @@ void EmptyCombinationNeverPressed() {
 
 
 void StandalonePushPullWithoutEvent() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int pushCount = 0;
@@ -240,7 +240,7 @@ void StandalonePushPullWithoutEvent() {
 
 
 void StandaloneRemoveStopsCallbacks() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int pushCount = 0;
@@ -266,7 +266,7 @@ void StandaloneRemoveStopsCallbacks() {
 
 
 void PushToTalkBounceStandalone() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int pushCount = 0;
@@ -294,7 +294,7 @@ void PushToTalkBounceStandalone() {
 
 
 void PushToTalkBounceViaEventWrapper() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int pushCount = 0;
@@ -323,7 +323,7 @@ void PushToTalkBounceViaEventWrapper() {
 
 
 void InfinitelyFiresOnlyOnRelease() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int doneCount = 0;
@@ -346,7 +346,7 @@ void InfinitelyFiresOnlyOnRelease() {
 
 
 void InfinitelyHoldBeyondSequenceTimeout() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int doneCount = 0;
@@ -373,7 +373,7 @@ void InfinitelyHoldBeyondSequenceTimeout() {
 
 
 void VeryLongHoldBeyondSequenceTimeout() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int doneCount = 0;
@@ -400,7 +400,7 @@ void VeryLongHoldBeyondSequenceTimeout() {
 
 
 void TimeoutStillAppliesBetweenActions() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int doneCount = 0;
@@ -445,7 +445,7 @@ void NullClickActionDoesNotCrash() {
 
 
 void DuplicateAddEventRejected() {
-	AGPIO pin(37, true);
+	AGpio pin(37, true);
 	Buttons::Button button(pin);
 	Buttons::ClickDefault click(button);
 	int doneCount = 0;
@@ -476,7 +476,7 @@ void DuplicateAddEventRejected() {
 
 
 void ProcessEventsNoDriftAfterLongRun() {
-	AGPIO pin(37, false);
+	AGpio pin(37, false);
 	Buttons::Button button(pin);
 	Buttons::Core<8> core;
 	core.RegisterButton(button);

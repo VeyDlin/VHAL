@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
 #include <VhalCheck.h>
-#include <Adapter/Port/ENS/001/ADCAdapter001.h>
+#include <Adapter/Port/ENS/001/AdcAdapter001.h>
 
 
 namespace {
@@ -14,10 +14,10 @@ void ResetRegisters() {
 
 
 // Exposes SetRegularChannel, which the group configuration calls with ranks 1 and up.
-class ADCProbe : public ADCAdapter001 {
+class AdcProbe : public AdcAdapter001 {
 public:
-	using ADCAdapter001::ADCAdapter001;
-	using ADCAdapter001::SetRegularChannel;
+	using AdcAdapter001::AdcAdapter001;
+	using AdcAdapter001::SetRegularChannel;
 };
 
 
@@ -25,7 +25,7 @@ public:
 // sampling time, 3 (five clocks).
 void TestSingleChannelGroupConfigures() {
 	ResetRegisters();
-	ADCAdapter001 adc(&simAdc, 0);
+	AdcAdapter001 adc(&simAdc, 0);
 
 	VHAL_CHECK(adc.ConfigRegularGroup({}, { { 3, 5 } }) == ResultStatus::ok);
 	VHAL_CHECK_EQ(simAdc.ADC_SAMP_TIME, 3);
@@ -33,7 +33,7 @@ void TestSingleChannelGroupConfigures() {
 
 
 // Runs one read with the end-of-conversion flag set by the test, and returns the channel register that the read selected.
-uint32 ReadSelectedChannel(ADCProbe &adc) {
+uint32 ReadSelectedChannel(AdcProbe &adc) {
 	simAdc.ADC_SR = 1; // EOC_FLAG
 	simAdc.ADC_DATA = 0;
 	adc.Read<uint16>();
@@ -44,7 +44,7 @@ uint32 ReadSelectedChannel(ADCProbe &adc) {
 // The converter has one regular rank, rank 1: a channel in that rank is selected and its sampling time is written.
 void TestRankOneSelectsChannel() {
 	ResetRegisters();
-	ADCProbe adc(&simAdc, 0);
+	AdcProbe adc(&simAdc, 0);
 
 	Result<uint32> result = adc.SetRegularChannel({ 3, 5 }, 1);
 	VHAL_CHECK(result.IsOk());
@@ -57,7 +57,7 @@ void TestRankOneSelectsChannel() {
 // default channel 0, and its sampling time is not written.
 void TestRankTwoIsRefused() {
 	ResetRegisters();
-	ADCProbe adc(&simAdc, 0);
+	AdcProbe adc(&simAdc, 0);
 
 	Result<uint32> result = adc.SetRegularChannel({ 3, 5 }, 2);
 	VHAL_CHECK(result.IsErr());
@@ -71,7 +71,7 @@ void TestRankTwoIsRefused() {
 // block stays on, because the BSP owns the clock.
 void TestDeinitializationTurnsConverterOff() {
 	ResetRegisters();
-	ADCAdapter001 adc(&simAdc, 0);
+	AdcAdapter001 adc(&simAdc, 0);
 	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
 	simAdc.ADC_CTRL = (1 << 0) | (1 << 8); // ADC_EN and ADC_START
 	simAdc.ADC_IER = 3;
@@ -87,7 +87,7 @@ void TestDeinitializationTurnsConverterOff() {
 // After Deinitialization every operation that returns a status refuses with noInit, and a following SetParameters works again.
 void TestDeinitializedRefusesAndRestores() {
 	ResetRegisters();
-	ADCAdapter001 adc(&simAdc, 0);
+	AdcAdapter001 adc(&simAdc, 0);
 	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(adc.Deinitialization() == ResultStatus::ok);
 
@@ -107,7 +107,7 @@ void TestDeinitializedRefusesAndRestores() {
 // stays initialized.
 void TestFailingBeforeHookChangesNothing() {
 	ResetRegisters();
-	ADCAdapter001 adc(&simAdc, 0);
+	AdcAdapter001 adc(&simAdc, 0);
 	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
 	simAdc.ADC_CTRL = (1 << 0);
 	adc.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::busy; };
@@ -122,7 +122,7 @@ void TestFailingBeforeHookChangesNothing() {
 // after-hook.
 void TestHooksRunInOrder() {
 	ResetRegisters();
-	ADCAdapter001 adc(&simAdc, 0);
+	AdcAdapter001 adc(&simAdc, 0);
 	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
 	simAdc.ADC_CTRL = (1 << 0);
 	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
@@ -154,7 +154,7 @@ void TestHooksRunInOrder() {
 void TestDestructorTurnsInitializedConverterOff() {
 	ResetRegisters();
 	{
-		ADCAdapter001 adc(&simAdc, 0);
+		AdcAdapter001 adc(&simAdc, 0);
 		VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
 		simAdc.ADC_CTRL = (1 << 0);
 	}
@@ -167,7 +167,7 @@ void TestDestructorTurnsInitializedConverterOff() {
 void TestDestructorLeavesNeverInitializedConverter() {
 	ResetRegisters();
 	{
-		ADCAdapter001 adc(&simAdc, 0);
+		AdcAdapter001 adc(&simAdc, 0);
 		simAdc.ADC_CTRL = (1 << 0);
 	}
 

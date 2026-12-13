@@ -1,7 +1,7 @@
 // expect: has no member named
 #include "../ScriptedLink.h"
 #include <Protocols/Modbus/ModbusClient.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
 #include <array>
 
 

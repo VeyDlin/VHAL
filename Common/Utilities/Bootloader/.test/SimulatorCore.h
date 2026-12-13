@@ -1,9 +1,9 @@
 #pragma once
 #include <VHAL.h>
 #include <Utilities/Bootloader/ImageCore.h>
-#include <Utilities/Bootloader/Loader/AESFLASHBootloader.h>
-#include <Utilities/Bootloader/Loader/FLASHBootloader.h>
-#include <Utilities/Crypto/AES/AES.h>
+#include <Utilities/Bootloader/Loader/AesFlashBootloader.h>
+#include <Utilities/Bootloader/Loader/FlashBootloader.h>
+#include <Utilities/Crypto/Aes/Aes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
@@ -74,10 +74,10 @@ protected:
 
 class SimulatorCore {
 public:
-	using PlainLoader = SimulatorLoader<FLASHBootloader<>>;
+	using PlainLoader = SimulatorLoader<FlashBootloader<>>;
 
-	template<AESKeySize KeySize>
-	using AesLoader = SimulatorLoader<AESFLASHBootloader<KeySize>>;
+	template<AesKeySize KeySize>
+	using AesLoader = SimulatorLoader<AesFlashBootloader<KeySize>>;
 
 	// The types the device names of its core. They are the core's own, so the device's status is the default accumulator's.
 	using BootloaderStatus = ImageCore<>::BootloaderStatus;
@@ -89,14 +89,14 @@ public:
 
 
 	// Constructs the plain FLASH loader of the region. Only one loader is emplaced, and a second emplace aborts.
-	void EmplacePlain(AFLASH& flash, uint32 startAddress, uint32 size, uint32 alignment) {
+	void EmplacePlain(AFlash& flash, uint32 startAddress, uint32 size, uint32 alignment) {
 		RequireNoLoader();
 		plain.emplace(flash, startAddress, size, alignment);
 	}
 
 
 	// Constructs the AES loader of the key size keyBits (128, 192 or 256). The key holds keyBits / 8 bytes, as the loader checks.
-	void EmplaceAes(AFLASH& flash, uint32 keyBits, AESMode mode, const std::vector<uint8>& key, uint32 startAddress, uint32 size,
+	void EmplaceAes(AFlash& flash, uint32 keyBits, AesMode mode, const std::vector<uint8>& key, uint32 startAddress, uint32 size,
 		const std::array<uint8, 16>& iv)
 	{
 		RequireNoLoader();
@@ -237,9 +237,9 @@ public:
 
 private:
 	std::optional<PlainLoader> plain;
-	std::optional<AesLoader<AESKeySize::AES128>> aes128;
-	std::optional<AesLoader<AESKeySize::AES192>> aes192;
-	std::optional<AesLoader<AESKeySize::AES256>> aes256;
+	std::optional<AesLoader<AesKeySize::AES128>> aes128;
+	std::optional<AesLoader<AesKeySize::AES192>> aes192;
+	std::optional<AesLoader<AesKeySize::AES256>> aes256;
 
 
 	void RequireNoLoader() const {

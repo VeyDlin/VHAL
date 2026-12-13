@@ -1,6 +1,6 @@
 # Block Device Memory
 
-A random-access memory over any `IBlockDevice`. The view reads and writes any byte range of the device, so a consumer of `IRandomAccessMemory` (see [Random Access Memory](../RandomAccess/README.md)) works on a card, a RAM disk or a flash disk. A partial block at either end of a write is read, changed and written back.
+A random-access memory over any `IBlockDevice`. The view reads and writes any byte range of the device, so a consumer of `IRandomAccessMemory` (see [Random Access Memory](../RandomAccess/Readme.md)) works on a card, a RAM disk or a flash disk. A partial block at either end of a write is read, changed and written back.
 
 Header:
 

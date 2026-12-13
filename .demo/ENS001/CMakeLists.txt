@@ -22,19 +22,19 @@ include(${VHAL_DIR}/vhal.cmake)
 # --- Linker (ENS uses additional -L for lib scripts) ---
 set(CMAKE_EXE_LINKER_FLAGS
     "${VHAL_CPU_FLAGS} -T${VHAL_LINKER_SCRIPT} -L${PORT_DIR}/Linker -Wl,--gc-sections -specs=nano.specs -specs=nosys.specs -Wl,-Map=${PROJECT_NAME}.map -Wl,--print-memory-usage"
-    CACHE STRING "" FORCE
+    CACHE String "" FORCE
 )
 
 # --- Target ---
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application
         ${PORT_DIR}/Drivers/Device
         ${PORT_DIR}/Drivers/Startup/GCC
     INCLUDES
-        BSP
+        Bsp
         Application
         ${PORT_DIR}/Drivers/Include
         ${PORT_DIR}/Drivers/Device

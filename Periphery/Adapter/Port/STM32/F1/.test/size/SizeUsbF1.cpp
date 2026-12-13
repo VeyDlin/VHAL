@@ -3,7 +3,7 @@
 // prints its text and its data and bss, which is the RAM the adapter takes.
 #include <VHALConfig.h>
 #include <Adapter/Port/STM32/Platform.h>
-#include <Adapter/Port/STM32/F1/USBDeviceAdapterF1.h>
+#include <Adapter/Port/STM32/F1/UsbDeviceAdapterF1.h>
 
 
 namespace {
@@ -16,11 +16,11 @@ uint8 sizeProbeBuffer[64] = {};
 
 
 ResultStatus SizeUsbF1Probe() {
-	AUSB usb;
-	USBDeviceAdapter::Parameters parameters;
+	AUsb usb;
+	UsbDeviceAdapter::Parameters parameters;
 	ResultStatus status = usb.SetParameters(parameters);
 
-	USBDeviceAdapter::EndpointConfig config;
+	UsbDeviceAdapter::EndpointConfig config;
 	config.address = 0x81;
 	config.maxPacketSize = 64;
 	status = usb.OpenEndpoint(config);

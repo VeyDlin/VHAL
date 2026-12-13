@@ -1,6 +1,6 @@
 #pragma once
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16CcittFalse.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16CcittFalse.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>

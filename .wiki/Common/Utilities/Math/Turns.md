@@ -23,7 +23,7 @@ iq24 ShortIq(iq24 change) {
 
 A value above 1/2 loses one turn, a value below -1/2 gains one, and the others are returned unchanged. So 0.75 becomes -0.25, and -0.75 becomes 0.25. The result is in the closed interval [-1/2, 1/2].
 
-The FOC loop names the same function as `FOC::WrapTurns`. The FOC header `FOC/LoopState.h` re-exports it, so an FOC caller spells it as before.
+The FOC loop names the same function as `FOC::WrapTurns`. The FOC header `Foc/LoopState.h` re-exports it, so an FOC caller spells it as before.
 
 ## Size
 

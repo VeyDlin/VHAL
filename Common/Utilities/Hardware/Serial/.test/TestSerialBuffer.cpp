@@ -11,7 +11,7 @@ namespace {
 
 
 void CheckWrapOrder() {
-	AUART uart;
+	AUart uart;
 	SerialBuffer<4> buffer(uart);
 	uart.Receive(1);
 	uart.Receive(2);
@@ -30,7 +30,7 @@ void CheckWrapOrder() {
 
 
 void CheckFullDropsNewest() {
-	AUART uart;
+	AUart uart;
 	SerialBuffer<4> buffer(uart);
 	for (uint8 value = 1; value <= 5; ++value) {
 		uart.Receive(value);

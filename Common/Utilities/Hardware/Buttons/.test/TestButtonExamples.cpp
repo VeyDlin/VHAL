@@ -49,7 +49,7 @@ void QuickStartTriplePress() {
 	int tripleCount = 0;
 
 	// --- wiki: quick start ---
-	AGPIO gpioA(37, true);  // active-low: pressed = pin low
+	AGpio gpioA(37, true);  // active-low: pressed = pin low
 	Buttons::Button btnA(gpioA);
 	Buttons::ClickDefault clickA(btnA);
 
@@ -80,7 +80,7 @@ void QuickStartTriplePress() {
 
 // Button: an active-low button is declared with inversion on the AGPIO.
 void ActiveLowButtonDeclaredWithInversion() {
-	AGPIO buttonA = { 37, true };  // active-low: pressed = pin low
+	AGpio buttonA = { 37, true };  // active-low: pressed = pin low
 	Buttons::Button btnA(buttonA);
 	buttonA.SetRawLevel(false);
 	for (std::chrono::milliseconds now{0}; now <= 100ms; now += 10ms) {
@@ -94,7 +94,7 @@ void ActiveLowButtonDeclaredWithInversion() {
 // Push-to-talk: press starts recording, release stops it.
 void PushToTalkStartsOnPressStopsOnRelease() {
 	// --- wiki: push-to-talk ---
-	AGPIO voiceButton = { 37, true };          // GPIO37, active-low: pressed = pin low
+	AGpio voiceButton = { 37, true };          // GPIO37, active-low: pressed = pin low
 	Buttons::Button voice(voiceButton);
 	Buttons::ClickDefault voiceClick(voice);
 

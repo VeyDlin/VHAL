@@ -1,13 +1,13 @@
 #pragma once
 #include "SimulatorCore.h"
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
 #include <Utilities/Bootloader/Vub/Device.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <cstddef>
 #include <span>
 
@@ -40,7 +40,7 @@ inline uint32 SimulatorClockUs() {
 
 
 // The stack's receive: the requests are answered by the device handlers, so the payload is not handled here.
-inline void SimulatorReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void SimulatorReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
@@ -49,12 +49,12 @@ inline void SimulatorReceive(const VUB::Meta&, std::span<const uint8>) {
 // The chain as a named function template: a lambda in a header gives the stack a type with internal linkage (GCC's subobject-linkage).
 template<typename LinkT>
 constexpr auto SimulatorChain() {
-	return VUB::Builder()
+	return Vub::Builder()
 		.SendQueue(4)
-		.template Layer<VUB::Requests<VubBootloader::BootloaderCommandsOf<VubBootloader::AllOptions>, VubBootloader::DeviceHandlersOf<SimulatorCore, simulatorCore, VubBootloader::AllOptions>>>().Tickets(VubBootloader::AllOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(VubBootloader::TransferPartBytes)
-		.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.template Framing<VUB::Cobs>()
+		.template Layer<Vub::Requests<VubBootloader::BootloaderCommandsOf<VubBootloader::AllOptions>, VubBootloader::DeviceHandlersOf<SimulatorCore, simulatorCore, VubBootloader::AllOptions>>>().Tickets(VubBootloader::AllOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(VubBootloader::TransferPartBytes)
+		.template Layer<Vub::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.template Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.template Framing<Vub::Cobs>()
 		.template Link<LinkT>()
 		.MaxPayload(PayloadBytes)
 		.ReceiveRing(1024)
@@ -65,7 +65,7 @@ constexpr auto SimulatorChain() {
 
 template<typename LinkT>
 struct StackOf {
-	using Type = VUB::Stack<&SimulatorChain<LinkT>>;
+	using Type = Vub::Stack<&SimulatorChain<LinkT>>;
 };
 
 

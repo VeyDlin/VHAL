@@ -12,7 +12,7 @@ public:
 
 public:
 	Watchdog() {
-		RTOS::CreateThread(*this);
+		Rtos::CreateThread(*this);
 	}
 	
 	virtual void Execute() override {

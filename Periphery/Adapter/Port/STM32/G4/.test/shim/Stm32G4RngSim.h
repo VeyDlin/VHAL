@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G4 RNG for the host tests (RM0440 section 25). It has the LL functions, the RCC bits and the RNG instance
-// that RNGAdapterG4.h reaches, and nothing else. The test sets DRDY and DR by hand, and the seed and clock error flags. The RCC
+// that RngAdapterG4.h reaches, and nothing else. The test sets DRDY and DR by hand, and the seed and clock error flags. The RCC
 // model holds the AHB2 clock enable and reset registers, so a test sees which bit LL_RNG_DeInit pulsed.
 #include <System/System.h>
 #include <SimTick.h>

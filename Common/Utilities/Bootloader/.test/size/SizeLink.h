@@ -1,5 +1,5 @@
 #pragma once
-#include <Protocols/VUB/LinkTraits.h>
+#include <Protocols/Vub/LinkTraits.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Bootloader/ICommunication.h>
 #include <Utilities/DataTypes.h>
@@ -129,7 +129,7 @@ private:
 // does. Nothing is received through it: the programs only measure the code.
 class SizeStreamLink {
 public:
-	static constexpr VUB::LinkTraits traits = VUB::LinkTraits().MaxPacket(128).HalfDuplex().Starts(VUB::Initiator::Either);
+	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().MaxPacket(128).HalfDuplex().Starts(Vub::Initiator::Either);
 
 
 	Result<std::size_t> Write(std::span<const uint8> bytes) {

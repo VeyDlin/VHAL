@@ -6,8 +6,8 @@
 #include <Protocols/Modbus/ModbusRemote.h>
 #include <Protocols/Modbus/ModbusServer.h>
 #include <Protocols/Modbus/ModbusView.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
-#include <Protocols/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
 #include <Utilities/Data/RegisterMap/RegisterMapRemote.h>
 #include <array>

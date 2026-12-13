@@ -1,5 +1,5 @@
 // The transfers of the requests layer: the upload sender (the START tail of the request, the UPLOAD PARTs that the device asks for, and the
-// END) and the download receiver (the START, the PARTs and the ASKs for a Read). The wire is Protocols/VUB/Requests/Wire.h, and the logic is
+// END) and the download receiver (the START, the PARTs and the ASKs for a Read). The wire is Protocols/Vub/Requests/Wire.h, and the logic is
 // Requests/Sender.h (TransferSender: TakeAsk, TailPacket, PartPacket) and Requests/Receive.h and Receiver.h (the window, the asks and the
 // stall). The C++ PC side sets the part size, the largest transfer, the ask queue and the window; the bootloader's chain uses the defaults of
 // the layer for the rest (Layer/Requests.h:70 to 80), and bootloaderTransfer below mirrors them.

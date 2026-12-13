@@ -4,6 +4,6 @@
 
 
 float SizeRun(float target, float dt) {
-	Tuning::Gains<double> gains = Tuning::Rule::ZieglerNichols<double, Tuning::Form::PID>(target, dt);
+	Tuning::Gains<double> gains = Tuning::Rule::ZieglerNichols<double, Tuning::Form::Pid>(target, dt);
 	return static_cast<float>(gains.proportional + gains.integral + gains.derivative);
 }

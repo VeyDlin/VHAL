@@ -45,4 +45,4 @@ vhal_fail(FatErrors INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_size(size/Size.cmake)
 
-vhal_check(../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Utilities/FileSystem)
+vhal_check(../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Utilities/FileSystem)

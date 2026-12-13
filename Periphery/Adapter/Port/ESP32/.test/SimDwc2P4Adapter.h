@@ -1,18 +1,18 @@
 #pragma once
 #include <SimDwc2P4Controller.h>
-#include <Adapter/Port/ESP32/Common/USBDeviceAdapterESP.h>
-#include <Adapter/Port/ESP32/Common/USBDwc2P4Limits.h>
+#include <Adapter/Port/ESP32/Common/UsbDeviceAdapterESP.h>
+#include <Adapter/Port/ESP32/Common/UsbDwc2P4Limits.h>
 #include <esp_private/usb_phy.h>
 #include <cstdint>
 
 
-// The family that binds the device adapter to the register model. The constants are those of the P4 family (USBDwc2P4Limits.h, the
-// same limits as USBDwc2FamilyP4 in USBDeviceAdapterESP.h), and the accesses forward to SimDwc2P4Controller::Current(). The PHY handle
+// The family that binds the device adapter to the register model. The constants are those of the P4 family (UsbDwc2P4Limits.h, the
+// same limits as UsbDwc2FamilyP4 in UsbDeviceAdapterESP.h), and the accesses forward to SimDwc2P4Controller::Current(). The PHY handle
 // is kept in the family as the real family keeps it, so IsClockEnabled() reads the same state on the model.
 struct SimDwc2P4Family {
-	static constexpr uint8 EndpointCount = USBDwc2P4Limits::EndpointCount;
-	static constexpr uint16 FifoWords = USBDwc2P4Limits::FifoWords;
-	static constexpr uint16 RxFifoWords = USBDwc2P4Limits::RxFifoWords;
+	static constexpr uint8 EndpointCount = UsbDwc2P4Limits::EndpointCount;
+	static constexpr uint16 FifoWords = UsbDwc2P4Limits::FifoWords;
+	static constexpr uint16 RxFifoWords = UsbDwc2P4Limits::RxFifoWords;
 	static constexpr bool BufferDma = false;
 	static constexpr uintptr_t RegisterBase = SimDwc2P4Controller::RegisterBase;
 	static inline usb_phy_handle_t phyHandle = nullptr;
@@ -51,7 +51,7 @@ struct SimDwc2P4Family {
 
 
 // The device adapter on the register model, for the host tests. Its destructor is the device adapter's.
-using SimDwc2P4Adapter = USBDeviceAdapterESP<SimDwc2P4Family>;
+using SimDwc2P4Adapter = UsbDeviceAdapterESP<SimDwc2P4Family>;
 
 
 // The same adapter with a FIFO RAM too small for a second double-buffered 64-byte bulk IN block: the receive FIFO and EP0 take 272
@@ -61,10 +61,10 @@ struct SimDwc2P4SmallFifoFamily : SimDwc2P4Family {
 };
 
 
-using SimDwc2P4SmallFifoAdapter = USBDeviceAdapterESP<SimDwc2P4SmallFifoFamily>;
+using SimDwc2P4SmallFifoAdapter = UsbDeviceAdapterESP<SimDwc2P4SmallFifoFamily>;
 
 
-// The same model in buffer DMA mode (USBDwc2FamilyP4BufferDma's rules). The core's DMA addresses are the handles of the model (HandleOf()),
+// The same model in buffer DMA mode (UsbDwc2FamilyP4BufferDma's rules). The core's DMA addresses are the handles of the model (HandleOf()),
 // and the cache calls are recorded in the model instead of IDF's esp_cache_msync(), so a test reads the order of the syncs and the arms.
 // The handle of a buffer is not a pointer, so the tests that check the data read the caller's own buffers, which the model writes through.
 struct SimDwc2P4BufferDmaFamily : SimDwc2P4Family {
@@ -96,4 +96,4 @@ struct SimDwc2P4BufferDmaFamily : SimDwc2P4Family {
 };
 
 
-using SimDwc2P4BufferDmaAdapter = USBDeviceAdapterESP<SimDwc2P4BufferDmaFamily>;
+using SimDwc2P4BufferDmaAdapter = UsbDeviceAdapterESP<SimDwc2P4BufferDmaFamily>;

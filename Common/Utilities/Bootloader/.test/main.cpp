@@ -27,7 +27,7 @@ static std::map<uint8, std::vector<uint8>> gUserData;
 struct SimOptions {
     bool aesEnabled = false;
     uint32 keyBits = 0;
-    AESMode aesMode = AESMode::CTR;
+    AesMode aesMode = AesMode::CTR;
     std::vector<uint8> key;
     std::array<uint8, 16> iv{};
     uint32 regionStart = 0x08020000;
@@ -139,11 +139,11 @@ static void ParseAesCipher(const std::string& cipherName, SimOptions& options) {
     }
 
     if (mode == "ecb") {
-        options.aesMode = AESMode::ECB;
+        options.aesMode = AesMode::Ecb;
     } else if (mode == "cbc") {
-        options.aesMode = AESMode::CBC;
+        options.aesMode = AesMode::Cbc;
     } else if (mode == "ctr") {
-        options.aesMode = AESMode::CTR;
+        options.aesMode = AesMode::CTR;
     } else {
         Fail(usage);
     }

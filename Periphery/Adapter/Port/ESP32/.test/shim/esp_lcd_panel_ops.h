@@ -1,5 +1,5 @@
 #pragma once
-// Desktop stand-in for the ESP-IDF panel operations used by DSIAdapterESP (components/esp_lcd/include/esp_lcd_panel_ops.h,
+// Desktop stand-in for the ESP-IDF panel operations used by DsiAdapterESP (components/esp_lcd/include/esp_lcd_panel_ops.h,
 // v5.5.2). Each call is recorded and can be made to fail once. esp_lcd_panel_del() also frees the panel and drops its live count.
 #include "esp_lcd_types.h"
 

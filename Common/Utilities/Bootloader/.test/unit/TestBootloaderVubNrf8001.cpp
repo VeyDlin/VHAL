@@ -3,20 +3,20 @@
 #include "../../../../Drivers/Radio/nRF8001/.test/shim/VHAL.h"
 #include "Harness.h"
 #include "../../../../Drivers/Radio/nRF8001/.test/FakeNrf8001.h"
-#include "../../../../Drivers/Radio/nRF8001/BLEAdapterNRF8001.h"
-#include "../../../../Protocols/BLE/.test/FakeBLEAdapter.h"
+#include "../../../../Drivers/Radio/nRF8001/BleAdapterNRF8001.h"
+#include "../../../../Protocols/Ble/.test/FakeBleAdapter.h"
 #include <TestRunner.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Link/BleLink.h>
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
-#include <Utilities/Bootloader/Communication/BLEVubCommunication.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Link/BleLink.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
+#include <Utilities/Bootloader/Communication/BleVubCommunication.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
 #include <Utilities/Bootloader/Vub/Device.h>
 #include <Utilities/Bootloader/Vub/ImageSink.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -37,9 +37,9 @@ constexpr uint8 nrfWritePipe = 5;
 constexpr uint8 nrfNotifyPipe = 6;
 constexpr uint32 nrfCreditEverySteps = 4;
 constexpr std::size_t NrfPayloadBytes = 96;
-constexpr BLEAdapter::ConnectionHandle nrfCentral = 1;
+constexpr BleAdapter::ConnectionHandle nrfCentral = 1;
 constexpr uint8 nrfWireAddress[6] = { 0x66, 0x55, 0x44, 0x33, 0x22, 0x11 };
-using NrfLinkType = VUB::BleLink<128, 128>;
+using NrfLinkType = Vub::BleLink<128, 128>;
 
 
 inline uint32 nrfNowUs = 0;
@@ -51,15 +51,15 @@ inline uint32 NrfClockUs() {
 }
 
 
-inline void NrfReceive(const VUB::Meta&, std::span<const uint8>) {
+inline void NrfReceive(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
 // The central: a fake adapter with its own RX and TX, and the link over them.
 struct NrfCentralEnd {
-	FakeBLEAdapter adapter;
-	BLEAdapter::CharacteristicStatic<20> rx{ BLEAdapter::Uuid(0x4243), { .write = true, .writeWithoutResponse = true } };
-	BLEAdapter::CharacteristicStatic<20> tx{ BLEAdapter::Uuid(0x4244), { .notify = true } };
+	FakeBleAdapter adapter;
+	BleAdapter::CharacteristicStatic<20> rx{ BleAdapter::Uuid(0x4243), { .write = true, .writeWithoutResponse = true } };
+	BleAdapter::CharacteristicStatic<20> tx{ BleAdapter::Uuid(0x4244), { .notify = true } };
 	NrfLinkType link{ adapter, rx, tx };
 
 
@@ -69,13 +69,13 @@ struct NrfCentralEnd {
 };
 
 
-using NrfRequesterStack = VUB::Stack<+[]() {
-	return VUB::Builder()
+using NrfRequesterStack = Vub::Stack<+[]() {
+	return Vub::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<NrfPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-		.Framing<VUB::Cobs>()
+		.Layer<Vub::Requests<BootloaderCommandsOf<AllOptions>, Vub::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<Vub::ReliableOf<NrfPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+		.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+		.Framing<Vub::Cobs>()
 		.Link<NrfLinkType>()
 		.MaxPayload(NrfPayloadBytes)
 		.ReceiveRing(1024)
@@ -86,13 +86,13 @@ using NrfRequesterStack = VUB::Stack<+[]() {
 
 template<typename Core, Core& core, BootloaderOptions options, uint32 interimMs>
 struct NrfDeviceStackFor {
-	using Type = VUB::Stack<+[]() {
-		return VUB::Builder()
+	using Type = Vub::Stack<+[]() {
+		return Vub::Builder()
 			.SendQueue(4)
-			.Layer<VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
-			.template Layer<VUB::ReliableOf<NrfPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
-			.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-			.template Framing<VUB::Cobs>()
+			.Layer<Vub::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+			.template Layer<Vub::ReliableOf<NrfPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
+			.template Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+			.template Framing<Vub::Cobs>()
 			.template Link<NrfLinkType>()
 			.MaxPayload(NrfPayloadBytes)
 			.ReceiveRing(1024)
@@ -113,14 +113,14 @@ inline std::array<NrfOutcome, 4> nrfOutcomes{};
 
 
 template<std::size_t Slot>
-void RecordNrfStatus(const VUB::Final<BootloaderStatus, VUB::NoBody>& final) {
+void RecordNrfStatus(const Vub::Final<BootloaderStatus, Vub::NoBody>& final) {
 	nrfOutcomes[Slot].done = true;
 	nrfOutcomes[Slot].result = final.result;
 	nrfOutcomes[Slot].status = final.status;
 }
 
 
-class NrfImageSource : public VUB::ISource {
+class NrfImageSource : public Vub::ISource {
 public:
 	explicit NrfImageSource(const std::vector<uint8>& data) :
 		bytes(data)
@@ -171,8 +171,8 @@ public:
 		stack(communication.Link())
 	{
 		CHECK(communication.RegisterService() == ResultStatus::ok);
-		CHECK(adapter.SetParameters(BLEAdapter::Parameters{}) == ResultStatus::ok);
-		BLEAdapter::AdvertisingConfig config;
+		CHECK(adapter.SetParameters(BleAdapter::Parameters{}) == ResultStatus::ok);
+		BleAdapter::AdvertisingConfig config;
 		CHECK(communication.StartAdvertising(config) == ResultStatus::ok);
 	}
 
@@ -191,8 +191,8 @@ public:
 
 
 	FakeNrf8001 chip;
-	BLEAdapterNRF8001 adapter;
-	BLEVubCommunication<> communication;
+	BleAdapterNRF8001 adapter;
+	BleVubCommunication<> communication;
 	NrfDeviceStack stack;
 };
 
@@ -212,7 +212,7 @@ public:
 		device.Pump();
 		device.chip.SetPipeOpen(nrfNotifyPipe, true);
 		device.Pump();
-		central.adapter.Raise(BLEAdapter::Event::Connected, nrfCentral);
+		central.adapter.Raise(BleAdapter::Event::Connected, nrfCentral);
 		central.tx.onSubscribe(nrfCentral, true, false);
 	}
 
@@ -228,7 +228,7 @@ public:
 		nrfNowUs = nrfClockMs * 1000;
 		VhalSim::SetMs(nrfClockMs);
 		requester.Process();
-		for (const FakeBLEAdapter::Notification& notification : central.adapter.notifications) {
+		for (const FakeBleAdapter::Notification& notification : central.adapter.notifications) {
 			device.chip.ReceiveWrite(nrfWritePipe, notification.value);
 		}
 
@@ -292,7 +292,7 @@ template<std::size_t Slot>
 bool SendNrfErase(NrfRig& rig) {
 	nrfOutcomes[Slot] = NrfOutcome{};
 	auto handle = rig.requester.Requests();
-	bool sent = handle.template Send<BootloaderCommand::erase, &RecordNrfStatus<Slot>>(VUB::NoBody{}).IsOk();
+	bool sent = handle.template Send<BootloaderCommand::erase, &RecordNrfStatus<Slot>>(Vub::NoBody{}).IsOk();
 	return sent;
 }
 
@@ -301,7 +301,7 @@ template<std::size_t Slot>
 bool SendNrfUpload(NrfRig& rig, NrfImageSource& source) {
 	nrfOutcomes[Slot] = NrfOutcome{};
 	auto handle = rig.requester.Requests();
-	bool sent = handle.template Send<BootloaderCommand::upload, &RecordNrfStatus<Slot>>(VUB::NoBody{}, source).IsOk();
+	bool sent = handle.template Send<BootloaderCommand::upload, &RecordNrfStatus<Slot>>(Vub::NoBody{}, source).IsOk();
 	return sent;
 }
 

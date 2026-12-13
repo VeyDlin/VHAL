@@ -45,10 +45,10 @@ add_compile_options(-Wextra)
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
-        BSP
+        Bsp
         Application/DemoNor
     INCLUDES
-        BSP
+        Bsp
         Application
 )
 

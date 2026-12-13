@@ -40,6 +40,6 @@ concept RangeAtLeast = HasRange<T> && (NumberRange<T>::maxAbs >= Need);
 // The real type for setup-time arithmetic: the parameters and constants that are read only when a constant is computed.
 // double when T is double; float for float and for every IQ. The float path needs no double code, and an IQ constant is
 // no longer a product of quantized values. Its error is a few float roundings, about 1e-7 relative, and more where the
-// formula subtracts close values (about 5e-7 for Ls Lr - Lm^2 in ACIFluxEstimator).
+// formula subtracts close values (about 5e-7 for Ls Lr - Lm^2 in AciFluxEstimator).
 template<typename T>
 using SetupReal = std::conditional_t<std::is_same_v<T, double>, double, float>;

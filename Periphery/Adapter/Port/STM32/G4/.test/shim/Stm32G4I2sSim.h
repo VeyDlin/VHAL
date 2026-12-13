@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G4 SPI2 and SPI3 in I2S mode for the host tests of the G4 I2S adapter. It has the I2SCFGR, I2SPR and SR
-// bit names and the LL functions that I2SAdapterG4.h reaches, and nothing else. The bus clock of each instance is a test switch:
+// bit names and the LL functions that I2sAdapterG4.h reaches, and nothing else. The bus clock of each instance is a test switch:
 // the port refuses to initialize while its clock is off. LL_I2S_DeInit() is LL_SPI_DeInit() in the vendor driver: it resets its own
 // instance only and records each call in simI2sDeInitCalls. The vendor refuses an unknown instance.
 #include <System/System.h>

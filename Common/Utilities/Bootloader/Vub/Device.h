@@ -1,6 +1,6 @@
 #pragma once
-#include <Protocols/VUB/Requests.h>
-#include <Protocols/VUB/Requests/Transfer.h>
+#include <Protocols/Vub/Requests.h>
+#include <Protocols/Vub/Requests/Transfer.h>
 #include <Utilities/Bootloader/ImageCore.h>
 #include <Utilities/Bootloader/Vub/Commands.h>
 #include <Utilities/Bootloader/Vub/ImageSink.h>
@@ -36,7 +36,7 @@ namespace VubBootloader {
 // The source of a read: the bytes of the image from base for size bytes, read through the core's read path. The read is checked at the
 // source, so the image is not changed by a read, and the tag is 0 for every read.
 template<typename Core>
-class FlashSource : public VUB::ISource {
+class FlashSource : public Vub::ISource {
 public:
 	explicit FlashSource(Core& coreRef) :
 		core(coreRef)
@@ -92,18 +92,18 @@ class Device {
 public:
 	using BootloaderStatus = typename Core::BootloaderStatus;
 	using CommandSet = BootloaderCommandsOf<options>;
-	using EraseTicket = VUB::Ticket<CommandSet, BootloaderCommand::erase>;
-	using UploadTicket = VUB::Ticket<CommandSet, BootloaderCommand::upload>;
-	using ReadTicket = VUB::Ticket<CommandSet, BootloaderCommand::read>;
-	using InfoTicket = VUB::Ticket<CommandSet, BootloaderCommand::getInfo>;
-	using VerifyTicket = VUB::Ticket<CommandSet, BootloaderCommand::verify>;
-	using FinalizeTicket = VUB::Ticket<CommandSet, BootloaderCommand::finalize>;
-	using InitializationVectorTicket = VUB::Ticket<CommandSet, BootloaderCommand::setInitializationVector>;
-	using StartTicket = VUB::Ticket<CommandSet, BootloaderCommand::start>;
-	using ResetTicket = VUB::Ticket<CommandSet, BootloaderCommand::reset>;
-	using StatusTicket = VUB::Ticket<CommandSet, BootloaderCommand::getStatus>;
-	using UnlockTicket = VUB::Ticket<CommandSet, BootloaderCommand::unlockDevice>;
-	using UserDataTicket = VUB::Ticket<CommandSet, BootloaderCommand::userData>;
+	using EraseTicket = Vub::Ticket<CommandSet, BootloaderCommand::erase>;
+	using UploadTicket = Vub::Ticket<CommandSet, BootloaderCommand::upload>;
+	using ReadTicket = Vub::Ticket<CommandSet, BootloaderCommand::read>;
+	using InfoTicket = Vub::Ticket<CommandSet, BootloaderCommand::getInfo>;
+	using VerifyTicket = Vub::Ticket<CommandSet, BootloaderCommand::verify>;
+	using FinalizeTicket = Vub::Ticket<CommandSet, BootloaderCommand::finalize>;
+	using InitializationVectorTicket = Vub::Ticket<CommandSet, BootloaderCommand::setInitializationVector>;
+	using StartTicket = Vub::Ticket<CommandSet, BootloaderCommand::start>;
+	using ResetTicket = Vub::Ticket<CommandSet, BootloaderCommand::reset>;
+	using StatusTicket = Vub::Ticket<CommandSet, BootloaderCommand::getStatus>;
+	using UnlockTicket = Vub::Ticket<CommandSet, BootloaderCommand::unlockDevice>;
+	using UserDataTicket = Vub::Ticket<CommandSet, BootloaderCommand::userData>;
 
 
 	static_assert(std::is_same_v<BootloaderStatus, VubBootloader::BootloaderStatus>,
@@ -191,7 +191,7 @@ public:
 	// read-out protection, an empty upload), a second upload while one runs, a size past the region without its header, a write stream that
 	// is not at its start, and a part size that is not a whole number of AES blocks.
 	static void OnUpload(UploadTicket ticket) {
-		VUB::DeclaredUpload declared = ticket.Declared();
+		Vub::DeclaredUpload declared = ticket.Declared();
 
 		BootloaderStatus gate = core.WriteGate(declared.size);
 		if (gate != BootloaderStatus::Success) {
@@ -385,15 +385,15 @@ public:
 template<typename DeviceT>
 constexpr auto RequiredEntries() {
 	return std::tuple<
-		VUB::On<BootloaderCommand::getInfo, &DeviceT::OnGetInfo>,
-		VUB::On<BootloaderCommand::erase, &DeviceT::OnErase>,
-		VUB::On<BootloaderCommand::upload, &DeviceT::OnUpload>,
-		VUB::On<BootloaderCommand::verify, &DeviceT::OnVerify>,
-		VUB::On<BootloaderCommand::finalize, &DeviceT::OnFinalize>,
-		VUB::On<BootloaderCommand::setInitializationVector, &DeviceT::OnSetInitializationVector>,
-		VUB::On<BootloaderCommand::start, &DeviceT::OnStart>,
-		VUB::On<BootloaderCommand::reset, &DeviceT::OnReset>,
-		VUB::On<BootloaderCommand::getStatus, &DeviceT::OnGetStatus>>{};
+		Vub::On<BootloaderCommand::getInfo, &DeviceT::OnGetInfo>,
+		Vub::On<BootloaderCommand::erase, &DeviceT::OnErase>,
+		Vub::On<BootloaderCommand::upload, &DeviceT::OnUpload>,
+		Vub::On<BootloaderCommand::verify, &DeviceT::OnVerify>,
+		Vub::On<BootloaderCommand::finalize, &DeviceT::OnFinalize>,
+		Vub::On<BootloaderCommand::setInitializationVector, &DeviceT::OnSetInitializationVector>,
+		Vub::On<BootloaderCommand::start, &DeviceT::OnStart>,
+		Vub::On<BootloaderCommand::reset, &DeviceT::OnReset>,
+		Vub::On<BootloaderCommand::getStatus, &DeviceT::OnGetStatus>>{};
 }
 
 
@@ -401,7 +401,7 @@ constexpr auto RequiredEntries() {
 template<typename DeviceT, BootloaderOptions options>
 constexpr auto ReadEntries() {
 	if constexpr (options.read) {
-		return std::tuple<VUB::On<BootloaderCommand::read, &DeviceT::OnRead>>{};
+		return std::tuple<Vub::On<BootloaderCommand::read, &DeviceT::OnRead>>{};
 	} else {
 		return std::tuple<>{};
 	}
@@ -411,7 +411,7 @@ constexpr auto ReadEntries() {
 template<typename DeviceT, BootloaderOptions options>
 constexpr auto UnlockDeviceEntries() {
 	if constexpr (options.unlockDevice) {
-		return std::tuple<VUB::On<BootloaderCommand::unlockDevice, &DeviceT::OnUnlockDevice>>{};
+		return std::tuple<Vub::On<BootloaderCommand::unlockDevice, &DeviceT::OnUnlockDevice>>{};
 	} else {
 		return std::tuple<>{};
 	}
@@ -421,7 +421,7 @@ constexpr auto UnlockDeviceEntries() {
 template<typename DeviceT, BootloaderOptions options>
 constexpr auto UserDataEntries() {
 	if constexpr (options.userData) {
-		return std::tuple<VUB::On<BootloaderCommand::userData, &DeviceT::OnUserData>>{};
+		return std::tuple<Vub::On<BootloaderCommand::userData, &DeviceT::OnUserData>>{};
 	} else {
 		return std::tuple<>{};
 	}
@@ -435,7 +435,7 @@ struct HandlersOfEntries;
 
 template<typename... Entry>
 struct HandlersOfEntries<std::tuple<Entry...>> {
-	using Type = VUB::Handlers<Entry...>;
+	using Type = Vub::Handlers<Entry...>;
 };
 
 

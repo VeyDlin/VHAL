@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G0CompSim.h>
-#include <Adapter/Port/STM32/G0/COMPAdapterG0.h>
+#include <Adapter/Port/STM32/G0/CompAdapterG0.h>
 #include <cstdio>
 
 
@@ -50,9 +50,9 @@ void ResetCase() {
 
 
 // A probe reads the state that the port keeps.
-class CompProbe : public COMPAdapterG0 {
+class CompProbe : public CompAdapterG0 {
 public:
-	CompProbe(COMP_TypeDef *comp): COMPAdapterG0(comp) { }
+	CompProbe(COMP_TypeDef *comp): CompAdapterG0(comp) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -62,12 +62,12 @@ public:
 
 // A running comparator on an interrupt on its rising edge. SetParameters() starts it.
 void StartComparator(CompProbe &comp) {
-	COMPAdapterG0::Parameters parameters;
-	parameters.inputPlus = COMPAdapterG0::InputPlus::IO1;
-	parameters.inputMinus = COMPAdapterG0::InputMinus::VRefInt;
-	parameters.inputHysteresis = COMPAdapterG0::InputHysteresis::None;
-	parameters.outputBlankingSource = COMPAdapterG0::OutputBlankingSource::None;
-	parameters.triggerMode = COMPAdapterG0::TriggerMode::InterruptRising;
+	CompAdapterG0::Parameters parameters;
+	parameters.inputPlus = CompAdapterG0::InputPlus::IO1;
+	parameters.inputMinus = CompAdapterG0::InputMinus::VRefInt;
+	parameters.inputHysteresis = CompAdapterG0::InputHysteresis::None;
+	parameters.outputBlankingSource = CompAdapterG0::OutputBlankingSource::None;
+	parameters.triggerMode = CompAdapterG0::TriggerMode::InterruptRising;
 	comp.SetParameters(parameters);
 }
 
@@ -181,19 +181,19 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 
 	EXPECT(comp.Enable() == ResultStatus::noInit);
 	EXPECT(comp.Disable() == ResultStatus::noInit);
-	EXPECT(comp.SetInputPlus(COMPAdapterG0::InputPlus::IO2) == ResultStatus::noInit);
-	EXPECT(comp.SetInputMinus(COMPAdapterG0::InputMinus::IO1) == ResultStatus::noInit);
-	EXPECT(comp.SetInputHysteresis(COMPAdapterG0::InputHysteresis::High) == ResultStatus::noInit);
-	EXPECT(comp.SetOutputPolarity(COMPAdapterG0::OutputPolarity::Inverted) == ResultStatus::noInit);
-	EXPECT(comp.SetOutputBlankingSource(COMPAdapterG0::OutputBlankingSource::Timer1OutputCompare4) == ResultStatus::noInit);
-	EXPECT(comp.SetTriggerMode(COMPAdapterG0::TriggerMode::EventRising) == ResultStatus::noInit);
+	EXPECT(comp.SetInputPlus(CompAdapterG0::InputPlus::IO2) == ResultStatus::noInit);
+	EXPECT(comp.SetInputMinus(CompAdapterG0::InputMinus::IO1) == ResultStatus::noInit);
+	EXPECT(comp.SetInputHysteresis(CompAdapterG0::InputHysteresis::High) == ResultStatus::noInit);
+	EXPECT(comp.SetOutputPolarity(CompAdapterG0::OutputPolarity::Inverted) == ResultStatus::noInit);
+	EXPECT(comp.SetOutputBlankingSource(CompAdapterG0::OutputBlankingSource::Timer1OutputCompare4) == ResultStatus::noInit);
+	EXPECT(comp.SetTriggerMode(CompAdapterG0::TriggerMode::EventRising) == ResultStatus::noInit);
 	EXPECT_EQ(simComp1.CSR, csrBefore);
 	EXPECT_EQ(simExti.IMR1, imrBefore);
 
 	StartComparator(comp);
 	EXPECT(comp.State() == IAdapter::PeripheryState::initialized);
 	EXPECT(LL_EXTI_IsEnabledIT_0_31(LL_EXTI_LINE_17) != 0);
-	EXPECT(comp.SetInputPlus(COMPAdapterG0::InputPlus::IO2) == ResultStatus::ok);
+	EXPECT(comp.SetInputPlus(CompAdapterG0::InputPlus::IO2) == ResultStatus::ok);
 	EXPECT(comp.Disable() == ResultStatus::ok);
 	EXPECT(LL_COMP_IsEnabled(COMP1) == 0);
 }

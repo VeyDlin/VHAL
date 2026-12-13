@@ -1,5 +1,5 @@
 #pragma once
-// Register model of the F4 RNG for the host tests. It has the LL functions, the RCC bits and the RNG instance that RNGAdapterF4.h
+// Register model of the F4 RNG for the host tests. It has the LL functions, the RCC bits and the RNG instance that RngAdapterF4.h
 // reaches, and nothing else. The test sets DRDY and DR by hand, and the seed and clock error flags. The RCC model holds the
 // AHB2 clock enable and reset registers, so a test sees which bit LL_RNG_DeInit pulsed.
 #include <System/System.h>

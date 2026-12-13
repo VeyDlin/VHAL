@@ -2,18 +2,18 @@
 // probe calls each member of the adapter, so the code of the port is in the object. The family constants are checked against the
 // limits header, and the host tests check the simulator family against the same header.
 #include <stm32f4xx.h>
-#include <Adapter/Port/STM32/F4/USBDeviceAdapterF4.h>
+#include <Adapter/Port/STM32/F4/UsbDeviceAdapterF4.h>
 
 
-static_assert(USBDwc2FamilyF4::EndpointCount == USBDwc2F4Limits::EndpointCount, "the F4 endpoint count differs from the limits");
-static_assert(USBDwc2FamilyF4::FifoWords == USBDwc2F4Limits::FifoWords, "the F4 FIFO size differs from the limits");
-static_assert(USBDwc2FamilyF4::RxFifoWords == USBDwc2F4Limits::RxFifoWords, "the F4 receive FIFO size differs from the limits");
+static_assert(UsbDwc2FamilyF4::EndpointCount == UsbDwc2F4Limits::EndpointCount, "the F4 endpoint count differs from the limits");
+static_assert(UsbDwc2FamilyF4::FifoWords == UsbDwc2F4Limits::FifoWords, "the F4 FIFO size differs from the limits");
+static_assert(UsbDwc2FamilyF4::RxFifoWords == UsbDwc2F4Limits::RxFifoWords, "the F4 receive FIFO size differs from the limits");
 
 
 namespace {
 
 
-USBDeviceAdapterF4 adapter;
+UsbDeviceAdapterF4 adapter;
 uint8 packet[64] = {};
 
 
@@ -21,14 +21,14 @@ uint8 packet[64] = {};
 
 
 ResultStatus SizeOtgFsF4Probe() {
-	USBDeviceAdapter::Parameters parameters;
+	UsbDeviceAdapter::Parameters parameters;
 	parameters.startOfFrameEvents = true;
 	ResultStatus status = adapter.SetParameters(parameters);
 	status = adapter.SetHighestEndpointNumber(3);
 	status = adapter.Connect();
-	USBDeviceAdapter::EndpointConfig config;
+	UsbDeviceAdapter::EndpointConfig config;
 	config.address = 0x81;
-	config.type = USBEndpointType::Bulk;
+	config.type = UsbEndpointType::Bulk;
 	config.maxPacketSize = 64;
 	status = adapter.OpenEndpoint(config);
 	status = adapter.StartInTransfer(0x81, std::span<const uint8>(packet, 64), true);

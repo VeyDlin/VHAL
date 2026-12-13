@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4TimSim.h>
-#include <Adapter/Port/STM32/G4/TIMAdapterG4.h>
+#include <Adapter/Port/STM32/G4/TimAdapterG4.h>
 #include <cstdio>
 #include <vector>
 
@@ -41,9 +41,9 @@ constexpr uint32 busClockHz = 170000000U;
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class TimStateProbe: public TIMAdapterG4 {
+class TimStateProbe: public TimAdapterG4 {
 public:
-	TimStateProbe(TIM_TypeDef *timer): TIMAdapterG4(timer, busClockHz) { }
+	TimStateProbe(TIM_TypeDef *timer): TimAdapterG4(timer, busClockHz) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -60,8 +60,8 @@ void ResetSimulation() {
 }
 
 
-TIMAdapterG4::Parameters ConfiguredParameters(uint16 prescaler) {
-	TIMAdapterG4::Parameters value;
+TimAdapterG4::Parameters ConfiguredParameters(uint16 prescaler) {
+	TimAdapterG4::Parameters value;
 	value.prescaler = prescaler;
 	value.period = 1000;
 	return value;
@@ -126,20 +126,20 @@ void TestRefusalsReturnNoInitUntilSetParameters() {
 	EXPECT(timer.Deinitialization() == ResultStatus::ok);
 	simTimDeInitCalls.clear();
 
-	TIMAdapterG4::OutputCompareParameters outputCompare;
-	outputCompare.channel = TIMAdapterG4::Channel::C1;
+	TimAdapterG4::OutputCompareParameters outputCompare;
+	outputCompare.channel = TimAdapterG4::Channel::C1;
 	outputCompare.compare = 1234;
-	TIMAdapterG4::InputCaptureParameters inputCapture;
-	inputCapture.channel = TIMAdapterG4::Channel::C1;
+	TimAdapterG4::InputCaptureParameters inputCapture;
+	inputCapture.channel = TimAdapterG4::Channel::C1;
 
 	EXPECT(timer.SetPrescaler(10) == ResultStatus::noInit);
 	EXPECT(timer.ConfigOutputCompareParameters({ outputCompare }) == ResultStatus::noInit);
 	EXPECT(timer.ConfigInputCaptureParameters({ inputCapture }) == ResultStatus::noInit);
-	EXPECT(timer.ConfigBreakAndDeadTimeParameters(TIMAdapterG4::BreakAndDeadTimeParameters()) == ResultStatus::noInit);
-	EXPECT(timer.EnableInterrupt({ TIMAdapterG4::Interrupt::Update }) == ResultStatus::noInit);
-	EXPECT(timer.DisableInterrupt({ TIMAdapterG4::Interrupt::Update }) == ResultStatus::noInit);
-	EXPECT(timer.EnableDMARequest({ TIMAdapterG4::DMARequest::Update }) == ResultStatus::noInit);
-	EXPECT(timer.DisableDMARequest({ TIMAdapterG4::DMARequest::Update }) == ResultStatus::noInit);
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(TimAdapterG4::BreakAndDeadTimeParameters()) == ResultStatus::noInit);
+	EXPECT(timer.EnableInterrupt({ TimAdapterG4::Interrupt::Update }) == ResultStatus::noInit);
+	EXPECT(timer.DisableInterrupt({ TimAdapterG4::Interrupt::Update }) == ResultStatus::noInit);
+	EXPECT(timer.EnableDmaRequest({ TimAdapterG4::DmaRequest::Update }) == ResultStatus::noInit);
+	EXPECT(timer.DisableDmaRequest({ TimAdapterG4::DmaRequest::Update }) == ResultStatus::noInit);
 	EXPECT_EQ(simTim1.PSC, 0);
 	EXPECT_EQ(simTim1.DIER, 0);
 	EXPECT_EQ(simTim1.CCMR1, 0);
@@ -150,7 +150,7 @@ void TestRefusalsReturnNoInitUntilSetParameters() {
 	EXPECT(timer.State() == IAdapter::PeripheryState::initialized);
 	EXPECT(timer.SetPrescaler(10) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.PSC, 10);
-	EXPECT(timer.EnableInterrupt({ TIMAdapterG4::Interrupt::Update }) == ResultStatus::ok);
+	EXPECT(timer.EnableInterrupt({ TimAdapterG4::Interrupt::Update }) == ResultStatus::ok);
 	EXPECT((simTim1.DIER & TIM_DIER_UIE) != 0U);
 }
 
@@ -214,9 +214,9 @@ void TestInFlightWorkIsStoppedBeforeReset() {
 	TimStateProbe timer(TIM1);
 	EXPECT(timer.SetParameters(ConfiguredParameters(99)) == ResultStatus::ok);
 	timer.EnableCounter(true);
-	EXPECT(timer.EnableInterrupt({ TIMAdapterG4::Interrupt::Update, TIMAdapterG4::Interrupt::CaptureCompare1 }) == ResultStatus::ok);
-	EXPECT(timer.EnableDMARequest({ TIMAdapterG4::DMARequest::CaptureCompare1, TIMAdapterG4::DMARequest::Update }) == ResultStatus::ok);
-	timer.SetChannelsState({ { TIMAdapterG4::Channel::C1, TIMAdapterG4::ChannelEnableSelect::EnablePositive } });
+	EXPECT(timer.EnableInterrupt({ TimAdapterG4::Interrupt::Update, TimAdapterG4::Interrupt::CaptureCompare1 }) == ResultStatus::ok);
+	EXPECT(timer.EnableDmaRequest({ TimAdapterG4::DmaRequest::CaptureCompare1, TimAdapterG4::DmaRequest::Update }) == ResultStatus::ok);
+	timer.SetChannelsState({ { TimAdapterG4::Channel::C1, TimAdapterG4::ChannelEnableSelect::EnablePositive } });
 	EXPECT((simTim1.CR1 & TIM_CR1_CEN) != 0U);
 	EXPECT(simTim1.DIER != 0U);
 	EXPECT((simTim1.CCER & TIM_CCER_CC1E) != 0U);
@@ -241,15 +241,15 @@ void TestDeinitializationClearsChannelConfiguration() {
 	ResetSimulation();
 	TimStateProbe timer(TIM1);
 	EXPECT(timer.SetParameters(ConfiguredParameters(99)) == ResultStatus::ok);
-	TIMAdapterG4::OutputCompareParameters outputCompare;
-	outputCompare.channel = TIMAdapterG4::Channel::C1;
+	TimAdapterG4::OutputCompareParameters outputCompare;
+	outputCompare.channel = TimAdapterG4::Channel::C1;
 	outputCompare.compare = 1234;
 	EXPECT(timer.ConfigOutputCompareParameters({ outputCompare }) == ResultStatus::ok);
-	EXPECT_EQ(timer.GetOutputCompareParameters(TIMAdapterG4::Channel::C1).compare, 1234);
+	EXPECT_EQ(timer.GetOutputCompareParameters(TimAdapterG4::Channel::C1).compare, 1234);
 
 	EXPECT(timer.Deinitialization() == ResultStatus::ok);
 	EXPECT(timer.SetParameters(ConfiguredParameters(99)) == ResultStatus::ok);
-	EXPECT_EQ(timer.GetOutputCompareParameters(TIMAdapterG4::Channel::C1).compare, 0);
+	EXPECT_EQ(timer.GetOutputCompareParameters(TimAdapterG4::Channel::C1).compare, 0);
 }
 
 
@@ -257,7 +257,7 @@ void TestDeinitializationClearsChannelConfiguration() {
 void TestDestructorResetsInitializedTimerOnly() {
 	ResetSimulation();
 	{
-		TIMAdapterG4 timer(TIM1, busClockHz);
+		TimAdapterG4 timer(TIM1, busClockHz);
 		EXPECT(timer.SetParameters(ConfiguredParameters(99)) == ResultStatus::ok);
 		simTimDeInitCalls.clear();
 	}
@@ -268,7 +268,7 @@ void TestDestructorResetsInitializedTimerOnly() {
 	simTimDeInitCalls.clear();
 	simTim8.PSC = 5;
 	{
-		TIMAdapterG4 neverInitialized(TIM8, busClockHz);
+		TimAdapterG4 neverInitialized(TIM8, busClockHz);
 	}
 	EXPECT(simTimDeInitCalls.empty());
 	EXPECT_EQ(simTim8.PSC, 5);

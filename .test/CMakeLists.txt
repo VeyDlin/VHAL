@@ -11,9 +11,9 @@ enable_testing()
 get_filename_component(VHAL_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(VHAL_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
-set(VHAL_ARM_CXX "arm-none-eabi-g++" CACHE STRING "The ARM compiler of the size tests; GCC 14 or newer")
-set(VHAL_ARM_SIZE "arm-none-eabi-size" CACHE STRING "The size tool that reads the ARM images")
-set(VHAL_ARM_NM "" CACHE STRING "The nm tool that reads the ARM objects; empty derives it from VHAL_ARM_CXX")
+set(VHAL_ARM_CXX "arm-none-eabi-g++" CACHE String "The ARM compiler of the size tests; GCC 14 or newer")
+set(VHAL_ARM_SIZE "arm-none-eabi-size" CACHE String "The size tool that reads the ARM images")
+set(VHAL_ARM_NM "" CACHE String "The nm tool that reads the ARM objects; empty derives it from VHAL_ARM_CXX")
 option(VHAL_SANITIZE "Builds the host tests with the address and undefined-behaviour sanitizers" OFF)
 
 # The nm tool is the compiler's neighbour: arm-none-eabi-g++ gives arm-none-eabi-nm, and the .exe suffix is kept.

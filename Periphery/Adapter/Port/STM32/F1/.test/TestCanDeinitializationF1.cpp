@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F1CanSim.h>
-#include <Adapter/Port/STM32/F1/CANAdapterF1.h>
+#include <Adapter/Port/STM32/F1/CanAdapterF1.h>
 #include <cstdio>
 
 
@@ -12,7 +12,7 @@
 namespace {
 
 
-using Can = CANAdapterF1;
+using Can = CanAdapterF1;
 
 
 int failureCount = 0;

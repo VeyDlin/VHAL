@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4DmaSim.h>
-#include <Adapter/Port/STM32/F4/DMAAdapterF4.h>
+#include <Adapter/Port/STM32/F4/DmaAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -38,12 +38,12 @@ void ResetCase() {
 
 
 // A 16-bit memory-to-peripheral transfer on DMA1 stream 5, request channel 7.
-ADMA::Parameters StreamParameters() {
-	ADMA::Parameters params;
-	params.peripheral = ADMA::Peripheral::Channel7;
-	params.direction = ADMA::Direction::MemoryToPeripheral;
-	params.addressMode = ADMA::AddressMode::IncrementingToFixed;
-	params.dataWidth = ADMA::DataWidth::B16;
+ADma::Parameters StreamParameters() {
+	ADma::Parameters params;
+	params.peripheral = ADma::Peripheral::Channel7;
+	params.direction = ADma::Direction::MemoryToPeripheral;
+	params.addressMode = ADma::AddressMode::IncrementingToFixed;
+	params.dataWidth = ADma::DataWidth::B16;
 	return params;
 }
 
@@ -51,7 +51,7 @@ ADMA::Parameters StreamParameters() {
 // The call resets the adapter's own stream, and only that one: the stream next to it and the same stream of the other controller keep their values.
 void TestDeinitializationResetsOwnStreamOnly() {
 	ResetCase();
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 
 	EXPECT(dma.SetParameters(StreamParameters()) == ResultStatus::ok);
 	simDma1.CR[4] = 0x1234;
@@ -70,7 +70,7 @@ void TestDeinitializationResetsOwnStreamOnly() {
 // After the call, every operation that returns a status returns noInit. A following SetParameters() brings the stream back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetCase();
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 
 	EXPECT(dma.SetParameters(StreamParameters()) == ResultStatus::ok);
 	EXPECT(dma.Deinitialization() == ResultStatus::ok);
@@ -87,7 +87,7 @@ void TestOperationsRefusedUntilSetParameters() {
 // A run that is in progress when the call comes is ended: the stream is off, and a new run starts after the next SetParameters().
 void TestRunningTransferIsEnded() {
 	ResetCase();
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	EXPECT(dma.SetParameters(StreamParameters()) == ResultStatus::ok);
 
 	EXPECT(dma.Start(source, &peripheralRegister, 4) == ResultStatus::ok);
@@ -104,7 +104,7 @@ void TestRunningTransferIsEnded() {
 // The hooks run in order: the before-hook first, with the stream still configured, then the port's part, then the after-hook.
 void TestHooksRunAroundThePortPart() {
 	ResetCase();
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	EXPECT(dma.SetParameters(StreamParameters()) == ResultStatus::ok);
 
 	std::vector<int> order;
@@ -131,7 +131,7 @@ void TestHooksRunAroundThePortPart() {
 // A before-hook that fails changes nothing: the status comes back, the stream keeps its configuration, nothing is reset, and the stream still starts.
 void TestFailingBeforeHookChangesNothing() {
 	ResetCase();
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	EXPECT(dma.SetParameters(StreamParameters()) == ResultStatus::ok);
 	uint32 crBefore = simDma1.CR[5];
 
@@ -155,7 +155,7 @@ void TestFailingBeforeHookChangesNothing() {
 // When the LL reset returns ERROR, the call returns error, the after-hook does not run, and the stream stays initialized.
 void TestLlErrorLeavesStateAndAfterHookAlone() {
 	ResetCase();
-	ADMA dma(DMA1, 5);
+	ADma dma(DMA1, 5);
 	EXPECT(dma.SetParameters(StreamParameters()) == ResultStatus::ok);
 
 	int afterCount = 0;
@@ -174,7 +174,7 @@ void TestLlErrorLeavesStateAndAfterHookAlone() {
 // A stream that was never given a controller has nothing to reset: the call returns invalidParameter and resets nothing.
 void TestNeverConfiguredStreamResetsNothing() {
 	ResetCase();
-	ADMA dma;
+	ADma dma;
 	EXPECT(dma.Deinitialization() == ResultStatus::invalidParameter);
 	EXPECT(simDmaDeInitCalls.empty());
 }
@@ -185,12 +185,12 @@ void TestNeverConfiguredStreamResetsNothing() {
 void TestDestructorTurnsOwnPeripheryOff() {
 	ResetCase();
 	{
-		ADMA neverInitialized(DMA1, 5);
+		ADma neverInitialized(DMA1, 5);
 	}
 	EXPECT(simDmaDeInitCalls.empty());
 
 	{
-		ADMA initialized(DMA1, 5);
+		ADma initialized(DMA1, 5);
 		EXPECT(initialized.SetParameters(StreamParameters()) == ResultStatus::ok);
 	}
 	EXPECT(simDmaDeInitCalls.size() == 1);
@@ -199,7 +199,7 @@ void TestDestructorTurnsOwnPeripheryOff() {
 
 	simDmaDeInitCalls.clear();
 	{
-		ADMA deinitialized(DMA1, 5);
+		ADma deinitialized(DMA1, 5);
 		EXPECT(deinitialized.SetParameters(StreamParameters()) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		simDmaDeInitCalls.clear();

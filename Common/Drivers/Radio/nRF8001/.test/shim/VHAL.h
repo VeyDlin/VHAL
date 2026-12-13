@@ -10,7 +10,7 @@
 #include <cstring>
 
 
-class AGPIO {
+class AGpio {
 public:
 	enum class Mode : uint8 {
 		Input,
@@ -29,11 +29,11 @@ public:
 		Pull pull = Pull::None;
 	};
 
-	// The same member and setter as GPIOAdapter's, so the transport sets the callback as on the target.
+	// The same member and setter as GpioAdapter's, so the transport sets the callback as on the target.
 	Callback::Function<void(bool state)> onInterrupt;
 
 
-	virtual ~AGPIO() = default;
+	virtual ~AGpio() = default;
 
 	void SetOnInterrupt(Callback::Function<void(bool state)> handler) {
 		onInterrupt = handler;
@@ -46,9 +46,9 @@ public:
 };
 
 
-class ASPI {
+class ASpi {
 public:
-	virtual ~ASPI() = default;
+	virtual ~ASpi() = default;
 
 	template <typename DataType>
 	ResultStatus WriteReadArray(DataType *txBuffer, DataType *rxBuffer, uint32 size) {

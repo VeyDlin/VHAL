@@ -1,15 +1,15 @@
 #pragma once
-#include <Adapter/GPIOAdapter.h>
+#include <Adapter/GpioAdapter.h>
 
-// Host stand-in for the umbrella header VHAL.h. AGPIO derives from the real GPIOAdapter, so inversion and the logical
+// Host stand-in for the umbrella header VHAL.h. AGPIO derives from the real GpioAdapter, so inversion and the logical
 // GetState and SetState behave as they do on the target. Only the raw pin level is simulated: a test drives it with SetRawLevel.
-class AGPIO: public GPIOAdapter<void> {
+class AGpio: public GpioAdapter<void> {
 private:
 	bool rawLevel = false;
 
 public:
-	AGPIO(uint8 gpioPin, bool gpioInversion = false)
-		: GPIOAdapter<void>(gpioPin, gpioInversion) { }
+	AGpio(uint8 gpioPin, bool gpioInversion = false)
+		: GpioAdapter<void>(gpioPin, gpioInversion) { }
 
 	void SetRawLevel(bool level) {
 		rawLevel = level;

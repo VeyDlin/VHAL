@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G0 comparators COMP1 and COMP2 and of their EXTI lines, for the host tests (RM0444, the COMP chapter).
-// It has the CMSIS names of the registers and bits that COMPAdapterG0.h reaches, the LL functions with their vendor signatures,
+// It has the CMSIS names of the registers and bits that CompAdapterG0.h reaches, the LL functions with their vendor signatures,
 // and nothing else. The CSR bit names are the vendor's, and their positions are the device's (COMP_CSR_WINMODE at 11, COMP_CSR_WINOUT
 // at 14, COMP_CSR_VALUE at 30, COMP_CSR_LOCK at 31). The LL constants that select an input or a mode are the model's own values,
 // distinct from one another and within their fields.

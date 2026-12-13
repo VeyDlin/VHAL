@@ -1,7 +1,7 @@
 #include <VHAL.h>
 #include "GpioExtiSim.h"
 #include "GpioExtiShimG0.h"
-#include <Adapter/Port/STM32/G0/GPIOAdapterG0.h>
+#include <Adapter/Port/STM32/G0/GpioAdapterG0.h>
 #include "GpioExtiScenarios.h"
 
 
@@ -9,5 +9,5 @@
 
 
 int main() {
-	return GpioExtiScenarios::RunGpioExtiScenarios<GPIOAdapterG0>("G0");
+	return GpioExtiScenarios::RunGpioExtiScenarios<GpioAdapterG0>("G0");
 }

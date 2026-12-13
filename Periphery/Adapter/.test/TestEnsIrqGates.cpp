@@ -68,7 +68,7 @@ inline CMSDK_SYSCON_TypeDef simSyscon;
 #define CMSDK_WAVE_GEN_DRV_INT_READ_SECOND_ADDR_Msk   (0xFFul << CMSDK_WAVE_GEN_DRV_INT_READ_SECOND_ADDR_Pos)
 
 
-#include <Adapter/Port/ENS/001/COMPAdapter001.h>
+#include <Adapter/Port/ENS/001/CompAdapter001.h>
 #include <Adapter/Port/ENS/001/WaveGeneratorAdapter001.h>
 
 
@@ -105,7 +105,7 @@ void ExpectEqual(long long actual, long long expected, const char* expression, i
 
 void TestComparatorWithoutTriggerIsSilent() {
 	CMSDK_ANAC_TypeDef anac = {};
-	COMPAdapter001 comparator(&anac, COMPAdapter001::Instance::Comparator0);
+	CompAdapter001 comparator(&anac, CompAdapter001::Instance::Comparator0);
 
 	comparatorCalls = 0;
 	comparator.SetOnInterrupt([](bool) {
@@ -120,20 +120,20 @@ void TestComparatorWithoutTriggerIsSilent() {
 void TestComparatorRejectsInterruptTriggers() {
 	// The comparator cannot enable an interrupt, so each interrupt trigger mode is refused and the callback stays silent.
 	CMSDK_ANAC_TypeDef anac = {};
-	COMPAdapter001 comparator(&anac, COMPAdapter001::Instance::Comparator1);
+	CompAdapter001 comparator(&anac, CompAdapter001::Instance::Comparator1);
 
 	comparatorCalls = 0;
 	comparator.SetOnInterrupt([](bool) {
 		comparatorCalls++;
 	});
 
-	COMPAdapter001::TriggerMode interruptModes[] = {
-		COMPAdapter001::TriggerMode::InterruptRising,
-		COMPAdapter001::TriggerMode::InterruptFalling,
-		COMPAdapter001::TriggerMode::InterruptRisingFalling
+	CompAdapter001::TriggerMode interruptModes[] = {
+		CompAdapter001::TriggerMode::InterruptRising,
+		CompAdapter001::TriggerMode::InterruptFalling,
+		CompAdapter001::TriggerMode::InterruptRisingFalling
 	};
 
-	for (COMPAdapter001::TriggerMode mode : interruptModes) {
+	for (CompAdapter001::TriggerMode mode : interruptModes) {
 		ENS_EXPECT(comparator.SetTriggerMode(mode) == ResultStatus::notSupported);
 		comparator.IrqHandler();
 	}
@@ -144,14 +144,14 @@ void TestComparatorRejectsInterruptTriggers() {
 
 void TestComparatorNoneKeepsInterruptOff() {
 	CMSDK_ANAC_TypeDef anac = {};
-	COMPAdapter001 comparator(&anac, COMPAdapter001::Instance::Comparator0);
+	CompAdapter001 comparator(&anac, CompAdapter001::Instance::Comparator0);
 
 	comparatorCalls = 0;
 	comparator.SetOnInterrupt([](bool) {
 		comparatorCalls++;
 	});
 
-	ENS_EXPECT(comparator.SetTriggerMode(COMPAdapter001::TriggerMode::None) == ResultStatus::ok);
+	ENS_EXPECT(comparator.SetTriggerMode(CompAdapter001::TriggerMode::None) == ResultStatus::ok);
 	comparator.IrqHandler();
 	ENS_EQ(comparatorCalls, 0);
 }

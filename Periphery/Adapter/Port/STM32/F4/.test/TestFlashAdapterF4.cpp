@@ -1,6 +1,6 @@
 #include <Stm32F4FlashSim.h>
 #include <VHAL.h>
-#include <Adapter/Port/STM32/F4/FLASHAdapterF4.h>
+#include <Adapter/Port/STM32/F4/FlashAdapterF4.h>
 #include <cstdint>
 #include <cstdio>
 
@@ -40,8 +40,8 @@ void ResetModel() {
 
 
 // Gives the port its supply. The region is not used by these cases, so it is a range the erase does not touch.
-void Bind(FLASHAdapterF4& adapter, uint32_t supplyMv) {
-	FLASHAdapterF4::Parameters parameters;
+void Bind(FlashAdapterF4& adapter, uint32_t supplyMv) {
+	FlashAdapterF4::Parameters parameters;
 	parameters.startAddress = IdleStart;
 	parameters.endAddress = IdleEnd;
 	parameters.supplyMv = supplyMv;
@@ -56,7 +56,7 @@ void TestSectorMap() {
 	const uint32_t sizes[8] = { 16 * Kb, 16 * Kb, 16 * Kb, 16 * Kb, 64 * Kb, 128 * Kb, 128 * Kb, 128 * Kb };
 
 	ResetModel();
-	FLASHAdapterF4 adapter;
+	FlashAdapterF4 adapter;
 	for (uint32_t sector = 0; sector < 8; sector++) {
 		F4_EQ(adapter.GetSectorStart(sector), starts[sector]);
 		F4_EQ(adapter.GetSectorSize(sector), sizes[sector]);
@@ -65,8 +65,8 @@ void TestSectorMap() {
 		F4_EQ(adapter.GetSectorNumber(starts[sector] + sizes[sector] - 1), sector);
 	}
 
-	F4_EQ(adapter.GetSectorNumber(0x08000000UL - 1), FLASHAdapterF4::NoSector);
-	F4_EQ(adapter.GetSectorNumber(0x08080000UL), FLASHAdapterF4::NoSector);
+	F4_EQ(adapter.GetSectorNumber(0x08000000UL - 1), FlashAdapterF4::NoSector);
+	F4_EQ(adapter.GetSectorNumber(0x08080000UL), FlashAdapterF4::NoSector);
 	F4_EQ(adapter.GetSectorStart(8), 0);
 	F4_EQ(adapter.GetSectorSize(8), 0);
 }
@@ -94,7 +94,7 @@ void TestSupplyRanges() {
 		uint32_t psize = 0;
 		uint32_t unit = 0;
 		uint32_t row = 0;
-		F4_EQ(FLASHAdapterF4::ParallelismForSupply(range.mv, psize, unit, row), true);
+		F4_EQ(FlashAdapterF4::ParallelismForSupply(range.mv, psize, unit, row), true);
 		F4_EQ(psize, range.psize);
 		F4_EQ(unit, range.unit);
 		F4_EQ(row, range.row);
@@ -105,7 +105,7 @@ void TestSupplyRanges() {
 		uint32_t psize = 0;
 		uint32_t unit = 0;
 		uint32_t row = 0;
-		F4_EQ(FLASHAdapterF4::ParallelismForSupply(mv, psize, unit, row), false);
+		F4_EQ(FlashAdapterF4::ParallelismForSupply(mv, psize, unit, row), false);
 	}
 }
 
@@ -121,7 +121,7 @@ void TestParallelismThroughParameters() {
 
 	for (uint32_t i = 0; i < 3; i++) {
 		ResetModel();
-		FLASHAdapterF4 adapter;
+		FlashAdapterF4 adapter;
 		Bind(adapter, supply[i]);
 		F4_EQ(adapter.GetProgramUnitBytes(), unit[i]);
 		F4_EQ(adapter.GetEraseTimeoutMs(0), bound16[i]);
@@ -141,13 +141,13 @@ void TestParallelismThroughParameters() {
 // A supply that is missing or outside the table refuses the parameters, and the port keeps what it had.
 void TestMissingOrOutOfRangeSupplyRefused() {
 	ResetModel();
-	FLASHAdapterF4 adapter;
+	FlashAdapterF4 adapter;
 	F4_EQ(adapter.GetProgramUnitBytes(), 0);
 	F4_EQ(adapter.GetEraseTimeoutMs(0), 0);
 	F4_EQ(adapter.StartSectorErase(0), ResultStatus::invalidParameter);
 	F4_EQ(FakeFlashRegisters.CR & FLASH_CR_SER, 0);
 
-	FLASHAdapterF4::Parameters none;
+	FlashAdapterF4::Parameters none;
 	none.startAddress = IdleStart;
 	none.endAddress = IdleEnd;
 	F4_EQ(adapter.SetParameters(none), ResultStatus::invalidParameter);
@@ -156,7 +156,7 @@ void TestMissingOrOutOfRangeSupplyRefused() {
 	Bind(adapter, 3300);
 	F4_EQ(adapter.GetProgramUnitBytes(), 4);
 
-	FLASHAdapterF4::Parameters low = none;
+	FlashAdapterF4::Parameters low = none;
 	low.supplyMv = 1600;
 	F4_EQ(adapter.SetParameters(low), ResultStatus::invalidParameter);
 	F4_EQ(adapter.GetProgramUnitBytes(), 4);
@@ -167,7 +167,7 @@ void TestMissingOrOutOfRangeSupplyRefused() {
 // A locked part refuses the erase start, and an erase with no parallelism given is refused before it reaches the flash.
 void TestLockedPartRefusesErase() {
 	ResetModel();
-	FLASHAdapterF4 adapter;
+	FlashAdapterF4 adapter;
 	Bind(adapter, 3300);
 	FakeFlashRegisters.CR = FLASH_CR_LOCK;
 	F4_EQ(adapter.StartSectorErase(0), ResultStatus::error);
@@ -178,7 +178,7 @@ void TestLockedPartRefusesErase() {
 // The end of the code: an image that ends at or below a sector start is below it, and one that reaches into it is not.
 void TestEndsBelowSector() {
 	ResetModel();
-	FLASHAdapterF4 adapter;
+	FlashAdapterF4 adapter;
 	F4_EQ(adapter.EndsBelowSector(0x08020000UL, 5), true);
 	F4_EQ(adapter.EndsBelowSector(0x08010000UL, 5), true);
 	F4_EQ(adapter.EndsBelowSector(0x08020001UL, 5), false);
@@ -192,18 +192,18 @@ void TestEndsBelowSector() {
 // touches nothing.
 void TestHalfWordWriteFollowsUnit() {
 	ResetModel();
-	FLASHAdapterF4 adapter;
+	FlashAdapterF4 adapter;
 	Bind(adapter, 1800);
 	F4_EQ(adapter.Write(reinterpret_cast<uint16_t*>(0x20000100UL), 0x1234), ResultStatus::invalidParameter);
 	F4_EQ(FakeFlashRegisters.CR & FLASH_CR_PG, 0);
 
 	ResetModel();
-	FLASHAdapterF4 x16;
+	FlashAdapterF4 x16;
 	Bind(x16, 2300);
 	F4_EQ(x16.Write(reinterpret_cast<uint16_t*>(0x30000000UL), 0x1234), ResultStatus::error);
 
 	ResetModel();
-	FLASHAdapterF4 x32;
+	FlashAdapterF4 x32;
 	Bind(x32, 3300);
 	F4_EQ(x32.Write(reinterpret_cast<uint16_t*>(0x30000000UL), 0x1234), ResultStatus::error);
 }
@@ -213,20 +213,20 @@ void TestHalfWordWriteFollowsUnit() {
 // program (ProgramTimeoutMs), the mass erase (the bound of its PSIZE), and the option-byte programming (the largest bound, see the adapter).
 void TestBusyPartTimesOut() {
 	ResetModel();
-	FLASHAdapterF4 program;
+	FlashAdapterF4 program;
 	Bind(program, 3300);
 	FakeFlashRegisters.SR.value = FLASH_SR_BSY;
 	F4_EQ(program.Write(reinterpret_cast<uint16_t*>(0x20000100UL), 0x1234), ResultStatus::timeout);
 	F4_EQ(FakeFlashRegisters.CR & FLASH_CR_PG, 0);
 
 	ResetModel();
-	FLASHAdapterF4 erase;
+	FlashAdapterF4 erase;
 	Bind(erase, 3300);
 	FakeFlashRegisters.SR.value = FLASH_SR_BSY;
 	F4_EQ(erase.MassErase(), ResultStatus::timeout);
 
 	ResetModel();
-	FLASHAdapterF4 options;
+	FlashAdapterF4 options;
 	Bind(options, 3300);
 	FakeFlashRegisters.SR.value = FLASH_SR_BSY;
 	F4_EQ(options.WriteOptionBytes(0), ResultStatus::timeout);

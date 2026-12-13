@@ -3,18 +3,18 @@
 #include <DemoVub/Descriptors/VubDescriptors.h>
 #include <DemoVub/Function/VubFunctions.h>
 #include <DemoVub/Status/VubStatus.h>
-#include <Protocols/USB/Descriptor/USBSerialNumber.h>
-#include <Protocols/USB/Device/USBDevice.h>
-#include <Protocols/VUB/Framing/Cobs.h>
-#include <Protocols/VUB/Framing/LengthPrefix.h>
-#include <Protocols/VUB/Layer/Reliable.h>
-#include <Protocols/VUB/Link/BulkLink.h>
-#include <Protocols/VUB/Link/CdcLink.h>
-#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
-#include <Protocols/VUB/Link/HidLink.h>
-#include <Protocols/VUB/Link/UartLink.h>
-#include <Protocols/VUB/Stack.h>
-#include <Protocols/VUB/Transform/Crc.h>
+#include <Protocols/Usb/Descriptor/UsbSerialNumber.h>
+#include <Protocols/Usb/Device/UsbDevice.h>
+#include <Protocols/Vub/Framing/Cobs.h>
+#include <Protocols/Vub/Framing/LengthPrefix.h>
+#include <Protocols/Vub/Layer/Reliable.h>
+#include <Protocols/Vub/Link/BulkLink.h>
+#include <Protocols/Vub/Link/CdcLink.h>
+#include <Utilities/Checksum/Crc/Preset/Crc16Modbus.h>
+#include <Protocols/Vub/Link/HidLink.h>
+#include <Protocols/Vub/Link/UartLink.h>
+#include <Protocols/Vub/Stack.h>
+#include <Protocols/Vub/Transform/Crc.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -72,10 +72,10 @@ namespace DemoVub {
 	static SerialPort serialFunction(VubUsb::Function(0));
 	static VendorChannel vendorFunction(VubUsb::Function(1));
 	static VendorHid hidFunction(VubUsb::Function(2), VubHidReport::Info);
-	static std::array<USBFunction*, 3> functions = { &serialFunction, &vendorFunction, &hidFunction };
-	static USBDevice usbDevice(BSP::usbAdapter, VubUsb::Set, functions);
+	static std::array<UsbFunction*, 3> functions = { &serialFunction, &vendorFunction, &hidFunction };
+	static UsbDevice usbDevice(Bsp::usbAdapter, VubUsb::Set, functions);
 	// The MCU's unique ID as the serial number, kept in static storage as the device requires.
-	static std::array<uint8, 2 + 4 * BSP::UniqueIdSize> serialDescriptor{};
+	static std::array<uint8, 2 + 4 * Bsp::UniqueIdSize> serialDescriptor{};
 	// The microsecond clock of the stacks: the cycle counter with its wraps counted (WrappingClock), as the Modbus board check does.
 	static WrappingClock cycleClock;
 
@@ -84,7 +84,7 @@ namespace DemoVub {
 	// The receive handler of a stack: the payload is copied to the stack's echo queue, and the main loop sends it back. A full queue
 	// counts the payload as dropped; the delivery layer has acknowledged it already, so the drop is visible in the status block.
 	template<std::size_t Index>
-	void ReceiveFrom(const VUB::Meta&, std::span<const uint8> payload) {
+	void ReceiveFrom(const Vub::Meta&, std::span<const uint8> payload) {
 		StackRecord& record = records[Index];
 		record.received++;
 		if (!record.echo.Push(payload)) {
@@ -95,7 +95,7 @@ namespace DemoVub {
 
 	// The delivery outcome of an echo this device sent, once per packet.
 	template<std::size_t Index>
-	void OutcomeOf(const VUB::Outcome& outcome) {
+	void OutcomeOf(const Vub::Outcome& outcome) {
 		StackRecord& record = records[Index];
 		if (outcome.status == ResultStatus::ok) {
 			record.outcomesOk++;
@@ -154,7 +154,7 @@ namespace DemoVub {
 	// does not give a word, and the caller then uses FallbackSessions.
 	static bool ReadRandomSessions(std::array<uint16, StackCount>& sessions) {
 		LL_AHB2_GRP1_EnableClock(LL_AHB2_GRP1_PERIPH_RNG);
-		static ARNG rng(RNG);
+		static ARng rng(RNG);
 		if (rng.SetParameters({}) != ResultStatus::ok) {
 			return false;
 		}
@@ -177,8 +177,8 @@ namespace DemoVub {
 	// source does not meet the delivery layer's rule of a value that differs on every boot. Each stack's index is added, so the four
 	// values differ from each other. The status block says which source was used.
 	static void FallbackSessions(std::array<uint16, StackCount>& sessions) {
-		std::array<uint8, BSP::UniqueIdSize> uniqueId{};
-		BSP::ReadUniqueId(uniqueId);
+		std::array<uint8, Bsp::UniqueIdSize> uniqueId{};
+		Bsp::ReadUniqueId(uniqueId);
 		uint32 idFold = 0;
 		for (uint8 byte : uniqueId) {
 			idFold = idFold * 31U + byte;
@@ -193,10 +193,10 @@ namespace DemoVub {
 
 	// Gives the device its serial number string from the unique ID. Called once, before the first Start().
 	static ResultStatus SetUniqueSerialNumber() {
-		std::array<uint8, BSP::UniqueIdSize> uniqueId{};
-		BSP::ReadUniqueId(uniqueId);
+		std::array<uint8, Bsp::UniqueIdSize> uniqueId{};
+		Bsp::ReadUniqueId(uniqueId);
 
-		ResultStatus status = MakeUSBSerialNumberDescriptor(uniqueId, serialDescriptor);
+		ResultStatus status = MakeUsbSerialNumberDescriptor(uniqueId, serialDescriptor);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -208,7 +208,7 @@ namespace DemoVub {
 	// Copies one stack's drop counters into the status block.
 	template<typename StackType>
 	static void CopyDrops(const StackType& stack, volatile VubStackStatus& status) {
-		VUB::DropCounters drops = stack.Drops();
+		Vub::DropCounters drops = stack.Drops();
 		status.drops.ringFull = drops.ringFull;
 		status.drops.queueFull = drops.queueFull;
 		status.drops.tooLong = drops.tooLong;
@@ -223,20 +223,20 @@ namespace DemoVub {
 #if !defined(VHAL_VUB_REQUESTS)
 	// The four chains. Each one is a delivery layer over the link, with the framing and the transform its link needs, and each one has the
 	// same payload size and the same handlers, with the stack's index in the template argument.
-	using UartLinkType = VUB::UartLink<AUART>;
-	using CdcLinkType = VUB::CdcLink<SerialPort>;
-	using BulkLinkType = VUB::BulkLink<VendorChannel>;
-	using HidLinkType = VUB::HidLink<VendorHid, 64>;
+	using UartLinkType = Vub::UartLink<AUart>;
+	using CdcLinkType = Vub::CdcLink<SerialPort>;
+	using BulkLinkType = Vub::BulkLink<VendorChannel>;
+	using HidLinkType = Vub::HidLink<VendorHid, 64>;
 
 
-	using UartStack = VUB::Stack<+[] {
-		return VUB::Builder()
+	using UartStack = Vub::Stack<+[] {
+		return Vub::Builder()
 			.CountDrops()
-			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
 			.OnOutcome<&OutcomeOf<UartIndex>>()
 			.OnRestart<&RestartOf<UartIndex>>()
-			.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
-			.Framing<VUB::Cobs>()
+			.Transform<Vub::Crc<Checksum::Crc16Modbus>>()
+			.Framing<Vub::Cobs>()
 			.Link<UartLinkType>()
 			.MaxPayload(32)
 			.OnReceive<&ReceiveFrom<UartIndex>>()
@@ -244,13 +244,13 @@ namespace DemoVub {
 	}>;
 
 
-	using CdcStack = VUB::Stack<+[] {
-		return VUB::Builder()
+	using CdcStack = Vub::Stack<+[] {
+		return Vub::Builder()
 			.CountDrops()
-			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
 			.OnOutcome<&OutcomeOf<CdcIndex>>()
 			.OnRestart<&RestartOf<CdcIndex>>()
-			.Framing<VUB::Cobs>()
+			.Framing<Vub::Cobs>()
 			.Link<CdcLinkType>()
 			.MaxPayload(32)
 			.OnReceive<&ReceiveFrom<CdcIndex>>()
@@ -258,13 +258,13 @@ namespace DemoVub {
 	}>;
 
 
-	using BulkStack = VUB::Stack<+[] {
-		return VUB::Builder()
+	using BulkStack = Vub::Stack<+[] {
+		return Vub::Builder()
 			.CountDrops()
-			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
 			.OnOutcome<&OutcomeOf<BulkIndex>>()
 			.OnRestart<&RestartOf<BulkIndex>>()
-			.Framing<VUB::LengthPrefix<2>>()
+			.Framing<Vub::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(32)
 			.OnReceive<&ReceiveFrom<BulkIndex>>()
@@ -272,10 +272,10 @@ namespace DemoVub {
 	}>;
 
 
-	using HidStack = VUB::Stack<+[] {
-		return VUB::Builder()
+	using HidStack = Vub::Stack<+[] {
+		return Vub::Builder()
 			.CountDrops()
-			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
 			.OnOutcome<&OutcomeOf<HidIndex>>()
 			.OnRestart<&RestartOf<HidIndex>>()
 			.Link<HidLinkType>()
@@ -324,8 +324,8 @@ namespace DemoVub {
 #else
 	// The requests mode: the UART and the CDC serial port carry the requests of the actuator. The bulk and HID functions stay in the
 	// device, so its identity and descriptors are the same as in the echo mode, and their stacks are not built.
-	using UartLinkType = VUB::UartLink<AUART>;
-	using CdcLinkType = VUB::CdcLink<SerialPort>;
+	using UartLinkType = Vub::UartLink<AUart>;
+	using CdcLinkType = Vub::CdcLink<SerialPort>;
 	using UartStack = UartActuatorStack<UartLinkType>::Type;
 	using CdcStack = CdcActuatorStack<CdcLinkType>::Type;
 
@@ -351,7 +351,7 @@ namespace DemoVub {
 
 	// The receive errors of the UART link, as the status block holds them.
 	static void CopyUartErrors(const UartLinkType& link) {
-		VUB::UartErrorCounts uartErrors = link.Errors();
+		Vub::UartErrorCounts uartErrors = link.Errors();
 		vubStatus.uartErrors.parity = uartErrors.parity;
 		vubStatus.uartErrors.noise = uartErrors.noise;
 		vubStatus.uartErrors.frame = uartErrors.frame;
@@ -370,13 +370,13 @@ namespace DemoVub {
 		System::criticalErrorHandle = RecordCriticalError;
 		EnableCycleCounter();
 
-		AUART::Parameters parameters{};
+		AUart::Parameters parameters{};
 		parameters.baudRate = LineBaud;
-		parameters.dataBits = AUART::DataBits::B8;
-		parameters.parity = AUART::Parity::None;
-		parameters.stopBits = AUART::StopBits::B1;
+		parameters.dataBits = AUart::DataBits::B8;
+		parameters.parity = AUart::Parity::None;
+		parameters.stopBits = AUart::StopBits::B1;
 		vubStatus.stage = StageSerial;
-		ResultStatus serialStatus = BSP::consoleSerial.SetParameters(parameters);
+		ResultStatus serialStatus = Bsp::consoleSerial.SetParameters(parameters);
 		vubStatus.serialResult = static_cast<uint32>(serialStatus);
 
 		vubStatus.stage = StageSession;
@@ -389,13 +389,13 @@ namespace DemoVub {
 		}
 
 		// The links and stacks are static, so their RAM is in .bss and the map shows it, not the main stack.
-		static UartLinkType uartLink(BSP::consoleSerial);
+		static UartLinkType uartLink(Bsp::consoleSerial);
 		static CdcLinkType cdcLink(serialFunction);
 #if defined(VHAL_VUB_REQUESTS)
 		static UartStack uartStack(uartLink);
 		static CdcStack cdcStack(cdcLink);
-		uartStack.Find<VUB::Reliable>().SetSession(sessions[UartIndex]);
-		cdcStack.Find<VUB::Reliable>().SetSession(sessions[CdcIndex]);
+		uartStack.Find<Vub::Reliable>().SetSession(sessions[UartIndex]);
+		cdcStack.Find<Vub::Reliable>().SetSession(sessions[CdcIndex]);
 		vubStatus.uart.session = sessions[UartIndex];
 		vubStatus.cdc.session = sessions[CdcIndex];
 #else
@@ -405,10 +405,10 @@ namespace DemoVub {
 		static CdcStack cdcStack(cdcLink);
 		static BulkStack bulkStack(bulkLink);
 		static HidStack hidStack(hidLink);
-		uartStack.Find<VUB::Reliable>().SetSession(sessions[UartIndex]);
-		cdcStack.Find<VUB::Reliable>().SetSession(sessions[CdcIndex]);
-		bulkStack.Find<VUB::Reliable>().SetSession(sessions[BulkIndex]);
-		hidStack.Find<VUB::Reliable>().SetSession(sessions[HidIndex]);
+		uartStack.Find<Vub::Reliable>().SetSession(sessions[UartIndex]);
+		cdcStack.Find<Vub::Reliable>().SetSession(sessions[CdcIndex]);
+		bulkStack.Find<Vub::Reliable>().SetSession(sessions[BulkIndex]);
+		hidStack.Find<Vub::Reliable>().SetSession(sessions[HidIndex]);
 		for (std::size_t index = 0; index < StackCount; index++) {
 			records[index].session = sessions[index];
 		}
@@ -418,7 +418,7 @@ namespace DemoVub {
 		// A serial number that fails leaves the device without one; the device still enumerates, so the result is not checked here.
 		static_cast<void>(SetUniqueSerialNumber());
 
-		USBDeviceAdapter::Parameters usbParameters;
+		UsbDeviceAdapter::Parameters usbParameters;
 		usbParameters.endpointCount = EndpointCount;
 		vubStatus.usbResult = static_cast<uint32>(usbDevice.Start(usbParameters));
 

@@ -27,21 +27,21 @@ This application fragment reads an ADC value and updates a PWM output. It assume
 `ATIM::Channel::C1` is the STM32G0/G4 channel spelling. Check your selected port before reusing a channel identifier.
 
 ```cpp
-#include <BSP.h>
-#include <Adapter/Helper/TIM/TIMOutputCompareHelper.h>
+#include <Bsp.h>
+#include <Adapter/Helper/Tim/TimOutputCompareHelper.h>
 #include <Utilities/Data/Colors/Colors.h>
 
 
-// Call only after BSP::adc and BSP::pwmTimer have been configured.
-void UpdateLedFromAdc(TIMOutputCompareHelper<float>& pwm) {
-    Result<uint16> result = BSP::adc.Read<uint16>();
+// Call only after Bsp::adc and Bsp::pwmTimer have been configured.
+void UpdateLedFromAdc(TimOutputCompareHelper<float>& pwm) {
+    Result<uint16> result = Bsp::adc.Read<uint16>();
     if (!result.IsOk()) {
         return;
     }
 
     // Assumes a 12-bit ADC; the PWM helper accepts duty in percent.
     float level = static_cast<float>(result.Value()) / 4095.0f;
-    Colors::GammaProfile gamma = Colors::GammaProfile::sRGB();
+    Colors::GammaProfile gamma = Colors::GammaProfile::sRgb();
     Colors::FRgb corrected = gamma.Apply(Colors::FRgb(level, level, level));
     pwm.SetDuty(corrected.r * 100.0f);
 }
@@ -49,7 +49,7 @@ void UpdateLedFromAdc(TIMOutputCompareHelper<float>& pwm) {
 
 // Run this from an application task after board initialization.
 void RunLedTask() {
-    TIMOutputCompareHelper<float> pwm(BSP::pwmTimer, ATIM::Channel::C1);
+    TimOutputCompareHelper<float> pwm(Bsp::pwmTimer, ATim::Channel::C1);
     pwm.SetFrequencyInfo({ .frequencyHz = 20000.0f, .duty = 0.0f });
     pwm.SetState(true);
     pwm.EnableCounter(true);
@@ -70,7 +70,7 @@ A register is described once with `RegisterDescriptor`. `Read`, `Write` and `Mod
 ```cpp
 #include <Utilities/Data/RegisterMap/BitField.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
-#include <Drivers/Bus/RegisterBus/I2CRegisterBus.h>
+#include <Drivers/Bus/RegisterBus/I2cRegisterBus.h>
 
 
 // A charger over I2C at 0x09. The register is one byte; bit 3 disables charging.
@@ -78,12 +78,12 @@ constexpr auto ChargeControl = RegisterDescriptor<uint8>(0x09, 0x01).ReadWrite()
 constexpr auto ChargeDisable = BitField<1>(ChargeControl, 3);
 
 
-void DisableCharging(I2CRegisterBus<I2CAdapterG4>& bus) {
+void DisableCharging(I2cRegisterBus<I2cAdapterG4>& bus) {
     Modify<ChargeDisable>(bus, true);   // one read, bit 3 set, one write
 }
 ```
 
-Each access is one bus transaction. UART framing, byte-order conversion beyond the descriptor's byte order, and scheduling belong to the application or a protocol driver. For a framed transport, see [VUB](https://veydlin.github.io/VHAL/docs/Common/Protocols/VUB).
+Each access is one bus transaction. UART framing, byte-order conversion beyond the descriptor's byte order, and scheduling belong to the application or a protocol driver. For a framed transport, see [VUB](https://veydlin.github.io/VHAL/docs/Common/Protocols/Vub).
 
 ## Architecture
 
@@ -101,8 +101,8 @@ Application (your code)
                     └── Hardware registers
 ```
 
-- **Adapters** define the API — `UARTAdapter<HandleType>` is a pure interface
-- **Ports** implement the API — `UARTAdapterG0` writes to STM32G0 registers
+- **Adapters** define the API — `UartAdapter<HandleType>` is a pure interface
+- **Ports** implement the API — `UartAdapterG0` writes to STM32G0 registers
 - **BSP** wires pins, clocks, and interrupts — the only non-portable layer
 - **Application** code never touches registers directly
 
@@ -128,8 +128,8 @@ The table lists adapters selected by the current port headers, not a hardware va
 
 Project templates:
 
-- [STM32G0](.demo/STM32G0/README.md): standalone CMake and ARM GCC.
-- [ESP32](.demo/ESP32/README.md): ESP-IDF, with the same Application/task structure as the STM32 example; ESP32-C3 by default.
+- [STM32G0](.demo/STM32G0/Readme.md): standalone CMake and ARM GCC.
+- [ESP32](.demo/ESP32/Readme.md): ESP-IDF, with the same Application/task structure as the STM32 example; ESP32-C3 by default.
 
 For ESP32, follow the ESP-IDF build instructions in its template. For STM32:
 

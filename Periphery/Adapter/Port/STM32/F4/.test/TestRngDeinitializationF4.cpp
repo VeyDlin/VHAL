@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32F4RngSim.h>
-#include <Adapter/Port/STM32/F4/RNGAdapterF4.h>
+#include <Adapter/Port/STM32/F4/RngAdapterF4.h>
 #include <cstdio>
 #include <vector>
 
@@ -48,7 +48,7 @@ void OfferWord(uint32 value) {
 
 
 // Every operation that returns a status, through the contract's wrappers and the port's Read(), as the caller reaches them.
-void ExpectAllOperationsRefused(RNGAdapterF4& rng) {
+void ExpectAllOperationsRefused(RngAdapterF4& rng) {
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
 	EXPECT(rng.Read().IsErr());
@@ -60,9 +60,9 @@ void ExpectAllOperationsRefused(RNGAdapterF4& rng) {
 // The call pulses the RNG's own reset bit, and the other bit of AHB2 keeps its value. The RNG's registers return to reset.
 void TestDeinitializationPulsesOwnResetBitOnly() {
 	ResetShim();
-	RNGAdapterF4 rng(RNG);
+	RngAdapterF4 rng(RNG);
 
-	EXPECT(rng.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT((simRng.CR & RNG_CR_RNGEN) != 0);
 
 	EXPECT(rng.Deinitialization() == ResultStatus::ok);
@@ -76,13 +76,13 @@ void TestDeinitializationPulsesOwnResetBitOnly() {
 // After the call, every operation that returns a status returns noInit. A following SetParameters() brings the RNG back.
 void TestOperationsRefusedUntilSetParameters() {
 	ResetShim();
-	RNGAdapterF4 rng(RNG);
+	RngAdapterF4 rng(RNG);
 
-	EXPECT(rng.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 	EXPECT(rng.Deinitialization() == ResultStatus::ok);
 	ExpectAllOperationsRefused(rng);
 
-	EXPECT(rng.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(rng.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 	OfferWord(0xA5A5A5A5);
 	EXPECT(rng.Read().IsOk());
 	EXPECT(rng.Read().Value() == 0xA5A5A5A5);
@@ -92,8 +92,8 @@ void TestOperationsRefusedUntilSetParameters() {
 // The hooks run in order: the before-hook first, with the RNG still on, then the port's part, then the after-hook.
 void TestHooksRunAroundThePortPart() {
 	ResetShim();
-	RNGAdapterF4 rng(RNG);
-	EXPECT(rng.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+	RngAdapterF4 rng(RNG);
+	EXPECT(rng.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	std::vector<int> order;
 	// The before hook writes two values into one struct, which its lambda captures with the vector: two pointers, which a Callback::Function holds.
@@ -128,8 +128,8 @@ void TestHooksRunAroundThePortPart() {
 // A before-hook that fails changes nothing: the status comes back, the RNG is not reset, and it still returns words.
 void TestFailingBeforeHookChangesNothing() {
 	ResetShim();
-	RNGAdapterF4 rng(RNG);
-	EXPECT(rng.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+	RngAdapterF4 rng(RNG);
+	EXPECT(rng.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 	uint32 crBefore = simRng.CR;
 
 	int afterCount = 0;
@@ -155,8 +155,8 @@ void TestFailingBeforeHookChangesNothing() {
 // When the LL reset returns ERROR, the call returns error, the after-hook does not run, and the RNG still returns words.
 void TestLlErrorLeavesStateAndAfterHookAlone() {
 	ResetShim();
-	RNGAdapterF4 rng(RNG);
-	EXPECT(rng.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+	RngAdapterF4 rng(RNG);
+	EXPECT(rng.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	int afterCount = 0;
 	rng.afterPeripheryDeinitialization = [&afterCount]() -> ResultStatus {
@@ -179,13 +179,13 @@ void TestLlErrorLeavesStateAndAfterHookAlone() {
 void TestDestructorTurnsOwnPeripheryOff() {
 	ResetShim();
 	{
-		RNGAdapterF4 neverInitialized(RNG);
+		RngAdapterF4 neverInitialized(RNG);
 	}
 	EXPECT(simRngDeInitCalls.empty());
 
 	{
-		RNGAdapterF4 initialized(RNG);
-		EXPECT(initialized.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+		RngAdapterF4 initialized(RNG);
+		EXPECT(initialized.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 	}
 	EXPECT(simRngDeInitCalls.size() == 1);
 	EXPECT(simRngDeInitCalls.size() == 1 && simRngDeInitCalls[0] == RNG);
@@ -193,8 +193,8 @@ void TestDestructorTurnsOwnPeripheryOff() {
 
 	simRngDeInitCalls.clear();
 	{
-		RNGAdapterF4 deinitialized(RNG);
-		EXPECT(deinitialized.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
+		RngAdapterF4 deinitialized(RNG);
+		EXPECT(deinitialized.SetParameters(RngAdapterF4::Parameters{}) == ResultStatus::ok);
 		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
 		simRngDeInitCalls.clear();
 	}

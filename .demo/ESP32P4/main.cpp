@@ -2,6 +2,6 @@
 
 
 extern "C" void app_main() {
-	BSP::Init();
+	Bsp::Init();
 	Application::Init();
 }

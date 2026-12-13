@@ -4,8 +4,8 @@
 #include "ScriptedLink.h"
 #include <Protocols/Modbus/ModbusClient.h>
 #include <Protocols/Modbus/ModbusServer.h>
-#include <Protocols/Modbus/RTU/RtuFramer.h>
-#include <Protocols/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/Rtu/RtuFramer.h>
+#include <Protocols/Modbus/Rtu/RtuTransport.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>

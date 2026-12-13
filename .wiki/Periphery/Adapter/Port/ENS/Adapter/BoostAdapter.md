@@ -46,14 +46,14 @@ struct Parameters {
 ## BSP Configuration Example
 
 ```cpp
-// BSP.h
-class BSP {
+// Bsp.h
+class Bsp {
 public:
     static ABoost boost;
 };
 
-// BSP.cpp
-ABoost BSP::boost = { CMSDK_ANAC };
+// Bsp.cpp
+ABoost Bsp::boost = { CMSDK_ANAC };
 ```
 
 ## Deinitialization on ENS 001
@@ -63,15 +63,15 @@ ABoost BSP::boost = { CMSDK_ANAC };
 ## Usage Example
 
 ```cpp
-BSP::boost.SetParameters({
+Bsp::boost.SetParameters({
     .voltage = ABoost::VoltageSelect::V26,
     .externalMode = false
 });
 
-BSP::boost.Enable();
+Bsp::boost.Enable();
 
 // Later...
-if (BSP::boost.IsEnabled()) {
-    BSP::boost.Standby(true); // Enter low-power mode
+if (Bsp::boost.IsEnabled()) {
+    Bsp::boost.Standby(true); // Enter low-power mode
 }
 ```

@@ -2,7 +2,7 @@
 
 
 int main(void) {
-	ResultStatus consoleStatus = BSP::Init();
+	ResultStatus consoleStatus = Bsp::Init();
 	Application::Run(consoleStatus);
 	return 0;
 }

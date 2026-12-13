@@ -14,7 +14,7 @@
 //   burstMode    = true (carrier is always present in IFT)
 
 
-namespace StimModes::IFT {
+namespace StimModes::Ift {
 
 // IFT for pain relief
 // Beat frequency 80-120 Hz — gate control mechanism

@@ -1,16 +1,16 @@
 #pragma once
 #include "SizeLink.h"
-#include <Adapter/BLEAdapter.h>
+#include <Adapter/BleAdapter.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
 #include <span>
 
-// The BLE adapter of the BLE size programs: the virtuals of BLEAdapter with nothing behind them, so the BLE link of the bootloader is in the
+// The BLE adapter of the BLE size programs: the virtuals of BleAdapter with nothing behind them, so the BLE link of the bootloader is in the
 // program. Notify keeps the value of the characteristic in the output buffer, as the packet link does, so the write is not folded away.
 // Nothing is connected: the programs measure the code, not a radio.
-class SizeBleAdapter : public BLEAdapter {
+class SizeBleAdapter : public BleAdapter {
 public:
 	ResultStatus Stop() override {
 		return ResultStatus::ok;

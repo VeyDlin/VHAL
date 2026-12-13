@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the G4 FDCAN for the host tests (RM0440 section 44). It has the FDCAN_GlobalTypeDef fields, the CMSIS bit
-// positions, the RCC clock bit and the message RAM that CANAdapterG4.h reaches, and nothing else. Two behaviours are modelled:
+// positions, the RCC clock bit and the message RAM that CanAdapterG4.h reaches, and nothing else. Two behaviours are modelled:
 //   - the registers hold the value written, so the adapter's handshakes complete: INIT and CCE are read back as written, the
 //     clock stop acknowledge (CSA) stays clear, and the Tx FIFO reads as empty (TFFL = 3) until a test changes it;
 //   - the message RAM is three instance blocks of 0x350 bytes in one host array. SRAMCAN_BASE is its address, and FDCAN1 and

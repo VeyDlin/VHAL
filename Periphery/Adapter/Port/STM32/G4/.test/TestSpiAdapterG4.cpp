@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4SpiSim.h>
-#include <Adapter/Port/STM32/G4/SPIAdapterG4.h>
+#include <Adapter/Port/STM32/G4/SpiAdapterG4.h>
 #include <cstdio>
 #include <vector>
 
@@ -37,9 +37,9 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 
 
 // The state is readable by a test only through this probe, as the adapter keeps it protected.
-class SpiStateProbe: public SPIAdapterG4 {
+class SpiStateProbe: public SpiAdapterG4 {
 public:
-	SpiStateProbe(SPI_TypeDef *spi): SPIAdapterG4(spi) { }
+	SpiStateProbe(SPI_TypeDef *spi): SpiAdapterG4(spi) { }
 
 	PeripheryState State() const {
 		return peripheryState;
@@ -59,8 +59,8 @@ void ResetSimulation() {
 }
 
 
-SPIAdapterG4::Parameters DefaultParameters() {
-	return SPIAdapterG4::Parameters();
+SpiAdapterG4::Parameters DefaultParameters() {
+	return SpiAdapterG4::Parameters();
 }
 
 
@@ -115,7 +115,7 @@ void TestOperationsRefuseThenWorkAfterSetParameters() {
 	EXPECT(spi.Deinitialization() == ResultStatus::ok);
 
 	EXPECT(spi.Write(static_cast<uint8>(0x55)) == ResultStatus::noInit);
-	EXPECT(spi.SetDataWidth(SPIAdapterG4::DataWidth::Bits16) == ResultStatus::noInit);
+	EXPECT(spi.SetDataWidth(SpiAdapterG4::DataWidth::Bits16) == ResultStatus::noInit);
 	EXPECT(spi.SetClock(1000000).IsErr());
 	EXPECT(spi.SetClock(1000000).Error() == ResultStatus::noInit);
 	EXPECT(simSpi1.CR1 == 0);
@@ -218,7 +218,7 @@ void TestAsyncSixteenBitItemCountIsCountedInBytes() {
 void TestDestructorResetsOnlyInitializedInstance() {
 	ResetSimulation();
 	{
-		SPIAdapterG4 spi(SPI1);
+		SpiAdapterG4 spi(SPI1);
 		EXPECT(!spi.SetParameters(DefaultParameters()).IsErr());
 		simSpiDeInitCalls.clear();
 	}
@@ -227,7 +227,7 @@ void TestDestructorResetsOnlyInitializedInstance() {
 
 	simSpiDeInitCalls.clear();
 	{
-		SPIAdapterG4 never(SPI2);
+		SpiAdapterG4 never(SPI2);
 	}
 	EXPECT(simSpiDeInitCalls.empty());
 }
