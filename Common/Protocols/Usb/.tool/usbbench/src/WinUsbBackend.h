@@ -11,12 +11,13 @@
 
 #include "UsbBackend.h"
 
-// Native WinUSB backend. SetupAPI finds the device by BenchProtocol::InterfaceGuid, WinUSB moves the data with
+// Native WinUSB backend. SetupAPI finds the device by the identity's interface GUID, WinUSB moves the data with
 // overlapped requests, and several requests are in flight per direction.
 class WinUsbBackend : public IUsbBackend {
 private:
 	HANDLE deviceHandle = INVALID_HANDLE_VALUE;
 	WINUSB_INTERFACE_HANDLE interfaceHandle = nullptr;
+	UsbDeviceIdentity openedIdentity {};
 
 
 public:
@@ -29,10 +30,10 @@ public:
 	~WinUsbBackend() override;
 
 
-	bool Enumerate(std::vector<UsbDeviceInfo>& devices, std::string& error) override;
+	bool Enumerate(std::vector<UsbDeviceInfo>& devices, const UsbDeviceIdentity& identity, std::string& error) override;
 
 
-	bool Open(const std::string& serial, std::string& error) override;
+	bool Open(const std::string& serial, const UsbDeviceIdentity& identity, std::string& error) override;
 
 
 	void Close() override;
@@ -42,14 +43,18 @@ public:
 
 
 	bool ControlIn(
-		BenchProtocol::Request request,
+		std::uint8_t request,
 		std::uint16_t value,
 		std::span<std::uint8_t> data,
 		std::size_t& received,
 		std::string& error) override;
 
 
-	bool ControlOut(BenchProtocol::Request request, std::uint16_t value, std::string& error) override;
+	bool ControlOut(
+		std::uint8_t request,
+		std::uint16_t value,
+		std::span<const std::uint8_t> data,
+		std::string& error) override;
 
 
 	bool DrainBulkIn(std::string& error) override;

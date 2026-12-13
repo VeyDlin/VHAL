@@ -15,6 +15,7 @@ class LibUsbBackend : public IUsbBackend {
 private:
 	libusb_context* context = nullptr;
 	libusb_device_handle* handle = nullptr;
+	UsbDeviceIdentity openedIdentity {};
 
 
 public:
@@ -27,10 +28,10 @@ public:
 	~LibUsbBackend() override;
 
 
-	bool Enumerate(std::vector<UsbDeviceInfo>& devices, std::string& error) override;
+	bool Enumerate(std::vector<UsbDeviceInfo>& devices, const UsbDeviceIdentity& identity, std::string& error) override;
 
 
-	bool Open(const std::string& serial, std::string& error) override;
+	bool Open(const std::string& serial, const UsbDeviceIdentity& identity, std::string& error) override;
 
 
 	void Close() override;
@@ -40,14 +41,18 @@ public:
 
 
 	bool ControlIn(
-		BenchProtocol::Request request,
+		std::uint8_t request,
 		std::uint16_t value,
 		std::span<std::uint8_t> data,
 		std::size_t& received,
 		std::string& error) override;
 
 
-	bool ControlOut(BenchProtocol::Request request, std::uint16_t value, std::string& error) override;
+	bool ControlOut(
+		std::uint8_t request,
+		std::uint16_t value,
+		std::span<const std::uint8_t> data,
+		std::string& error) override;
 
 
 	bool DrainBulkIn(std::string& error) override;

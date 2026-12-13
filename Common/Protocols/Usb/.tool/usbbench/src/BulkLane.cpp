@@ -68,13 +68,26 @@ void BulkLane::VerifyCompleted() {
 
 		std::size_t length = slotLength[slot];
 		if (direction == BulkDirection::In) {
-			CheckPattern(storage.data() + slot * transferSize, length);
+			if (consumer != nullptr) {
+				consumer(consumerContext, storage.data() + slot * transferSize, length);
+			} else {
+				CheckPattern(storage.data() + slot * transferSize, length);
+			}
 		}
 
 		verifiedBytes += length;
 		slotDone[slot] = false;
 		verifySequence++;
 	}
+}
+
+
+void BulkLane::SetConsumer(
+	void (*newConsumer)(void* context, const std::uint8_t* data, std::size_t length),
+	void* newContext)
+{
+	consumer = newConsumer;
+	consumerContext = newContext;
 }
 
 

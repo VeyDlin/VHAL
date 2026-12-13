@@ -8,6 +8,8 @@ vhal_test(
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Common/Drivers/Memory/Nor/.test"
+    "${VHAL_ROOT}/Common/Utilities/Database/RecordLog/.tool/common"
+    "${VHAL_ROOT}/Common/Utilities/Database/RecordLog/.tool/logdump/src"
     "${VHAL_ROOT}/Periphery"
   OPTIONS
     -Wconversion)
@@ -15,10 +17,17 @@ vhal_test(
 vhal_headers(
   ../Format.h
   ../Log.h
+  ../.tool/common/LogDownloadProtocol.h
+  ../.tool/common/SensorRecord.h
+  ../.tool/logdump/src/LogImage.h
+  ../.tool/logdump/src/Progress.h
+  ../.tool/logdump/src/StreamSync.h
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Common/Drivers/Memory/Nor/.test"
+    "${VHAL_ROOT}/Common/Utilities/Database/RecordLog/.tool/common"
+    "${VHAL_ROOT}/Common/Utilities/Database/RecordLog/.tool/logdump/src"
     "${VHAL_ROOT}/Periphery"
   OPTIONS
     -Wconversion)

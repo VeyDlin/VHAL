@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "BenchDevice.h"
 #include "DeviceSelection.h"
 #include "UsbBackend.h"
 
@@ -158,7 +159,7 @@ void CheckSerialCase() {
 void CheckOpenFailureText() {
 	OpenFailures absent;
 	absent.serial = "0A1B2C";
-	std::string text = OpenFailureText(absent);
+	std::string text = OpenFailureText(absent, BenchIdentity());
 	Expect(text.find("0A1B2C") != std::string::npos && text.find("not attached") != std::string::npos, "no board matched and all were read says not attached");
 	Expect(text.find("cannot tell") == std::string::npos, "an absent serial is not reported as unknown");
 
@@ -167,13 +168,13 @@ void CheckOpenFailureText() {
 	matched.matchError = "cannot claim interface 0: access denied";
 	matched.readError = "cannot open the benchmark device: busy";
 	matched.unreadable = 1;
-	Expect(OpenFailureText(matched) == "cannot claim interface 0: access denied", "a matching board that failed reports its own error");
+	Expect(OpenFailureText(matched, BenchIdentity()) =="cannot claim interface 0: access denied", "a matching board that failed reports its own error");
 
 	OpenFailures unread;
 	unread.serial = "0A1B2C";
 	unread.readError = "cannot open the benchmark device: busy";
 	unread.unreadable = 2;
-	text = OpenFailureText(unread);
+	text = OpenFailureText(unread, BenchIdentity());
 	Expect(text.find("cannot tell") != std::string::npos, "a board that could not be read keeps the open error");
 	Expect(text.find("2 benchmark device(s)") != std::string::npos, "the message counts the unreadable boards");
 	Expect(text.find("busy") != std::string::npos, "the message says why the board could not be read");
@@ -181,10 +182,10 @@ void CheckOpenFailureText() {
 
 	OpenFailures anyBoard;
 	anyBoard.readError = "cannot open the benchmark device: busy";
-	Expect(OpenFailureText(anyBoard) == "cannot open the benchmark device: busy", "without a serial the open error is reported");
+	Expect(OpenFailureText(anyBoard, BenchIdentity()) =="cannot open the benchmark device: busy", "without a serial the open error is reported");
 
 	OpenFailures nothing;
-	Expect(OpenFailureText(nothing) == NoDeviceMessage(), "without a serial and no error the device is not attached");
+	Expect(OpenFailureText(nothing, BenchIdentity()) == NoDeviceMessage(),"without a serial and no error the device is not attached");
 }
 
 

@@ -14,7 +14,10 @@ constexpr uint8 railEnablePin = 13;
 // The time the rail needs after it is switched on. The module's flash is not used before it has passed.
 constexpr uint32 railSettleMs = 10;
 
-#if defined(VHAL_BENCH_USB)
+// The result of the last Init(). Application reads it through GetInitStatus() and stops when it is not ok.
+ResultStatus initStatus = ResultStatus::noInit;
+
+#if defined(VHAL_BENCH_USB) || defined(VHAL_LOG_DOWNLOAD)
 // The interrupt priorities of the USB device (USBD) and of the POWER events of the supply (POWER_CLOCK). Zero is the most urgent. The
 // USB interrupt is served first; the supply events are rare.
 constexpr uint32 usbInterruptPriority = 2;
@@ -31,7 +34,7 @@ constexpr uint8 usbEndpointCount = 4;
 GpioAdapterNRF52 Bsp::flashChipSelect(flashChipSelectPin);
 SpiAdapterNRF52 Bsp::flashSpi(NRF_SPIM3, SpiAdapterNRF52::Pins{ .sck = flashSckPin, .mosi = flashMosiPin, .miso = flashMisoPin });
 GpioAdapterNRF52 Bsp::railEnable(railEnablePin);
-#if defined(VHAL_BENCH_USB)
+#if defined(VHAL_BENCH_USB) || defined(VHAL_LOG_DOWNLOAD)
 AUsb Bsp::usbAdapter;
 #endif
 
@@ -43,11 +46,17 @@ ResultStatus Bsp::Init() {
 	railEnable.Set();
 	System::DelayMs(railSettleMs);
 
-	return ResultStatus::ok;
+	initStatus = ResultStatus::ok;
+	return initStatus;
 }
 
 
-#if defined(VHAL_BENCH_USB)
+ResultStatus Bsp::GetInitStatus() {
+	return initStatus;
+}
+
+
+#if defined(VHAL_BENCH_USB) || defined(VHAL_LOG_DOWNLOAD)
 ResultStatus Bsp::InitUsb() {
 	NVIC_SetPriority(USBD_IRQn, usbInterruptPriority);
 	NVIC_SetPriority(POWER_CLOCK_IRQn, powerClockInterruptPriority);

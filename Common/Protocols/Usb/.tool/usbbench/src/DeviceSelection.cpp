@@ -99,25 +99,50 @@ bool SameSerial(const std::string& first, const std::string& second) {
 }
 
 
-std::string OpenFailureText(const OpenFailures& failures) {
+std::string DeviceNotAttachedMessage(const UsbDeviceIdentity& identity, const std::string& serial) {
+	std::string text;
+	if (serial.empty()) {
+		AppendFormat(
+			text,
+			"%s %04X:%04X (interface %u) is not attached. Connect the board and try again.",
+			identity.deviceName,
+			static_cast<unsigned int>(identity.vendorId),
+			static_cast<unsigned int>(identity.productId),
+			static_cast<unsigned int>(identity.interfaceNumber));
+		return text;
+	}
+
+	AppendFormat(
+		text,
+		"%s with serial '%s' (%04X:%04X) is not attached. Connect the board and try again.",
+		identity.deviceName,
+		serial.c_str(),
+		static_cast<unsigned int>(identity.vendorId),
+		static_cast<unsigned int>(identity.productId));
+	return text;
+}
+
+
+std::string OpenFailureText(const OpenFailures& failures, const UsbDeviceIdentity& identity) {
 	if (!failures.matchError.empty()) {
 		return failures.matchError;
 	}
 
 	if (failures.serial.empty()) {
-		return failures.readError.empty() ? NoDeviceMessage() : failures.readError;
+		return failures.readError.empty() ? DeviceNotAttachedMessage(identity, std::string()) : failures.readError;
 	}
 
 	if (failures.unreadable > 0) {
 		std::string text;
 		AppendFormat(
 			text,
-			"cannot tell whether serial '%s' is attached: %u benchmark device(s) could not be read (%s)",
+			"cannot tell whether serial '%s' is attached: %u %s device(s) could not be read (%s)",
 			failures.serial.c_str(),
 			static_cast<unsigned int>(failures.unreadable),
+			identity.deviceName,
 			failures.readError.c_str());
 		return text;
 	}
 
-	return NoDeviceMessage(failures.serial);
+	return DeviceNotAttachedMessage(identity, failures.serial);
 }

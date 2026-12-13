@@ -46,6 +46,7 @@ vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoNor
     INCLUDES
         Bsp
@@ -64,6 +65,9 @@ set_target_properties(${PROJECT_NAME} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SO
 # folder and the bench includes them from there.
 get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/Usb/.tool/common" ABSOLUTE)
 
+# The record log's shared headers: the SensorRecord of the log demos and the LogDownloadProtocol of the log download. The PC tool includes them too.
+get_filename_component(RECORD_LOG_TOOL_COMMON_DIR "${VHAL_DIR}/Common/Utilities/Database/RecordLog/.tool/common" ABSOLUTE)
+
 # The SPIM3 clock of the flash in the bench: 8 MHz by default. 16 and 32 MHz rely on the errata 198 workaround of SpiAdapterNRF52.h.
 set(VHAL_BENCH_SPIM_MHZ 8 CACHE STRING "SPIM3 clock of the USB bench in MHz: 8, 16 or 32")
 set_property(CACHE VHAL_BENCH_SPIM_MHZ PROPERTY STRINGS 8 16 32)
@@ -77,6 +81,7 @@ vhal_target(NRF52840UsbBench
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoUsbBench
     INCLUDES
         Bsp
@@ -125,10 +130,12 @@ vhal_target(NRF52840RecordLog
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoRecordLog
     INCLUDES
         Bsp
         Application
+        ${RECORD_LOG_TOOL_COMMON_DIR}
 )
 
 # VHAL_RECORD_LOG selects the record log in main.cpp. The options above are the macros of the demo.
@@ -143,3 +150,29 @@ target_compile_definitions(NRF52840RecordLog PRIVATE
 target_link_options(NRF52840RecordLog PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840RecordLog PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- Log download ---
+# The record log of SensorRecord over the 15 MB region of the flash, with a vendor bulk device that fills it and streams the raw region to the
+# logdump PC tool. The identities (DemoProducts.h) and the requests (LogDownloadProtocol.h) are shared with the tool. The flash runs at 32 MHz.
+# The image is NRF52840LogDownload.elf, .hex and .bin in the build folder.
+vhal_target(NRF52840LogDownload
+    SOURCES
+        main.cpp
+        Bsp
+        Application/Application.cpp
+        Application/DemoLogDownload
+    INCLUDES
+        Bsp
+        Application
+        ${TOOL_COMMON_DIR}
+        ${RECORD_LOG_TOOL_COMMON_DIR}
+)
+
+# VHAL_LOG_DOWNLOAD selects the log download in Application.cpp.
+target_compile_definitions(NRF52840LogDownload PRIVATE
+    VHAL_LOG_DOWNLOAD
+)
+
+target_link_options(NRF52840LogDownload PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840LogDownload PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)

@@ -1,0 +1,12 @@
+#pragma once
+#include <Bsp.h>
+
+
+// The application of the nRF52840 demos. The demo is chosen at build time by the target's macro: VHAL_BENCH_USB runs the USB bench,
+// VHAL_RECORD_LOG the record log, VHAL_LOG_DOWNLOAD the log download, and the NOR test runs otherwise.
+class Application {
+public:
+	// Runs the demo. Called once from main, after Bsp::Init(). When the BSP did not start, it stops in a loop, as the board has no
+	// console to report on. Otherwise the demo runs and the board then idles.
+	static void Init();
+};
