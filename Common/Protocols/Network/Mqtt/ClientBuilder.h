@@ -31,6 +31,9 @@ inline constexpr std::size_t MinimumConnectPacketSize = 2U + ConnectVariableHead
 // left free for a SUBSCRIBE or an UNSUBSCRIBE while the table is full.
 inline constexpr std::size_t MaximumInFlightEntries = 65534U;
 
+// The largest number of Topic Aliases in one direction (MQTT 5.0 section 3.1.2.11.5): the Topic Alias Maximum is a Two Byte Integer.
+inline constexpr std::size_t MaximumTopicAliasCount = 65535U;
+
 
 // The numbers that the client is built with. A module that a later part adds is a flag here, set by its builder method, and read by the
 // client with if constexpr.
@@ -67,6 +70,13 @@ struct ClientSettings {
 
 	// The size, in bytes, of the buffer that keeps the Client Identifier which the server assigns (MQTT 5.0 section 3.2.2.3.7). It is used under 5.0 only.
 	std::size_t assignedIdentifierLength = 64U;
+
+	// The Topic Alias tables of MQTT 5.0 (TopicAliases() in the builder). The inbound count is the number of the server's aliases that the client
+	// accepts, and it is sent as Topic Alias Maximum. The outbound count is the number of aliases the client may send. Both are 0 when the tables
+	// are not built, and maxTopicLength is the longest topic that a table entry keeps, in bytes.
+	uint16 topicAliasInbound = 0U;
+	uint16 topicAliasOutbound = 0U;
+	std::size_t topicAliasMaxTopicLength = 64U;
 };
 
 
@@ -205,6 +215,25 @@ public:
 	}
 
 
+	// The Topic Alias tables of MQTT 5.0 (sections 3.3.2.3.4 and 3.1.2.11.5). The inbound count is the number of aliases that the server may send to
+	// this client, from 0 to 65535, and it is sent as the Topic Alias Maximum of CONNECT. The outbound count is the number of aliases this client may
+	// send, from 0 to 65535, and the server's Topic Alias Maximum caps it at run time. At least one count is above 0. maxTopicLength is the longest topic
+	// a table entry keeps, from 1 to 65535 bytes: a longer topic is sent without an alias (outbound), and refused (inbound). Only Version5() may use
+	// it, which Check() enforces, since the builder is order-free. The tables cost nothing in a client that does not build them.
+	constexpr ClientBuilder TopicAliases(std::size_t inbound, std::size_t outbound, std::size_t maxTopicLength = 64U) const {
+		Require<"MQTT: TopicAliases() needs an inbound count from 0 to 65535">(inbound <= MaximumTopicAliasCount);
+		Require<"MQTT: TopicAliases() needs an outbound count from 0 to 65535">(outbound <= MaximumTopicAliasCount);
+		Require<"MQTT: TopicAliases() needs at least one of the inbound and outbound counts above 0">(inbound > 0U || outbound > 0U);
+		Require<"MQTT: TopicAliases() needs a maxTopicLength from 1 to 65535 bytes, the longest UTF-8 string of the protocol">(
+			maxTopicLength >= 1U && maxTopicLength <= static_cast<std::size_t>(MaxStringBytes));
+		ClientBuilder next = *this;
+		next.settings.topicAliasInbound = static_cast<uint16>(inbound);
+		next.settings.topicAliasOutbound = static_cast<uint16>(outbound);
+		next.settings.topicAliasMaxTopicLength = maxTopicLength;
+		return next;
+	}
+
+
 	// The clock: a function that returns milliseconds as uint32. The client takes wrap-safe differences of its values (Ticks.h). Required.
 	template <uint32 (*Fn)()>
 	constexpr ClientBuilder<TransportKind, Fn, SessionStoreKind> Clock() const {
@@ -229,6 +258,9 @@ public:
 			Require<"MQTT: Version5() needs a session store with AddOutboundWithProperties(entry, block): see Mqtt::ClientSessionStoreVersion5 in ClientSessionStore.h">(
 				settings.protocolVersion != ProtocolVersion::Version5 || Mqtt::ClientSessionStoreVersion5<SessionStoreKind>);
 		}
+
+		Require<"MQTT: TopicAliases() needs Version5(): the topic aliases are an MQTT 5.0 feature">(
+			(settings.topicAliasInbound == 0U && settings.topicAliasOutbound == 0U) || settings.protocolVersion == ProtocolVersion::Version5);
 		return true;
 	}
 };

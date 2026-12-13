@@ -402,6 +402,34 @@ struct PublishPacket {
 	}
 
 
+	// The Topic Alias of a PUBLISH body, read before Decode refuses it, so that a receiver can answer an alias of 0 or above its maximum with DISCONNECT
+	// 0x94 (MQTT 5.0 section 3.3.4, the rule of Topic Alias 0 and above the maximum), and not with the 0x82 that Decode gives a zero alias. It reads the
+	// Topic Name, the Packet Identifier and the properties as Decode does, and returns nothing when they do not read: Decode then refuses the body.
+	static std::optional<uint16> ReadTopicAlias(uint8 flags, std::span<const uint8> body) {
+		Reader reader{ body };
+		Result<std::string_view> topicName = reader.ReadString();
+		if (topicName.IsErr()) {
+			return std::nullopt;
+		}
+
+		uint8 qualityValue = static_cast<uint8>((flags & PublishQosMask) >> PublishQosShift);
+		if (qualityValue != 0U) {
+			Result<uint16> identifier = reader.ReadTwoByteInteger();
+			if (identifier.IsErr()) {
+				return std::nullopt;
+			}
+		}
+
+		Result<PropertyReader> properties = PropertyReader::Read(PacketBit(PacketType::Publish), reader);
+		if (properties.IsErr()) {
+			return std::nullopt;
+		}
+
+		PropertyReader readProperties = properties.Value();
+		return readProperties.FindTwoByteInteger(PropertyIdentifier::TopicAlias);
+	}
+
+
 private:
 	// The fields that the spec does not allow are refused here, before anything is written, with invalidData.
 	ResultStatus CheckFields() const {

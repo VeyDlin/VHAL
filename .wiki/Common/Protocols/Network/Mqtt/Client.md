@@ -837,6 +837,7 @@ void RunSensor(ReconnectClient& client) {
 |------|---------|------|
 | `.Version5()` | MQTT 3.1.1 | The protocol level 5, and the 5.0 packets for every packet that the client sends and reads (MQTT 5.0 section 3.1). |
 | `.AssignedIdentifierLength(bytes)` | 64 | The buffer of the Client Identifier that the server assigns (section 3.2.2.3.7), from 1 to 65535 bytes. It has no effect on a 3.1.1 client. |
+| `.TopicAliases(inbound, outbound, maxTopicLength)` | off | The topic aliases of section 3.3.2.3.4, with `inbound` aliases that the server may send and `outbound` that the client sends, each entry up to `maxTopicLength` bytes (default 64). See [Topic Aliases](#topic-aliases). |
 
 ### Connect and Will Properties
 
@@ -849,7 +850,7 @@ The properties of CONNECT are in `ConnectOptions::properties`, which exists only
 | `properties.requestResponseInformation` | `false` | The Request Response Information. `true` is sent. |
 | `properties.userProperties` | empty | The user properties of CONNECT, as a span of name and value pairs. |
 
-The Receive Maximum is the size of the inbound QoS 2 table, or the outbound in-flight count when the client builds QoS 1 without QoS 2. It is not sent when QoS is not built. The Maximum Packet Size is the client's `MaxPacketSize`. The Topic Alias Maximum is not sent, since the client has no topic aliases.
+The Receive Maximum is the size of the inbound QoS 2 table, or the outbound in-flight count when the client builds QoS 1 without QoS 2. It is not sent when QoS is not built. The Maximum Packet Size is the client's `MaxPacketSize`. The Topic Alias Maximum is sent as the `inbound` count of `TopicAliases()`, and it is omitted when that count is 0 or the module is off.
 
 The Will of a 5.0 client has the properties of section 3.1.3.2 in its `properties` member: `willDelayInterval`, `payloadFormatIndicator`, `messageExpiryInterval`, `contentType`, `responseTopic`, `correlationData`, and `userPropertyPairs`. The optional ones are left out when they are not set.
 
@@ -863,7 +864,7 @@ The Will of a 5.0 client has the properties of section 3.1.3.2 in its `propertie
 | `maximumQualityOfService` | `ExactlyOnce` | A PUBLISH above it returns `notSupported` and is not sent (MQTT-3.2.2-11). |
 | `retainAvailable` | `true` | A PUBLISH with retain returns `notSupported` when it is `false` (MQTT-3.2.2-14). |
 | `maximumPacketSize` | none | A packet larger than it returns `bufferOverflow` and is not sent (MQTT-3.2.2-15). |
-| `topicAliasMaximum` | 0 | Reported only, since the client sends no topic aliases. |
+| `topicAliasMaximum` | 0 | The usable outbound aliases are the smaller of `outbound` and this value. 0 means the client sends no aliases (see [Topic Aliases](#topic-aliases)). |
 | `wildcardSubscriptionAvailable` | `true` | A SUBSCRIBE with a wildcard returns `notSupported` and is not sent. |
 | `sharedSubscriptionAvailable` | `true` | A SUBSCRIBE of a shared subscription returns `notSupported` and is not sent. |
 | `subscriptionIdentifiersAvailable` | `true` | A SUBSCRIBE with a Subscription Identifier returns `notSupported` and is not sent (MQTT 5.0 section 3.2.2.3.12). |
@@ -924,7 +925,7 @@ The Session Expiry Interval that the server gives in its CONNACK is not read. Th
 | `correlationData` | Correlation Data (section 3.3.2.3.6) | More than 65535 bytes, with `outOfRange` |
 | `userProperties` | User Property pairs, in their order (section 3.3.2.3.7) | A pair that is not valid UTF-8, with `invalidParameter` |
 
-The server's Maximum QoS and Retain Available are checked first, as before, and the properties are checked before the packet identifier is taken. A refused PUBLISH sends and stores nothing, and the next packet identifier is the same as before. The client sends no Topic Alias and no Subscription Identifier, since a PUBLISH of a client must not carry one (MQTT-3.3.4-6).
+The server's Maximum QoS and Retain Available are checked first, as before, and the properties are checked before the packet identifier is taken. A refused PUBLISH sends and stores nothing, and the next packet identifier is the same as before. The client sends no Subscription Identifier, since a PUBLISH of a client must not carry one (MQTT-3.3.4-6). It sends a Topic Alias only when `TopicAliases()` gives it outbound aliases (see [Topic Aliases](#topic-aliases)).
 
 A PUBLISH at QoS 0, 1 or 2 is written head first and then its payload, as it is in MQTT 3.1.1. Only the head (the fixed header, the topic, the packet identifier and the property block) must fit in `MaxPacketSize`, so the payload may be larger than the buffer. The whole packet must fit in the server's Maximum Packet Size, and a PUBLISH that does not returns `bufferOverflow` before anything is sent.
 
@@ -972,6 +973,81 @@ A resend writes the head again from the stored property block, then the stored p
 - A code of 0x80 or above (0x80 Unspecified error, and the other failure codes) keeps the subscription, since the server may still hold it. `Unsubscribe` returns `nack`, and `GetLastReasonCode()` returns the code. A later `Subscribe` to the same filter uses the same slot.
 
 An UNSUBACK whose number of codes does not match the filter is a Protocol Error, and the connection closes.
+
+### Topic Aliases
+
+A topic alias is a 2-byte number that stands for a topic name in the connection, so a PUBLISH can send the alias with an empty topic (MQTT 5.0 section 3.3.2.3.4). `TopicAliases(inbound, outbound, maxTopicLength)` builds the alias tables. It is off by default, and a client built without it keeps no table and sends no alias.
+
+- `inbound` is the number of aliases that the server may send. It is the Topic Alias Maximum of the CONNECT. A value of 0 leaves the property out.
+- `outbound` is the number of aliases that the client may send. The client uses `min(outbound, the server's Topic Alias Maximum)`, and a server that sends no maximum, or 0, gets no aliases.
+- `maxTopicLength` is the longest topic that an alias can hold, in bytes, from 1 to 65535. Each table entry keeps that many bytes, and the tables take RAM in proportion to `inbound + outbound` and `maxTopicLength`. The size rows in the README give the measured cost.
+
+`TopicAliases()` needs at least one of the two counts above 0, and it needs `Version5()`. Otherwise the client does not compile, with a message that names the call.
+
+The tables are cleared on each connection (MQTT-3.3.2-7), so an alias of one connection is unknown on the next.
+
+**Inbound.** A PUBLISH with a topic and an alias sets the alias to that topic, and the handler's `Message::topic` is the topic. A PUBLISH with an empty topic and a known alias is delivered with the topic of the alias. The client refuses the following:
+
+| Case | Action |
+|------|--------|
+| An alias of 0, or an alias above the `inbound` count | DISCONNECT 0x94 (Topic Alias invalid), and the connection closes. The Connect or Poll returns `invalidParameter`. |
+| An empty topic with an alias that has no topic yet | DISCONNECT 0x82 (Protocol Error), and the connection closes (section 3.3.4). The Poll returns `protocolError`. |
+| A topic longer than `maxTopicLength` with an alias | DISCONNECT 0x97 (Quota exceeded), and the connection closes. The Poll returns `outOfRange`. The topic does not fit the entry, and the client does not keep part of it. |
+
+The client sends 0x97 for the last case, as the reason-code table of section 2.4 defines it: "An implementation or administrative imposed limit has been exceeded", which the table lists for the "Client or Server". It is not 0x95, since the table defines 0x95 as a packet larger than the Maximum Packet Size, and this is a topic longer than the table's entries, a limit of the client. It is not 0x82, which is for a packet that breaks the protocol.
+
+A client built without `TopicAliases()` sends no Topic Alias Maximum, so any Topic Alias from the server is a Protocol Error: the client answers DISCONNECT 0x94 (section 3.3.4, rule 1), and it closes, even for an alias of 0.
+
+**Outbound.** The automatic policy chooses the alias of each PUBLISH:
+
+1. A topic that is in the table is sent with its alias and an empty topic, and the entry is used again, so it is the most recently used.
+2. A topic that is not in the table takes a free alias, and the topic and the alias go out together. The PUBLISH defines the alias.
+3. When the table is full, the least recently used alias is redefined with the new topic (section 3.3.2.3.4 allows the redefinition).
+4. A topic that is empty, or longer than `maxTopicLength`, is sent in full with no alias, and it takes no entry.
+
+The client has no per-PUBLISH override: every PUBLISH of a topic in the table is sent with its alias, so a caller that needs the full topic on one PUBLISH uses a client built without `TopicAliases()`.
+
+**Resend.** A QoS 1 or QoS 2 PUBLISH that a reconnect resends is sent with the full topic and no alias, since the alias table is empty on the new connection. The first PUBLISH of a topic after the reconnect defines the alias again.
+
+A PUBLISH whose head does not fit the server's Maximum Packet Size returns `bufferOverflow` and is not sent, even when the other form (with or without the alias) would fit, since a resend is stored with the full topic.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+// The clock of the client, in milliseconds: the low 32 bits of the system's count.
+inline uint32 AliasNowMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using AliasClient = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Version5()
+		.Transport<Mqtt::SocketTransport<>>()
+		.TopicAliases(4U, 8U, 32U)
+		.Clock<&AliasNowMs>();
+}>;
+
+
+// The first PUBLISH sends the topic with its alias, and the second sends the alias with an empty topic.
+inline ResultStatus PublishReadingTwice(AliasClient& client) {
+	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
+	ResultStatus status = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	return client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+}
+```
 
 ### Version 5.0 Example
 

@@ -41,6 +41,7 @@ set(mqttSizeRows
   "clientEverything|Everything on (subscriptions, QoS 2, MemorySessionStore, reconnect)|BaselineClient.cpp||ConfigClient.cpp|-DSIZE_SUBSCRIPTIONS=1 -DSIZE_QUALITY=2 -DSIZE_STORE=1 -DSIZE_RECONNECT=1"
   "client5Core|MQTT 5.0 client core: connect, QoS 0 publish, keep-alive, Poll|BaselineClient5.cpp||ConfigClient5.cpp|"
   "client5Everything|MQTT 5.0 client everything on (subscriptions, QoS 2 with publish properties, MemorySessionStore, reconnect)|BaselineClient5.cpp||ConfigClient5.cpp|-DSIZE_SUBSCRIPTIONS=1 -DSIZE_QUALITY=2 -DSIZE_STORE=1 -DSIZE_RECONNECT=1 -DSIZE_PROPERTIES=1"
+  "client5TopicAliases|MQTT 5.0 client core with TopicAliases(4, 4): the CONNECT carries Topic Alias Maximum, and the QoS 0 publish takes its aliases|BaselineClient5.cpp||ConfigClient5.cpp|-DSIZE_TOPIC_ALIAS=1"
   "brokerCore|Broker core: 4 clients, pool of 16, QoS 0|BaselineBroker.cpp||ConfigBroker.cpp|"
   "brokerRetained|Core + retained (MemoryRetainedStore)|BaselineBroker.cpp||ConfigBroker.cpp|-DSIZE_RETAINED=1"
   "brokerWill|Core + will|BaselineBroker.cpp||ConfigBroker.cpp|-DSIZE_WILL=1"
@@ -84,14 +85,18 @@ set(mqttLimitText_clientEverything_cortex-m4 8972)
 set(mqttLimitRam_clientEverything_cortex-m4 1492)
 set(mqttLimitText_clientEverything_cortex-m0plus 9320)
 set(mqttLimitRam_clientEverything_cortex-m0plus 1492)
-set(mqttLimitText_client5Core_cortex-m4 10620)
+set(mqttLimitText_client5Core_cortex-m4 10748)
 set(mqttLimitRam_client5Core_cortex-m4 676)
-set(mqttLimitText_client5Core_cortex-m0plus 11040)
+set(mqttLimitText_client5Core_cortex-m0plus 11148)
 set(mqttLimitRam_client5Core_cortex-m0plus 676)
-set(mqttLimitText_client5Everything_cortex-m4 18676)
+set(mqttLimitText_client5Everything_cortex-m4 18804)
 set(mqttLimitRam_client5Everything_cortex-m4 1768)
-set(mqttLimitText_client5Everything_cortex-m0plus 19556)
+set(mqttLimitText_client5Everything_cortex-m0plus 19688)
 set(mqttLimitRam_client5Everything_cortex-m0plus 1768)
+set(mqttLimitText_client5TopicAliases_cortex-m4 11244)
+set(mqttLimitRam_client5TopicAliases_cortex-m4 1256)
+set(mqttLimitText_client5TopicAliases_cortex-m0plus 11688)
+set(mqttLimitRam_client5TopicAliases_cortex-m0plus 1256)
 
 # Broker: the core, then each module's row.
 set(mqttLimitText_brokerCore_cortex-m4 6167)

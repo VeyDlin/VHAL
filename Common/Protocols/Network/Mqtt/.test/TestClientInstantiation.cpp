@@ -78,6 +78,21 @@ static constexpr auto buildVersion5EveryModuleOn = +[] {
 		.SessionStore<Mqtt::MemorySessionStore<4U, 4U, 64U, 64U>>().Reconnect().AssignedIdentifierLength(32U).Clock<&InstantiationNowMs>();
 };
 
+// The topic aliases (TopicAliases()): the inbound table alone, the outbound table alone, and every module on with both tables. Each flag of the client
+// is then built once, with the other off, so a member that names one table must be constrained or guarded by its own flag.
+static constexpr auto buildVersion5InboundAliasesOnly = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().TopicAliases(4U, 0U).Clock<&InstantiationNowMs>();
+};
+
+static constexpr auto buildVersion5OutboundAliasesOnly = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().TopicAliases(0U, 4U, 32U).Clock<&InstantiationNowMs>();
+};
+
+static constexpr auto buildVersion5TopicAliasesEverythingOn = +[] {
+	return Mqtt::ClientBuilder().Version5().Transport<FakeTransport>().Subscriptions(4U).QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.SessionStore<Mqtt::MemorySessionStore<4U, 4U, 64U, 64U>>().Reconnect().TopicAliases(4U, 4U, 32U).Clock<&InstantiationNowMs>();
+};
+
 
 template class Mqtt::Client<buildEveryModuleOff>;
 template class Mqtt::Client<buildSubscriptionsOnly>;
@@ -92,6 +107,9 @@ template class Mqtt::Client<buildVersion5QualityOne>;
 template class Mqtt::Client<buildVersion5QualityTwoStore>;
 template class Mqtt::Client<buildVersion5Reconnect>;
 template class Mqtt::Client<buildVersion5EveryModuleOn>;
+template class Mqtt::Client<buildVersion5InboundAliasesOnly>;
+template class Mqtt::Client<buildVersion5OutboundAliasesOnly>;
+template class Mqtt::Client<buildVersion5TopicAliasesEverythingOn>;
 
 
 // The Message of a 3.1.1 client is the fields alone, and the MQTT 5.0 Message adds the properties: the 3.1.1 code of the PUBLISH path is then the same
@@ -110,5 +128,10 @@ int main() {
 	VHAL_CHECK(!version5Client.IsConnected());
 	VHAL_CHECK(version5Client.GetLastReasonCode() == Mqtt::Version5::ReasonCode::Success);
 	VHAL_CHECK(version5Client.GetServerLimits().receiveMaximum == 65535U);
+
+	FakeTransport aliasTransport;
+	Mqtt::Client<buildVersion5TopicAliasesEverythingOn> aliasClient(aliasTransport);
+	VHAL_CHECK(!aliasClient.IsConnected());
+	VHAL_CHECK(aliasClient.GetServerLimits().topicAliasMaximum == 0U);
 	return VhalCheck::Finish("TestClientInstantiation");
 }
