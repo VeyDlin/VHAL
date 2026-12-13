@@ -20,7 +20,9 @@ vhal_declared(Test*.cpp
   TestInterfaceReplies.cpp
   TestInterfaceArpSender.cpp
   TestUdpSocket.cpp
-  TestDatagramPort.cpp)
+  TestDatagramPort.cpp
+  TestDnsMessage.cpp
+  TestDnsClient.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -33,6 +35,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/ArpCacheTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/InterfaceBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/Interface.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DnsMessage.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DnsClient.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -179,6 +183,26 @@ vhal_test(TestUdpSocket.cpp
 # The DatagramAdapter port over the UDP sockets: the contract between two interfaces, the non-blocking receive, the timeout on the interface's
 # clock, the statuses around SetParameters() and Close(), and the join on an interface without MulticastGroups().
 vhal_test(TestDatagramPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DNS codec: the query for example.com byte for byte, the name rules, a response with an A record, a CNAME chain with compression inside its
+# data, and the refusals of malicious compression (forward and self pointers, loops, the jump limit, pointers past the end, reserved labels and
+# names over 255 bytes), with the case-insensitive compare. The bytes are written out by hand in the test.
+vhal_test(TestDnsMessage.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DNS client on a simulated wire: the query frame byte for byte, the responses that are ignored and counted by each RFC 5452 rule, NXDOMAIN,
+# SERVFAIL and a truncated answer, the CNAME chain and its limit of eight, the retransmissions and the timeout on the fake clock, the failover to
+# the secondary, the IPv4 literal, the cache with its TTL and its one-hour cap, and the blocking Resolve.
+vhal_test(TestDnsClient.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
