@@ -201,7 +201,8 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpee
 
 - `CMakeLists.txt`, `CMakePresets.json`, `arm-none-eabi.cmake`: the build, the presets `Debug`, `Release`, `RelSpeed`, `RelDebug`.
 - `STM32F411XE_FLASH.ld`: the linker script for 512 KB flash and 128 KB SRAM.
-- `main.cpp`: calls `BSP::Init()` and then `DemoUsbCdc::Run()`.
+- `main.cpp`: calls `Bsp::Init()` and then `Application::Init()`. Nothing else.
+- `Application/Application.h/.cpp`: starts the demo. It reads `BSP::GetInitStatus()`, stops when the clock did not start, then runs `DemoVubPsram::Run()` for `VHAL_DEMO_VUB_PSRAM` and `DemoUsbCdc::Run()` otherwise.
 - `BSP/`: the clocks, the pins, the interrupts, the unique ID, the LED and the key. `Bsp/Irq/` has the SysTick and OTG FS handlers.
 - `Application/DemoUsbCdc/`: the console. `Descriptors/CdcDescriptors.h` has the device and configuration descriptors and
   their compile-time checks. `Console/CdcPrint.h` is the print over the port, with the TX ring size and its reason.

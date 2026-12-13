@@ -47,6 +47,7 @@ vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
         Bsp
+        Application/Application.cpp
         Application/DemoUartConsole
     INCLUDES
         Bsp

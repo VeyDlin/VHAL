@@ -19,14 +19,21 @@ public:
 
 public:
 	// Brings up the flash latency, the clocks, the pins and the interrupts. Returns notReady when a clock does not start or switch;
-	// failedStep then says which step it was.
+	// failedStep then says which step it was. The result is kept for GetInitStatus(), so Application can stop when the clock did not start.
 	static ResultStatus Init();
+	// The result of Init(). Before Init() it is noInit.
+	static ResultStatus GetInitStatus();
 	// Copies the MCU's unique ID into uniqueId.
 	static void ReadUniqueId(std::span<uint8, UniqueIdSize> uniqueId);
 	// Lights the LED when on is true.
 	static void SetLed(bool on);
 	// True while the key is pressed.
 	static bool IsKeyPressed();
+
+
+private:
+	// The result of the last Init().
+	static ResultStatus initStatus;
 
 
 private:

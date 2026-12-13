@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 # --- Demo selection ---
-# Each folder Application/Demo<Name> is a demo, and VHAL_DEMO=<Name> builds one of them (USBBench by default). Only that folder,
+# Each folder Application/Demo<Name> is a demo, and VHAL_DEMO=<Name> builds one of them (UsbBench by default). Only that folder,
 # Application/Application.cpp and Application/Application.h are compiled, so a demo that is not chosen costs no flash and no RAM.
 # The list of demos is the list of folders. A new demo needs its folder and a branch in Application/Application.cpp. CONFIGURE_DEPENDS
 # makes a folder added or removed after the configure step show up at the next build, without a manual re-configure.
@@ -18,7 +18,7 @@ list(SORT VHAL_DEMO_NAMES)
 
 # The cache keeps the last VHAL_DEMO of a build directory. Each demo gets its own build directory (-B), because switching VHAL_DEMO in
 # one directory leaves the ELF and BIN of the previous demo behind next to the new ones.
-set(VHAL_DEMO USBBench CACHE String "Demo to build: one of the names from the Application/Demo<Name> folders")
+set(VHAL_DEMO UsbBench CACHE String "Demo to build: one of the names from the Application/Demo<Name> folders")
 set_property(CACHE VHAL_DEMO PROPERTY STRINGS ${VHAL_DEMO_NAMES})
 list(FIND VHAL_DEMO_NAMES "${VHAL_DEMO}" VHAL_DEMO_INDEX)
 if(VHAL_DEMO_INDEX EQUAL -1)
@@ -104,7 +104,7 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--no-warn-rwx-segments)
 # The region is the top 32 KB of flash (16 pages of 2 KB). The demo writes it over DFU and the image must end below it: the linker
 # checks that against VhalDfuRegionStart (STM32G431XB_FLASH.ld), so an image that grows into the region fails the build. The start and
 # size are also compile definitions of the demo. Only the DFU demo gets them.
-if(VHAL_DEMO STREQUAL "USBDfu")
+if(VHAL_DEMO STREQUAL "UsbDfu")
     set(VHAL_DFU_REGION_START 0x08018000)
     set(VHAL_DFU_REGION_SIZE 0x8000)
     target_compile_definitions(${PROJECT_NAME} PRIVATE

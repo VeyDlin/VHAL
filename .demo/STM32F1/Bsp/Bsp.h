@@ -12,7 +12,7 @@
 class Bsp {
 public:
 	static AUart consoleSerial;
-	// The step of Initialization() that failed, or 0 when it succeeded. Readable over SWD.
+	// The step of Init() that failed, or 0 when it succeeded. Readable over SWD.
 	static volatile uint32 failedStep;
 	// Received bytes the console ring could not store. They are counted, not waited for. Readable over SWD.
 	static volatile uint32 consoleInputDropped;
@@ -25,8 +25,10 @@ public:
 
 public:
 	// Brings up the flash latency, the clocks, the LED, the console and the interrupts. Returns notReady when a step fails, and
-	// failedStep then says which step it was.
-	static ResultStatus Initialization();
+	// failedStep then says which step it was. The result is kept for GetInitStatus(), so Application can stop when the board did not start.
+	static ResultStatus Init();
+	// The result of Init(). Before Init() it is noInit.
+	static ResultStatus GetInitStatus();
 	// Copies the MCU's unique ID into uniqueId.
 	static void ReadUniqueId(std::span<uint8, UniqueIdSize> uniqueId);
 	// Lights the LED when on is true.
@@ -35,9 +37,12 @@ public:
 
 private:
 	static AGpio ledPin;
+	// The result of the last Init().
+	static ResultStatus initStatus;
 
 
 private:
+	static ResultStatus InitSteps();
 	static ResultStatus ClockInitialization();
 	static void SystemTickInitialization();
 	static void LedInitialization();

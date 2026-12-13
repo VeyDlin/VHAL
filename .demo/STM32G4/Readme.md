@@ -4,16 +4,16 @@ A demo project for the STM32G4 family on VHAL, next to `.demo/STM32G0`. It holds
 USB device stack (`Common/Protocols/Usb`), and the regex board check (`Common/Utilities/Regex`). One demo is built at a
 time, chosen with the CMake cache variable `VHAL_DEMO`:
 
-- `USBBench` (default): the USB benchmark. It enumerates as pid.codes `1209:0001` with one WinUSB vendor interface and
+- `UsbBench` (default): the USB benchmark. It enumerates as pid.codes `1209:0001` with one WinUSB vendor interface and
   two bulk endpoints, and answers the vendor requests of `Common/Protocols/Usb/.tool/common/BenchProtocol.h`. That
   header is shared with the PC benchmark `usbbench`.
-- `USBComposite`: a keyboard, a mouse, a serial command line and a vendor loopback channel on one device (`1209:0002`).
-- `USBStorage`: a RAM disk with a FAT12 volume on a mass storage device (`1209:0003`). The host mounts it with no formatting.
-- `USBDfu`: a DFU 1.1 device (`1209:0004`) whose memory is the top 32 KB of flash, the part the demo image does not use.
+- `UsbComposite`: a keyboard, a mouse, a serial command line and a vendor loopback channel on one device (`1209:0002`).
+- `UsbStorage`: a RAM disk with a FAT12 volume on a mass storage device (`1209:0003`). The host mounts it with no formatting.
+- `UsbDfu`: a DFU 1.1 device (`1209:0004`) whose memory is the top 32 KB of flash, the part the demo image does not use.
   `dfu-util` downloads to it and uploads from it, and the console prints the CRC-32 of each download.
-- `USBNetwork`: a CDC-NCM Ethernet adapter (`1209:0005`) that answers ARP, ping and DHCP on `192.168.7.1`, and leases `192.168.7.2`
+- `UsbNetwork`: a CDC-NCM Ethernet adapter (`1209:0005`) that answers ARP, ping and DHCP on `192.168.7.1`, and leases `192.168.7.2`
   to the PC. Plug it in and ping it, with no driver and no configuration.
-- `USBAudio`: a USB Audio 1.0 device (`1209:0006`) with a microphone that sends a 1 kHz tone, and a speaker whose audio the
+- `UsbAudio`: a USB Audio 1.0 device (`1209:0006`) with a microphone that sends a 1 kHz tone, and a speaker whose audio the
   microphone sends back (a loopback), both at 48 kHz.
 - `Regex`: the regex board check. It is not a USB demo. It runs the fixtures of `Application/DemoRegex` against the matcher,
   prints one line per failed check and the stack the matching used over USART1 (`System::console`), and then stays in a loop.
@@ -77,48 +77,48 @@ To build another demo, give it its own build folder and set `VHAL_DEMO`. Use one
 so the folder no longer says which image it holds. The folder names below keep them apart.
 
 ```sh
-cmake --preset RelSpeed -B build/RelSpeed-USBComposite -DVHAL_DEMO=USBComposite
-cmake --build build/RelSpeed-USBComposite
+cmake --preset RelSpeed -B build/RelSpeed-UsbComposite -DVHAL_DEMO=UsbComposite
+cmake --build build/RelSpeed-UsbComposite
 ```
 
 `-B` overrides the preset's `binaryDir` (checked with CMake 4.2), so the default build in `build/RelSpeed` stays as it is.
-The composite outputs are `build/RelSpeed-USBComposite/USBCompositeG431.elf` and `.bin`.
+The composite outputs are `build/RelSpeed-UsbComposite/UsbCompositeG431.elf` and `.bin`.
 
 The storage demo is built the same way:
 
 ```sh
-cmake --preset RelSpeed -B build/RelSpeed-USBStorage -DVHAL_DEMO=USBStorage
-cmake --build build/RelSpeed-USBStorage
+cmake --preset RelSpeed -B build/RelSpeed-UsbStorage -DVHAL_DEMO=UsbStorage
+cmake --build build/RelSpeed-UsbStorage
 ```
 
-Its outputs are `build/RelSpeed-USBStorage/USBStorageG431.elf` and `.bin`.
+Its outputs are `build/RelSpeed-UsbStorage/UsbStorageG431.elf` and `.bin`.
 
 The DFU demo is built the same way:
 
 ```sh
-cmake --preset RelSpeed -B build/RelSpeed-USBDfu -DVHAL_DEMO=USBDfu
-cmake --build build/RelSpeed-USBDfu
+cmake --preset RelSpeed -B build/RelSpeed-UsbDfu -DVHAL_DEMO=UsbDfu
+cmake --build build/RelSpeed-UsbDfu
 ```
 
-Its outputs are `build/RelSpeed-USBDfu/USBDfuG431.elf` and `.bin`.
+Its outputs are `build/RelSpeed-UsbDfu/UsbDfuG431.elf` and `.bin`.
 
 The network demo is built the same way:
 
 ```sh
-cmake --preset RelSpeed -B build/RelSpeed-USBNetwork -DVHAL_DEMO=USBNetwork
-cmake --build build/RelSpeed-USBNetwork
+cmake --preset RelSpeed -B build/RelSpeed-UsbNetwork -DVHAL_DEMO=UsbNetwork
+cmake --build build/RelSpeed-UsbNetwork
 ```
 
-Its outputs are `build/RelSpeed-USBNetwork/USBNetworkG431.elf` and `.bin`.
+Its outputs are `build/RelSpeed-UsbNetwork/UsbNetworkG431.elf` and `.bin`.
 
 The audio demo is built the same way:
 
 ```sh
-cmake --preset RelSpeed -B build/RelSpeed-USBAudio -DVHAL_DEMO=USBAudio
-cmake --build build/RelSpeed-USBAudio
+cmake --preset RelSpeed -B build/RelSpeed-UsbAudio -DVHAL_DEMO=UsbAudio
+cmake --build build/RelSpeed-UsbAudio
 ```
 
-Its outputs are `build/RelSpeed-USBAudio/USBAudioG431.elf` and `.bin`.
+Its outputs are `build/RelSpeed-UsbAudio/UsbAudioG431.elf` and `.bin`.
 
 The regex board check is built the same way. It has two variants: the default checks `Matches` and `Contains`, and the one
 with `VHAL_REGEX_FIND` also checks `Find` and its captures. `vhal.cmake` forces `CMAKE_CXX_FLAGS`, so the define goes in
@@ -181,7 +181,7 @@ compiled). An unknown `VHAL_DEMO` stops the configure step with the list of demo
 
 ```sh
 sh flash.sh
-sh flash.sh build/RelSpeed-USBComposite/USBCompositeG431.bin
+sh flash.sh build/RelSpeed-UsbComposite/UsbCompositeG431.bin
 ```
 
 The script writes the image given as its first argument over SWD with STM32CubeProgrammer, verifies it and resets the
@@ -204,7 +204,7 @@ All the USB demos share the board setup:
 - The serial number is the 96-bit MCU unique ID as hex text (`BSP::ReadUniqueId()` reads it for every demo), so one board keeps
   its serial number after a reboot and several boards are told apart on one PC.
 
-### USBBench
+### UsbBench
 
 - Vendor interface modes (SetMode): Idle, Source, Sink, SourceAndSink, Loopback. ResetCounters, GetCounters, and Reconnect
   (D+ off for the requested milliseconds, then attach again; the main loop does the disconnect, not the interrupt).
@@ -218,7 +218,7 @@ All the USB demos share the board setup:
 
 The host tool for this demo is `.tool/usbbench`. `usbclasscheck` does not cover it.
 
-### USBComposite
+### UsbComposite
 
 Endpoints, interfaces and the addresses the builder assigns (one endpoint number per endpoint, so IN and OUT never share a
 number):
@@ -287,7 +287,7 @@ Try it on Windows:
 `usbclasscheck composite hid` presses F13 to F24 and moves the pointer briefly. The check saves the pointer position before the moves
 and puts it back afterwards, even when a move fails, so the pointer ends where it started; no button is clicked.
 
-### USBStorage
+### UsbStorage
 
 The mass storage device (`1209:0003`) has one Bulk-Only interface of the in-box mass storage class, so Windows, Linux and macOS
 bind it with no driver. The host sees a removable disk, labelled `VHAL DEMO`, of 28 blocks of 512 bytes (14336 bytes). The disk
@@ -310,7 +310,7 @@ is filled from a FAT12 volume that is built at compile time (`Application/DemoUs
 
 Try it on Windows:
 
-1. Flash the image: `sh flash.sh build/RelSpeed-USBStorage/USBStorageG431.bin`.
+1. Flash the image: `sh flash.sh build/RelSpeed-UsbStorage/UsbStorageG431.bin`.
 2. Plug the board in. A drive `VHAL DEMO` appears. Open `README.TXT`, then create or copy files and read them back.
 3. Eject it with "Safely Remove". Unplug the board and plug it in again: the disk comes back with its files.
 
@@ -318,7 +318,7 @@ The PC check is `usbclasscheck storage` (`.tool/usbclasscheck`). It writes only 
 device node above the disk has this board's serial number). It writes a test file to the volume, reads it back without the
 cache and deletes it.
 
-### USBDfu
+### UsbDfu
 
 A DFU 1.1 device (`1209:0004`) in DFU mode. Its memory is one region, the top 32 KB of flash, `0x08018000` to `0x0801FFFF`
 (16 pages of 2 KB). The demo image ends well below it. The interface string names the region:
@@ -354,7 +354,7 @@ into the new image: the demo only fills the region.
 
 Try it on Windows:
 
-1. Build and flash the image: `sh flash.sh build/RelSpeed-USBDfu/USBDfuG431.bin`. The board enumerates as `USB DFU` with WinUSB
+1. Build and flash the image: `sh flash.sh build/RelSpeed-UsbDfu/UsbDfuG431.bin`. The board enumerates as `USB DFU` with WinUSB
    bound, so no driver step is needed.
 2. `dfu-util -l` lists the region as alternate 0: `Upper flash 0x08018000 32 KB`.
 3. `dfu-util -d 1209:0004 -a 0 -D file.bin` downloads a file. dfu-util warns that the file has no DFU suffix; the device does not
@@ -367,7 +367,7 @@ them, and checks the CRC line on the console. Like step 3, it overwrites the reg
 
 On Linux the same commands work with libusb and no driver. Non-root access needs a udev rule, which this stack does not provide.
 
-### USBNetwork
+### UsbNetwork
 
 A CDC-NCM Ethernet device (`1209:0005`). The PC sees a network adapter, not a serial port. The board answers IPv4 by itself, and
 the PC needs no configuration.
@@ -401,7 +401,7 @@ the PC needs no configuration.
 - Sizes: the NCM function is `NcmFunction<2048, 2048, 3, 2>`: 2048-byte NTBs in both directions (the spec's minimum), three frames
   queued for the host and two received frames. The demo keeps one reply frame of 1514 bytes; the received frame is a view into the
   receive queue, so the second frame buffer is gone. RAM 17488 B of 22 KB (78 %), FLASH 76104 B of 128 KB (58 %), from the linker of
-  the RelSpeed build with `VHAL_DEMO=USBNetwork`. Of the RAM, 4096 B are the NTB buffers, 4551 B the transmit queue (3 frames of
+  the RelSpeed build with `VHAL_DEMO=UsbNetwork`. Of the RAM, 4096 B are the NTB buffers, 4551 B the transmit queue (3 frames of
   1517 B: 1514 bytes of frame, its length and a flags byte), 3034 B the receive queue (2 frames), 1514 B the reply frame, and 1024 B
   the stack (counted by the linker script). The rest, 3269 B, is the console ring (544 B with its transmit chunk) and everything else
   the image keeps in RAM, not itemised here. These are the linker's figures, not a measurement on a board. With four transmit frames
@@ -409,7 +409,7 @@ the PC needs no configuration.
 
 Try it on Windows 11:
 
-1. Flash the image: `sh flash.sh build/RelSpeed-USBNetwork/USBNetworkG431.bin`.
+1. Flash the image: `sh flash.sh build/RelSpeed-UsbNetwork/UsbNetworkG431.bin`.
 2. Plug the board in. An adapter named for the NCM device (`Ethernet over USB`) appears in the network connections, with no driver
    prompt. Within a few seconds it gets `192.168.7.2` from the board (`ipconfig`). Windows may show the network as "Unidentified
    network", because the board is not a gateway to anything.
@@ -424,7 +424,7 @@ The host tests for this code are `.test/TestNetworkDemo.cpp` (ARP, ICMP with han
 renewal and malformed input, written by hand from the RFCs) and the `TestNcm*` tests for the NCM function. The board has not run
 it yet: the flash, the Windows and Linux steps are still to be tried on hardware.
 
-### USBAudio
+### UsbAudio
 
 A USB Audio 1.0 device (`1209:0006`): one Audio Control interface and two AudioStreaming interfaces, a microphone and a speaker. The
 PC sees a recording device and a playback device, with no driver and no configuration.
@@ -465,7 +465,7 @@ PC sees a recording device and a playback device, with no driver and no configur
   takes two 224-byte OUT blocks, 448 bytes. Together 644 of 872 bytes, 796 of 1024 in all. A stereo microphone's 196-byte IN blocks would
   take 392 bytes, and 840 of 872 beside this speaker, so it fits too.
 - RAM 5648 B of 22 KB (25.07 %), and FLASH 81996 B of 128 KB (62.56 %), from the linker of the RelSpeed build with
-  `VHAL_DEMO=USBAudio` (`cmake --preset RelSpeed -B <dir> -DVHAL_DEMO=USBAudio`). Of the RAM, the audio function keeps two rings (192
+  `VHAL_DEMO=UsbAudio` (`cmake --preset RelSpeed -B <dir> -DVHAL_DEMO=UsbAudio`). Of the RAM, the audio function keeps two rings (192
   microphone samples and 384 speaker samples, 1152 B) and its packet buffers, about 0.8 KB.
 - The status line, once a second: `t` (ms), `usb` (the USB state), `mic` and `spk` (`active` while the host has selected the
   stream's alternate 1), `rate`, `micVol`, `micMute`, `spkVol` and `spkMute` (the volumes in 1/256 dB, the mutes as 0 or 1),
@@ -495,7 +495,7 @@ The `spkOver` at a start came from the pump path, and the discard removes it.
 
 Try it on Windows 11:
 
-1. Flash the image: `sh flash.sh build/RelSpeed-USBAudio/USBAudioG431.bin`.
+1. Flash the image: `sh flash.sh build/RelSpeed-UsbAudio/UsbAudioG431.bin`.
 2. Plug the board in. A recording device and a playback device with `VHAL` in the name appear in the sound settings. Windows may make
    the board its default output device and its default input device, so the PC's sound plays through the board, and host
    applications record from its microphone, until you pick other devices in the sound settings. While the board is attached, set
