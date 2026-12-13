@@ -28,6 +28,8 @@ public:
 	struct Socket {
 		bool open = false;
 		bool allowBroadcast = false;
+		// Set by the DHCP client only (Interface::MarkUnaddressed): the socket may send from 0.0.0.0 and receive with no address.
+		bool unaddressed = false;
 		uint16 generation = 0U;
 		uint16 localPort = 0U;
 		UdpReceiveQueue<ReceiveBytes> queue{};
@@ -122,6 +124,7 @@ public:
 			if (!slot.open) {
 				slot.open = true;
 				slot.allowBroadcast = allowBroadcast;
+				slot.unaddressed = false;
 				slot.localPort = port;
 				slot.generation = NextGeneration(slot.generation);
 				slot.queue.Clear();

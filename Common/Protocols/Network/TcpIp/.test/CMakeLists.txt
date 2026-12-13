@@ -20,7 +20,10 @@ vhal_declared(Test*.cpp
   TestInterfaceReplies.cpp
   TestInterfaceArpSender.cpp
   TestUdpSocket.cpp
-  TestDatagramPort.cpp)
+  TestDatagramPort.cpp
+  TestDhcpMessage.cpp
+  TestDhcpClient.cpp
+  TestDhcpLease.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -33,6 +36,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/ArpCacheTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/InterfaceBuilder.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/Interface.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpMessage.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -192,6 +197,36 @@ vhal_test(TestHeaderEncoders.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The DHCP message codec: the decode of a server's OFFER, the encode of a DISCOVER byte for byte against the frame of DhcpVectors.h, the refusals
+# of a short message, a wrong cookie and an option that overruns, the skipping of pad bytes and the accepted missing End, and the writer's
+# outOfRange and bufferOverflow.
+vhal_test(TestDhcpMessage.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DHCP client's exchange on a simulated wire: DISCOVER, OFFER, REQUEST and ACK are checked frame by frame, the gratuitous ARP follows the
+# ACK, the replies for another transaction, another client or another server are ignored and counted, a NAK restarts with a new DISCOVER, and
+# an ordinary socket cannot send while the interface has no address.
+vhal_test(TestDhcpClient.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DHCP client's lease timers: the renewal at T1 is unicast and retried no sooner than 60 seconds, the rebinding at T2 is broadcast, the
+# expiry drops the address and restarts, a 30-second lease is raised to 60, an infinite lease never times out, Release sends DHCPRELEASE, and
+# the first exchange backs off with its jitter.
+vhal_test(TestDhcpLease.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # The builder's compile-time checks: the clock is required, the cache and the pending table need one entry, and the transmit buffer lies
 # between the 60-byte minimum frame and the largest Ethernet frame.
