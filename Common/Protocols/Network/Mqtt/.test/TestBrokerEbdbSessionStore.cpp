@@ -11,6 +11,7 @@
 #include <Protocols/Network/Mqtt/BrokerBuilder.h>
 #include <Protocols/Network/Mqtt/BrokerSessionStore.h>
 #include <Protocols/Network/Mqtt/EbdbBrokerSessionStore.h>
+#include <Protocols/Network/Mqtt/EbdbRetainedStore.h>
 #include <Protocols/Network/Mqtt/Packet.h>
 #include <Utilities/Database/EBDB/Config.h>
 #include <Utilities/Database/EBDB/Database.h>
@@ -750,6 +751,188 @@ static void TestValueLimitIsOutOfRange() {
 }
 
 
+// The reopen: a Clean Session 0 subscriber has its subscription, a QoS 2 message whose PUBREC came and whose PUBCOMP did not, and two QoS 1 messages
+// queued while it is offline. The store and the broker go out of scope, the database is closed, and the first database goes out of scope before a
+// second one is opened with Database::Open on the same file system. A new store is loaded and a new broker is built on it. The subscriber reconnects
+// with Session Present 1 and gets a PUBREL for the QoS 2 message, then the two queued PUBLISH packets. A message published after the reconnect reaches
+// it without a new SUBSCRIBE.
+static void TestBrokerEbdbSessionStoreSurvivesAReopen() {
+	brokerNowMs = 0U;
+	TestFileSystem fileSystem(35U);
+	EBDB::Config config = TestConfig();
+	std::vector<uint8> workspace(2U * config.maximumKeyBytes);
+
+	std::vector<uint8> firstArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, firstArena);
+	VHAL_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+
+	{
+		EBDB::Database& database = created.Value();
+		BrokerListener listener;
+		AttachClock(listener);
+		EbdbBroker broker(listener, LoadedStore(database, workspace));
+
+		std::size_t subscriber = ConnectClient(listener, ConnectCleanZero("sub"));
+		Serve(broker);
+		Queue(listener, subscriber, Subscribe(1U, { { "t", 2U } }));
+		Serve(broker);
+		std::size_t publisher = ConnectClient(listener, ConnectCleanOne("pub"));
+		Serve(broker);
+
+		Queue(listener, publisher, PublishBytes(0x04U, "t", 9U, "pl"));
+		Serve(broker);
+		Queue(listener, subscriber, Pubrec(1U));
+		Serve(broker);
+		Queue(listener, subscriber, Disconnect());
+		Serve(broker);
+
+		Queue(listener, publisher, PublishBytes(0x02U, "t", 2U, "a"));
+		Serve(broker);
+		Queue(listener, publisher, PublishBytes(0x02U, "t", 3U, "b"));
+		Serve(broker);
+		VHAL_CHECK_EQ(MessageCount(broker, "sub"), 3U);
+		VHAL_CHECK_EQ(broker.GetSessionStore().GetPersistenceStatus(), ResultStatus::ok);
+	}
+
+	VHAL_CHECK_EQ(created.Value().Close(), ResultStatus::ok);
+	std::vector<uint8> rebootArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> reopened = EBDB::Database::Open(fileSystem, "", config, rebootArena);
+	VHAL_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+
+	EBDB::Database& database = reopened.Value();
+	BrokerListener listener;
+	AttachClock(listener);
+	EbdbBroker broker(listener, LoadedStore(database, workspace));
+	VHAL_CHECK_EQ(MessageCount(broker, "sub"), 3U);
+
+	std::size_t subscriber = ConnectClient(listener, ConnectCleanZero("sub"));
+	Serve(broker);
+	const std::vector<uint8> resumed = Concat(Connack(true, 0x00U),
+		Concat(Pubrel(1U), Concat(PublishBytes(0x02U, "t", 2U, "a"), PublishBytes(0x02U, "t", 3U, "b"))));
+	VHAL_CHECK(SameBytes(listener.connections[subscriber].written, resumed));
+
+	std::size_t publisher = ConnectClient(listener, ConnectCleanOne("pub2"));
+	Serve(broker);
+	Queue(listener, publisher, PublishBytes(0x00U, "t", 0U, "c"));
+	Serve(broker);
+	VHAL_CHECK(SameBytes(listener.connections[subscriber].written, Concat(resumed, PublishBytes(0x00U, "t", 0U, "c"))));
+}
+
+
+// The broker with both EBDB stores: the retained store and the session store, each on its own tree of one database.
+using RetainedEbdbStore = Mqtt::EbdbRetainedStore<4U, 32U, 64U>;
+
+
+using BothStoresBroker = Mqtt::Broker<+[] {
+	return Mqtt::BrokerBuilder()
+		.Listener<BrokerListener>()
+		.Clock<&BrokerNowMs>()
+		.MaxClients(4U)
+		.Subscriptions(8U, 32U)
+		.IdleWait(1U)
+		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
+		.Retained<RetainedEbdbStore>()
+		.SessionStore<EbdbStore>();
+}>;
+
+
+static constexpr std::string_view RetainedTreeName = "retained";
+
+
+// The retained store on the tree of its name, loaded. The workspace must outlive it.
+static RetainedEbdbStore LoadedRetained(EBDB::Database& database, std::span<uint8> workspace) {
+	RetainedEbdbStore store(database, RetainedTreeName, workspace);
+	VHAL_CHECK_EQ(store.Load(), ResultStatus::ok);
+	return store;
+}
+
+
+// Both stores on one database: a retained message and a queued message are stored, and each store works. The database is closed and reopened, both
+// stores are loaded, and a new broker is built on them. The retained message reaches a new subscriber, and the queued message reaches the session
+// that was offline, with Session Present 1.
+static void TestBrokerBothEbdbStoresSurviveAReopen() {
+	brokerNowMs = 0U;
+	TestFileSystem fileSystem(36U);
+	EBDB::Config config = TestConfig();
+	config.maximumKeyBytes = 33U;
+
+	std::vector<uint8> firstArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, firstArena);
+	VHAL_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+
+	{
+		EBDB::Database& database = created.Value();
+		std::vector<uint8> sessionWorkspace(database.CursorWorkspaceBytes());
+		std::vector<uint8> retainedWorkspace(database.CursorWorkspaceBytes());
+		BrokerListener listener;
+		AttachClock(listener);
+		BothStoresBroker broker(listener, LoadedRetained(database, retainedWorkspace), LoadedStore(database, sessionWorkspace));
+
+		std::size_t subscriber = ConnectClient(listener, ConnectCleanZero("sub"));
+		Serve(broker);
+		Queue(listener, subscriber, Subscribe(1U, { { "t", 1U } }));
+		Serve(broker);
+		Queue(listener, subscriber, Disconnect());
+		Serve(broker);
+
+		std::size_t publisher = ConnectClient(listener, ConnectCleanOne("pub"));
+		Serve(broker);
+		Queue(listener, publisher, PublishBytes(0x03U, "r/x", 1U, "R"));
+		Serve(broker);
+		Queue(listener, publisher, PublishBytes(0x02U, "t", 2U, "a"));
+		Serve(broker);
+		VHAL_CHECK_EQ(broker.GetRetainedStore().GetCount(), static_cast<std::size_t>(1U));
+		VHAL_CHECK_EQ(MessageCount(broker, "sub"), 1U);
+		VHAL_CHECK_EQ(broker.GetRetainedStore().GetPersistenceStatus(), ResultStatus::ok);
+		VHAL_CHECK_EQ(broker.GetSessionStore().GetPersistenceStatus(), ResultStatus::ok);
+
+		std::size_t watch = ConnectClient(listener, ConnectCleanOne("watch"));
+		Serve(broker);
+		Queue(listener, watch, Subscribe(3U, { { "r/#", 1U } }));
+		Serve(broker);
+		VHAL_CHECK(SameBytes(listener.connections[watch].written, Concat(Connack(false, 0x00U),
+			Concat(Suback(3U, { 0x01U }), PublishBytes(0x03U, "r/x", 1U, "R")))));
+	}
+
+	VHAL_CHECK_EQ(created.Value().Close(), ResultStatus::ok);
+	std::vector<uint8> rebootArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> reopened = EBDB::Database::Open(fileSystem, "", config, rebootArena);
+	VHAL_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+
+	EBDB::Database& database = reopened.Value();
+	std::vector<uint8> sessionWorkspace(database.CursorWorkspaceBytes());
+	std::vector<uint8> retainedWorkspace(database.CursorWorkspaceBytes());
+	BrokerListener listener;
+	AttachClock(listener);
+	BothStoresBroker broker(listener, LoadedRetained(database, retainedWorkspace), LoadedStore(database, sessionWorkspace));
+	VHAL_CHECK_EQ(broker.GetRetainedStore().GetCount(), static_cast<std::size_t>(1U));
+	VHAL_CHECK_EQ(MessageCount(broker, "sub"), 1U);
+
+	std::size_t subscriber = ConnectClient(listener, ConnectCleanZero("sub"));
+	Serve(broker);
+	VHAL_CHECK(SameBytes(listener.connections[subscriber].written, Concat(Connack(true, 0x00U), PublishBytes(0x02U, "t", 1U, "a"))));
+
+	std::size_t late = ConnectClient(listener, ConnectCleanOne("late"));
+	Serve(broker);
+	Queue(listener, late, Subscribe(4U, { { "r/#", 1U } }));
+	Serve(broker);
+	VHAL_CHECK(SameBytes(listener.connections[late].written, Concat(Connack(false, 0x00U),
+		Concat(Suback(4U, { 0x01U }), PublishBytes(0x03U, "r/x", 1U, "R")))));
+}
+
+
 int main() {
 	TestEveryChangePersists();
 	TestNothingIsWrittenBeforeLoad();
@@ -760,5 +943,7 @@ int main() {
 	TestFailedStateChangeSetsThePersistenceStatus();
 	TestKeyLimitIsOutOfRange();
 	TestValueLimitIsOutOfRange();
+	TestBrokerEbdbSessionStoreSurvivesAReopen();
+	TestBrokerBothEbdbStoresSurviveAReopen();
 	return VhalCheck::Finish("TestBrokerEbdbSessionStore");
 }

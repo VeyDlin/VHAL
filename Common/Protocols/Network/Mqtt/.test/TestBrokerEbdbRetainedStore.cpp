@@ -518,6 +518,73 @@ static void TestOverTheLimitsIsOutOfRange() {
 }
 
 
+// The reopen: the store holds two retained messages and a third that is deleted. The store goes out of scope, the database is closed, and the first
+// database goes out of scope before a second one is opened with Database::Open on the same file system. A new store is loaded and a new broker is
+// built on it. A subscriber that asks for the filter at QoS 1 gets the two messages, each at the lower of its stored QoS and the grant, with RETAIN 1,
+// in the byte order of their topics. The deleted message is absent.
+static void TestBrokerEbdbRetainedStoreSurvivesAReopen() {
+	TestFileSystem fileSystem(42U);
+	EBDB::Config config = TestConfig();
+	const std::array<uint8, 1> one = { '1' };
+	const std::array<uint8, 1> two = { '2' };
+	const std::array<uint8, 1> three = { '3' };
+	const std::array<uint8, 0> noPayload = {};
+	ebdbNowMs = 0U;
+
+	{
+		std::vector<uint8> firstArena(EBDB::Database::RequiredArenaBytes(config));
+		Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, firstArena);
+		VHAL_CHECK(created.IsOk());
+		if (!created.IsOk()) {
+			return;
+		}
+
+		{
+			EBDB::Database& database = created.Value();
+			std::vector<uint8> workspace(database.CursorWorkspaceBytes());
+			EbdbStore store = LoadedStore(database, workspace);
+			VHAL_CHECK_EQ(store.Store("sensor/a", one, Mqtt::QualityOfService::AtLeastOnce), ResultStatus::ok);
+			VHAL_CHECK_EQ(store.Store("sensor/b", two, Mqtt::QualityOfService::AtMostOnce), ResultStatus::ok);
+			VHAL_CHECK_EQ(store.Store("sensor/c", three, Mqtt::QualityOfService::AtLeastOnce), ResultStatus::ok);
+			VHAL_CHECK_EQ(store.Store("sensor/c", noPayload, Mqtt::QualityOfService::AtLeastOnce), ResultStatus::ok);
+			VHAL_CHECK_EQ(store.GetCount(), static_cast<std::size_t>(2U));
+		}
+
+		VHAL_CHECK_EQ(created.Value().Close(), ResultStatus::ok);
+	}
+
+	std::vector<uint8> rebootArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> reopened = EBDB::Database::Open(fileSystem, "", config, rebootArena);
+	VHAL_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+
+	EBDB::Database& database = reopened.Value();
+	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
+	{
+		EbdbStore reloaded = LoadedStore(database, workspace);
+		VHAL_CHECK_EQ(reloaded.GetCount(), static_cast<std::size_t>(2U));
+		VHAL_CHECK(Matches(reloaded, "sensor/a", one, Mqtt::QualityOfService::AtLeastOnce));
+		VHAL_CHECK(Matches(reloaded, "sensor/b", two, Mqtt::QualityOfService::AtMostOnce));
+	}
+
+	RetainedListener listener;
+	AttachClock(listener);
+	EbdbBroker broker(listener, LoadedStore(database, workspace));
+	VHAL_CHECK_EQ(broker.GetRetainedStore().GetCount(), static_cast<std::size_t>(2U));
+
+	std::size_t subscriber = ConnectClient(listener, "sub");
+	Serve(broker);
+	Queue(listener, subscriber, SubscribeAt(2U, "sensor/#", 1U));
+	Serve(broker);
+	const std::vector<uint8> expected = Concat(Concat(ConnackAccepted(), Suback(2U, 0x01U)),
+		Concat(PublishBytes(0x03U, "sensor/a", 1U, "1"), PublishBytes(0x01U, "sensor/b", 0U, "2")));
+	VHAL_CHECK(SameBytes(listener.connections[subscriber].written, expected));
+	VHAL_CHECK_EQ(broker.GetStatistics().retainedSent, static_cast<std::size_t>(2U));
+}
+
+
 int main() {
 	TestEveryChangePersists();
 	TestOrderAfterLoadIsTopicOrder();
@@ -525,5 +592,6 @@ int main() {
 	TestRebootBrokerSendsTheRetainedMessage();
 	TestFailedWritesKeepRamAndSetTheStatus();
 	TestOverTheLimitsIsOutOfRange();
+	TestBrokerEbdbRetainedStoreSurvivesAReopen();
 	return VhalCheck::Finish("TestBrokerEbdbRetainedStore");
 }

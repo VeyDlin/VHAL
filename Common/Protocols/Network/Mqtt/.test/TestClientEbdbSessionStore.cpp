@@ -559,6 +559,82 @@ static void TestOversizedMessageIsOutOfRange() {
 }
 
 
+// The reopen: a QoS 1 and a QoS 2 PUBLISH are in flight. The client and the store go out of scope, the database is closed, and the first database
+// goes out of scope before a second one is opened with Database::Open on the same file system. A new store is loaded and a new client connects with
+// Clean Session 0: Session Present 1, both PUBLISH packets are resent with DUP 1, the same identifiers and in the same order, and the identity of the
+// session is the one it had before the close. A Connect to another host discards the session and reports both entries.
+static void TestClientEbdbSessionStoreSurvivesAReopen() {
+	TestFileSystem fileSystem(28U);
+	EBDB::Config config = TestConfig();
+	std::vector<uint8> workspace(2U * config.maximumKeyBytes);
+	const std::vector<uint8> one = { 1U };
+	const std::vector<uint8> two = { 2U };
+	deliveries.clear();
+	uint32 identityBeforeClose = 0U;
+
+	{
+		std::vector<uint8> firstArena(EBDB::Database::RequiredArenaBytes(config));
+		Result<EBDB::Database> created = EBDB::Database::Create(fileSystem, "", config, TestStoreIdentity, firstArena);
+		VHAL_CHECK(created.IsOk());
+		if (!created.IsOk()) {
+			return;
+		}
+
+		{
+			EBDB::Database& database = created.Value();
+			FakeTransport transport;
+			transport.Queue(ConnackOk());
+			EbdbClient client(transport, LoadedStore(database, workspace));
+			VHAL_CHECK_EQ(client.Connect("broker", 1883U, KeptOptions<EbdbClient>()), ResultStatus::ok);
+
+			Result<uint16> first = client.Publish("a/b", SpanOf(one), OptionsAt<EbdbClient>(Mqtt::QualityOfService::AtLeastOnce));
+			VHAL_CHECK(first.IsOk());
+			Result<uint16> second = client.Publish("c/d", SpanOf(two), OptionsAt<EbdbClient>(Mqtt::QualityOfService::ExactlyOnce));
+			VHAL_CHECK(second.IsOk());
+			identityBeforeClose = client.GetSessionStore().GetIdentity();
+			VHAL_CHECK(identityBeforeClose != 0U);
+		}
+
+		VHAL_CHECK_EQ(created.Value().Close(), ResultStatus::ok);
+	}
+
+	std::vector<uint8> rebootArena(EBDB::Database::RequiredArenaBytes(config));
+	Result<EBDB::Database> reopened = EBDB::Database::Open(fileSystem, "", config, rebootArena);
+	VHAL_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+
+	EBDB::Database& database = reopened.Value();
+	{
+		EbdbStore kept = LoadedStore(database, workspace);
+		VHAL_CHECK_EQ(kept.GetIdentity(), identityBeforeClose);
+		VHAL_CHECK_EQ(kept.GetOutboundCount(), static_cast<std::size_t>(2U));
+
+		FakeTransport transport;
+		transport.Queue(ConnackSessionPresent());
+		EbdbClient client(transport, std::move(kept));
+		VHAL_CHECK_EQ(client.Connect("broker", 1883U, KeptOptions<EbdbClient>()), ResultStatus::ok);
+		VHAL_CHECK(transport.written == Join({ KeptConnect(), PublishWithIdentifier(0x0AU, "a/b", 1U, { 1U }),
+			PublishWithIdentifier(0x0CU, "c/d", 2U, { 2U }) }));
+	}
+
+	{
+		EbdbStore other = LoadedStore(database, workspace);
+		FakeTransport transport;
+		transport.Queue(ConnackOk());
+		EbdbClient client(transport, std::move(other));
+		client.SetDeliveryHandler(&RecordDelivery);
+		deliveries.clear();
+		VHAL_CHECK_EQ(client.Connect("other", 1883U, KeptOptions<EbdbClient>()), ResultStatus::ok);
+		VHAL_CHECK(transport.written == KeptConnect());
+		VHAL_CHECK_EQ(deliveries.size(), 2U);
+		VHAL_CHECK(deliveries.size() == 2U && deliveries[0].identifier == 1U && deliveries[0].status == ResultStatus::noConnection);
+		VHAL_CHECK(deliveries.size() == 2U && deliveries[1].identifier == 2U && deliveries[1].status == ResultStatus::noConnection);
+	}
+}
+
+
 int main() {
 	TestEveryChangePersists();
 	TestNothingIsWrittenBeforeLoad();
@@ -567,5 +643,6 @@ int main() {
 	TestSetOutboundStateFailureSetsThePersistenceStatus();
 	TestClearKeepsTheIdentity();
 	TestOversizedMessageIsOutOfRange();
+	TestClientEbdbSessionStoreSurvivesAReopen();
 	return VhalCheck::Finish("TestClientEbdbSessionStore");
 }
