@@ -31,7 +31,9 @@ set(tcpipSizeCpus cortex-m4 cortex-m0plus)
 # The rows: the config program's file name in this folder, and its label. Each row is measured against BaselineInterface.cpp.
 set(tcpipSizeRows
   "ConfigInterfaceCore|Interface core: SetAddress, Poll with ARP and an echo request, SendIpv4"
-  "ConfigInterfaceStatistics|Interface with Statistics(): the core and the 16 counters")
+  "ConfigInterfaceStatistics|Interface with Statistics(): the core and the 16 counters"
+  "ConfigInterfaceUdp|Interface with Udp(4): the core, and the socket calls of open, send, receive and close"
+  "ConfigInterfaceUdpStatistics|Interface with Udp(4) and Statistics(): the Udp row, the 16 counters and the 6 UDP counters")
 
 # The text and RAM limits in bytes of cost, for each row and CPU. A row over its limit fails the script.
 set(tcpipLimitText_ConfigInterfaceCore_cortex-m4 3746)
@@ -42,6 +44,14 @@ set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m4 3982)
 set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m4 3224)
 set(tcpipLimitText_ConfigInterfaceStatistics_cortex-m0plus 4378)
 set(tcpipLimitRam_ConfigInterfaceStatistics_cortex-m0plus 3224)
+set(tcpipLimitText_ConfigInterfaceUdp_cortex-m4 5054)
+set(tcpipLimitRam_ConfigInterfaceUdp_cortex-m4 9364)
+set(tcpipLimitText_ConfigInterfaceUdp_cortex-m0plus 5426)
+set(tcpipLimitRam_ConfigInterfaceUdp_cortex-m0plus 9364)
+set(tcpipLimitText_ConfigInterfaceUdpStatistics_cortex-m4 5410)
+set(tcpipLimitRam_ConfigInterfaceUdpStatistics_cortex-m4 9452)
+set(tcpipLimitText_ConfigInterfaceUdpStatistics_cortex-m0plus 5742)
+set(tcpipLimitRam_ConfigInterfaceUdpStatistics_cortex-m0plus 9452)
 
 set(tcpipSizeFailures 0)
 

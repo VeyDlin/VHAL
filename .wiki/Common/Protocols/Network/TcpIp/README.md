@@ -26,7 +26,7 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 |-------|---------|
 | 1a | The wire codecs of this page: Ethernet, ARP, IPv4, ICMP, UDP and the Internet checksum. Done |
 | 1b-1 | The interface of this page: an ARP cache, IPv4 in and out, and the ICMP echo responder, over a simulated link between two stack instances. Done |
-| 1b-2 | UDP sockets on the `DatagramAdapter` contract, and the ICMP Port Unreachable that goes with them |
+| 1b-2 | UDP sockets on the `DatagramAdapter` contract, the ICMP Port Unreachable that goes with them, and the receive of multicast. Done |
 | 1c | The DHCP client and server, and the DNS client |
 | 2 | One TCP connection |
 | 3 | Several connections and the server side |
@@ -50,10 +50,14 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 | `Ipv4Packet.h` | The IPv4 header of RFC 791, the fragment flags, and the pseudo-header |
 | `IcmpPacket.h` | The ICMP messages of RFC 792, with the codes of RFC 1122 section 3.2.2.1 |
 | `UdpPacket.h` | The UDP datagram of RFC 768, with the pseudo-header checksum |
+| `UdpSocket.h` | The socket handle, the datagram that `ReceiveFrom` returns, and the UDP counters |
+| `UdpReceiveQueue.h` | The byte-budget receive queue of one UDP socket |
+| `UdpSocketTable.h` | The UDP sockets, the ephemeral ports, the multicast memberships, and the port the Port Unreachable rate limit reads |
+| `DatagramPort.h` | `DatagramPort`, the `DatagramAdapter` of one UDP socket of an interface |
 | `AddressCodec.h` | The reads and writes of MAC and IPv4 addresses that the codecs share |
 | `ArpCacheTable.h` | The ARP cache: lifetime, lookup, the RFC 826 merge, and the replacement of the least recently used entry |
 | `InterfaceBuilder.h` | The consteval builder of the interface, with its options and their compile-time checks |
-| `Interface.h` | The interface: receive and send paths, ARP resolution, the echo responder, and the statistics |
+| `Interface.h` | The interface: receive and send paths, ARP resolution, the echo responder, the UDP sockets, and the statistics |
 
 ## Internet Checksum
 
@@ -325,6 +329,9 @@ inline ResultStatus UdpRoundTrip() {
 | `ArpPending(frames)` | 1 | The outgoing packets that may wait for an ARP reply at once. At least 1. |
 | `TransmitBufferSize(bytes)` | `EthernetLink::MaxFrameSize` | The size of the frame buffers. From the 60-byte minimum frame to `EthernetLink::MaxFrameSize`. |
 | `Statistics()` | off | Keeps the counters of `InterfaceStatistics`. Without it `GetStatistics()` returns an empty `NoInterfaceStatistics`. |
+| `Udp(sockets, receiveBytesPerSocket = 1536U)` | off | Adds the UDP sockets: at most 255, each with a receive queue of `receiveBytesPerSocket` bytes, record headers included. The minimum is 9 bytes: one 1-byte datagram with its 8-byte record header. |
+| `MulticastGroups(count = 4U)` | off | The multicast memberships of all sockets together. It needs `Udp()`. |
+| `IcmpErrorInterval(milliseconds)` | 100 | The least time between two ICMP Port Unreachable messages. |
 
 ```cpp
 #include <Adapter/Utilities/NetworkTypes.h>
@@ -377,7 +384,7 @@ A broadcast destination, the limited broadcast or the directed broadcast of the 
 
 ### Receive Rules
 
-- **Destination.** A frame whose destination MAC is neither ours nor the broadcast address is dropped. Multicast is dropped too. The check is in one function, so the UDP multicast of stage 1b-2 extends it there.
+- **Destination.** A frame whose destination MAC is neither ours nor the broadcast address is dropped. A multicast MAC address is taken for an IPv4 frame only, and only with `MulticastGroups()`; a multicast IP datagram is then accepted only when its MAC address is the mapped one of its group (RFC 1112 section 6.4) and a socket has joined the group on the datagram's port.
 - **EtherType.** ARP (0x0806) and IPv4 (0x0800) are handled. Any other EtherType is counted as unsupported.
 - **ARP (RFC 826).** An ARP packet whose sender pair is in the cache updates that entry, whoever the packet is for. A pair that is not in the cache is added only when the packet is for this interface. A request for our address gets a reply.
 - **ARP sender check (RFC 826, RFC 5227 sections 2.1.1 and 2.4).** Before any of that, a packet is dropped and counted in `arpBadSender` when its sender MAC address is a group address, the broadcast address included, or its sender address is one that no sender may claim: the limited broadcast, the directed broadcast of our subnet, multicast, class E or loopback. Such a packet is not learned and gets no reply. A sender address of 0.0.0.0 is an ARP probe (RFC 5227 section 2.1.1): it is not learned and not answered here, and it is not counted. Answering probes for our address is left to the RFC 5227 module of a later stage. A packet whose sender address is ours is an address conflict (RFC 5227 section 2.4): it is counted in `arpAddressConflicts`, and it is neither learned nor answered. The defence against a conflict is the RFC 5227 module of a later stage.
@@ -386,7 +393,9 @@ A broadcast destination, the limited broadcast or the directed broadcast of the 
 - **Source (RFC 1122 section 3.2.1.3).** A datagram whose source is the limited broadcast, the directed broadcast of our subnet, 0.0.0.0, multicast (224.0.0.0/4), class E (240.0.0.0/4) or loopback (127.0.0.0/8) is dropped before any protocol sees it, and counted in `framesBadSource`. So a spoofed broadcast source cannot draw a reply from the whole subnet. 0.0.0.0 is refused for now: RFC 1122 permits it only for a host learning its own address, which is the DHCP client of stage 1c, and that client will accept it for its own exchange and no other datagram.
 - **ICMP (RFC 792, RFC 1122 section 3.2.2.6).** An Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our address to the source MAC address of the request's frame. An Echo Request to a broadcast address is not answered, as RFC 1122 section 3.2.2.6 allows, and neither is one from a broadcast or multicast source MAC. An Echo Reply that reaches the host is counted as ignored. Any other ICMP type is counted as ignored.
 - **Replies.** A reply is sent at once, with no ARP and no pending slot, so a flood of echo requests from hosts that are not in the cache cannot fill the table where the application's sends wait. The reply adds no cache entry either: RFC 826 defines the cache from ARP packets, and the stack learns from ARP packets only. Many embedded stacks answer to the frame's source MAC in the same way. A reply to a request whose MAC is not known is therefore sent to that MAC without a lookup, and the pending table never sees it.
-- **Other protocols.** UDP, TCP and every other protocol are counted as unsupported and not answered. Stage 1b-2 adds UDP beside ICMP.
+- **UDP (RFC 768, RFC 1122 section 4.1.3.4).** With `Udp()`, a datagram whose checksum does not verify is dropped and counted in `datagramsBadChecksum`. A checksum of zero means none was computed, and the datagram is accepted. A datagram goes to the socket bound to its destination port. When no socket holds the port, a Port Unreachable is sent, as described in the UDP Sockets section. When the socket's receive queue has no room, the datagram is dropped and counted in `datagramsDroppedQueueFull`.
+- **Multicast without a socket (RFC 1112 section 6.4).** A multicast datagram for a port with no socket is dropped and counted in `multicastNotJoined`, and no Port Unreachable is sent for it.
+- **Other protocols.** TCP and every other protocol are counted as unsupported and not answered. UDP without `Udp()` is counted the same way.
 
 A frame or packet that fails its codec is counted by its cause: a bad checksum, an unsupported variant, or any other malformed input. It is then dropped.
 
@@ -402,6 +411,8 @@ A frame or packet that fails its codec is counted by its cause: a bad checksum, 
 
 With `Statistics()`, the interface counts 16 events in an `InterfaceStatistics`: `framesReceived`, `framesNotForUs`, `framesMalformed`, `framesBadChecksum`, `framesFragment`, `framesUnsupported`, `framesBadSource`, `arpRequestsSent`, `arpRepliesSent`, `arpRequestsReceived`, `arpRepliesReceived`, `arpBadSender`, `arpAddressConflicts`, `echoRepliesSent`, `icmpIgnored` and `pendingPacketsDropped`. The gratuitous ARP of `SetAddress()` counts in `arpRequestsSent`.
 
+With `Udp()` and `Statistics()` together, `GetUdpStatistics()` returns the 6 counters of `UdpStatistics`: `datagramsReceived`, `datagramsDroppedQueueFull`, `datagramsBadChecksum`, `portUnreachableSent`, `portUnreachableSuppressed` and `multicastNotJoined`. Without either module the function does not exist, and the UDP counters take no RAM.
+
 ### Size
 
 The interface holds one transmit-sized buffer, `frameBuffer`, and one copy of the frame for each pending slot. Each frame is built in place in that buffer, so the cost is `transmitBufferSize * (1 + ArpPending)` plus the state of the interface. With the defaults, one 1514-byte buffer and one pending slot, the sizes are:
@@ -413,6 +424,151 @@ The interface holds one transmit-sized buffer, `frameBuffer`, and one copy of th
 | Cortex-M0+ (`size/Size.cmake`) | RAM 3160 bytes, text 4118 bytes | RAM 64 bytes, text 260 bytes | RAM 3224 bytes, text 4378 bytes |
 
 The text is the cost of the interface over a baseline that drives the same fake link with no interface, at `-Os` with the ARM compiler; the RAM is the data and bss of the interface object, which the size programs hold as a global. The host sizes are pinned by `TestInterfaceStatistics`, and the Cortex sizes are the limits of `size/Size.cmake`, so a change that grows either one fails the test.
+
+With `Udp(4)`, the interface holds four receive queues of 1536 bytes each, which is most of the RAM:
+
+| Target | Interface with `Udp(4)` | `Udp(4)` with `Statistics()` |
+|--------|-------------------------|------------------------------|
+| Cortex-M4 (`size/Size.cmake`) | RAM 9364 bytes, text 5054 bytes | RAM 9452 bytes, text 5410 bytes |
+| Cortex-M0+ (`size/Size.cmake`) | RAM 9364 bytes, text 5426 bytes | RAM 9452 bytes, text 5742 bytes |
+
+## UDP Sockets
+
+`Udp(sockets, receiveBytesPerSocket)` adds the sockets. Each socket has one receive queue of `receiveBytesPerSocket` bytes. A datagram takes its 8-byte record header plus its data, and a datagram that does not fit in the free bytes is dropped, so the queue holds as many datagrams as the bytes allow. The queue is a byte budget and not a fixed number of slots, so a small datagram does not take a whole slot.
+
+The native API is on the interface. Every call that the socket makes is a single poll, and nothing waits:
+
+- `OpenUdp(port, allowBroadcast = false)` opens a socket on a local port. Port 0 picks a free port in the ephemeral range 49152 to 65535 (RFC 6335 section 6). A port that a socket already holds is refused with `addressAlreadyInUse`. When every socket is open it returns `busy`.
+- `SendTo(socket, endpoint, data)` sends one datagram. A datagram larger than the frame is refused with `messageTooLong`, since there is no fragmentation. A broadcast destination needs `allowBroadcast` and goes without ARP. A group destination goes to the group's mapped MAC address, at once.
+- `ReceiveFrom(socket, buffer)` returns the next datagram of the socket, or `timeout` when the queue is empty. A datagram longer than the buffer is cut and marked `truncated`.
+- `LocalPortOf(socket)` returns the port of an open socket, and `CloseUdp(socket)` closes it. A handle that was closed, or whose socket slot was reused by a later open, is refused with `notExist` by every call.
+- `JoinMulticast(socket, group)` and `LeaveMulticast(socket, group)`, with `MulticastGroups()` only. A group that is not a class D address is refused with `invalidParameter`, and a join past the table's size with `busy`.
+
+The checksum follows RFC 768: a received datagram with a checksum of zero is accepted, and a datagram whose checksum does not verify is dropped and counted. A datagram sent with a computed checksum of zero is sent as 0xFFFF.
+
+### ICMP Port Unreachable
+
+When no socket holds the destination port of a unicast datagram, the stack sends an ICMP Destination Unreachable with code 3, Port Unreachable (RFC 792; RFC 1122 section 4.1.3.1). The message carries the IPv4 header of the datagram and its first 8 bytes of data, and it is sent to the request's source MAC address without ARP.
+
+It is not sent when:
+
+- the destination IP address is a broadcast or multicast address, or the frame's destination MAC address is not unicast (RFC 1122 section 3.2.2);
+- the source address is not a unicast address of a single host (RFC 1122 section 3.2.2).
+
+Messages are rate-limited to one per `IcmpErrorInterval()`, 100 ms by default (RFC 1812 section 4.3.2.8). A message that the limit suppresses is counted in `portUnreachableSuppressed`.
+
+### Multicast
+
+`MulticastGroups()` makes the interface receive the groups its sockets join. A group's MAC address is 01:00:5E followed by the low 23 bits of the group address (RFC 1112 section 6.4). A datagram to a group is accepted only when its MAC address is that mapped address and a socket has joined the group on the datagram's port. Sending to a group uses the same mapped address.
+
+The limits of this stage are:
+
+- There is no IGMP (RFC 1112 section 5). The stack sends no membership report, and a router does not learn that the group is wanted. A switch with IGMP snooping drops a group's frames that no port asked for.
+- The link driver's multicast filter is not covered by `EthernetLink`. A driver that filters by MAC address must accept the group's mapped MAC address too, or the frames do not reach the stack.
+
+### DatagramPort
+
+`DatagramPort<InterfaceType>` is the `DatagramAdapter` of one socket of an interface. Its `SetParameters()` opens the socket on `localPort`, with `broadcast` as the socket's `allowBroadcast`, and `Close()` closes it. The adapter is cooperative: it does not sleep, and it does not run in a second thread. `ReceiveFrom` polls the interface and then reads the socket, and it returns `timeout` when the I/O timeout is 0 and nothing is queued, or when the I/O timeout has passed on the interface's clock. `Poll()` of the interface must not run at the same time as the port's calls, so the application runs both from one task.
+
+Before `SetParameters()` the port returns `noInit`, and after `Close()` it returns `noConnection`. The adapter's `GetLocalPort()` and `JoinMulticast()` follow the same rule. `JoinMulticast()` on an interface without `MulticastGroups()` returns `notSupported`.
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/Interface.h>
+#include <Protocols/Network/TcpIp/InterfaceBuilder.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+uint32 NowMs();
+
+
+inline constexpr auto BuildUdpExample() {
+	return TcpIp::InterfaceBuilder().Clock<&NowMs>().Udp(2).MulticastGroups(1).Statistics();
+}
+
+
+using UdpExampleInterface = TcpIp::Interface<&BuildUdpExample>;
+
+
+// Opens a socket on port 5000, sends "hi" to port 53 of 10.0.0.2, and takes one datagram if one is queued. The socket is closed at the end.
+inline ResultStatus UdpExchange(UdpExampleInterface& stack) {
+	Result<TcpIp::UdpSocket> opened = stack.OpenUdp(5000U);
+	if (opened.IsErr()) {
+		return opened.Error();
+	}
+
+	TcpIp::UdpSocket socket = opened.Value();
+	const std::array<uint8, 2> data = { 0x68, 0x69 };
+	ResultStatus sent = stack.SendTo(socket, Endpoint{ Ipv4Address(10, 0, 0, 2), 53U }, data);
+	if (sent != ResultStatus::ok) {
+		return sent;
+	}
+
+	stack.Poll();
+	std::array<uint8, 64> buffer{};
+	Result<TcpIp::UdpDatagram> received = stack.ReceiveFrom(socket, buffer);
+	if (received.IsErr()) {
+		return received.Error();
+	}
+
+	return stack.CloseUdp(socket);
+}
+```
+
+```cpp
+#include <Adapter/DatagramAdapter.h>
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/DatagramPort.h>
+#include <Protocols/Network/TcpIp/Interface.h>
+#include <Protocols/Network/TcpIp/InterfaceBuilder.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <span>
+
+
+uint32 NowMs();
+
+
+inline constexpr auto BuildPortExample() {
+	return TcpIp::InterfaceBuilder().Clock<&NowMs>().Udp(1);
+}
+
+
+using PortExampleInterface = TcpIp::Interface<&BuildPortExample>;
+
+
+// The same exchange through the DatagramAdapter contract. The port is cooperative: the receive polls the interface itself, and nothing sleeps.
+inline ResultStatus PortExchange(PortExampleInterface& stack) {
+	DatagramPort<PortExampleInterface> port(stack);
+
+	DatagramAdapter::Parameters parameters;
+	parameters.localPort = 5000U;
+	ResultStatus opened = port.SetParameters(parameters);
+	if (opened != ResultStatus::ok) {
+		return opened;
+	}
+
+	const std::array<uint8, 2> data = { 0x68, 0x69 };
+	ResultStatus sent = port.SendTo(Endpoint{ Ipv4Address(10, 0, 0, 2), 53U }, data);
+	if (sent != ResultStatus::ok) {
+		return sent;
+	}
+
+	std::array<uint8, 64> buffer{};
+	Result<DatagramAdapter::Datagram> received = port.ReceiveFrom(buffer);
+	if (received.IsErr()) {
+		return received.Error();
+	}
+
+	return port.Close();
+}
+```
 
 ## Status Values
 
@@ -533,7 +689,9 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `TestInterfaceAddress` | No address, `ClearAddress()`, and the refused values of `SetAddress()` |
 | `TestInterfaceCapture` | A desktop's ARP request and echo request as captured on the wire, answered byte-exact |
 | `TestInterfaceStatistics` | Each counter after one frame of each kind, and the sizes of the interface with and without the counters |
-| `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, and a transmit buffer outside its range |
+| `TestUdpSocket` | A datagram byte-exact with the checksum worked by hand, the answer sent from the cache at once, the ephemeral and bound ports, stale handles, truncation, a full queue, bad and zero checksums, Port Unreachable byte-exact and rate-limited, broadcast and multicast rules, and UDP without `Udp()` |
+| `TestDatagramPort` | The `DatagramAdapter` contract between two interfaces end to end, the non-blocking and the timed receive, and the statuses around `Close()` and reopening |
+| `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, a transmit buffer outside its range, `Udp(0)`, `MulticastGroups(0)`, and `OpenUdp` without `Udp()` |
 | `TestInterfaceSource` | Each forbidden source class (limited and directed broadcast, 0.0.0.0, multicast, class E, loopback) dropped and counted, and a unicast source still answered |
 | `TestInterfaceReplies` | An echo from a host outside the cache answered at once to its MAC, with no ARP and no pending slot, and the replies not displacing the queued sends |
 | `TestInterfaceArpSender` | Each ARP sender drop (group and broadcast MAC, the bad source classes, an address conflict, a probe) with no reply, no learning and one counter, and a valid request still answered and learned |

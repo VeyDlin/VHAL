@@ -8,6 +8,7 @@
 // type of the builder. Statistics() changes it too: the counters are a member only when it is chosen, so an interface without them costs
 // nothing. The numbers are kept in InterfaceSettings.
 #include <Protocols/Network/EthernetLink.h>
+#include <Protocols/Network/TcpIp/UdpReceiveQueue.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
@@ -27,6 +28,18 @@ struct InterfaceSettings {
 	// The size of the buffers that hold a frame, in bytes: the frame that is sent, the datagram it carries and the payload of an
 	// echo reply. A frame is never larger than this, and never smaller than the 60-byte minimum.
 	std::size_t transmitBufferSize = EthernetLink::MaxFrameSize;
+
+	// The number of UDP sockets. Zero is no UDP module: Udp() sets it, and without it the interface holds no UDP storage.
+	std::size_t udpSockets = 0U;
+
+	// The bytes of the receive queue of each UDP socket, record headers included (UdpReceiveQueue.h). Udp() sets it; 1536 by default.
+	std::size_t udpReceiveBytes = 1536U;
+
+	// The multicast memberships of the interface, of all its sockets together. Zero is no multicast: MulticastGroups() sets it.
+	std::size_t multicastGroups = 0U;
+
+	// The least time between two Port Unreachable messages, in milliseconds (RFC 1122 section 3.2.2). IcmpErrorInterval() sets it.
+	uint32 icmpErrorIntervalMs = 100U;
 };
 
 
@@ -100,6 +113,37 @@ public:
 	}
 
 
+	// The UDP module (UdpSocket.h): the number of sockets, and the bytes of each socket's receive queue. At least one socket, at most 255, since a
+	// handle keeps the socket's index in a byte. The queue holds at least one datagram of one byte, with its record header.
+	constexpr InterfaceBuilder Udp(std::size_t sockets, std::size_t receiveBytesPerSocket = 1536U) const {
+		Require<"TcpIp: Udp() needs at least 1 socket">(sockets >= 1U);
+		Require<"TcpIp: Udp() takes at most 255 sockets">(sockets <= 255U);
+		Require<"TcpIp: Udp() needs a receive queue of at least one 1-byte datagram with its 8-byte record header">(
+			receiveBytesPerSocket >= UdpMinimumReceiveBytes);
+		InterfaceBuilder next = *this;
+		next.settings.udpSockets = sockets;
+		next.settings.udpReceiveBytes = receiveBytesPerSocket;
+		return next;
+	}
+
+
+	// The multicast memberships of the interface, of all its UDP sockets together. Default 4. Off unless this is called. It needs Udp().
+	constexpr InterfaceBuilder MulticastGroups(std::size_t count = 4U) const {
+		Require<"TcpIp: MulticastGroups() needs at least 1 group">(count >= 1U);
+		InterfaceBuilder next = *this;
+		next.settings.multicastGroups = count;
+		return next;
+	}
+
+
+	// The least time between two Port Unreachable messages, in milliseconds. Default 100. Zero sends every one.
+	constexpr InterfaceBuilder IcmpErrorInterval(uint32 milliseconds) const {
+		InterfaceBuilder next = *this;
+		next.settings.icmpErrorIntervalMs = milliseconds;
+		return next;
+	}
+
+
 	constexpr InterfaceSettings GetSettings() const {
 		return settings;
 	}
@@ -108,6 +152,8 @@ public:
 	// Calls Require for each part that is missing. The interface calls it in a constant expression, so a missing part fails the build.
 	constexpr bool Check() const {
 		Require<"TcpIp: Clock<&fn>() is missing: the interface reads its time from it, for example .Clock<&NowMs>()">(ClockFn != nullptr);
+		Require<"TcpIp: MulticastGroups() needs Udp(): the groups are joined by UDP sockets">(
+			settings.multicastGroups == 0U || settings.udpSockets > 0U);
 		return true;
 	}
 };
