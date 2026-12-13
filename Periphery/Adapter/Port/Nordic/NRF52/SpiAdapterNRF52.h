@@ -292,7 +292,7 @@ private:
 			value |= SPIM_CONFIG_CPHA_Trailing << SPIM_CONFIG_CPHA_Pos;
 		}
 
-		if(parameters.firstBit == FirstBit::LSB) {
+		if(parameters.firstBit == FirstBit::Lsb) {
 			value |= SPIM_CONFIG_ORDER_LsbFirst << SPIM_CONFIG_ORDER_Pos;
 		} else {
 			value |= SPIM_CONFIG_ORDER_MsbFirst << SPIM_CONFIG_ORDER_Pos;
