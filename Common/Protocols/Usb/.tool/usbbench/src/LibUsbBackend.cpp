@@ -432,8 +432,8 @@ bool LibUsbBackend::Describe(std::string& text, std::string& error) {
 		"Device        %04X:%04X, USB %X.%02X, release %X.%02X\n",
 		static_cast<unsigned int>(descriptor.idVendor),
 		static_cast<unsigned int>(descriptor.idProduct),
-		static_cast<unsigned int>(descriptor.bcdUsb >> 8),
-		static_cast<unsigned int>(descriptor.bcdUsb & 0xFF),
+		static_cast<unsigned int>(descriptor.bcdUSB >> 8),
+		static_cast<unsigned int>(descriptor.bcdUSB & 0xFF),
 		static_cast<unsigned int>(descriptor.bcdDevice >> 8),
 		static_cast<unsigned int>(descriptor.bcdDevice & 0xFF));
 	AppendFormat(
