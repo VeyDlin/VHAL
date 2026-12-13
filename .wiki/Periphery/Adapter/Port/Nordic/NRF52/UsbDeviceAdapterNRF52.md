@@ -87,7 +87,7 @@ The data toggle is reset to DATA0 on open and on `ClearStall()`.
 
 ## IN Chain (PPI)
 
-The chain starts the next IN packet on the host's acknowledgement, with no CPU. It is opt-in, and it is compiled only when `VHAL_NRF52_USBD_PPI_CHAIN` is defined. The demo CMake defines it for the USB bench (`VHAL_BENCH_USBD_CHAIN`, ON by default) and for the log download. The BSP gives the PPI channel with `SetInChainChannel()`, before `SetParameters()`, as it gives a pin. Without the macro the code is not compiled, and without a channel the chain never arms.
+The chain starts the next IN packet on the host's acknowledgement, with no CPU. It is opt-in, and it is compiled only when `VHAL_NRF52_USBD_PPI_CHAIN` is defined. The demo CMake defines it for the ring store download only, since the bench always has other EPDATA sources open. The BSP gives the PPI channel with `SetInChainChannel()`, before `SetParameters()`, as it gives a pin. Without the macro the code is not compiled, and without a channel the chain never arms.
 
 **Why.** Each endpoint has one buffer. Without the chain, the host's ACK for packet k raises EPDATA, and the CPU starts packet k+1 in the handler. The host's next IN token is NAKed until then, and the host retries later. With the chain, the PPI channel `EVENTS_EPDATA -> TASKS_STARTEPIN[n]` starts packet k+1 in hardware at the ACK.
 
@@ -114,7 +114,7 @@ The ENDEPIN of packet k+1 can be pending in the same interrupt as the ACK of pac
 
 So the register enables incoming tasks during a DMA. It blocks nothing. nrfx does the same at each DMA: `usbd_dma_pending_set()` writes `0x82` (`Drivers/nrfx/drivers/src/nrfx_usbd.c:718-724`), it is called before the DMA starts (`:1425`, then `usbd_dma_start()` at `:1439`), and `usbd_dma_pending_clear()` writes `0` (`:733-738`). nrfx's errata check is `nrfx_usbd_errata_199()` (`Drivers/nrfx/drivers/src/nrfx_usbd_errata.h:66-70`). The MDK gives no text for it (`nrf52_erratas.h:10130-10141`).
 
-The chain follows the workaround with its own timing. The `0x82` is written when the chain arms, which is before the DMA it starts. `0` is written when the chained DMA ends (`ConcludeInDma()` calls `Errata199DmaDone()`), and when a disarm finds that no DMA started. So the register is set from the arm until the end of the packet, and the window is the same as nrfx's, only sooner. This was decided by the lead; the design rests on the anomaly page above.
+The chain follows the workaround with its own timing. The `0x82` is written when the chain arms, which is before the DMA it starts. `0` is written when the chained DMA ends (`ConcludeInDma()` calls `Errata199DmaDone()`), and when a disarm finds that no DMA started. So the register is set from the arm until the end of the packet, and the window is the same as nrfx's, only sooner.
 
 **Disarm.** The channel is disabled before anything else, so no later EPDATA starts a DMA (`EnableChainChannel()`, `:891`, with a read-back, as `AcceptOut()` does). The chain is released before any other DMA starts, and on each of these events:
 
@@ -135,13 +135,24 @@ The chain follows the workaround with its own timing. The `0x82` is written when
 **When the CPU path is used.** The adapter runs the packet on the CPU path, and the chain does not arm, when:
 
 - the macro is off, or no channel was given;
-- another IN endpoint 1 to 7 has a transfer armed, or an OUT endpoint 1 to 7 is open (bulk OUT and loopback in the bench, and the log download's OUT);
+- another IN endpoint 1 to 7 has a transfer armed, or an OUT endpoint 1 to 7 is open (always in the bench; the ring store download closes its OUT while it streams);
 - the packet is the last one, or it is a zero-length packet;
 - the packet's source is outside RAM (flash): the packet goes through `inBounce`, and it is never chained;
 - the ACK was already in when the packet concluded (EVENTS_EPDATA or the EPDATASTATUS bit is set);
 - the transfer is on endpoint 0.
 
-**Measured rates.** `[to fill: lead, Mbit/s, chain on and off, from the bench]`.
+**Measured rates.** The nRF52840 demo's ring store download, 15 MB over Full Speed to a Windows PC:
+
+| Build | Time | Rate |
+|-------|------|------|
+| CPU path (no chain) | 28.2 s | 4.5 Mbit/s |
+| Chain | 18.1 s | 7.0 Mbit/s |
+| Chain, flash read removed (experiment) | 18.1 s | 7.0 Mbit/s |
+| Chain, 8 KB IN transfers instead of 2 KB (experiment) | 17.7 s | 7.1 Mbit/s |
+
+The two experiments show that neither the flash nor the transfer boundaries set the rate. The likely limit is the single buffer: the next packet's DMA starts at the host's ACK, and the host's next IN token can come before that DMA ends, so the token is NAKed and retried. No analyzer confirmed this. One bulk endpoint cannot hold the next packet before the ACK. The bench never arms the chain, because its CDC, HID and bulk OUT endpoints are other EPDATA sources.
+
+On the board, four whole downloads and three that were killed and restarted (about 75 MB in all) arrived byte for byte as written. Whether the arm-time race of `ArmChain()` ran during them is not known.
 
 ## Control Stages (Endpoint 0)
 
