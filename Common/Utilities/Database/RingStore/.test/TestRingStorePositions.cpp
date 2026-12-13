@@ -374,6 +374,166 @@ void TestFormatRestartsPositions() {
 }
 
 
+// Every position read in the earlier list names the same record in the later one, where it is still read: a position never names two records.
+void ExpectSamePositions(const std::vector<Positioned>& earlier, const std::vector<Positioned>& later) {
+	for (const Positioned& entry : earlier) {
+		for (const Positioned& other : later) {
+			if (other.position == entry.position) {
+				RING_STORE_TRUE(SameSample(other.sample, entry.sample));
+			}
+		}
+	}
+}
+
+
+// The head is sequence 6, the second sector of the region. A bit of its header's sequence byte is lost (6 becomes 4), so the header is
+// damaged and the store reads sequence 5 as its newest sector. The records of sequence 6 were durable with positions 560 to 599, so the
+// next sector takes sequence 7, and positions 560 to 671 are skipped. Positions read before the flip keep their records after it.
+void TestBitFlippedNewestHeader() {
+	FlashRig rig;
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
+	RingStore::Region region { 0, 4 };
+	TestStore store(rig.flash, region);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
+	for (uint32 index = 0; index < 600; index++) {
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+	}
+
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+	uint32 invalidCount = 0;
+	std::vector<Positioned> before = ReadAllPositioned(store, invalidCount);
+	RING_STORE_EQ(before.size(), 264);
+
+	// Byte 8 is the sequence. Programming 04h clears the bit of 6 that makes it 4, and the header's CRC no longer checks.
+	std::array<uint8, 1> clearBit { 0x04 };
+	RawFlashAddress sequenceByte;
+	sequenceByte.unit = 4096U + 8U;
+	RING_STORE_EQ(rig.flash.Program(sequenceByte, std::span<const uint8>(clearBit)), ResultStatus::ok);
+	RING_STORE_EQ(rig.flash.WaitReady(1000), ResultStatus::ok);
+
+	TestStore recovered(rig.flash, region);
+	RING_STORE_EQ(recovered.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.GetOldestPosition(), 336);
+	RING_STORE_EQ(recovered.GetEndPosition(), 672);
+	std::vector<Positioned> after = ReadAllPositioned(recovered, invalidCount);
+	RING_STORE_EQ(invalidCount, 0);
+	RING_STORE_EQ(after.size(), 224);
+	RING_STORE_EQ(after.back().position, 559);
+	// Position 600 is in the skipped run, and sequence 7 has no record yet: nothing is at or after it, so it is outOfRange.
+	TestStore::Cursor cursor;
+	RING_STORE_EQ(recovered.Seek(600, cursor), ResultStatus::outOfRange);
+
+	for (uint32 index = 600; index < 800; index++) {
+		RING_STORE_EQ(recovered.Append(MakeSample(index)), ResultStatus::ok);
+	}
+
+	RING_STORE_EQ(recovered.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.GetEndPosition(), 872);
+	std::vector<Positioned> later = ReadAllPositioned(recovered, invalidCount);
+	ExpectSamePositions(before, later);
+	RING_STORE_TRUE(!later.empty());
+	RING_STORE_EQ(later.back().position, 871);
+	RING_STORE_TRUE(SameSample(later.back().sample, MakeSample(799)));
+
+	TestStore remounted(rig.flash, region);
+	RING_STORE_EQ(remounted.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(remounted.GetEndPosition(), 872);
+	RING_STORE_EQ(remounted.GetOldestPosition(), later.front().position);
+	std::vector<Positioned> again = ReadAllPositioned(remounted, invalidCount);
+	RING_STORE_EQ(again.size(), later.size());
+	for (uint32 index = 0; index < again.size(); index++) {
+		RING_STORE_EQ(again[index].position, later[index].position);
+		RING_STORE_TRUE(SameSample(again[index].sample, later[index].sample));
+	}
+}
+
+
+// Two damaged sectors after the newest: sequence 6 (a bit-flipped header) and the sector after it, which is blank and is damaged by a
+// byte. Each damaged sector takes one sequence, so the next sector is sequence 8 and positions 672 to 783 are skipped.
+void TestDamagedRunSkipsEachSequence() {
+	FlashRig rig;
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
+	RingStore::Region region { 0, 4 };
+	TestStore store(rig.flash, region);
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
+	for (uint32 index = 0; index < 600; index++) {
+		RING_STORE_EQ(store.Append(MakeSample(index)), ResultStatus::ok);
+	}
+
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+
+	std::array<uint8, 1> clearBit { 0x04 };
+	RawFlashAddress sequenceByte;
+	sequenceByte.unit = 4096U + 8U;
+	RING_STORE_EQ(rig.flash.Program(sequenceByte, std::span<const uint8>(clearBit)), ResultStatus::ok);
+	RING_STORE_EQ(rig.flash.WaitReady(1000), ResultStatus::ok);
+
+	std::array<uint8, 1> garbage { 0x00 };
+	RawFlashAddress blankSectorByte;
+	blankSectorByte.unit = 2U * 4096U;
+	RING_STORE_EQ(rig.flash.Program(blankSectorByte, std::span<const uint8>(garbage)), ResultStatus::ok);
+	RING_STORE_EQ(rig.flash.WaitReady(1000), ResultStatus::ok);
+
+	TestStore recovered(rig.flash, region);
+	RING_STORE_EQ(recovered.Mount(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.GetEndPosition(), 784);
+	RING_STORE_EQ(recovered.Append(MakeSample(600)), ResultStatus::ok);
+	RING_STORE_EQ(recovered.Flush(), ResultStatus::ok);
+	RING_STORE_EQ(recovered.GetEndPosition(), 785);
+	uint32 invalidCount = 0;
+	std::vector<Positioned> records = ReadAllPositioned(recovered, invalidCount);
+	RING_STORE_EQ(records.back().position, 784);
+	RING_STORE_TRUE(SameSample(records.back().sample, MakeSample(600)));
+}
+
+
+// A power cut at every write of the script, with every byte of that write torn (0 to 32 bytes programmed). A torn header leaves a damaged
+// sector, which the store skips. After each Mount, the positions read are the ones that the next records must not reuse: a record appended
+// after the recovery is numbered past every record read, and every position read before an append names the same record after it.
+void TestTornHeaderAtEveryByte() {
+	uint32 writes = CountWrites();
+	RING_STORE_TRUE(writes > 10);
+	for (uint32 cut = 0; cut <= writes; cut++) {
+		for (uint32 bytes = 0; bytes <= 32; bytes++) {
+			FlashRig rig;
+			RING_STORE_EQ(rig.Start(), ResultStatus::ok);
+			RingStore::Region region { 0, 4 };
+			TestStore store(rig.flash, region);
+			RING_STORE_EQ(store.Mount(), ResultStatus::ok);
+			rig.chip.ArmPowerCut(cut, bytes);
+			RunScript(rig, store);
+			rig.chip.RestorePower();
+
+			TestStore recovered(rig.flash, region);
+			RING_STORE_EQ(recovered.Mount(), ResultStatus::ok);
+			uint32 invalidCount = 0;
+			std::vector<Positioned> first = ReadAllPositioned(recovered, invalidCount);
+			uint64 end = recovered.GetEndPosition();
+			for (const Positioned& entry : first) {
+				RING_STORE_TRUE(entry.position < end);
+			}
+
+			for (uint32 index = 0; index < 40; index++) {
+				RING_STORE_EQ(recovered.Append(MakeSample(1000 + index)), ResultStatus::ok);
+			}
+
+			RING_STORE_EQ(recovered.Flush(), ResultStatus::ok);
+			std::vector<Positioned> second = ReadAllPositioned(recovered, invalidCount);
+			ExpectSamePositions(first, second);
+			uint32 newRecords = 0;
+			for (const Positioned& entry : second) {
+				if (entry.position >= end) {
+					RING_STORE_TRUE(SameSample(entry.sample, MakeSample(1000 + newRecords)));
+					newRecords++;
+				}
+			}
+
+			RING_STORE_EQ(newRecords, 40);
+		}
+	}
+}
+
+
 }
 
 
@@ -385,6 +545,9 @@ int main() {
 	TestSeekOverDamagedSlot();
 	TestSkippedPositionsAfterTornSlot();
 	TestFormatRestartsPositions();
+	TestBitFlippedNewestHeader();
+	TestDamagedRunSkipsEachSequence();
+	TestTornHeaderAtEveryByte();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRingStorePositions: %d check(s) failed\n", failureCount);

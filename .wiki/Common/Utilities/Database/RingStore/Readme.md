@@ -105,7 +105,7 @@ The region is a run of erase units. Each erase unit is one sector of the store.
 | 0 | 4 | Magic `0x474C5252` ("RRLG" in the order of the bytes) |
 | 4 | 2 | Format version, `2`. Version `1` is read too, see the version 1 paragraph below this table |
 | 6 | 2 | Record size, `sizeof(Record)` |
-| 8 | 4 | Sequence: 1 for the first sector ever opened, plus 1 for each sector opened after it. It is never reused |
+| 8 | 4 | Sequence: 1 for the first sector ever opened, plus 1 for each sector opened after it, plus 1 for each damaged sector that `Mount` skipped after the newest sector. It is never reused |
 | 12 | 8 | Zero. In version 1 it is the time of the sector's first record, which the store does not read |
 | 20 | 4 | CRC-32 (ISO-HDLC) of bytes 0 to 19 |
 | 24 | 8 | Zero padding |
@@ -143,7 +143,8 @@ The erase ahead is the one place where records are dropped early. When the store
 `Mount` reads the header of every sector, and it erases nothing.
 
 - The head is the valid sector with the highest sequence.
-- The tail is the oldest sector of the unbroken run of sequences that ends at the head. A valid sector behind a gap, for example behind a damaged sector, is not in the store.
+- The tail is the oldest sector of the run of valid sectors that ends at the head. Going back from the head, the sequences fall, and a fall of more than the region's erase unit count ends the run.
+- The sectors right after the newest one are counted. Each damaged sector of that run takes one sequence, so the next sector opened takes the sequence after the last of them, and the positions of the damaged sectors are never numbered again (see [Positions](#positions)).
 - The head's end is found by a binary search for the first erased slot. Then the slots before it are checked from the end back: a torn last slot ends the store before it. The head then takes no more slots, and the next `Append` opens a fresh sector, so the torn slot is never programmed again.
 - A head with no valid slot (a power cut after its header) takes the next record in place.
 - The next position is the one after the last valid slot of the head, or the first slot of the next sector when the head is closed (see [Positions](#positions)).
@@ -152,7 +153,12 @@ The erase ahead is the one place where records are dropped early. When the store
 
 ## Positions
 
-Each record has a position: a number that the store gives it, unique and increasing for the life of the region. A sector's header sequence is 1 for the first sector ever opened and goes up by 1 for each sector opened after it, so the position is `(sequence - 1) × slotsPerSector + slot`. The position of a record does not change when the ring wraps or the store is mounted again.
+Each record has a position: a number that the store gives it, unique and increasing for the life of the region. A sector's header sequence is 1 for the first sector ever opened and goes up for each sector opened after it, so the position is `(sequence - 1) × slotsPerSector + slot`. The position of a record does not change when the ring wraps or the store is mounted again.
+
+The rule is that a position never names two different records over the life of the region. The store keeps it this way:
+
+- A damaged sector right after the newest sector takes a sequence of its own, since it may have had records with positions. A torn header write (the sector had no records) or a header that a bit flip damaged both count. Each damaged sector of that run takes one sequence, so the next sector opened is past all of them and its positions are not reused. The positions of the damaged sectors are skipped.
+- A record lost by a power cut before its `Flush` returned was never durable. It has no position on the part, so the next record may be given its position. This is the one reuse the store allows, and it is not a second record at a position: the first record was never kept.
 
 - `GetEndPosition()` is the position the next `Append` gets. It is 0 before the first record, and after a `Format`.
 - `GetOldestPosition()` is the position of the first slot of the oldest sector. It is the oldest record's position unless that slot is torn or damaged. It reads nothing from the flash. An empty store gives `GetEndPosition()`.
@@ -238,7 +244,7 @@ Without the option, neither `SetClock` nor `Timing` compiles, and the store make
 
 - **Sequence wrap at 2^32** is out of scope (see [Format](#format)).
 - **A power cut can give a position again.** A record that a cut lost before its `Flush` returned is not on the part, so `Mount` does not see it, and the next record gets its position. A record that `Flush` has returned keeps its position through a cut.
-- **A damaged header of the newest sector can give its positions again.** `Mount` does not count a sector whose header does not check out, so the next sector opened takes its sequence, and the positions of its records are given again. A power cut does not do this: a header is programmed before any record of its sector, so a cut leaves the header whole, blank or torn, and a torn header holds no record. It needs a corrupted header, such as a bit flip.
+- **A region with no valid header restarts its positions.** `Mount` finds no sequence to continue from when every sector header is damaged or blank, so the first sector opened is sequence 1. A damaged sector right after a valid newest sector is counted (see [Positions](#positions)); a region whose every header is damaged has no such sector to count. This needs every header of the region to be corrupted, which a single bit flip does not do.
 - **`GetOldestPosition` reads nothing.** It is the first slot of the oldest sector. When that slot is torn, `Seek` passes it, and when no valid record follows, `Seek` gives `outOfRange` for every position.
 - **A part that is not `clearBits` is refused.** A part whose `RewriteRule` is `once` (the G0 and G4 flash) or whose `writeUnit` is not 1 is `notSupported` at `Mount`, because a flush of a partial page programs a unit twice.
 - **A program unit above `maxProgramBytes`** is `notSupported`, and so is a sector too small for one slot.
@@ -257,7 +263,7 @@ The tests are in `Common/Utilities/Database/RingStore/.test/`, label `RingStore`
 | `TestRingStoreFormat` | The header bytes of version 2 against hand-written bytes and the reference CRC, a version 1 header read, the refusals of the header (a version 3 one too), the erased rule, the concept and the slot arithmetic |
 | `TestRingStoreWrite` | Append and read back, `Find` at, before, between and after the records, a decreasing time accepted, the page split of a slot, the wrap-around with the dropped records counted, the raw sector reads, `Poll`, and `Format` |
 | `TestRingStoreRecovery` | `Mount` after a clean `Flush`; a power cut before each write command of a short run, and inside the program of each one; a torn slot; a damaged header |
-| `TestRingStorePositions` | Positions dense across the wrap and after a `Mount`; positions after a power cut at every write command; `Seek` at the oldest, the newest, the end, below the oldest after the wrap, and past the end; a damaged slot passed by `Seek`; a range skipped after a torn slot; `Format` |
+| `TestRingStorePositions` | Positions dense across the wrap and after a `Mount`; positions after a power cut at every write command; `Seek` at the oldest, the newest, the end, below the oldest after the wrap, and past the end; a damaged slot passed by `Seek`; a range skipped after a torn slot; `Format`; a bit-flipped newest header, with no position read before the flip naming another record; two damaged sectors after the newest, skipping two sequences; a torn header at every byte of every write of the script |
 | `TestRingStoreKeySearch` | `Find<keyOf>` against the lower bound over runs of equal keys after the wrap; a key of another type; an empty store and a key past the end; one backward step in the time, with the exact answer from `Seek` and `Next` |
 | `TestRingStoreVersion1` | A version 1 sector, written by the store before this change and kept as a fixture: read, appended to across version 2 sectors, and read with `Seek` across the boundary |
 | `TestRingStorePendingRead` | The cursor and `Find` read the head's records still in the page buffer: a slot straddling a page, a slot wholly in RAM, a run ending on a page boundary, each before and after `Flush`; a cursor continued after more appends |
@@ -271,5 +277,5 @@ The power-cut sweep cuts the power before every write command of the script, and
 
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| Store, no statistics | 3948 | 388 | 4376 | 388 |
-| Store with statistics | 4420 | 444 | 4968 | 444 |
+| Store, no statistics | 4396 | 396 | 4840 | 396 |
+| Store with statistics | 4888 | 452 | 5384 | 452 |

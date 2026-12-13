@@ -90,6 +90,8 @@ public:
 		Store* owner = nullptr;
 		uint32 sequence = 0;
 		uint32 slot = 0;
+		uint32 indexSequence = 0;   // The sequence whose sector index is in index, or 0 for none. The store sets both, so a Next does not look the sector up again.
+		uint32 index = 0;
 
 		friend class Store;
 
@@ -138,9 +140,10 @@ private:
 	StoreCounts counts;
 	std::array<uint8, maxProgramBytes> pageBuffer {};
 	uint32 slotsPerSector = 0;
-	uint32 ringCount = 0;           // Sectors in the store, the head included. They are the sequences TailSequence() to headSequence.
+	uint32 ringCount = 0;           // Sectors in the store, the head included. They are the ring ranks 0 (the tail) to ringCount - 1 (the head).
 	uint32 headIndex = 0;           // The head's sector index in the region.
 	uint32 headSequence = 0;
+	uint32 tailSequence = 0;        // The sequence of the tail: the oldest sector of the store.
 	uint32 headSlots = 0;           // Slots of the head that hold a record, programmed or pending.
 	uint32 highestSequence = 0;
 	uint32 eraseIndex = 0;          // The sector of the erase in flight.
@@ -158,8 +161,9 @@ public:
 
 
 	// Reads every sector header of the region and finds the store: the head is the valid sector with the highest sequence, the tail
-	// is the oldest sector of the unbroken run ending at the head, and the head's end is the last slot whose CRC is valid. A torn
-	// slot ends the store there, and the next Append opens a fresh sector. Erases nothing.
+	// is the oldest sector of the run ending at the head (the run's sequences fall with age, and may skip the sequences of damaged
+	// sectors), and the head's end is the last slot whose CRC is valid. A torn slot ends the store there, and the next Append opens a
+	// fresh sector. The next sector takes a sequence past each damaged sector right after the head. Erases nothing.
 	ResultStatus Mount() {
 		mounted = false;
 
@@ -191,10 +195,6 @@ public:
 				continue;
 			}
 
-			if (header.sequence > highestSequence) {
-				highestSequence = header.sequence;
-			}
-
 			if (!anyValid || header.sequence > newest.sequence) {
 				anyValid = true;
 				newest = header;
@@ -207,10 +207,32 @@ public:
 			return ResultStatus::ok;
 		}
 
+		// A damaged sector right after the newest one was opened or half opened by the store, with a sequence of its own: a torn header
+		// write, or a header that a bit flip damaged after its records were durable. Its records are not read, so its positions must not be
+		// numbered again. Each damaged sector of the run after the newest takes one sequence, so the next sector opened is past them all.
+		uint32 damagedRun = 0;
+		for (uint32 step = 1; step < region.eraseUnitCount; step++) {
+			SectorHeader header;
+			SectorState state = SectorState::blank;
+			status = ReadSectorState((newestIndex + step) % region.eraseUnitCount, header, state);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (state != SectorState::damaged) {
+				break;
+			}
+
+			damagedRun++;
+		}
+
 		headIndex = newestIndex;
 		headSequence = newest.sequence;
+		highestSequence = newest.sequence + damagedRun;
+		tailSequence = newest.sequence;
 		ringCount = 1;
-		for (uint32 age = 1; age < region.eraseUnitCount && age < headSequence; age++) {
+		uint32 olderSequence = newest.sequence;
+		for (uint32 age = 1; age < region.eraseUnitCount; age++) {
 			SectorHeader header;
 			SectorState state = SectorState::blank;
 			status = ReadSectorState(IndexBeforeHead(age), header, state);
@@ -218,10 +240,14 @@ public:
 				return status;
 			}
 
-			if (state != SectorState::valid || header.sequence != headSequence - age) {
+			// The sequences of the ring fall as the sectors get older. A step of more than eraseUnitCount is not a skipped run of damaged
+			// sectors, so the ring ends there.
+			if (state != SectorState::valid || header.sequence >= olderSequence || olderSequence - header.sequence > region.eraseUnitCount) {
 				break;
 			}
 
+			olderSequence = header.sequence;
+			tailSequence = header.sequence;
 			ringCount++;
 		}
 
@@ -363,8 +389,9 @@ public:
 			return static_cast<uint64>(highestSequence) * slotsPerSector;
 		}
 
+		// The next sector takes highestSequence + 1, which is past any damaged sector a Mount skipped.
 		if (headClosed || headSlots == slotsPerSector) {
-			return static_cast<uint64>(headSequence) * slotsPerSector;
+			return static_cast<uint64>(highestSequence) * slotsPerSector;
 		}
 
 		return PositionOf(headSequence, headSlots);
@@ -379,7 +406,7 @@ public:
 			return GetEndPosition();
 		}
 
-		return PositionOf(TailSequence(), 0);
+		return PositionOf(tailSequence, 0);
 	}
 
 
@@ -433,14 +460,13 @@ public:
 		Cursor result;
 		result.owner = this;
 		if (ringCount > 0) {
-			uint32 tail = TailSequence();
 			uint32 low = 0;
 			uint32 high = ringCount;
 			while (low < high) {
 				uint32 middle = low + (high - low) / 2;
 				KeyType firstKey {};
 				bool hasKey = false;
-				ResultStatus status = FirstKeyOfSector<keyOf>(IndexOfSequence(tail + middle), firstKey, hasKey);
+				ResultStatus status = FirstKeyOfSector<keyOf>(IndexOfRank(middle), firstKey, hasKey);
 				if (status != ResultStatus::ok) {
 					return status;
 				}
@@ -453,8 +479,15 @@ public:
 				}
 			}
 
-			result.sequence = tail + (low == 0 ? 0 : low - 1);
-			uint32 index = IndexOfSequence(result.sequence);
+			uint32 rank = low == 0 ? 0 : low - 1;
+			ResultStatus sequenceStatus = SequenceOfRank(rank, result.sequence);
+			if (sequenceStatus != ResultStatus::ok) {
+				return sequenceStatus;
+			}
+
+			uint32 index = IndexOfRank(rank);
+			result.indexSequence = result.sequence;
+			result.index = index;
 			uint32 usedSlots = 0;
 			ResultStatus countStatus = CountUsedSlots(index, usedSlots);
 			if (countStatus != ResultStatus::ok) {
@@ -511,7 +544,7 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
-		return ReadSectorBytes(IndexOfSequence(TailSequence() + sequenceIndex), 0, sector);
+		return ReadSectorBytes(IndexOfRank(sequenceIndex), 0, sector);
 	}
 
 
@@ -589,13 +622,86 @@ private:
 	}
 
 
-	uint32 IndexOfSequence(uint32 sequence) const {
-		return IndexBeforeHead(headSequence - sequence);
+	// The place in the region of the sector at a ring rank: rank 0 is the tail and ringCount - 1 the head. The sectors of the ring are
+	// contiguous in the region, so the place is by rank; the sequences are not, since they skip the damaged sectors.
+	uint32 IndexOfRank(uint32 rank) const {
+		return IndexBeforeHead(ringCount - 1U - rank);
 	}
 
 
-	uint32 TailSequence() const {
-		return headSequence - (ringCount - 1);
+	// The sequence of the sector at a ring rank. A sector of the ring that is not valid is a state the store cannot read: invalidData.
+	ResultStatus SequenceOfRank(uint32 rank, uint32& sequence) {
+		SectorHeader header;
+		SectorState state = SectorState::blank;
+		ResultStatus status = ReadSectorState(IndexOfRank(rank), header, state);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (state != SectorState::valid) {
+			return ResultStatus::invalidData;
+		}
+
+		sequence = header.sequence;
+		return ResultStatus::ok;
+	}
+
+
+	// The store's sector at or after a sequence: the sector with the lowest sequence that is not below it. On found, sequence is that
+	// sector's sequence and index is its place in the region. found is false past the head. A sequence with no sector of the store
+	// (a skipped one) gives the next sector's, so a position in a skipped run is the next record's.
+	ResultStatus LocateSector(uint32& sequence, uint32& index, bool& found) {
+		uint32 low = 0;
+		uint32 high = ringCount;
+		while (low < high) {
+			uint32 middle = low + (high - low) / 2;
+			uint32 middleSequence = 0;
+			ResultStatus status = SequenceOfRank(middle, middleSequence);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (middleSequence < sequence) {
+				low = middle + 1;
+			}
+			else {
+				high = middle;
+			}
+		}
+
+		found = low < ringCount;
+		if (!found) {
+			return ResultStatus::ok;
+		}
+
+		index = IndexOfRank(low);
+		return SequenceOfRank(low, sequence);
+	}
+
+
+	// The place of the cursor's sector. It is looked up again only when the cursor is on another sector than the one it has. A cursor
+	// that moves into a skipped run is set to the next sector's first slot. found is false past the head.
+	ResultStatus LocateCursorSector(Cursor& cursor, uint32& index, bool& found) {
+		if (cursor.sequence != 0 && cursor.indexSequence == cursor.sequence) {
+			index = cursor.index;
+			found = true;
+			return ResultStatus::ok;
+		}
+
+		uint32 sequence = cursor.sequence;
+		ResultStatus status = LocateSector(sequence, index, found);
+		if (status != ResultStatus::ok || !found) {
+			return status;
+		}
+
+		if (sequence != cursor.sequence) {
+			cursor.sequence = sequence;
+			cursor.slot = 0;
+		}
+
+		cursor.indexSequence = sequence;
+		cursor.index = index;
+		return ResultStatus::ok;
 	}
 
 
@@ -611,14 +717,25 @@ private:
 	// cursor at the end of the head.
 	ResultStatus SkipToValid(Cursor& cursor) {
 		std::array<uint8, slotBytes> slot {};
-		while (cursor.sequence <= headSequence) {
+		while (true) {
+			uint32 index = 0;
+			bool found = false;
+			ResultStatus locateStatus = LocateCursorSector(cursor, index, found);
+			if (locateStatus != ResultStatus::ok) {
+				return locateStatus;
+			}
+
+			if (!found) {
+				return ResultStatus::notFound;
+			}
+
 			if (cursor.slot >= slotsPerSector) {
 				cursor.sequence++;
 				cursor.slot = 0;
 				continue;
 			}
 
-			ResultStatus status = ReadSlot(IndexOfSequence(cursor.sequence), cursor.slot, slot);
+			ResultStatus status = ReadSlot(index, cursor.slot, slot);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -639,8 +756,6 @@ private:
 
 			cursor.slot++;
 		}
-
-		return ResultStatus::notFound;
 	}
 
 
@@ -849,7 +964,12 @@ private:
 
 		counts.recordsDropped += usedSlots;
 		ringCount--;
-		return ResultStatus::ok;
+		if (ringCount == 0) {
+			return ResultStatus::ok;
+		}
+
+		// The sector after the dropped one is the new tail. Its sequence is read, since the skipped sequences are not arithmetic.
+		return SequenceOfRank(0, tailSequence);
 	}
 
 
@@ -932,6 +1052,10 @@ private:
 		headIndex = nextIndex;
 		headSequence = sequence;
 		highestSequence = sequence;
+		if (ringCount == 0) {
+			tailSequence = sequence;
+		}
+
 		ringCount++;
 		headSlots = 0;
 		headClosed = false;
@@ -999,21 +1123,31 @@ private:
 			return ResultStatus::notFound;
 		}
 
-		uint32 tail = TailSequence();
-		if (cursor.sequence < tail) {
-			cursor.sequence = tail;
+		if (cursor.sequence < tailSequence) {
+			cursor.sequence = tailSequence;
 			cursor.slot = 0;
 		}
 
 		std::array<uint8, slotBytes> slot {};
-		while (cursor.sequence <= headSequence) {
+		while (true) {
+			uint32 index = 0;
+			bool found = false;
+			ResultStatus locateStatus = LocateCursorSector(cursor, index, found);
+			if (locateStatus != ResultStatus::ok) {
+				return locateStatus;
+			}
+
+			if (!found) {
+				return ResultStatus::notFound;
+			}
+
 			if (cursor.slot >= slotsPerSector) {
 				cursor.sequence++;
 				cursor.slot = 0;
 				continue;
 			}
 
-			ResultStatus status = ReadSlot(IndexOfSequence(cursor.sequence), cursor.slot, slot);
+			ResultStatus status = ReadSlot(index, cursor.slot, slot);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -1037,8 +1171,6 @@ private:
 			std::memcpy(static_cast<void*>(&record), slot.data(), sizeof(Record));
 			return ResultStatus::ok;
 		}
-
-		return ResultStatus::notFound;
 	}
 
 
