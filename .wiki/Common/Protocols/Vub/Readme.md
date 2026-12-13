@@ -6,8 +6,8 @@ time. Each block has a small contract. The built-in blocks use only that contrac
 VUB has the core: the five block contracts, the builder and its checks, the stack at run time, drop counters, a test kit, and the
 built-in blocks: the CRC transform ([CRC](Transform/Crc)), the framings ([COBS](Framing/Cobs),
 [length prefix](Framing/LengthPrefix) and [gap framing](Framing/Gap)), the delivery layer
-([VUB::Reliable](Layer/Reliable)), and the keep-alive layer for a link that cannot report its state
-([VUB::KeepAlive](Layer/KeepAlive)). A chain is made of these, of user blocks, and of the test kit's loopback.
+([Vub::Reliable](Layer/Reliable)), and the keep-alive layer for a link that cannot report its state
+([Vub::KeepAlive](Layer/KeepAlive)). A chain is made of these, of user blocks, and of the test kit's loopback.
 
 The links are built for a microcontroller ([links](Link/README)): a UART, a USB CDC serial port, a USB vendor bulk interface and a USB
 HID interface, each a template over the VHAL adapter or USB function. On a PC ([PC links](PC/README)): a serial port, TCP, USB bulk and
@@ -332,12 +332,12 @@ A link may report that it is up or down: a USB device when it is configured, a B
 cannot see a down has none of this: no record, no `LinkUp()`, no code.
 
 A layer may also declare its peer down or up from `Process`, with `outbox.SetPeer(up)`, when it has a keep-alive of its own. The
-stack treats it as a change of the connection. The keep-alive for a link that cannot report is [VUB::KeepAlive](Layer/KeepAlive).
+stack treats it as a change of the connection. The keep-alive for a link that cannot report is [Vub::KeepAlive](Layer/KeepAlive).
 
 A layer that declares `reportsPeer` must be the lowest layer of the chain: no other layer is below it, though transforms and the framing
 may be. A chain holds one such layer. The builder refuses a reporting layer with another layer below it, with the message "a layer that
 declares reportsPeer must be the lowest layer of the chain: it is a hop-level block, below every other layer", and a second reporting layer, with the message "two layers declare reportsPeer: the stack keeps one peer state, and a second layer would overwrite the first". The
-reason for the first: the layer's pings go through the layers below it. Above a delivery layer such as [VUB::Reliable](Layer/Reliable),
+reason for the first: the layer's pings go through the layers below it. Above a delivery layer such as [Vub::Reliable](Layer/Reliable),
 the pings go through a layer that holds back sending while the connection is down, so after a lost first session neither end can send its
 ping, and both wait. Below it, the pings go out, and the delivery layer sees only the application's packets. The reason for the second: the
 stack keeps one peer state, and the last `SetPeer` in a `Process` would overwrite the first.
@@ -457,7 +457,7 @@ half-duplex hop of an addressed chain (a bus) and on every port; a chain without
 in `Next`, a layer in `Process` through the outbox. Every block below the producer reads it through the `const Vub::Meta&` it is given:
 the layers' `Add`, the transforms' `Encode` and `Decode`, and the framing's `Frame`. Links do not get it: a link carries bytes or
 packets, not flags. `Vub::Meta::NoAcknowledgeFlag` is defined, and the delivery layer honours it: a packet with the flag has no sequence
-number and is not acknowledged (see [VUB::Reliable](Layer/Reliable)).
+number and is not acknowledged (see [Vub::Reliable](Layer/Reliable)).
 
 ## Drop counters
 
@@ -530,13 +530,13 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 | (d) (b) + CRC-16/MODBUS, table engine named | 1196 | 388 | 1204 | 388 |
 | (e) stream link, length prefix 1, CRC-8 bitwise | 792 | 400 | 804 | 400 |
 | (f) stream link, gap framing, CRC-16 table | 2288 | 1444 | 2120 | 1444 |
-| (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3340 | 780 | 3876 | 780 |
+| (g) (c) + Vub::Reliable (Retries 3, Window 4) | 3340 | 780 | 3876 | 780 |
 | (h) (g) with the in-order option | 3616 | 920 | 4184 | 920 |
-| (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2796 | 572 | 3284 | 572 |
-| (i) sessionless, COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 1884 | 564 | 2272 | 564 |
-| breakdown of (i): the same without VUB::ReliableOf | 672 | 388 | 672 | 388 |
-| (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1404 | 456 | 1748 | 456 |
-| (k) (g) + VUB::KeepAlive (default times) | 4192 | 808 | 4744 | 808 |
+| (i) COBS, CRC-8, Vub::ReliableOf window 1, Retries 3 | 2796 | 572 | 3284 | 572 |
+| (i) sessionless, COBS, CRC-8, Vub::ReliableOf window 1, Retries 3 | 1884 | 564 | 2272 | 564 |
+| breakdown of (i): the same without Vub::ReliableOf | 672 | 388 | 672 | 388 |
+| (j) stream link, COBS, CRC-16/MODBUS (default engine), Vub::KeepAlive (default times) | 1404 | 456 | 1748 | 456 |
+| (k) (g) + Vub::KeepAlive (default times) | 4192 | 808 | 4744 | 808 |
 
 The rows are built at `-Os`, where `CopyBytes` (`Utilities/Buffer/CopyBytes.h`) is a call to the C library's `memcpy`. A build at `-O2`
 or `-O3` gets its word copy instead, which is 160 to 180 bytes more text, once per image. Row (e) carries the span receive path of the
@@ -608,7 +608,7 @@ text and 564 bytes of RAM, on the M0+ 2272 bytes of text and 564 bytes of RAM.
 
 The breakdown row shows where the text goes: without `Vub::ReliableOf`, configuration (i) is 672 bytes of text on the M4, and the layer
 adds 2124 bytes. The layer carries sequence numbers with sessions and a sync, a window, the owed acknowledgements, retries with timeouts,
-and outcome reporting (see [VUB::Reliable](Layer/Reliable)). The measurement gives the size of the layer as a whole; it does not split
+and outcome reporting (see [Vub::Reliable](Layer/Reliable)). The measurement gives the size of the layer as a whole; it does not split
 the layer's code further.
 
 ## Writing a block

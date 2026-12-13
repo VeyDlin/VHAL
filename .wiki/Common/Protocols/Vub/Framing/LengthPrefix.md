@@ -1,4 +1,4 @@
-# VUB::LengthPrefix
+# Vub::LengthPrefix
 
 Length-prefixed framing. Each packet is a header and the payload. The header says where the payload ends, and a check byte lets a
 receiver that lost a byte find the next header.

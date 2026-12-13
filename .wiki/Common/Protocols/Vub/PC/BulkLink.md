@@ -1,4 +1,4 @@
-# VUB::PC::BulkLink
+# Vub::PC::BulkLink
 
 A vendor bulk interface of a USB device as a reliable byte stream. The device side is `VendorBulkFunction` in buffered mode: two rings, and
 its OUT transfer is one packet by default, or `OutPacketsPerTransfer` packets. The transfer boundaries are not kept, so the link is a stream

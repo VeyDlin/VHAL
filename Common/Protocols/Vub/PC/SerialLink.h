@@ -24,7 +24,7 @@
 #include <termios.h>
 #include <unistd.h>
 #else
-#error "VUB::PC::SerialLink is written for Windows and Linux only"
+#error "Vub::PC::SerialLink is written for Windows and Linux only"
 #endif
 
 namespace Vub::PC {

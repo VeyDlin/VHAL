@@ -1,4 +1,4 @@
-# VUB::Cobs
+# Vub::Cobs
 
 COBS framing as Cheshire and Baker describe it. A frame is the packet with its zero bytes taken out, and it ends with a zero byte.
 Header: `Common/Protocols/Vub/Framing/Cobs.h`. The frames are made and read by the shared codec, `Encoding::Cobs`

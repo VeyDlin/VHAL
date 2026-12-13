@@ -1,4 +1,4 @@
-# VUB::PC::SerialLink
+# Vub::PC::SerialLink
 
 A serial port as a byte stream: a UART behind a USB-serial adapter, or a CDC device on the PC.
 Header: `Common/Protocols/Vub/PC/SerialLink.h`. Namespace `Vub::PC`. See the [PC page](README) for the chain and the reopening

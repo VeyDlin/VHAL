@@ -1,4 +1,4 @@
-# VUB::ReadAheadSource
+# Vub::ReadAheadSource
 
 `ReadAheadSource(ISource& inner, std::span<uint8> stage)` is an `ISource` that reads ahead of `inner`. The transfer of a download reads its
 source one part at a time, 2 KB at a time, and a device's storage pays a command for each read. The decorator reads the data in the stage's

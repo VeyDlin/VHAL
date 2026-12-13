@@ -1,10 +1,10 @@
-# VUB::Requests
+# Vub::Requests
 
 The requests layer carries requests from a requester to a device and their replies. A request has a typed body and one final reply, and
 it may have interim replies before the final. A command may have no reply at all. The layer also carries events, and the built-in ping and
 health requests. A device serves commands with handlers. A requester sends them, and receives the finals, the interims and the events.
 
-The layer sits above [VUB::Reliable](Reliable) for delivery, or directly above a transform, a framing or a link. Its packets are the
+The layer sits above [Vub::Reliable](Reliable) for delivery, or directly above a transform, a framing or a link. Its packets are the
 payloads of the block below. A body is one packet: the layer does not carry large data, addressing or subscriptions (see the
 [status in the README](../README.md#status)).
 

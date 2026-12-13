@@ -1,4 +1,4 @@
-# VUB::HidLink
+# Vub::HidLink
 
 A packet link over a HID function: each report is one packet, with its length in the report. Header: `Common/Protocols/Vub/Link/HidLink.h`.
 
@@ -15,7 +15,7 @@ packet link's largest packet is `ReportBytes - 1`, the report without its length
 ## Traits
 
 - Packet, framed by its report: no framing goes above the link. A framing above a packet link is a builder error.
-- Not reliable: the host may drop an input report it does not read. Put [VUB::Reliable](../Layer/Reliable) above the link when a packet must
+- Not reliable: the host may drop an input report it does not read. Put [Vub::Reliable](../Layer/Reliable) above the link when a packet must
   arrive.
 - Full duplex. Either side starts.
 - `MaxPacket(ReportBytes - 1)`.

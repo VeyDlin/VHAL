@@ -1,4 +1,4 @@
-# VUB::FileService
+# Vub::FileService
 
 A device helper that serves two commands by name: a list of a directory, which sends its listing, and a get of a file, which sends its
 bytes. The bytes go as the transfer of the request ([FileSystemSource](FileSystemSource) and [DirectorySource](DirectorySource)), so a

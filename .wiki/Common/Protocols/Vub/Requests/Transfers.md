@@ -1,7 +1,7 @@
-# VUB::Requests transfers
+# Vub::Requests transfers
 
 A transfer carries data past one packet through a command of the requests layer. The layer's section on transfers is in
-[VUB::Requests](../Layer/Requests#transfers). This page is the reference: the shapes, the options, the data objects, the results, and the
+[Vub::Requests](../Layer/Requests#transfers). This page is the reference: the shapes, the options, the data objects, the results, and the
 wire of each packet kind.
 
 Headers: `Common/Protocols/Vub/Requests/Transfer.h` (the data objects, `ResumeAt`), `Requests/Wire.h` (the kinds, codes and layouts),

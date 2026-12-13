@@ -1,4 +1,4 @@
-# VUB::PC files: FileSource and FileSink
+# Vub::PC files: FileSource and FileSink
 
 A file as the data of a transfer, and a file as its place. They are the PC's end of a transfer: a download writes into a `FileSink`, and an
 upload reads from a `FileSource`. Headers: `Common/Protocols/Vub/PC/FileSource.h` and `Common/Protocols/Vub/PC/FileSink.h`. Namespace

@@ -1,4 +1,4 @@
-# VUB::PC::HidLink
+# Vub::PC::HidLink
 
 A HID device as a packet link, with the report layout of the device's `HidLink` (`Link/HidReportFrame.h`): byte 0 is the length of the payload,
 the payload follows it, and the rest of the report is zero.

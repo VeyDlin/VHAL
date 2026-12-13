@@ -1,4 +1,4 @@
-# VUB::WriteBehindSink
+# Vub::WriteBehindSink
 
 `WriteBehindSink(ISink& inner, std::span<uint8> stage)` is an `ISink` that writes behind `inner`. The parts of an upload arrive 2 KB at a
 time, and a device's storage pays a command for each write. The decorator copies the parts into the stage, one contiguous run at a time, and

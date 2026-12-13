@@ -1,4 +1,4 @@
-# VUB::BleLink
+# Vub::BleLink
 
 A byte-stream link over the GATT of a BLE peripheral. Header: `Common/Protocols/Vub/Link/BleLink.h`.
 

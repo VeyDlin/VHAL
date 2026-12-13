@@ -30,7 +30,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #else
-#error "VUB::PC::TcpLink is written for Windows and Linux only"
+#error "Vub::PC::TcpLink is written for Windows and Linux only"
 #endif
 
 namespace Vub::PC {

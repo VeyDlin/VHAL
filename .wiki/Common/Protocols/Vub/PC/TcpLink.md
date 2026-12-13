@@ -1,4 +1,4 @@
-# VUB::PC::TcpLink
+# Vub::PC::TcpLink
 
 A TCP connection as a reliable byte stream, on Winsock (Windows) and POSIX sockets (Linux).
 Header: `Common/Protocols/Vub/PC/TcpLink.h`. Namespace `Vub::PC`. See the [PC page](README) for the chain and the reopening rules.

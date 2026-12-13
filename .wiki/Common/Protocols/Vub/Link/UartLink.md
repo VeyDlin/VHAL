@@ -1,4 +1,4 @@
-# VUB::UartLink
+# Vub::UartLink
 
 A byte-stream link over a UART port. Header: `Common/Protocols/Vub/Link/UartLink.h`.
 

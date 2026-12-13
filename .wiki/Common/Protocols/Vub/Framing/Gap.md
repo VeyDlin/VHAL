@@ -1,4 +1,4 @@
-# VUB::Gap
+# Vub::Gap
 
 Gap framing, as Modbus RTU frames: a packet is the bytes that come with no silence of the gap or longer between them. A silence of the
 gap or more ends the packet. Nothing is added to the packet on the wire.

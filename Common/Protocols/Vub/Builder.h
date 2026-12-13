@@ -534,14 +534,14 @@ public:
 	// The block methods take any type and check it first, so the message names the block's kind ahead of the concept's notes.
 	template<typename Block>
 	constexpr Builder<Policy, Entries..., BlockEntry<BlockKind::link, Block, None>> Link() const {
-		static_assert(LinkBlock<Block>, "the link does not satisfy VUB::LinkBlock: a link needs traits, and Write (a byte stream) or Send (packets)");
+		static_assert(LinkBlock<Block>, "the link does not satisfy Vub::LinkBlock: a link needs traits, and Write (a byte stream) or Send (packets)");
 		return Append(BlockEntry<BlockKind::link, Block, None>{});
 	}
 
 
 	template<typename Block>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::framing, Block, typename DefaultOptionsOf<Block>::type>> Framing() const {
-		static_assert(FramingBlock<Block>, "the framing does not satisfy VUB::FramingBlock: it needs usesTime, Growth(length), Frame and Push");
+		static_assert(FramingBlock<Block>, "the framing does not satisfy Vub::FramingBlock: it needs usesTime, Growth(length), Frame and Push");
 		using Options = typename DefaultOptionsOf<Block>::type;
 		return Extend<Block>(BlockEntry<BlockKind::framing, Block, Options>{});
 	}
@@ -549,14 +549,14 @@ public:
 
 	template<typename Block, typename Options>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::framing, Block, Options>> Framing(const Options& options) const {
-		static_assert(FramingBlock<Block>, "the framing does not satisfy VUB::FramingBlock: it needs usesTime, Growth(length), Frame and Push");
+		static_assert(FramingBlock<Block>, "the framing does not satisfy Vub::FramingBlock: it needs usesTime, Growth(length), Frame and Push");
 		return Extend<Block>(BlockEntry<BlockKind::framing, Block, Options>{options});
 	}
 
 
 	template<typename Block>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::transform, Block, typename DefaultOptionsOf<Block>::type>> Transform() const {
-		static_assert(TransformBlock<Block>, "the transform does not satisfy VUB::TransformBlock: it needs growth, fingerprint, Encode and Decode");
+		static_assert(TransformBlock<Block>, "the transform does not satisfy Vub::TransformBlock: it needs growth, fingerprint, Encode and Decode");
 		using Options = typename DefaultOptionsOf<Block>::type;
 		return Extend<Block>(BlockEntry<BlockKind::transform, Block, Options>{});
 	}
@@ -564,7 +564,7 @@ public:
 
 	template<typename Block, typename Options>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::transform, Block, Options>> Transform(const Options& options) const {
-		static_assert(TransformBlock<Block>, "the transform does not satisfy VUB::TransformBlock: it needs growth, fingerprint, Encode and Decode");
+		static_assert(TransformBlock<Block>, "the transform does not satisfy Vub::TransformBlock: it needs growth, fingerprint, Encode and Decode");
 		return Extend<Block>(BlockEntry<BlockKind::transform, Block, Options>{options});
 	}
 
@@ -573,7 +573,7 @@ public:
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::layer, Block, typename DefaultOptionsOf<Block>::type>> Layer() const {
 		static_assert(!HasAddressBytes<Block>, "VUB: an address block is given with Address<T>(), not Layer<T>()");
 		static_assert(LayerBlock<Block> || LayerBlock<Block, AddressMeta>,
-			"the layer does not satisfy VUB::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
+			"the layer does not satisfy Vub::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
 		using Options = typename DefaultOptionsOf<Block>::type;
 		return Extend<Block>(BlockEntry<BlockKind::layer, Block, Options>{});
 	}
@@ -583,7 +583,7 @@ public:
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::layer, Block, Options>> Layer(const Options& options) const {
 		static_assert(!HasAddressBytes<Block>, "VUB: an address block is given with Address<T>(), not Layer<T>()");
 		static_assert(LayerBlock<Block> || LayerBlock<Block, AddressMeta>,
-			"the layer does not satisfy VUB::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
+			"the layer does not satisfy Vub::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
 		return Extend<Block>(BlockEntry<BlockKind::layer, Block, Options>{options});
 	}
 
@@ -928,12 +928,12 @@ public:
 				Require<"VUB: the link must say HalfDuplex() or FullDuplex()">(TraitsOf<Link>().duplex != Duplex::Unset);
 				Require<"VUB: a link has no MaxPacket: set MaxPacket(n) in its traits">(TraitsOf<Link>().maxPacket > 0);
 				Require<"VUB: the MaxPacket of the link is 65536 bytes or more: the received lengths are 16-bit">(TraitsOf<Link>().maxPacket <= 65535);
-				Require<"VUB: a link with ReportsState() needs SetStateSink(VUB::StateSink): the stack gives its state object there">(
+				Require<"VUB: a link with ReportsState() needs SetStateSink(Vub::StateSink): the stack gives its state object there">(
 					!TraitsOf<Link>().reportsState || ReportingLink<Link>);
 				Require<"VUB: a link has both SetReceiver and Poll: a link receives in an interrupt or is polled, not both, since two writers would share the receive ring or queue">(
 					!(ReceivingLink<Link> && PollingLink<Link>));
 			} else {
-				Require<"VUB: the link does not satisfy VUB::LinkBlock: a link needs traits, and Write (a byte stream) or Send (packets)">(false);
+				Require<"VUB: the link does not satisfy Vub::LinkBlock: a link needs traits, and Write (a byte stream) or Send (packets)">(false);
 			}
 		}
 
@@ -1371,11 +1371,11 @@ public:
 				PacketBound(values) <= traits.maxPacket);
 		}
 
-		Require<"VUB: a link with ReportsState() needs SetStateSink(VUB::StateSink): the stack gives its state object there">(
+		Require<"VUB: a link with ReportsState() needs SetStateSink(Vub::StateSink): the stack gives its state object there">(
 			!traits.reportsState || ReportingLink<LinkType>);
 		Require<"VUB: a link has both SetReceiver and Poll: a link receives in an interrupt or is polled, not both, since two writers would share the receive ring or queue">(
 			!(ReceivingLink<LinkType> && PollingLink<LinkType>));
-		Require<"VUB: WhileDown(VUB::Down::Fail) needs a connection that can go down: the link needs ReportsState(), or a layer needs reportsPeer">(
+		Require<"VUB: WhileDown(Vub::Down::Fail) needs a connection that can go down: the link needs ReportsState(), or a layer needs reportsPeer">(
 			values.whileDown != Down::Fail || CanReportDown());
 
 		// A ring or a queue of n slots needs n + 1 indexes of at most 65535, so it holds at most 65535 entries.

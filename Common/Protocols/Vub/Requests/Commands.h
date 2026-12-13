@@ -465,7 +465,7 @@ struct OpenEvent {
 
 
 	constexpr CommandsBuilder<ChainNode<ChainT, EventSpec<Id, BodyT>>> Close() const {
-		static_assert(!std::is_same_v<BodyT, UndeclaredBody>, "an event has no Body<T>(): declare Body<VUB::NoBody>() for an event with no body");
+		static_assert(!std::is_same_v<BodyT, UndeclaredBody>, "an event has no Body<T>(): declare Body<Vub::NoBody>() for an event with no body");
 		using Item = EventSpec<Id, BodyT>;
 		using Node = ChainNode<ChainT, Item>;
 		return CommandsBuilder<Node>{Node{chain, Item{options}}};

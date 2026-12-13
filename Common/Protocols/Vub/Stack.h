@@ -1804,7 +1804,7 @@ private:
 				if constexpr (Index + 1 < count) {
 					using Below = std::tuple_element_t<Index + 1, Tuple>;
 					static_assert(TakesOwnerOf<typename Below::BlockType, typename Entry::BlockType> || Entry::OwnerOptional(),
-						"the block below a layer that declares wantsOwner must take its owner: use VUB::Reliable");
+						"the block below a layer that declares wantsOwner must take its owner: use Vub::Reliable");
 					if constexpr (TakesOwnerOf<typename Below::BlockType, typename Entry::BlockType>) {
 						std::get<Index + 1>(blocks).SetOwner(static_cast<void*>(&std::get<Index>(blocks)));
 					}

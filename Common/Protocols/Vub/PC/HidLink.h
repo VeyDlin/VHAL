@@ -34,7 +34,7 @@ extern "C" {
 #include <sys/ioctl.h>
 #include <unistd.h>
 #else
-#error "VUB::PC::HidLink is written for Windows and Linux only"
+#error "Vub::PC::HidLink is written for Windows and Linux only"
 #endif
 
 namespace Vub::PC {

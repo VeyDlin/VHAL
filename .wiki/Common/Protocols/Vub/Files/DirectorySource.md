@@ -1,4 +1,4 @@
-# VUB::DirectorySource
+# Vub::DirectorySource
 
 The listing of one directory of an `IFileSystem` as the data of a download. It is an `ISource`, so a device sends the listing with
 `Send(source, ...)` like a file. Header: `Common/Protocols/Vub/Files/DirectorySource.h`. Namespace `VUB`, template

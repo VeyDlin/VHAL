@@ -1,4 +1,4 @@
-# VUB::FileSystemSource
+# Vub::FileSystemSource
 
 A file of an `IFileSystem` as the data of a download. It is an `ISource` (see the transfer contracts in `Requests/Transfer.h`), so a
 device sends the file with `Send(source, ...)` from a responder's ticket. Header: `Common/Protocols/Vub/Files/FileSystemSource.h`.

@@ -1,4 +1,4 @@
-# VUB::Address
+# Vub::Address
 
 The address block sits between the layers above it and the hops below. It writes the header of each packet this node sends, reads the header of each packet it receives, and keeps the peer table: the index of each neighbour, and its address. The built-in block is `Vub::Address<Width, Entries, Ttl, Broadcast, Forward, Learn, TtlStart, IdleMs>`. Its options are template arguments. The chain builder's steps (`.Ttl()`, `.Broadcast()`, `.Forward()`, `.Learn()`, `.Idle(ms)`) choose them when the stack is wired; that mapping is not built yet.
 

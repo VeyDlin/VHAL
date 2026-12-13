@@ -1,4 +1,4 @@
-# VUB::Reliable
+# Vub::Reliable
 
 Delivery layer. Each packet carries a sequence number, the session tag of its sender and the sender's window base. The receiver acknowledges each packet, and the sender resends a packet that is not acknowledged in time, up to a set number of times. With the in-order option a held packet is acknowledged when it goes up, and a copy of a held packet is not acknowledged (see In order). A session starts with a sync packet, which the receiver acknowledges ahead of the sender sending any data. The sender needs a session value, given with `SetSession` (see Application), ahead of its first send: until then `Send` returns `noInit`. The application learns the outcome of every packet it sent with delivery, once.
 

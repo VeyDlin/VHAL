@@ -1,4 +1,4 @@
-# VUB::KeepAlive
+# Vub::KeepAlive
 
 The keep-alive of a link that cannot report its state, such as a UART or an RS-485 line. Such a link is always up as far as the stack
 knows, so a dead peer goes unnoticed. The layer finds it: when nothing has been received from the peer for a quiet time it sends a ping,
@@ -67,7 +67,7 @@ count as life. The chain from the top down is: the layers of the application, th
 transform below the keep-alive sees packets that the layer has not checked.
 
 The keep-alive is the lowest layer of the chain. Its pings go through the layers below it, so no layer may be below it: a delivery layer
-such as VUB::Reliable stops sending while the connection is down, and a ping that went through it would never leave, so after a lost first
+such as Vub::Reliable stops sending while the connection is down, and a ping that went through it would never leave, so after a lost first
 session both ends wait for each other. Placed below the delivery layer, the pings go out, and the delivery layer sees only the
 application's packets. The builder refuses a keep-alive with another layer below it, with the message "a layer that declares reportsPeer
 must be the lowest layer of the chain". A chain holds one layer that reports its peer, so a second keep-alive is refused too (see

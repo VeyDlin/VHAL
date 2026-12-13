@@ -433,7 +433,7 @@ public:
 		using UserType = typename HealthHandlerOf<decltype(Handler)>::UserType;
 		static_assert(Plan::asksHealth, "Health needs the layer's Step .Health<U>()");
 		static_assert(Plan::openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
-		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const VUB::HealthReport<U>&)");
+		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const Vub::HealthReport<U>&)");
 		static_assert(BodyViewOf<UserType>.maxSize == Plan::healthBytes, "the health handler's user body is not the body of the layer's Step .Health<U>()");
 		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealth<Handler>, NoPeer{}, 0);
 	}
@@ -445,7 +445,7 @@ public:
 		using UserType = typename HealthHandlerOf<decltype(Handler)>::UserType;
 		static_assert(Plan::asksHealth, "Health needs the layer's Step .Health<U>()");
 		static_assert(Plan::openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
-		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const VUB::HealthReport<U>&)");
+		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const Vub::HealthReport<U>&)");
 		static_assert(BodyViewOf<UserType>.maxSize == Plan::healthBytes, "the health handler's user body is not the body of the layer's Step .Health<U>()");
 		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealthPeered<Handler>, peer, 0);
 	}

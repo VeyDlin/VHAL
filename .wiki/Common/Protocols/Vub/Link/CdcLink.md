@@ -1,4 +1,4 @@
-# VUB::CdcLink
+# Vub::CdcLink
 
 A byte-stream link over a CDC-ACM function, which is a USB serial port. Header: `Common/Protocols/Vub/Link/CdcLink.h`.
 

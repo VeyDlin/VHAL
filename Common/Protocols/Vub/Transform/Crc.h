@@ -72,7 +72,7 @@ template<typename CrcType, CrcOrder Order = CrcOrder::lowByteFirst>
 class Crc {
 	static_assert(
 		IsChecksumCrc<CrcType>::value,
-		"VUB::Crc takes a CRC type of the shared CRC library: pass a Checksum::Crc, such as Checksum::Crc16Modbus, or a Checksum::Crc<Checksum::CrcParameters().Width(...)...>"
+		"Vub::Crc takes a CRC type of the shared CRC library: pass a Checksum::Crc, such as Checksum::Crc16Modbus, or a Checksum::Crc<Checksum::CrcParameters().Width(...)...>"
 	);
 
 	// The library's checks of the parameters and the engine run when its checked member is instantiated. Naming it here makes a transform

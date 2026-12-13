@@ -31,7 +31,7 @@
 #include <libusb-1.0/libusb.h>
 #include <sys/time.h>
 #else
-#error "VUB::PC::BulkLink is written for Windows and Linux only"
+#error "Vub::PC::BulkLink is written for Windows and Linux only"
 #endif
 
 namespace Vub::PC {

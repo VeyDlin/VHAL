@@ -1,4 +1,4 @@
-# VUB::Crc
+# Vub::Crc
 
 A CRC transform. On send it appends the CRC of the packet; on receive it checks the CRC and removes it. It works on the packet as the
 transform receives it, so the headers the blocks above added are covered too. Header: `Common/Protocols/Vub/Transform/Crc.h`.

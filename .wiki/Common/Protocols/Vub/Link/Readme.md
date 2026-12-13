@@ -6,25 +6,25 @@ the same members works, and each is its own header: a chain that does not includ
 
 | Link | Header | Over | Kind | Reliable | Reports its state | Receives |
 |---|---|---|---|---|---|---|
-| [VUB::UartLink](UartLink) | `Link/UartLink.h` | a UART port (`UartAdapter`, `UartAdapterG4` on the G431, `UartAdapterESP` on the ESP32) | stream, not framed | no | no | in the receive interrupt |
-| [VUB::CdcLink](CdcLink) | `Link/CdcLink.h` | `CdcAcmFunction` (a USB serial port) | stream | yes | yes: configured and DTR | `Poll` reads the host's bytes |
-| [VUB::BulkLink](BulkLink) | `Link/BulkLink.h` | `VendorBulkFunction`, buffered (a USB vendor bulk pair) | stream | yes | yes: configured | `Poll` reads the host's bytes |
-| [VUB::HidLink](HidLink) | `Link/HidLink.h` | `HidFunction` (a USB HID interface) | packet, framed by its report | no | no | the output delegate, in the interrupt |
-| [VUB::BleLink](BleLink) | `Link/BleLink.h` | `BleAdapter` characteristics: an RX written by the central and a TX notified (the nRF8001 included) | stream, 20-byte chunks | no | yes: one central subscribed to TX | `Poll` reads the RX ring |
+| [Vub::UartLink](UartLink) | `Link/UartLink.h` | a UART port (`UartAdapter`, `UartAdapterG4` on the G431, `UartAdapterESP` on the ESP32) | stream, not framed | no | no | in the receive interrupt |
+| [Vub::CdcLink](CdcLink) | `Link/CdcLink.h` | `CdcAcmFunction` (a USB serial port) | stream | yes | yes: configured and DTR | `Poll` reads the host's bytes |
+| [Vub::BulkLink](BulkLink) | `Link/BulkLink.h` | `VendorBulkFunction`, buffered (a USB vendor bulk pair) | stream | yes | yes: configured | `Poll` reads the host's bytes |
+| [Vub::HidLink](HidLink) | `Link/HidLink.h` | `HidFunction` (a USB HID interface) | packet, framed by its report | no | no | the output delegate, in the interrupt |
+| [Vub::BleLink](BleLink) | `Link/BleLink.h` | `BleAdapter` characteristics: an RX written by the central and a TX notified (the nRF8001 included) | stream, 20-byte chunks | no | yes: one central subscribed to TX | `Poll` reads the RX ring |
 
 The report layout of the HID link is in [HidReport](HidReport).
 
 ## Which one for which device
 
 - A UART port carries a byte stream with no state and no delivery guarantee of its own. Use `UartLink` and put a framing above it
-  (COBS, length prefix or gap framing), and a transform or [VUB::Reliable](../Layer/Reliable) above that when the bytes must arrive.
+  (COBS, length prefix or gap framing), and a transform or [Vub::Reliable](../Layer/Reliable) above that when the bytes must arrive.
 - A USB serial port (CDC-ACM) or a vendor bulk pair is a byte stream that the USB stack keeps in order. Use `CdcLink` or `BulkLink`
   with a framing above it. The USB transfer does not lose bytes, so a reliable layer is needed only for an end-to-end guarantee.
 - A BLE peripheral has a GATT with a write characteristic and a notify characteristic. Use `BleLink` over them, with a framing above it
-  and [VUB::Reliable](../Layer/Reliable) above that: a chunk can be lost, and Reliable sends it again. A fall of the central is a new peer
+  and [Vub::Reliable](../Layer/Reliable) above that: a chunk can be lost, and Reliable sends it again. A fall of the central is a new peer
   (see [Reliable](../Layer/Reliable#a-link-that-falls)).
 - A USB HID interface carries one report per packet, with a length byte in the report. Use `HidLink` with no framing: the report is
-  the frame. A HID report can be dropped by the host, so use [VUB::Reliable](../Layer/Reliable) above the link when a packet must arrive.
+  the frame. A HID report can be dropped by the host, so use [Vub::Reliable](../Layer/Reliable) above the link when a packet must arrive.
 
 ## How the receive path works
 

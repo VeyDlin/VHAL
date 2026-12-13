@@ -1,4 +1,4 @@
-# VUB::PC
+# Vub::PC
 
 The links on a PC: a serial port, a TCP connection, a vendor bulk interface of a USB device, and a HID device. They are in the namespace
 `Vub::PC`, in headers of `Common/Protocols/Vub/PC/`, and each header is header-only. A header includes nothing that a chain does

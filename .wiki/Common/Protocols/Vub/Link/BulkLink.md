@@ -1,4 +1,4 @@
-# VUB::BulkLink
+# Vub::BulkLink
 
 A byte-stream link over a vendor bulk function in buffered mode: a pair of bulk endpoints that the application reads and writes as a
 byte stream. Header: `Common/Protocols/Vub/Link/BulkLink.h`.

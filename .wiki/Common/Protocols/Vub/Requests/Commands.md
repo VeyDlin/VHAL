@@ -1,4 +1,4 @@
-# VUB::Commands: the command description
+# Vub::Commands: the command description
 
 A command description names every command and event of a product, with the body of each, the reply, and the options. The description
 is written once, in a header that the device and the PC both include, so the two sides agree on the ids and the types.

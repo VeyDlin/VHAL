@@ -1,4 +1,4 @@
-# VUB::BodyOf: bodies to bytes
+# Vub::BodyOf: bodies to bytes
 
 A body is a struct that a request, a reply or an event carries. `Vub::BodyOf<T>` gives the wire layout of a body: its fields, in
 order, each as little-endian bytes. The codec writes a body with `Vub::Encode` and reads one with `Vub::Decode`. A body is declared
