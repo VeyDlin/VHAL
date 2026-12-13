@@ -9,6 +9,8 @@ vhal_declared(Test*.cpp
   TestConnectPacket.cpp
   TestVersion5Properties.cpp
   TestVersion5ConnectPackets.cpp
+  TestVersion5PublishPackets.cpp
+  TestVersion5SubscribePackets.cpp
   TestPublishPacket.cpp
   TestSubscribePacket.cpp
   TestPacketReceiver.cpp
@@ -50,6 +52,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/ReasonCode.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/Properties.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/ConnectPackets.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/PublishPackets.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/Version5/SubscribePackets.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PublishPacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/SubscribePacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/Mqtt/PacketReceiver.h"
@@ -152,6 +156,24 @@ vhal_test(TestPublishPacket.cpp
 # SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK: the byte-exact examples of the spec, the decoded lists, the round trips, the MUST rules
 # in Decode and Encode, the body cut at every length, and the refusals.
 vhal_test(TestSubscribePacket.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The MQTT 5.0 PUBLISH and its four acknowledgements: the byte-exact PUBLISH with every field and EncodeHead, the empty topic with a Topic Alias,
+# the rules of PUBLISH with each status, the body cut in its variable header, the short and full forms of the acknowledgements, their reason codes,
+# the flags of PUBREL, and the refusals of Encode that write nothing.
+vhal_test(TestVersion5PublishPackets.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The MQTT 5.0 SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK: the byte-exact SUBSCRIBE with every field, each Subscription Option byte, the rules of
+# SUBSCRIBE and UNSUBSCRIBE with each status, the Shared Subscription filter and its share name, the empty payloads, the reason codes of SUBACK and
+# UNSUBACK, the body cut in UNSUBACK, and the refusals of Encode that write nothing.
+vhal_test(TestVersion5SubscribePackets.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
