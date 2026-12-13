@@ -8,7 +8,13 @@ vhal_declared(Test*.cpp
   TestArpPacket.cpp
   TestIpv4Packet.cpp
   TestIcmpPacket.cpp
-  TestUdpPacket.cpp)
+  TestUdpPacket.cpp
+  TestInterfacePing.cpp
+  TestInterfaceArp.cpp
+  TestInterfaceReceive.cpp
+  TestInterfaceAddress.cpp
+  TestInterfaceCapture.cpp
+  TestInterfaceStatistics.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -18,6 +24,9 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/Ipv4Packet.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/IcmpPacket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/UdpPacket.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/ArpCacheTable.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/InterfaceBuilder.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/Interface.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -70,6 +79,66 @@ vhal_test(TestUdpPacket.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
+
+# The interface's ping exchange on a simulated wire: the first echo waits for ARP, the second uses the cache, off-link traffic goes to the
+# gateway, a missing gateway is refused, and the broadcast destinations need no ARP. Every frame is checked byte for byte.
+vhal_test(TestInterfacePing.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The ARP cache and its retries: an entry lives 300 seconds from its last use, a full cache replaces its least recently used entry, a
+# resolution retries once a second and drops its packet after three requests, a full pending table refuses with busy, and a gratuitous
+# announcement updates an entry and adds none.
+vhal_test(TestInterfaceArp.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The receive filter: frames for another MAC and multicast are dropped, Echo Requests to broadcast are not answered, fragments, bad header
+# checksums, UDP and ignored ICMP types are taken and not answered.
+vhal_test(TestInterfaceReceive.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The addressing: no address sends nothing and learns nothing, ClearAddress drops the address, the cache and the waiting packets, and
+# SetAddress refuses the values it cannot use.
+vhal_test(TestInterfaceAddress.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# A desktop's ARP request and echo request as captured on the wire, answered byte for byte. The echo reply is sent from the cache.
+vhal_test(TestInterfaceCapture.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The counters of Statistics(): one frame of each kind, each counter checked, and the sizes of the interface with and without them.
+vhal_test(TestInterfaceStatistics.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The builder's compile-time checks: the clock is required, the cache and the pending table need one entry, and the transmit buffer lies
+# between the 60-byte minimum frame and the largest Ethernet frame.
+vhal_fail(BuilderErrors INCLUDES
+  "${VHAL_ROOT}/Common"
+  "${VHAL_TEST_DIR}/shim"
+  "${VHAL_ROOT}/Periphery")
 
 # The wiki snippet check of the TCP/IP page: every C++ block compiles as its own translation unit.
 vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/README.md)
