@@ -37,8 +37,50 @@ struct BenchProtocol {
 		ResetCounters = 0x03,
 		// OUT, no data. wValue = milliseconds with the D+ pull-up off; the device then connects again and the host
 		// enumerates it anew. The request is acknowledged before the disconnect.
-		Reconnect = 0x04
+		Reconnect = 0x04,
+		// OUT, no data. wValue = the length in FlashBlockBytes units, 1 to FlashMaximumBlocks (the whole 16 MB W25Q128).
+		// The device erases the flash from address 0 and programs the pattern. The request only starts the job, which
+		// the device's main loop runs; it returns at once, and GetFlashStatus reports the outcome.
+		FillFlash = 0x05,
+		// IN, FlashStatusSize bytes: the state and progress of FillFlash (see FlashStatus).
+		GetFlashStatus = 0x06,
+		// OUT, no data. wValue = Source. Selects where the next IN runs read the stream from.
+		SelectSource = 0x07
 	};
+
+
+	// The source of the bulk IN stream. Ram: the pattern generator. Flash: the bytes the device stored from FillFlash, read
+	// sequentially from address 0 and wrapped at the filled length. The device starts with Ram. SetMode does not change the
+	// source; only SelectSource does, so a run after "source flash" reads the flash until the host selects Ram again.
+	enum class Source : std::uint16_t {
+		Ram = 0,
+		Flash = 1
+	};
+
+
+	// Granularity of FillFlash: the length is FlashBlockBytes times wValue, so the fill ends on a 4 KB boundary.
+	static constexpr std::uint32_t FlashBlockBytes = 4096U;
+	static constexpr std::uint32_t FlashMaximumBlocks = 4096U;
+
+
+	enum class FlashState : std::uint32_t {
+		Idle = 0,
+		Busy = 1,
+		Done = 2,
+		Failed = 3
+	};
+
+
+	// Little-endian, no padding: 4 + 4 + 4 = 12 bytes. filledBytes is the length FillFlash has programmed so far;
+	// elapsedMs is the time of the last fill (the running fill while Busy).
+	struct FlashStatus {
+		std::uint32_t state;
+		std::uint32_t filledBytes;
+		std::uint32_t elapsedMs;
+	};
+
+
+	static constexpr std::size_t FlashStatusSize = 12;
 
 
 	enum class Mode : std::uint16_t {
