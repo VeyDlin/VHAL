@@ -1,6 +1,6 @@
 #pragma once
 #include <VHAL.h>
-#include "SWD.h"
+#include "Swd.h"
 
 
 class DebugPort : public Swd {

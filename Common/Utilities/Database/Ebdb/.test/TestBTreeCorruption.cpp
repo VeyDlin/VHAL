@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "TestSupport.h"
-#include "EBDBTestRunner.h"
+#include "EbdbTestRunner.h"
 #include "FaultInjectingFileSystem.h"
 
 

@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/CommutationTrigger.h>
 #include <Utilities/Math/Foc/Impulse.h>
 #include <Utilities/Math/Foc/RampController.h>

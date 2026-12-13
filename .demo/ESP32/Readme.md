@@ -51,7 +51,7 @@ An adapter may need its ESP-IDF component in the `REQUIRES` list of `main/CMakeL
 #define VHAL_SYSTEM_CONSOLE
 ```
 
-The list of `VHAL_ESP32_*` peripherals is in `.wiki/VHAL/3. Vhal Config.md`. Do not define `VHAL_RUNTIME` or `VHAL_SYSTEM_CONSOLE_RUNTIME`: ESP-IDF provides its own runtime.
+The list of `VHAL_ESP32_*` peripherals is in `.wiki/VHAL/3. VHAL Config.md`. Do not define `VHAL_RUNTIME` or `VHAL_SYSTEM_CONSOLE_RUNTIME`: ESP-IDF provides its own runtime.
 
 
 ## main.cpp

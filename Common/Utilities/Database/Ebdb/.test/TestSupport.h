@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "EBDBTestRunner.h"
+#include "EbdbTestRunner.h"
 
 
 // Helpers shared by the database tests: a small geometry, byte and text conversion, a seeded random source that gives the same

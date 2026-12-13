@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/Resolver.h>
 #include <algorithm>
 #include <cstdint>

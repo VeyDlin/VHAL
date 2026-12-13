@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/Loop.h>
 #include <Utilities/Math/Pid/Controller.h>
 #include <cmath>

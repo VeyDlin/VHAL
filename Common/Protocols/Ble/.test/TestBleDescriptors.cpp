@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <VhalCheck.h>
-#include "FakeBLEAdapter.h"
+#include "FakeBleAdapter.h"
 #include <Protocols/Ble/CharacteristicUserDescription.h>
 #include <Protocols/Ble/PresentationFormatDescriptor.h>
 

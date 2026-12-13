@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/ClarkeTransformation.h>
 #include <Utilities/Math/Foc/ParkTransformation.h>
 #include <Utilities/Math/Foc/VoltageCalculator.h>

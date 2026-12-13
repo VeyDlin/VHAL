@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <VhalCheck.h>
-#include "FakeBLEAdapter.h"
+#include "FakeBleAdapter.h"
 #include "HidTestHelpers.h"
 #include <Protocols/Ble/Hid/BleConsumerControl.h>
 #include <Protocols/Ble/Hid/BleKeyboard.h>

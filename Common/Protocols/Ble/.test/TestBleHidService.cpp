@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <VhalCheck.h>
-#include "FakeBLEAdapter.h"
+#include "FakeBleAdapter.h"
 #include "HidTestHelpers.h"
 #include <Protocols/Ble/AdvertisingDataBuilder.h>
 #include <Protocols/Ble/Hid/HidAdvertising.h>

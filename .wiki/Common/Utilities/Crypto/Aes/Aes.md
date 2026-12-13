@@ -19,14 +19,14 @@ A C++23 template-based AES (Advanced Encryption Standard) implementation support
 ```cpp
 #include <Utilities/Crypto/Aes/Aes.h>
 
-// Create an AES-128 cipher with a key
+// Create an Aes-128 cipher with a key
 std::array<uint8, 16> key = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
                               0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
 
-AES128 aes(key);
+Aes128 aes(key);
 
 // Encrypt a single block in Ecb mode
-AES128::Block block = {0x32, 0x43, 0xf6, 0xa8, 0x88, 0x5a, 0x30, 0x8d,
+Aes128::Block block = {0x32, 0x43, 0xf6, 0xa8, 0x88, 0x5a, 0x30, 0x8d,
                        0x31, 0x31, 0x98, 0xa2, 0xe0, 0x37, 0x07, 0x34};
 aes.EncryptEcb(block);
 
@@ -40,9 +40,9 @@ The key size is selected at compile time via the `AesKeySize` enum and the templ
 
 ```cpp
 enum class AesKeySize : size_t {
-    AES128 = 16,  // 128-bit key, 10 rounds
-    AES192 = 24,  // 192-bit key, 12 rounds
-    AES256 = 32   // 256-bit key, 14 rounds
+    Aes128 = 16,  // 128-bit key, 10 rounds
+    Aes192 = 24,  // 192-bit key, 12 rounds
+    Aes256 = 32   // 256-bit key, 14 rounds
 };
 ```
 
@@ -53,14 +53,14 @@ std::array<uint8, 16> key128 = { /* ... */ };
 std::array<uint8, 24> key192 = { /* ... */ };
 std::array<uint8, 32> key256 = { /* ... */ };
 
-AES<AesKeySize::AES128> aes128(key128);
-AES<AesKeySize::AES192> aes192(key192);
-AES<AesKeySize::AES256> aes256(key256);
+Aes<AesKeySize::Aes128> aes128(key128);
+Aes<AesKeySize::Aes192> aes192(key192);
+Aes<AesKeySize::Aes256> aes256(key256);
 
 // Or use the convenience type aliases:
-AES128 a128(key128);
-AES192 a192(key192);
-AES256 a256(key256);
+Aes128 a128(key128);
+Aes192 a192(key192);
+Aes256 a256(key256);
 ```
 
 ## Operation Modes
@@ -70,9 +70,9 @@ AES256 a256(key256);
 Encrypts/decrypts a single 16-byte block. No IV required. Each block is processed independently.
 
 ```cpp
-AES128 aes(key);
+Aes128 aes(key);
 
-AES128::Block block = { /* 16 bytes */ };
+Aes128::Block block = { /* 16 bytes */ };
 aes.EncryptEcb(block);   // block is now ciphertext
 aes.DecryptEcb(block);   // block is restored to plaintext
 ```
@@ -85,10 +85,10 @@ Processes multi-block data in-place. Requires an IV set beforehand. Data size mu
 std::array<uint8, 16> iv = { /* initialization vector */ };
 
 // Option 1: provide IV in constructor
-AES128 aes(key, iv);
+Aes128 aes(key, iv);
 
 // Option 2: set IV after construction
-AES128 aes2(key);
+Aes128 aes2(key);
 aes2.SetIV(iv);
 
 // Encrypt 48 bytes (3 blocks) in-place
@@ -106,7 +106,7 @@ Processes data in-place using a counter derived from the IV/nonce. Data does not
 
 ```cpp
 std::array<uint8, 16> nonce = { /* ... */ };
-AES256 aes(key256, nonce);
+Aes256 aes(key256, nonce);
 
 // Encrypt arbitrary-length data in-place
 std::array<uint8, 100> data = { /* ... */ };
@@ -130,7 +130,7 @@ enum class AesMode {
 ```
 
 ```cpp
-AES128 aes(key, iv);
+Aes128 aes(key, iv);
 
 std::array<uint8, 32> data = { /* ... */ };
 
@@ -164,7 +164,7 @@ std::array<uint8, 32> buffer{};
 std::copy_n(source, 20, buffer.begin());
 
 // Pad to block boundary: 20 -> 32 (12 padding bytes of value 0x0C)
-size_t paddedSize = AES128::AddPkcs7Padding(std::span(buffer), 20);
+size_t paddedSize = Aes128::AddPkcs7Padding(std::span(buffer), 20);
 // paddedSize == 32
 ```
 
@@ -173,14 +173,14 @@ size_t paddedSize = AES128::AddPkcs7Padding(std::span(buffer), 20);
 Returns the original data size by reading and validating padding bytes. Returns the original span size if padding is invalid.
 
 ```cpp
-size_t originalSize = AES128::RemovePkcs7Padding(std::span(buffer.data(), paddedSize));
+size_t originalSize = Aes128::RemovePkcs7Padding(std::span(buffer.data(), paddedSize));
 // originalSize == 20
 ```
 
 ### Full CBC Example with Padding
 
 ```cpp
-AES256 aes(key256, iv);
+Aes256 aes(key256, iv);
 
 // Original data: 20 bytes (not block-aligned)
 std::array<uint8, 20> original = { /* ... */ };
@@ -190,7 +190,7 @@ std::array<uint8, 32> buffer{};
 std::copy(original.begin(), original.end(), buffer.begin());
 
 // Pad
-size_t paddedSize = AES256::AddPkcs7Padding(std::span(buffer), original.size());
+size_t paddedSize = Aes256::AddPkcs7Padding(std::span(buffer), original.size());
 
 // Encrypt the padded data
 aes.EncryptCbc(std::span(buffer.data(), paddedSize));
@@ -202,7 +202,7 @@ aes.SetIV(iv);
 aes.DecryptCbc(std::span(buffer.data(), paddedSize));
 
 // Remove padding to recover original size
-size_t realSize = AES256::RemovePkcs7Padding(std::span(buffer.data(), paddedSize));
+size_t realSize = Aes256::RemovePkcs7Padding(std::span(buffer.data(), paddedSize));
 // realSize == 20
 ```
 

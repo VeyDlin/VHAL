@@ -237,9 +237,9 @@ public:
 
 private:
 	std::optional<PlainLoader> plain;
-	std::optional<AesLoader<AesKeySize::AES128>> aes128;
-	std::optional<AesLoader<AesKeySize::AES192>> aes192;
-	std::optional<AesLoader<AesKeySize::AES256>> aes256;
+	std::optional<AesLoader<AesKeySize::Aes128>> aes128;
+	std::optional<AesLoader<AesKeySize::Aes192>> aes192;
+	std::optional<AesLoader<AesKeySize::Aes256>> aes256;
 
 
 	void RequireNoLoader() const {

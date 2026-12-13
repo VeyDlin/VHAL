@@ -2,7 +2,7 @@
 #include <Adapter/SpiAdapter.h>
 #include <Utilities/Time/Ticks.h>
 #if defined(VHAL_STM32_F4_DMA)
-	#include "DMAAdapterF4.h"
+	#include "DmaAdapterF4.h"
 	#include <cstdint>
 #endif
 

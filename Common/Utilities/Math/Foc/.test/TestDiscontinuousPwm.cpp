@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/SpaceVectorGenerator.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <cmath>

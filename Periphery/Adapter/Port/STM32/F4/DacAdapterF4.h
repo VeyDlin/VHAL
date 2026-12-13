@@ -1,6 +1,6 @@
 #pragma once
 #include <Adapter/DacAdapter.h>
-#include "DMAAdapterF4.h"
+#include "DmaAdapterF4.h"
 
 
 using ADac = class DacAdapterF4;

@@ -1,5 +1,5 @@
 #include "ControlStageRules.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 
 
 // The fixture of the simulator. The simulator is the adapter, so the scripted host is its own methods.

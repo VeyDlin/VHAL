@@ -2,7 +2,7 @@
 #include <VHAL.h>
 #include <Adapter/Utilities/UsbTypes.h>
 #include <Utilities/Data/ByteConverter.h>
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include <span>
 
 

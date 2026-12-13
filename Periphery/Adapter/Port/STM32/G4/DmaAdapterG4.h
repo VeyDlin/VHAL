@@ -120,7 +120,7 @@ public:
 		static inline constexpr DmaPeripheralOption Timer20Trigger          { LL_DMAMUX_REQ_TIM20_TRIG };
 		static inline constexpr DmaPeripheralOption Timer20Commutation      { LL_DMAMUX_REQ_TIM20_COM };
 #endif
-#if defined(AES)
+#if defined(Aes)
 		static inline constexpr DmaPeripheralOption AesIn                   { LL_DMAMUX_REQ_AES_IN };
 		static inline constexpr DmaPeripheralOption AesOut                  { LL_DMAMUX_REQ_AES_OUT };
 #endif

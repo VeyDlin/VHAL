@@ -1,5 +1,5 @@
 #pragma once
-#include "ITIMHelper.h"
+#include "ITimHelper.h"
 
 
 template <RealType Type = float>

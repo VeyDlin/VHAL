@@ -2,7 +2,7 @@
 #include <Adapter/AdcAdapter.h>
 #include <Utilities/Time/Ticks.h>
 #if defined(VHAL_STM32_G0_DMA)
-	#include "DMAAdapterG0.h"
+	#include "DmaAdapterG0.h"
 #endif
 
 

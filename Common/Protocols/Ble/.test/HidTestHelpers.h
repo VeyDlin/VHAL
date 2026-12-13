@@ -4,7 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <vector>
-#include "FakeBLEAdapter.h"
+#include "FakeBleAdapter.h"
 
 
 // Shared by the BLE HID tests. The FakeBleAdapter is in FakeBleAdapter.h, next to the tests.

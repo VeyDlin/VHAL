@@ -1,5 +1,5 @@
 #include "PowerStateRules.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 
 
 int main() {

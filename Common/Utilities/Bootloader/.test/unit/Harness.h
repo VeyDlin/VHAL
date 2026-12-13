@@ -147,7 +147,7 @@ protected:
 
 
 using PlainBootloader = TestBootloader<FlashBootloader<>>;
-using AesBootloader = TestBootloader<AesFlashBootloader<AesKeySize::AES128>>;
+using AesBootloader = TestBootloader<AesFlashBootloader<AesKeySize::Aes128>>;
 
 
 // Decryption hook that always fails, for the CryptoError path.
@@ -178,7 +178,7 @@ inline void IncrementCounter(std::array<uint8, 16>& counter) {
 
 
 inline std::vector<uint8> CtrReference(const std::array<uint8, 16>& key, const std::array<uint8, 16>& iv, std::span<const uint8> input) {
-	AES128 aes(key);
+	Aes128 aes(key);
 	std::vector<uint8> output(input.size());
 	std::array<uint8, 16> counter = iv;
 
@@ -199,7 +199,7 @@ inline std::vector<uint8> CtrReference(const std::array<uint8, 16>& key, const s
 
 // Independent AES-CBC encryption reference (input must be a multiple of 16 bytes).
 inline std::vector<uint8> CbcEncryptReference(const std::array<uint8, 16>& key, const std::array<uint8, 16>& iv, std::span<const uint8> plain) {
-	AES128 aes(key);
+	Aes128 aes(key);
 	std::vector<uint8> output(plain.size());
 	std::array<uint8, 16> chain = iv;
 

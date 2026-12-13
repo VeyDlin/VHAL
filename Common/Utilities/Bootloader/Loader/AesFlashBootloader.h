@@ -1,5 +1,5 @@
 #pragma once
-#include "FLASHBootloader.h"
+#include "FlashBootloader.h"
 #include <Utilities/Crypto/Aes/Aes.h>
 #include <algorithm>
 #include <array>
@@ -14,9 +14,9 @@ protected:
     using Base = FlashBootloader<AccumBufferSize>;
 
     AesMode aesMode;
-    AES<KeySize> aes;
-    typename AES<KeySize>::IV iv;           // Original Initialization Vector for CBC/CTR
-    typename AES<KeySize>::IV currentIV;    // Current IV state for CBC chaining
+    Aes<KeySize> aes;
+    typename Aes<KeySize>::IV iv;           // Original Initialization Vector for CBC/CTR
+    typename Aes<KeySize>::IV currentIV;    // Current IV state for CBC chaining
     std::array<uint8, AccumBufferSize> decryptionBuffer;
     uint64 ctrStreamOffset = 0;             // CTR keystream position in bytes, continuous over the whole image
     bool keyValid = false;                  // False when the key argument had the wrong size
@@ -32,7 +32,7 @@ public:
         const KeyRange& key,
         uint32 startAddr,
         uint32 size,
-        const typename AES<KeySize>::IV& initVector = {}
+        const typename Aes<KeySize>::IV& initVector = {}
     ) :
         Base(flash, startAddr, size),
         aesMode(mode),
@@ -61,7 +61,7 @@ public:
 
 
     // Methods for IV/Nonce management
-    void SetIV(const typename AES<KeySize>::IV& newIV) {
+    void SetIV(const typename Aes<KeySize>::IV& newIV) {
         iv = newIV;
         currentIV = newIV;  // Reset current IV for new stream
         ctrStreamOffset = 0;
@@ -70,7 +70,7 @@ public:
 
 
 
-    const typename AES<KeySize>::IV& GetIV() const {
+    const typename Aes<KeySize>::IV& GetIV() const {
         return iv;
     }
 
@@ -104,7 +104,7 @@ protected:
             case AesMode::Ecb:
             case AesMode::Cbc:
                 // ECB and CBC need full 16-byte blocks
-                return buffer.size() >= AES<>::BLOCK_SIZE;
+                return buffer.size() >= Aes<>::BLOCK_SIZE;
                 
             case AesMode::CTR:
                 // CTR can work with any amount of data
@@ -120,7 +120,7 @@ protected:
             case AesMode::Ecb:
             case AesMode::Cbc:
                 // Take maximum number of full blocks
-                return (buffer.size() / AES<>::BLOCK_SIZE) * AES<>::BLOCK_SIZE;
+                return (buffer.size() / Aes<>::BLOCK_SIZE) * Aes<>::BLOCK_SIZE;
                 
             case AesMode::CTR:
                 // CTR can process all data
@@ -213,12 +213,12 @@ protected:
             return Base::BootloaderStatus::InvalidCommand;
         }
 
-        if (initializationVector.size() != AES<KeySize>::BLOCK_SIZE) {
+        if (initializationVector.size() != Aes<KeySize>::BLOCK_SIZE) {
             return Base::BootloaderStatus::InvalidParameters;
         }
 
-        typename AES<KeySize>::IV newIV{};
-        std::copy_n(initializationVector.begin(), AES<KeySize>::BLOCK_SIZE, newIV.begin());
+        typename Aes<KeySize>::IV newIV{};
+        std::copy_n(initializationVector.begin(), Aes<KeySize>::BLOCK_SIZE, newIV.begin());
         SetIV(newIV);
 
         // A new IV starts a new image, the same as Erase does
@@ -229,8 +229,8 @@ protected:
 
 
 private:
-    static typename AES<KeySize>::Key MakeKey(std::span<const uint8> keyData) {
-        typename AES<KeySize>::Key key{};
+    static typename Aes<KeySize>::Key MakeKey(std::span<const uint8> keyData) {
+        typename Aes<KeySize>::Key key{};
         if (keyData.size() == keySize) {
             std::copy(keyData.begin(), keyData.end(), key.begin());
         }
@@ -246,8 +246,8 @@ private:
 
 
     size_t DecryptEcb(std::span<uint8> data) {
-        size_t blocks = data.size() / AES<>::BLOCK_SIZE;
-        size_t outputSize = blocks * AES<>::BLOCK_SIZE;
+        size_t blocks = data.size() / Aes<>::BLOCK_SIZE;
+        size_t outputSize = blocks * Aes<>::BLOCK_SIZE;
         
         if (outputSize > decryptionBuffer.size()) {
             return 0;
@@ -256,9 +256,9 @@ private:
         // Copy data to buffer and decrypt in-place
         std::copy_n(data.begin(), outputSize, decryptionBuffer.begin());
         
-        for (size_t i = 0; i < outputSize; i += AES<>::BLOCK_SIZE) {
-            std::array<uint8, AES<>::BLOCK_SIZE> block;
-            std::copy_n(decryptionBuffer.begin() + i, AES<>::BLOCK_SIZE, block.begin());
+        for (size_t i = 0; i < outputSize; i += Aes<>::BLOCK_SIZE) {
+            std::array<uint8, Aes<>::BLOCK_SIZE> block;
+            std::copy_n(decryptionBuffer.begin() + i, Aes<>::BLOCK_SIZE, block.begin());
             aes.DecryptEcb(block);
             std::copy(block.begin(), block.end(), decryptionBuffer.begin() + i);
         }
@@ -269,8 +269,8 @@ private:
 
 
     size_t DecryptCbc(std::span<uint8> data) {
-        size_t blocks = data.size() / AES<>::BLOCK_SIZE;
-        size_t outputSize = blocks * AES<>::BLOCK_SIZE;
+        size_t blocks = data.size() / Aes<>::BLOCK_SIZE;
+        size_t outputSize = blocks * Aes<>::BLOCK_SIZE;
         
         if (outputSize == 0 || outputSize > decryptionBuffer.size()) {
             return 0;
@@ -284,7 +284,7 @@ private:
         aes.DecryptCbc(std::span<uint8>(decryptionBuffer.data(), outputSize));
         
         // Keep the last ciphertext block of the processed part as the chain value for the next call
-        std::copy_n(data.data() + (outputSize - AES<>::BLOCK_SIZE), AES<>::BLOCK_SIZE, currentIV.begin());
+        std::copy_n(data.data() + (outputSize - Aes<>::BLOCK_SIZE), Aes<>::BLOCK_SIZE, currentIV.begin());
         
         return outputSize;
     }
@@ -292,13 +292,13 @@ private:
 
 
     // CTR keystream block i is AES-ECB(IV + i), where + is a 128-bit big-endian addition
-    typename AES<KeySize>::Block MakeCounterBlock(uint64 blockIndex) const {
-        typename AES<KeySize>::Block counter{};
+    typename Aes<KeySize>::Block MakeCounterBlock(uint64 blockIndex) const {
+        typename Aes<KeySize>::Block counter{};
         std::copy(iv.begin(), iv.end(), counter.begin());
 
         // Add blockIndex to the big-endian counter, propagating the carry from the last byte
         uint16 carry = 0;
-        for (size_t i = AES<KeySize>::BLOCK_SIZE; i > 0; i--) {
+        for (size_t i = Aes<KeySize>::BLOCK_SIZE; i > 0; i--) {
             uint16 sum = static_cast<uint16>(static_cast<uint16>(counter[i - 1]) + static_cast<uint16>(blockIndex & 0xFF) + carry);
             counter[i - 1] = static_cast<uint8>(sum & 0xFF);
             carry = static_cast<uint16>(sum >> 8);
@@ -317,13 +317,13 @@ private:
         size_t processed = 0;
         while (processed < data.size()) {
             uint64 streamPosition = ctrStreamOffset + processed;
-            uint64 blockIndex = streamPosition / AES<KeySize>::BLOCK_SIZE;
-            size_t blockOffset = static_cast<size_t>(streamPosition % AES<KeySize>::BLOCK_SIZE);
+            uint64 blockIndex = streamPosition / Aes<KeySize>::BLOCK_SIZE;
+            size_t blockOffset = static_cast<size_t>(streamPosition % Aes<KeySize>::BLOCK_SIZE);
 
-            typename AES<KeySize>::Block keystream = MakeCounterBlock(blockIndex);
+            typename Aes<KeySize>::Block keystream = MakeCounterBlock(blockIndex);
             aes.EncryptEcb(keystream);
 
-            while (blockOffset < AES<KeySize>::BLOCK_SIZE && processed < data.size()) {
+            while (blockOffset < Aes<KeySize>::BLOCK_SIZE && processed < data.size()) {
                 decryptionBuffer[processed] ^= keystream[blockOffset];
                 processed++;
                 blockOffset++;
@@ -338,16 +338,16 @@ private:
 
 
 // Aliases for convenience with default buffer sizes
-using Aes128FlashBootloader = AesFlashBootloader<AesKeySize::AES128>;
-using Aes192FlashBootloader = AesFlashBootloader<AesKeySize::AES192>;
-using Aes256FlashBootloader = AesFlashBootloader<AesKeySize::AES256>;
+using Aes128FlashBootloader = AesFlashBootloader<AesKeySize::Aes128>;
+using Aes192FlashBootloader = AesFlashBootloader<AesKeySize::Aes192>;
+using Aes256FlashBootloader = AesFlashBootloader<AesKeySize::Aes256>;
 
 // Aliases with configurable buffers
 template<size_t AccumSize>
-using Aes128FlashBootloaderCustom = AesFlashBootloader<AesKeySize::AES128, AccumSize>;
+using Aes128FlashBootloaderCustom = AesFlashBootloader<AesKeySize::Aes128, AccumSize>;
 
 template<size_t AccumSize>
-using Aes192FlashBootloaderCustom = AesFlashBootloader<AesKeySize::AES192, AccumSize>;
+using Aes192FlashBootloaderCustom = AesFlashBootloader<AesKeySize::Aes192, AccumSize>;
 
 template<size_t AccumSize>
-using Aes256FlashBootloaderCustom = AesFlashBootloader<AesKeySize::AES256, AccumSize>;
+using Aes256FlashBootloaderCustom = AesFlashBootloader<AesKeySize::Aes256, AccumSize>;

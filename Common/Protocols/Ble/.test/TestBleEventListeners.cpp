@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <VhalCheck.h>
-#include "FakeBLEAdapter.h"
+#include "FakeBleAdapter.h"
 
 #include <vector>
 

@@ -1,5 +1,5 @@
 #include "RoutingRules.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 
 
 int main() {

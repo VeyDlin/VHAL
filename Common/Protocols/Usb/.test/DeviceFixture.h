@@ -2,7 +2,7 @@
 #include <VHAL.h>
 #include <Protocols/Usb/Device/UsbDevice.h>
 #include "Descriptors.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include "TestFunction.h"
 #include <array>
 

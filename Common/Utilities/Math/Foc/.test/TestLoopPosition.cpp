@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/Loop.h>
 #include <Utilities/Math/Foc/Modules/Outer/Position.h>
 #include <Utilities/Math/Foc/Modules/Outer/SpeedState.h>

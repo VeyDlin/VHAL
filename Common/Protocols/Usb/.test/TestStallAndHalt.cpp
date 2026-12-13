@@ -1,5 +1,5 @@
 #include "StallAndHaltRules.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 
 
 int main() {

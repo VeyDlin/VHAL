@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/ParkTransformation.h>
 #include <Utilities/Math/IQMath/IQTrig.h>
 #include <cmath>

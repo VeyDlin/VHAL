@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include "EBDBTestRunner.h"
+#include "EbdbTestRunner.h"
 
 
 namespace {

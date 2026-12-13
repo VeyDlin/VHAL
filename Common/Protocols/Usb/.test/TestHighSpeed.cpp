@@ -3,7 +3,7 @@
 #include "Descriptors.h"
 #include "SimAssert.h"
 #include "SimHost.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include <Protocols/Usb/Class/Vendor/UsbVendorBuilder.h>
 #include <Protocols/Usb/Descriptor/Builder/UsbDescriptors.h>
 #include <Protocols/Usb/Descriptor/UsbConfigurationDescriptor.h>

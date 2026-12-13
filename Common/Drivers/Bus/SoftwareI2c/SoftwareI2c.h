@@ -3,7 +3,7 @@
 #include <Utilities/Time/Ticks.h>
 
 
-using ASI2C = class SoftwareI2c;
+using ASi2c = class SoftwareI2c;
 
 
 class SoftwareI2c : public I2cAdapter<void> {

@@ -3,7 +3,7 @@
 #include <Protocols/Usb/Device/UsbDevice.h>
 #include "SimAssert.h"
 #include "SimHost.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include <cstddef>
 #include <cstdio>
 #include <span>

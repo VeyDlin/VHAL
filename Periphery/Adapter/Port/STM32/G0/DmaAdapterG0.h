@@ -13,7 +13,7 @@ public:
 		static inline constexpr DmaPeripheralOption Generator2              { LL_DMAMUX_REQ_GENERATOR2 };
 		static inline constexpr DmaPeripheralOption Generator3              { LL_DMAMUX_REQ_GENERATOR3 };
 		static inline constexpr DmaPeripheralOption Adc1                    { LL_DMAMUX_REQ_ADC1 };
-#if defined(AES)
+#if defined(Aes)
 		static inline constexpr DmaPeripheralOption AesIn                   { LL_DMAMUX_REQ_AES_IN };
 		static inline constexpr DmaPeripheralOption AesOut                  { LL_DMAMUX_REQ_AES_OUT };
 #endif

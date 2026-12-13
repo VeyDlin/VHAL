@@ -10,7 +10,7 @@
 #include "SimAssert.h"
 #include "SimHost.h"
 #include "SimTestHelpers.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include <array>
 #include <cstddef>
 #include <cstdio>

@@ -14,7 +14,7 @@
 #include "Descriptors.h"
 #include "SimAssert.h"
 #include "SimHost.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 
 
 // The WebUSB component: the platform capability and the URL descriptor against bytes written out from the specification

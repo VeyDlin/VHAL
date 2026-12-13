@@ -3,7 +3,7 @@
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 #if defined(VHAL_STM32_F1_DMA)
-	#include "DMAAdapterF1.h"
+	#include "DmaAdapterF1.h"
 #endif
 #include <cstdint>
 #include <span>

@@ -1740,7 +1740,7 @@ TEST_CASE(VubAesCtrOneStream) {
 	std::array<uint8, 16> key = TestKey();
 	std::array<uint8, 16> block = { 0x32, 0x43, 0xf6, 0xa8, 0x88, 0x5a, 0x30, 0x8d, 0x31, 0x31, 0x98, 0xa2, 0xe0, 0x37, 0x07, 0x34 };
 	std::array<uint8, 16> expectedBlock = { 0x39, 0x25, 0x84, 0x1d, 0x02, 0xdc, 0x09, 0xfb, 0xdc, 0x11, 0x85, 0x97, 0x19, 0x6a, 0x0b, 0x32 };
-	AES128 primitive(key);
+	Aes128 primitive(key);
 	primitive.EncryptEcb(block);
 	CHECK(block == expectedBlock);
 
@@ -1750,7 +1750,7 @@ TEST_CASE(VubAesCtrOneStream) {
 	std::vector<uint8> reference = CtrReference(key, carryIv, plain);
 
 	std::vector<uint8> libraryCiphertext = plain;
-	AES128 library(key);
+	Aes128 library(key);
 	library.SetIV(carryIv);
 	library.EncryptCtr(std::span<uint8>(libraryCiphertext.data(), libraryCiphertext.size()));
 	CHECK(libraryCiphertext == reference);

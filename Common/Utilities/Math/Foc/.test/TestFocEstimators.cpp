@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/CurrentModel.h>
 #include <Utilities/Math/Foc/AciFluxEstimator.h>
 #include <Utilities/Math/Foc/SlidingModeObserver.h>

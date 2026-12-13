@@ -1,4 +1,4 @@
-#include "FOCCheck.h"
+#include "FocCheck.h"
 #include <Utilities/Math/Foc/SpeedCalculator.h>
 #include <Utilities/Math/Foc/SpeedPeriodCalculator.h>
 #include <Utilities/Math/IQMath/IQMath.h>

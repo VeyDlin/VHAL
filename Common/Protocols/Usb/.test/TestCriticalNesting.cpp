@@ -2,7 +2,7 @@
 #include "Descriptors.h"
 #include "SimAssert.h"
 #include "SimHost.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include <Protocols/Usb/Class/Vendor/VendorBulkFunction.h>
 #include <Protocols/Usb/Device/UsbDevice.h>
 #include <array>

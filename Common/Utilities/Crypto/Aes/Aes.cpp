@@ -1,15 +1,15 @@
-#include "AES.h"
+#include "Aes.h"
 #include <cstring>
 #include <algorithm>
 #include <ranges>
 
 // Explicit instantiation for common key sizes
-template class AES<AesKeySize::AES128>;
-template class AES<AesKeySize::AES192>;
-template class AES<AesKeySize::AES256>;
+template class Aes<AesKeySize::Aes128>;
+template class Aes<AesKeySize::Aes192>;
+template class Aes<AesKeySize::Aes256>;
 
 template<AesKeySize KeySize>
-void AES<KeySize>::KeyExpansion(const Key& key) noexcept {
+void Aes<KeySize>::KeyExpansion(const Key& key) noexcept {
     constexpr size_t Nk = KEY_SIZE / 4;
     constexpr size_t Nr = ROUNDS;
     
@@ -43,7 +43,7 @@ void AES<KeySize>::KeyExpansion(const Key& key) noexcept {
             temp[0] ^= Rcon[i/Nk];
         }
         
-        if constexpr (KeySize == AesKeySize::AES256) {
+        if constexpr (KeySize == AesKeySize::Aes256) {
             if (i % Nk == 4) {
                 // SubWord
                 temp[0] = sbox[temp[0]];
@@ -63,7 +63,7 @@ void AES<KeySize>::KeyExpansion(const Key& key) noexcept {
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::SubBytes(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
+void Aes<KeySize>::SubBytes(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
     for (auto& row : state) {
         for (auto& byte : row) {
             byte = sbox[byte];
@@ -72,7 +72,7 @@ void AES<KeySize>::SubBytes(std::array<std::array<uint8, 4>, 4>& state) const no
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::InvSubBytes(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
+void Aes<KeySize>::InvSubBytes(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
     for (auto& row : state) {
         for (auto& byte : row) {
             byte = rsbox[byte];
@@ -81,7 +81,7 @@ void AES<KeySize>::InvSubBytes(std::array<std::array<uint8, 4>, 4>& state) const
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::ShiftRows(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
+void Aes<KeySize>::ShiftRows(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
     uint8 temp;
 
     // Rotate first row 1 column to left
@@ -109,7 +109,7 @@ void AES<KeySize>::ShiftRows(std::array<std::array<uint8, 4>, 4>& state) const n
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::InvShiftRows(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
+void Aes<KeySize>::InvShiftRows(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
     uint8 temp;
 
     // Rotate first row 1 column to right
@@ -137,7 +137,7 @@ void AES<KeySize>::InvShiftRows(std::array<std::array<uint8, 4>, 4>& state) cons
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::MixColumns(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
+void Aes<KeySize>::MixColumns(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
     uint8 Tmp, Tm, t;
     for (uint8 i = 0; i < 4; ++i) {
         t   = state[0][i];
@@ -150,7 +150,7 @@ void AES<KeySize>::MixColumns(std::array<std::array<uint8, 4>, 4>& state) const 
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::InvMixColumns(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
+void Aes<KeySize>::InvMixColumns(std::array<std::array<uint8, 4>, 4>& state) const noexcept {
     for (uint8 i = 0; i < 4; ++i) {
         uint8 a = state[0][i];
         uint8 b = state[1][i];
@@ -165,7 +165,7 @@ void AES<KeySize>::InvMixColumns(std::array<std::array<uint8, 4>, 4>& state) con
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::AddRoundKey(std::array<std::array<uint8, 4>, 4>& state, uint8 round) const noexcept {
+void Aes<KeySize>::AddRoundKey(std::array<std::array<uint8, 4>, 4>& state, uint8 round) const noexcept {
     for (uint8 i = 0; i < 4; ++i) {
         for (uint8 j = 0; j < 4; ++j) {
             state[j][i] ^= roundKey[(round * 4 * 4) + (i * 4) + j];
@@ -174,7 +174,7 @@ void AES<KeySize>::AddRoundKey(std::array<std::array<uint8, 4>, 4>& state, uint8
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::Cipher(const uint8* input, uint8* output) const noexcept {
+void Aes<KeySize>::Cipher(const uint8* input, uint8* output) const noexcept {
     std::array<std::array<uint8, 4>, 4> state;
 
     // Copy input to state array
@@ -209,7 +209,7 @@ void AES<KeySize>::Cipher(const uint8* input, uint8* output) const noexcept {
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::InvCipher(const uint8* input, uint8* output) const noexcept {
+void Aes<KeySize>::InvCipher(const uint8* input, uint8* output) const noexcept {
     std::array<std::array<uint8, 4>, 4> state;
 
     // Copy input to state array
@@ -244,7 +244,7 @@ void AES<KeySize>::InvCipher(const uint8* input, uint8* output) const noexcept {
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::EncryptCbc(std::span<uint8> data) noexcept {
+void Aes<KeySize>::EncryptCbc(std::span<uint8> data) noexcept {
     if (!iv.has_value() || data.size() % BLOCK_SIZE != 0) {
         return; // CBC requires IV and data must be padded
     }
@@ -266,7 +266,7 @@ void AES<KeySize>::EncryptCbc(std::span<uint8> data) noexcept {
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::DecryptCbc(std::span<uint8> data) noexcept {
+void Aes<KeySize>::DecryptCbc(std::span<uint8> data) noexcept {
     if (!iv.has_value() || data.size() % BLOCK_SIZE != 0) {
         return; // CBC requires IV and data must be padded
     }
@@ -291,7 +291,7 @@ void AES<KeySize>::DecryptCbc(std::span<uint8> data) noexcept {
 }
 
 template<AesKeySize KeySize>
-void AES<KeySize>::EncryptCtr(std::span<uint8> data) noexcept {
+void Aes<KeySize>::EncryptCtr(std::span<uint8> data) noexcept {
     if (!iv.has_value()) {
         return; // CTR requires IV
     }

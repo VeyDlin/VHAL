@@ -13,7 +13,7 @@
 #include <Protocols/Usb/UsbProtocol.h>
 #include <BenchProtocol.h>
 #include "SimAssert.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include "TestFunction.h"
 #include <algorithm>
 #include <array>

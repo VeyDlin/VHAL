@@ -36,7 +36,7 @@ The library follows a layered design:
 +--------------------------+
 |   Your Concrete Class    |  <-- Implements platform-specific logic
 +--------------------------+
-| AesFlashBootloader (opt) |  <-- Adds AES encryption layer
+| AesFlashBootloader (opt) |  <-- Adds Aes encryption layer
 +--------------------------+
 |    FlashBootloader       |  <-- Flash read/write/erase via AFlash adapter
 +--------------------------+
@@ -243,7 +243,7 @@ Stored at the **end** of the firmware memory region (`startAddress + memorySize 
 
 ```cpp
 struct FirmwareHeader {
-    uint32 crc32;   // CRC32 of the first `size` bytes of firmware (plaintext in AES mode)
+    uint32 crc32;   // CRC32 of the first `size` bytes of firmware (plaintext in Aes mode)
     uint32 size;    // Firmware size in bytes
 };
 ```
@@ -391,10 +391,10 @@ class AesFlashBootloader : public FlashBootloader<AccumBufferSize>;
 ### Usage
 
 ```cpp
-uint8 key[32] = { /* AES-256 key */ };
-AES<AesKeySize::AES256>::IV iv = { /* initialization vector */ };
+uint8 key[32] = { /* Aes-256 key */ };
+Aes<AesKeySize::Aes256>::IV iv = { /* initialization vector */ };
 
-class MyEncryptedBootloader : public AesFlashBootloader<AesKeySize::AES256> {
+class MyEncryptedBootloader : public AesFlashBootloader<AesKeySize::Aes256> {
 public:
     MyEncryptedBootloader(AFlash& flash)
         : AesFlashBootloader(flash, AesMode::Cbc, key,
@@ -423,13 +423,13 @@ The key is taken as `std::span<const uint8>`, so a raw array, a `std::array` or 
 ### Convenience Aliases
 
 ```cpp
-using Aes128FlashBootloader = AesFlashBootloader<AesKeySize::AES128>;
-using Aes192FlashBootloader = AesFlashBootloader<AesKeySize::AES192>;
-using Aes256FlashBootloader = AesFlashBootloader<AesKeySize::AES256>;
+using Aes128FlashBootloader = AesFlashBootloader<AesKeySize::Aes128>;
+using Aes192FlashBootloader = AesFlashBootloader<AesKeySize::Aes192>;
+using Aes256FlashBootloader = AesFlashBootloader<AesKeySize::Aes256>;
 
 // With a custom write accumulation buffer
 template<size_t AccumSize>
-using Aes128FlashBootloaderCustom = AesFlashBootloader<AesKeySize::AES128, AccumSize>;
+using Aes128FlashBootloaderCustom = AesFlashBootloader<AesKeySize::Aes128, AccumSize>;
 ```
 
 ### IV Management

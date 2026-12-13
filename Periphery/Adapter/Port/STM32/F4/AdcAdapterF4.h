@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <span>
 #if defined(VHAL_STM32_F4_DMA)
-	#include "DMAAdapterF4.h"
+	#include "DmaAdapterF4.h"
 #endif
 
 

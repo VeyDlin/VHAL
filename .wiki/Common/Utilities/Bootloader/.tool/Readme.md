@@ -38,9 +38,9 @@ Without `npm link`, run `node src/cli.ts` in the tool folder instead of `vboot`.
 ## Quick Start
 
 ```
-vboot key generate -o app.key                              # once per product: a random AES-256 key
+vboot key generate -o app.key                              # once per product: a random Aes-256 key
 vboot key c-array app.key --name firmwareKey               # the key as a C array for the bootloader build
-vboot pack app.elf -o app.vbp --key app.key                # encrypted package, AES-256-CTR, random IV
+vboot pack app.elf -o app.vbp --key app.key                # encrypted package, Aes-256-CTR, random IV
 vboot scan                                                 # devices that advertise the bootloader service
 vboot flash app.vbp --start                                # erase, write, check, finalize, verify, start
 ```
@@ -63,7 +63,7 @@ vboot key c-array app.key --name firmwareKey > BootloaderKey.h
 ```cpp
 #include "BootloaderKey.h"     // git-ignored, generated from app.key
 
-class MyBootloader : public AesFlashBootloader<AesKeySize::AES256> {
+class MyBootloader : public AesFlashBootloader<AesKeySize::Aes256> {
 public:
     MyBootloader(ICommunication& comm, AFlash& flash)
         : AesFlashBootloader(comm, flash, AesMode::CTR, firmwareKey, 0x08020000, 0x60000, defaultIv) {}

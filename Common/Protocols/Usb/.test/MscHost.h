@@ -10,7 +10,7 @@
 #include <Utilities/FileSystem/Fat12ImageBuilder.h>
 #include "SimAssert.h"
 #include "SimHost.h"
-#include "SimUSBDeviceAdapter.h"
+#include "SimUsbDeviceAdapter.h"
 #include <array>
 #include <cstddef>
 #include <functional>

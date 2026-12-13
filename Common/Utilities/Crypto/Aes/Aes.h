@@ -10,9 +10,9 @@
 
 // Key sizes
 enum class AesKeySize : size_t {
-    AES128 = 16,
-    AES192 = 24,
-    AES256 = 32
+    Aes128 = 16,
+    Aes192 = 24,
+    Aes256 = 32
 };
 
 // Operation modes
@@ -28,23 +28,23 @@ concept ByteLike = std::same_as<T, uint8> ||
                    std::same_as<T, std::byte> || 
                    std::same_as<T, char> ||
                    std::same_as<T, unsigned char>;
-template<AesKeySize KeySize = AesKeySize::AES128>
-class AES {
+template<AesKeySize KeySize = AesKeySize::Aes128>
+class Aes {
 public:
     static constexpr size_t KEY_SIZE = static_cast<size_t>(KeySize);
     static constexpr size_t BLOCK_SIZE = 16; // AES block size is always 128 bits (16 bytes)
     
     // Calculate expanded key size based on key size
     static constexpr size_t EXPANDED_KEY_SIZE = []() {
-        if constexpr (KeySize == AesKeySize::AES128) return 176;
-        else if constexpr (KeySize == AesKeySize::AES192) return 208;
+        if constexpr (KeySize == AesKeySize::Aes128) return 176;
+        else if constexpr (KeySize == AesKeySize::Aes192) return 208;
         else return 240; // AES256
     }();
     
     // Number of rounds based on key size
     static constexpr size_t ROUNDS = []() {
-        if constexpr (KeySize == AesKeySize::AES128) return 10;
-        else if constexpr (KeySize == AesKeySize::AES192) return 12;
+        if constexpr (KeySize == AesKeySize::Aes128) return 10;
+        else if constexpr (KeySize == AesKeySize::Aes192) return 12;
         else return 14; // AES256
     }();
 
@@ -132,11 +132,11 @@ private:
 
 public:
     // Constructors
-    explicit AES(const Key& key) noexcept {
+    explicit Aes(const Key& key) noexcept {
         KeyExpansion(key);
     }
 
-    AES(const Key& key, const IV& initVector) noexcept : iv(initVector) {
+    Aes(const Key& key, const IV& initVector) noexcept : iv(initVector) {
         KeyExpansion(key);
     }
 
@@ -256,6 +256,6 @@ public:
 };
 
 // Type aliases for common key sizes
-using AES128 = AES<AesKeySize::AES128>;
-using AES192 = AES<AesKeySize::AES192>;
-using AES256 = AES<AesKeySize::AES256>;
+using Aes128 = Aes<AesKeySize::Aes128>;
+using Aes192 = Aes<AesKeySize::Aes192>;
+using Aes256 = Aes<AesKeySize::Aes256>;

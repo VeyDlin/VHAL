@@ -286,7 +286,7 @@ function addReadCommand(program: Command): void {
             "after",
             `
 The device only reads back what was written since it started: Read answers end of data for anything
-else, and it is refused while the AES modes are used (the flash is encrypted).
+else, and it is refused while the Aes modes are used (the flash is encrypted).
 
 Examples:
   $ vboot read -o dump.bin

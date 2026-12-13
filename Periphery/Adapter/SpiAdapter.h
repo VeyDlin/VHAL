@@ -1,6 +1,6 @@
 #pragma once
 #include "IAdapter.h"
-#include "GPIOAdapter.h"
+#include "GpioAdapter.h"
 #include <Utilities/Callback/Function.h>
 
 #define VHAL_SPI_ADAPTER
