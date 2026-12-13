@@ -1,0 +1,304 @@
+#include <DemoLogDownload/DemoLogDownload.h>
+#include <Bsp.h>
+#include <DemoLogDownload/Descriptors/LogDownloadDescriptors.h>
+#include <DemoLogDownload/Flash/PumpedBlockView.h>
+#include <DemoLogDownload/Function/LogDownloadFunction.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
+#include <Drivers/Memory/Nor/IC/W25Q128JV.h>
+#include <Drivers/Memory/Nor/SpiNor.h>
+#include <Protocols/Rtt/RttChannel.h>
+#include <Protocols/USB/Descriptor/UsbSerialNumber.h>
+#include <Protocols/USB/Device/UsbDevice.h>
+#include <SensorRecord.h>
+#include <Utilities/Database/RecordLog/Log.h>
+#include <array>
+
+
+namespace DemoLogDownload {
+namespace {
+
+
+// The console: RTT channel 0, 1 KB up and 64 bytes down. System::console writes to it through the handler set in Run.
+RttChannel<1024, 64> rtt;
+
+// The SPI clock of the flash: 32 MHz, the clock the record log runs at on this board.
+constexpr uint32 flashClockHz = 32000000U;
+
+// The device ID of the nRF52840 (FICR DEVICEID, two 32-bit words): 8 bytes, which the serial number text shows as 16 hex digits.
+constexpr uint32 deviceIdBytes = 8U;
+
+// The records the main loop appends in one step. A step is short, so the USB is served between two steps.
+constexpr uint32 recordsPerStep = 64U;
+
+
+// The flash of the module: the same chip and bus as the bench.
+SpiFlashBus<SpiAdapterNRF52> bus(Bsp::flashSpi);
+SpiNor<Address3> flash(bus, SpiNor<Address3>::Config{ .busyTimeoutMs = 0, .chipIndex = 0, .part = &SpiNorIC::W25Q128JV });
+
+// The log over the region: 240 erase units of 64 KB from address 0. The erase unit is the block view's block.
+PumpedBlockView logView(flash);
+constexpr uint32 eraseUnitCount = LogDownloadFunction::regionBytes / LogDownloadFunction::eraseUnitBytes;
+static_assert(LogDownloadFunction::regionBytes % LogDownloadFunction::eraseUnitBytes == 0U, "the region is a whole number of erase units");
+
+// The time of a record for the log: its Unix time in milliseconds.
+uint64 SensorTime(const SensorRecord& record) {
+	return record.unixMs;
+}
+
+using SensorLog = RecordLog::Log<SensorRecord, SensorTime>;
+SensorLog log(logView, RecordLog::Region{ LogDownloadFunction::regionStart / LogDownloadFunction::eraseUnitBytes, eraseUnitCount });
+
+// The USB device: the vendor bulk function of the log, on the USB adapter of the BSP.
+LogDownloadFunction logFunction(LogDownloadUsb::Function(0), flash);
+std::array<UsbFunction*, 1> functions = { &logFunction };
+UsbDeviceAdapter::Parameters usbParameters;
+UsbDevice usbDevice(Bsp::usbAdapter, LogDownloadUsb::Set, functions);
+
+// The serial number descriptor, kept in static storage, as the device requires.
+std::array<uint8, 2 + 4 * deviceIdBytes> serialDescriptor{};
+
+// The fill in the main loop: whether it runs, the records it appends and the count it appends to.
+bool fillRunning = false;
+uint32 fillNext = 0;
+uint32 fillTarget = 0;
+
+// The state the console last printed, so a change is printed once.
+LogDownloadProtocol::State lastState = LogDownloadProtocol::State::Idle;
+
+
+// Reads the device ID. The bytes are the high word first, each word most significant byte first, so the hex text of the serial number is the
+// 64-bit value as one number: DEVICEID[1] then DEVICEID[0].
+void ReadDeviceId(std::array<uint8, deviceIdBytes>& deviceId) {
+	uint32 high = NRF_FICR->DEVICEID[1];
+	uint32 low = NRF_FICR->DEVICEID[0];
+	for (uint32 index = 0; index < 4U; index++) {
+		deviceId[index] = static_cast<uint8>(high >> (24U - 8U * index));
+		deviceId[4U + index] = static_cast<uint8>(low >> (24U - 8U * index));
+	}
+}
+
+
+// Gives the device its serial number string. Called once, before the first Start(); the device keeps the span.
+ResultStatus SetDeviceSerialNumber() {
+	std::array<uint8, deviceIdBytes> deviceId{};
+	ReadDeviceId(deviceId);
+	ResultStatus status = MakeUsbSerialNumberDescriptor(deviceId, serialDescriptor);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	return usbDevice.SetSerialNumber(serialDescriptor);
+}
+
+
+// The device ID as 16 hex digits on the console, for the lead to match a board with its serial number.
+void PrintDeviceId() {
+	std::array<uint8, deviceIdBytes> deviceId{};
+	ReadDeviceId(deviceId);
+
+	const char digits[] = "0123456789ABCDEF";
+	char text[2 * deviceIdBytes + 1]{};
+	for (uint32 index = 0; index < deviceIdBytes; index++) {
+		text[2U * index] = digits[(deviceId[index] >> 4U) & 0xFU];
+		text[2U * index + 1U] = digits[deviceId[index] & 0xFU];
+	}
+
+	System::console << "device id " << static_cast<const char*>(text) << Console::endl;
+}
+
+
+// The pump of the format's waits: the USB device serves its requests while the flash erases. It returns false when an Abort asked the
+// fill to stop, and the wait then ends.
+bool PumpUsb() {
+	usbDevice.Process();
+	return !logFunction.IsFillAbortRequested();
+}
+
+
+// The name of a device state, for the console.
+const char* StateName(LogDownloadProtocol::State state) {
+	switch (state) {
+		case LogDownloadProtocol::State::Idle: {
+			return "idle";
+		}
+
+		case LogDownloadProtocol::State::Filling: {
+			return "filling";
+		}
+
+		case LogDownloadProtocol::State::Streaming: {
+			return "streaming";
+		}
+
+		case LogDownloadProtocol::State::Error: {
+			return "error";
+		}
+	}
+
+	return "unknown";
+}
+
+
+// Prints the device state when it changed since the last call, with the progress of the fill or the stream at the change. One line each.
+bool PrintStateChange() {
+	LogDownloadStatus status;
+	logFunction.TakeStatus(status);
+	if (status.state == lastState) {
+		return false;
+	}
+
+	System::console << "state " << StateName(lastState) << " -> " << StateName(status.state) << " records " << status.fillWritten << " of "
+		<< status.fillRequested << " stream bytes " << status.streamBytesSent << " status " << status.errorStatus << Console::endl;
+	lastState = status.state;
+	return true;
+}
+
+
+// Runs the fill: the format once, then up to recordsPerStep records per call, then the flush. Returns true when it did something. The
+// records are MakeRecord(0..count-1), appended here in the main loop and never in the USB interrupt.
+bool StepFill() {
+	uint32 requested = 0;
+	if (logFunction.TakeFillStart(requested)) {
+		fillRunning = true;
+		fillNext = 0;
+		fillTarget = requested;
+		ResultStatus formatStatus = log.Format();
+		if (logFunction.IsFillAbortRequested()) {
+			logFunction.FinishFill(ResultStatus::ok);
+			fillRunning = false;
+			System::console << "fill aborted during the format" << Console::endl;
+			return true;
+		}
+
+		if (formatStatus != ResultStatus::ok) {
+			logFunction.FinishFill(formatStatus);
+			fillRunning = false;
+			System::console << "format failed, status " << static_cast<uint32>(formatStatus) << Console::endl;
+			return true;
+		}
+
+		System::console << "fill started, records " << fillTarget << Console::endl;
+		return true;
+	}
+
+	if (!fillRunning) {
+		return false;
+	}
+
+	if (logFunction.IsFillAbortRequested()) {
+		logFunction.FinishFill(ResultStatus::ok);
+		fillRunning = false;
+		System::console << "fill aborted at record " << fillNext << Console::endl;
+		return true;
+	}
+
+	ResultStatus status = ResultStatus::ok;
+	uint32 batch = 0;
+	while (fillNext < fillTarget && batch < recordsPerStep && status == ResultStatus::ok) {
+		status = log.Append(MakeRecord(fillNext));
+		if (status == ResultStatus::ok) {
+			fillNext++;
+			batch++;
+		}
+	}
+
+	logFunction.SetFillWritten(fillNext);
+	if (status != ResultStatus::ok) {
+		logFunction.FinishFill(status);
+		fillRunning = false;
+		System::console << "append failed at record " << fillNext << ", status " << static_cast<uint32>(status) << Console::endl;
+		return true;
+	}
+
+	if (fillNext == fillTarget) {
+		ResultStatus flushStatus = log.Flush();
+		logFunction.FinishFill(flushStatus);
+		fillRunning = false;
+		System::console << "fill done, records " << fillNext << ", flush status " << static_cast<uint32>(flushStatus) << Console::endl;
+	}
+
+	return true;
+}
+
+
+}
+
+
+void Run() {
+	rtt.Start();
+	System::SetWriteHandler([](const char* text, size_t length) {
+		rtt.Write(text, length);
+	});
+	System::SetReadHandler([]() -> int {
+		return rtt.Read();
+	});
+
+	System::console << "nRF52840 log download" << Console::endl;
+	PrintDeviceId();
+
+	if (SetDeviceSerialNumber() != ResultStatus::ok) {
+		System::console << "USB serial number failed" << Console::endl;
+	}
+
+	// The flash clock: the fastest the adapter installs at or below the option.
+	SpiAdapterNRF52::Parameters flashParameters;
+	flashParameters.maxSpeedHz = flashClockHz;
+	flashParameters.chipSelectPin = &Bsp::flashChipSelect;
+	Result<uint32> flashSet = Bsp::flashSpi.SetParameters(flashParameters);
+	if (!flashSet.IsOk()) {
+		System::console << "spi setup failed, the log is not usable" << Console::endl;
+		return;
+	}
+
+	System::console << "spi clock " << flashSet.Value() << " Hz" << Console::endl;
+
+	ResultStatus flashStatus = flash.Init();
+	System::console << "flash init status " << static_cast<uint32>(flashStatus) << Console::endl;
+	if (flashStatus != ResultStatus::ok) {
+		return;
+	}
+
+	PumpedBlockView::SetPump(PumpUsb);
+
+	ResultStatus usbInitStatus = Bsp::InitUsb();
+	if (usbInitStatus != ResultStatus::ok) {
+		System::console << "USB adapter init failed, status " << static_cast<uint32>(usbInitStatus) << Console::endl;
+		return;
+	}
+
+	ResultStatus status = usbDevice.Start(usbParameters);
+	if (status != ResultStatus::ok) {
+		System::console << "USB start failed" << Console::endl;
+		return;
+	}
+
+	System::console << "log download started" << Console::endl;
+	while (true) {
+		bool didWork = false;
+
+		usbDevice.Process();
+		if (StepFill()) {
+			didWork = true;
+		}
+
+		ResultStatus readStatus = ResultStatus::ok;
+		if (logFunction.ReadStage(readStatus)) {
+			didWork = true;
+			if (readStatus != ResultStatus::ok) {
+				System::console << "flash read failed, status " << static_cast<uint32>(readStatus) << Console::endl;
+			}
+		}
+
+		if (PrintStateChange()) {
+			didWork = true;
+		}
+
+		// Nothing was pending in this pass: sleep until the next interrupt. The 1 ms tick wakes the loop in any case.
+		if (!didWork) {
+			__WFI();
+		}
+	}
+}
+
+
+}

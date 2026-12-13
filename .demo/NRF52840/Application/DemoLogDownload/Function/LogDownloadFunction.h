@@ -1,0 +1,516 @@
+#pragma once
+#include <LogDownloadProtocol.h>
+#include <SensorRecord.h>
+#include <Drivers/Memory/RawFlash/IRawFlash.h>
+#include <Protocols/USB/Class/Vendor/VendorBulkStreamFunction.h>
+#include <Protocols/USB/Device/UsbFunction.h>
+#include <Protocols/USB/UsbProtocol.h>
+#include <Utilities/Database/RecordLog/Format.h>
+#include <System/System.h>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+namespace DemoLogDownload {
+	// Packets per IN transfer buffer: 32 packets of 64 bytes, a 2048-byte transfer, as the bench uses.
+	constexpr uint8 logDownloadPacketsPerTransfer = 32;
+
+
+	// What GetInfo reports, read under a critical section by the main loop's log.
+	struct LogDownloadStatus {
+		LogDownloadProtocol::State state = LogDownloadProtocol::State::Idle;
+		uint32 errorStatus = 0;
+		uint32 fillWritten = 0;
+		uint32 fillRequested = 0;
+		uint64 streamBytesSent = 0;
+	};
+
+
+	// The vendor bulk function of the log download. The requests are those of LogDownloadProtocol.h. A fill is only recorded here: the
+	// main loop runs it, and reports its progress with SetFillWritten() and FinishFill(). A stream is read by the main loop from the flash
+	// into a ring of two RAM stages (ReadStage()), and the IN producer copies the stage's next packet into the vendor base's stage, as the
+	// bench's flash source does. A transfer the host abandons gives its bytes back (RollbackIn()), so the stream restarts where it left off.
+	// The OUT endpoint never arms, because no consumer is set: the host only reads.
+	class LogDownloadFunction : public VendorBulkStreamFunction<logDownloadPacketsPerTransfer> {
+	public:
+		// The region of the log: 15 MB at address 0, in erase units of 64 KB, which is 240 erase units. The records are SensorRecord.
+		static constexpr uint32 regionStart = 0U;
+		static constexpr uint32 regionBytes = 15U * 1048576U;
+		static constexpr uint32 eraseUnitBytes = 65536U;
+		static constexpr uint32 recordBytes = static_cast<uint32>(sizeof(SensorRecord));
+		static constexpr uint32 slotBytes = recordBytes + static_cast<uint32>(RecordLog::slotChecksumBytes);
+
+
+	private:
+		// The largest fill: the count is a 31-bit number, so the log never sees a record count it cannot hold in the request.
+		static constexpr uint32 maximumFillRecords = 0x7FFFFFFFU;
+		// The flash stream's RAM stages: 8 KB each. Two of them: one is sent while the other is read from the flash.
+		static constexpr uint32 flashStageBytes = 8192U;
+		static constexpr uint8 flashStageCount = 2;
+
+
+		// Free: the main loop may load it. Loading: the main loop is reading it from the flash. Ready: its bytes wait for the producer.
+		enum class StageState : uint8 {
+			Free = 0,
+			Loading = 1,
+			Ready = 2
+		};
+
+
+		struct Stage {
+			std::array<uint8, flashStageBytes> bytes{};
+			// The bytes the read put in the stage: less than the stage at the end of the stream.
+			uint32 validBytes = 0;
+			// The producer's position in the stage: the next byte it copies out.
+			uint32 readOffset = 0;
+			StageState state = StageState::Free;
+		};
+
+
+		// What one IN transfer needs to be committed or rolled back: the region offset its bytes start at, and how many bytes it has.
+		struct StagedIn {
+			uint32 start = 0;
+			uint32 bytes = 0;
+		};
+
+
+		IRawFlash& rawFlash;
+		LogDownloadProtocol::State state = LogDownloadProtocol::State::Idle;
+		ResultStatus errorStatus = ResultStatus::ok;
+		// The fill: its requested count, the records appended, whether the main loop has taken it, and whether an Abort asked to stop it.
+		uint32 fillRequested = 0;
+		uint32 fillWritten = 0;
+		bool fillStarted = false;
+		bool fillAbortRequested = false;
+		// The stream: its length, the region offset past its last byte, the bytes the host has received, the next byte the main loop reads
+		// and the next byte the producer takes.
+		uint32 streamLength = 0;
+		uint32 streamEnd = 0;
+		uint64 streamBytesSent = 0;
+		uint32 readAddress = 0;
+		uint32 consumeAddress = 0;
+		// Changes whenever the stream is restarted or rolled back. A read that began before a change is discarded.
+		uint32 generation = 0;
+		std::array<Stage, flashStageCount> stages{};
+		uint8 loadStage = 0;
+		uint8 consumeStage = 0;
+		// The IN transfers the vendor base has taken and not yet committed or rolled back, oldest first.
+		std::array<StagedIn, VendorBulkFunctionBase::InStageCount> staged{};
+		uint8 stagedCount = 0;
+		// The GetInfo answer and the data stage of StartFill and StartRead. They live in the object because the data stage reads them after
+		// the request returns.
+		std::array<uint8, LogDownloadProtocol::InfoSize> answer{};
+		std::array<uint8, LogDownloadProtocol::ReadRequestBytes> requestData{};
+
+
+	public:
+		LogDownloadFunction(const UsbFunctionLayout& layout, IRawFlash& flash) : VendorBulkStreamFunction<logDownloadPacketsPerTransfer>(layout), rawFlash(flash) {
+		}
+
+
+		// The state, the progress and the failure of the device, copied under a critical section.
+		void TakeStatus(LogDownloadStatus& out) {
+			System::CriticalSection(true);
+			out.state = state;
+			out.errorStatus = static_cast<uint32>(errorStatus);
+			out.fillWritten = fillWritten;
+			out.fillRequested = fillRequested;
+			out.streamBytesSent = streamBytesSent;
+			System::CriticalSection(false);
+		}
+
+
+		// Returns true once, when a StartFill has been accepted and the main loop has not taken it yet. The count is the one requested.
+		bool TakeFillStart(uint32& recordCount) {
+			System::CriticalSection(true);
+			bool take = state == LogDownloadProtocol::State::Filling && !fillStarted;
+			if (take) {
+				fillStarted = true;
+				recordCount = fillRequested;
+			}
+
+			System::CriticalSection(false);
+			return take;
+		}
+
+
+		// True when an Abort asked the running fill to stop. The main loop checks it between steps and inside the format's waits.
+		bool IsFillAbortRequested() {
+			System::CriticalSection(true);
+			bool requested = fillAbortRequested;
+			System::CriticalSection(false);
+			return requested;
+		}
+
+
+		// The main loop's count of the records appended so far by the fill.
+		void SetFillWritten(uint32 count) {
+			System::CriticalSection(true);
+			fillWritten = count;
+			System::CriticalSection(false);
+		}
+
+
+		// Ends the fill. An Abort that asked for the stop returns the device to idle whatever the status; ok returns it to idle; anything else
+		// is the failure, and the device is in Error until an Abort.
+		void FinishFill(ResultStatus status) {
+			System::CriticalSection(true);
+			if (fillAbortRequested) {
+				state = LogDownloadProtocol::State::Idle;
+				fillAbortRequested = false;
+				errorStatus = ResultStatus::ok;
+			}
+			else if (status == ResultStatus::ok) {
+				state = LogDownloadProtocol::State::Idle;
+			}
+			else {
+				state = LogDownloadProtocol::State::Error;
+				errorStatus = status;
+			}
+
+			fillStarted = false;
+			System::CriticalSection(false);
+		}
+
+
+		// Reads one stage of the stream from the flash into the free stage, when a stream runs and a stage is free. Main loop only. Returns true
+		// when a read ran; status is the result of that read. A failed read ends the stream in Error.
+		bool ReadStage(ResultStatus& status) {
+			status = ResultStatus::ok;
+			System::CriticalSection(true);
+			uint8 index = loadStage;
+			if (state != LogDownloadProtocol::State::Streaming || stages[index].state != StageState::Free || readAddress >= streamEnd) {
+				System::CriticalSection(false);
+				return false;
+			}
+
+			stages[index].state = StageState::Loading;
+			uint32 generationAtStart = generation;
+			uint32 address = readAddress;
+			uint32 length = std::min(flashStageBytes, streamEnd - address);
+			System::CriticalSection(false);
+
+			ResultStatus readStatus = rawFlash.Read(RawFlashAddress{ address, 0U }, std::span<uint8>(stages[index].bytes.data(), length));
+
+			System::CriticalSection(true);
+			if (readStatus == ResultStatus::ok && generationAtStart == generation && state == LogDownloadProtocol::State::Streaming) {
+				stages[index].validBytes = length;
+				stages[index].readOffset = 0;
+				stages[index].state = StageState::Ready;
+				readAddress = address + length;
+				loadStage = static_cast<uint8>((index + 1U) % flashStageCount);
+			}
+			else {
+				stages[index].state = StageState::Free;
+				if (readStatus != ResultStatus::ok && generationAtStart == generation) {
+					FailStreamLocked(readStatus);
+				}
+			}
+
+			System::CriticalSection(false);
+			status = readStatus;
+			return true;
+		}
+
+
+	protected:
+		ResultStatus OnControlRequest(const UsbSetupPacket& setup, UsbDeviceContext& context) override {
+			if (setup.type != UsbRequestType::Vendor || setup.recipient != UsbRecipient::Interface) {
+				return ResultStatus::notSupported;
+			}
+
+			if (setup.index != LogDownloadProtocol::InterfaceNumber) {
+				return ResultStatus::notSupported;
+			}
+
+			if (setup.request == static_cast<uint8>(LogDownloadProtocol::Request::GetInfo)) {
+				return SendInfo(setup, context);
+			}
+
+			// The other requests take no wValue. A request with a data stage arrives in OnControlDataReceived.
+			if (setup.value != 0) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (setup.request == static_cast<uint8>(LogDownloadProtocol::Request::Abort)) {
+				if (setup.direction != UsbDirection::Out || setup.length != 0) {
+					return ResultStatus::invalidParameter;
+				}
+
+				AbortRequest();
+				return ResultStatus::ok;
+			}
+
+			if (setup.direction != UsbDirection::Out) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (setup.request == static_cast<uint8>(LogDownloadProtocol::Request::StartFill)) {
+				if (setup.length != LogDownloadProtocol::FillRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return context.ControlReceiveData(std::span<uint8>(requestData.data(), LogDownloadProtocol::FillRequestBytes));
+			}
+
+			if (setup.request == static_cast<uint8>(LogDownloadProtocol::Request::StartRead)) {
+				if (setup.length != LogDownloadProtocol::ReadRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return context.ControlReceiveData(std::span<uint8>(requestData.data(), LogDownloadProtocol::ReadRequestBytes));
+			}
+
+			return ResultStatus::notSupported;
+		}
+
+
+		ResultStatus OnControlDataReceived(const UsbSetupPacket& setup, std::span<const uint8> data, UsbDeviceContext&) override {
+			if (setup.request == static_cast<uint8>(LogDownloadProtocol::Request::StartFill)) {
+				if (data.size() != LogDownloadProtocol::FillRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return StartFillRequest(GetLittleEndian32(data, 0));
+			}
+
+			if (setup.request == static_cast<uint8>(LogDownloadProtocol::Request::StartRead)) {
+				if (data.size() != LogDownloadProtocol::ReadRequestBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				return StartReadRequest(GetLittleEndian32(data, 0), GetLittleEndian32(data, 4));
+			}
+
+			return ResultStatus::notSupported;
+		}
+
+
+		size_t ProduceIn(std::span<uint8> packets) override {
+			System::CriticalSection(true);
+			uint8 index = consumeStage;
+			if (state != LogDownloadProtocol::State::Streaming || stages[index].state != StageState::Ready) {
+				System::CriticalSection(false);
+				return 0;
+			}
+
+			uint32 generationAtStart = generation;
+			uint32 start = consumeAddress;
+			uint32 offset = stages[index].readOffset;
+			uint32 available = stages[index].validBytes - offset;
+			System::CriticalSection(false);
+
+			size_t count = std::min(packets.size(), static_cast<size_t>(available));
+			for (size_t position = 0; position < count; position++) {
+				packets[position] = stages[index].bytes[offset + position];
+			}
+
+			System::CriticalSection(true);
+			size_t taken = 0;
+			if (generationAtStart == generation && stages[index].state == StageState::Ready && stages[index].readOffset == offset) {
+				taken = count;
+				PushStaged(StagedIn{ start, static_cast<uint32>(count) });
+				stages[index].readOffset += static_cast<uint32>(count);
+				consumeAddress = start + static_cast<uint32>(count);
+				if (stages[index].readOffset == stages[index].validBytes) {
+					stages[index].state = StageState::Free;
+					consumeStage = static_cast<uint8>((index + 1U) % flashStageCount);
+				}
+			}
+
+			System::CriticalSection(false);
+			return taken;
+		}
+
+
+		// The oldest IN transfer completed: its bytes count as received, and the stream ends when all of them are. The base calls this outside any
+		// section, so a bus reset can land just before it; an empty list means nothing to commit.
+		void CommitIn(size_t) override {
+			System::CriticalSection(true);
+			if (stagedCount > 0) {
+				StagedIn completed = PopStaged();
+				streamBytesSent += completed.bytes;
+				if (state == LogDownloadProtocol::State::Streaming && streamBytesSent >= streamLength) {
+					state = LogDownloadProtocol::State::Idle;
+				}
+			}
+
+			System::CriticalSection(false);
+		}
+
+
+		// Every outstanding transfer was abandoned: the producer's position goes back to the oldest of them, and the stages are read again from
+		// there.
+		void RollbackIn() override {
+			System::CriticalSection(true);
+			if (stagedCount > 0) {
+				consumeAddress = staged[0].start;
+			}
+
+			stagedCount = 0;
+			ResetStagesLocked(consumeAddress);
+			System::CriticalSection(false);
+		}
+
+
+	private:
+		// The GetInfo answer. The fields are read under one critical section, so the state and the counters agree.
+		ResultStatus SendInfo(const UsbSetupPacket& setup, UsbDeviceContext& context) {
+			if (setup.direction != UsbDirection::In) {
+				return ResultStatus::invalidParameter;
+			}
+
+			LogDownloadStatus status;
+			TakeStatus(status);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::version, LogDownloadProtocol::Version, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::regionStart, regionStart, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::regionBytes, regionBytes, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::eraseUnitBytes, eraseUnitBytes, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::recordBytes, recordBytes, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::slotBytes, slotBytes, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::state, static_cast<uint32>(status.state), 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::recordsWritten, status.fillWritten, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::recordsRequested, status.fillRequested, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::errorStatus, status.errorStatus, 4);
+			PutLittleEndian(LogDownloadProtocol::InfoLayout::streamBytesSent, status.streamBytesSent, 8);
+			return context.ControlSendData(std::span<const uint8>(answer.data(), LogDownloadProtocol::InfoSize));
+		}
+
+
+		// StartFill: the device must be idle, and the count must be a fill the log can hold.
+		ResultStatus StartFillRequest(uint32 recordCount) {
+			System::CriticalSection(true);
+			if (state != LogDownloadProtocol::State::Idle) {
+				System::CriticalSection(false);
+				return ResultStatus::notReady;
+			}
+
+			if (recordCount == 0U || recordCount > maximumFillRecords) {
+				System::CriticalSection(false);
+				return ResultStatus::invalidParameter;
+			}
+
+			state = LogDownloadProtocol::State::Filling;
+			errorStatus = ResultStatus::ok;
+			fillRequested = recordCount;
+			fillWritten = 0;
+			fillStarted = false;
+			fillAbortRequested = false;
+			System::CriticalSection(false);
+			return ResultStatus::ok;
+		}
+
+
+		// StartRead: the device must be idle, and the range must lie inside the region. The stream starts at the offset.
+		ResultStatus StartReadRequest(uint32 offset, uint32 length) {
+			System::CriticalSection(true);
+			if (state != LogDownloadProtocol::State::Idle) {
+				System::CriticalSection(false);
+				return ResultStatus::notReady;
+			}
+
+			if (length == 0U || offset > regionBytes || length > regionBytes - offset) {
+				System::CriticalSection(false);
+				return ResultStatus::invalidParameter;
+			}
+
+			state = LogDownloadProtocol::State::Streaming;
+			errorStatus = ResultStatus::ok;
+			streamLength = length;
+			streamEnd = offset + length;
+			streamBytesSent = 0;
+			stagedCount = 0;
+			ResetStagesLocked(offset);
+			System::CriticalSection(false);
+			return ResultStatus::ok;
+		}
+
+
+		// Abort: a fill that has not started is dropped at once. A running fill is asked to stop, and the main loop returns the device to idle
+		// when it has stopped. A stream is dropped at once, and so is a failure.
+		void AbortRequest() {
+			System::CriticalSection(true);
+			if (state == LogDownloadProtocol::State::Filling) {
+				if (fillStarted) {
+					fillAbortRequested = true;
+				}
+				else {
+					state = LogDownloadProtocol::State::Idle;
+				}
+			}
+			else if (state == LogDownloadProtocol::State::Streaming) {
+				state = LogDownloadProtocol::State::Idle;
+				stagedCount = 0;
+				generation++;
+				ResetStagesLocked(consumeAddress);
+			}
+			else if (state == LogDownloadProtocol::State::Error) {
+				state = LogDownloadProtocol::State::Idle;
+				errorStatus = ResultStatus::ok;
+			}
+
+			System::CriticalSection(false);
+		}
+
+
+		// A failed stream read: the stream ends in Error with the status. The caller holds the critical section.
+		void FailStreamLocked(ResultStatus status) {
+			state = LogDownloadProtocol::State::Error;
+			errorStatus = status;
+			stagedCount = 0;
+			generation++;
+			ResetStagesLocked(consumeAddress);
+		}
+
+
+		// Frees both stages and starts the stream at address. The caller holds the critical section.
+		void ResetStagesLocked(uint32 address) {
+			consumeAddress = address;
+			readAddress = address;
+			for (uint8 index = 0; index < flashStageCount; index++) {
+				stages[index].state = StageState::Free;
+				stages[index].readOffset = 0;
+				stages[index].validBytes = 0;
+			}
+
+			loadStage = 0;
+			consumeStage = 0;
+			generation++;
+		}
+
+
+		// The caller holds the critical section.
+		void PushStaged(const StagedIn& record) {
+			staged[stagedCount] = record;
+			stagedCount++;
+		}
+
+
+		// The caller holds the critical section. Returns the oldest transfer.
+		StagedIn PopStaged() {
+			StagedIn oldest = staged[0];
+			for (uint8 index = 1; index < stagedCount; index++) {
+				staged[index - 1] = staged[index];
+			}
+
+			stagedCount--;
+			return oldest;
+		}
+
+
+		static uint32 GetLittleEndian32(std::span<const uint8> data, size_t offset) {
+			return static_cast<uint32>(data[offset]) | (static_cast<uint32>(data[offset + 1]) << 8U) | (static_cast<uint32>(data[offset + 2]) << 16U) |
+				(static_cast<uint32>(data[offset + 3]) << 24U);
+		}
+
+
+		// Its own loop, as the bench's answers write theirs (the shared form costs flash in the Cortex-M4 image).
+		void PutLittleEndian(size_t offset, uint64 value, size_t size) {
+			for (size_t index = 0; index < size; index++) {
+				answer[offset + index] = static_cast<uint8>(value >> (8U * index));
+			}
+		}
+	};
+}
