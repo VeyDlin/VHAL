@@ -6,7 +6,7 @@
 
 
 // The write and read paths on the W25Q16JV model: append and read back, Find at, before, between and after the records, the page
-// split of a slot, the decreasing-time refusal, the wrap-around with the dropped records counted, the raw sector reads, Poll, and
+// split of a slot, the decreasing time that is accepted, the wrap-around with the dropped records counted, the raw sector reads, Poll, and
 // Format. Every check reads the flash back through the store or through the raw bytes.
 
 
@@ -20,7 +20,7 @@ using namespace RingStoreTest;
 std::vector<Sample> ReadFrom(TestStore& store, uint64 fromTime) {
 	std::vector<Sample> records;
 	TestStore::Cursor cursor;
-	ResultStatus status = store.Find(fromTime, cursor);
+	ResultStatus status = store.Find<SampleTime>(fromTime, cursor);
 	RING_STORE_EQ(status, ResultStatus::ok);
 	while (true) {
 		Sample sample {};
@@ -102,7 +102,8 @@ void TestEmptyStoreFindsNothing() {
 }
 
 
-void TestDecreasingTimeRefused() {
+// A record whose time goes back is accepted: the store keeps no time, and a record is numbered by its position alone.
+void TestDecreasingTimeAccepted() {
 	FlashRig rig;
 	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
 	TestStore store(rig.flash, RingStore::Region{ 0, 16 });
@@ -112,10 +113,11 @@ void TestDecreasingTimeRefused() {
 	sample.time = 2000;
 	RING_STORE_EQ(store.Append(sample), ResultStatus::ok);
 	sample.time = 1999;
-	RING_STORE_EQ(store.Append(sample), ResultStatus::invalidParameter);
+	RING_STORE_EQ(store.Append(sample), ResultStatus::ok);
 	sample.time = 2000;
 	RING_STORE_EQ(store.Append(sample), ResultStatus::ok);
-	RING_STORE_EQ(store.Counts().recordsAppended, 2);
+	RING_STORE_EQ(store.Counts().recordsAppended, 3);
+	RING_STORE_EQ(store.GetEndPosition(), 3);
 }
 
 
@@ -222,7 +224,7 @@ int main() {
 	TestAppendAndReadBack();
 	TestFindAtBeforeBetweenAfter();
 	TestEmptyStoreFindsNothing();
-	TestDecreasingTimeRefused();
+	TestDecreasingTimeAccepted();
 	TestPageSplitSlot();
 	TestWrapDropsOldest();
 	TestRawSectorReads();

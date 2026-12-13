@@ -18,13 +18,7 @@ namespace {
 using namespace RingStoreTest;
 
 
-// The time of a sensor record, the function the store takes for its records.
-uint64 SensorTime(const SensorRecord& record) {
-	return record.unixMs;
-}
-
-
-using SensorStore = RingStore::Store<SensorRecord, SensorTime>;
+using SensorStore = RingStore::Store<SensorRecord>;
 
 
 // Erase units of 4 KB, the sector size of the W25Q16JV model, and a region of eight of them starting at unit 0.
@@ -195,11 +189,43 @@ void TestUsableRecordCount() {
 }
 
 
+// A record whose time goes back is reported as one time step at its position, by how much the time went back. The positions of the first
+// and the last good record are the store's numbers: 0, and the count less one. Record 150 is written with its time 900000 ms earlier.
+void TestTimeStepReported() {
+	FlashRig rig;
+	RING_STORE_EQ(rig.Start(), ResultStatus::ok);
+	SensorStore store(rig.flash, RingStore::Region{ 0, regionUnits });
+	RING_STORE_EQ(store.Mount(), ResultStatus::ok);
+	const uint32 count = 300U;
+	for (uint32 index = 0; index < count; index++) {
+		SensorRecord record = MakeRecord(index);
+		if (index == 150U) {
+			record.unixMs = MakeRecord(150U).unixMs - 900000ULL;
+		}
+
+		RING_STORE_EQ(store.Append(record), ResultStatus::ok);
+	}
+
+	RING_STORE_EQ(store.Flush(), ResultStatus::ok);
+	std::vector<uint8> image = ReadImage(rig);
+	RingStoreTool::DecodeTotals totals;
+	DecodeImage(image, totals);
+	RING_STORE_EQ(totals.firstPosition, 0);
+	RING_STORE_EQ(totals.lastPosition, count - 1U);
+	RING_STORE_EQ(totals.timeSteps.size(), 1);
+	if (totals.timeSteps.size() == 1) {
+		RING_STORE_EQ(totals.timeSteps[0].position, 150);
+		RING_STORE_EQ(totals.timeSteps[0].movedBackMs, MakeRecord(149U).unixMs - (MakeRecord(150U).unixMs - 900000ULL));
+	}
+}
+
+
 int main() {
 	TestNonWrappedImage();
 	TestBrokenCrcIsSkipped();
 	TestWrappedRing();
 	TestUsableRecordCount();
+	TestTimeStepReported();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRingStoreDownloadImage: %d check(s) failed\n", failureCount);

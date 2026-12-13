@@ -16,7 +16,7 @@ using namespace RingStoreTest;
 
 
 using BlockView = SpiNorBlockView<SpiNor<Address3>, 65536U>;
-using BlockStore = RingStore::Store<Sample, SampleTime>;
+using BlockStore = RingStore::Store<Sample>;
 
 
 // The W25Q16JV model behind the 64 KB view. Start initialises the part at simulated time zero.
@@ -42,7 +42,7 @@ struct BlockRig {
 std::vector<Sample> ReadFrom(BlockStore& store, uint64 fromTime) {
 	std::vector<Sample> records;
 	BlockStore::Cursor cursor;
-	RING_STORE_EQ(store.Find(fromTime, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find<SampleTime>(fromTime, cursor), ResultStatus::ok);
 	while (true) {
 		Sample sample {};
 		ResultStatus status = cursor.Next(sample);

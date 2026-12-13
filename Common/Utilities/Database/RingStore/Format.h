@@ -20,7 +20,8 @@ namespace RingStore {
 using SlotChecksum = Checksum::Crc32IsoHdlc::With<Checksum::CrcTable>;
 
 inline constexpr uint32 sectorMagic = 0x474C5252U;     // "RRLG" in little-endian order.
-inline constexpr uint16 formatVersion = 1U;
+inline constexpr uint16 formatVersion = 2U;             // The version written. Version 1 headers carry the first record's time and are still read.
+inline constexpr uint16 formatVersionWithFirstTime = 1U;
 inline constexpr uint32 sectorHeaderBytes = 32U;
 inline constexpr uint32 sectorHeaderCoveredBytes = 20U;  // The bytes the header CRC covers: the fields, up to the CRC itself.
 inline constexpr uint32 sectorHeaderChecksumOffset = 20U;
@@ -39,7 +40,6 @@ enum class SectorState : uint8 {
 // The fields of a valid sector header.
 struct SectorHeader {
 	uint32 sequence = 0;
-	uint64 firstTime = 0;
 };
 
 
@@ -63,22 +63,22 @@ inline bool IsErased(std::span<const uint8> bytes) {
 }
 
 
-// The 32 bytes of a sector header: the magic, the version, the record size, the sequence, the first record's time, the CRC of the
-// bytes before it, and zero padding.
-inline std::array<uint8, sectorHeaderBytes> EncodeSectorHeader(uint16 recordSize, uint32 sequence, uint64 firstTime) {
+// The 32 bytes of a sector header: the magic, the version, the record size, the sequence, 8 bytes that are zero in version 2 (in
+// version 1 they hold the first record's time, which the store no longer uses), the CRC of the bytes before it, and zero padding.
+inline std::array<uint8, sectorHeaderBytes> EncodeSectorHeader(uint16 recordSize, uint32 sequence) {
 	std::array<uint8, sectorHeaderBytes> bytes {};
 	std::span<uint8> view(bytes);
 	ByteConverter::Put<uint32, ByteOrder::little>(view, 0, sectorMagic);
 	ByteConverter::Put<uint16, ByteOrder::little>(view, 4, formatVersion);
 	ByteConverter::Put<uint16, ByteOrder::little>(view, 6, recordSize);
 	ByteConverter::Put<uint32, ByteOrder::little>(view, 8, sequence);
-	ByteConverter::Put<uint64, ByteOrder::little>(view, 12, firstTime);
 	ByteConverter::Put<uint32, ByteOrder::little>(view, sectorHeaderChecksumOffset, ComputeChecksum(view.first(sectorHeaderCoveredBytes)));
 	return bytes;
 }
 
 
-// Reads a valid header of the record size. False for a bad magic, version, size, CRC or sequence 0 (the store numbers its sectors from 1).
+// Reads a valid header of the record size. False for a bad magic, version (1 or 2), size, CRC or sequence 0 (the store numbers its
+// sectors from 1). The 8 bytes of a version 1 header's time are covered by the CRC and ignored.
 inline bool DecodeSectorHeader(std::span<const uint8> bytes, uint16 recordSize, SectorHeader& header) {
 	if (bytes.size() < sectorHeaderBytes) {
 		return false;
@@ -88,7 +88,8 @@ inline bool DecodeSectorHeader(std::span<const uint8> bytes, uint16 recordSize, 
 		return false;
 	}
 
-	if (ByteConverter::Get<uint16, ByteOrder::little>(bytes, 4) != formatVersion) {
+	uint16 version = ByteConverter::Get<uint16, ByteOrder::little>(bytes, 4);
+	if (version != formatVersion && version != formatVersionWithFirstTime) {
 		return false;
 	}
 
@@ -107,7 +108,6 @@ inline bool DecodeSectorHeader(std::span<const uint8> bytes, uint16 recordSize, 
 	}
 
 	header.sequence = sequence;
-	header.firstTime = ByteConverter::Get<uint64, ByteOrder::little>(bytes, 12);
 	return true;
 }
 

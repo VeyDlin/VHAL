@@ -13,7 +13,8 @@
 #include <type_traits>
 
 
-// A store of fixed-size, time-stamped records on a raw flash region. The README describes the format, the recovery and the rules.
+// A store of fixed-size records on a raw flash region. Each record has a position, a number the store assigns and that only grows.
+// The README describes the format, the recovery and the rules.
 // The store is header-only and makes no heap allocation. Every failure is a ResultStatus.
 
 
@@ -71,18 +72,19 @@ template <bool withStatistics>
 using TimingStateFor = std::conditional_t<withStatistics, TimingState, NoTimingState>;
 
 
-// The store over a raw flash region. Record is the record type, and timeOf gives its time (for example Unix milliseconds). The
-// statistics option compiles in the timing of the calls and the SetClock method; without it the store keeps only its counts.
-// maxProgramBytes is the largest program unit the RAM page buffer holds; a part with a larger one is notSupported.
+// The store over a raw flash region. Record is the record type; the store keeps no time of its own, a record's time is an ordinary field
+// that Find<keyOf> can search by. The statistics option compiles in the timing of the calls and the SetClock method; without it the
+// store keeps only its counts. maxProgramBytes is the largest program unit the RAM page buffer holds; a part with a larger one is
+// notSupported.
 //
-//   RingStore::Store<Sample, SampleTime> store(flash, region);
+//   RingStore::Store<Sample> store(flash, region);
 //   store.Mount();
 //   store.Append(sample);
 //   store.Flush();
-template <StorableRecord Record, uint64 (*timeOf)(const Record&), bool withStatistics = false, uint32 maxProgramBytes = 256U>
+template <StorableRecord Record, bool withStatistics = false, uint32 maxProgramBytes = 256U>
 class Store {
 public:
-	// A position in the store: a sector and a slot in it. Find sets it, and Next reads the record there and moves past it.
+	// A position in the store: a sector and a slot in it. Find and Seek set it, and Next reads the record there and moves past it.
 	class Cursor {
 	private:
 		Store* owner = nullptr;
@@ -99,6 +101,16 @@ public:
 			}
 
 			return owner->NextRecord(*this, record);
+		}
+
+
+		// The position of the record that Next reads next. A cursor that Find or Seek has not set gives 0.
+		uint64 GetPosition() const {
+			if (owner == nullptr || sequence == 0) {
+				return 0;
+			}
+
+			return owner->PositionOf(sequence, slot);
 		}
 	};
 
@@ -125,7 +137,6 @@ private:
 	[[no_unique_address]] TimingStateFor<withStatistics> timingState {};
 	StoreCounts counts;
 	std::array<uint8, maxProgramBytes> pageBuffer {};
-	uint64 lastTime = 0;
 	uint32 slotsPerSector = 0;
 	uint32 ringCount = 0;           // Sectors in the store, the head included. They are the sequences TailSequence() to headSequence.
 	uint32 headIndex = 0;           // The head's sector index in the region.
@@ -138,7 +149,6 @@ private:
 	bool mounted = false;
 	bool eraseAheadEnabled = true;
 	bool eraseInFlight = false;
-	bool hasRecord = false;         // lastTime is the time of the last record appended or found.
 	bool headClosed = false;        // The head takes no more slots: it is full, or a torn slot ended it.
 
 
@@ -161,7 +171,6 @@ public:
 		ringCount = 0;
 		headSlots = 0;
 		headClosed = false;
-		hasRecord = false;
 		highestSequence = 0;
 		eraseInFlight = false;
 		bufferOffset = 0;
@@ -223,28 +232,22 @@ public:
 		}
 
 		uint32 end = usedSlots;
-		bool foundValid = false;
-		uint64 newestSlotTime = 0;
 		std::array<uint8, slotBytes> slot {};
-		while (end > 0 && !foundValid) {
+		while (end > 0) {
 			status = ReadSlot(headIndex, end - 1, slot);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
 			if (SlotIsValid(slot)) {
-				foundValid = true;
-				newestSlotTime = timeOf(RecordFromSlot(slot));
+				break;
 			}
-			else {
-				end--;
-			}
+
+			end--;
 		}
 
 		headSlots = end;
 		headClosed = end != usedSlots;
-		hasRecord = true;
-		lastTime = foundValid ? newestSlotTime : newest.firstTime;
 		bufferOffset = sectorHeaderBytes + headSlots * slotBytes;
 		mounted = true;
 		return ResultStatus::ok;
@@ -270,7 +273,6 @@ public:
 		ringCount = 0;
 		headSlots = 0;
 		headClosed = false;
-		hasRecord = false;
 		highestSequence = 0;
 		eraseInFlight = false;
 		bufferOffset = 0;
@@ -280,17 +282,12 @@ public:
 	}
 
 
-	// Adds a record after the last one. A time earlier than the previous record's is invalidParameter; equal times are allowed.
-	// The record goes to the RAM page buffer, and a page is programmed when it is full. Without Flush, the records of the page
-	// still in RAM are lost at a power cut.
+	// Adds a record after the last one, at the position GetEndPosition gave before the call. The store reads no field of the record, so
+	// any record is accepted. The record goes to the RAM page buffer, and a page is programmed when it is full. Without Flush, the
+	// records of the page still in RAM are lost at a power cut.
 	ResultStatus Append(const Record& record) {
 		if (!mounted) {
 			return ResultStatus::noInit;
-		}
-
-		uint64 time = timeOf(record);
-		if (hasRecord && time < lastTime) {
-			return ResultStatus::invalidParameter;
 		}
 
 		std::array<uint8, slotBytes> slot {};
@@ -301,7 +298,7 @@ public:
 		ByteConverter::Put<uint32, ByteOrder::little>(std::span<uint8>(slot), sizeof(Record), checksum);
 
 		if (ringCount == 0 || headClosed || headSlots == slotsPerSector) {
-			ResultStatus openStatus = OpenSector(time);
+			ResultStatus openStatus = OpenSector();
 			if (openStatus != ResultStatus::ok) {
 				return openStatus;
 			}
@@ -313,8 +310,6 @@ public:
 		}
 
 		headSlots++;
-		hasRecord = true;
-		lastTime = time;
 		counts.recordsAppended++;
 		return ResultStatus::ok;
 	}
@@ -362,72 +357,136 @@ public:
 	}
 
 
-	// Sets cursor to the first record whose time is at or after fromTime. The search is a binary search over the sectors by their
-	// first times, then over the slots of the sector. An empty store gives a cursor at its end.
-	ResultStatus Find(uint64 fromTime, Cursor& cursor) {
+	// The position the next Append gets. A store that is not mounted gives 0.
+	uint64 GetEndPosition() const {
+		if (ringCount == 0) {
+			return static_cast<uint64>(highestSequence) * slotsPerSector;
+		}
+
+		if (headClosed || headSlots == slotsPerSector) {
+			return static_cast<uint64>(headSequence) * slotsPerSector;
+		}
+
+		return PositionOf(headSequence, headSlots);
+	}
+
+
+	// The position of the oldest slot the store holds: the first slot of the oldest sector, with no read of the flash. It is the oldest
+	// record's position unless that slot is torn or damaged; Seek then goes to the next valid record, and a store with no valid record
+	// after the slot gives outOfRange for every position. An empty store gives GetEndPosition().
+	uint64 GetOldestPosition() const {
+		if (ringCount == 0) {
+			return GetEndPosition();
+		}
+
+		return PositionOf(TailSequence(), 0);
+	}
+
+
+	// Sets cursor to the record at a position. A position below GetOldestPosition(), or at or past GetEndPosition(), is outOfRange, and
+	// cursor is unchanged. So is a position with no valid record at or after it, such as a skipped slot after the last record of the
+	// head. A position in the range with no valid record there (a slot the store skipped after a power cut, or a damaged slot, with a
+	// record after it) sets cursor to the next valid record, and the result is ok.
+	ResultStatus Seek(uint64 position, Cursor& cursor) {
 		if (!mounted) {
 			return ResultStatus::noInit;
 		}
 
-		cursor.owner = this;
-		cursor.sequence = 0;
-		cursor.slot = 0;
-		if (ringCount == 0) {
-			return ResultStatus::ok;
+		if (position < GetOldestPosition() || position >= GetEndPosition()) {
+			return ResultStatus::outOfRange;
 		}
 
-		uint32 tail = TailSequence();
-		uint32 low = 0;
-		uint32 high = ringCount;
-		while (low < high) {
-			uint32 middle = low + (high - low) / 2;
-			SectorHeader header;
-			SectorState state = SectorState::blank;
-			ResultStatus status = ReadSectorState(IndexOfSequence(tail + middle), header, state);
-			if (status != ResultStatus::ok) {
-				return status;
+		Cursor candidate;
+		candidate.owner = this;
+		candidate.sequence = static_cast<uint32>(position / slotsPerSector) + 1U;
+		candidate.slot = static_cast<uint32>(position % slotsPerSector);
+		ResultStatus status = SkipToValid(candidate);
+		if (status == ResultStatus::notFound) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (status == ResultStatus::ok) {
+			cursor = candidate;
+		}
+
+		return status;
+	}
+
+
+	// Sets cursor to the first record whose key is at or after key. keyOf gives a record's key, for example its Unix milliseconds, and
+	// the key type is the type keyOf returns. The search is a binary search over the sectors, by the key of each sector's first record,
+	// then over the slots of one sector, which gives a lower bound.
+	//
+	// Exact when the keys do not decrease from one record to the next: the result is the first record at or after key, so a run of
+	// equal keys gives its first record. When a key decreases somewhere (a clock moved back), the result is a lower bound within a
+	// non-decreasing run, which can be a record before or after the first one at or after key. Seek and Next give the exact answer from a
+	// position the store gave. A sector whose first slot is damaged or empty has no key for the search, and the search takes it as at or
+	// after key. An empty store gives a cursor at its end, and so does a key after the last record.
+	template <auto keyOf>
+	ResultStatus Find(std::remove_cvref_t<std::invoke_result_t<decltype(keyOf), const Record&>> key, Cursor& cursor) {
+		using KeyType = std::remove_cvref_t<std::invoke_result_t<decltype(keyOf), const Record&>>;
+
+		if (!mounted) {
+			return ResultStatus::noInit;
+		}
+
+		Cursor result;
+		result.owner = this;
+		if (ringCount > 0) {
+			uint32 tail = TailSequence();
+			uint32 low = 0;
+			uint32 high = ringCount;
+			while (low < high) {
+				uint32 middle = low + (high - low) / 2;
+				KeyType firstKey {};
+				bool hasKey = false;
+				ResultStatus status = FirstKeyOfSector<keyOf>(IndexOfSequence(tail + middle), firstKey, hasKey);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				if (hasKey && firstKey < key) {
+					low = middle + 1;
+				}
+				else {
+					high = middle;
+				}
 			}
 
-			if (state != SectorState::valid) {
-				return ResultStatus::invalidData;
+			result.sequence = tail + (low == 0 ? 0 : low - 1);
+			uint32 index = IndexOfSequence(result.sequence);
+			uint32 usedSlots = 0;
+			ResultStatus countStatus = CountUsedSlots(index, usedSlots);
+			if (countStatus != ResultStatus::ok) {
+				return countStatus;
 			}
 
-			if (header.firstTime < fromTime) {
-				low = middle + 1;
+			uint32 lowSlot = 0;
+			uint32 highSlot = usedSlots;
+			std::array<uint8, slotBytes> slot {};
+			while (lowSlot < highSlot) {
+				uint32 middle = lowSlot + (highSlot - lowSlot) / 2;
+				ResultStatus readStatus = ReadSlot(index, middle, slot);
+				if (readStatus != ResultStatus::ok) {
+					return readStatus;
+				}
+
+				if (!SlotIsValid(slot) || keyOf(RecordFromSlot(slot)) < key) {
+					lowSlot = middle + 1;
+				}
+				else {
+					highSlot = middle;
+				}
 			}
-			else {
-				high = middle;
+
+			result.slot = lowSlot;
+			ResultStatus skipStatus = SkipToValid(result);
+			if (skipStatus != ResultStatus::ok && skipStatus != ResultStatus::notFound) {
+				return skipStatus;
 			}
 		}
 
-		uint32 sequence = tail + (low == 0 ? 0 : low - 1);
-		uint32 index = IndexOfSequence(sequence);
-		uint32 usedSlots = 0;
-		ResultStatus status = CountUsedSlots(index, usedSlots);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		uint32 lowSlot = 0;
-		uint32 highSlot = usedSlots;
-		std::array<uint8, slotBytes> slot {};
-		while (lowSlot < highSlot) {
-			uint32 middle = lowSlot + (highSlot - lowSlot) / 2;
-			status = ReadSlot(index, middle, slot);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-
-			if (timeOf(RecordFromSlot(slot)) < fromTime) {
-				lowSlot = middle + 1;
-			}
-			else {
-				highSlot = middle;
-			}
-		}
-
-		cursor.sequence = sequence;
-		cursor.slot = lowSlot;
+		cursor = result;
 		return ResultStatus::ok;
 	}
 
@@ -537,6 +596,67 @@ private:
 
 	uint32 TailSequence() const {
 		return headSequence - (ringCount - 1);
+	}
+
+
+	// The position of a slot of a sector. Sequences start at 1, so the sector with sequence n holds positions from (n - 1) times the
+	// slots of a sector. A slot equal to the sector's slot count is the first position of the next sector.
+	uint64 PositionOf(uint32 sequence, uint32 slot) const {
+		return static_cast<uint64>(sequence - 1U) * slotsPerSector + slot;
+	}
+
+
+	// Moves cursor forward to the next valid record. An erased slot ends its sector (the head's erased slot ends the store), and a slot
+	// whose CRC is bad is passed without a count. ok with the cursor on a valid record; notFound when no valid record follows, with the
+	// cursor at the end of the head.
+	ResultStatus SkipToValid(Cursor& cursor) {
+		std::array<uint8, slotBytes> slot {};
+		while (cursor.sequence <= headSequence) {
+			if (cursor.slot >= slotsPerSector) {
+				cursor.sequence++;
+				cursor.slot = 0;
+				continue;
+			}
+
+			ResultStatus status = ReadSlot(IndexOfSequence(cursor.sequence), cursor.slot, slot);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (IsErased(slot)) {
+				if (cursor.sequence == headSequence) {
+					return ResultStatus::notFound;
+				}
+
+				cursor.sequence++;
+				cursor.slot = 0;
+				continue;
+			}
+
+			if (SlotIsValid(slot)) {
+				return ResultStatus::ok;
+			}
+
+			cursor.slot++;
+		}
+
+		return ResultStatus::notFound;
+	}
+
+
+	// The key of the first record of a sector. hasKey is false when the first slot is erased or its CRC is bad.
+	template <auto keyOf>
+	ResultStatus FirstKeyOfSector(uint32 index, std::remove_cvref_t<std::invoke_result_t<decltype(keyOf), const Record&>>& key, bool& hasKey) {
+		hasKey = false;
+		std::array<uint8, slotBytes> slot {};
+		ResultStatus status = ReadSlot(index, 0, slot);
+		if (status != ResultStatus::ok || IsErased(slot) || !SlotIsValid(slot)) {
+			return status;
+		}
+
+		key = keyOf(RecordFromSlot(slot));
+		hasKey = true;
+		return ResultStatus::ok;
 	}
 
 
@@ -776,9 +896,9 @@ private:
 	}
 
 
-	// Opens the next sector with a record at firstTime: the sector is made blank, its header is programmed, and the erase of the one
-	// after it starts.
-	ResultStatus OpenSector(uint64 firstTime) {
+	// Opens the next sector for the record at GetEndPosition(): the sector is made blank, its header is programmed, and the erase of the
+	// one after it starts.
+	ResultStatus OpenSector() {
 		ResultStatus status = ProgramBuffer();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -803,7 +923,7 @@ private:
 		}
 
 		uint32 sequence = highestSequence + 1;
-		std::array<uint8, sectorHeaderBytes> header = EncodeSectorHeader(recordSize, sequence, firstTime);
+		std::array<uint8, sectorHeaderBytes> header = EncodeSectorHeader(recordSize, sequence);
 		status = ProgramAt(AddressOf(nextIndex, 0), header);
 		if (status != ResultStatus::ok) {
 			return status;

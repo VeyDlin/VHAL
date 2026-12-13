@@ -22,10 +22,10 @@ set(vhalSizeIncludes
   -I "${VHAL_ROOT}/Common"
   -I "${VHAL_ROOT}/Periphery")
 
-set(ringStoreLimit_ConfigStore_cortex-m4 3988)
-set(ringStoreLimit_ConfigStore_cortex-m0plus 4540)
-set(ringStoreLimit_ConfigStoreStatistics_cortex-m4 4460)
-set(ringStoreLimit_ConfigStoreStatistics_cortex-m0plus 5112)
+set(ringStoreLimit_ConfigStore_cortex-m4 3948)
+set(ringStoreLimit_ConfigStore_cortex-m0plus 4376)
+set(ringStoreLimit_ConfigStoreStatistics_cortex-m4 4420)
+set(ringStoreLimit_ConfigStoreStatistics_cortex-m0plus 4968)
 
 vhalSizeTable(
   RingStore

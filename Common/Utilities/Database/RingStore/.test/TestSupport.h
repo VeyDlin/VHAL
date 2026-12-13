@@ -39,8 +39,8 @@ inline uint64 SampleTime(const Sample& sample) {
 }
 
 
-using TestStore = RingStore::Store<Sample, SampleTime>;
-using TestStoreWithStatistics = RingStore::Store<Sample, SampleTime, true>;
+using TestStore = RingStore::Store<Sample>;
+using TestStoreWithStatistics = RingStore::Store<Sample, true>;
 
 
 // The first time of the script, and the spacing of its records: 10 ms.

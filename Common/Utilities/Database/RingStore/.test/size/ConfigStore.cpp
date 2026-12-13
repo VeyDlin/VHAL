@@ -26,7 +26,7 @@ uint64 SizeSampleTime(const SizeSample& sample) {
 
 uint64 SizeRun(const uint8* data, std::size_t length) {
 	static SizeFlash flash;
-	static RingStore::Store<SizeSample, SizeSampleTime> store(flash, RingStore::Region{ 0, 16 });
+	static RingStore::Store<SizeSample> store(flash, RingStore::Region{ 0, 16 });
 	uint64 sum = static_cast<uint64>(length);
 	sum += static_cast<uint64>(store.Mount());
 
@@ -35,8 +35,8 @@ uint64 SizeRun(const uint8* data, std::size_t length) {
 	sum += static_cast<uint64>(store.Append(sample));
 	sum += static_cast<uint64>(store.Flush());
 
-	RingStore::Store<SizeSample, SizeSampleTime>::Cursor cursor;
-	sum += static_cast<uint64>(store.Find(data[1], cursor));
+	RingStore::Store<SizeSample>::Cursor cursor;
+	sum += static_cast<uint64>(store.Find<SizeSampleTime>(data[1], cursor));
 	sum += static_cast<uint64>(cursor.Next(sample));
 	return sum;
 }

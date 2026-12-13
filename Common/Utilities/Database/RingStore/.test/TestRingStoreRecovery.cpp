@@ -23,7 +23,7 @@ std::vector<Sample> ReadRecovered(TestStore& store, uint32& invalidCount) {
 	std::vector<Sample> records;
 	invalidCount = 0;
 	TestStore::Cursor cursor;
-	RING_STORE_EQ(store.Find(0, cursor), ResultStatus::ok);
+	RING_STORE_EQ(store.Find<SampleTime>(0, cursor), ResultStatus::ok);
 	while (true) {
 		Sample sample {};
 		ResultStatus status = cursor.Next(sample);
@@ -111,8 +111,8 @@ void TestMountAfterFlush() {
 	RING_STORE_EQ(records.size(), 300);
 	ExpectPrefix(records);
 
-	// The store goes on from the recovered head: a record earlier than the last one is refused, and a later one is appended.
-	RING_STORE_EQ(second.Append(MakeSample(0)), ResultStatus::invalidParameter);
+	// The store goes on from the recovered head: the next record gets the position after the 300 recovered ones, and it is appended.
+	RING_STORE_EQ(second.GetEndPosition(), 300);
 	for (uint32 index = 300; index < 306; index++) {
 		RING_STORE_EQ(second.Append(MakeSample(index)), ResultStatus::ok);
 	}

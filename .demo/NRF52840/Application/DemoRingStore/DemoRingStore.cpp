@@ -48,11 +48,6 @@ constexpr uint32 eraseUnitCount = regionBytes / eraseBytes;
 static_assert(eraseUnitCount >= 2U, "the store needs at least two erase units");
 
 
-// The time of a record for the store: its Unix time in milliseconds.
-uint64 SensorTime(const SensorRecord& record) {
-	return record.unixMs;
-}
-
 
 // The store over the region: the 4 KB sectors of the part, or the 64 KB blocks through the view.
 #if VHAL_RING_STORE_ERASE_KB == 64
@@ -68,7 +63,7 @@ IRawFlash& StoreFlash() {
 }
 
 
-using SensorStore = RingStore::Store<SensorRecord, SensorTime, true>;
+using SensorStore = RingStore::Store<SensorRecord, true>;
 SensorStore store(StoreFlash(), RingStore::Region{ firstEraseUnit, eraseUnitCount });
 
 
@@ -362,7 +357,7 @@ ResultStatus PacedPhase() {
 // Phase 5: the read-back. Every record from the first one the store holds is checked against its number, byte by byte.
 ResultStatus ReadBackPhase() {
 	SensorStore::Cursor cursor;
-	ResultStatus status = store.Find(0, cursor);
+	ResultStatus status = store.Seek(store.GetOldestPosition(), cursor);
 	if (status != ResultStatus::ok) {
 		Out() << "5 find status " << static_cast<uint32>(status) << Console::endl;
 		return status;

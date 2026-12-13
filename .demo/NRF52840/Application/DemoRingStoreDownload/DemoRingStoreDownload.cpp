@@ -40,12 +40,7 @@ PumpedBlockView storeView(flash);
 constexpr uint32 eraseUnitCount = RingStoreDownloadFunction::regionBytes / RingStoreDownloadFunction::eraseUnitBytes;
 static_assert(RingStoreDownloadFunction::regionBytes % RingStoreDownloadFunction::eraseUnitBytes == 0U, "the region is a whole number of erase units");
 
-// The time of a record for the store: its Unix time in milliseconds.
-uint64 SensorTime(const SensorRecord& record) {
-	return record.unixMs;
-}
-
-using SensorStore = RingStore::Store<SensorRecord, SensorTime>;
+using SensorStore = RingStore::Store<SensorRecord>;
 SensorStore store(storeView, RingStore::Region{ RingStoreDownloadFunction::regionStart / RingStoreDownloadFunction::eraseUnitBytes, eraseUnitCount });
 
 // The USB device: the vendor bulk function of the store, on the USB adapter of the BSP.
