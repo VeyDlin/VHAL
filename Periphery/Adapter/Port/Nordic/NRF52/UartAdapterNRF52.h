@@ -236,9 +236,15 @@ protected:
 		const bool receive = parameters.mode != Mode::Tx;
 		const bool flowControl = parameters.flowControl != FlowControl::None;
 
-		// The pin selects, the baud rate and the frame change only while the peripheral is disabled.
-		uartHandle->ENABLE = UARTE_ENABLE_ENABLE_Disabled;
+		// The pin selects, the baud rate and the frame change only while the peripheral is disabled. A transfer in progress is stopped
+		// and its asynchronous state is set back to ready, as Deinitialization does; otherwise a read armed before new parameters would
+		// stay busy, with its interrupt off.
 		uartHandle->INTENCLR = allInterruptMask;
+		uartHandle->TASKS_STOPTX = UARTE_TASKS_STOPTX_TASKS_STOPTX_Trigger;
+		uartHandle->TASKS_STOPRX = UARTE_TASKS_STOPRX_TASKS_STOPRX_Trigger;
+		uartHandle->ENABLE = UARTE_ENABLE_ENABLE_Disabled;
+		txState = ResultStatus::ready;
+		rxState = ResultStatus::ready;
 
 		if(transmit) {
 			ConfigurePin(pins.txd, true, receive && pins.rxd == pins.txd);

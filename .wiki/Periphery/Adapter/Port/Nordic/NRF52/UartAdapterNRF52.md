@@ -69,6 +69,10 @@ The ERRORSRC bits are read after each piece and cleared by writing them back (`n
 
 The noise error is not reported by the hardware, so `Error::Noise` never occurs. A blocking `Read` that sees an error bit returns `error` after the piece. An asynchronous receive completes with `ready`, and its errors go to `onError`.
 
+An error does not stop the receive. A byte with a parity error is stored and counts toward the length. A byte with a framing error is not stored, so a receive of n bytes completes only after n good or parity-error bytes. Nordic documents this for the nRF52832 UARTE ("Error conditions", https://docs.nordicsemi.com/r/bundle/ps_nrf52832/page/uarte.html), and the self-test shows the same on the nRF52840.
+
+New parameters stop a transfer in progress and set its state back to `ready`, as `Deinitialization()` does.
+
 ## Not supported
 
 - Continuous asynchronous modes: `SetContinuousAsyncRxMode()` and `SetContinuousAsyncTxMode()` return `notSupported`, as the base does.
@@ -86,6 +90,6 @@ The sequences follow nrfx: a receive is stopped with `TASKS_STOPRX` and the adap
 
 - the refusals: odd parity, seven data bits, and a baud rate outside the register;
 - 9600, 115200 and 1 Mbaud: a blocking read that times out with nothing received; a blocking write from flash into an armed asynchronous read, which loops back; an asynchronous write and read of 32 bytes;
-- a parity error and a framing error, each sent as a frame bit-banged on the same pin, read by an armed asynchronous receive.
+- a parity error and a framing error, each sent as a frame bit-banged on the same pin, read by an armed asynchronous receive. The parity-error byte completes the receive; the framing-error byte is skipped, and the good frame sent after it completes the receive.
 
-The bit-banged frames use the DWT cycle counter, so the frame timing depends on `SystemCoreClock`. A blocking read that receives data is not in the self-test: with one peripheral on one pin, a blocking receive can run only while something else sends, and the self-test has no second sender.
+The bit-banged frames use the DWT cycle counter, so the frame timing depends on `SystemCoreClock`. They switch the pin's pull resistor between up and down, not its output driver: while PSEL.RXD selects the pin, a GPIO output on it did not reach the receiver on the board. The self-test enables the UARTE0 interrupt line itself (`UART0_UARTE0_IRQn`), as a board does. A blocking read that receives data is not in the self-test: with one peripheral on one pin, a blocking receive can run only while something else sends, and the self-test has no second sender.
