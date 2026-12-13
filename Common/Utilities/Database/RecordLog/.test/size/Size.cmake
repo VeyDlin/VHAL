@@ -24,8 +24,8 @@ set(vhalSizeIncludes
 
 set(recordLogLimit_ConfigLog_cortex-m4 3988)
 set(recordLogLimit_ConfigLog_cortex-m0plus 4540)
-set(recordLogLimit_ConfigLogStatistics_cortex-m4 4360)
-set(recordLogLimit_ConfigLogStatistics_cortex-m0plus 4968)
+set(recordLogLimit_ConfigLogStatistics_cortex-m4 4460)
+set(recordLogLimit_ConfigLogStatistics_cortex-m0plus 5112)
 
 vhalSizeTable(
   RecordLog

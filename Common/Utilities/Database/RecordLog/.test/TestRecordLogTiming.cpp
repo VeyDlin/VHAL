@@ -129,6 +129,51 @@ void TestEraseAheadBackToBack() {
 }
 
 
+struct WrappedRun {
+	uint64 sectorsErased = 0;
+	uint64 programsIssued = 0;
+	RecordLog::LogTiming timing;
+};
+
+
+// 1000 records, back to back, into a 4-sector region: the log wraps, and every sector after the first lap is erased before it is
+// programmed. The clock moves only in the log's waits, so each erase's wait is the whole sector erase time.
+WrappedRun RunWrapped(bool eraseAhead) {
+	FlashRig rig;
+	RL_EQ(rig.Start(), ResultStatus::ok);
+	TestLogWithStatistics log(rig.flash, RecordLog::Region{ 0, 4 });
+	log.SetClock(&SimulatedMs);
+	log.SetEraseAhead(eraseAhead);
+	RL_EQ(log.Mount(), ResultStatus::ok);
+	for (uint32 index = 0; index < 1000; index++) {
+		RL_EQ(log.Append(MakeSample(index)), ResultStatus::ok);
+	}
+
+	RL_EQ(log.Flush(), ResultStatus::ok);
+	WrappedRun run;
+	run.sectorsErased = log.Counts().sectorsErased;
+	run.programsIssued = log.Counts().programsIssued;
+	run.timing = log.Timing();
+	return run;
+}
+
+
+// The wait for an erase is erase time, with the erase-ahead on and off. Each erase is waited for in full, so eraseMs holds at least the
+// sim's sector erase time per erased sector. A program waits at most its own busy time (3 ms), so programMs, which holds the programs
+// and the driver's wait before each, is at most 3 ms per program: an erase wait in it would be 45 ms.
+void TestEraseWaitIsEraseTime() {
+	const uint64 sectorEraseMs = SimNorTiming::Typical().sectorEraseMs;
+	const uint64 programBusyMs = SimNorTiming::Typical().programMs;
+	const bool choices[2] = { true, false };
+	for (bool eraseAhead : choices) {
+		WrappedRun run = RunWrapped(eraseAhead);
+		RL_TRUE(run.sectorsErased >= 4);
+		RL_TRUE(run.timing.eraseMs >= run.sectorsErased * sectorEraseMs);
+		RL_TRUE(run.timing.programMs <= run.programsIssued * programBusyMs);
+	}
+}
+
+
 }
 
 
@@ -136,6 +181,7 @@ int main() {
 	TestTimingOfSmallScript();
 	TestEraseAheadOverlapPaced();
 	TestEraseAheadBackToBack();
+	TestEraseWaitIsEraseTime();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRecordLogTiming: %d check(s) failed\n", failureCount);

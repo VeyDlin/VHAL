@@ -128,7 +128,7 @@ A flush of a partial page is a program of the bytes from the flush point. The ne
 
 ## Erase Ahead
 
-When a sector is opened, the header is programmed, and then the erase of the sector after it starts, if that sector is not blank. The erase runs while the head fills. The next program waits for the erase, as the part cannot program while it erases. A sector erase is 45 ms typical on a W25Q128JV, and a sector fills in about 1.1 s at 10 records a second, so the erase is done before the next sector opens.
+When a sector is opened, the header is programmed, and then the erase of the sector after it starts, if that sector is not blank. The erase runs while the head fills. The next program or read waits for the erase, as the part cannot program or read while it erases, and that wait is erase time (`eraseMs`). A sector erase is 45 ms typical on a W25Q128JV, and a sector fills in about 1.1 s at 10 records a second, so the erase is done before the next sector opens.
 
 `Poll(timeoutMs)` lets an application finish the erase in flight. It returns `timeout` while the erase runs, and `ok` once it has ended. `SetEraseAhead(false)` turns the erase ahead off: the erase then waits at the open of the sector it is for.
 
@@ -166,11 +166,12 @@ A cursor reads what `Append` has accepted, flushed or not. The head's slots that
 
 The timing is compiled in with the third template argument, `withStatistics = true`. Then `SetClock(LogClock)` sets the clock, a function returning milliseconds (for example `System::GetMs`), and `Timing()` returns the time in:
 
-- `busyWaitMs`: the log's own waits for the part (`Flush`, `Poll` and the waits before a sector opens);
-- `programMs`, `eraseMs` and `readMs`: the calls, including the wait the driver makes before its command;
+- `busyWaitMs`: the log's waits for a program to end: `Flush`, and the wait for the page program of a sector open;
+- `eraseMs`: the erase calls, and every wait for an erase to end: the wait before a program or a read while an erase is in flight (once per erase), the wait for the erase when a sector opens (erase-ahead on or off), and `Poll`, which only waits while an erase is in flight;
+- `programMs` and `readMs`: the calls, including the wait the driver makes for a program to end before its command;
 - `checksumMs`: the record CRCs.
 
-Without the option, neither `SetClock` nor `Timing` compiles. The probes of [Size](#size) show the cost of the option.
+Without the option, neither `SetClock` nor `Timing` compiles, and the log makes no wait of its own for an erase: the driver's wait in each call does it, as it always did. The program, read and erase commands and their order are the same in both builds. The probes of [Size](#size) show the cost of the option.
 
 ## Limits
 
@@ -193,7 +194,7 @@ The tests are in `Common/Utilities/Database/RecordLog/.test/`, label `RecordLog`
 | `TestRecordLogWrite` | Append and read back, `Find` at, before, between and after the records, the decreasing-time refusal, the page split of a slot, the wrap-around with the dropped records counted, the raw sector reads, `Poll`, and `Format` |
 | `TestRecordLogRecovery` | `Mount` after a clean `Flush`; a power cut before each write command of a short run, and inside the program of each one; a torn slot; a damaged header |
 | `TestRecordLogPendingRead` | The cursor and `Find` read the head's records still in the page buffer: a slot straddling a page, a slot wholly in RAM, a run ending on a page boundary, each before and after `Flush`; a cursor continued after more appends |
-| `TestRecordLogTiming` | The timing of a small script by hand, and the erase-ahead overlap over 1 MB of records, paced and back to back |
+| `TestRecordLogTiming` | The timing of a small script by hand, the erase-ahead overlap over 1 MB of records, paced and back to back, and the erase wait of a wrapped log with the erase-ahead on and off |
 
 The power-cut sweep cuts the power before every write command of the script, and inside the program of each one at 3 byte counts. After each cut the log mounts, the records it reads are a prefix of the script that holds every record a `Flush` returned, and the log takes new records.
 
@@ -204,4 +205,4 @@ The power-cut sweep cuts the power before every write command of the script, and
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
 | Log, no statistics | 3988 | 404 | 4540 | 404 |
-| Log with statistics | 4360 | 452 | 4968 | 452 |
+| Log with statistics | 4460 | 460 | 5112 | 460 |
