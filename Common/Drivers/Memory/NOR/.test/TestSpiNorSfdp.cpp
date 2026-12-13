@@ -209,7 +209,7 @@ void TestNoUniform4KbEraseRefused() {
 
 
 // The address bytes are DWORD 1 bits 18:17 (Table 51, page 142), printed as 01b (3 or 4). The table's byte 02h (0302h, bits 23:16) is
-// changed from FBh to FDh, which sets bit 18 and clears bit 17, so the field reads 10b. The driver decodes 01b only: notSupported.
+// changed from FBh to FDh, which sets bit 18 and clears bit 17, so the field reads 10b. The driver accepts 00b and 01b only: notSupported.
 // (The flash design's bits 23:22 are not this field.)
 void TestAddressBytesRefused() {
 	std::vector<uint8> space = S25Fl128lSfdpSpace();
@@ -221,14 +221,63 @@ void TestAddressBytesRefused() {
 }
 
 
-// The header's table length (byte 0Bh, page 141) is 10h DWORDs. It is changed to 0Ah, so the table ends at DWORD 10 and has no page
-// size (DWORD 11, bytes 28h to 2Bh): notSupported.
+// The header's table length (byte 0Bh, page 141) is 10h DWORDs. It is changed to 08h, so the table is shorter than the 9 DWORDs the
+// driver needs for the fields it reads (the uniform erase, the address bytes, the density): notSupported.
 void TestShortBfptRefused() {
 	std::vector<uint8> space = S25Fl128lSfdpSpace();
-	space[0x0B] = 0x0A;
+	space[0x0B] = 0x08;
 
 	SpiNorChip part;
 	SFDP_EQ(DiscoverSpace(space, part), ResultStatus::notSupported);
+	SFDP_UNTOUCHED(part);
+}
+
+
+// Discover on the W25Q128 with the 9-DWORD space, at chip index 0. The model is checked for a breach after the call.
+ResultStatus DiscoverW25Q128Space(const std::vector<uint8>& space, SpiNorChip& part) {
+	SimSpiNor chip(W25Q128NineDwordFixture(space));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	ResultStatus status = SpiNorSfdp::Discover(bus, 0, part);
+	SFDP_NO_BREACH(chip);
+	return status;
+}
+
+
+// The 9-DWORD table of the W25Q128 has no DWORD 11, so the page is the driver's 256 bytes. Its address field is 00b (3 bytes only), which
+// the driver accepts. The capacity is DWORD 2 (07FFFFFFh): 16 MiB. The sector is the uniform 4 KB erase.
+void TestNineDwordTableBuildsPart() {
+	SpiNorChip part;
+	SFDP_EQ(DiscoverW25Q128Space(W25Q128NineDwordSfdpSpace(), part), ResultStatus::ok);
+	SFDP_EQ(part.jedecId[0], 0xEF);
+	SFDP_EQ(part.jedecId[1], 0x40);
+	SFDP_EQ(part.jedecId[2], 0x18);
+	SFDP_EQ(part.capacity, 16u * 1024u * 1024u);
+	SFDP_EQ(part.dieCount, 1);
+	SFDP_EQ(part.pageBytes, 256);
+	SFDP_EQ(part.sectorBytes, 4096);
+	SFDP_EQ(part.sfdp, 1);
+}
+
+
+// DWORD 1 bits 18:17 are the address bytes. Byte 82h holds bits 23:16 of DWORD 1 (bit 17 is bit 1 of byte 82h, bit 18 is bit 2). It is
+// changed from F1h to F5h, so the field reads 10b (4-byte only). The driver refuses it: notSupported.
+void TestNineDwordFourByteAddressRefused() {
+	std::vector<uint8> space = W25Q128NineDwordSfdpSpace();
+	space[0x82] = 0xF5;
+
+	SpiNorChip part;
+	SFDP_EQ(DiscoverW25Q128Space(space, part), ResultStatus::notSupported);
+	SFDP_UNTOUCHED(part);
+}
+
+
+// The header's table length (byte 0Bh) is 09h DWORDs. It is changed to 08h, so the table is one DWORD short of the minimum: notSupported.
+void TestNineDwordEightDwordTableRefused() {
+	std::vector<uint8> space = W25Q128NineDwordSfdpSpace();
+	space[0x0B] = 0x08;
+
+	SpiNorChip part;
+	SFDP_EQ(DiscoverW25Q128Space(space, part), ResultStatus::notSupported);
 	SFDP_UNTOUCHED(part);
 }
 
@@ -259,6 +308,9 @@ int main() {
 	TestNoUniform4KbEraseRefused();
 	TestAddressBytesRefused();
 	TestShortBfptRefused();
+	TestNineDwordTableBuildsPart();
+	TestNineDwordFourByteAddressRefused();
+	TestNineDwordEightDwordTableRefused();
 	TestChipIndexRefused();
 
 	if (failureCount != 0) {

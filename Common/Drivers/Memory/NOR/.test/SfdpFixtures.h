@@ -104,3 +104,71 @@ inline SimNorFixture S25Fl128lFixture(const std::vector<uint8>& space) {
 	fixture.sfdp = space;
 	return fixture;
 }
+
+
+namespace W25Q128NineDwordSource {
+
+
+// The SFDP space of a W25Q128 part, read from the real part through SFDP (RSFDP, 5Ah) on 2026-12-13. Only the bytes that were read are
+// listed; every other byte of the space is FFh. The table is JESD216 minor revision 00h with 9 DWORDs and no DWORD 11, so it has no page
+// size. The 9Fh answer of this part is EFh, 40h, 18h.
+//
+// The header is 00h to 0Fh: the signature SFDP (53h 46h 44h 50h), the minor revision 00h (04h), the major revision 01h (05h), one
+// number of parameter headers minus one, 00h (06h), and 0FFh (07h). The basic parameter header is 08h to 0Fh: ID LSB 00h, minor 00h, major
+// 01h, length 09h DWORDs (0Bh), pointer 000080h (0Ch to 0Eh), and ID MSB FFh (0Fh).
+constexpr std::size_t headerBytes = 16;
+constexpr std::size_t basicParameterOffset = 0x80;
+constexpr std::size_t basicParameterBytes = 36;
+constexpr std::size_t spaceBytes = basicParameterOffset + basicParameterBytes;
+
+
+constexpr std::array<uint8, headerBytes> header = {
+	0x53, 0x46, 0x44, 0x50, 0x00, 0x01, 0x00, 0xFF,
+	0x00, 0x00, 0x01, 0x09, 0x80, 0x00, 0x00, 0xFF
+};
+
+
+// The basic parameter table at 0080h, DWORD 1 to DWORD 9, in byte order. DWORD 1 is E5h, 20h, F1h, FFh: bits 1:0 = 01b (uniform 4 KB),
+// bits 15:8 = 20h, bits 18:17 = 00b (3-byte addressing only). DWORD 2 is FFh, FFh, FFh, 07h: a 128 Mbit density, zero based.
+constexpr std::array<uint8, basicParameterBytes> basicParameter = {
+	0xE5, 0x20, 0xF1, 0xFF,
+	0xFF, 0xFF, 0xFF, 0x07,
+	0x44, 0xEB, 0x08, 0x6B,
+	0x08, 0x3B, 0x42, 0xBB,
+	0xFE, 0xFF, 0xFF, 0xFF,
+	0xFF, 0xFF, 0x00, 0x00,
+	0xFF, 0xFF, 0x21, 0xEB,
+	0x0C, 0x20, 0x0F, 0x52,
+	0x10, 0xD8, 0x00, 0x00
+};
+
+
+}
+
+
+// The SFDP space of the W25Q128 with a 9-DWORD JESD216 table: the header at 0, the basic table at 0080h, and FFh everywhere else.
+inline std::vector<uint8> W25Q128NineDwordSfdpSpace() {
+	std::vector<uint8> space(W25Q128NineDwordSource::spaceBytes, static_cast<uint8>(0xFF));
+
+	for (std::size_t index = 0; index < W25Q128NineDwordSource::headerBytes; index++) {
+		space[index] = W25Q128NineDwordSource::header[index];
+	}
+
+	for (std::size_t index = 0; index < W25Q128NineDwordSource::basicParameterBytes; index++) {
+		space[W25Q128NineDwordSource::basicParameterOffset + index] = W25Q128NineDwordSource::basicParameter[index];
+	}
+
+	return space;
+}
+
+
+// The W25Q128 as a fixture with the 9-DWORD space: 9Fh gives EFh, 40h, 18h, and the array is 16 MiB.
+inline SimNorFixture W25Q128NineDwordFixture(const std::vector<uint8>& space) {
+	SimNorFixture fixture;
+	fixture.capacity = 16u * 1024u * 1024u;
+	fixture.jedecId = std::array<uint8, 3>{ 0xEF, 0x40, 0x18 };
+	fixture.deviceId = 0x18;
+	fixture.timing = SimNorTiming::Typical();
+	fixture.sfdp = space;
+	return fixture;
+}

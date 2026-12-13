@@ -49,7 +49,7 @@ A part is a `SpiNorChip`: its ID bytes, its capacity, its die count, and the max
 
 ## Discovering a part
 
-A part with an SFDP table (JESD216B) can be built from that table, when its entry is not in the build. `SpiNorSfdp::Discover` reads the 9Fh ID and the table (RSFDP, 5Ah), and fills a `SpiNorChip`: the ID, the capacity, the page size, a 4 KB sector, one die, and `sfdp` set to true. The user names that chip in `Config::part`, as in the section above, and `Identify` then reports `sfdpPresent` as true.
+A part with an SFDP table (JESD216B) can be built from that table, when its entry is not in the build. `SpiNorSfdp::Discover` reads the 9Fh ID and the table (RSFDP, 5Ah), and fills a `SpiNorChip`: the ID, the capacity, the page size, a 4 KB sector, one die, and `sfdp` set to true. A table of 9 DWORDs has no page size, so the page is 256 bytes, the size the driver assumes when the table does not say. A part with another page size in such a table needs its datasheet entry. The user names that chip in `Config::part`, as in the section above, and `Identify` then reports `sfdpPresent` as true.
 
 A discovered part has no operation maxima, because the table's erase and program times are not read. Its chip's maxima are 0, so the user sets `Config::busyTimeoutMs`, which bounds each wait. `Discover` does not wait for a busy part: 9Fh is ignored while a program or erase runs, so call it after power-up or once the part is idle.
 
@@ -60,7 +60,7 @@ A discovered part has no operation maxima, because the table's erase and program
 | `ok` | The table is one the driver decodes. The chip is filled |
 | `notExist` | No part answers 9Fh (the ID is all `FF` or all `00`) |
 | `notRecognized` | The table has no SFDP signature, its major revision is not 01h, or it has no basic parameter header |
-| `notSupported` | The table is one the driver does not decode: no uniform 4 KB erase with opcode 20h, a capacity above 16 MiB, DWORD 2 bit 31 set, address bytes other than 01b, or a basic table shorter than 11 DWORDs |
+| `notSupported` | The table is one the driver does not decode: no uniform 4 KB erase with opcode 20h, a capacity above 16 MiB, DWORD 2 bit 31 set, address bytes 10b or 11b, or a basic table shorter than 9 DWORDs |
 | `invalidParameter` | The chip index is not on the bus |
 
 A refused table does not touch the chip. The fields come from the Infineon S25FL128L datasheet's table (section 10.1, Table 50 and Table 51), and the 4-byte instruction table and the other encodings are not decoded (issue #135).

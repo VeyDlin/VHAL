@@ -17,9 +17,13 @@
 // Sources: the Infineon S25FL128L datasheet, Rev. *N (document 002-00124, 2025-09-17), section 10.1 (JESD216B). Table 50 is the SFDP
 // header and the parameter headers (printed pages 141 and 142). Table 51 is the basic flash parameter (pages 142 to 148). DWORD 1 (bytes
 // 00h to 03h, page 142) gives the uniform 4 KB erase, bits 1:0 = 01b, with opcode 20h in bits 15:8, and the address bytes in bits 18:17,
-// where 01b is "3 or 4". DWORD 2 (bytes 04h to 07h, page 142) is the density in bits, zero based, so the capacity is (density + 1) / 8
-// bytes. DWORD 11 (bytes 28h to 2Bh, page 145) gives the page size: bits 7:4 of its low byte are N, and the page is 2^N bytes. The 9Fh
-// answer is section 8.2.1, and its bytes are listed in Table 53 (section 10.2.1). The sector size is the uniform 4 KB erase, 4096.
+// where 01b is "3 or 4" and 00b is "3 only". DWORD 2 (bytes 04h to 07h, page 142) is the density in bits, zero based, so the capacity is
+// (density + 1) / 8 bytes. DWORD 11 (bytes 28h to 2Bh, page 145) gives the page size: bits 7:4 of its low byte are N, and the page is
+// 2^N bytes. The 9Fh answer is section 8.2.1, and its bytes are listed in Table 53 (section 10.2.1). The sector size is the uniform 4 KB
+// erase, 4096.
+//
+// A basic table of 9 DWORDs carries no DWORD 11, so it has no page size. The driver then assumes a 256-byte page. A part with another
+// page size in such a table needs its datasheet entry, which the build names in SpiNor::Config::part.
 //
 // A discovered part has no operation maxima: the erase and program times of its table are not read, so every maximum of its chip is 0.
 // The user sets SpiNor::Config::busyTimeoutMs, which bounds each wait.
@@ -27,9 +31,9 @@
 // Results: ok fills the chip. notExist when no part answers 9Fh. notRecognized when the table has no SFDP signature, a major revision
 // other than 01h, or no basic parameter header (ID 00h, MSB FFh). notSupported when the table is one the driver does not decode: no
 // uniform 4 KB erase with opcode 20h; a capacity above 16 MiB; DWORD 2 bit 31 set (the source prints no encoding for it); address bytes
-// other than 01b; or a basic table shorter than 11 DWORDs. invalidParameter when chipIndex is not on the bus. A refused table does not
-// touch the chip. The decoding of the other cases (the 4-byte instruction table, the other address encodings, a density above 2 Gbit,
-// and the table's erase and program times) is in #135.
+// 10b or 11b; or a basic table shorter than 9 DWORDs. invalidParameter
+// when chipIndex is not on the bus. A refused table does not touch the chip. The decoding of the other cases (the 4-byte instruction
+// table, a density above 2 Gbit, and the table's erase and program times) is in #135.
 //
 // 9Fh is ignored while a program or erase runs (section 8.2.1). Discover does not wait for a busy part, so it is called after power-up,
 // or after the part is idle.
@@ -50,7 +54,11 @@ private:
 	static constexpr std::size_t parameterHeaderBytes = 8;
 	static constexpr uint32 parameterHeaderOffset = 8;
 	static constexpr std::size_t maximumBasicDwords = 16;
-	static constexpr std::size_t minimumBasicDwords = 11;
+	static constexpr std::size_t minimumBasicDwords = 9;
+	static constexpr std::size_t pageSizeDword = 11;
+	static constexpr uint32 defaultPageBytes = 256;
+	static constexpr uint32 addressBytesField3Only = 0x0U;
+	static constexpr uint32 addressBytesField3Or4 = 0x1U;
 	static constexpr uint8 majorRevision = 0x01;
 	static constexpr uint8 basicParameterIdLsb = 0x00;
 	static constexpr uint8 basicParameterIdMsb = 0xFF;
@@ -133,7 +141,8 @@ public:
 			return ResultStatus::notSupported;
 		}
 
-		if (((dwordOne >> 17) & 0x3U) != 0x1U) {
+		uint32 addressBytesField = (dwordOne >> 17) & 0x3U;
+		if (addressBytesField != addressBytesField3Only && addressBytesField != addressBytesField3Or4) {
 			return ResultStatus::notSupported;
 		}
 
@@ -147,8 +156,11 @@ public:
 			return ResultStatus::notSupported;
 		}
 
-		uint32 dwordEleven = ReadDword(table, 40);
-		uint32 pageBytes = 1U << ((dwordEleven >> 4) & 0x0FU);
+		uint32 pageBytes = defaultPageBytes;
+		if (basicDwords >= pageSizeDword) {
+			uint32 dwordEleven = ReadDword(table, pageSizeDword * 4 - 4);
+			pageBytes = 1U << ((dwordEleven >> 4) & 0x0FU);
+		}
 
 		chip = SpiNorChip{};
 		chip.jedecId = identifier;
