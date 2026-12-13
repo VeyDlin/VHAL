@@ -11,7 +11,8 @@
 //            pin, and the transmitter and the receiver of one UARTE may share a pin: the TXD output drives it and the RXD input reads it.
 //   i2cSclPin, i2cSdaPin: P0.17 and P0.20, the I2C master (TWIM0).
 //   slaveSclPin, slaveSdaPin: P0.22 and P0.24, the test slave (TWIS1). The slave pins must be jumpered to the master pins (P0.22 to P0.17,
-//            P0.24 to P0.20). Both peripherals on one pad is not something the MDK or nrfx describe, so the test does not do it.
+//            P0.24 to P0.20). Both peripherals on one pad is not something the MDK or nrfx describe, and on the board the TWIM then timed
+//            out on every transfer, so the test does not do it.
 // The forbidden pins are not used: P0.02, P1.11, P1.13, P1.15 (the flash), P0.13 (the rail), P0.18 (reset), P0.09 and P0.10 (NFC), and
 // the USB pins.
 namespace DemoUartI2cTest {
@@ -32,6 +33,10 @@ constexpr uint32 i2cWaitMs = 500U;
 
 // The UART bit time of the framing and parity tests is taken from the bit rate below, driven by the DWT cycle counter.
 constexpr uint32 bitBangBaud = 9600U;
+
+// The idle time before the bit-banged frames (about five frame times at 9600 baud), and the good frame sent after the framing error.
+constexpr uint32 idleLineMs = 5U;
+constexpr uint8 goodFrameValue = 0x5AU;
 
 // The I2C slave address of the test slave, and the sizes of its buffers.
 constexpr uint8 slaveAddress = 0x50U;
@@ -159,15 +164,14 @@ bool WaitWhileBusy(StateGetter getState, uint32 timeoutMs) {
 }
 
 
-// One bit of the bit-banged frame: the pin driven to the level for one bit time, counted with the DWT cycle counter.
+// One bit of the bit-banged frame: the pin pulled to the level for one bit time, counted with the DWT cycle counter. The level comes from
+// the pin's pull resistor, not from its output driver. While PSEL.RXD selects the pin, a GPIO output on it does not reach the receiver:
+// on the board the UARTE saw no byte (EVENTS_RXDRDY stayed 0) while the GPIO drove the frame. The pull resistor does reach it.
 void DriveBit(uint32 pinNumber, bool level, uint32 cyclesPerBit) {
 	NRF_GPIO_Type *port = pinNumber < 32U ? NRF_P0 : NRF_P1;
-	const uint32 mask = 1U << (pinNumber % 32U);
-	if(level) {
-		port->OUTSET = mask;
-	} else {
-		port->OUTCLR = mask;
-	}
+	const uint32 pull = level ? GPIO_PIN_CNF_PULL_Pullup : GPIO_PIN_CNF_PULL_Pulldown;
+	port->PIN_CNF[pinNumber % 32U] = (GPIO_PIN_CNF_DIR_Input << GPIO_PIN_CNF_DIR_Pos) | (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos) |
+		(pull << GPIO_PIN_CNF_PULL_Pos);
 
 	const uint32 startCycle = DWT->CYCCNT;
 	while (DWT->CYCCNT - startCycle < cyclesPerBit) {
@@ -176,7 +180,7 @@ void DriveBit(uint32 pinNumber, bool level, uint32 cyclesPerBit) {
 
 
 // Drives a UART frame onto the loopback pin, bit by bit: a start bit low, eight data bits from the least significant, an optional parity
-// bit, and the stop bit at stopLevel. The pin is an output for the frame, and the line is left high.
+// bit, and the stop bit at stopLevel. The line is left high.
 void SendFrame(uint8 value, bool withParity, bool parityLevel, bool stopLevel) {
 	const uint32 cyclesPerBit = SystemCoreClock / bitBangBaud;
 
@@ -194,11 +198,11 @@ void SendFrame(uint8 value, bool withParity, bool parityLevel, bool stopLevel) {
 }
 
 
-// Makes the loopback pin an output for the bit-banged frame, with its input buffer connected, and high while idle.
+// Pulls the loopback pin high for the bit-banged frames, and holds it there for a few frame times, so the receiver starts on an idle line.
 void PrepareBitBangPin() {
-	NRF_P0->PIN_CNF[uartPin] = (GPIO_PIN_CNF_DIR_Output << GPIO_PIN_CNF_DIR_Pos) | (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos);
-	NRF_P0->OUTSET = 1U << uartPin;
-	NRF_P0->DIRSET = 1U << uartPin;
+	NRF_P0->PIN_CNF[uartPin] = (GPIO_PIN_CNF_DIR_Input << GPIO_PIN_CNF_DIR_Pos) | (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos) |
+		(GPIO_PIN_CNF_PULL_Pullup << GPIO_PIN_CNF_PULL_Pos);
+	System::DelayMs(idleLineMs);
 }
 
 
@@ -239,7 +243,10 @@ void RunUartAtBaud(uint32 baudRate, const char* baudName) {
 }
 
 
-// The framing and parity tests: a frame with a bad parity bit, and a frame with a low stop bit, each read by an armed asynchronous read.
+// The framing and parity tests, each read by an armed asynchronous read. A byte with a bad parity bit is stored and completes the read.
+// A byte with a low stop bit is not stored, and the receive goes on: the read completes with the good frame sent after it. Nordic
+// documents this for the UARTE of the nRF52832 ("Error conditions", https://docs.nordicsemi.com/r/bundle/ps_nrf52832/page/uarte.html),
+// and the board shows the same on the nRF52840.
 void RunUartErrors() {
 	UartAdapterNRF52::Parameters parameters;
 	parameters.baudRate = bitBangBaud;
@@ -255,17 +262,21 @@ void RunUartErrors() {
 	SendFrame(0x01U, true, false, true);
 	Report("uart parity frame completes", WaitWhileBusy([]() { return uart.GetRxState(); }, uartWaitMs));
 	Report("uart parity error reported", parityErrorCount == before + 1);
+	Report("uart parity frame byte stored", received == 0x01U);
 
 	parameters.parity = UartAdapterNRF52::Parity::None;
 	ReportStatus("uart no parity set up", ResultStatus::ok, uart.SetParameters(parameters));
 
-	// The stop bit is sent low, which is a framing error.
+	// The first frame's stop bit is sent low, which is a framing error; the second frame is good.
+	received = 0;
 	before = frameErrorCount;
 	PrepareBitBangPin();
 	ReportStatus("uart framing frame armed", ResultStatus::ok, uart.ReadArrayAsync(&received, 1));
 	SendFrame(0x00U, false, false, false);
-	Report("uart framing frame completes", WaitWhileBusy([]() { return uart.GetRxState(); }, uartWaitMs));
+	SendFrame(goodFrameValue, false, false, true);
+	Report("uart read completes with the frame after the framing error", WaitWhileBusy([]() { return uart.GetRxState(); }, uartWaitMs));
 	Report("uart framing error reported", frameErrorCount == before + 1);
+	Report("uart byte with the framing error not stored", received == goodFrameValue);
 }
 
 
@@ -501,6 +512,8 @@ void Run() {
 
 	Out() << "nRF52840 UART and I2C self-test" << Console::endl;
 
+	// The asynchronous transfers complete in the UARTE interrupt, whose NVIC line the board enables (nrf52840.h line 87).
+	NVIC_EnableIRQ(UART0_UARTE0_IRQn);
 	uart.SetOnError(OnUartError);
 	RunUartRefusals();
 	RunUartAtBaud(9600U, "uart 9600 baud set up");
