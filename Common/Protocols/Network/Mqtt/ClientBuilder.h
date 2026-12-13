@@ -225,6 +225,10 @@ public:
 		Require<"MQTT: Clock<&fn>() is missing: the client reads its time from it, for example .Clock<&NowMs>()">(ClockFn != nullptr);
 		Require<"MQTT: SessionStore<T>() needs QualityOfService() above AtMostOnce: a session store of its own is used only by the QoS 1 and QoS 2 modules">(
 			std::is_void_v<SessionStoreKind> || settings.highestQuality != Mqtt::QualityOfService::AtMostOnce);
+		if constexpr (!std::is_void_v<SessionStoreKind>) {
+			Require<"MQTT: Version5() needs a session store with AddOutboundWithProperties(entry, block): see Mqtt::ClientSessionStoreVersion5 in ClientSessionStore.h">(
+				settings.protocolVersion != ProtocolVersion::Version5 || Mqtt::ClientSessionStoreVersion5<SessionStoreKind>);
+		}
 		return true;
 	}
 };

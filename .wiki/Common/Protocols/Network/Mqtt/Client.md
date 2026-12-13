@@ -866,7 +866,7 @@ The Will of a 5.0 client has the properties of section 3.1.3.2 in its `propertie
 | `topicAliasMaximum` | 0 | Reported only, since the client sends no topic aliases. |
 | `wildcardSubscriptionAvailable` | `true` | A SUBSCRIBE with a wildcard returns `notSupported` and is not sent. |
 | `sharedSubscriptionAvailable` | `true` | A SUBSCRIBE of a shared subscription returns `notSupported` and is not sent. |
-| `subscriptionIdentifiersAvailable` | `true` | Reported only, since the client sends no subscription identifiers. |
+| `subscriptionIdentifiersAvailable` | `true` | A SUBSCRIBE with a Subscription Identifier returns `notSupported` and is not sent (MQTT 5.0 section 3.2.2.3.12). |
 | `serverKeepAliveSeconds` | none | Replaces the Keep Alive of the connection (MQTT-3.2.2-21). |
 
 `GetServerLimits()` exists only in a 5.0 client. A 3.1.1 client has no server limits, and the call does not compile.
@@ -894,6 +894,7 @@ A CONNACK with a Reason Code of 0x80 or above refuses the connection. The Connec
 The other packets follow the specification:
 
 - A SUBACK code of 0x80 or above is a refusal: `Subscribe` returns `nack`, and the code is in `GetLastReasonCode()`.
+- An UNSUBACK code below 0x80 (0x00, or 0x11 when there was no subscription) removes the subscription, and `Unsubscribe` returns `ok`. A code of 0x80 or above keeps it, and `Unsubscribe` returns `nack` with the code in `GetLastReasonCode()`. See [Unsubscribe](#unsubscribe).
 - A PUBACK, a PUBCOMP, or a PUBREC with a code of 0x80 or above ends the message: the delivery handler gets `nack` for it. A PUBREC with such a code ends the QoS 2 exchange at once, and no PUBREL is sent (MQTT 5.0 section 4.3.3).
 - A QoS 2 PUBLISH from the server past the client's Receive Maximum is answered with a DISCONNECT of 0x93, and the connection closes. A packet from the server larger than the client's `MaxPacketSize` is answered with a DISCONNECT of 0x95, and the connection closes.
 - A packet that is malformed, or a protocol error, is answered with a DISCONNECT of 0x81 or 0x82, and the connection closes (MQTT 5.0 section 4.13).
@@ -909,6 +910,68 @@ A DISCONNECT from the server closes the connection. Its Reason Code is kept in `
 The Session Expiry Interval decides whether the session is kept after the connection closes. With 0, which is the default, the session ends with the connection: the QoS entries that are in flight are discarded, and a later Connect starts a new session (MQTT 5.0 section 3.1.2.11.2, MQTT-3.1.2-23, and section 4.1, MQTT-4.1.0-1 and MQTT-4.1.0-2). With a value above 0, the session is kept, as a Clean Session 0 session is in MQTT 3.1.1.
 
 The Session Expiry Interval that the server gives in its CONNACK is not read. The client keeps the value it sent.
+
+### Publish Properties
+
+`PublishOptions::properties` holds the properties of a PUBLISH (MQTT 5.0 section 3.3.2.3). It exists only in a 5.0 client, and `Publish` with a payload and a quality, without options, sends none of them.
+
+| Field | Sends | Refused, before anything is sent |
+|-------|-------|----------------------------------|
+| `payloadFormatIndicator` | Payload Format Indicator, 0 or 1 (section 3.3.2.3.2) | A value above 1, with `invalidParameter` |
+| `messageExpiryIntervalSeconds` | Message Expiry Interval (section 3.3.2.3.3) | Never |
+| `contentType` | Content Type (section 3.3.2.3.9) | A string that is not valid UTF-8, with `invalidParameter` |
+| `responseTopic` | Response Topic (section 3.3.2.3.5) | A string that is not a valid topic name, or has a wildcard (MQTT-3.3.2-14), with `invalidParameter` |
+| `correlationData` | Correlation Data (section 3.3.2.3.6) | More than 65535 bytes, with `outOfRange` |
+| `userProperties` | User Property pairs, in their order (section 3.3.2.3.7) | A pair that is not valid UTF-8, with `invalidParameter` |
+
+The server's Maximum QoS and Retain Available are checked first, as before, and the properties are checked before the packet identifier is taken. A refused PUBLISH sends and stores nothing, and the next packet identifier is the same as before. The client sends no Topic Alias and no Subscription Identifier, since a PUBLISH of a client must not carry one (MQTT-3.3.4-6).
+
+A PUBLISH at QoS 0, 1 or 2 is written head first and then its payload, as it is in MQTT 3.1.1. Only the head (the fixed header, the topic, the packet identifier and the property block) must fit in `MaxPacketSize`, so the payload may be larger than the buffer. The whole packet must fit in the server's Maximum Packet Size, and a PUBLISH that does not returns `bufferOverflow` before anything is sent.
+
+### Message Properties
+
+`Message::properties` exists only in a 5.0 client. It holds the properties of a PUBLISH that the server sent (section 3.3.2.3), as the views of the receive buffer. The fields are `payloadFormatIndicator`, `messageExpiryIntervalSeconds`, `contentType`, `responseTopic` and `correlationData`, each an optional that is set when the server sent it. The `userProperties` are a view: `GetCursor()` returns the entries in the order that the server sent them, and a loop reads each pair with `AsStringPair()`. The `subscriptionIdentifiers` are a list for a range-based loop, one value for each Subscription Identifier of the PUBLISH, in the order that the server sent them. A server sends one identifier for each of the subscriptions that matched the message.
+
+The views are valid only during the call of the handler, as the rest of the message is.
+
+A PUBLISH whose properties do not decode is a Malformed Packet: the client sends a DISCONNECT of 0x81 and closes. A property given twice where the specification allows it once, such as the Payload Format Indicator, is a Protocol Error: the DISCONNECT is 0x82 (MQTT 5.0 section 4.13). In both cases the handler does not run.
+
+### Subscribe Options
+
+`Subscribe(filter, handler, quality, options)` takes a `SubscribeOptions`, which exists only in a 5.0 client:
+
+| Field | Default | Sets (MQTT 5.0 section 3.8.3.1 and 3.8.2.1) |
+|-------|---------|---------------------------------------------|
+| `noLocal` | `false` | No Local: the server does not send the client's own PUBLISH on the subscription. Refused on a shared subscription (MQTT-3.8.3-4). |
+| `retainAsPublished` | `false` | Retain As Published. |
+| `retainHandling` | `SendAtSubscribe` | Retain Handling: `SendAtSubscribe`, `SendIfNewSubscription` or `DoNotSend`. |
+| `subscriptionIdentifier` | none | The Subscription Identifier, from 1 to 268,435,455. The server returns it in each PUBLISH of the subscription. |
+| `userProperties` | empty | The user properties of the SUBSCRIBE, as name and value pairs, in their order. |
+
+The options are refused before anything is sent: with `invalidParameter` for a Subscription Identifier of 0 or above 268,435,455, a Retain Handling above 2, No Local on a shared subscription, or a user property that is not valid UTF-8. A Subscription Identifier that the server does not take, when its CONNACK gave Subscription Identifiers Available 0, returns `notSupported`. A refused SUBSCRIBE takes no packet identifier.
+
+The options are kept with the subscription, so [Reconnect](#reconnect) sends them again when the server has no session. The `Subscribe` that takes a quality and a timeout, without options, sends no options and keeps none.
+
+### Resend with Properties
+
+A QoS 1 or QoS 2 PUBLISH with properties is kept in the session store with the properties: the stored entry is the property block (its Property Length, then the properties) followed by the payload, as the packet has them. A resend after a reconnect writes the same packet again, with the DUP flag set, the same packet identifier and the same properties, in the order of the store (MQTT 5.0 section 4.4, MQTT-4.4.0-1 and MQTT-4.4.0-2).
+
+| Store | Resends the PUBLISH with its properties |
+|-------|-----------------------------------------|
+| `ConnectionSessionStore` (the default) | No. It keeps no copy of the message, as in MQTT 3.1.1. |
+| `MemorySessionStore<OutboundCount, InboundCount, MaxTopicLength, MaxPayloadBytes>` | Yes. `MaxPayloadBytes` bounds the property block and the payload together. |
+| `EbdbSessionStore` | Yes. The record keeps the property block before the payload, and a reboot resend is tested. |
+
+A resend writes the head again from the stored property block, then the stored payload, as the first send does. A store that a 5.0 client uses has `AddOutboundWithProperties(entry, block)` as well as `AddOutbound` (ClientSessionStore.h): the built-in stores have both, and the 3.1.1 path calls only `AddOutbound`.
+
+### Unsubscribe
+
+`Unsubscribe(filter)` sends an UNSUBSCRIBE and waits for the UNSUBACK. The UNSUBACK code (MQTT 5.0 section 3.11.3) decides the result:
+
+- A code below 0x80 (0x00 Success, or 0x11 No subscription existed) removes the subscription. `Unsubscribe` returns `ok`.
+- A code of 0x80 or above (0x80 Unspecified error, and the other failure codes) keeps the subscription, since the server may still hold it. `Unsubscribe` returns `nack`, and `GetLastReasonCode()` returns the code. A later `Subscribe` to the same filter uses the same slot.
+
+An UNSUBACK whose number of codes does not match the filter is a Protocol Error, and the connection closes.
 
 ### Version 5.0 Example
 
@@ -978,6 +1041,97 @@ ResultStatus RunSensorVersion5(SocketAdapter& adapter) {
 			return status;
 		}
 	}
+}
+```
+
+### Request and Response
+
+MQTT 5.0 section 4.10 describes a request and its response with two properties of the PUBLISH: the requester sends its request with a Response Topic, and the responder publishes the answer to that topic, with the Correlation Data of the request. The client has no helper for it. The requester subscribes to its Response Topic, publishes the request with the Response Topic and a Correlation Data that names the request, and reads the answer in the handler by its Correlation Data. The example waits for one answer.
+
+```cpp
+#include <Adapter/SocketAdapter.h>
+#include <Protocols/Network/Mqtt/Client.h>
+#include <Protocols/Network/Mqtt/SocketTransport.h>
+#include <System/System.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
+#include <array>
+#include <span>
+
+
+// The clock of the client, in milliseconds: the low 32 bits of the system's count.
+inline uint32 RequestNowMs() {
+	return static_cast<uint32>(System::GetMs());
+}
+
+
+using RequestClient = Mqtt::Client<+[] {
+	return Mqtt::ClientBuilder()
+		.Version5()
+		.Transport<Mqtt::SocketTransport<>>()
+		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
+		.Subscriptions(4U, 64U)
+		.Clock<&RequestNowMs>();
+}>;
+
+
+// The identifier of this request, which the answer carries back as its Correlation Data.
+static const std::array<uint8, 1> requestIdentifier{ 0x41U };
+static bool answerReceived = false;
+
+
+// The handler of the Response Topic. The answer is kept when its Correlation Data is the identifier of this request.
+static void OnAnswer(const RequestClient::Message& message) {
+	if (!message.properties.correlationData.has_value()) {
+		return;
+	}
+
+	std::span<const uint8> correlation = *message.properties.correlationData;
+	if (std::equal(correlation.begin(), correlation.end(), requestIdentifier.begin(), requestIdentifier.end())) {
+		answerReceived = true;
+	}
+}
+
+
+ResultStatus RunRequestVersion5(SocketAdapter& adapter) {
+	Mqtt::SocketTransport<> transport(adapter);
+	RequestClient client(transport);
+
+	RequestClient::ConnectOptions options;
+	options.clientIdentifier = "requester";
+	ResultStatus status = client.Connect("broker.example", 1883U, options);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	// The subscription is made before the request is sent, so the answer cannot arrive before it.
+	status = client.Subscribe("reply/requester", &OnAnswer, Mqtt::QualityOfService::AtLeastOnce);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	// The request goes to the service's topic. Its Response Topic is the topic the answer is subscribed to.
+	const std::array<uint8, 2> request{ 0x72U, 0x71U };
+	RequestClient::PublishOptions publishOptions;
+	publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
+	publishOptions.properties.responseTopic = "reply/requester";
+	publishOptions.properties.correlationData = std::span<const uint8>(requestIdentifier);
+	Result<uint16> published = client.Publish("service/status", std::span<const uint8>(request), publishOptions);
+	if (published.IsErr()) {
+		return published.Error();
+	}
+
+	// Poll until the answer has come, or the connection closes.
+	while (!answerReceived) {
+		status = client.Poll(1000U);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+	}
+
+	return ResultStatus::ok;
 }
 ```
 

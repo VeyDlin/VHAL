@@ -69,7 +69,15 @@ public:
 	// Takes a copy of the entry at the end of the order. A topic or a payload that is longer than its bound returns outOfRange, and that is checked
 	// first (rule 2). Identifier 0 and an identifier that is held return invalidParameter, and a full store returns filled.
 	ResultStatus AddOutbound(const OutboundEntry& entry) {
-		if (entry.topic.size() > MaxTopicLength || entry.payload.size() > MaxPayloadBytes) {
+		return AddOutboundWithProperties(entry, std::span<const uint8>{});
+	}
+
+
+	// The same, for a PUBLISH of MQTT 5.0 whose property block is propertyBlock (Property Length and the properties, section 3.3.2.3). The stored payload
+	// is the block followed by entry.payload, which is the form a resend reads. The block and the payload together are bounded by MaxPayloadBytes.
+	ResultStatus AddOutboundWithProperties(const OutboundEntry& entry, std::span<const uint8> propertyBlock) {
+		const std::size_t payloadBytes = propertyBlock.size() + entry.payload.size();
+		if (entry.topic.size() > MaxTopicLength || payloadBytes > MaxPayloadBytes) {
 			return ResultStatus::outOfRange;
 		}
 
@@ -87,9 +95,10 @@ public:
 		slot.quality = entry.quality;
 		slot.retain = entry.retain;
 		slot.topicLength = entry.topic.size();
-		slot.payloadLength = entry.payload.size();
+		slot.payloadLength = payloadBytes;
 		std::copy(entry.topic.begin(), entry.topic.end(), slot.topic.begin());
-		std::copy(entry.payload.begin(), entry.payload.end(), slot.payload.begin());
+		std::copy(propertyBlock.begin(), propertyBlock.end(), slot.payload.begin());
+		std::copy(entry.payload.begin(), entry.payload.end(), slot.payload.begin() + static_cast<std::ptrdiff_t>(propertyBlock.size()));
 		outboundCount++;
 		return ResultStatus::ok;
 	}

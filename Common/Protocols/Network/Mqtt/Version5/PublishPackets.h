@@ -216,6 +216,8 @@ struct PublishPacket {
 	std::optional<std::string_view> contentType;
 	SubscriptionIdentifierList subscriptionIdentifiers;
 	UserPropertyView userProperties;
+	// The User Properties to send, as name and value pairs, written after userProperties in their order (MQTT 5.0 section 3.3.2.3.7).
+	std::span<const StringPair> userPropertyPairs;
 	std::span<const uint8> payload;
 
 
@@ -294,6 +296,14 @@ struct PublishPacket {
 		}
 
 		return WriteProperties(writer);
+	}
+
+
+	// The bytes of the Property Length and the properties, as EncodeHead writes them after the Topic Name and the Packet Identifier. The fields must be
+	// checked, as the packet checks them in Encode. The stored form of a message (Client.h) is these bytes and then the payload.
+	std::size_t GetPropertyBlockSize() const {
+		std::size_t propertiesSize = GetPropertiesSize();
+		return Writer::GetVariableByteSize(static_cast<uint32>(propertiesSize)) + propertiesSize;
 	}
 
 
@@ -441,6 +451,10 @@ private:
 			}
 		}
 
+		if (!AreStringPairsValid(userPropertyPairs)) {
+			return ResultStatus::invalidData;
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -482,6 +496,7 @@ private:
 		}
 
 		size += userProperties.GetSize();
+		size += GetStringPairsSize(userPropertyPairs);
 		size += subscriptionIdentifiers.GetSize();
 		if (contentType.has_value()) {
 			size += PropertyWriter::GetUtf8StringSize(*contentType);
@@ -536,6 +551,11 @@ private:
 		}
 
 		status = userProperties.Write(properties);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = WriteStringPairs(properties, userPropertyPairs);
 		if (status != ResultStatus::ok) {
 			return status;
 		}

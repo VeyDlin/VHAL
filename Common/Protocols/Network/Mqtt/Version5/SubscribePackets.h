@@ -384,6 +384,8 @@ struct SubscribePacket {
 	// 1 to 268,435,455 (section 3.8.2.1.2). Zero is refused, and the property may not repeat.
 	std::optional<uint32> subscriptionIdentifier;
 	UserPropertyView userProperties;
+	// The User Properties to send, as name and value pairs, written after userProperties in their order (MQTT 5.0 section 3.8.2.1.3).
+	std::span<const StringPair> userPropertyPairs;
 	SubscriptionList subscriptions;
 
 
@@ -570,6 +572,10 @@ private:
 			}
 		}
 
+		if (!AreStringPairsValid(userPropertyPairs)) {
+			return ResultStatus::invalidData;
+		}
+
 		for (Subscription subscription : subscriptions) {
 			// Section 3.8.3.1: the Maximum QoS and the Retain Handling are not 3, and the reserved bits are 0.
 			if (static_cast<uint8>(subscription.options.maximumQualityOfService) > static_cast<uint8>(QualityOfService::ExactlyOnce)) {
@@ -596,6 +602,7 @@ private:
 
 	std::size_t GetPropertiesSize() const {
 		std::size_t size = userProperties.GetSize();
+		size += GetStringPairsSize(userPropertyPairs);
 		if (subscriptionIdentifier.has_value()) {
 			size += PropertyWriter::GetVariableByteIntegerSize(*subscriptionIdentifier);
 		}
@@ -618,7 +625,12 @@ private:
 			}
 		}
 
-		return userProperties.Write(properties);
+		status = userProperties.Write(properties);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return WriteStringPairs(properties, userPropertyPairs);
 	}
 };
 

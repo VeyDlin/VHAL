@@ -8,6 +8,7 @@
 #include <Protocols/Network/Mqtt/Client.h>
 #include <Protocols/Network/Mqtt/MemorySessionStore.h>
 #include <Utilities/DataTypes.h>
+#include <type_traits>
 
 
 static uint32 InstantiationNowMs() {
@@ -91,6 +92,12 @@ template class Mqtt::Client<buildVersion5QualityOne>;
 template class Mqtt::Client<buildVersion5QualityTwoStore>;
 template class Mqtt::Client<buildVersion5Reconnect>;
 template class Mqtt::Client<buildVersion5EveryModuleOn>;
+
+
+// The Message of a 3.1.1 client is the fields alone, and the MQTT 5.0 Message adds the properties: the 3.1.1 code of the PUBLISH path is then the same
+// code as before the properties (the size table checks it).
+static_assert(std::is_same_v<Mqtt::Client<buildEveryModuleOff>::Message, Mqtt::Client<buildEveryModuleOff>::MessageFields>);
+static_assert(std::is_same_v<Mqtt::Client<buildVersion5EveryModuleOn>::Message, Mqtt::Client<buildVersion5EveryModuleOn>::MessageVersion5>);
 
 
 int main() {

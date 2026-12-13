@@ -6,6 +6,9 @@
 //
 // ClientSessionStore<S> has these members:
 //   AddOutbound(entry)                    takes an entry for a PUBLISH that is about to be sent at QoS 1 or QoS 2. Returns ResultStatus.
+//   AddOutboundWithProperties(entry, block)  the MQTT 5.0 form of AddOutbound, for a PUBLISH whose property block is block (Property Length and
+//                                         the properties). The stored payload is block followed by entry.payload, so a resend reads the same form.
+//                                         The client calls it only under MQTT 5.0, and a store used there must have it. Returns ResultStatus.
 //   GetOutboundState(identifier) const    the state of the entry that holds identifier, or nothing when none does. Returns
 //                                         std::optional<OutboundState>.
 //   SetOutboundState(identifier, state)   changes the state of the entry that holds identifier. Returns void.
@@ -125,6 +128,14 @@ concept ClientSessionStore = requires(S& store, const S& view, const OutboundEnt
 	{ view.GetIdentity() } -> std::same_as<uint32>;
 	{ store.SetIdentity(key) } -> std::same_as<void>;
 });
+
+
+// A store that an MQTT 5.0 client can use: a ClientSessionStore with AddOutboundWithProperties too. The 3.1.1 client never calls that member, so
+// a store written for 3.1.1 still satisfies ClientSessionStore; ClientBuilder::Check refuses it for Version5() with a message.
+template <typename S>
+concept ClientSessionStoreVersion5 = ClientSessionStore<S> && requires(S& store, const OutboundEntry& entry, std::span<const uint8> block) {
+	{ store.AddOutboundWithProperties(entry, block) } -> std::same_as<ResultStatus>;
+};
 
 
 }

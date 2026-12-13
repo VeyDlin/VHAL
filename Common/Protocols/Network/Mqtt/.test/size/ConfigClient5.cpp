@@ -4,6 +4,8 @@
 //   SIZE_QUALITY        1: QualityOfService(AtLeastOnce, 4), 2: QualityOfService(ExactlyOnce, 4); the publish and Flush use that quality.
 //   SIZE_STORE          1: SessionStore<MemorySessionStore<4, 4, 64, 64>>, with Clean Session 0 on Connect. It needs SIZE_QUALITY above 0.
 //   SIZE_RECONNECT      1: Reconnect(), with its connection handler.
+//   SIZE_PROPERTIES     1: the quality publish carries the PUBLISH properties (a payload format indicator, a message expiry, a content type, a response
+//                          topic and correlation data). It needs SIZE_QUALITY above 0.
 #include "SizeWire.h"
 #include <Protocols/Network/Mqtt/Client.h>
 #include <Protocols/Network/Mqtt/ClientBuilder.h>
@@ -26,6 +28,10 @@
 
 #ifndef SIZE_RECONNECT
 #define SIZE_RECONNECT 0
+#endif
+
+#ifndef SIZE_PROPERTIES
+#define SIZE_PROPERTIES 0
 #endif
 
 
@@ -118,6 +124,13 @@ void SizeRun() {
 	sizeClient.SetDeliveryHandler(&SizeOnDelivery);
 	SizeClient::PublishOptions publishOptions;
 	publishOptions.quality = static_cast<Mqtt::QualityOfService>(SIZE_QUALITY);
+#if SIZE_PROPERTIES
+	publishOptions.properties.payloadFormatIndicator = 1U;
+	publishOptions.properties.messageExpiryIntervalSeconds = 60U;
+	publishOptions.properties.contentType = "text/plain";
+	publishOptions.properties.responseTopic = "size/reply";
+	publishOptions.properties.correlationData = payload;
+#endif
 	Result<uint16> published = sizeClient.Publish("size/topic", payload, publishOptions);
 	SizeSink(published.IsOk() ? static_cast<uint32>(published.Value()) : 0U);
 	SizeSink(static_cast<uint32>(sizeClient.Flush(SizeClock())));
