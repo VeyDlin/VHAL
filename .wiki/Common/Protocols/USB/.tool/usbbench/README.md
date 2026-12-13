@@ -39,6 +39,8 @@ usbbench out <bytes>             host sends the pattern; the device checks it, s
 usbbench loopback <bytes>        device returns the host data; host checks it
 usbbench sourcesink <bytes>      both directions at once, each checked
 usbbench reconnect <ms>          pull-up off for <ms>; prints the time until the device is back
+usbbench fillflash <bytes>       device writes the pattern to its flash; prints the progress until it is done
+usbbench source ram|flash        selects where the next bulk IN stream comes from (see Flash fill and source)
 ```
 
 Options:
@@ -50,12 +52,37 @@ Options:
   Each bench board reports its MCU unique ID as its serial number. The match ignores ASCII case, so `0a1b` and `0A1B`
   are the same board. A value that starts with `--` is refused, so `--serial --all` is a usage error and does not take
   `--all` as the serial.
+- `--source ram|flash`: `in` only. Selects the source before the run (see Flash fill and source). Without it the tool
+  sends nothing and the device keeps the source it has.
 - `--all`: runs `in`, `out`, `loopback` or `sourcesink` on every attached device at the same time, one thread and one
   backend per device. It prints one line per device (serial, MB/s per direction, mismatches, receive errors, result)
   and a total line. The total line gives the aggregate rate per direction: the bytes verified on all devices, divided
   by the time from the earliest transfer start to the latest transfer end. The total passes only when every device
-  passed. `--all` is refused with `info`, `counters` and `reconnect`, and together with `--serial`.
+  passed. `--all` is refused with `info`, `counters`, `reconnect`, `fillflash` and `source`, and together with `--serial`.
 - Sizes accept `k`, `m` and `g` suffixes (binary).
+
+## Flash fill and source
+
+The device has a 16 MB W25Q128 flash. Two commands use it, and they are the only uses of the three vendor requests
+`FillFlash` (0x05), `GetFlashStatus` (0x06) and `SelectSource` (0x07) in this tool:
+
+- `usbbench fillflash <bytes>` erases the flash from address 0 and programs the pattern for `<bytes>` bytes. The length
+  must be a multiple of 4 KB (4096 bytes), at most 16m (the whole flash). It is sent as `FillFlash` with `wValue` =
+  the length in 4 KB blocks (1 to 4096). The device only starts the job, so the tool then polls `GetFlashStatus` every
+  200 ms and prints the filled length as it grows. `Done` ends the command with exit `0` and prints the fill rate in
+  Mbit/s. `Failed` ends it with exit `1`. A fill still busy after 300 s also exits `1`. `GetFlashStatus` returns 12
+  bytes, little-endian: the state (0 Idle, 1 Busy, 2 Done, 3 Failed), the filled length in bytes and the elapsed time in
+  ms. Idle is polled on as well, because the device may not have picked up the job yet. `fillflash` works on one device
+  and is refused with `--all`.
+- `usbbench source ram|flash` sends `SelectSource` with `wValue` 0 (`ram`) or 1 (`flash`). `ram` is the pattern
+  generator, the source the run modes use. `flash` streams the bytes the last `fillflash` stored, read sequentially
+  from address 0.
+- `usbbench in <bytes> --source ram|flash` selects the source, then runs `in`. The source is sent after the run's
+  `SetMode`. `SetMode` does not change the source, so a run without `--source` uses the source last selected, and the device starts with `ram`.
+
+The flash stream wraps at the filled length. A `flash` run longer than the length that `fillflash` filled reads the
+flash again from address 0, so the pattern check reports a pattern error at the wrap offset (the filled length). Fill
+at least as many bytes as the `in` run reads, or expect that error.
 
 With one device attached, every command works without `--serial`, as before. With several attached and no `--serial`
 or `--all`, a command prints the devices and exits `2`; it does not pick one.
@@ -72,8 +99,9 @@ mismatches with the first mismatch offset) and the device counters.
 
 - Byte counts and transfer sizes are multiples of 64 (the bulk packet size). Every transfer then ends on a packet
   boundary, which the device and both backends see the same way, and WinUSB `RAW_IO` requires it.
-- Each run starts with `SetMode(Idle)`, a drain of bulk IN, then the run's mode. `SetMode` resets the device's
-  generators and counters, and the drain discards data a previous stream left queued.
+- Each run starts with `SetMode(Idle)`, a drain of bulk IN, then the run's mode, and then `SelectSource` when
+  `--source` is given. `SetMode` resets the device's generators and counters, and the drain discards data a previous
+  stream left queued.
 - Transfers complete in any order the backend reports, but the pattern is checked strictly in submission order, so
   the check always sees the device's byte stream in sequence (`BulkLane`).
 - `reconnect` waits for the device to drop off the bus before it waits for it to come back, so it does not measure the

@@ -11,6 +11,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -30,6 +31,9 @@ namespace {
 // Time allowed after the reconnect request, on top of the requested pull-up time, for the device to come back.
 constexpr std::uint64_t ReconnectGraceMs = 15000;
 constexpr std::uint64_t ReconnectPollMs = 10;
+// FillFlash progress: the status is polled this often, and a fill still busy after this long fails the command.
+constexpr std::uint32_t flashPollMs = 200U;
+constexpr std::uint32_t flashFillTimeoutMs = 300000U;
 
 // The device counters, decoded from their little-endian wire format (BenchProtocol::Counters).
 struct DeviceCounters {
@@ -82,6 +86,30 @@ bool ReadCounters(IUsbBackend& backend, DeviceCounters& counters, std::string& e
 	counters.firstErrorOffset = static_cast<std::uint32_t>(ReadLittleEndian(bytes.data() + 20, 4));
 	counters.busResets = static_cast<std::uint32_t>(ReadLittleEndian(bytes.data() + 24, 4));
 	counters.usbErrors = static_cast<std::uint32_t>(ReadLittleEndian(bytes.data() + 28, 4));
+	return true;
+}
+
+
+// The FillFlash status, decoded from its little-endian wire format (BenchProtocol::FlashStatus).
+bool ReadFlashStatus(IUsbBackend& backend, BenchProtocol::FlashStatus& status, std::string& error) {
+	std::array<std::uint8_t, BenchProtocol::FlashStatusSize> bytes {};
+	std::size_t received = 0;
+	if (!backend.ControlIn(BenchProtocol::Request::GetFlashStatus, 0, bytes, received, error)) {
+		return false;
+	}
+
+	if (received != BenchProtocol::FlashStatusSize) {
+		AppendFormat(
+			error,
+			"the flash status reply has %u bytes, expected %u",
+			static_cast<unsigned int>(received),
+			static_cast<unsigned int>(BenchProtocol::FlashStatusSize));
+		return false;
+	}
+
+	status.state = static_cast<std::uint32_t>(ReadLittleEndian(bytes.data() + 0, 4));
+	status.filledBytes = static_cast<std::uint32_t>(ReadLittleEndian(bytes.data() + 4, 4));
+	status.elapsedMs = static_cast<std::uint32_t>(ReadLittleEndian(bytes.data() + 8, 4));
 	return true;
 }
 
@@ -153,9 +181,25 @@ const char* CommandName(Command command) {
 }
 
 
+const char* SourceName(BenchProtocol::Source source) {
+	if (source == BenchProtocol::Source::Flash) {
+		return "flash";
+	}
+
+	return "ram";
+}
+
+
 // SetMode resets the device's generators and counters and stops a stream a previous run left running. The drain then
 // discards data the device had already queued for that stream, so the pattern check starts at the first byte.
-bool PrepareDevice(IUsbBackend& backend, BenchProtocol::Mode mode, std::string& error) {
+// The source is selected while the device is idle, before the mode starts the stream. Selected after SetMode, it would
+// change the source under a stream that has already queued bytes from the old one, and those bytes would go out first.
+bool PrepareDevice(
+	IUsbBackend& backend,
+	BenchProtocol::Mode mode,
+	const std::optional<BenchProtocol::Source>& source,
+	std::string& error)
+{
 	std::uint16_t idle = static_cast<std::uint16_t>(BenchProtocol::Mode::Idle);
 	if (!backend.ControlOut(BenchProtocol::Request::SetMode, idle, error)) {
 		return false;
@@ -163,6 +207,13 @@ bool PrepareDevice(IUsbBackend& backend, BenchProtocol::Mode mode, std::string& 
 
 	if (!backend.DrainBulkIn(error)) {
 		return false;
+	}
+
+	// Without --source nothing is sent, and the device keeps the source it has.
+	if (source.has_value()) {
+		if (!backend.ControlOut(BenchProtocol::Request::SelectSource, SourceValue(source.value()), error)) {
+			return false;
+		}
 	}
 
 	return backend.ControlOut(BenchProtocol::Request::SetMode, static_cast<std::uint16_t>(mode), error);
@@ -340,6 +391,113 @@ bool ChooseDevice(IUsbBackend& backend, const Options& options, std::string& ser
 }
 
 
+// Starts FillFlash and polls GetFlashStatus until the device reports Done or Failed. Progress is printed each time the
+// filled length changes. Idle is kept polling: the device runs the job in its main loop, so the first status can be Idle.
+int RunFillFlash(IUsbBackend& backend, const Options& options, const std::string& serial) {
+	std::string error;
+	if (!backend.Open(serial, error)) {
+		std::printf("%s\n", error.c_str());
+		return ExitDevice;
+	}
+
+	if (!backend.ControlOut(BenchProtocol::Request::FillFlash, FlashBlocksValue(options.bytes), error)) {
+		backend.Close();
+		std::printf("%s\n", error.c_str());
+		return ExitDevice;
+	}
+
+	std::printf("flash fill of %llu bytes requested\n", static_cast<unsigned long long>(options.bytes));
+	const std::chrono::steady_clock::time_point deadline =
+		std::chrono::steady_clock::now() + std::chrono::milliseconds(flashFillTimeoutMs);
+	std::uint32_t reportedFilled = 0;
+	int exitCode = ExitDevice;
+	bool finished = false;
+	while (!finished) {
+		BenchProtocol::FlashStatus status {};
+		if (!ReadFlashStatus(backend, status, error)) {
+			std::printf("%s\n", error.c_str());
+			break;
+		}
+
+		if (status.filledBytes != reportedFilled) {
+			reportedFilled = status.filledBytes;
+			std::printf(
+				"flash fill: %u of %llu bytes, %u ms\n",
+				static_cast<unsigned int>(status.filledBytes),
+				static_cast<unsigned long long>(options.bytes),
+				static_cast<unsigned int>(status.elapsedMs));
+		}
+
+		switch (static_cast<BenchProtocol::FlashState>(status.state)) {
+			case BenchProtocol::FlashState::Done: {
+				// Mbit/s, the same unit as the bus speed: bits per millisecond divided by 1000.
+				double megabitsPerSecond = 0.0;
+				if (status.elapsedMs > 0) {
+					megabitsPerSecond = static_cast<double>(status.filledBytes) * 8.0 / (static_cast<double>(status.elapsedMs) * 1000.0);
+				}
+
+				std::printf(
+					"flash fill done: %u bytes in %u ms, %.3f Mbit/s\n",
+					static_cast<unsigned int>(status.filledBytes),
+					static_cast<unsigned int>(status.elapsedMs),
+					megabitsPerSecond);
+				exitCode = ExitOk;
+				finished = true;
+				break;
+			}
+			case BenchProtocol::FlashState::Failed:
+				std::printf(
+					"flash fill failed after %u of %llu bytes (device state Failed)\n",
+					static_cast<unsigned int>(status.filledBytes),
+					static_cast<unsigned long long>(options.bytes));
+				finished = true;
+				break;
+			case BenchProtocol::FlashState::Busy:
+			case BenchProtocol::FlashState::Idle:
+				break;
+			default:
+				std::printf("flash fill: the device reports an unknown state %u\n", static_cast<unsigned int>(status.state));
+				finished = true;
+				break;
+		}
+
+		if (finished) {
+			break;
+		}
+
+		if (std::chrono::steady_clock::now() >= deadline) {
+			std::printf("flash fill did not finish within %u s\n", static_cast<unsigned int>(flashFillTimeoutMs / 1000U));
+			break;
+		}
+
+		std::this_thread::sleep_for(std::chrono::milliseconds(flashPollMs));
+	}
+
+	backend.Close();
+	return exitCode;
+}
+
+
+// Selects the source for the next bulk IN stream. The source is kept by the device until it is changed again.
+int RunSelectSource(IUsbBackend& backend, const Options& options, const std::string& serial) {
+	std::string error;
+	if (!backend.Open(serial, error)) {
+		std::printf("%s\n", error.c_str());
+		return ExitDevice;
+	}
+
+	bool selected = backend.ControlOut(BenchProtocol::Request::SelectSource, SourceValue(options.source.value()), error);
+	backend.Close();
+	if (!selected) {
+		std::printf("%s\n", error.c_str());
+		return ExitDevice;
+	}
+
+	std::printf("Source: %s selected\n", SourceName(options.source.value()));
+	return ExitOk;
+}
+
+
 int RunReconnect(IUsbBackend& backend, const Options& options, const std::string& serial) {
 	std::string error;
 	if (!backend.Open(serial, error)) {
@@ -421,7 +579,7 @@ void RunOneTransfer(IUsbBackend& backend, const Options& options, TransferReport
 	bool wantIn = WantsIn(options.command);
 	bool wantOut = WantsOut(options.command);
 
-	bool prepared = PrepareDevice(backend, mode, error);
+	bool prepared = PrepareDevice(backend, mode, options.source, error);
 	if (!prepared) {
 		report.text = error + "\n";
 		report.transportError = error;
@@ -758,6 +916,10 @@ int RunCommand(const Options& options) {
 			return RunCounters(*backend, serial);
 		case Command::Reconnect:
 			return RunReconnect(*backend, options, serial);
+		case Command::FillFlash:
+			return RunFillFlash(*backend, options, serial);
+		case Command::SelectSource:
+			return RunSelectSource(*backend, options, serial);
 		case Command::In:
 		case Command::Out:
 		case Command::Loopback:

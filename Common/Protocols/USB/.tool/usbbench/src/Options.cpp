@@ -4,12 +4,26 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "BenchProtocol.h"
 
 namespace {
+
+// What the word after the command means. Commands take no word, a byte count, a time in ms or a source name.
+enum class ArgumentKind : std::uint8_t {
+	None,
+	Bytes,
+	FlashBytes,
+	Milliseconds,
+	SourceName
+};
+
+// Largest FillFlash length: the whole flash, in bytes.
+const std::uint64_t flashMaximumBytes = static_cast<std::uint64_t>(BenchProtocol::FlashMaximumBlocks) * BenchProtocol::FlashBlockBytes;
+
 
 // Parses a decimal number with an optional k, m or g suffix (binary multiples).
 bool ParseNumber(const std::string& text, std::uint64_t& value) {
@@ -72,6 +86,21 @@ bool ParseBackend(const std::string& text, BackendKind& kind) {
 }
 
 
+bool ParseSourceName(const std::string& text, BenchProtocol::Source& source) {
+	if (text == "ram") {
+		source = BenchProtocol::Source::Ram;
+		return true;
+	}
+
+	if (text == "flash") {
+		source = BenchProtocol::Source::Flash;
+		return true;
+	}
+
+	return false;
+}
+
+
 // Sizes of bulk data must be whole packets, so that the device and both backends see the same transfer boundaries.
 bool CheckBulkBytes(std::uint64_t bytes, std::string& error) {
 	if (bytes == 0) {
@@ -81,6 +110,27 @@ bool CheckBulkBytes(std::uint64_t bytes, std::string& error) {
 
 	if (bytes % BenchProtocol::BulkPacketSize != 0) {
 		error = "the byte count must be a multiple of " + std::to_string(BenchProtocol::BulkPacketSize);
+		return false;
+	}
+
+	return true;
+}
+
+
+// FillFlash works in whole flash blocks, and the flash has a fixed size, so the length is checked against both.
+bool CheckFlashBytes(std::uint64_t bytes, std::string& error) {
+	if (bytes == 0) {
+		error = "the byte count must be greater than 0";
+		return false;
+	}
+
+	if (bytes % BenchProtocol::FlashBlockBytes != 0) {
+		error = "the byte count must be a multiple of " + std::to_string(BenchProtocol::FlashBlockBytes);
+		return false;
+	}
+
+	if (bytes > flashMaximumBytes) {
+		error = "the byte count must be at most " + std::to_string(flashMaximumBytes) + " (the whole flash)";
 		return false;
 	}
 
@@ -105,7 +155,7 @@ bool CheckDeviceChoice(const Options& options, std::string& error) {
 		|| options.command == Command::Loopback
 		|| options.command == Command::SourceSink;
 	if (options.allDevices && !measuring) {
-		error = "--all works with in, out, loopback and sourcesink; info, counters and reconnect act on one device";
+		error = "--all works with in, out, loopback and sourcesink; info, counters, reconnect, fillflash and source act on one device";
 		return false;
 	}
 
@@ -113,9 +163,8 @@ bool CheckDeviceChoice(const Options& options, std::string& error) {
 }
 
 
-bool ParseCommandName(const std::string& name, Command& command, bool& takesBytes, bool& takesMilliseconds) {
-	takesBytes = false;
-	takesMilliseconds = false;
+bool ParseCommandName(const std::string& name, Command& command, ArgumentKind& argument) {
+	argument = ArgumentKind::None;
 	if (name == "list") {
 		command = Command::List;
 		return true;
@@ -133,31 +182,43 @@ bool ParseCommandName(const std::string& name, Command& command, bool& takesByte
 
 	if (name == "in") {
 		command = Command::In;
-		takesBytes = true;
+		argument = ArgumentKind::Bytes;
 		return true;
 	}
 
 	if (name == "out") {
 		command = Command::Out;
-		takesBytes = true;
+		argument = ArgumentKind::Bytes;
 		return true;
 	}
 
 	if (name == "loopback") {
 		command = Command::Loopback;
-		takesBytes = true;
+		argument = ArgumentKind::Bytes;
 		return true;
 	}
 
 	if (name == "sourcesink") {
 		command = Command::SourceSink;
-		takesBytes = true;
+		argument = ArgumentKind::Bytes;
 		return true;
 	}
 
 	if (name == "reconnect") {
 		command = Command::Reconnect;
-		takesMilliseconds = true;
+		argument = ArgumentKind::Milliseconds;
+		return true;
+	}
+
+	if (name == "fillflash") {
+		command = Command::FillFlash;
+		argument = ArgumentKind::FlashBytes;
+		return true;
+	}
+
+	if (name == "source") {
+		command = Command::SelectSource;
+		argument = ArgumentKind::SourceName;
 		return true;
 	}
 
@@ -169,6 +230,8 @@ bool ParseCommandName(const std::string& name, Command& command, bool& takesByte
 
 ParseResult ParseOptions(int argc, char** argv, Options& options, std::string& error) {
 	std::vector<std::string> positional;
+	// --source is checked against the command after the loop, because the command may come after the option.
+	bool sourceOptionGiven = false;
 	for (int index = 1; index < argc; index++) {
 		std::string argument = argv[index];
 		if (argument == "--help" || argument == "-h") {
@@ -241,6 +304,15 @@ ParseResult ParseOptions(int argc, char** argv, Options& options, std::string& e
 			}
 
 			options.serial = value;
+		} else if (name == "--source") {
+			BenchProtocol::Source source = BenchProtocol::Source::Ram;
+			if (!ParseSourceName(value, source)) {
+				error = "unknown source '" + value + "' (use ram or flash)";
+				return ParseResult::Error;
+			}
+
+			options.source = source;
+			sourceOptionGiven = true;
 		} else {
 			error = "unknown option " + name;
 			return ParseResult::Error;
@@ -252,31 +324,32 @@ ParseResult ParseOptions(int argc, char** argv, Options& options, std::string& e
 		return ParseResult::Error;
 	}
 
-	bool takesBytes = false;
-	bool takesMilliseconds = false;
-	if (!ParseCommandName(positional[0], options.command, takesBytes, takesMilliseconds)) {
+	ArgumentKind argument = ArgumentKind::None;
+	if (!ParseCommandName(positional[0], options.command, argument)) {
 		error = "unknown command '" + positional[0] + "'";
 		return ParseResult::Error;
 	}
 
 	std::size_t expectedPositional = 1;
-	if (takesBytes || takesMilliseconds) {
+	if (argument != ArgumentKind::None) {
 		expectedPositional = 2;
 	}
 
 	if (positional.size() != expectedPositional) {
 		const char* expected = "no argument";
-		if (takesBytes) {
+		if (argument == ArgumentKind::Bytes || argument == ArgumentKind::FlashBytes) {
 			expected = "a byte count";
-		} else if (takesMilliseconds) {
+		} else if (argument == ArgumentKind::Milliseconds) {
 			expected = "a time in ms";
+		} else if (argument == ArgumentKind::SourceName) {
+			expected = "ram or flash";
 		}
 
 		error = "'" + positional[0] + "' takes " + expected;
 		return ParseResult::Error;
 	}
 
-	if (takesBytes) {
+	if (argument == ArgumentKind::Bytes) {
 		if (!ParseNumber(positional[1], options.bytes)) {
 			error = "'" + positional[1] + "' is not a byte count";
 			return ParseResult::Error;
@@ -287,11 +360,37 @@ ParseResult ParseOptions(int argc, char** argv, Options& options, std::string& e
 		}
 	}
 
-	if (takesMilliseconds) {
+	if (argument == ArgumentKind::FlashBytes) {
+		if (!ParseNumber(positional[1], options.bytes)) {
+			error = "'" + positional[1] + "' is not a byte count";
+			return ParseResult::Error;
+		}
+
+		if (!CheckFlashBytes(options.bytes, error)) {
+			return ParseResult::Error;
+		}
+	}
+
+	if (argument == ArgumentKind::Milliseconds) {
 		if (!ParseNumber(positional[1], options.reconnectMs) || options.reconnectMs > MaxReconnectMs) {
 			error = "reconnect time must be a number of ms from 0 to " + std::to_string(MaxReconnectMs);
 			return ParseResult::Error;
 		}
+	}
+
+	if (argument == ArgumentKind::SourceName) {
+		BenchProtocol::Source source = BenchProtocol::Source::Ram;
+		if (!ParseSourceName(positional[1], source)) {
+			error = "'" + positional[1] + "' is not a source (use ram or flash)";
+			return ParseResult::Error;
+		}
+
+		options.source = source;
+	}
+
+	if (sourceOptionGiven && options.command != Command::In) {
+		error = "--source works with in only: it selects the source that the in run reads from";
+		return ParseResult::Error;
 	}
 
 	if (!CheckDeviceChoice(options, error)) {
@@ -299,6 +398,16 @@ ParseResult ParseOptions(int argc, char** argv, Options& options, std::string& e
 	}
 
 	return ParseResult::Ok;
+}
+
+
+std::uint16_t FlashBlocksValue(std::uint64_t bytes) {
+	return static_cast<std::uint16_t>(bytes / BenchProtocol::FlashBlockBytes);
+}
+
+
+std::uint16_t SourceValue(BenchProtocol::Source source) {
+	return static_cast<std::uint16_t>(source);
 }
 
 
@@ -317,17 +426,21 @@ std::string UsageText() {
 		"  loopback <bytes>     device returns the host data, host checks it\n"
 		"  sourcesink <bytes>   both directions at once, each checked\n"
 		"  reconnect <ms>       pull-up off for <ms>; prints the time until the device is back\n"
+		"  fillflash <bytes>    device writes the pattern to its flash; prints the progress until done\n"
+		"  source ram|flash     where the next in run reads its stream from\n"
 		"\n"
 		"Options:\n"
 		"  --backend libusb|winusb   libusb (default, all platforms) or native WinUSB (Windows)\n"
 		"  --inflight N              transfers in flight per direction, 1 to 32 (default 8)\n"
 		"  --transfer bytes          bytes per transfer, a multiple of 64, up to 1M (default 64k)\n"
 		"  --serial text             the device with this serial number (see list)\n"
+		"  --source ram|flash        in only: select this source before the run (default: none sent)\n"
 		"  --all                     in, out, loopback or sourcesink on every attached device at once;\n"
-		"                            refused for info, counters and reconnect (they act on one device)\n"
+		"                            refused for info, counters, reconnect, fillflash and source (they act on one device)\n"
 		"  --help                    this text\n"
 		"\n"
-		"Sizes accept k, m and g suffixes (binary). <bytes> must be a multiple of 64.\n"
+		"Sizes accept k, m and g suffixes (binary). <bytes> must be a multiple of 64; fillflash takes a multiple of 4k,\n"
+		"up to 16m (the whole flash).\n"
 		"With several devices attached, a command needs --serial or --all; without either it stops and lists them.\n"
 		"Exit codes: 0 pass, 1 device or transport failure, 2 usage error, 3 data error.\n";
 }

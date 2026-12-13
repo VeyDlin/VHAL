@@ -23,7 +23,9 @@ The board needs the benchmark firmware from `.demo/STM32G4`.
 ```
 usbbench list                    # the attached boards and their serial numbers
 usbbench in 64m                  # device sends, host checks
+usbbench in 64m --source flash   # device sends from its flash (after fillflash), host checks
 usbbench loopback 16m            # device returns the host data, host checks
+usbbench fillflash 16m           # device writes the pattern to its flash, prints the progress
 ```
 
-With more than one board attached, pick one with `--serial <text>`, as `list` prints it, or run `--all` for `in`, `out`, `loopback` or `sourcesink` on every board.
+With more than one board attached, pick one with `--serial <text>`, as `list` prints it, or run `--all` for `in`, `out`, `loopback` or `sourcesink` on every board. The `source`, `fillflash` and `--source` commands are described in the documentation linked above.
