@@ -1,6 +1,6 @@
 # Flash group log
 
-The [flash log](README.md) with group writes. `FlashGroupLog<MaxPayload>` has the same operations as `FlashLog`, and `WriteGroup` writes several records so that after a power cut either all of them or none is visible. `FlashEeprom` writes each of its writes as one group, so it uses this class. It works on the MCU flash (`InternalFlash`) and on an external SPI NOR alike.
+A flash log with group writes. `FlashGroupLog<MaxPayload>` has `Init`, `Write`, `Read`, `Remove`, `ForEach` and `Format`, and `WriteGroup` writes several records so that after a power cut either all of them or none is visible. `FlashEeprom` writes each of its writes as one group, so it uses this class. It works on the MCU flash (`InternalFlash`) and on an external SPI NOR alike.
 
 Header:
 
@@ -37,7 +37,7 @@ void UseGroupLog(IRawFlash& part) {
 
 `FlashGroupLog<MaxPayload>` takes the largest payload in bytes, 1 to 65535. The compile-time check refuses `MaxPayload` 0 or above 65535. The payload is not stored in RAM beyond one record buffer on the stack, of `MaxPayload + 8 + 15` bytes, so the bound sets the stack use of a call.
 
-A region belongs to one class. `FlashGroupLog` and `FlashLog` share the unit and record format, but a group's member record has the member marker, which a plain `FlashLog` reads as broken. Use one class for the whole region.
+A region belongs to one class. A group's member record has the member marker, so a region written by `WriteGroup` is for `FlashGroupLog` only. Use one class for the whole region.
 
 ## Operations
 

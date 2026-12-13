@@ -1,5 +1,5 @@
 #include <Drivers/Memory/EEPROM/FlashEeprom.h>
-#include <Drivers/Memory/FlashLog/FlashLog.h>
+#include <Drivers/Memory/FlashLog/FlashGroupLog.h>
 #include <Drivers/Memory/RandomAccess/BumpAllocator.h>
 #include <Drivers/Memory/RandomAccess/Record.h>
 #include "PowerCutFlash.h"
@@ -11,7 +11,7 @@
 #include <vector>
 
 
-// Host tests of FlashEeprom over FlashLog over the power-cut model. The Record<T> body of RecordTests.h runs on it, for chunk sizes 4,
+// Host tests of FlashEeprom over FlashGroupLog over the power-cut model. The Record<T> body of RecordTests.h runs on it, for chunk sizes 4,
 // 8 and 64 and both lookups. A power cut at every byte of a Record<T> write leaves the value old or new. Cross-chunk writes match a
 // reference copy, the live set fits exactly at the bound of Init and no further, and the refusals hold before Init and out of range.
 
@@ -533,7 +533,7 @@ template<Lookup lookup>
 void TestForeignLayout() {
 	PowerCutFlash lengthFlash = MakePart(RewriteRule::clearBits, 1);
 	{
-		FlashLog<4> foreign;
+		FlashGroupLog<4> foreign;
 		FE_STATUS(foreign.Init(lengthFlash), ResultStatus::ok);
 		Bytes four(4, 0x61);
 		FE_STATUS(foreign.Write(1, std::span<const uint8>(four)), ResultStatus::ok);
@@ -542,7 +542,7 @@ void TestForeignLayout() {
 
 	PowerCutFlash keyFlash = MakePart(RewriteRule::clearBits, 1);
 	{
-		FlashLog<8> foreign;
+		FlashGroupLog<8> foreign;
 		FE_STATUS(foreign.Init(keyFlash), ResultStatus::ok);
 		Bytes eight(8, 0x62);
 		FE_STATUS(foreign.Write(9, std::span<const uint8>(eight)), ResultStatus::ok);
