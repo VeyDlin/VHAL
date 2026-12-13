@@ -22,29 +22,36 @@
 namespace Mqtt {
 
 
-// The quality that a slot's SUBSCRIBE asked for, which the reconnect module resubscribes with (MQTT 3.1.1 section 3.8.3). It is kept only when
-// keeps is true, so a table without the reconnect module has no member for it.
-template <bool keeps>
-struct SlotQualityField {
-	QualityOfService quality = QualityOfService::AtMostOnce;
+// The options of a slot that a client built for MQTT 5.0 keeps for its resubscribe (see SubscribeOptions in Client.h). A 3.1.1 client gives
+// NoSlotOptions, which is an empty class, so its slot does not grow.
+struct NoSlotOptions {
 };
 
 
-template <>
-struct SlotQualityField<false> {
+// What a slot's SUBSCRIBE asked for, which the reconnect module resubscribes with (MQTT 3.1.1 section 3.8.3): the quality, and the options of a
+// 5.0 client. It is kept only when keeps is true, so a table without the reconnect module has no member for it.
+template <bool keeps, typename OptionsType>
+struct SlotRequestField {
+	QualityOfService quality = QualityOfService::AtMostOnce;
+	[[no_unique_address]] OptionsType options{};
+};
+
+
+template <typename OptionsType>
+struct SlotRequestField<false, OptionsType> {
 };
 
 
 // One subscription: the Topic Filter, which is stored in filter and has filterLength bytes, the handler, and whether the slot is in use.
 // A slot that is not active is free. The handler of an active slot is called for each message that matches its filter. With keepsQuality the
 // slot also holds the quality it was subscribed with, and the reconnect module sends that SUBSCRIBE again.
-template <typename HandlerType, std::size_t MaxFilterLength, bool keepsQuality = false>
+template <typename HandlerType, std::size_t MaxFilterLength, bool keepsQuality = false, typename OptionsType = NoSlotOptions>
 struct SubscriptionSlot {
 	HandlerType handler{};
 	std::array<char, MaxFilterLength> filter{};
 	std::size_t filterLength = 0U;
 	bool active = false;
-	[[no_unique_address]] SlotQualityField<keepsQuality> requested{};
+	[[no_unique_address]] SlotRequestField<keepsQuality, OptionsType> requested{};
 
 
 	std::string_view Filter() const {
@@ -71,9 +78,9 @@ struct PendingAcknowledgement {
 // Clear drops every subscription. The client calls it at a close of a connection with Clean Session 1, and at a Connect with Clean Session 1
 // (MQTT 3.1.1 section 3.1.2.4, MQTT-3.1.2-6). At a close with Clean Session 0 the client calls ClearPending instead: the server keeps the
 // subscriptions of that session (MQTT-3.1.2-5), so the slots stay as they are, and only the acknowledgement that a call awaited is dropped.
-template <typename HandlerType, std::size_t Count, std::size_t MaxFilterLength, bool keepsQuality = false>
+template <typename HandlerType, std::size_t Count, std::size_t MaxFilterLength, bool keepsQuality = false, typename OptionsType = NoSlotOptions>
 struct SubscriptionTable {
-	using Slot = SubscriptionSlot<HandlerType, MaxFilterLength, keepsQuality>;
+	using Slot = SubscriptionSlot<HandlerType, MaxFilterLength, keepsQuality, OptionsType>;
 
 	std::array<Slot, Count> slots{};
 	PendingAcknowledgement pending{};
@@ -132,8 +139,8 @@ struct SubscriptionTable {
 
 
 // The table of a client with no subscriptions. It has no members, so the client that holds it has the size of a client without the feature.
-template <typename HandlerType, std::size_t MaxFilterLength, bool keepsQuality>
-struct SubscriptionTable<HandlerType, 0U, MaxFilterLength, keepsQuality> {
+template <typename HandlerType, std::size_t MaxFilterLength, bool keepsQuality, typename OptionsType>
+struct SubscriptionTable<HandlerType, 0U, MaxFilterLength, keepsQuality, OptionsType> {
 };
 
 
