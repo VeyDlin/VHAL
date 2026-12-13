@@ -876,11 +876,27 @@ public:
 	}
 
 
-	// Takes the retained store by value, for a store that cannot be default-constructed, such as the EBDB store, which needs its database. The
-	// application builds the store, calls its Load(), and then passes std::move(store) here (as Client takes its session store). The session store
-	// is still default-constructed, so this needs one that is.
+	// The constructors below take a store by value, for a store that cannot be default-constructed, such as an EBDB store, which needs its
+	// database (EbdbRetainedStore.h, EbdbBrokerSessionStore.h). The application builds the store, calls its Load(), and passes std::move(store)
+	// here, as Client takes its session store. The broker keeps the moved store for its life. A store that is not given is default-constructed.
 	explicit Broker(ListenerType& listenerRef, RetainedStoreType&& retainedStore) requires std::is_default_constructible_v<SessionStoreType> :
 		listener(listenerRef), retained(std::move(retainedStore)) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
+	}
+
+
+	explicit Broker(ListenerType& listenerRef, SessionStoreType&& store) requires std::is_default_constructible_v<RetainedStoreType> :
+		listener(listenerRef), sessionStore(std::move(store)) {
+		if constexpr (sessionExpiryEnabled) {
+			expiry.lastScanMs = Now();
+		}
+	}
+
+
+	explicit Broker(ListenerType& listenerRef, RetainedStoreType&& retainedStore, SessionStoreType&& store) :
+		listener(listenerRef), retained(std::move(retainedStore)), sessionStore(std::move(store)) {
 		if constexpr (sessionExpiryEnabled) {
 			expiry.lastScanMs = Now();
 		}
