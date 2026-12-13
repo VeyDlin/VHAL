@@ -192,7 +192,8 @@ const char* SourceName(BenchProtocol::Source source) {
 
 // SetMode resets the device's generators and counters and stops a stream a previous run left running. The drain then
 // discards data the device had already queued for that stream, so the pattern check starts at the first byte.
-// The source is selected after SetMode, so the choice does not depend on whether SetMode also resets the source.
+// The source is selected while the device is idle, before the mode starts the stream. Selected after SetMode, it would
+// change the source under a stream that has already queued bytes from the old one, and those bytes would go out first.
 bool PrepareDevice(
 	IUsbBackend& backend,
 	BenchProtocol::Mode mode,
@@ -208,16 +209,14 @@ bool PrepareDevice(
 		return false;
 	}
 
-	if (!backend.ControlOut(BenchProtocol::Request::SetMode, static_cast<std::uint16_t>(mode), error)) {
-		return false;
-	}
-
 	// Without --source nothing is sent, and the device keeps the source it has.
-	if (!source.has_value()) {
-		return true;
+	if (source.has_value()) {
+		if (!backend.ControlOut(BenchProtocol::Request::SelectSource, SourceValue(source.value()), error)) {
+			return false;
+		}
 	}
 
-	return backend.ControlOut(BenchProtocol::Request::SelectSource, SourceValue(source.value()), error);
+	return backend.ControlOut(BenchProtocol::Request::SetMode, static_cast<std::uint16_t>(mode), error);
 }
 
 
