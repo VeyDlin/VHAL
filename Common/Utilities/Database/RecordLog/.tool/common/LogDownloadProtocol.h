@@ -71,6 +71,29 @@ struct LogDownloadProtocol {
 	static constexpr std::size_t StreamHeaderBytes = StreamHeaderLayout::size;
 
 
+	// One piece of a stream that the device stages: the header bytes it starts with, then flashBytes region bytes read from flashAddress.
+	struct StreamPiece {
+		std::size_t headerBytes = 0;
+		std::uint32_t flashAddress = 0;
+		std::size_t flashBytes = 0;
+	};
+
+
+	// The piece of the stream from stream position position, count bytes long. A stream is the header, then the region bytes from
+	// regionOffset, so the stream positions below StreamHeaderBytes are header bytes and the rest are region bytes.
+	static constexpr StreamPiece GetStreamPiece(std::uint32_t regionOffset, std::size_t position, std::size_t count) {
+		StreamPiece piece {};
+		if (position < StreamHeaderBytes) {
+			piece.headerBytes = (StreamHeaderBytes - position) < count ? (StreamHeaderBytes - position) : count;
+		}
+
+		std::size_t regionPosition = position + piece.headerBytes > StreamHeaderBytes ? position + piece.headerBytes - StreamHeaderBytes : 0;
+		piece.flashAddress = regionOffset + static_cast<std::uint32_t>(regionPosition);
+		piece.flashBytes = count - piece.headerBytes;
+		return piece;
+	}
+
+
 	// The GetInfo answer: InfoSize bytes, little-endian, no padding. The offsets are the byte positions of the fields.
 	struct InfoLayout {
 		// uint32: Version.

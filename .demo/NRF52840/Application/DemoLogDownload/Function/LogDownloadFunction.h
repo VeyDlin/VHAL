@@ -71,8 +71,8 @@ namespace DemoLogDownload {
 		};
 
 
-		// What one IN transfer needs to be committed or rolled back: the region offset its bytes start at, how many region bytes it has, and
-		// how many header bytes it starts with (the stream header, or none).
+		// What one IN transfer needs to be committed or rolled back: the stream position its bytes start at, how many stream bytes it has, and
+		// how many of them are the stream header.
 		struct StagedIn {
 			uint32 start = 0;
 			uint32 bytes = 0;
@@ -88,18 +88,18 @@ namespace DemoLogDownload {
 		uint32 fillWritten = 0;
 		bool fillStarted = false;
 		bool fillAbortRequested = false;
-		// The stream: its length, the region offset past its last byte, the bytes the host has received, the next byte the main loop reads
-		// and the next byte the producer takes.
+		// The stream: the region offset it reads from, its region length, the bytes the host has received (region bytes only), and the stream
+		// positions of the next byte the main loop reads and the next byte the producer takes. A stream position counts the header first.
+		uint32 streamRegionOffset = 0;
 		uint32 streamLength = 0;
-		uint32 streamEnd = 0;
+		uint32 streamTotal = 0;
 		uint64 streamBytesSent = 0;
-		uint32 readAddress = 0;
-		uint32 consumeAddress = 0;
+		uint32 readPosition = 0;
+		uint32 consumePosition = 0;
 		// Changes whenever the stream is restarted or rolled back. A read that began before a change is discarded.
 		uint32 generation = 0;
-		// The stream header: built at StartRead, and sent with the first IN transfer. headerPending stays set until a transfer carrying it commits.
+		// The stream header: built at StartRead. The first stage carries it, so every IN transfer after it is whole packets.
 		std::array<uint8, LogDownloadProtocol::StreamHeaderBytes> header{};
-		bool headerPending = false;
 		// The format's erase progress: the erase units erased so far, and the total of the region. The erased count is the block view's.
 		uint32 eraseUnitsDone = 0;
 		uint32 eraseUnitsTotal = regionBytes / eraseUnitBytes;
@@ -187,31 +187,42 @@ namespace DemoLogDownload {
 		}
 
 
-		// Reads one stage of the stream from the flash into the free stage, when a stream runs and a stage is free. Main loop only. Returns true
-		// when a read ran; status is the result of that read. A failed read ends the stream in Error.
+		// Reads one stage of the stream into the free stage, when a stream runs and a stage is free. Main loop only. The stream is the header and
+		// then the region bytes, packed with no gap, so every stage but the last holds flashStageBytes stream bytes: a multiple of the packet
+		// size. The first stage holds the header and flashStageBytes minus its length of region bytes. Returns true when a read ran; status is
+		// the result of that read. A failed read ends the stream in Error.
 		bool ReadStage(ResultStatus& status) {
 			status = ResultStatus::ok;
 			System::CriticalSection(true);
 			uint8 index = loadStage;
-			if (state != LogDownloadProtocol::State::Streaming || stages[index].state != StageState::Free || readAddress >= streamEnd) {
+			if (state != LogDownloadProtocol::State::Streaming || stages[index].state != StageState::Free || readPosition >= streamTotal) {
 				System::CriticalSection(false);
 				return false;
 			}
 
 			stages[index].state = StageState::Loading;
 			uint32 generationAtStart = generation;
-			uint32 address = readAddress;
-			uint32 length = std::min(flashStageBytes, streamEnd - address);
+			uint32 position = readPosition;
+			uint32 length = std::min(flashStageBytes, streamTotal - position);
+			uint32 regionOffset = streamRegionOffset;
 			System::CriticalSection(false);
 
-			ResultStatus readStatus = rawFlash.Read(RawFlashAddress{ address, 0U }, std::span<uint8>(stages[index].bytes.data(), length));
+			LogDownloadProtocol::StreamPiece piece = LogDownloadProtocol::GetStreamPiece(regionOffset, position, length);
+			for (size_t offset = 0; offset < piece.headerBytes; offset++) {
+				stages[index].bytes[offset] = header[position + offset];
+			}
+
+			ResultStatus readStatus = ResultStatus::ok;
+			if (piece.flashBytes > 0) {
+				readStatus = rawFlash.Read(RawFlashAddress{ piece.flashAddress, 0U }, std::span<uint8>(stages[index].bytes.data() + piece.headerBytes, piece.flashBytes));
+			}
 
 			System::CriticalSection(true);
 			if (readStatus == ResultStatus::ok && generationAtStart == generation && state == LogDownloadProtocol::State::Streaming) {
 				stages[index].validBytes = length;
 				stages[index].readOffset = 0;
 				stages[index].state = StageState::Ready;
-				readAddress = address + length;
+				readPosition = position + length;
 				loadStage = static_cast<uint8>((index + 1U) % flashStageCount);
 			}
 			else {
@@ -344,40 +355,34 @@ namespace DemoLogDownload {
 			}
 
 			uint32 generationAtStart = generation;
-			uint32 start = consumeAddress;
+			uint32 start = consumePosition;
 			uint32 offset = stages[index].readOffset;
 			uint32 available = stages[index].validBytes - offset;
-			bool withHeader = headerPending;
 			System::CriticalSection(false);
 
-			// The header leads the first transfer of the stream, and the region bytes fill the rest of the packets. A transfer with no region
-			// bytes is not sent: the header is never sent alone.
-			size_t headerBytes = withHeader ? LogDownloadProtocol::StreamHeaderBytes : 0;
-			size_t room = packets.size() > headerBytes ? packets.size() - headerBytes : 0;
-			size_t count = std::min(room, static_cast<size_t>(available));
+			// Whole packets: the stages are whole packets (except the last of the stream), and the transfer takes as many of them as fit.
+			size_t count = std::min(packets.size(), static_cast<size_t>(available));
 			if (count == 0) {
 				return 0;
 			}
 
-			for (size_t position = 0; position < headerBytes; position++) {
-				packets[position] = header[position];
+			for (size_t position = 0; position < count; position++) {
+				packets[position] = stages[index].bytes[offset + position];
 			}
 
-			for (size_t position = 0; position < count; position++) {
-				packets[headerBytes + position] = stages[index].bytes[offset + position];
+			// The header bytes of this transfer: the first of the stream, when it starts inside the header.
+			size_t headerCount = start < LogDownloadProtocol::StreamHeaderBytes ? LogDownloadProtocol::StreamHeaderBytes - start : 0;
+			if (headerCount > count) {
+				headerCount = count;
 			}
 
 			System::CriticalSection(true);
 			size_t taken = 0;
 			if (generationAtStart == generation && stages[index].state == StageState::Ready && stages[index].readOffset == offset) {
 				taken = count;
-				PushStaged(StagedIn{ start, static_cast<uint32>(count), static_cast<uint32>(headerBytes) });
-				if (withHeader) {
-					headerPending = false;
-				}
-
+				PushStaged(StagedIn{ start, static_cast<uint32>(count), static_cast<uint32>(headerCount) });
 				stages[index].readOffset += static_cast<uint32>(count);
-				consumeAddress = start + static_cast<uint32>(count);
+				consumePosition = start + static_cast<uint32>(count);
 				if (stages[index].readOffset == stages[index].validBytes) {
 					stages[index].state = StageState::Free;
 					consumeStage = static_cast<uint8>((index + 1U) % flashStageCount);
@@ -395,7 +400,7 @@ namespace DemoLogDownload {
 			System::CriticalSection(true);
 			if (stagedCount > 0) {
 				StagedIn completed = PopStaged();
-				streamBytesSent += completed.bytes;
+				streamBytesSent += completed.bytes - completed.headerBytes;
 				if (state == LogDownloadProtocol::State::Streaming && streamBytesSent >= streamLength) {
 					state = LogDownloadProtocol::State::Idle;
 				}
@@ -410,15 +415,11 @@ namespace DemoLogDownload {
 		void RollbackIn() override {
 			System::CriticalSection(true);
 			if (stagedCount > 0) {
-				consumeAddress = staged[0].start;
-				// The oldest transfer is the stream's first when it carries the header, so the header goes out again with the next transfer.
-				if (staged[0].headerBytes > 0) {
-					headerPending = true;
-				}
+				consumePosition = staged[0].start;
 			}
 
 			stagedCount = 0;
-			ResetStagesLocked(consumeAddress);
+			ResetStagesLocked(consumePosition);
 			System::CriticalSection(false);
 		}
 
@@ -494,12 +495,12 @@ namespace DemoLogDownload {
 			PutLittleEndian(header, LogDownloadProtocol::StreamHeaderLayout::length, length, 4);
 			state = LogDownloadProtocol::State::Streaming;
 			errorStatus = ResultStatus::ok;
+			streamRegionOffset = offset;
 			streamLength = length;
-			streamEnd = offset + length;
+			streamTotal = LogDownloadProtocol::StreamHeaderBytes + length;
 			streamBytesSent = 0;
 			stagedCount = 0;
-			headerPending = true;
-			ResetStagesLocked(offset);
+			ResetStagesLocked(0U);
 			System::CriticalSection(false);
 			return ResultStatus::ok;
 		}
@@ -520,9 +521,7 @@ namespace DemoLogDownload {
 			else if (state == LogDownloadProtocol::State::Streaming) {
 				state = LogDownloadProtocol::State::Idle;
 				stagedCount = 0;
-				headerPending = false;
-				generation++;
-				ResetStagesLocked(consumeAddress);
+				ResetStagesLocked(consumePosition);
 			}
 			else if (state == LogDownloadProtocol::State::Error) {
 				state = LogDownloadProtocol::State::Idle;
@@ -538,16 +537,14 @@ namespace DemoLogDownload {
 			state = LogDownloadProtocol::State::Error;
 			errorStatus = status;
 			stagedCount = 0;
-			headerPending = false;
-			generation++;
-			ResetStagesLocked(consumeAddress);
+			ResetStagesLocked(consumePosition);
 		}
 
 
-		// Frees both stages and starts the stream at address. The caller holds the critical section.
-		void ResetStagesLocked(uint32 address) {
-			consumeAddress = address;
-			readAddress = address;
+		// Frees both stages and starts the stream at the stream position. The caller holds the critical section.
+		void ResetStagesLocked(uint32 position) {
+			consumePosition = position;
+			readPosition = position;
 			for (uint8 index = 0; index < flashStageCount; index++) {
 				stages[index].state = StageState::Free;
 				stages[index].readOffset = 0;

@@ -183,6 +183,41 @@ void TestFindsHeaderSplitAcrossFeeds() {
 }
 
 
+// The device's stages of a stream that starts at a region offset other than zero, with a length that is not a multiple of 64. The first
+// stage holds the header and the region bytes after it; every stage but the last is a whole number of packets; the flash reads follow each
+// other with no gap and cover the region exactly.
+void TestStagePiecesCoverTheStream() {
+	constexpr std::uint32_t stageRegionOffset = 0x00012340U;
+	constexpr std::uint32_t stageRegionLength = 20000U;
+	constexpr std::size_t stageBytes = 8192U;
+	constexpr std::size_t packetBytes = 64U;
+	const std::size_t streamTotal = headerBytes + stageRegionLength;
+
+	std::size_t position = 0;
+	std::size_t stageCount = 0;
+	std::size_t flashBytesSum = 0;
+	std::uint32_t expectedAddress = stageRegionOffset;
+	while (position < streamTotal) {
+		const std::size_t length = (streamTotal - position) < stageBytes ? (streamTotal - position) : stageBytes;
+		const LogDownloadProtocol::StreamPiece piece = LogDownloadProtocol::GetStreamPiece(stageRegionOffset, position, length);
+		RL_EQ(piece.headerBytes + piece.flashBytes, length);
+		RL_EQ(piece.headerBytes, position == 0 ? headerBytes : static_cast<std::size_t>(0U));
+		RL_EQ(piece.flashAddress, expectedAddress);
+		if (position + length < streamTotal) {
+			RL_EQ(length % packetBytes, static_cast<std::size_t>(0U));
+		}
+
+		expectedAddress += static_cast<std::uint32_t>(piece.flashBytes);
+		flashBytesSum += piece.flashBytes;
+		position += length;
+		stageCount++;
+	}
+
+	RL_EQ(stageCount, static_cast<std::size_t>(3U));
+	RL_EQ(flashBytesSum, static_cast<std::size_t>(stageRegionLength));
+}
+
+
 }
 
 
@@ -192,6 +227,7 @@ int main() {
 	TestFailsAfterTooManyStaleBytes();
 	TestAcceptsStaleBytesBelowLimit();
 	TestFindsHeaderSplitAcrossFeeds();
+	TestStagePiecesCoverTheStream();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestLogDownloadStream: %d check(s) failed\n", failureCount);
