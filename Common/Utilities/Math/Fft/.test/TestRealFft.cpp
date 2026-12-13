@@ -28,7 +28,7 @@ constexpr uint64 noiseSeed = 0x9E3779B97F4A7C15ull;
 
 void Fail(int line, const char* what, double value, double bound) {
 	failureCount++;
-	std::fprintf(stderr, "TestRealFFT.cpp:%d: %s %.6g, bound %.6g\n", line, what, value, bound);
+	std::fprintf(stderr, "TestRealFft.cpp:%d: %s %.6g, bound %.6g\n", line, what, value, bound);
 }
 
 
@@ -458,9 +458,9 @@ int main() {
 	CheckSilence<iq24, 1024>("iq24");
 
 	if (failureCount != 0) {
-		std::fprintf(stderr, "TestRealFFT: %d failure(s)\n", failureCount);
+		std::fprintf(stderr, "TestRealFft: %d failure(s)\n", failureCount);
 		return 1;
 	}
-	std::printf("TestRealFFT: all checks passed\n");
+	std::printf("TestRealFft: all checks passed\n");
 	return 0;
 }

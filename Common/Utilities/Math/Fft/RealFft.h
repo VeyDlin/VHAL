@@ -240,9 +240,9 @@ struct RectangularWindow {
 // the packed work array, so a transform allocates nothing and needs no library.
 template <uint32 Size, typename Number = float, typename Window = HannWindow>
 class RealFft {
-	static_assert(Size >= 4 && (Size & (Size - 1)) == 0, "RealFFT: Size must be a power of two, at least 4");
-	static_assert(Size <= 131072, "RealFFT: Size must be at most 2^17 for the 16-bit bit-reversal table");
-	static_assert(std::is_floating_point_v<Number> || IQType<Number>, "RealFFT: Number must be float, double or IQ<Q>");
+	static_assert(Size >= 4 && (Size & (Size - 1)) == 0, "RealFft: Size must be a power of two, at least 4");
+	static_assert(Size <= 131072, "RealFft: Size must be at most 2^17 for the 16-bit bit-reversal table");
+	static_assert(std::is_floating_point_v<Number> || IQType<Number>, "RealFft: Number must be float, double or IQ<Q>");
 
 public:
 	static constexpr uint32 size = Size;
@@ -260,8 +260,8 @@ private:
 	static constexpr uint32 halfSize = Size / 2;
 	// The IQ amplitude factor with 30 fraction bits, as an integer for the 64-bit scaling in Amplitude.
 	static constexpr uint64 amplitudeQ30 = IQType<Number> ? static_cast<uint64>(amplitudeScale * FftDetail::twoPowerThirty + 0.5) : 0;
-	static_assert(!IQType<Number> || amplitudeScale <= 2.0, "RealFFT: an IQ amplitude factor above 2 needs a wider product");
-	static_assert(FftDetail::SpectrumFits<Number>(), "RealFFT: IQ needs Q <= 29 to hold a spectrum bin of 2");
+	static_assert(!IQType<Number> || amplitudeScale <= 2.0, "RealFft: an IQ amplitude factor above 2 needs a wider product");
+	static_assert(FftDetail::SpectrumFits<Number>(), "RealFft: IQ needs Q <= 29 to hold a spectrum bin of 2");
 
 	Complex<Number> work[halfSize] = {};
 

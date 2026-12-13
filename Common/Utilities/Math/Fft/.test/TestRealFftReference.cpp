@@ -200,5 +200,5 @@ int main() {
 	CheckHalfBinScalloping();
 	CheckParseval();
 	CheckSmallSizeMatchesNaiveDft();
-	return VhalCheck::Finish("TestRealFFTReference");
+	return VhalCheck::Finish("TestRealFftReference");
 }
