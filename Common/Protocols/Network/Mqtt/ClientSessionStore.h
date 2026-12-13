@@ -130,4 +130,12 @@ concept ClientSessionStore = requires(S& store, const S& view, const OutboundEnt
 });
 
 
+// A store that an MQTT 5.0 client can use: a ClientSessionStore with AddOutboundWithProperties too. The 3.1.1 client never calls that member, so
+// a store written for 3.1.1 still satisfies ClientSessionStore; ClientBuilder::Check refuses it for Version5() with a message.
+template <typename S>
+concept ClientSessionStoreVersion5 = ClientSessionStore<S> && requires(S& store, const OutboundEntry& entry, std::span<const uint8> block) {
+	{ store.AddOutboundWithProperties(entry, block) } -> std::same_as<ResultStatus>;
+};
+
+
 }
