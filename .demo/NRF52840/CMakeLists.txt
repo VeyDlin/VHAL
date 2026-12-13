@@ -177,3 +177,27 @@ target_compile_definitions(NRF52840RingStoreDownload PRIVATE
 target_link_options(NRF52840RingStoreDownload PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840RingStoreDownload PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- UART and I2C self-test ---
+# The board self-test of the nRF52840 UART (UARTE0, single-wire loopback on one pin) and I2C (TWIM0 master, TWIS1 slave, jumpered pins).
+# Its pins are the constant block at the top of DemoUartI2cTest.cpp, which the board's wiring confirms before the first run. The image is
+# NRF52840UartI2cTest.elf, .hex and .bin in the build folder.
+vhal_target(NRF52840UartI2cTest
+    SOURCES
+        main.cpp
+        Bsp
+        Application/Application.cpp
+        Application/DemoUartI2cTest
+    INCLUDES
+        Bsp
+        Application
+)
+
+# VHAL_UART_I2C_TEST selects the self-test in Application.cpp.
+target_compile_definitions(NRF52840UartI2cTest PRIVATE
+    VHAL_UART_I2C_TEST
+)
+
+target_link_options(NRF52840UartI2cTest PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840UartI2cTest PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)

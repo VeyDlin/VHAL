@@ -5,6 +5,8 @@
 #include <DemoRingStore/DemoRingStore.h>
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 #include <DemoRingStoreDownload/DemoRingStoreDownload.h>
+#elif defined(VHAL_UART_I2C_TEST)
+#include <DemoUartI2cTest/DemoUartI2cTest.h>
 #else
 #include <DemoNor/DemoNor.h>
 #endif
@@ -26,6 +28,9 @@ void Application::Init() {
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 	// The ring store download runs until the board is reset.
 	DemoRingStoreDownload::Run();
+#elif defined(VHAL_UART_I2C_TEST)
+	// The UART and I2C self-test runs once, and then the board idles.
+	DemoUartI2cTest::Run();
 #else
 	DemoNor::Run();
 #endif
