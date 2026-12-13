@@ -9,8 +9,8 @@
 #include "DeviceSelection.h"
 #include "UsbBackend.h"
 
-// The name usbbench gives its device in messages.
-inline constexpr const char* BenchDeviceName = "Benchmark device";
+// The name usbbench gives its device in messages: "<count> benchmark device(s) could not be read", "benchmark 0000:0000 ... not attached".
+inline constexpr const char* BenchDeviceName = "benchmark";
 
 
 // The identity of the benchmark device, from BenchProtocol.

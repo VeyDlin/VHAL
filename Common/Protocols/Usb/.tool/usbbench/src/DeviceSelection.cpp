@@ -136,9 +136,10 @@ std::string OpenFailureText(const OpenFailures& failures, const UsbDeviceIdentit
 		std::string text;
 		AppendFormat(
 			text,
-			"cannot tell whether serial '%s' is attached: %u benchmark device(s) could not be read (%s)",
+			"cannot tell whether serial '%s' is attached: %u %s device(s) could not be read (%s)",
 			failures.serial.c_str(),
 			static_cast<unsigned int>(failures.unreadable),
+			identity.deviceName,
 			failures.readError.c_str());
 		return text;
 	}
