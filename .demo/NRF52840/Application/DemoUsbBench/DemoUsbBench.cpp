@@ -3,8 +3,8 @@
 #include <DemoUsbBench/Flash/BenchFlash.h>
 #include <DemoUsbBench/Function/BenchFunction.h>
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>
-#include <Drivers/Memory/NOR/IC/W25Q128JV.h>
-#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/Nor/IC/W25Q128JV.h>
+#include <Drivers/Memory/Nor/SpiNor.h>
 #include <Protocols/Rtt/RttChannel.h>
 #include <Protocols/USB/Descriptor/UsbSerialNumber.h>
 #include <Protocols/USB/Device/UsbDevice.h>

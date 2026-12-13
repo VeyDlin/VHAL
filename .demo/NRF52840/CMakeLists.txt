@@ -93,3 +93,53 @@ target_compile_definitions(NRF52840UsbBench PRIVATE
 target_link_options(NRF52840UsbBench PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840UsbBench PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- Record log write-rate target ---
+# The options of the record log target. The SPI clock of the flash: 8, 16 or 32 MHz (32 is the default, verified on this board). The
+# erase unit of the log: 4 KB sectors of the part, or 64 KB blocks through SpiNorBlockView. The region of the log and its start in bytes.
+set(VHAL_LOG_SPIM_MHZ 32 CACHE STRING "SPIM3 clock of the record log target in MHz: 8, 16 or 32")
+set_property(CACHE VHAL_LOG_SPIM_MHZ PROPERTY STRINGS 8 16 32)
+if(NOT VHAL_LOG_SPIM_MHZ MATCHES "^(8|16|32)$")
+    message(FATAL_ERROR "VHAL_LOG_SPIM_MHZ=${VHAL_LOG_SPIM_MHZ} is not a clock. Choose 8, 16 or 32")
+endif()
+
+set(VHAL_LOG_ERASE_KB 64 CACHE STRING "Erase unit of the record log in KB: 4 (a sector of the part) or 64 (a block through SpiNorBlockView)")
+set_property(CACHE VHAL_LOG_ERASE_KB PROPERTY STRINGS 4 64)
+if(NOT VHAL_LOG_ERASE_KB MATCHES "^(4|64)$")
+    message(FATAL_ERROR "VHAL_LOG_ERASE_KB=${VHAL_LOG_ERASE_KB} is not an erase unit. Choose 4 or 64")
+endif()
+
+set(VHAL_LOG_REGION_KB 1024 CACHE STRING "Size of the record log region in KB, a whole number of erase units")
+if(NOT VHAL_LOG_REGION_KB MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "VHAL_LOG_REGION_KB=${VHAL_LOG_REGION_KB} is not a number of KB")
+endif()
+
+set(VHAL_LOG_REGION_START 0x000000 CACHE STRING "Start of the record log region in bytes (decimal or 0x hex), a multiple of the erase unit")
+if(NOT VHAL_LOG_REGION_START MATCHES "^(0x[0-9A-Fa-f]+|[0-9]+)$")
+    message(FATAL_ERROR "VHAL_LOG_REGION_START=${VHAL_LOG_REGION_START} is not a byte address")
+endif()
+
+# The record log target: a bulk write-rate run over the flash, through RecordLog. It shares the BSP with the NOR test, and its main loop
+# is in the application folder. The image is NRF52840RecordLog.elf, .hex and .bin in the build folder.
+vhal_target(NRF52840RecordLog
+    SOURCES
+        main.cpp
+        Bsp
+        Application/DemoRecordLog
+    INCLUDES
+        Bsp
+        Application
+)
+
+# VHAL_RECORD_LOG selects the record log in main.cpp. The options above are the macros of the demo.
+target_compile_definitions(NRF52840RecordLog PRIVATE
+    VHAL_RECORD_LOG
+    VHAL_LOG_SPIM_MHZ=${VHAL_LOG_SPIM_MHZ}
+    VHAL_LOG_ERASE_KB=${VHAL_LOG_ERASE_KB}
+    VHAL_LOG_REGION_KB=${VHAL_LOG_REGION_KB}
+    VHAL_LOG_REGION_START=${VHAL_LOG_REGION_START}
+)
+
+target_link_options(NRF52840RecordLog PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840RecordLog PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)

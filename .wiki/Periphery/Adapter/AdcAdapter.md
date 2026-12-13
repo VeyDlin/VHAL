@@ -1,4 +1,4 @@
-# ADCAdapter
+# AdcAdapter
 
 Abstract adapter for ADC (Analog-to-Digital Converter) peripherals. Supports multi-channel scanning, regular and injected conversion groups, configurable resolution, DMA integration, and interrupt-driven conversion.
 

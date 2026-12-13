@@ -1,4 +1,4 @@
-# FLASHAdapter
+# FlashAdapter
 
 Abstract adapter for internal flash memory. Provides read, write, erase operations and read protection management for the MCU's embedded flash.
 

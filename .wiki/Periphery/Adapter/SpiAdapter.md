@@ -1,4 +1,4 @@
-# SPIAdapter
+# SpiAdapter
 
 Abstract adapter for SPI peripherals. Supports master/slave mode, configurable clock polarity/phase, automatic chip select management, and full-duplex synchronous and asynchronous transfers.
 

@@ -1,6 +1,6 @@
 # I2cAdapterF1
 
-The [I2C adapter](../../../I2CAdapter.md) on the STM32F1 I2C1 and I2C2 peripherals (I2C v1, RM0008 chapter 26), master mode.
+The [I2C adapter](../../../I2cAdapter.md) on the STM32F1 I2C1 and I2C2 peripherals (I2C v1, RM0008 chapter 26), master mode.
 
 Header: `#include <Adapter/Port/STM32/F1/I2cAdapterF1.h>`
 

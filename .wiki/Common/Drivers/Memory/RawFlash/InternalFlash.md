@@ -42,7 +42,7 @@ Before `Init` the geometry is all defaults, and every operation returns `noInit`
 
 ## Adapter
 
-An adapter type must provide `SetParameters`, `Unlock`, `Lock`, `Read(const uint8*, std::span<uint8>)`, `WriteData`, `StartSectorErase`, `WaitOperation`, `IsOperationBusy`, `GetSectorNumber`, `GetSectorStart`, `GetSectorSize`, `GetEraseTimeoutMs`, `GetProgramUnitBytes()`, `GetParameters()`, `NoSector` and `ProgramOnce`. See [FLASHAdapter](../../../../Periphery/Adapter/FlashAdapter.md).
+An adapter type must provide `SetParameters`, `Unlock`, `Lock`, `Read(const uint8*, std::span<uint8>)`, `WriteData`, `StartSectorErase`, `WaitOperation`, `IsOperationBusy`, `GetSectorNumber`, `GetSectorStart`, `GetSectorSize`, `GetEraseTimeoutMs`, `GetProgramUnitBytes()`, `GetParameters()`, `NoSector` and `ProgramOnce`. See [FlashAdapter](../../../../Periphery/Adapter/FlashAdapter.md).
 
 ## Example
 

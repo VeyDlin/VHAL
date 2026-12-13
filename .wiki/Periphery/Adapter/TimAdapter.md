@@ -1,4 +1,4 @@
-# TIMAdapter
+# TimAdapter
 
 Abstract adapter for hardware timer peripherals. Supports output compare (PWM), input capture, encoder, and break/dead-time modes with up to 8 channels. Provides flexible clock division, prescaler, and period configuration.
 

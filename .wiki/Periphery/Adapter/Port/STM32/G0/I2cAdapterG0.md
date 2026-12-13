@@ -1,6 +1,6 @@
 # I2cAdapterG0
 
-The [I2C adapter](../../../I2CAdapter.md) of the STM32G0, the I2C v2 peripheral (RM0444, the I2C section). The register code is in `Periphery/Adapter/Port/STM32/G0/I2cAdapterG0.h`, with the timing in `G0/I2cTimingG0.h`. The family constant is the analog filter delay tAF of the part: 50 ns to 260 ns (STM32G071 datasheet).
+The [I2C adapter](../../../I2cAdapter.md) of the STM32G0, the I2C v2 peripheral (RM0444, the I2C section). The register code is in `Periphery/Adapter/Port/STM32/G0/I2cAdapterG0.h`, with the timing in `G0/I2cTimingG0.h`. The family constant is the analog filter delay tAF of the part: 50 ns to 260 ns (STM32G071 datasheet).
 
 Header: `#include <Adapter/Port/STM32/G0/I2cAdapterG0.h>`
 

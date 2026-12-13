@@ -1,6 +1,6 @@
 # AdcAdapterG0
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32G0 ADC1. With `#define VHAL_STM32_G0_DMA` the adapter is `AdcAdapter<ADC_TypeDef, ADma>`, so the DMA is the `DmaAdapterG0` attached with `SetDma()`. Without that define the adapter is `AdcAdapter<ADC_TypeDef>`: it has no `SetDma()` and no DMA code, and the reads still clear the ADC's DMA request bits, as before.
+The [ADC adapter](../../../AdcAdapter.md) on the STM32G0 ADC1. With `#define VHAL_STM32_G0_DMA` the adapter is `AdcAdapter<ADC_TypeDef, ADma>`, so the DMA is the `DmaAdapterG0` attached with `SetDma()`. Without that define the adapter is `AdcAdapter<ADC_TypeDef>`: it has no `SetDma()` and no DMA code, and the reads still clear the ADC's DMA request bits, as before.
 
 Header: `#include <Adapter/Port/STM32/G0/AdcAdapterG0.h>`
 

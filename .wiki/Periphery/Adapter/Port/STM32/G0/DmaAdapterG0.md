@@ -1,6 +1,6 @@
 # DmaAdapterG0
 
-The [DMA adapter](../../../DMAAdapter.md) on the STM32G0 DMA1 controller. Each channel is one `DmaAdapterG0` object. The request comes from the DMAMUX (`LL_DMA_SetPeriphRequest`), so the request names in `DmaAdapterG0::Peripheral` select the peripheral.
+The [DMA adapter](../../../DmaAdapter.md) on the STM32G0 DMA1 controller. Each channel is one `DmaAdapterG0` object. The request comes from the DMAMUX (`LL_DMA_SetPeriphRequest`), so the request names in `DmaAdapterG0::Peripheral` select the peripheral.
 
 Header: `#include <Adapter/Port/STM32/G0/DmaAdapterG0.h>`
 

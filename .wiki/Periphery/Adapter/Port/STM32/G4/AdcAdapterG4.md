@@ -1,6 +1,6 @@
 # AdcAdapterG4
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32G4 ADC instances. With `#define VHAL_STM32_G4_DMA` the adapter is `AdcAdapter<ADC_TypeDef, ADma>`, so a DMA can serve the regular group. Without that define it is `AdcAdapter<ADC_TypeDef>`: it has no `SetDma()` and no DMA code, and the reads still clear the ADC's DMA request bits. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts, or on the DMA's transfer complete when a DMA is set. The DMA path is described in the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
+The [ADC adapter](../../../AdcAdapter.md) on the STM32G4 ADC instances. With `#define VHAL_STM32_G4_DMA` the adapter is `AdcAdapter<ADC_TypeDef, ADma>`, so a DMA can serve the regular group. Without that define it is `AdcAdapter<ADC_TypeDef>`: it has no `SetDma()` and no DMA code, and the reads still clear the ADC's DMA request bits. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts, or on the DMA's transfer complete when a DMA is set. The DMA path is described in the [G4 paragraph of the ADC adapter page](../../../AdcAdapter.md).
 
 Header: `#include <Adapter/Port/STM32/G4/AdcAdapterG4.h>`
 
@@ -92,7 +92,7 @@ An overrun calls `onError(Error::Overrun)` and does not end the read: the conver
 
 The configuration calls check the whole group before they store or write anything, so a `busy` leaves every register and the stored parameters as they were, the trigger passed to `ConfigInjectedGroup(parameters, group)` included.
 
-With a DMA set by `SetDma()`, `ReadByteArrayAsync()` runs `CheckDma()` first and refuses a DMA that does not serve the instance, or does not match the direction, address mode or width, with `invalidParameter`. The DMA's circular mode sets the ADC's request mode (RM0440 section 21.4.26). A synchronous read and an interrupt read clear the request first, stopping a running conversion if needed (RM0440 sections 21.4.17 and 21.7.4), and do not restore it afterwards. See the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
+With a DMA set by `SetDma()`, `ReadByteArrayAsync()` runs `CheckDma()` first and refuses a DMA that does not serve the instance, or does not match the direction, address mode or width, with `invalidParameter`. The DMA's circular mode sets the ADC's request mode (RM0440 section 21.4.26). A synchronous read and an interrupt read clear the request first, stopping a running conversion if needed (RM0440 sections 21.4.17 and 21.7.4), and do not restore it afterwards. See the [G4 paragraph of the ADC adapter page](../../../AdcAdapter.md).
 
 ## Deinitialization
 

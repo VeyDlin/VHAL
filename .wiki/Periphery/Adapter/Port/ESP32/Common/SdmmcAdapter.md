@@ -1,4 +1,4 @@
-# SDMMCAdapter
+# SdmmcAdapter
 
 An SD card on the ESP32 SDMMC host, as an `IBlockDevice`. The adapter wraps ESP-IDF's `sdmmc_host` (the slot) and `sdmmc_cmd` (the card probe and the sector transfers). The SD protocol is the driver's: the adapter sends no command itself.
 

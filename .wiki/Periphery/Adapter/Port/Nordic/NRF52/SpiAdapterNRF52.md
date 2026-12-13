@@ -1,6 +1,6 @@
 # SpiAdapterNRF52
 
-The [SPI adapter](../../../SPIAdapter.md) on the nRF52840 SPIM peripheral (SPI master with EasyDMA), blocking transfers.
+The [SPI adapter](../../../SpiAdapter.md) on the nRF52840 SPIM peripheral (SPI master with EasyDMA), blocking transfers.
 
 Header: `#include <Adapter/Port/Nordic/NRF52/SpiAdapterNRF52.h>`
 

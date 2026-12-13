@@ -4,7 +4,7 @@
 
 
 /*
-	auto stm32 = STM32(BSP::swc, BSP::swd);
+	auto stm32 = STM32(Bsp::swc, Bsp::swd);
 	stm32.Init();
 
 	auto dpIdCode = stm32.GetDebugPortIdCode();

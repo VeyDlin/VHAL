@@ -564,7 +564,7 @@ void Step(int32 rawEncoderValue) {
 
 ### 6. ACI Blocks
 
-#### ACIFluxEstimator — flux estimation
+#### AciFluxEstimator — flux estimation
 
 The flux angle is `Atan2` of [Trig.h](../Trig.md) for `float`, with the same 5e-7 rad bound as the observer above. `IQ` keeps its own `atan2`.
 
@@ -602,7 +602,7 @@ void Step(float idsS, float iqsS, float udsS, float uqsS) {
 }
 ```
 
-#### ACISpeedEstimator — speed estimation
+#### AciSpeedEstimator — speed estimation
 
 ```cpp
 #include <Utilities/Math/Foc/AciSpeedEstimator.h>

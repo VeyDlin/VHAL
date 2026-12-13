@@ -4,6 +4,8 @@ A log of fixed-size, time-stamped records on a raw flash region, in `Common/Util
 
 The log is tested on a host against a model of the W25Q16JV, through the SPI NOR driver. It needs a part whose program unit is at least 32 bytes and divides the erase unit, and whose rewrite rule is `clearBits`.
 
+For larger log sectors, a 32 KB or 64 KB erase unit, the log takes a `SpiNorBlockView` in place of the part: each sector is then one block erase of the part. See [SpiNorBlockView](../../../Drivers/Memory/Nor/SpiNorBlockView.md).
+
 ## Table of Contents
 
 - [Rules](#rules)
@@ -126,7 +128,7 @@ A flush of a partial page is a program of the bytes from the flush point. The ne
 
 ## Erase Ahead
 
-When a sector is opened, the header is programmed, and then the erase of the sector after it starts, if that sector is not blank. The erase runs while the head fills. The next program waits for the erase, as the part cannot program while it erases. A sector erase is 45 ms typical on a W25Q128JV, and a sector fills in about 1.1 s at 10 records a second, so the erase is done before the next sector opens.
+When a sector is opened, the header is programmed, and then the erase of the sector after it starts, if that sector is not blank. The erase runs while the head fills. The next program or read waits for the erase, as the part cannot program or read while it erases, and that wait is erase time (`eraseMs`). A sector erase is 45 ms typical on a W25Q128JV, and a sector fills in about 1.1 s at 10 records a second, so the erase is done before the next sector opens.
 
 `Poll(timeoutMs)` lets an application finish the erase in flight. It returns `timeout` while the erase runs, and `ok` once it has ended. `SetEraseAhead(false)` turns the erase ahead off: the erase then waits at the open of the sector it is for.
 
@@ -148,6 +150,8 @@ The erase ahead is the one place where records are dropped early. When the log i
 
 `Find(fromTime, cursor)` sets a cursor to the first record whose time is at or after `fromTime`. It is a binary search over the sectors by their first times, then over the slots of the sector. An empty log gives a cursor at the end.
 
+A cursor reads what `Append` has accepted, flushed or not. The head's slots that are still in the RAM page buffer (see [Write Path](#write-path)) are read from there, and the rest of each slot from the part. A slot that straddles the start of the buffer is read partly from each. `Find` and the cursor read the head the same way, and so does `ReadSectorRaw`. Mount reads the part only, because its buffer is empty.
+
 `Cursor::Next(record)` returns:
 
 - `ok` with the record, and moves past it;
@@ -162,11 +166,12 @@ The erase ahead is the one place where records are dropped early. When the log i
 
 The timing is compiled in with the third template argument, `withStatistics = true`. Then `SetClock(LogClock)` sets the clock, a function returning milliseconds (for example `System::GetMs`), and `Timing()` returns the time in:
 
-- `busyWaitMs`: the log's own waits for the part (`Flush`, `Poll` and the waits before a sector opens);
-- `programMs`, `eraseMs` and `readMs`: the calls, including the wait the driver makes before its command;
+- `busyWaitMs`: the log's waits for a program to end: `Flush`, and the wait for the page program of a sector open;
+- `eraseMs`: the erase calls, and every wait for an erase to end: the wait before a program or a read while an erase is in flight (once per erase), the wait for the erase when a sector opens (erase-ahead on or off), and `Poll`, which only waits while an erase is in flight;
+- `programMs` and `readMs`: the calls, including the wait the driver makes for a program to end before its command;
 - `checksumMs`: the record CRCs.
 
-Without the option, neither `SetClock` nor `Timing` compiles. The probes of [Size](#size) show the cost of the option.
+Without the option, neither `SetClock` nor `Timing` compiles, and the log makes no wait of its own for an erase: the driver's wait in each call does it, as it always did. The program, read and erase commands and their order are the same in both builds. The probes of [Size](#size) show the cost of the option.
 
 ## Limits
 
@@ -188,7 +193,8 @@ The tests are in `Common/Utilities/Database/RecordLog/.test/`, label `RecordLog`
 | `TestRecordLogFormat` | The header bytes against hand-written bytes and the reference CRC, the refusals of the header, the erased rule, the concept and the slot arithmetic |
 | `TestRecordLogWrite` | Append and read back, `Find` at, before, between and after the records, the decreasing-time refusal, the page split of a slot, the wrap-around with the dropped records counted, the raw sector reads, `Poll`, and `Format` |
 | `TestRecordLogRecovery` | `Mount` after a clean `Flush`; a power cut before each write command of a short run, and inside the program of each one; a torn slot; a damaged header |
-| `TestRecordLogTiming` | The timing of a small script by hand, and the erase-ahead overlap over 1 MB of records, paced and back to back |
+| `TestRecordLogPendingRead` | The cursor and `Find` read the head's records still in the page buffer: a slot straddling a page, a slot wholly in RAM, a run ending on a page boundary, each before and after `Flush`; a cursor continued after more appends |
+| `TestRecordLogTiming` | The timing of a small script by hand, the erase-ahead overlap over 1 MB of records, paced and back to back, and the erase wait of a wrapped log with the erase-ahead on and off |
 
 The power-cut sweep cuts the power before every write command of the script, and inside the program of each one at 3 byte counts. After each cut the log mounts, the records it reads are a prefix of the script that holds every record a `Flush` returned, and the log takes new records.
 
@@ -198,5 +204,5 @@ The power-cut sweep cuts the power before every write command of the script, and
 
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| Log, no statistics | 3916 | 404 | 4468 | 404 |
-| Log with statistics | 4264 | 452 | 4884 | 452 |
+| Log, no statistics | 3988 | 404 | 4540 | 404 |
+| Log with statistics | 4460 | 460 | 5112 | 460 |

@@ -1,6 +1,6 @@
 # AdcAdapterF4
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32F4 ADC. The regular group, the injected group and the analog watchdog 1 are supported; calibration is not.
+The [ADC adapter](../../../AdcAdapter.md) on the STM32F4 ADC. The regular group, the injected group and the analog watchdog 1 are supported; calibration is not.
 
 Header: `#include <Adapter/Port/STM32/F4/AdcAdapterF4.h>`
 
@@ -82,4 +82,4 @@ The BSP's `afterPeripheryDeinitialization` turns off the ADC clock and sets the 
 - Sampling event: `SetSamplingEvent()` returns `notSupported`. The F4 has no end-of-sampling flag or interrupt (RM0383 section 11.12.1 lists the ADC_SR bits, and Table 44 lists the interrupts). `AbortSampling()` does nothing.
 - Configuration-ready interrupt: `AbortConfigurationReady()` does nothing.
 
-The asynchronous read uses the DMA when one is set with `SetDma()`, and is interrupt-driven otherwise. The DMA path exists only with `#define VHAL_STM32_F4_DMA`; without it the adapter has no `SetDma()` override and no DMA code. The DMA rules are in [ADCAdapter](../../../ADCAdapter.md).
+The asynchronous read uses the DMA when one is set with `SetDma()`, and is interrupt-driven otherwise. The DMA path exists only with `#define VHAL_STM32_F4_DMA`; without it the adapter has no `SetDma()` override and no DMA code. The DMA rules are in [AdcAdapter](../../../AdcAdapter.md).

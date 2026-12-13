@@ -1,6 +1,6 @@
 # UartAdapterF1
 
-The [UART adapter](../../../UARTAdapter.md) on the STM32F1 USART1, USART2 and USART3, in asynchronous mode.
+The [UART adapter](../../../UartAdapter.md) on the STM32F1 USART1, USART2 and USART3, in asynchronous mode.
 
 Header: `#include <Adapter/Port/STM32/F1/UartAdapterF1.h>`
 

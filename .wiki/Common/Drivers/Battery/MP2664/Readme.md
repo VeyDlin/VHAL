@@ -8,7 +8,7 @@ uses VHAL's `Result` and `ResultStatus`.
 ## API
 
 ```cpp
-MP2664 charger(bus);                              // bus is an AI2C the caller has already configured
+MP2664 charger(bus);                              // bus is an AI2c the caller has already configured
 Result<MP2664::Status> status = charger.ReadStatus();
 charger.SetChargingEnabled(true);                 // clears or sets the charge-disable bit
 charger.SetInputCurrentLimitMa(455);              // one of the 8 supported values

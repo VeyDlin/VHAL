@@ -1,6 +1,6 @@
 # TimAdapterF4
 
-The [TIM adapter](../../../TIMAdapter.md) on the STM32F4 timers: general purpose TIM2 to TIM5, TIM9 to TIM14, and the advanced timers TIM1 and TIM8 where the chip has them.
+The [TIM adapter](../../../TimAdapter.md) on the STM32F4 timers: general purpose TIM2 to TIM5, TIM9 to TIM14, and the advanced timers TIM1 and TIM8 where the chip has them.
 
 Header: `#include <Adapter/Port/STM32/F4/TimAdapterF4.h>`
 

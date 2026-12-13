@@ -1,6 +1,6 @@
 # SpiAdapterF1
 
-The [SPI adapter](../../../SPIAdapter.md) on the STM32F1 SPI1, SPI2 and SPI3 peripherals (SPI v1), master or slave, 8-bit frames.
+The [SPI adapter](../../../SpiAdapter.md) on the STM32F1 SPI1, SPI2 and SPI3 peripherals (SPI v1), master or slave, 8-bit frames.
 
 Header: `#include <Adapter/Port/STM32/F1/SpiAdapterF1.h>`
 

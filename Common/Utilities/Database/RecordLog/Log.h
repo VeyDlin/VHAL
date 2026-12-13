@@ -39,10 +39,11 @@ struct LogCounts {
 
 // The time spent in each kind of call, in the clock's milliseconds. Kept only when the log is built with statistics.
 struct LogTiming {
-	uint64 busyWaitMs = 0;          // In the log's own waits for the part: Flush, Poll and the waits before a sector is used.
-	uint64 programMs = 0;           // In the program calls, including a wait the driver makes before its command.
-	uint64 eraseMs = 0;             // In the erase calls, the same way.
-	uint64 readMs = 0;              // In the read calls, including a wait the driver makes for busy before its command.
+	uint64 busyWaitMs = 0;          // In the log's waits for a program to end: Flush, and the wait for a program in a sector open.
+	uint64 programMs = 0;           // In the program calls, including a wait the driver makes for a program to end before its command.
+	uint64 eraseMs = 0;             // In the erase calls, and in every wait for an erase to end: the wait before a program or a read
+	                                // while an erase is in flight, the wait for an erase when a sector opens, and Poll.
+	uint64 readMs = 0;              // In the read calls, including a wait the driver makes for a program to end before its command.
 	uint64 checksumMs = 0;          // In the record CRCs.
 };
 
@@ -62,6 +63,7 @@ struct NoTimingState {
 struct TimingState {
 	LogClock clock = nullptr;
 	LogTiming totals;
+	bool eraseWaited = false;      // The erase in flight has ended and the log waited for it: a wait now is not for the erase.
 };
 
 
@@ -324,6 +326,13 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		if constexpr (withStatistics) {
+			ResultStatus waitStatus = WaitForErase();
+			if (waitStatus != ResultStatus::ok) {
+				return waitStatus;
+			}
+		}
+
 		ResultStatus status = ProgramBuffer();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -443,7 +452,7 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
-		return ReadBytes(AddressOf(IndexOfSequence(TailSequence() + sequenceIndex), 0), sector);
+		return ReadSectorBytes(IndexOfSequence(TailSequence() + sequenceIndex), 0, sector);
 	}
 
 
@@ -549,11 +558,38 @@ private:
 
 
 	ResultStatus ReadSlot(uint32 index, uint32 slot, std::span<uint8> bytes) {
-		return ReadBytes(AddressOf(index, sectorHeaderBytes + slot * slotBytes), bytes);
+		return ReadSectorBytes(index, sectorHeaderBytes + slot * slotBytes, bytes);
+	}
+
+
+	// Reads bytes of a sector at an offset, as the log has them: the part's bytes, with the head's bytes that are still in the page
+	// buffer laid over them. Append has accepted those, and they are on the part only after the page is programmed.
+	ResultStatus ReadSectorBytes(uint32 index, uint32 offset, std::span<uint8> bytes) {
+		ResultStatus status = ReadBytes(AddressOf(index, offset), bytes);
+		if (status != ResultStatus::ok || bufferFill == 0 || index != headIndex) {
+			return status;
+		}
+
+		uint32 length = static_cast<uint32>(bytes.size());
+		uint32 begin = offset > bufferOffset ? offset : bufferOffset;
+		uint32 bufferEnd = bufferOffset + bufferFill;
+		uint32 end = offset + length < bufferEnd ? offset + length : bufferEnd;
+		if (begin < end) {
+			std::memcpy(bytes.data() + (begin - offset), pageBuffer.data() + (begin - bufferOffset), end - begin);
+		}
+
+		return ResultStatus::ok;
 	}
 
 
 	ResultStatus ReadBytes(RawFlashAddress address, std::span<uint8> bytes) {
+		if constexpr (withStatistics) {
+			ResultStatus waitStatus = WaitForErase();
+			if (waitStatus != ResultStatus::ok) {
+				return waitStatus;
+			}
+		}
+
 		uint64 startMs = TimingStart();
 		ResultStatus status = flash.Read(address, bytes);
 		TimingEnd(TimedOperation::read, startMs);
@@ -604,12 +640,41 @@ private:
 	ResultStatus WaitBusy(uint32 timeoutMs) {
 		uint64 startMs = TimingStart();
 		ResultStatus status = flash.WaitReady(timeoutMs);
-		TimingEnd(TimedOperation::busyWait, startMs);
+		if constexpr (withStatistics) {
+			TimingEnd(eraseInFlight && !timingState.eraseWaited ? TimedOperation::erase : TimedOperation::busyWait, startMs);
+		}
+		else {
+			TimingEnd(TimedOperation::busyWait, startMs);
+		}
+
+		return status;
+	}
+
+
+	// Waits for the erase in flight to end, once. The program or read that waits for it does not wait again, so the erase is waited for
+	// only while it runs, and the wait is erase time. Statistics only: without them the driver's own wait does this.
+	ResultStatus WaitForErase() {
+		if (!eraseInFlight || timingState.eraseWaited) {
+			return ResultStatus::ok;
+		}
+
+		ResultStatus status = WaitBusy(busyBoundMs);
+		if (status == ResultStatus::ok) {
+			timingState.eraseWaited = true;
+		}
+
 		return status;
 	}
 
 
 	ResultStatus ProgramAt(RawFlashAddress address, std::span<const uint8> data) {
+		if constexpr (withStatistics) {
+			ResultStatus waitStatus = WaitForErase();
+			if (waitStatus != ResultStatus::ok) {
+				return waitStatus;
+			}
+		}
+
 		uint64 startMs = TimingStart();
 		ResultStatus status = flash.Program(address, data);
 		TimingEnd(TimedOperation::program, startMs);
@@ -629,6 +694,9 @@ private:
 			eraseInFlight = true;
 			eraseIndex = index;
 			counts.sectorsErased++;
+			if constexpr (withStatistics) {
+				timingState.eraseWaited = false;
+			}
 		}
 
 		return status;

@@ -8,7 +8,7 @@ idf_component_register(
         "${VHAL_DIR}/Periphery/System/System.cpp"
         "${VHAL_DIR}/Periphery/Adapter/Port/ESP32/System.cpp"
     INCLUDE_DIRS
-        "../BSP" "../Application"
+        "../Bsp" "../Application"
         "${VHAL_DIR}/Periphery" "${VHAL_DIR}/Common"
         "${VHAL_DIR}/Common/Protocols/Usb/.tool/common"
     REQUIRES driver esp_timer esp_system esp_hw_support esp_mm freertos usb esp_driver_sdmmc sdmmc

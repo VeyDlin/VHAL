@@ -1,6 +1,6 @@
-# FLASHAdapterF1
+# FlashAdapterF1
 
-The [FLASH adapter](../../../FLASHAdapter.md) on the STM32F1 embedded flash (RM0008 section 3.3.3).
+The [FLASH adapter](../../../FlashAdapter.md) on the STM32F1 embedded flash (RM0008 section 3.3.3).
 
 Header: `#include <Adapter/Port/STM32/F1/FlashAdapterF1.h>`, enabled by `VHAL_STM32_F1_FLASH`.
 

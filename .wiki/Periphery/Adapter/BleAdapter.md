@@ -1,4 +1,4 @@
-# BLEAdapter
+# BleAdapter
 
 Abstract adapter for Bluetooth Low Energy. It covers the peripheral role (advertising and a GATT server) and the observer role (scanning). It does not cover the central role: the adapter does not connect to other devices, and there is no GATT client in this version.
 

@@ -7,6 +7,7 @@ Headers:
 - `#include <Drivers/Memory/Nor/SpiNor.h>`: the driver and its address policies
 - `#include <Drivers/Memory/Nor/SpiNorChip.h>`: the description of a part
 - `#include <Drivers/Memory/Nor/SpiNorSfdp.h>`: `SpiNorSfdp::Discover`, which builds a part from its SFDP table
+- `#include <Drivers/Memory/Nor/SpiNorBlockView.h>`: a view of the part with a 32 KB or 64 KB erase unit, for the larger log sectors. See [SpiNorBlockView](SpiNorBlockView.md)
 - `#include <Drivers/Memory/Nor/IC/W25Q16JV.h>`, `IC/W25Q64JV.h`, `IC/W25Q128JV.h` and `IC/W25M512JW.h`: the parts of this build
 
 ## Naming the part

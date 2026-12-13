@@ -1,6 +1,6 @@
 # BLE
 
-`Common/Protocols/Ble/`: helpers that sit on the portable [BLEAdapter](../../../Periphery/Adapter/BLEAdapter) contract, so one
+`Common/Protocols/Ble/`: helpers that sit on the portable [BleAdapter](../../../Periphery/Adapter/BleAdapter) contract, so one
 application runs on every BLE port (the ESP32 port today). The helpers are headers. A header you do not include costs nothing: no
 code, no RAM and no flash. Each helper takes a `BleAdapter&` or only the data it builds, and none of them knows the chip.
 

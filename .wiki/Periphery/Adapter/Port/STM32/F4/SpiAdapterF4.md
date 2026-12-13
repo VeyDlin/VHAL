@@ -1,6 +1,6 @@
 # SpiAdapterF4
 
-The [SPI adapter](../../../SPIAdapter.md) on the STM32F4 SPI peripheral, master or slave, 8-bit frames.
+The [SPI adapter](../../../SpiAdapter.md) on the STM32F4 SPI peripheral, master or slave, 8-bit frames.
 
 Header: `#include <Adapter/Port/STM32/F4/SpiAdapterF4.h>`
 

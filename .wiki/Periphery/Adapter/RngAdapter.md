@@ -1,4 +1,4 @@
-# RNGAdapter
+# RngAdapter
 
 Abstract adapter for a true random number generator, a hardware entropy source. `Read()` returns one 32-bit word. It blocks until the hardware has a word, for at most `Parameters::timeoutMs`. A port whose source can fail at run time reports the failure as an error. It never returns a weak value.
 

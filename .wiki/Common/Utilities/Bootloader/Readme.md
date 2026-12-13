@@ -15,7 +15,7 @@ Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) and o
   - [Firmware Header](#firmware-header)
   - [States](#states)
   - [Status Codes](#status-codes)
-- [FLASHBootloader -- Flash Memory Bootloader](#flashbootloader----flash-memory-bootloader)
+- [FlashBootloader -- Flash Memory Bootloader](#flashbootloader----flash-memory-bootloader)
 - [AesFlashBootloader -- Encrypted Bootloader](#aesflashbootloader----encrypted-bootloader)
 - [Host Tool (vboot)](#host-tool-vboot)
 - [On VUB](#on-vub)
@@ -203,7 +203,7 @@ The destructor is protected: the core is not deleted through a base pointer.
 | Method | Default | Purpose |
 |-|-|-|
 | `OnBeforeInitialize()` | No-op | Early init (e.g., Flash setup). Return an error to make `PrepareInitialization()` fail (for example a wrong AES key size) |
-| `OnCheckAccessLevel()` | Allow | Whether flash changes are allowed at all. When it returns an error, `PrepareInitialization()` returns that error before the transport starts (FLASHBootloader: RDP Level 2) |
+| `OnCheckAccessLevel()` | Allow | Whether flash changes are allowed at all. When it returns an error, `PrepareInitialization()` returns that error before the transport starts (FlashBootloader: RDP Level 2) |
 | `OnInitialize()` | No-op | Post-check initialization, run by `CompleteInitialization()` |
 | `GetProtectionLevel()` | `nullopt` | Return RDP level for `GetInfo` |
 | `IsMemoryProtected()` | `false` | Read-out protection. Refuses `Read` and, unless `allowUpdatesWhenReadProtected` is set, `Erase`, `Write` and `Finalize`; `UnlockDevice` is needed only while it returns `true` |
@@ -217,7 +217,7 @@ The destructor is protected: the core is not deleted through a base pointer.
 | `OnHasEnoughData(buffer)` | `size > 0` | Check if buffer has enough for processing |
 | `OnGetRequiredBytes(buffer)` | All | How many bytes to consume |
 | `OnFinalizeFirmware()` | Write header | Create the header from `bytesWritten` (called after the host checksum check) |
-| `OnUnlockDevice(password)` | Not supported | Remove read protection. Implement it with `UnlockWithPassword` (FLASHBootloader); there is no default password |
+| `OnUnlockDevice(password)` | Not supported | Remove read protection. Implement it with `UnlockWithPassword` (FlashBootloader); there is no default password |
 
 ### Status Codes
 
@@ -320,7 +320,7 @@ bootloader.SetUserDataHandler(
 );
 ```
 
-## FLASHBootloader -- Flash Memory Bootloader
+## FlashBootloader -- Flash Memory Bootloader
 
 Extends `ImageCore` with `AFlash` adapter integration. Provides concrete implementations of `OnWriteMemory`, `OnReadMemory`, `OnCheckAccessLevel`, `GetWriteAlignment`, and memory parameter methods. `OnUnlockDevice` has no default; an inheritor implements it, usually with `UnlockWithPassword`. The loader has no transport: a `Device` over a VUB stack runs it (see Quick Start).
 
@@ -654,10 +654,10 @@ transport. The probes link the loaders with a stub flash and stub transports. Ru
 
 | Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|
-| FLASHBootloader over VUB over BleLink, default options, sessionless | VUB transport over BleLink | 10408 | 964 | 10964 | 964 |
-| FLASHBootloader over VUB, default options | VUB transport | 10600 | 968 | 11232 | 968 |
-| FLASHBootloader over VUB, all commands | VUB transport | 14288 | 1768 | 15020 | 1768 |
-| FLASHBootloader over VUB, default options, whole image | raw link | 11848 | 2952 | 12896 | 2952 |
+| FlashBootloader over VUB over BleLink, default options, sessionless | VUB transport over BleLink | 10408 | 964 | 10964 | 964 |
+| FlashBootloader over VUB, default options | VUB transport | 10600 | 968 | 11232 | 968 |
+| FlashBootloader over VUB, all commands | VUB transport | 14288 | 1768 | 15020 | 1768 |
+| FlashBootloader over VUB, default options, whole image | raw link | 11848 | 2952 | 12896 | 2952 |
 
 The stream rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable (`Sessionless()`, so no sync, boot value or tag), CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10600 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3688 bytes of M4 text and 800 bytes of RAM more, and 3788 bytes more of M0+ text.
 

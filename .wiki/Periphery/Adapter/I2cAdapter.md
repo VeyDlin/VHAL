@@ -1,4 +1,4 @@
-# I2CAdapter
+# I2cAdapter
 
 Abstract adapter for I2C (Inter-Integrated Circuit) peripherals. Supports master/slave modes, 7/10-bit addressing, configurable speed up to Fast Mode Plus, and both synchronous and asynchronous register-addressed communication.
 
@@ -99,7 +99,7 @@ A slave that is reset in the middle of a transfer can keep SDA low after the mas
 `AI2c` is `I2cAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/I2cAdapterESP.h`), built on the ESP-IDF I2C master driver. `HandleType` is `void`.
 
 ```cpp
-AI2C(i2c_port_num_t port, int sda, int scl);
+AI2c(i2c_port_num_t port, int sda, int scl);
 ```
 
 - Master only. `Mode::Slave` returns `ResultStatus::notSupported`.
@@ -144,8 +144,8 @@ The master, blocking and asynchronous, is the same on both ports:
 
 ```cpp
 Bsp::i2c1.SetParameters({
-    .speed = AI2C::Speed::Fast,
-    .mode = AI2C::Mode::Slave,
+    .speed = AI2c::Speed::Fast,
+    .mode = AI2c::Mode::Slave,
     .slaveAddress = 0x2A
 });
 Bsp::i2c1.onSlaveAddressMatch = [](bool isRead) {
@@ -168,11 +168,11 @@ void I2C1_IRQHandler() {
 // Bsp.h
 class Bsp {
 public:
-    static AI2C i2c1;
+    static AI2c i2c1;
 };
 
 // Bsp.cpp
-AI2C Bsp::i2c1 = { I2C1, SystemCoreClock };
+AI2c Bsp::i2c1 = { I2C1, SystemCoreClock };
 
 void Bsp::InitAdapterPeripheryEvents() {
     i2c1.beforePeripheryInitialization = []() {
@@ -199,8 +199,8 @@ void I2C1_IRQHandler() {
 
 ```cpp
 Bsp::i2c1.SetParameters({
-    .speed = AI2C::Speed::Fast,
-    .mode = AI2C::Mode::Master
+    .speed = AI2c::Speed::Fast,
+    .mode = AI2c::Mode::Master
 });
 
 // Read WHO_AM_I register from a sensor at address 0x68

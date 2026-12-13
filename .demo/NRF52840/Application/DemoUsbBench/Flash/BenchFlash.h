@@ -1,6 +1,6 @@
 #pragma once
 #include <BenchProtocol.h>
-#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/Nor/SpiNor.h>
 #include <array>
 #include <cstddef>
 #include <span>

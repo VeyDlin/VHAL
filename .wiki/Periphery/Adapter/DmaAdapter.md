@@ -1,4 +1,4 @@
-# DMAAdapter
+# DmaAdapter
 
 Abstract adapter for DMA (Direct Memory Access) controllers. Provides memory-to-peripheral, peripheral-to-memory, and memory-to-memory transfers with configurable data width, priority, and circular mode.
 

@@ -1,6 +1,6 @@
 # DmaAdapterF1
 
-The [DMA adapter](../../../DMAAdapter.md) on the STM32F1 DMA controllers: DMA1 with channels 1 to 7, and DMA2 with channels 1 to 5 on the high-density and connectivity parts (RM0008, section 13).
+The [DMA adapter](../../../DmaAdapter.md) on the STM32F1 DMA controllers: DMA1 with channels 1 to 7, and DMA2 with channels 1 to 5 on the high-density and connectivity parts (RM0008, section 13).
 
 Header: `#include <Adapter/Port/STM32/F1/DmaAdapterF1.h>`
 

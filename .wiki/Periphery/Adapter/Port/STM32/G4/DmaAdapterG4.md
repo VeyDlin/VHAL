@@ -1,6 +1,6 @@
 # DmaAdapterG4
 
-The [DMA adapter](../../../DMAAdapter.md) on the STM32G4 DMA1 and DMA2 controllers. Each channel is one `DmaAdapterG4` object. The request comes from the DMAMUX (`LL_DMA_SetPeriphRequest`), so the request names in `DmaAdapterG4::Peripheral` select the peripheral.
+The [DMA adapter](../../../DmaAdapter.md) on the STM32G4 DMA1 and DMA2 controllers. Each channel is one `DmaAdapterG4` object. The request comes from the DMAMUX (`LL_DMA_SetPeriphRequest`), so the request names in `DmaAdapterG4::Peripheral` select the peripheral.
 
 Header: `#include <Adapter/Port/STM32/G4/DmaAdapterG4.h>`
 

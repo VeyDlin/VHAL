@@ -1,4 +1,4 @@
-# UARTAdapter
+# UartAdapter
 
 Abstract adapter for UART/USART peripherals. Provides synchronous and asynchronous byte-oriented communication with configurable baud rate, parity, stop bits, and flow control.
 

@@ -71,7 +71,7 @@ ethernet.SetMacAddress(DeviceMac);
 device.Start(UsbDeviceAdapter::Parameters());
 ```
 
-`MakeUsbHexStringDescriptor()` is in `Descriptor/USBHexStringDescriptor.h`; the MAC index is the one the function's layout gives, so the application does not number the strings itself. `SetMacAddress()` stores the device's own address, the one the [EthernetLink](../../../Network/EthernetLink.md) contract reports; it is refused once the device is configured.
+`MakeUsbHexStringDescriptor()` is in `Descriptor/UsbHexStringDescriptor.h`; the MAC index is the one the function's layout gives, so the application does not number the strings itself. `SetMacAddress()` stores the device's own address, the one the [EthernetLink](../../../Network/EthernetLink.md) contract reports; it is refused once the device is configured.
 
 ## Function
 

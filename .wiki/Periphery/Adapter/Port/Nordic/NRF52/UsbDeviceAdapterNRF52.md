@@ -1,6 +1,6 @@
 # USBDeviceAdapterNRF52
 
-The [USB device adapter](../../../USBDeviceAdapter.md) on the nRF52840 `USBD` peripheral, full speed. The device core (`UsbDevice`) decides what the bus traffic means. This adapter moves the packets, reports the events and keeps the controller state.
+The [USB device adapter](../../../UsbDeviceAdapter.md) on the nRF52840 `USBD` peripheral, full speed. The device core (`UsbDevice`) decides what the bus traffic means. This adapter moves the packets, reports the events and keeps the controller state.
 
 Header: `#include <Adapter/Port/Nordic/NRF52/UsbDeviceAdapterNRF52.h>`
 

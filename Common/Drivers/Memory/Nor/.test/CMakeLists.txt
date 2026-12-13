@@ -14,6 +14,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Memory/Nor/SpiNor.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/Nor/SpiNorChip.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/Nor/SpiNorSfdp.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/Nor/SpiNorBlockView.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/Nor/IC/W25Q16JV.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/Nor/IC/W25Q64JV.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/Nor/IC/W25Q128JV.h"

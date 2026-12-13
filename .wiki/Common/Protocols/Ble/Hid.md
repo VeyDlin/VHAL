@@ -1,6 +1,6 @@
 # BLE HID
 
-`Common/Protocols/Ble/Hid/`: HID over GATT over [BLEAdapter](../../../../Periphery/Adapter/BLEAdapter). A keyboard, a mouse and a consumer
+`Common/Protocols/Ble/Hid/`: HID over GATT over [BleAdapter](../../../../Periphery/Adapter/BleAdapter). A keyboard, a mouse and a consumer
 control, in any combination, on one HID service (0x1812). The report maps are the USB report descriptors of
 [UsbHidReportBuilder](../Usb/Class/Hid/UsbHidReportBuilder), so a device has the same reports on USB and on BLE. The helpers are headers
 and cost nothing until they are used. See the [BLE helpers](README).

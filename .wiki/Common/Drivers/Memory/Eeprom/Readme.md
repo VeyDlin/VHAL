@@ -20,7 +20,7 @@ Headers:
 #include <Utilities/Result/ResultStatus.h>
 
 // The port's I2C adapter under the name the driver uses: the three calls of I2cEeprom.
-class AI2C {
+class AI2c {
 public:
     ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat = 1) {
         (void)deviceAddress;
@@ -57,7 +57,7 @@ struct Settings {
     uint32 value;
 };
 
-void SaveSettings(AI2C &i2c, const Settings &value) {
+void SaveSettings(AI2c &i2c, const Settings &value) {
     Eeprom::AT24C256C eeprom(i2c, false, false, false);   // 7-bit address 0x50
     if (eeprom.IsMemoryReady() != ResultStatus::ok) {
         return;
@@ -74,7 +74,7 @@ void SaveSettings(AI2C &i2c, const Settings &value) {
     (void)loaded;
 }
 
-void ReadNode(AI2C &i2c) {
+void ReadNode(AI2c &i2c) {
     Eeprom::Chip24AA02E48 eeprom(i2c);
     Result<MacAddress> node = eeprom.ReadEui48();
     if (node.IsErr()) {
