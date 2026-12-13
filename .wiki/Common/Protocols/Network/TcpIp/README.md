@@ -1,0 +1,421 @@
+# TCP/IP
+
+VHAL's own TCP/IP stack, in `Common/Protocols/Network/TcpIp/`, namespace `TcpIp`. It runs on the [EthernetLink](../EthernetLink.md) contract, so a USB CDC-NCM function, a MAC with a PHY or a Wi-Fi chip that hands frames over can carry it. On top it offers the [SocketAdapter](../../../../../Periphery/Adapter/SocketAdapter.md), `SocketListenerAdapter` and `DatagramAdapter` contracts, so the HTTP, WebSocket and MQTT code runs on it unchanged. It is the step 2 of issue #14.
+
+This page covers stage 1a, the wire codecs. They are pure functions over bytes: no state, no heap, no sockets.
+
+## Table of Contents
+
+- [Stage Plan](#stage-plan)
+- [Rules](#rules)
+- [Files](#files)
+- [Internet Checksum](#internet-checksum)
+- [Ethernet Frame](#ethernet-frame)
+- [ARP](#arp)
+- [IPv4](#ipv4)
+- [ICMP](#icmp)
+- [UDP](#udp)
+- [Status Values](#status-values)
+- [Example: an Echo Request Through All Layers](#example-an-echo-request-through-all-layers)
+- [Tests](#tests)
+
+## Stage Plan
+
+| Stage | Content |
+|-------|---------|
+| 1a | The wire codecs of this page: Ethernet, ARP, IPv4, ICMP, UDP and the Internet checksum |
+| 1b | The interface: an ARP cache, IPv4 in and out, the ICMP echo responder and UDP sockets, over a simulated link between two stack instances |
+| 1c | The DHCP client and server, and the DNS client |
+| 2 | One TCP connection |
+| 3 | Several connections and the server side |
+
+## Rules
+
+- **No heap.** Every codec works on caller buffers. A decoded packet holds views into the frame it came from, and it must not outlive that frame. Pools, when stage 1b adds them, are sized at compile time.
+- **Network byte order.** Every multi-byte field is read and written with `ByteOrderCodec` and `ByteOrder::big`, from `Common/Utilities/Data/ByteOrderCodec.h`. No byte-order helper was added to this folder.
+- **Decode** takes a `std::span<const uint8>` and returns `Result<T>`. A check that fails returns a status and leaves nothing half-filled.
+- **Encode** takes a `std::span<uint8>` and returns `Result<std::size_t>`, the number of bytes written. A packet that does not fit writes nothing and returns `bufferOverflow`.
+- Each codec's header comment cites the RFC section for its rules.
+
+## Files
+
+| File | Contents |
+|------|----------|
+| `InternetChecksum.h` | The RFC 1071 running sum and the RFC 1624 incremental update |
+| `EthernetFrame.h` | The Ethernet II header of RFC 894, with the EtherType constants |
+| `ArpPacket.h` | The Ethernet/IPv4 ARP packet of RFC 826, and gratuitous ARP |
+| `Ipv4Packet.h` | The IPv4 header of RFC 791, the fragment flags, and the pseudo-header |
+| `IcmpPacket.h` | The ICMP messages of RFC 792, with the codes of RFC 1122 section 3.2.2.1 |
+| `UdpPacket.h` | The UDP datagram of RFC 768, with the pseudo-header checksum |
+| `AddressCodec.h` | The reads and writes of MAC and IPv4 addresses that the codecs share |
+
+## Internet Checksum
+
+`InternetChecksum` is the one's-complement sum of RFC 1071. `Add` takes the bytes in pieces of any length: an odd piece leaves its last byte pending, and the next piece completes the word. `Finish` returns the complement. A message that carries its own checksum verifies when `Finish` over all of it, the checksum included, is zero.
+
+`Update` is the incremental form of RFC 1624 section 3, eqn. 3. After one 16-bit word changes, the new checksum follows from the old checksum and the two words, without the rest of the message. The IPv4 TTL is the use it is made for: the TTL and the protocol share a word.
+
+```cpp
+#include <Protocols/Network/TcpIp/InternetChecksum.h>
+#include <Utilities/DataTypes.h>
+#include <array>
+#include <span>
+
+
+// The checksum of the RFC 1071 example, 0001 F203 F4F5 F6F7, fed in two pieces that cut a word. It is 220D.
+inline uint16 RfcExampleChecksum() {
+	const std::array<uint8, 8> data = { 0x00, 0x01, 0xF2, 0x03, 0xF4, 0xF5, 0xF6, 0xF7 };
+	TcpIp::InternetChecksum checksum;
+	checksum.Add(std::span<const uint8>(data.data(), 3));
+	checksum.Add(std::span<const uint8>(data.data() + 3, 5));
+	return checksum.Finish();
+}
+```
+
+## Ethernet Frame
+
+`EthernetFrame` holds the destination and source as `MacAddress`, the EtherType, and the payload as a view. The EtherType constants are `etherTypeIpv4` (0x0800) and `etherTypeArp` (0x0806).
+
+- `Decode` refuses a frame shorter than 14 bytes, and an EtherType below 0x0600, which is an IEEE 802.3 length field. The payload is the rest of the frame, padding included.
+- `Encode` pads the frame with zeros to 60 bytes. The minimum data field of 46 bytes is RFC 894's, and the frame has no FCS. The [EthernetLink](../EthernetLink.md) contract accepts a 14-byte frame, so the padding is for the wire and not for the link.
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/EthernetFrame.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// A frame with a three-byte payload: encoded to the 60-byte minimum, then decoded. The payload that comes back is the 46 bytes after the
+// header, the three bytes and the zero padding. Returns ok when the EtherType comes back as IPv4.
+inline ResultStatus EthernetRoundTrip() {
+	const std::array<uint8, 3> payload = { 0x01, 0x02, 0x03 };
+
+	TcpIp::EthernetFrame frame;
+	frame.destination = MacAddress{ { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } };
+	frame.source = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 } };
+	frame.etherType = TcpIp::EthernetFrame::etherTypeIpv4;
+	frame.payload = payload;
+
+	std::array<uint8, 60> buffer{};
+	Result<std::size_t> written = frame.Encode(buffer);
+	if (written.IsErr()) {
+		return written.Error();
+	}
+
+	Result<TcpIp::EthernetFrame> decoded = TcpIp::EthernetFrame::Decode(buffer);
+	if (decoded.IsErr()) {
+		return decoded.Error();
+	}
+
+	if (decoded.Value().etherType != TcpIp::EthernetFrame::etherTypeIpv4 || decoded.Value().payload.size() != 46) {
+		return ResultStatus::dataCorrupted;
+	}
+
+	return ResultStatus::ok;
+}
+```
+
+## ARP
+
+`ArpPacket` is the RFC 826 packet for Ethernet and IPv4: 28 bytes, with the operation, the sender and target hardware and protocol addresses. The hardware type 1, the protocol type 0x0800, the lengths 6 and 4, and the operations 1 (request) and 2 (reply) are the only variant accepted. Any other hardware or protocol type, length or operation is refused with `notSupported`.
+
+`IsGratuitous()` is true when the sender address equals the target address. Decode accepts a gratuitous ARP. The bytes after the 28 are ignored, so a packet padded in its frame decodes.
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/ArpPacket.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// An ARP request for 192.168.1.1 from 192.168.1.10, encoded and decoded again. The result is ok, and the request is not gratuitous.
+inline ResultStatus ArpRequestRoundTrip() {
+	TcpIp::ArpPacket request;
+	request.operation = TcpIp::ArpPacket::operationRequest;
+	request.senderMacAddress = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0A } };
+	request.senderAddress = Ipv4Address(192, 168, 1, 10);
+	request.targetAddress = Ipv4Address(192, 168, 1, 1);
+
+	std::array<uint8, 28> buffer{};
+	Result<std::size_t> written = request.Encode(buffer);
+	if (written.IsErr()) {
+		return written.Error();
+	}
+
+	Result<TcpIp::ArpPacket> decoded = TcpIp::ArpPacket::Decode(buffer);
+	if (decoded.IsErr()) {
+		return decoded.Error();
+	}
+
+	if (decoded.Value().IsGratuitous()) {
+		return ResultStatus::dataCorrupted;
+	}
+
+	return ResultStatus::ok;
+}
+```
+
+## IPv4
+
+`Ipv4Packet` decodes the RFC 791 header. It checks the version (4), the header length (at least five words, within the data), the total length (at least the header, and no more than the data) and the header checksum. Bytes after the total length are Ethernet padding and are not part of the payload.
+
+The fields are the identification, the DF and MF flags, the fragment offset in 8-byte units, the TTL, the protocol, the two addresses, the options as a view, and the payload as a view. `IsFragment()` is true for MF set or a non-zero offset. Reassembly is not part of this stage, so a stack built on these codecs drops fragments.
+
+`Encode` writes a five-word header with no options and the checksum computed. The type of service is not carried, so it is written as zero. The protocol constants are `protocolIcmp` (1), `protocolTcp` (6) and `protocolUdp` (17).
+
+`AddPseudoHeader` adds the RFC 768 and RFC 9293 section 3.1 pseudo-header to a checksum: the two addresses, a zero byte, the protocol and the length. UDP uses it now, and TCP will use it in stage 2.
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/Ipv4Packet.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// A datagram carrying the eight bytes of payload, encoded and decoded again. It has DF set and no options, and it is not a fragment.
+inline ResultStatus Ipv4RoundTrip() {
+	const std::array<uint8, 8> payload = { 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68 };
+
+	TcpIp::Ipv4Packet datagram;
+	datagram.identification = 0x1C46;
+	datagram.dontFragment = true;
+	datagram.timeToLive = 64;
+	datagram.protocol = TcpIp::Ipv4Packet::protocolIcmp;
+	datagram.source = Ipv4Address(192, 168, 1, 10);
+	datagram.destination = Ipv4Address(192, 168, 1, 1);
+	datagram.payload = payload;
+
+	std::array<uint8, 28> buffer{};
+	Result<std::size_t> written = datagram.Encode(buffer);
+	if (written.IsErr()) {
+		return written.Error();
+	}
+
+	Result<TcpIp::Ipv4Packet> decoded = TcpIp::Ipv4Packet::Decode(buffer);
+	if (decoded.IsErr()) {
+		return decoded.Error();
+	}
+
+	if (decoded.Value().IsFragment() || decoded.Value().payload.size() != payload.size()) {
+		return ResultStatus::dataCorrupted;
+	}
+
+	return ResultStatus::ok;
+}
+```
+
+## ICMP
+
+`IcmpPacket` covers three shapes. Echo Request (type 8) and Echo Reply (type 0) carry the identifier, the sequence number and the data. Destination Unreachable (type 3) carries four unused bytes, then the original IP header and the first eight bytes of its data, as the data view. The codes are the constants `codeNetworkUnreachable` (0) to `codeSourceRouteFailed` (5) of RFC 792, and `codeDestinationNetworkUnknown` (6) to `codeHostUnreachableForTypeOfService` (12) of RFC 1122 section 3.2.2.1.
+
+Any other type decodes to its type and code, and its data view starts after the first four bytes. It is not refused. The checksum covers the whole message and is verified on decode for every type. Encode writes the echo fields for the echo types, zeros for the unused bytes of Destination Unreachable, and computes the checksum.
+
+```cpp
+#include <Protocols/Network/TcpIp/IcmpPacket.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// An echo request with identifier 0x1234, sequence 1 and eight bytes of data, encoded and decoded again. It is ok when the identifier and
+// the data come back.
+inline ResultStatus EchoRoundTrip() {
+	const std::array<uint8, 8> data = { 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68 };
+
+	TcpIp::IcmpPacket request;
+	request.type = TcpIp::IcmpPacket::typeEchoRequest;
+	request.identifier = 0x1234;
+	request.sequenceNumber = 1;
+	request.data = data;
+
+	std::array<uint8, 16> buffer{};
+	Result<std::size_t> written = request.Encode(buffer);
+	if (written.IsErr()) {
+		return written.Error();
+	}
+
+	Result<TcpIp::IcmpPacket> decoded = TcpIp::IcmpPacket::Decode(buffer);
+	if (decoded.IsErr()) {
+		return decoded.Error();
+	}
+
+	if (decoded.Value().identifier != 0x1234 || decoded.Value().data.size() != data.size()) {
+		return ResultStatus::dataCorrupted;
+	}
+
+	return ResultStatus::ok;
+}
+```
+
+## UDP
+
+`UdpPacket` is the RFC 768 datagram: the two ports, the length, the checksum and the data view. The length is at least 8 and at most the IP payload length, which is the span `Decode` is given.
+
+The checksum covers the IPv4 pseudo-header, so `Decode` and `Encode` take the source and destination addresses. A received checksum of zero means none was computed, and the datagram is accepted (RFC 768; RFC 1122 section 4.1.3.4). A computed checksum of zero is sent as 0xFFFF.
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/UdpPacket.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// A datagram from port 5000 to port 53 with the data "hi", encoded between two addresses and decoded again with the same addresses. The
+// decode checks the pseudo-header, so the result is ok only when the checksum verifies.
+inline ResultStatus UdpRoundTrip() {
+	const std::array<uint8, 2> data = { 0x68, 0x69 };
+	const Ipv4Address sourceAddress(10, 0, 0, 1);
+	const Ipv4Address destinationAddress(10, 0, 0, 2);
+
+	TcpIp::UdpPacket packet;
+	packet.sourcePort = 5000;
+	packet.destinationPort = 53;
+	packet.data = data;
+
+	std::array<uint8, 10> buffer{};
+	Result<std::size_t> written = packet.Encode(sourceAddress, destinationAddress, buffer);
+	if (written.IsErr()) {
+		return written.Error();
+	}
+
+	Result<TcpIp::UdpPacket> decoded = TcpIp::UdpPacket::Decode(sourceAddress, destinationAddress, buffer);
+	if (decoded.IsErr()) {
+		return decoded.Error();
+	}
+
+	if (decoded.Value().destinationPort != 53 || decoded.Value().data.size() != data.size()) {
+		return ResultStatus::dataCorrupted;
+	}
+
+	return ResultStatus::ok;
+}
+```
+
+## Status Values
+
+The codecs use the existing `ResultStatus` values. No value was added.
+
+| Case | Status |
+|------|--------|
+| A packet or frame shorter than its fixed header, or a field that contradicts the rest of the packet: an IPv4 header length below 5 words or past the data, a total length below the header or past the data, a UDP length below 8 or past the payload, a short ARP packet | `invalidData` |
+| A checksum that does not verify: an IPv4 header, an ICMP message, a UDP datagram with a non-zero checksum | `checksumMismatch` |
+| A variant the codecs do not handle: an ARP hardware or protocol type, length or operation other than the Ethernet/IPv4 request and reply; an IPv4 version other than 4; an EtherType below 0x0600, which is an 802.3 length field, on decode and on encode; IPv4 options on encode | `notSupported` |
+| An encode into a buffer too short for the packet | `bufferOverflow` |
+| An encode of a value out of range: an IPv4 fragment offset above 0x1FFF, an IPv4 or UDP total above 65535 | `outOfRange` |
+
+An ICMP type that is not an echo or a Destination Unreachable is not refused: it decodes to its type and code. A Destination Unreachable with an unknown code is decoded as the code it has.
+
+## Example: an Echo Request Through All Layers
+
+This block builds an ICMP echo request, puts it in an IPv4 datagram and an Ethernet frame, and decodes the frame back the way a receiver does.
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/EthernetFrame.h>
+#include <Protocols/Network/TcpIp/IcmpPacket.h>
+#include <Protocols/Network/TcpIp/Ipv4Packet.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// Builds an echo request, wraps it in IPv4 and Ethernet, and decodes the frame back to the echo. Returns ok when the identifier and the
+// data come back unchanged.
+inline ResultStatus EchoRequestRoundTrip() {
+	const std::array<uint8, 8> echoData = { 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68 };
+
+	TcpIp::IcmpPacket request;
+	request.type = TcpIp::IcmpPacket::typeEchoRequest;
+	request.identifier = 0x1234;
+	request.sequenceNumber = 1;
+	request.data = echoData;
+
+	std::array<uint8, 16> icmpBuffer{};
+	Result<std::size_t> icmpSize = request.Encode(icmpBuffer);
+	if (icmpSize.IsErr()) {
+		return icmpSize.Error();
+	}
+
+	TcpIp::Ipv4Packet datagram;
+	datagram.identification = 0x1C46;
+	datagram.dontFragment = true;
+	datagram.timeToLive = 64;
+	datagram.protocol = TcpIp::Ipv4Packet::protocolIcmp;
+	datagram.source = Ipv4Address(192, 168, 1, 10);
+	datagram.destination = Ipv4Address(192, 168, 1, 1);
+	datagram.payload = std::span<const uint8>(icmpBuffer.data(), icmpSize.Value());
+
+	std::array<uint8, 36> datagramBuffer{};
+	Result<std::size_t> datagramSize = datagram.Encode(datagramBuffer);
+	if (datagramSize.IsErr()) {
+		return datagramSize.Error();
+	}
+
+	TcpIp::EthernetFrame frame;
+	frame.destination = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x02 } };
+	frame.source = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 } };
+	frame.etherType = TcpIp::EthernetFrame::etherTypeIpv4;
+	frame.payload = std::span<const uint8>(datagramBuffer.data(), datagramSize.Value());
+
+	// 14 + 36 bytes is padded to the 60-byte minimum, so the frame is 60 bytes.
+	std::array<uint8, 60> frameBuffer{};
+	Result<std::size_t> frameSize = frame.Encode(frameBuffer);
+	if (frameSize.IsErr()) {
+		return frameSize.Error();
+	}
+
+	Result<TcpIp::EthernetFrame> receivedFrame = TcpIp::EthernetFrame::Decode(std::span<const uint8>(frameBuffer.data(), frameSize.Value()));
+	if (receivedFrame.IsErr()) {
+		return receivedFrame.Error();
+	}
+
+	// The payload of the frame is 46 bytes, the datagram's total length cuts it to 36, and the echo is the datagram's payload.
+	Result<TcpIp::Ipv4Packet> receivedDatagram = TcpIp::Ipv4Packet::Decode(receivedFrame.Value().payload);
+	if (receivedDatagram.IsErr()) {
+		return receivedDatagram.Error();
+	}
+
+	Result<TcpIp::IcmpPacket> receivedRequest = TcpIp::IcmpPacket::Decode(receivedDatagram.Value().payload);
+	if (receivedRequest.IsErr()) {
+		return receivedRequest.Error();
+	}
+
+	if (receivedRequest.Value().identifier != 0x1234 || receivedRequest.Value().data.size() != echoData.size()) {
+		return ResultStatus::dataCorrupted;
+	}
+
+	return ResultStatus::ok;
+}
+```
+
+## Tests
+
+The host tests are in `Common/Protocols/Network/TcpIp/.test/`, and the label is `TcpIp`: `./test.cmd TcpIp -j 2` runs them, and the wiki check of this page runs with them. The labels come from the folder name, so there is no list to add to.
+
+The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo request in a 60-byte Ethernet frame with its padding, an echo reply, a Destination Unreachable, an unknown type, an IPv4 header with options, two fragments, a UDP datagram with a computed zero, and the ARP packets. Each checksum is computed by hand in a comment beside its bytes. No test takes its expected value from an encoder.
+
+| Test | Covers |
+|------|--------|
+| `TestInternetChecksum` | The RFC 1071 example, odd lengths across calls, the single odd byte, the zero bytes, and the RFC 1624 TTL update against a full recompute |
+| `TestEthernetFrame` | The captured frame byte-exact, the padding, the 14-byte lower bound, the 802.3 refusal, and the short buffer |
+| `TestArpPacket` | Request, reply and gratuitous ARP byte-exact, the trailing bytes, and every refusal |
+| `TestIpv4Packet` | The captured datagram, Ethernet padding past the total length, options, fragments, byte-exact encode, and the header rules |
+| `TestIcmpPacket` | Echo request and reply, Destination Unreachable, an unknown type, the checksum, and the short messages |
+| `TestUdpPacket` | The captured datagram, a zero checksum, a computed zero sent as 0xFFFF, the length rules, and the pseudo-header |
