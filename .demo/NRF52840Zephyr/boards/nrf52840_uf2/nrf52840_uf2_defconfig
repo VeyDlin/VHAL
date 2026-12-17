@@ -1,0 +1,12 @@
+# The MPU, and the MPU stack guard that CONFIG_HW_STACK_PROTECTION needs.
+CONFIG_ARM_MPU=y
+CONFIG_HW_STACK_PROTECTION=y
+
+# The console is SEGGER RTT, read through the debugger; the UART stays free.
+CONFIG_CONSOLE=y
+CONFIG_USE_SEGGER_RTT=y
+CONFIG_RTT_CONSOLE=y
+CONFIG_UART_CONSOLE=n
+
+# The application is linked into the code partition of the devicetree (0x26000), not at the start of flash.
+CONFIG_USE_DT_CODE_PARTITION=y

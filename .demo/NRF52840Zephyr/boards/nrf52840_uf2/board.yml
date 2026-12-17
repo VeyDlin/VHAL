@@ -1,0 +1,6 @@
+board:
+  name: nrf52840_uf2
+  full_name: nRF52840 with the UF2 bootloader layout
+  vendor: nordic
+  socs:
+  - name: nrf52840
