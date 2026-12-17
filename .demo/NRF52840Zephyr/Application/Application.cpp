@@ -1,7 +1,13 @@
 #include <Application.h>
+#include <OS/Mutex.h>
 
 
 namespace {
+
+
+// The console has no lock of its own, and each << is a separate write. Without this mutex, thread A, which has the higher priority, can
+// print its whole line in the middle of thread B's.
+OS::Mutex consoleMutex;
 
 
 // Prints its label and a counter to the console, then sleeps for its period. Each thread is its own object, because a ThreadStatic
@@ -21,7 +27,9 @@ public:
 		uint32 count = 0U;
 		while (true) {
 			++count;
+			consoleMutex.Lock(OS::Mutex::waitForEver);
 			System::console << label << " " << count << Console::endl;
+			consoleMutex.UnLock();
 			OS::Rtos::Sleep(period);
 		}
 	}
