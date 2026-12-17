@@ -1,3 +1,10 @@
+# The WebSocket server demo's source is added only when its option is on. Its requirements are unconditional: a requirement that depends on a
+# Kconfig option is not seen by the early expansion of the component graph, which runs before sdkconfig is loaded.
+set(demoSources "")
+if(CONFIG_VHAL_DEMO_WEBSOCKET_SERVER)
+    list(APPEND demoSources "../Application/DemoWebSocketServer/DemoWebSocketServer.cpp")
+endif()
+
 idf_component_register(
     SRCS
         "../main.cpp"
@@ -5,10 +12,12 @@ idf_component_register(
         "../Application/Application.cpp"
         "${VHAL_DIR}/Periphery/System/System.cpp"
         "${VHAL_DIR}/Periphery/Adapter/Port/ESP32/System.cpp"
+        ${demoSources}
     INCLUDE_DIRS
         "../Bsp" "../Application"
         "${VHAL_DIR}/Periphery" "${VHAL_DIR}/Common"
-    REQUIRES driver esp_timer esp_system esp_hw_support freertos
+    # The Wi-Fi access point and the lwIP sockets of the WebSocket server demo (see the wiki of WiFiAdapter and SocketAdapter).
+    REQUIRES driver esp_timer esp_system esp_hw_support freertos esp_wifi esp_netif esp_event nvs_flash lwip esp-tls mbedtls
 )
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_23)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-register -Wno-unused-parameter)

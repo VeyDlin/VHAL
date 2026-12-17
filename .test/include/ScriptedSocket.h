@@ -30,10 +30,11 @@ public:
 	uint16 lastPort = 0;
 	int writeCalls = 0;
 	int failWriteCall = -1;
-	// Connect timeout in Parameters when Open() was called, and the I/O timeout each read ran with, in order.
+	// Connect timeout in Parameters when Open() was called, and the I/O timeout each read and each write ran with, in order.
 	uint32 connectTimeoutAtOpen = 0;
 	uint32 ioTimeoutMs = kSocketTimeoutMs;
 	std::vector<uint32> readTimeouts;
+	std::vector<uint32> writeTimeouts;
 
 
 	void Queue(const std::vector<uint8>& bytes) {
@@ -94,6 +95,7 @@ public:
 
 	ResultStatus WriteByteArray(const uint8* buffer, uint32 size) override {
 		writeCalls++;
+		writeTimeouts.push_back(ioTimeoutMs);
 		if (writeCalls == failWriteCall) {
 			return ResultStatus::writeError;
 		}

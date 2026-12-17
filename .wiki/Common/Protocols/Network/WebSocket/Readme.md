@@ -53,6 +53,7 @@ WebSocketClient(SocketAdapter& adapter, Memory::IAllocator& memory);
 | `connectTimeoutMs` | `uint32` | `10000` | Limit for the TCP connect and the TLS handshake. Passed to the socket as its connect timeout (`SocketAdapter::Parameters::connectTimeoutMs`). Must be above `0`, otherwise `invalidParameter` |
 | `handshakeTimeoutMs` | `uint32` | `10000` | Limit for the whole handshake, from the request to the end of a rejected body. Each socket read in the handshake waits for the time left of it |
 | `closeTimeoutMs` | `uint32` | `5000` | How long `Close()` waits for the peer's close frame |
+| `writeTimeoutMs` | `uint32` | `5000` | How long each frame write waits for the socket to take its bytes. A write that runs out of time drops the connection with 1006, so keep it above the stack's TCP retransmission time (1.5 s at first on ESP-IDF's lwIP) |
 | `maxMessageSize` | `uint32` | `65536` | Largest incoming message, in payload bytes. A larger one closes the connection with 1009. Also the largest message the reassembly buffer can grow to |
 | `fragmentSize` | `uint32` | `0` | Outgoing messages are split into frames of at most this payload size. `0` sends one frame per message |
 | `maxRejectBodyBytes` | `uint32` | `256` | Body bytes kept for `GetRejectBody()` after a non-101 answer. Clamped to 512 |
@@ -77,6 +78,7 @@ options.randomSource = []() {
 | `SendText(std::string_view text)` | `ResultStatus` | Send a text message. The text must be valid UTF-8 |
 | `SendBinary(std::span<const uint8> data)` | `ResultStatus` | Send a binary message |
 | `SendPing(std::span<const uint8> payload)` | `ResultStatus` | Send a ping with at most 125 bytes. The peer's pong is handled by `Poll()` |
+| `SetWriteTimeout(uint32 val)` | `void` | Set the limit of each frame write for the sends that follow, as `writeTimeoutMs` does at `Connect()`. `0` is passed on to the socket, which then waits up to its connect timeout |
 | `Close(uint16 code = 1000, std::string_view reason = {})` | `ResultStatus` | Send a close frame and wait up to `closeTimeoutMs` for the peer's close frame. `code` 0 sends an empty close payload. Always closes the socket. Calling it on a closed client returns `ok` |
 | `Poll(uint32 timeoutMs)` | `ResultStatus` | Read what is available and dispatch complete messages, pings and close frames. See [Poll](#poll) |
 | `IsOpen()` | `bool` | `true` while the connection is open for sending and receiving. `false` while closing and after the connection ended |

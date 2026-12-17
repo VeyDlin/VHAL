@@ -1,0 +1,12 @@
+# The managed components of the WebSocket client test, which runs Wi-Fi on the ESP32-C6 coprocessor through ESP-Hosted. Each enters the
+# build only when VHAL_DEMO_WEBSOCKET_CLIENT is on. The host's esp_hosted must have the major version of the coprocessor's firmware: a 3.x
+# host stops at init with a 2.x coprocessor and asks for a coprocessor update first.
+dependencies:
+  espressif/esp_wifi_remote:
+    version: "1.6.5"
+    rules:
+      - if: "$CONFIG{VHAL_DEMO_WEBSOCKET_CLIENT} == True"
+  espressif/esp_hosted:
+    version: "3.1.0"
+    rules:
+      - if: "$CONFIG{VHAL_DEMO_WEBSOCKET_CLIENT} == True"

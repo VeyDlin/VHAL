@@ -44,6 +44,9 @@ public:
 		uint32 handshakeTimeoutMs = 10000;
 		// How long Close() waits for the peer's close frame before the socket is closed anyway.
 		uint32 closeTimeoutMs = 5000;
+		// How long each frame write waits for the socket to take its bytes. A write that runs out of time leaves part of a frame on the
+		// wire and drops the connection, so keep it above the TCP retransmission time of the stack (1.5 s at first on ESP-IDF's lwIP).
+		uint32 writeTimeoutMs = 5000;
 		// Largest message accepted or sent, in payload bytes. A larger incoming message closes the connection with 1009.
 		uint32 maxMessageSize = 65536;
 		// Outgoing messages are split into frames of at most this payload size. 0 sends one frame per message.
@@ -89,6 +92,7 @@ private:
 	Callback::Function<uint32()> clockMs;
 	uint32 handshakeTimeoutMs = 10000;
 	uint32 closeTimeoutMs = 5000;
+	uint32 writeTimeoutMs = 5000;
 	uint32 maxMessageSize = 65536;
 	uint32 fragmentSize = 0;
 	uint32 maxRejectBody = 256;
@@ -181,6 +185,7 @@ public:
 		clockMs = options.clockMs;
 		handshakeTimeoutMs = options.handshakeTimeoutMs;
 		closeTimeoutMs = options.closeTimeoutMs;
+		writeTimeoutMs = options.writeTimeoutMs;
 		maxMessageSize = options.maxMessageSize;
 		fragmentSize = options.fragmentSize;
 		maxRejectBody = std::min(options.maxRejectBodyBytes, static_cast<uint32>(kMaxRejectBody));
@@ -242,6 +247,13 @@ public:
 		}
 
 		return SendMessage(WebSocketFrame::Opcode::binary, data.data(), data.size());
+	}
+
+
+	// Sets the limit of each frame write for the sends that follow, as ConnectOptions::writeTimeoutMs does at Connect(). 0 is passed on
+	// to the adapter, which waits up to its connect timeout then.
+	void SetWriteTimeout(uint32 val) {
+		writeTimeoutMs = val;
 	}
 
 
@@ -1110,6 +1122,9 @@ private:
 
 		txLength = WebSocketFrame::EncodeHeader(std::span<uint8>(txBuffer), header);
 		txStatus = ResultStatus::ok;
+
+		// The I/O timeout is still the one of the last read, which a poll sets to its few milliseconds. The frame's writes get their own.
+		adapter.SetIoTimeout(writeTimeoutMs);
 
 		for (size_t i = 0; i < length; i++) {
 			if (txLength == txBuffer.size()) {

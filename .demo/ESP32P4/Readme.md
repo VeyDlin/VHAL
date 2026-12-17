@@ -199,6 +199,25 @@ were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled ye
 (`.wiki/Common/Protocols/Vub/.tool/board/Readme.md`, Results).
 
 
+## The WebSocket client test
+
+The option "Run the WebSocket client test instead of the VUB demo" (`CONFIG_VHAL_DEMO_WEBSOCKET_CLIENT`, menuconfig) builds
+`DemoWebSocketClient` in place of the VUB demo. The ESP32-P4 has no radio: Wi-Fi runs on an ESP32-C6 coprocessor over SDIO, through the
+`esp_wifi_remote` and `esp_hosted` components. `main/idf_component.yml` adds them only when the option is on, so the VUB demo builds without
+them.
+
+The test joins the access point of the ESP32 WebSocket server demo (`.demo/ESP32/Readme.md`, "WebSocket Server"), then prints one `PASS` or
+`FAIL` line per check and a `SUMMARY` line: the Wi-Fi address, `GET /hello`, the WebSocket handshake, text and binary echoes of 1000 and
+8000 bytes, ping and pong, two sessions and a broadcast, the round-trip rate of 100 echoes of 4096 bytes, and the close handshake.
+
+The coprocessor's firmware must have the major version of the host's `esp_hosted` (3.x here). A 3.x host starts with a 2.x coprocessor, but
+its Wi-Fi does not stay connected, and it cannot update that coprocessor either: the coprocessor refuses its first OTA block. Update a 2.x
+coprocessor from a 2.x host with ESP-Hosted's `host_performs_slave_ota` example.
+
+The option also needs a larger app partition and room in PSRAM, so `sdkconfig.defaults` selects the single-app partition table with a 1.5 MB
+app (`CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE`) and lets static buffers live in PSRAM (`CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`).
+
+
 ## Layout
 
 ```
@@ -208,13 +227,16 @@ were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled ye
 ├── main.cpp                       ← entry point (app_main)
 ├── main/
 │   ├── CMakeLists.txt             ← ESP-IDF component: sources and include paths
-│   └── Kconfig.projbuild          ← the VHAL_DEMO_RAW_PSRAM option
+│   ├── Kconfig.projbuild          ← the VHAL_DEMO_RAW_PSRAM and VHAL_DEMO_WEBSOCKET_CLIENT options
+│   └── idf_component.yml          ← esp_wifi_remote and esp_hosted, with the WebSocket client test only
 ├── Bsp/
 │   ├── Bsp.h / Bsp.cpp            ← the USB adapter and the system tick
 │   └── VHALConfig.h               ← VHAL configuration (no VHAL console)
 └── Application/
     ├── Application.h / .cpp
     ├── AppThreads/MainTask.h      ← the task that runs the demo
+    ├── AppThreads/WebSocketClientTask.h   ← the task that runs the WebSocket client test
+    ├── DemoWebSocketClient/       ← the WebSocket client test
     └── DemoVubSd/
         ├── DemoVubSd.h / .cpp     ← the USB device, the Vub stack and the transfers
         ├── Descriptors/VubSdP4Descriptors.h

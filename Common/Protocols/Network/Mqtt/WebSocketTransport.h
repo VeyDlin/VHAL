@@ -33,9 +33,9 @@ namespace Mqtt {
 //
 // Write. Write(bytes, timeoutMs) sends bytes as one binary message (MQTT-6.0.0-1). The MQTT client writes a large PUBLISH in two
 // calls, the head and then the payload, so that is two binary messages. Frames need not match packets (MQTT-6.0.0-2), so this is
-// allowed. WebSocketClient has no write timeout of its own: the write waits on the adapter's I/O timeout, which Write sets to
-// timeoutMs first. A timeoutMs of 0 is passed on as the adapter does with 0, which is to wait up to its connect timeout, as
-// SocketTransport does. A failed or timed-out write has closed the connection (WebSocketClient does that), so IsOpen() is false.
+// allowed. Write passes timeoutMs to WebSocketClient::SetWriteTimeout(), which the client puts on the adapter before each frame. A
+// timeoutMs of 0 is passed on as the adapter does with 0, which is to wait up to its connect timeout, as SocketTransport does. A
+// failed or timed-out write has closed the connection (WebSocketClient does that), so IsOpen() is false.
 //
 // Read. Read(buffer, timeoutMs) returns the bytes of the received binary messages as one stream. WebSocketClient delivers a message
 // through a callback inside Poll(), so Read calls Poll(timeoutMs) only when its own receive buffer is empty, and the messages that
@@ -183,7 +183,7 @@ public:
 	// Sends bytes as one binary message. Empty bytes send nothing and return ok. The write waits up to timeoutMs (0: the adapter's
 	// connect timeout).
 	ResultStatus Write(std::span<const uint8> bytes, uint32 timeoutMs) {
-		adapter.SetIoTimeout(timeoutMs);
+		client.SetWriteTimeout(timeoutMs);
 		if (bytes.empty()) {
 			return ResultStatus::ok;
 		}

@@ -736,6 +736,36 @@ static void FragmentsOverLimitAreTooLong() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Sending
 
+// A send after a poll writes with the write timeout, not with the poll's read timeout. A read timeout of a few
+// milliseconds left on the socket let a busy send buffer cut a frame in half, which broke the stream.
+static void SendAfterPollUsesWriteTimeout() {
+	Harness h;
+	ConnectOk(h);
+	VHAL_CHECK_EQ(h.client.Poll(20), ResultStatus::timeout);
+	VHAL_CHECK_EQ(h.socket.ioTimeoutMs, 20);
+	VHAL_CHECK_EQ(h.client.SendBinary(Bytes("data")), ResultStatus::ok);
+	VHAL_CHECK(!h.socket.writeTimeouts.empty());
+	if (!h.socket.writeTimeouts.empty()) {
+		VHAL_CHECK_EQ(h.socket.writeTimeouts.back(), 5000);
+	}
+}
+
+
+// ConnectOptions::writeTimeoutMs sets the limit of each frame write.
+static void WriteTimeoutOptionIsUsed() {
+	Harness h;
+	WebSocketClient::ConnectOptions options = h.Options();
+	options.writeTimeoutMs = 1234;
+	VHAL_CHECK_EQ(h.client.Connect("ws://example.test/", options), ResultStatus::ok);
+	VHAL_CHECK_EQ(h.client.Poll(0), ResultStatus::timeout);
+	VHAL_CHECK_EQ(h.client.SendText("hi"), ResultStatus::ok);
+	VHAL_CHECK(!h.socket.writeTimeouts.empty());
+	if (!h.socket.writeTimeouts.empty()) {
+		VHAL_CHECK_EQ(h.socket.writeTimeouts.back(), 1234);
+	}
+}
+
+
 static void SendTextIsMaskedWithFreshKey() {
 	Harness h;
 	ConnectOk(h);
@@ -942,6 +972,8 @@ int main() {
 		{ "ws-err-non-minimal-64bit-1002", NonMinimalSixtyFourBitLengthIsProtocolError },
 		{ "ws-err-single-message-too-long-1009", OversizedSingleMessageIsTooLong },
 		{ "ws-err-fragments-too-long-1009", FragmentsOverLimitAreTooLong },
+		{ "ws-send-after-poll-uses-write-timeout", SendAfterPollUsesWriteTimeout },
+		{ "ws-write-timeout-option-is-used", WriteTimeoutOptionIsUsed },
 		{ "ws-send-text-masked-fresh-key", SendTextIsMaskedWithFreshKey },
 		{ "ws-send-binary-length-boundaries", SendBinaryLengthBoundaries },
 		{ "ws-send-fragmented", SendFragmentsLargeMessages },

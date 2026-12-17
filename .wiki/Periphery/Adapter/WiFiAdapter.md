@@ -211,6 +211,10 @@ Add these to `REQUIRES` in the component `CMakeLists.txt`:
 REQUIRES esp_wifi esp_netif esp_event nvs_flash
 ```
 
+### Chips Without Wi-Fi
+
+A chip without its own radio, such as the ESP32-P4, uses the same adapter through a coprocessor. The project adds the managed components [espressif/esp_wifi_remote](https://github.com/espressif/esp-wifi-remote) and [espressif/esp_hosted](https://github.com/espressif/esp-hosted-mcu) (both Apache-2.0). `esp_wifi_remote` forwards the `esp_wifi` API to the coprocessor through esp_hosted, and `WiFiAdapterESP` makes the same `esp_wifi` calls as on a chip with a radio. The port accepts `VHAL_ESP32_WIFI` when the chip has a radio (`SOC_WIFI_SUPPORTED`) or when `CONFIG_ESP_WIFI_REMOTE_ENABLED` is set. A chip with neither fails the build with an error that names esp_wifi_remote.
+
 ### Behaviour
 
 - The station interface stays enabled, so `Scan()` works while an access point runs.
