@@ -47,7 +47,15 @@ K_TIMER_DEFINE(counterTimer, CounterExpiry, nullptr);
 }
 
 
-ZTEST_SUITE(vhal_system, nullptr, nullptr, nullptr, nullptr, nullptr);
+// The suite's setup, run once before the first test. A VHAL application calls System::Init from Bsp::Init; the tests need the same
+// start-up, which sets the delay handle that DelayMs uses in a thread and in an interrupt.
+void* SuiteSetup() {
+	System::Init();
+	return nullptr;
+}
+
+
+ZTEST_SUITE(vhal_system, nullptr, SuiteSetup, nullptr, nullptr, nullptr);
 
 
 ZTEST(vhal_system, test_get_ms_advances) {
@@ -56,6 +64,15 @@ ZTEST(vhal_system, test_get_ms_advances) {
 	uint64 elapsed = System::GetMs() - start;
 
 	zassert_between_inclusive(elapsed, 100ULL, 110ULL, "GetMs advanced by %llu ms over a 100 ms sleep", elapsed);
+}
+
+
+ZTEST(vhal_system, test_get_tick32_follows_uptime) {
+	uint32 start = System::GetTick32();
+	k_msleep(20);
+	uint32 elapsed = System::GetTick32() - start;
+
+	zassert_between_inclusive(elapsed, 20U, 25U, "GetTick32 advanced by %u ms over a 20 ms sleep", elapsed);
 }
 
 

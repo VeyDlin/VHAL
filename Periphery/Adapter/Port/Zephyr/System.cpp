@@ -22,16 +22,6 @@ volatile unsigned int criticalKey = 0;
 constexpr uint32 maxBusyWaitChunkMs = 1000U;
 
 
-// The 1 ms tick that System::GetTick32 reads. The port has no SysTick handler, so this periodic timer keeps the low word of the tick
-// in step with k_uptime_get(). Zephyr runs timer expiry functions in interrupt context (k_timer, kernel.h).
-void TickExpiry([[maybe_unused]] struct k_timer* timer) {
-	System::tickLow = k_uptime_get_32();
-}
-
-
-K_TIMER_DEFINE(tickTimer, TickExpiry, nullptr);
-
-
 }
 
 
@@ -64,14 +54,17 @@ void System::InitPlatform() {
 		k_msleep(static_cast<int32>(delay));
 		return true;
 	};
-
-	// Starts the tick for GetTick32. The timer needs the kernel, so System::Init must run after the kernel has started.
-	k_timer_start(&tickTimer, K_MSEC(1), K_MSEC(1));
 }
 
 
 uint64 System::GetTick() {
 	return static_cast<uint64>(k_uptime_get());
+}
+
+
+// The kernel keeps the low word of the uptime, so the port reads it directly. No timer writes System::tickLow on this port.
+uint32 System::GetTick32() {
+	return k_uptime_get_32();
 }
 
 

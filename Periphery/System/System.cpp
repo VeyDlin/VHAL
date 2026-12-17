@@ -8,7 +8,9 @@
 
 
 volatile uint64 System::tickCounter = 0;
+#if !defined(VHAL_ZEPHYR)
 volatile uint32 System::tickLow = 0;
+#endif
 uint32 System::msPerTick = 1;
 
 Callback::Function<void(const char *message, const char *file, uint32 line)> System::criticalErrorHandle = nullptr;

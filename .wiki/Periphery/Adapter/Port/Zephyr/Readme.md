@@ -43,7 +43,7 @@ The module passes `VHAL_CONFIG_DIR`, `Periphery` and `Common` as include paths, 
 | Function | Zephyr |
 |----------|--------|
 | `GetTick` and `GetMs` | `k_uptime_get()`. The tick is one millisecond |
-| `GetTick32` | The low word of the tick, written by a 1 ms timer (see below) |
+| `GetTick32` | `k_uptime_get_32()`, the low word of the uptime |
 | `GetCoreTick` | `k_cycle_get_32()` |
 | `GetCoreClock` | `sys_clock_hw_cycles_per_sec()` |
 | `InitDelayUs` | Returns true. Zephyr's cycle counter needs no start-up |
@@ -54,11 +54,11 @@ The module passes `VHAL_CONFIG_DIR`, `Periphery` and `Common` as include paths, 
 | `CriticalSection` | `irq_lock()` and `irq_unlock()`. Only the outermost enter keeps its key, so sections nest |
 | `IsInterrupt` | `k_is_in_isr()` |
 
-`System::Init()` runs `InitDelayUs()` and then `InitPlatform()`. It must run after the kernel has started, because `InitPlatform()` starts the tick timer.
+`System::Init()` runs `InitDelayUs()` and then `InitPlatform()`. It must run before the first `DelayMs` in an interrupt or a thread, because `InitPlatform()` sets the delay handle.
 
 ### The tick
 
-`System::GetTick32()` returns `System::tickLow`, which VHAL's SysTick handler writes on the other ports. Zephyr has no such handler here, so `InitPlatform()` starts a periodic 1 ms `k_timer` whose expiry copies `k_uptime_get_32()` into `tickLow`. Zephyr runs timer expiry functions in interrupt context (`k_timer` in `include/zephyr/kernel.h`). The timer wakes the chip every millisecond, as SysTick does on the other ports.
+`System::GetTick32()` reads `k_uptime_get_32()` directly. The other ports keep a `tickLow` word that their SysTick handler writes; the Zephyr port has no such word and no timer, because the kernel already holds the uptime.
 
 ## Console
 
