@@ -283,6 +283,22 @@ def missing_tools() -> list[str]:
     return [tool for tool in REQUIRED_TOOLS if shutil.which(tool) is None]
 
 
+def env_sh_text(workspace: Path, sdk: dict[str, Any]) -> str:
+    # A shell script for bash, also on Windows (Git Bash), so the paths use forward slashes; the venv's activate script is in
+    # Scripts on Windows and in bin elsewhere.
+    folder: str = "Scripts" if os.name == "nt" else "bin"
+    base: str = workspace.as_posix()
+    return "\n".join(
+        [
+            "# Activates the VHAL Zephyr workspace. Source it: . vhal-env.sh",
+            f'. "{base}/.venv/{folder}/activate"',
+            f'export ZEPHYR_BASE="{base}/zephyr"',
+            f'export ZEPHYR_SDK_INSTALL_DIR="{sdk_folder(workspace, sdk).as_posix()}"',
+            "",
+        ]
+    )
+
+
 def write_env_files(workspace: Path, sdk: dict[str, Any]) -> None:
     sdk_path: Path = sdk_folder(workspace, sdk)
     activate_cmd: Path = workspace / ".venv" / "Scripts" / "activate.bat"
@@ -296,17 +312,8 @@ def write_env_files(workspace: Path, sdk: dict[str, Any]) -> None:
             "",
         ]
     )
-    sh_text: str = "\n".join(
-        [
-            "# Activates the VHAL Zephyr workspace. Source it: . vhal-env.sh",
-            f'. "{workspace / ".venv" / "bin" / "activate"}"',
-            f'export ZEPHYR_BASE="{workspace / "zephyr"}"',
-            f'export ZEPHYR_SDK_INSTALL_DIR="{sdk_path}"',
-            "",
-        ]
-    )
     (workspace / "vhal-env.cmd").write_text(cmd_text, encoding="utf-8")
-    (workspace / "vhal-env.sh").write_text(sh_text, encoding="utf-8", newline="\n")
+    (workspace / "vhal-env.sh").write_text(env_sh_text(workspace, sdk), encoding="utf-8", newline="\n")
 
 
 def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[str, Any]) -> int:

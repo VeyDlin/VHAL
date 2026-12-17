@@ -1,5 +1,6 @@
 """Unit tests of zephyr/install.py. They use no network: the commands are planned and run through a stub runner."""
 
+import os
 import stat
 import sys
 import tempfile
@@ -229,6 +230,20 @@ class SdkInPlaceTest(unittest.TestCase):
 
             (sdk_dir / "sdk_version").write_text("1.0.1\n", encoding="utf-8")
             self.assertTrue(install.sdk_in_place(sdk_dir, self.sdk))
+
+
+class EnvScriptTest(unittest.TestCase):
+    def test_env_sh_uses_posix_paths_and_the_venv_of_the_platform(self) -> None:
+        sdk: dict[str, Any] = {"version": "1.0.1", "toolchains": ["arm-zephyr-eabi"]}
+        workspace: Path = Path("D:/Personal/zephyr-workspace")
+
+        text: str = install.env_sh_text(workspace, sdk)
+
+        self.assertNotIn("\\", text)
+        self.assertIn("export ZEPHYR_BASE=\"D:/Personal/zephyr-workspace/zephyr\"", text)
+        self.assertIn("export ZEPHYR_SDK_INSTALL_DIR=\"D:/Personal/zephyr-workspace/zephyr-sdk-1.0.1\"", text)
+        folder: str = "Scripts" if os.name == "nt" else "bin"
+        self.assertIn(f"D:/Personal/zephyr-workspace/.venv/{folder}/activate", text)
 
 
 class CheckoutTest(unittest.TestCase):
