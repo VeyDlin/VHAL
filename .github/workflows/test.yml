@@ -142,8 +142,9 @@ jobs:
           echo "ZEPHYR_SDK_INSTALL_DIR=$ZEPHYR_SDK_INSTALL_DIR" >> "$GITHUB_ENV"
           echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
 
+      # The suites also allow the demo's board, so twister has to know its board folder even when it builds only native_sim.
       - name: Run the native_sim tests
-        run: west twister -T zephyr/tests -p native_sim/native/64 --inline-logs -v
+        run: west twister -T zephyr/tests -p native_sim/native/64 -A .demo/NRF52840Zephyr/boards --inline-logs -v
 
       - name: Build the nRF52840 demo
         run: west build -b nrf52840_uf2 -d build-demo .demo/NRF52840Zephyr
