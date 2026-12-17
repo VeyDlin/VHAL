@@ -73,8 +73,9 @@
 #endif
 
 #ifdef VHAL_ESP32_WIFI
-	#if !SOC_WIFI_SUPPORTED
-		#error "VHAL: Wi-Fi is not supported on this ESP32 chip"
+	// A chip without its own radio (the ESP32-P4) reaches Wi-Fi through a coprocessor, by the esp_wifi_remote component.
+	#if !SOC_WIFI_SUPPORTED && !CONFIG_ESP_WIFI_REMOTE_ENABLED
+		#error "VHAL: Wi-Fi needs a radio on this ESP32 chip, or the esp_wifi_remote component (CONFIG_ESP_WIFI_REMOTE_ENABLED) for a Wi-Fi coprocessor"
 	#endif
 	#include "esp_wifi.h"
 	#include "esp_netif.h"
