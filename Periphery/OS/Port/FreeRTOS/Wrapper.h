@@ -59,6 +59,14 @@ namespace OS {
 		static constexpr TicksPerSecond waitForEver = static_cast<TicksPerSecond>(portMAX_DELAY);
 		static constexpr TicksPerSecond notWait = static_cast<TicksPerSecond>(0);
 
+		// A static thread's stack is an array of tStack of the length the wrapper gives, aligned as the port's stack needs. FreeRTOS
+		// takes the depth in words as it is, so its layout does not change.
+		static constexpr std::size_t stackAlignment = alignof(StackType_t);
+
+		static constexpr std::size_t StackLength(std::size_t depth) {
+			return depth;
+		}
+
 		static inline bool wInHandlerMode() {
 			return System::IsInterrupt();
 		}
