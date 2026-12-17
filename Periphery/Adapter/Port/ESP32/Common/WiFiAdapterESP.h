@@ -20,6 +20,8 @@ protected:
 	esp_event_handler_instance_t ipEventInstance = nullptr;
 	bool driverInitialized = false;
 	bool accessPointActive = false;
+	// Set by ConnectAsync() when it dropped a link or a running join, so the driver's late ASSOC_LEAVE for that link is expected.
+	bool expectingOldLinkLeave = false;
 
 
 public:
@@ -70,9 +72,11 @@ public:
 			std::memcpy(wifiConfig.sta.bssid, config.bssid->bytes, MacAddress::size);
 		}
 
-		// A join that is still running has to be dropped first, otherwise esp_wifi_connect() reports it as busy.
+		// A join that is still running has to be dropped first, otherwise esp_wifi_connect() reports it as busy. The driver then
+		// reports that dropped link with ASSOC_LEAVE, so the next attempt expects one such event.
+		bool droppedOldLink = false;
 		if (state != State::Idle) {
-			esp_wifi_disconnect();
+			droppedOldLink = esp_wifi_disconnect() == ESP_OK;
 		}
 
 		if (esp_wifi_set_config(WIFI_IF_STA, &wifiConfig) != ESP_OK) {
@@ -81,9 +85,11 @@ public:
 
 		lastDisconnectReason = DisconnectReason::None;
 		state = State::Connecting;
+		expectingOldLinkLeave = droppedOldLink;
 
 		if (esp_wifi_connect() != ESP_OK) {
 			state = State::Idle;
+			expectingOldLinkLeave = false;
 			return ResultStatus::error;
 		}
 
@@ -104,9 +110,11 @@ public:
 			return ResultStatus::error;
 		}
 
-		// The driver raises no event when nothing was joined, so the state is settled here as well.
+		// The driver raises no event when nothing was joined, so the state is settled here as well. A leave that the driver
+		// still reports for the dropped link is then not expected any more.
 		lastDisconnectReason = DisconnectReason::Requested;
 		state = State::Idle;
+		expectingOldLinkLeave = false;
 		return ResultStatus::ok;
 	}
 
@@ -249,6 +257,7 @@ public:
 
 		accessPointActive = false;
 		state = State::Stopped;
+		expectingOldLinkLeave = false;
 		return ResultStatus::ok;
 	}
 
@@ -376,6 +385,7 @@ public:
 		}
 
 		lastDisconnectReason = DisconnectReason::None;
+		expectingOldLinkLeave = false;
 		peripheryState = PeripheryState::deinitialized;
 		return AfterDeinitialization();
 	}
@@ -560,6 +570,7 @@ private:
 		switch (eventId) {
 			case WIFI_EVENT_STA_CONNECTED:
 				state = State::Linked;
+				expectingOldLinkLeave = false;
 				CallEvent(Event::Connected);
 			break;
 
@@ -571,13 +582,17 @@ private:
 
 				wifi_event_sta_disconnected_t *info = static_cast<wifi_event_sta_disconnected_t *>(eventData);
 
-				// ConnectAsync() drops the previous link first; that late event must not fail the new attempt.
-				if (state == State::Connecting && info->reason == WIFI_REASON_ASSOC_LEAVE) {
+				// Only when ConnectAsync() dropped a link or join, the driver reports that link's ASSOC_LEAVE late, while the new
+				// attempt is still Connecting. That one event is skipped and the expectation is used up. Any other leave, or a
+				// leave with nothing dropped, is the attempt's own failure and falls through to the Disconnected event below.
+				if (state == State::Connecting && expectingOldLinkLeave && info->reason == WIFI_REASON_ASSOC_LEAVE) {
+					expectingOldLinkLeave = false;
 					break;
 				}
 
 				lastDisconnectReason = CastDisconnectReason(info->reason);
 				state = State::Idle;
+				expectingOldLinkLeave = false;
 				CallEvent(Event::Disconnected);
 			}
 			break;
