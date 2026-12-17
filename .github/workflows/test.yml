@@ -125,14 +125,34 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Cache the Zephyr workspace
-        uses: actions/cache@v4
+      # Restore and save are separate steps, so the workspace is saved as soon as it is installed, even if a later step fails.
+      - name: Restore the Zephyr workspace
+        id: zephyr-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/zws
           key: zephyr-workspace-${{ hashFiles('zephyr/versions.json') }}
 
+      # west sdk install lists the SDK releases through the GitHub API, and the anonymous limit is shared by the runners'
+      # addresses. requests reads ~/.netrc when no other credentials are given, so the job's read-only token goes there for
+      # api.github.com only, and is removed after the step.
       - name: Install the pinned Zephyr workspace
-        run: python zephyr/install.py --workspace "$HOME/zws" --sdk zephyr
+        env:
+          GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          printf 'machine api.github.com\nlogin x-access-token\npassword %s\n' "$GITHUB_API_TOKEN" > "$HOME/.netrc"
+          chmod 600 "$HOME/.netrc"
+          status=0
+          python zephyr/install.py --workspace "$HOME/zws" --sdk zephyr || status=$?
+          rm -f "$HOME/.netrc"
+          exit $status
+
+      - name: Save the Zephyr workspace
+        if: steps.zephyr-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/zws
+          key: zephyr-workspace-${{ hashFiles('zephyr/versions.json') }}
 
       # Each step is a new shell, so the environment script is sourced here and its results are handed to the later steps.
       - name: Activate the workspace for the later steps
