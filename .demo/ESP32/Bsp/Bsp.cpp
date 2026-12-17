@@ -1,8 +1,9 @@
 #include "Bsp.h"
 #include <esp_timer.h>
+#include <soc/uart_pins.h>
 
 
-AUart Bsp::consoleSerial = { UART_NUM_0, 21, 20 }; // TX GPIO21, RX GPIO20
+AUart Bsp::consoleSerial = { UART_NUM_0, U0TXD_GPIO_NUM, U0RXD_GPIO_NUM }; // UART0 on the chip's default pins
 AIwdg Bsp::mcuWatchDog;                            // ESP-IDF task watchdog (TWDT)
 AGpio Bsp::ledPin = { 4, false };                  // External LED, active high
 
