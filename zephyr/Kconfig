@@ -18,6 +18,8 @@ if VHAL
 config VHAL_RTOS
 	bool "VHAL OS layer on the Zephyr kernel"
 	depends on MULTITHREADING
+	# The OS layer's Event and signal waits use k_event, which Zephyr builds only with CONFIG_EVENTS.
+	select EVENTS
 	help
 	  Selects VHAL's thread, mutex, event and mailbox wrappers on the Zephyr kernel (VHAL_RTOS_ZEPHYR).
 
