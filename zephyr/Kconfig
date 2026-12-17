@@ -1,0 +1,24 @@
+# VHAL as a Zephyr module. CONFIG_VHAL builds the library; the application names its VHALConfig.h in VHAL_CONFIG_DIR.
+
+menuconfig VHAL
+	bool "VHAL library"
+	# STD_CPP23 is a choice member in Zephyr 4.5 (lib/cpp/Kconfig), and a select cannot name a choice member. The
+	# application sets CONFIG_CPP and CONFIG_STD_CPP23 itself; without them Kconfig refuses CONFIG_VHAL.
+	depends on STD_CPP23
+	select REQUIRES_FULL_LIBCPP
+	select THREAD_CUSTOM_DATA
+	select HWINFO
+	select REBOOT
+	help
+	  Builds VHAL with its Zephyr port. VHAL uses std::chrono and other library headers, so it needs the
+	  full C++ library and C++23.
+
+if VHAL
+
+config VHAL_RTOS
+	bool "VHAL OS layer on the Zephyr kernel"
+	depends on MULTITHREADING
+	help
+	  Selects VHAL's thread, mutex, event and mailbox wrappers on the Zephyr kernel (VHAL_RTOS_ZEPHYR).
+
+endif # VHAL
