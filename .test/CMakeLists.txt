@@ -156,7 +156,8 @@ endfunction()
 
 vhalFindModules("${VHAL_ROOT}/Common" commonModules)
 vhalFindModules("${VHAL_ROOT}/Periphery" peripheryModules)
-set(moduleList ${commonModules} ${peripheryModules})
+vhalFindModules("${VHAL_ROOT}/zephyr" zephyrModules)
+set(moduleList ${commonModules} ${peripheryModules} ${zephyrModules})
 list(SORT moduleList)
 
 foreach(relativeModule IN LISTS moduleList)

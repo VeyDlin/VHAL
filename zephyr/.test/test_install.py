@@ -1,0 +1,254 @@
+"""Unit tests of zephyr/install.py. They use no network: the commands are planned and run through a stub runner."""
+
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, Callable
+
+ZEPHYR_FOLDER: Path = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ZEPHYR_FOLDER))
+
+import install  # noqa: E402
+
+
+def answer_with(answer: str) -> Callable[[str], str]:
+    def read_line(prompt: str) -> str:
+        return answer
+
+    return read_line
+
+
+class SelectProfileTest(unittest.TestCase):
+    versions: dict[str, Any]
+
+    def setUp(self) -> None:
+        self.versions = install.load_versions(ZEPHYR_FOLDER / "versions.json")
+
+    def test_select_profile_zephyr(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+
+        self.assertTrue(profile["manifest"].endswith("zephyrproject-rtos/zephyr"))
+        self.assertEqual(profile["revision"], "v4.5.0")
+        self.assertEqual(profile["closed"], [])
+
+    def test_select_profile_zigbee_needs_nordic(self) -> None:
+        with self.assertRaises(ValueError):
+            install.select_profile(self.versions, "zephyr", ["zigbee"])
+
+
+class ConsentTest(unittest.TestCase):
+    closed: list[dict[str, str]] = [
+        {
+            "project": "nrfxlib",
+            "what": "SoftDevice Controller, MPSL and the other Nordic libraries",
+            "licence": "https://github.com/nrfconnect/sdk-nrfxlib/blob/v3.4.2/LICENSE",
+        },
+    ]
+
+    def test_consent_not_asked_without_closed(self) -> None:
+        asked: list[str] = []
+
+        def read_line(prompt: str) -> str:
+            asked.append(prompt)
+            return "no"
+
+        self.assertTrue(install.ask_consent([], False, read_line))
+        self.assertEqual(asked, [])
+
+    def test_consent_requires_exact_yes(self) -> None:
+        self.assertFalse(install.ask_consent(self.closed, False, answer_with("y")))
+        self.assertFalse(install.ask_consent(self.closed, False, answer_with("YES ")))
+        self.assertTrue(install.ask_consent(self.closed, False, answer_with("yes")))
+
+
+class PlanCommandsTest(unittest.TestCase):
+    versions: dict[str, Any]
+    workspace: Path
+
+    def setUp(self) -> None:
+        self.versions = install.load_versions(ZEPHYR_FOLDER / "versions.json")
+        self.workspace = Path("workspace")
+
+    def test_plan_fresh_workspace(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        commands: list[list[str]] = install.plan_commands(profile, self.versions["sdk"], self.workspace, None)
+
+        self.assertEqual(commands[0][1:3], ["-m", "venv"])
+        self.assertIn("west", commands[1])
+        self.assertIn("install", commands[1])
+
+        repo: str = str(self.workspace / "zephyr")
+        clones: list[list[str]] = [command for command in commands if "clone" in command]
+        self.assertEqual(len(clones), 1)
+        self.assertEqual(
+            clones[0][1:],
+            ["clone", "--branch", profile["revision"], "--depth", "1", profile["manifest"], repo],
+        )
+
+        inits: list[list[str]] = [command for command in commands if "init" in command]
+        self.assertEqual(len(inits), 1)
+        init: list[str] = inits[0]
+        self.assertEqual(init[init.index("init") + 1 :], ["-l", repo])
+
+        filters: list[list[str]] = [command for command in commands if "manifest.project-filter" in command]
+        self.assertEqual(len(filters), 1)
+        self.assertEqual(filters[0][4:6], ["--", "manifest.project-filter"])
+        self.assertTrue(filters[0][-1].startswith("-.*,"))
+        for project in profile["projects"]:
+            self.assertIn(f"+{project}", filters[0][-1].split(","))
+
+        clone: int = commands.index(clones[0])
+        self.assertLess(clone, commands.index(init))
+        self.assertLess(commands.index(init), commands.index(filters[0]))
+
+        updates: list[int] = [index for index, command in enumerate(commands) if "update" in command]
+        requirements: list[int] = [
+            index
+            for index, command in enumerate(commands)
+            if command[-1] == str(self.workspace / "zephyr" / "scripts" / "requirements.txt")
+        ]
+        sdks: list[int] = [index for index, command in enumerate(commands) if "sdk" in command]
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(len(requirements), 1)
+        self.assertEqual(len(sdks), 1)
+        self.assertLess(commands.index(filters[0]), updates[0])
+        self.assertLess(updates[0], requirements[0])
+        self.assertLess(requirements[0], sdks[0])
+        sdk_command: list[str] = commands[sdks[0]]
+        self.assertEqual(sdk_command[sdk_command.index("--version") + 1], "1.0.1")
+        self.assertEqual(sdk_command[sdk_command.index("-t") + 1], "arm-zephyr-eabi")
+        self.assertIn("-d", sdk_command)
+
+    def test_rerun_same_profile_skips_init(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        state: dict[str, Any] = {"profile": "zephyr", "complete": True}
+        commands: list[list[str]] = install.plan_commands(
+            profile,
+            self.versions["sdk"],
+            self.workspace,
+            state,
+            checkout_pinned=True,
+            west_configured=True,
+        )
+
+        for command in commands:
+            self.assertNotIn("init", command)
+            self.assertNotIn("clone", command)
+        self.assertTrue(any("update" in command for command in commands))
+
+    def test_rerun_checkout_at_pin_skips_clone(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        missing_config: list[list[str]] = install.plan_commands(
+            profile,
+            self.versions["sdk"],
+            self.workspace,
+            None,
+            checkout_pinned=True,
+            west_configured=False,
+        )
+        configured: list[list[str]] = install.plan_commands(
+            profile,
+            self.versions["sdk"],
+            self.workspace,
+            None,
+            checkout_pinned=True,
+            west_configured=True,
+        )
+
+        for command in missing_config + configured:
+            self.assertNotIn("clone", command)
+        self.assertEqual(len([command for command in missing_config if "init" in command]), 1)
+        self.assertEqual(len([command for command in configured if "init" in command]), 0)
+
+    def test_rerun_other_profile_refused(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        state: dict[str, Any] = {"profile": "nordic", "complete": True}
+
+        with self.assertRaises(ValueError) as context:
+            install.plan_commands(profile, self.versions["sdk"], self.workspace, state)
+
+        self.assertIn("nordic", str(context.exception))
+        self.assertIn("zephyr", str(context.exception))
+
+
+class StateTest(unittest.TestCase):
+    def test_state_round_trip(self) -> None:
+        state: dict[str, Any] = {"profile": "zephyr", "revision": "v4.5.0", "complete": True}
+
+        with tempfile.TemporaryDirectory() as folder:
+            workspace: Path = Path(folder)
+            self.assertIsNone(install.read_state(workspace))
+            install.write_state(workspace, state)
+            self.assertEqual(install.read_state(workspace), state)
+
+
+class CheckoutTest(unittest.TestCase):
+    def test_checkout_at_pin_compares_head_with_the_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo: Path = Path(folder) / "zephyr"
+            repo.mkdir()
+
+            def answers(head: str, pinned: str) -> Callable[[list[str]], str | None]:
+                def query(command: list[str]) -> str | None:
+                    if command[-1] == "HEAD":
+                        return head
+                    return pinned
+
+                return query
+
+            self.assertTrue(install.checkout_at_pin(repo, "v4.5.0", answers("abc", "abc")))
+            self.assertFalse(install.checkout_at_pin(repo, "v4.5.0", answers("abc", "def")))
+            self.assertFalse(install.checkout_at_pin(repo, "v4.5.0", lambda command: None))
+            self.assertFalse(install.checkout_at_pin(Path(folder) / "absent", "v4.5.0", answers("abc", "abc")))
+
+    def test_repo_name_is_the_last_part_of_the_manifest(self) -> None:
+        self.assertEqual(install.repo_name("https://github.com/zephyrproject-rtos/zephyr"), "zephyr")
+        self.assertEqual(install.repo_name("https://github.com/nrfconnect/sdk-nrf/"), "sdk-nrf")
+
+
+class RemoveTreeTest(unittest.TestCase):
+    def test_remove_tree_clears_read_only_files(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            workspace: Path = Path(folder)
+            pack: Path = workspace / "zephyr" / "objects" / "pack.idx"
+            pack.parent.mkdir(parents=True)
+            pack.write_bytes(b"x")
+            pack.chmod(stat.S_IREAD)
+
+            install.remove_tree(workspace / "zephyr", workspace)
+
+            self.assertFalse((workspace / "zephyr").exists())
+
+    def test_remove_tree_refuses_paths_outside_the_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as outer:
+            workspace: Path = Path(outer) / "workspace"
+            outside: Path = Path(outer) / "elsewhere"
+            workspace.mkdir()
+            outside.mkdir()
+
+            with self.assertRaises(ValueError):
+                install.remove_tree(outside, workspace)
+            with self.assertRaises(ValueError):
+                install.remove_tree(workspace, workspace)
+            self.assertTrue(outside.exists())
+
+
+class RunCommandsTest(unittest.TestCase):
+    def test_run_commands_stops_on_failure(self) -> None:
+        codes: list[int] = [0, 2, 0]
+        calls: list[list[str]] = []
+
+        def runner(command: list[str]) -> int:
+            calls.append(command)
+            return codes[len(calls) - 1]
+
+        result: int = install.run_commands([["first"], ["second"], ["third"]], runner)
+
+        self.assertEqual(result, 2)
+        self.assertEqual(len(calls), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
