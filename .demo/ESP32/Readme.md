@@ -81,7 +81,7 @@ extern "C" void app_main() {
 
 ## Board
 
-Defaults in `Bsp/Bsp.cpp`: LED on GPIO4 (active high, external LED with a series resistor), UART0 TX on GPIO21 and RX on GPIO20 at 115200 baud. Connect a 3.3 V USB-UART adapter to see the output. For another board, change the pins in `BSP.cpp`; for another chip, run `idf.py set-target <chip>`.
+Defaults in `Bsp/Bsp.cpp`: LED on GPIO4 (active high, external LED with a series resistor), UART0 on the chip's default pins (`U0TXD_GPIO_NUM` and `U0RXD_GPIO_NUM` from `soc/uart_pins.h`: GPIO21 and GPIO20 on the ESP32-C3, GPIO1 and GPIO3 on the ESP32) at 115200 baud. Connect a 3.3 V USB-UART adapter to see the output. For another board, change the pins in `BSP.cpp`; for another chip, run `idf.py set-target <chip>`.
 
 
 ## Build and Flash
@@ -91,3 +91,14 @@ cd .demo/ESP32
 idf.py build
 idf.py -p PORT flash monitor
 ```
+
+
+## WebSocket Server
+
+The option "Run the WebSocket server demo instead of the blink demo" (`CONFIG_VHAL_DEMO_WEBSOCKET_SERVER`, menuconfig → "VHAL demo: WebSocket server") replaces the blink task with `DemoWebSocketServer::Run()` (`Application/DemoWebSocketServer/`). It needs a chip with a Wi-Fi radio, and it defines `VHAL_ESP32_WIFI` and `VHAL_ESP32_SOCKET` in `Bsp/VHALConfig.h`.
+
+- A WPA2 access point, by default `VHAL-WS-TEST` with the password `vhal-ws-test-1234` (`CONFIG_VHAL_DEMO_WIFI_SSID`, `CONFIG_VHAL_DEMO_WIFI_PASSWORD`). Its address is 192.168.4.1.
+- An `HttpServer` on port 80 with `GET /hello`, which answers `hello`.
+- A WebSocket route on `/ws` with two sessions. A text or binary message of up to 8192 bytes is echoed. A text message `broadcast:<text>` is sent as `<text>` to every open session.
+
+The console prints one line per session that opens or closes, with its close code. The ESP32-P4 demo has the matching client test (`.demo/ESP32P4/Readme.md`, "The WebSocket client test").

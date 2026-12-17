@@ -4,3 +4,4 @@ sdkconfig.old
 managed_components/
 VHAL/
 *.log
+dependencies.lock

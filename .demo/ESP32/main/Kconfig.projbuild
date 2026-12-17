@@ -1,0 +1,16 @@
+menu "VHAL demo: WebSocket server"
+	config VHAL_DEMO_WEBSOCKET_SERVER
+		bool "Run the WebSocket server demo instead of the blink demo"
+		default n
+		help
+			The demo starts a Wi-Fi access point, an HTTP server on port 80 with GET /hello, and a WebSocket route on /ws that echoes
+			text and binary messages. A text message "broadcast:<text>" is sent as "<text>" to every open session.
+
+	config VHAL_DEMO_WIFI_SSID
+		string "Access point SSID of the WebSocket server demo"
+		default "VHAL-WS-TEST"
+
+	config VHAL_DEMO_WIFI_PASSWORD
+		string "Access point password of the WebSocket server demo (WPA2, 8 to 63 characters)"
+		default "vhal-ws-test-1234"
+endmenu

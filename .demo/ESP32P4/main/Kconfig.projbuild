@@ -5,3 +5,18 @@ config VHAL_DEMO_RAW_PSRAM
 	help
 		The raw upload and download move their bytes through a PSRAM buffer, not the microSD card, so their rate is the USB's.
 		The file list and get stay on the card. Without this option the raw transfers read and write the card.
+
+config VHAL_DEMO_WEBSOCKET_CLIENT
+	bool "Run the WebSocket client test instead of the VUB demo"
+	default n
+	help
+		The test joins the access point of the ESP32 WebSocket server demo, then runs the HTTP and WebSocket clients against it and prints one
+		PASS or FAIL line per check. Turning it on adds the esp_wifi_remote and esp_hosted components (main/idf_component.yml).
+
+config VHAL_DEMO_WIFI_SSID
+	string "Access point SSID to join in the WebSocket client test"
+	default "VHAL-WS-TEST"
+
+config VHAL_DEMO_WIFI_PASSWORD
+	string "Access point password to join in the WebSocket client test"
+	default "vhal-ws-test-1234"

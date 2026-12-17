@@ -1,5 +1,6 @@
 #pragma once
 #include <Bsp.h>
+#include "sdkconfig.h"
 
 using namespace OS;
 
@@ -8,6 +9,9 @@ class Application {
 public:
 	static class MainTask main;
 	static class McuWatchDogTask mcuWatchDog;
+#ifdef CONFIG_VHAL_DEMO_WEBSOCKET_SERVER
+	static class WebSocketServerTask webSocketServer;
+#endif
 
 
 private:
