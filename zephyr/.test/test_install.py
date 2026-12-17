@@ -138,6 +138,34 @@ class PlanCommandsTest(unittest.TestCase):
             self.assertNotIn("clone", command)
         self.assertTrue(any("update" in command for command in commands))
 
+    def test_rerun_skips_sdk_when_in_place(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        commands: list[list[str]] = install.plan_commands(
+            profile,
+            self.versions["sdk"],
+            self.workspace,
+            {"profile": "zephyr", "complete": True},
+            checkout_pinned=True,
+            west_configured=True,
+            sdk_pinned_in_place=True,
+        )
+
+        self.assertFalse(any("sdk" in command for command in commands))
+
+    def test_sdk_installed_when_folder_missing(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        commands: list[list[str]] = install.plan_commands(
+            profile,
+            self.versions["sdk"],
+            self.workspace,
+            {"profile": "zephyr", "complete": True},
+            checkout_pinned=True,
+            west_configured=True,
+            sdk_pinned_in_place=False,
+        )
+
+        self.assertEqual(len([command for command in commands if "sdk" in command]), 1)
+
     def test_rerun_checkout_at_pin_skips_clone(self) -> None:
         profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
         missing_config: list[list[str]] = install.plan_commands(
@@ -182,6 +210,25 @@ class StateTest(unittest.TestCase):
             self.assertIsNone(install.read_state(workspace))
             install.write_state(workspace, state)
             self.assertEqual(install.read_state(workspace), state)
+
+
+class SdkInPlaceTest(unittest.TestCase):
+    sdk: dict[str, Any] = {"version": "1.0.1", "toolchains": ["arm-zephyr-eabi"]}
+
+    def test_sdk_in_place_needs_the_toolchain_and_the_version(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            sdk_dir: Path = Path(folder) / "zephyr-sdk-1.0.1"
+
+            self.assertFalse(install.sdk_in_place(sdk_dir, self.sdk))
+
+            (sdk_dir / "gnu" / "arm-zephyr-eabi").mkdir(parents=True)
+            self.assertTrue(install.sdk_in_place(sdk_dir, self.sdk))
+
+            (sdk_dir / "sdk_version").write_text("1.0.0\n", encoding="utf-8")
+            self.assertFalse(install.sdk_in_place(sdk_dir, self.sdk))
+
+            (sdk_dir / "sdk_version").write_text("1.0.1\n", encoding="utf-8")
+            self.assertTrue(install.sdk_in_place(sdk_dir, self.sdk))
 
 
 class CheckoutTest(unittest.TestCase):

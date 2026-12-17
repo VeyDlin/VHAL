@@ -138,6 +138,20 @@ def remove_tree(path: Path, workspace: Path) -> None:
         shutil.rmtree(target, onerror=clear_and_retry_onerror)
 
 
+def sdk_in_place(sdk_dir: Path, sdk: dict[str, Any]) -> bool:
+    # The toolchains sit under gnu/ in the SDK folder of v1.0.1 (checked on the installed tree).
+    if not sdk_dir.is_dir():
+        return False
+    for toolchain in sdk["toolchains"]:
+        if not (sdk_dir / "gnu" / toolchain).is_dir():
+            return False
+
+    version_file: Path = sdk_dir / "sdk_version"
+    if version_file.is_file() and version_file.read_text(encoding="utf-8").strip() != sdk["version"]:
+        return False
+    return True
+
+
 def plan_commands(
     profile: dict[str, Any],
     sdk: dict[str, Any],
@@ -145,6 +159,7 @@ def plan_commands(
     state: dict[str, Any] | None,
     checkout_pinned: bool = False,
     west_configured: bool = False,
+    sdk_pinned_in_place: bool = False,
 ) -> list[list[str]]:
     if state is not None and state["profile"] != profile["name"]:
         raise ValueError(
@@ -181,10 +196,13 @@ def plan_commands(
         commands.append([python, "-m", "pip", "install", "-r", str(requirement)])
 
     # The flags of west sdk install at v4.5.0 (scripts/west_commands/sdk.py): --version, -t (one or more toolchains), -d.
-    sdk_command: list[str] = [python, "-m", "west", "sdk", "install", "--version", sdk["version"]]
-    sdk_command += ["-t", *sdk["toolchains"]]
-    sdk_command += ["-d", str(sdk_folder(workspace, sdk))]
-    commands.append(sdk_command)
+    # The SDK is skipped when the pinned one is already in place: west asks GitHub for the release list first, and the
+    # anonymous limit is easy to reach.
+    if not sdk_pinned_in_place:
+        sdk_command: list[str] = [python, "-m", "west", "sdk", "install", "--version", sdk["version"]]
+        sdk_command += ["-t", *sdk["toolchains"]]
+        sdk_command += ["-d", str(sdk_folder(workspace, sdk))]
+        commands.append(sdk_command)
 
     return commands
 
@@ -297,6 +315,7 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
     repo: Path = repo_folder(workspace, profile)
     pinned: bool = checkout_at_pin(repo, profile["revision"], git_query)
     configured: bool = (workspace / ".west" / "config").is_file()
+    sdk_ready: bool = sdk_in_place(sdk_folder(workspace, sdk), sdk)
 
     try:
         commands: list[list[str]] = plan_commands(
@@ -306,6 +325,7 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
             state,
             checkout_pinned=pinned,
             west_configured=configured,
+            sdk_pinned_in_place=sdk_ready,
         )
     except ValueError as error:
         print(f"refused: {error}")
