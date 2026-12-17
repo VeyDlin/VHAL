@@ -8,7 +8,9 @@
 
 
 volatile uint64 System::tickCounter = 0;
+#if !defined(VHAL_ZEPHYR)
 volatile uint32 System::tickLow = 0;
+#endif
 uint32 System::msPerTick = 1;
 
 Callback::Function<void(const char *message, const char *file, uint32 line)> System::criticalErrorHandle = nullptr;
@@ -43,6 +45,8 @@ void System::Init() {
 }
 
 
+// The Zephyr port defines these four itself: its tick is the kernel's uptime, and it has no TickHandler to call.
+#if !defined(VHAL_ZEPHYR)
 void System::TickHandler() {
 	uint64 tick = tickCounter + 1;
 	tickCounter = tick;
@@ -66,6 +70,7 @@ uint64 System::GetMs() {
 uint32 System::GetCoreClock() {
     return SystemCoreClock;
 }
+#endif
 
 
 void System::DelayMs(uint32 delay) {

@@ -1,0 +1,9 @@
+tests:
+  vhal.zephyr.system:
+    tags:
+      - vhal
+      - zephyr
+      - system
+    platform_allow:
+      - native_sim/native/64
+      - nrf52840_uf2

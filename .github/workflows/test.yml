@@ -95,3 +95,59 @@ jobs:
           g++ --version
           cmake --version
           .\test.cmd -j 4
+
+  zephyr:
+    name: Zephyr, native_sim
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          submodules: false
+
+      - name: Install GCC 14, Ninja and the device tree compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14 ninja-build device-tree-compiler
+
+      # The runner's default gcc is older than the GCC 14 floor. The 14 versions go first on PATH, under the names the tools use.
+      - name: Make gcc, g++ and cc the GCC 14 versions
+        run: |
+          mkdir -p "$HOME/gcc-14-bin"
+          ln -sf /usr/bin/gcc-14 "$HOME/gcc-14-bin/gcc"
+          ln -sf /usr/bin/g++-14 "$HOME/gcc-14-bin/g++"
+          ln -sf /usr/bin/gcc-14 "$HOME/gcc-14-bin/cc"
+          echo "$HOME/gcc-14-bin" >> "$GITHUB_PATH"
+          "$HOME/gcc-14-bin/gcc" --version
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Cache the Zephyr workspace
+        uses: actions/cache@v4
+        with:
+          path: ~/zws
+          key: zephyr-workspace-${{ hashFiles('zephyr/versions.json') }}
+
+      - name: Install the pinned Zephyr workspace
+        run: python zephyr/install.py --workspace "$HOME/zws" --sdk zephyr
+
+      # Each step is a new shell, so the environment script is sourced here and its results are handed to the later steps.
+      - name: Activate the workspace for the later steps
+        run: |
+          . "$HOME/zws/vhal-env.sh"
+          echo "ZEPHYR_BASE=$ZEPHYR_BASE" >> "$GITHUB_ENV"
+          echo "ZEPHYR_SDK_INSTALL_DIR=$ZEPHYR_SDK_INSTALL_DIR" >> "$GITHUB_ENV"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+
+      - name: Run the native_sim tests
+        run: west twister -T zephyr/tests -p native_sim/native/64 --inline-logs -v
+
+      - name: Build the nRF52840 demo
+        run: west build -b nrf52840_uf2 -d build-demo .demo/NRF52840Zephyr
+
+      - name: Check the demo image
+        run: |
+          python zephyr/check_image.py --hex build-demo/zephyr/zephyr.hex --config build-demo/zephyr/.config --dts build-demo/zephyr/zephyr.dts

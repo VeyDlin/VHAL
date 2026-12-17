@@ -1,0 +1,41 @@
+{
+  "zephyr": {
+    "manifest": "https://github.com/zephyrproject-rtos/zephyr",
+    "revision": "v4.5.0",
+    "projects": ["cmsis_6", "hal_nordic", "segger"],
+    "closed": []
+  },
+  "nordic": {
+    "manifest": "https://github.com/nrfconnect/sdk-nrf",
+    "revision": "v3.4.2",
+    "projects": [],
+    "closed": [
+      {
+        "project": "nrfxlib",
+        "what": "the SoftDevice Controller, MPSL and the other Nordic libraries",
+        "licence": "https://github.com/nrfconnect/sdk-nrfxlib/blob/v3.4.2/LICENSE"
+      }
+    ]
+  },
+  "nordic-zigbee": {
+    "manifest": "https://github.com/nrfconnect/ncs-zigbee",
+    "revision": "v2.0.0",
+    "projects": [],
+    "closed": [
+      {
+        "project": "nrfxlib",
+        "what": "the SoftDevice Controller, MPSL and the other Nordic libraries",
+        "licence": "https://github.com/nrfconnect/ncs-zigbee/blob/v2.0.0/LICENSE"
+      },
+      {
+        "project": "ncs-zigbee",
+        "what": "the ZBOSS Zigbee libraries",
+        "licence": "https://github.com/nrfconnect/ncs-zigbee/blob/v2.0.0/LICENSE"
+      }
+    ]
+  },
+  "sdk": {
+    "version": "1.0.1",
+    "toolchains": ["arm-zephyr-eabi"]
+  }
+}

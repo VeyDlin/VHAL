@@ -35,8 +35,11 @@ public:
 #endif
 	static Callback::Function<void(const char *message, const char *file, uint32 line)> criticalErrorHandle;
 	static Callback::Function<bool(uint32 delay)> rtosDelayMsHandle;
-	// The low 32 bits of the tick. Only TickHandler writes it. Read it through GetTick32().
+#if !defined(VHAL_ZEPHYR)
+	// The low 32 bits of the tick. Only TickHandler writes it. Read it through GetTick32(). The Zephyr port does not use it:
+	// its GetTick32 reads the kernel's uptime.
 	static volatile uint32 tickLow;
+#endif
 
 	typedef union {
 	    struct {
@@ -67,9 +70,14 @@ public:
     static uint64 GetTick();
     // The low 32 bits of the tick, in one aligned read with no critical section. The value wraps about every 49.7 days, so
     // compare two readings with unsigned subtraction: (now - start) >= timeout stays right across the wrap.
+#if defined(VHAL_ZEPHYR)
+    // Defined in the Zephyr port. Not inline, so this header does not include Zephyr's kernel headers.
+    static uint32 GetTick32();
+#else
     static inline uint32 GetTick32() {
         return tickLow;
     }
+#endif
     static uint64 GetMs();
     static uint32 GetCoreTick();
     static uint32 GetCoreClock();

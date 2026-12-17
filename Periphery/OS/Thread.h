@@ -77,7 +77,7 @@ namespace OS {
 		friend class RtosWrapper;
 
 		static constexpr std::size_t stackDepth = stackSize;
-		std::array<tStack, stackSize> stack;
+		alignas(RtosWrapper::stackAlignment) std::array<tStack, RtosWrapper::StackLength(stackSize)> stack;
 	};
 
 

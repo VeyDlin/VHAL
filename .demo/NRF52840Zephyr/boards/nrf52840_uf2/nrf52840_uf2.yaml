@@ -1,0 +1,16 @@
+identifier: nrf52840_uf2
+name: nRF52840 with the UF2 bootloader layout
+type: mcu
+arch: arm
+ram: 256
+flash: 792
+toolchain:
+  - zephyr
+supported:
+  - gpio
+  - i2c
+  - spi
+  - uart
+  - usb_device
+  - watchdog
+vendor: nordic

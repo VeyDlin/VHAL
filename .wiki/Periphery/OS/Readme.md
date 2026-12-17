@@ -36,3 +36,7 @@ The current FreeRTOS wrapper defines `ThreadPriority::clear = 0`, `idle = 1`,
 `idle` is not the FreeRTOS idle task's priority. Configure `configMAX_PRIORITIES`
 so every priority used by your application is in range. Prefer the enum names
 over hard-coded values.
+
+## Zephyr
+
+The Zephyr wrapper, `VHAL_RTOS_ZEPHYR`, gives the same surface on the Zephyr kernel: see [Port/Zephyr](Port/Zephyr.md) for its types, priorities, timeouts and interrupt rules.

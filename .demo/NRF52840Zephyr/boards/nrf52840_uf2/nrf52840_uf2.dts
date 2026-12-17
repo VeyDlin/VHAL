@@ -1,0 +1,24 @@
+/*
+ * nRF52840 with the flash layout of a UF2 bootloader: the SoftDevice region below 0x26000 is kept as it is, the application starts at
+ * 0x26000. The board writes no UICR: no gpio-as-nreset, no nfct-pins-as-gpios and no &uicr properties.
+ */
+
+/dts-v1/;
+
+#include <nordic/nrf52840_qiaa.dtsi>
+#include <nordic/nrf52840_partition_uf2_sdv6.dtsi>
+
+/ {
+	model = "nRF52840 UF2 layout";
+	compatible = "nordic,nrf52840-uf2";
+
+	chosen {
+		zephyr,code-partition = &code_partition;
+	};
+};
+
+/* The 32 kHz clock is the RC oscillator, as the board's RTC self-test runs on it. Zephyr's default is the crystal. */
+&lfclk {
+	k32src = "rc";
+	k32src-accuracy-ppm = <500>;
+};
