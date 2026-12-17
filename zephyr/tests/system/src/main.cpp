@@ -58,21 +58,30 @@ void* SuiteSetup() {
 ZTEST_SUITE(vhal_system, nullptr, SuiteSetup, nullptr, nullptr, nullptr);
 
 
+// A sleep is rounded up to whole kernel ticks, which are 10 ms on native_sim and about 0.03 ms on the nRF52840. So the VHAL clock is
+// checked against the kernel's uptime read around it, not against a fixed window: it must advance by at least the sleep, and by no
+// more than the uptime did. A clock in the wrong unit (ticks instead of milliseconds) fails the upper bound.
 ZTEST(vhal_system, test_get_ms_advances) {
+	int64 uptimeStart = k_uptime_get();
 	uint64 start = System::GetMs();
 	k_msleep(100);
 	uint64 elapsed = System::GetMs() - start;
+	int64 uptimeElapsed = k_uptime_get() - uptimeStart;
 
-	zassert_between_inclusive(elapsed, 100ULL, 110ULL, "GetMs advanced by %llu ms over a 100 ms sleep", elapsed);
+	zassert_true(elapsed >= 100ULL, "GetMs advanced by %llu ms over a 100 ms sleep", elapsed);
+	zassert_true(elapsed <= static_cast<uint64>(uptimeElapsed), "GetMs advanced by %llu ms, the uptime by %lld ms", elapsed, uptimeElapsed);
 }
 
 
 ZTEST(vhal_system, test_get_tick32_follows_uptime) {
+	uint32 uptimeStart = k_uptime_get_32();
 	uint32 start = System::GetTick32();
 	k_msleep(20);
 	uint32 elapsed = System::GetTick32() - start;
+	uint32 uptimeElapsed = k_uptime_get_32() - uptimeStart;
 
-	zassert_between_inclusive(elapsed, 20U, 25U, "GetTick32 advanced by %u ms over a 20 ms sleep", elapsed);
+	zassert_true(elapsed >= 20U, "GetTick32 advanced by %u ms over a 20 ms sleep", elapsed);
+	zassert_true(elapsed <= uptimeElapsed, "GetTick32 advanced by %u ms, the uptime by %u ms", elapsed, uptimeElapsed);
 }
 
 
