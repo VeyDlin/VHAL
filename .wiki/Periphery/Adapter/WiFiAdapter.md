@@ -222,7 +222,7 @@ A chip without its own radio, such as the ESP32-P4, uses the same adapter throug
 - Events are raised from the ESP-IDF default event loop task.
 - `Process()` does nothing: the driver has its own task.
 - `Disconnect()` settles the state and the reason itself. The driver raises no `Disconnected` event for it.
-- A late disconnect with reason `ASSOC_LEAVE` during `Connecting` (the previous link being dropped by `ConnectAsync()`) raises no event and does not fail the new attempt.
+- A disconnect with reason `ASSOC_LEAVE` during `Connecting` is skipped only when `ConnectAsync()` dropped a link or a running join before it started: the driver reports that old link late, and that one event raises no event and does not fail the new attempt. Any other `ASSOC_LEAVE` during `Connecting` (for example the first join from `Idle`, where nothing was dropped) fails the attempt with `Disconnected`, and so does any other reason.
 - There is no automatic reconnect.
 
 ### Disconnect Reasons
