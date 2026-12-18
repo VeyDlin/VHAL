@@ -463,17 +463,17 @@ void TestErrorDuringHoldDoesNotReplayMatch() {
 }
 
 
-// A plain stop of the listen, with no hold, leaves PE alone, so a master transfer in progress is not aborted.
-void TestStopListenWithoutHoldLeavesPe() {
+// A plain stop of the listen, with no hold, still resets PE in slave mode (ruling 46): PE is cleared and set again, so a read not yet
+// taken from RXDR cannot keep SCL stretched. Master calls are refused in slave mode, so no master transfer is cut.
+void TestStopListenWithoutHoldResetsPe() {
 	ResetCase();
 	I2cAdapterG0 adapter(&regs, 16000000);
 	ListenAt(adapter, 0x50);
 
-	uint32 peBefore = regs.CR1 & I2C_CR1_PE;
 	uint32 disablesBefore = simPeDisableCount;
 	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
-	EXPECT_EQ(simPeDisableCount - disablesBefore, 0);
-	EXPECT_EQ(regs.CR1 & I2C_CR1_PE, peBefore);
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
 }
 
 
@@ -688,8 +688,66 @@ void TestSetParametersBusyWhileReplayIsPending() {
 }
 
 
-// A stop inside the address-match callback leaves nothing armed: the match step enables nothing after the callback, and no later
-// interrupt calls a callback.
+// A BERR in the middle of a write ends the transfer with onError. The STOPF that follows it reports nothing (ruling 35).
+void TestBusErrorDuringWriteThenStopGivesErrorOnly() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	simRxQueue = { 0x12 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	EXPECT_EQ(received.size(), 1);
+
+	regs.ISR = I2C_ISR_BERR;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+
+	EXPECT(errors.size() == 1 && errors[0] == I2cAdapterG0::Error::MisplacedStartStop);
+	EXPECT(stops.empty());
+	EXPECT_EQ(endTransferCount, 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+}
+
+
+// A stop from a thread in the middle of a write resets PE: the unread byte and the pending flags are cleared, so SCL is not held.
+// The cut transfer gets no Stop and no EndTransfer, and no later interrupt calls a callback.
+void TestStopFromThreadMidWriteResetsPe() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	simRxQueue = { 0x12 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+
+	uint32 disablesBefore = simPeDisableCount;
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
+
+	simRxQueue = { 0x34 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+
+	EXPECT_EQ(received.size(), 1);
+	EXPECT(stops.empty());
+	EXPECT_EQ(endTransferCount, 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+}
+
+
+// A stop inside the address-match callback resets PE, and leaves nothing armed: the match step enables nothing after the callback,
+// and no later interrupt calls a callback.
 void TestStopInsideMatchLeavesNothingArmed() {
 	ResetCase();
 	I2cAdapterG0 adapter(&regs, 16000000);
@@ -700,8 +758,11 @@ void TestStopInsideMatchLeavesNothingArmed() {
 	};
 	ListenAt(adapter, 0x50);
 
+	uint32 disablesBefore = simPeDisableCount;
 	regs.ISR = AddressMatchIsr(0x50, false);
 	adapter.IrqHandler();
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
 	EXPECT_EQ(addressMatches.size(), 1);
 	EXPECT((regs.CR1 & (I2C_CR1_ADDRIE | I2C_CR1_TXIE | I2C_CR1_RXIE)) == 0);
 	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
@@ -1065,7 +1126,7 @@ int main() {
 	TestHoldEnablesOnlyErrorNackAndStop();
 	TestErrorDuringHoldEndsIt();
 	TestErrorDuringHoldDoesNotReplayMatch();
-	TestStopListenWithoutHoldLeavesPe();
+	TestStopListenWithoutHoldResetsPe();
 	TestHoldWithoutStretchingIsNotSupported();
 	TestHoldOutsideCallbackWithoutStretchingIsNotSupported();
 	TestReleaseWithoutHoldDoesNothing();
@@ -1079,6 +1140,8 @@ int main() {
 	TestSetParametersBusyWhileReplayIsPending();
 	TestStopInsideMatchLeavesNothingArmed();
 	TestStopInsideHeldMatchLeavesNothingArmed();
+	TestBusErrorDuringWriteThenStopGivesErrorOnly();
+	TestStopFromThreadMidWriteResetsPe();
 	TestTimingMeetsBusLimitsAcrossClocks();
 	TestEightMegahertzIsComputed();
 	TestFastPlusIsNotSupported();

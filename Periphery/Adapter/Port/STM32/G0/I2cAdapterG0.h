@@ -42,7 +42,7 @@
 //     through a second onSlaveAddressMatch. An error ends a hold. Holding needs clock stretching (SupportsSlaveHold() is
 //     clockStretching). Stopping the listen ends a hold: PE is cleared and set again (see StopSlaveListen).
 //   - onError(...) on bus error, arbitration loss and overrun. The listen state stays armed,
-//     so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
+//     so the next transaction is served normally. onError ends the transfer: no Stop or EndTransfer follows for it (ruling 35).
 //
 // Timing: TIMINGR is computed from the kernel clock, the speed, the analog filter and the digital filter (I2cTimingG0.h,
 // RM0444 section 32.4.5 and 32.4.9). SetParameters returns ResultStatus::notSupported for FastPlus, and when no TIMINGR value
@@ -100,8 +100,11 @@ private:
 	// True from StartSlaveListen to StopSlaveListen. The interrupt reads it, and SetParameters and the master calls read it too. A
 	// hold and a replay exist only while the listen is armed, so this flag covers them.
 	volatile bool slaveListening = false;
-	// StopSlaveListen ran inside onSlaveAddressMatch. The match step then enables nothing and clears ADDR after the callback.
+	// StopSlaveListen ran inside onSlaveAddressMatch. The match step then enables nothing.
 	volatile bool slaveListenStoppedInCallback = false;
+	// A slave transfer is open from its address match until its Stop or an error ends it (ruling 35). A STOPF with no open transfer
+	// reports nothing. The interrupt and StopSlaveListen both change it.
+	volatile bool slaveTransferOpen = false;
 	MasterPhase masterPhase = MasterPhase::Write;
 	bool masterIsRead = false;
 	// A NACK was seen in an asynchronous transfer. The error is reported at the STOP that the controller sends after it.
@@ -255,21 +258,23 @@ public:
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
 
-		// A hold ends with the listen. The flags are read and cleared in this critical section, because the interrupt reads them.
-		bool wasHeld = slaveHoldRequested;
+		// The flags are read and cleared in this critical section, because the interrupt reads them. A transfer this cuts closes
+		// without a Stop or an EndTransfer.
 		slaveListenStoppedInCallback = slaveInAddressMatch;
 		slaveHoldRequested = false;
 		slaveInAddressMatch = false;
 		slaveListening = false;
+		slaveTransferOpen = false;
 		System::CriticalSection(false);
 
-		// Only a hold needs the PE reset, so a stop without one leaves a master transfer alone. The reset is this adapter's own
-		// sequence, not ST's: clear PE, read it back until it reads 0, then set PE. STM32Cube's LL_I2C_Init has no read-back; it is a
-		// Disable, a set and an Enable (stm32g0xx_ll_i2c.c:150, :166-167). The LL_I2C_Disable note in stm32g0xx_ll_i2c.h:438 says that
-		// PE = 0 releases SCL and SDA and resets the status bits, and that PE must stay low for at least 3 APB clock cycles. A read of 0
-		// shows that the bit has cleared; the 3-cycle minimum is not measured. On the chip one read is expected to be enough; the bound
-		// only stops a broken peripheral from hanging the call.
-		if(wasHeld) {
+		// In slave mode every stop resets PE, held or not. Master calls are refused in slave mode (ruling 37), so no master transfer
+		// runs here. PE = 0 releases SCL and SDA, clears the pending STOPF and RXNE, and resets the status bits (LL_I2C_Disable note,
+		// stm32g0xx_ll_i2c.h:438), so an RXDR not yet read cannot keep SCL stretched and the master cannot clock on into a slave that
+		// no longer services RXNE. The reset is this adapter's own sequence, not ST's: clear PE, read it back until it reads 0, then
+		// set PE. STM32Cube's LL_I2C_Init has no read-back; it is a Disable, a set and an Enable (stm32g0xx_ll_i2c.c:150, :166-167).
+		// A read of 0 shows that the bit has cleared; the 3-cycle minimum is not measured. On the chip one read is expected to be
+		// enough; the bound only stops a broken peripheral from hanging the call.
+		if(SlaveOwnsPort()) {
 			LL_I2C_Disable(i2cHandle);
 
 			bool peCleared = false;
@@ -577,17 +582,16 @@ private:
 		}
 
 		slaveTransferIsRead = (LL_I2C_GetTransferDirection(i2cHandle) == LL_I2C_DIRECTION_READ);
+		slaveTransferOpen = true;
 
 		// The callback runs before the transfer's interrupts are enabled, so the application resets its TX index before the first TXIS.
 		slaveInAddressMatch = true;
 		CallSlaveAddressMatch(slaveTransferIsRead);
 		slaveInAddressMatch = false;
 
-		// A stop inside the callback leaves nothing armed. ADDR is cleared, so the clock is not held stretched with no interrupt to
-		// release it; nothing else is enabled.
+		// A stop inside the callback already reset PE (StopSlaveListen), which clears ADDR. Nothing is enabled here.
 		if(slaveListenStoppedInCallback) {
 			slaveListenStoppedInCallback = false;
-			LL_I2C_ClearFlag_ADDR(i2cHandle);
 			return;
 		}
 
@@ -620,6 +624,12 @@ private:
 		LL_I2C_ClearFlag_TXE(i2cHandle);
 		LL_I2C_ClearFlag_STOP(i2cHandle);
 
+		// A STOP with no open transfer is the STOP of a transfer an error already ended (ruling 35): it reports nothing.
+		if(!slaveTransferOpen) {
+			return;
+		}
+
+		slaveTransferOpen = false;
 		CallSlaveStop(slaveTransferIsRead);
 		CallSlaveEndTransfer();
 	}
@@ -630,6 +640,8 @@ private:
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
 		LL_I2C_ClearFlag_TXE(i2cHandle);
+		// The error ends the transfer: its Stop and EndTransfer are not reported (ruling 35).
+		slaveTransferOpen = false;
 		slaveTransferIsRead = false;
 
 		// An error ends a hold: the bus is no longer the held transfer's, so the match interrupt is armed for the next match. This
@@ -1158,6 +1170,7 @@ private:
 		slaveInAddressMatch = false;
 		slaveListening = false;
 		slaveListenStoppedInCallback = false;
+		slaveTransferOpen = false;
 		masterPhase = MasterPhase::Write;
 		masterIsRead = false;
 		nackPending = false;
