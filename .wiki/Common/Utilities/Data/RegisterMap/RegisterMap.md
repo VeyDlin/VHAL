@@ -3,7 +3,8 @@
 Header: `#include <Utilities/Data/RegisterMap/RegisterMapBinding.h>`
 
 A register map is the set of values a device serves: each value has an id, a type, an access mode and, optionally, a Modbus
-placement (a table and an address). The map owns no storage; each value reads and writes a user variable or a pair of functions.
+placement (a table and an address) and an I2C placement (an address). The map owns no storage; each value reads and writes a user
+variable or a pair of functions.
 
 Two forms describe the same map:
 
@@ -75,6 +76,28 @@ static_assert(!BoundRegisterMap<MotorDescription>);
 
 The binding needs a source for every value of the description: a missing source, an extra source, a second source for one id, and a
 source of another type are compile errors.
+
+## I2C placement
+
+`.I2c(address)` is a builder step that places a value on an I2C slave. The value's first byte is at the address given, and its bytes
+take the addresses above it, one each, so a value that runs past 0xFFFF is a compile error. Any value type the map accepts can take it,
+and a step can sit beside `.Modbus(...)` on the same entry:
+
+```cpp
+using Sensor = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::setpoint, uint16>().I2c(0x0010)
+		.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011).I2c(0x0012)
+		.Entry<Value::state, uint8>().ReadOnly();
+}>;
+
+static_assert(Sensor::Find<Value::setpoint>().i2c.hasI2c);
+static_assert(Sensor::Find<Value::setpoint>().i2c.address == 0x0010);
+static_assert(!Sensor::Find<Value::state>().i2c.hasI2c);
+```
+
+An entry without `.I2c` has none: `i2c.hasI2c` is false, and the entry takes no bytes for it. As with `.Modbus`, a shared binding's
+source takes no I2C placement; the description gives it.
 
 ## Typed access
 
@@ -180,6 +203,8 @@ is stored as it is.
 | A value with no source in a binding | `RegisterMap: a value has no source` |
 | Two sources for one id | `RegisterMap: two sources are bound to one id` |
 | A writable value whose source has no set function | `RegisterMap: a writable value needs a source with a set function` |
+| An I2C placement whose value runs past address 0xFFFF | `RegisterMap: a value runs past I2C address 0xFFFF` |
+| An I2C placement on a shared binding's source | `RegisterMap: a source takes no I2C placement; put the I2c step on the description` |
 | A view of a description | `RegisterMap: the view needs a bound map` (the start of the message in `ModbusView`) |
 | `Get` on a fallible value | `RegisterMap: a fallible value is read with TryGet, which reports a failed read` |
 | An `Atomic()` value with a fallible source | `RegisterMap: an Atomic() value cannot have a fallible source: its read would run in a critical section` |

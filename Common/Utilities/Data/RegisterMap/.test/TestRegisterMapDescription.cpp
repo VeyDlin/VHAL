@@ -64,9 +64,36 @@ static_assert(MotorDescription::Find<Value::flags>().modbus.table == RegisterTab
 static_assert(MotorDescription::Find<Value::steps>().range.max == 1000);
 
 
+// The I2C placement: the address of a value on an I2C slave. An entry with no I2c step has none, and a step beside a Modbus one keeps both.
+using I2cDescription = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::setpoint, uint16>().I2c(0x0010)
+		.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011).I2c(0x0012)
+		.Entry<Value::state, uint8>().ReadOnly();
+}>;
+
+
+static_assert(I2cDescription::Find<Value::setpoint>().i2c.hasI2c);
+static_assert(I2cDescription::Find<Value::setpoint>().i2c.address == 0x0010);
+static_assert(!I2cDescription::Find<Value::setpoint>().modbus.hasModbus);
+
+static_assert(I2cDescription::Find<Value::temperature>().i2c.hasI2c);
+static_assert(I2cDescription::Find<Value::temperature>().i2c.address == 0x0012);
+static_assert(I2cDescription::Find<Value::temperature>().modbus.hasModbus);
+static_assert(I2cDescription::Find<Value::temperature>().modbus.address == 0x0011);
+
+static_assert(!I2cDescription::Find<Value::state>().i2c.hasI2c);
+static_assert(!MotorDescription::Find<Value::setpoint>().i2c.hasI2c);
+static_assert(I2cDescription::EntryOf<Value::setpoint>::I2cStep::hasI2c);
+static_assert(!MotorDescription::EntryOf<Value::setpoint>::I2cStep::hasI2c);
+
+
 int main() {
 	SimCheck(MotorDescription::Find<Value::counter>().modbus.address == 0x0030);
 	SimCheck(MotorDescription::Find<Value::rampMs>().range.min == 100);
+	SimCheck(I2cDescription::Find<Value::setpoint>().i2c.address == 0x0010);
+	SimCheck(I2cDescription::Find<Value::temperature>().modbus.address == 0x0011);
+	SimCheck(!I2cDescription::Find<Value::state>().i2c.hasI2c);
 	std::printf("register map description: %d failed checks\n", simFailures);
 	return simFailures;
 }
