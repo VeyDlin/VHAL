@@ -219,7 +219,8 @@ public:
 	}
 
 
-	// The event of an error. An overflow (a received byte past the buffer) is reported as OverUnderRun; the overread of a long read is
+	// The event of an error. An overflow (a received byte past the buffer) is reported as OverUnderRun and ends the transfer, so its
+	// STOPPED gives no bytes, Stop or EndTransfer (ruling 35); after a stop it calls nothing (ruling 34). The overread of a long read is
 	// the normal end and is passed as overflowed false. Any error ends a hold, and then the adapter stops the transfer: the held match is
 	// dropped, not replayed.
 	template<typename Sink>
@@ -228,7 +229,12 @@ public:
 		holdPending = false;
 		replayPending = false;
 		if (overflowed) {
-			sink.OverUnderRun();
+			const bool transferOpen = writeOpen || readOpen;
+			writeOpen = false;
+			readOpen = false;
+			if (listening && transferOpen) {
+				sink.OverUnderRun();
+			}
 		}
 
 		if (endedHold) {
@@ -261,6 +267,11 @@ private:
 
 		if (writeOpen) {
 			DeliverReceived(receivedCount, sink);
+		}
+
+		// A stop inside a Read of the delivery ends here: the new match is not reported (ruling 34).
+		if (!listening) {
+			return Action::none;
 		}
 
 		writeOpen = false;

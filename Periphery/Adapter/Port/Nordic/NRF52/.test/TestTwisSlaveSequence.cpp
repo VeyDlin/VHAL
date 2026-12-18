@@ -213,7 +213,7 @@ void TestProbeWriteWithoutDataStopsEmpty() {
 }
 
 
-void TestReceivePastBufferReportsOverUnderRunAndDropsExtraBytes() {
+void TestReceivePastBufferEndsWriteWithOverUnderRun() {
 	std::array<uint8, 2> receive{};
 	std::array<uint8, 4> transmit{};
 	Sequence sequence;
@@ -223,13 +223,12 @@ void TestReceivePastBufferReportsOverUnderRunAndDropsExtraBytes() {
 	RecordingSink sink;
 	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::prepareReceive, true);
 
-	// The master sends past the two-byte buffer: the overflow error comes while the write is open, and the STOPPED event reports
-	// five bytes. Only the two that the buffer holds are delivered.
+	// The master sends past the two-byte buffer: the overflow error comes while the write is open. The error ends the write (ruling
+	// 35), so the STOPPED event that follows delivers nothing and gives no Stop or EndTransfer.
 	SC_EQ(sequence.OnErrorEvent(true, sink) == Sequence::Action::none, true);
 	receive = { 0x01, 0x02 };
 	SC_EQ(sequence.OnStoppedEvent(5, sink) == Sequence::Action::none, true);
-	SC_EVENTS(sink.events, std::vector<Event>{
-		writeMatch, overflowError, ReadByte(0x01), ReadByte(0x02), stopAfterWrite, endOfTransfer });
+	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, overflowError });
 }
 
 
@@ -370,9 +369,9 @@ void TestErrorDuringHoldEndsHoldWithoutReplay() {
 	SC_TRUE(!sequence.TakeHold(wasRead));
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, overflowError });
 
-	// The stop of the stopped transfer still closes it: a Stop and an EndTransfer, and no second match.
+	// The error ended the transfer (ruling 35): its STOPPED gives no Stop, no EndTransfer and no second match.
 	SC_EQ(sequence.OnStoppedEvent(0, sink) == Sequence::Action::none, true);
-	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, overflowError, stopAfterWrite, endOfTransfer });
+	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, overflowError });
 }
 
 
@@ -636,6 +635,40 @@ void TestStopInsideDeliveryEndsIt() {
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, ReadByte(0x11) });
 }
 
+
+// A stop inside a Read of the write before a repeated START ends there: no later Read and no match for the read (ruling 34).
+void TestStopInsideRepeatedStartDeliveryEndsIt() {
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::prepareReceive, true);
+	sink.onByte = [&sequence]() {
+		sequence.StopListen();
+	};
+
+	buffers.receive = { 0xA1, 0xA2, 0x00 };
+	SC_EQ(sequence.OnReadEvent(2, sink) == Sequence::Action::none, true);
+	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, ReadByte(0xA1) });
+}
+
+
+// An error event after the stop calls nothing (ruling 34).
+void TestErrorAfterStopCallsNothing() {
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::prepareReceive, true);
+	sequence.StopListen();
+	SC_EQ(sequence.OnErrorEvent(true, sink) == Sequence::Action::none, true);
+	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch });
+}
+
 }
 
 
@@ -644,7 +677,7 @@ int main() {
 	TestReadFillsTransmitThenStops();
 	TestRepeatedStartEndsWriteWithoutStop();
 	TestProbeWriteWithoutDataStopsEmpty();
-	TestReceivePastBufferReportsOverUnderRunAndDropsExtraBytes();
+	TestReceivePastBufferEndsWriteWithOverUnderRun();
 	TestOverReadIsNotAnError();
 	TestWriteHoldPreparesNothingUntilRelease();
 	TestReadHoldFillsNothingUntilRelease();
@@ -663,6 +696,8 @@ int main() {
 	TestStopInsideOwnReplayDoesNotWait();
 	TestStopInsideFillEndsIt();
 	TestStopInsideDeliveryEndsIt();
+	TestStopInsideRepeatedStartDeliveryEndsIt();
+	TestErrorAfterStopCallsNothing();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestTwisSlaveSequence: %d failure(s)\n", failureCount);
