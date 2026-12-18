@@ -586,6 +586,9 @@ private:
 		if(slaveHoldRequested) {
 			slaveHoldRequested = false;
 			slaveInAddressMatch = false;
+			// The held match is dropped: ADDR is still set from it, and clearing it here keeps the re-armed ADDRIE from firing at once
+			// and running the address match again for the aborted transfer.
+			LL_I2C_ClearFlag_ADDR(i2cHandle);
 			LL_I2C_EnableIT_ADDR(i2cHandle);
 		}
 	}

@@ -319,6 +319,37 @@ void TestErrorDuringHoldEndsIt() {
 }
 
 
+// The held match is dropped by an error: ADDR is still set when the error interrupt runs, and it must be cleared there. Otherwise
+// re-arming ADDRIE fires the interrupt at once and replays the aborted match. The error ISR keeps the held match's ADDCODE, as the
+// hardware does, so a replay would reach the callback.
+void TestErrorDuringHoldDoesNotReplayMatch() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	regs.ISR = AddressMatchIsr(0x50, false) | I2C_ISR_BERR;
+	adapter.IrqHandler();
+	EXPECT(errors.size() == 1 && errors[0] == I2cAdapterG4::Error::MisplacedStartStop);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+
+	// The interrupt that the re-armed ADDRIE would raise runs on the ISR the error left: nothing is pending, so no callback runs.
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 1);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 2);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+}
+
+
 // A plain stop of the listen, with no hold, leaves PE alone, so a master transfer in progress is not aborted.
 void TestStopListenWithoutHoldLeavesPe() {
 	ResetCase();
@@ -1367,6 +1398,7 @@ int main() {
 	TestStopListenDuringHoldReleasesBus();
 	TestNoEventInterruptDuringHold();
 	TestErrorDuringHoldEndsIt();
+	TestErrorDuringHoldDoesNotReplayMatch();
 	TestStopListenWithoutHoldLeavesPe();
 	TestHoldWithoutStretchingIsNotSupported();
 	TestReleaseWithoutHoldDoesNothing();
