@@ -1,0 +1,526 @@
+#include <VHAL.h>
+#include <driver/i2c_slave.h>
+#include <hal/i2c_ll.h>
+#include <Adapter/Port/ESP32/Common/I2cAdapterESP.h>
+#include <cstddef>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+// Host tests for slave mode on the ESP32 I2C adapter, against the version 2 driver model in shim/driver/i2c_slave.h and the LL model
+// in shim/hal/i2c_ll.h. The test fires the driver's interrupts: a read is an address match (I2cSlaveStubRaiseRequest), and a write is a
+// receive (I2cSlaveStubRaiseReceive), or a receive followed by a read address match in the same interrupt, a repeated START
+// (I2cSlaveStubRaiseRepeatedStart). The hook log records the callbacks the adapter makes into the user, in order. The TX FIFO, the
+// stretch and the LL calls are in i2cHardwareStub, and the driver's own events are in the same list of calls.
+// The builds without the version 2 driver, or without the stretch cause, are in TestI2cSlaveV2Off.cpp and TestI2cSlaveNoStretchCause.cpp.
+
+namespace {
+
+
+// What the address-match callback does at each match, in the order the matches come. Pass lets the transfer go on.
+enum class MatchAction { Pass, Hold, Stop };
+
+
+// The FIFO length the adapter fills (SOC_I2C_FIFO_LEN), and the largest write it can hold while a write is deferred (the adapter's
+// deferred buffer, I2cAdapterESP.h). The test writes one byte more than the buffer to check the drop.
+constexpr std::size_t fifoLength = SOC_I2C_FIFO_LEN;
+constexpr std::size_t deferredCapacity = 64;
+
+
+int failureCount = 0;
+std::vector<std::string> hookLog;
+std::vector<MatchAction> matchPlan;
+std::size_t matchIndex = 0;
+I2cAdapterESP *slave = nullptr;
+ResultStatus holdStatus = ResultStatus::notSupported;
+std::size_t fillCalls = 0;
+uint8 nextFillByte = 0x10;
+bool stopOnFill = false;
+
+
+void ExpectTrue(bool condition, const char *expression, int line) {
+	if (!condition) {
+		failureCount++;
+		std::fprintf(stderr, "TestI2cSlave.cpp:%d: check failed: %s\n", line, expression);
+	}
+}
+
+
+#define I2C_TRUE(condition) ExpectTrue((condition), #condition, __LINE__)
+
+
+void PrintList(const char *title, const std::vector<std::string> &list) {
+	std::fprintf(stderr, "  %s:", title);
+	for (const std::string &entry : list) {
+		std::fprintf(stderr, " [%s]", entry.c_str());
+	}
+	std::fprintf(stderr, "\n");
+}
+
+
+void ExpectLog(const std::vector<std::string> &expected, int line) {
+	if (hookLog != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestI2cSlave.cpp:%d: the hook log differs\n", line);
+		PrintList("expected", expected);
+		PrintList("actual", hookLog);
+	}
+}
+
+
+void ExpectCalls(const std::vector<std::string> &expected, int line) {
+	if (i2cHardwareStub.calls != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestI2cSlave.cpp:%d: the driver and LL calls differ\n", line);
+		PrintList("expected", expected);
+		PrintList("actual", i2cHardwareStub.calls);
+	}
+}
+
+
+std::string ReadEntry(uint8 data) {
+	return "read:" + std::to_string(data);
+}
+
+
+void ResetStub() {
+	i2cHardwareStub = I2cHardwareStub();
+	i2cSlaveDriverStub = I2cSlaveDriverStub();
+	hookLog.clear();
+	matchPlan.clear();
+	matchIndex = 0;
+	holdStatus = ResultStatus::notSupported;
+	fillCalls = 0;
+	nextFillByte = 0x10;
+	stopOnFill = false;
+	slave = nullptr;
+}
+
+
+void ClearCalls() {
+	i2cHardwareStub.calls.clear();
+}
+
+
+MatchAction NextMatchAction() {
+	if (matchIndex >= matchPlan.size()) {
+		return MatchAction::Pass;
+	}
+
+	return matchPlan[matchIndex++];
+}
+
+
+void OnAddressMatch(bool isRead) {
+	hookLog.push_back(isRead ? "match:r" : "match:w");
+
+	MatchAction action = NextMatchAction();
+	if (action == MatchAction::Hold) {
+		holdStatus = slave->HoldSlave();
+	}
+	if (action == MatchAction::Stop) {
+		slave->SetSlaveListen(false);
+	}
+}
+
+
+uint8 OnFillByte() {
+	fillCalls++;
+	if (stopOnFill && fillCalls == 1) {
+		slave->SetSlaveListen(false);
+	}
+	return nextFillByte++;
+}
+
+
+bool CallsContain(const char *name) {
+	for (const std::string &call : i2cHardwareStub.calls) {
+		if (call == name) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+
+// Puts the adapter in slave mode at address 0x42, hooks its callbacks and turns the listen on. The calls of the setup are cleared.
+void StartSlave(I2cAdapterESP &adapter) {
+	slave = &adapter;
+
+	I2cAdapterESP::Parameters parameters;
+	parameters.mode = I2cAdapterESP::Mode::Slave;
+	parameters.slaveAddress = 0x42;
+	I2C_TRUE(adapter.SetParameters(parameters) == ResultStatus::ok);
+
+	adapter.SetOnSlaveAddressMatch([](bool isRead) {
+		OnAddressMatch(isRead);
+	});
+	adapter.SetOnSlaveRead([](uint8 data) {
+		hookLog.push_back(ReadEntry(data));
+	});
+	adapter.SetOnSlaveWrite([]() -> uint8 {
+		return OnFillByte();
+	});
+	adapter.SetOnSlaveStop([](bool wasRead) {
+		hookLog.push_back(wasRead ? "stop:r" : "stop:w");
+	});
+	adapter.SetOnSlaveEndTransfer([]() {
+		hookLog.push_back("end");
+	});
+	adapter.SetOnError([](I2cAdapterESP::Error error) {
+		hookLog.push_back(error == I2cAdapterESP::Error::OverUnderRun ? "error:OverUnderRun" : "error:other");
+	});
+
+	I2C_TRUE(adapter.SetSlaveListen(true) == ResultStatus::ok);
+	ClearCalls();
+}
+
+
+// A read: the address match, the TX FIFO is reset, filled with SOC_I2C_FIFO_LEN bytes and the stretch is cleared, in that order.
+void TestReadFillsFifoAndClearsStretch() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseRequest();
+
+	ExpectCalls({
+		"driver:on_request",
+		"i2c_ll_txfifo_rst",
+		"i2c_ll_write_txfifo:" + std::to_string(fifoLength),
+		"i2c_ll_slave_enable_tx_it",
+		"i2c_ll_slave_clear_stretch"
+	}, __LINE__);
+	I2C_TRUE(fillCalls == fifoLength);
+	I2C_TRUE(i2cHardwareStub.txFifo.size() == fifoLength);
+	I2C_TRUE(!i2cHardwareStub.txFifo.empty() && i2cHardwareStub.txFifo.front() == 0x10);
+	I2C_TRUE(!i2cHardwareStub.txFifo.empty() && i2cHardwareStub.txFifo.back() == static_cast<uint8>(0x10 + fifoLength - 1));
+	I2C_TRUE(!i2cHardwareStub.stretched);
+	ExpectLog({"match:r"}, __LINE__);
+}
+
+
+// A read that the master does not finish leaves bytes in the FIFO. The next read resets the FIFO before it fills, so the old bytes
+// are not sent again.
+void TestTxFifoResetBeforeFill() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseRequest();
+	ClearCalls();
+	I2cSlaveStubRaiseRequest();
+
+	ExpectCalls({
+		"driver:on_request",
+		"i2c_ll_txfifo_rst",
+		"i2c_ll_write_txfifo:" + std::to_string(fifoLength),
+		"i2c_ll_slave_enable_tx_it",
+		"i2c_ll_slave_clear_stretch"
+	}, __LINE__);
+	I2C_TRUE(i2cHardwareStub.txFifo.size() == fifoLength);
+	I2C_TRUE(!i2cHardwareStub.txFifo.empty() && i2cHardwareStub.txFifo.front() == static_cast<uint8>(0x10 + fifoLength));
+}
+
+
+// A write without a hold: the address match, the bytes, then the Stop and the end of the transfer.
+void TestWriteCallbacks() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseReceive({0xA1, 0xA2}, false);
+
+	ExpectLog({"match:w", ReadEntry(0xA1), ReadEntry(0xA2), "stop:w", "end"}, __LINE__);
+	ExpectCalls({"driver:on_receive", "i2c_ll_slave_get_read_write_status"}, __LINE__);
+	I2C_TRUE(fillCalls == 0);
+}
+
+
+// A write followed by a read in the same interrupt: the write has no Stop, and the read is served after it.
+void TestRepeatedStartWriteThenRead() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseRepeatedStart({0xB1});
+
+	ExpectLog({"match:w", ReadEntry(0xB1), "match:r"}, __LINE__);
+	I2C_TRUE(i2cHardwareStub.txFifo.size() == fifoLength);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+}
+
+
+// A held write: the bytes are not delivered at the match. The hold is the adapter's own copy, since the bus cannot be held on receive.
+void TestHoldWriteDefersDelivery() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold};
+
+	I2cSlaveStubRaiseReceive({0xC1, 0xC2}, false);
+
+	I2C_TRUE(holdStatus == ResultStatus::ok);
+	ExpectLog({"match:w"}, __LINE__);
+	I2C_TRUE(adapter.HoldSlave() == ResultStatus::busy);
+	I2C_TRUE(adapter.SupportsSlaveHold());
+}
+
+
+// ReleaseSlave replays the write: its address match a second time, which passes, then the bytes, the Stop and the end.
+void TestReleaseDeliversWrite() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::Pass};
+
+	I2cSlaveStubRaiseReceive({0xC1, 0xC2}, false);
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+
+	ExpectLog({"match:w", "match:w", ReadEntry(0xC1), ReadEntry(0xC2), "stop:w", "end"}, __LINE__);
+}
+
+
+// A held write followed by a held read. The first release delivers the write, and the read's match holds again. The second release
+// serves the read. The stretch stays on until the read is served.
+void TestHeldWriteThenReadHoldsBoth() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::Pass, MatchAction::Hold, MatchAction::Pass};
+
+	I2cSlaveStubRaiseRepeatedStart({0xD1});
+	ExpectLog({"match:w"}, __LINE__);
+
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+	ExpectLog({"match:w", "match:w", ReadEntry(0xD1), "match:r"}, __LINE__);
+	I2C_TRUE(i2cHardwareStub.stretched);
+	I2C_TRUE(i2cHardwareStub.txFifo.empty());
+
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+	ExpectLog({"match:w", "match:w", ReadEntry(0xD1), "match:r", "match:r"}, __LINE__);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+	I2C_TRUE(i2cHardwareStub.txFifo.size() == fifoLength);
+}
+
+
+// A second write while the first is deferred is dropped before any callback, and the error is reported. The deferred write is still
+// delivered by the release.
+void TestSecondWriteWhileDeferredIsDropped() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold};
+
+	I2cSlaveStubRaiseReceive({0xE1}, false);
+	I2cSlaveStubRaiseReceive({0xE2, 0xE3}, false);
+	ExpectLog({"match:w", "error:OverUnderRun"}, __LINE__);
+
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+	ExpectLog({"match:w", "error:OverUnderRun", "match:w", ReadEntry(0xE1), "stop:w", "end"}, __LINE__);
+}
+
+
+// A write longer than the deferred buffer cannot be held. It ends with the error, and the transfer is closed with no bytes.
+void TestOversizeHeldWriteIsDropped() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold};
+	std::vector<uint8_t> oversize(deferredCapacity + 1, 0x55);
+
+	I2cSlaveStubRaiseReceive(oversize, false);
+
+	ExpectLog({"match:w", "error:OverUnderRun", "stop:w", "end"}, __LINE__);
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+	ExpectLog({"match:w", "error:OverUnderRun", "stop:w", "end"}, __LINE__);
+}
+
+
+// A write of exactly the deferred capacity is held and delivered in full.
+void TestHeldWriteAtCapacityIsDelivered() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::Pass};
+	std::vector<uint8_t> full(deferredCapacity, 0x66);
+
+	I2cSlaveStubRaiseReceive(full, false);
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+
+	I2C_TRUE(hookLog.size() == 2 + deferredCapacity + 2);
+	I2C_TRUE(!hookLog.empty() && hookLog.back() == "end");
+}
+
+
+// A read whose match holds: nothing is filled and the stretch stays on, so the master waits.
+void TestHoldReadKeepsStretch() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold};
+
+	I2cSlaveStubRaiseRequest();
+
+	ExpectCalls({"driver:on_request"}, __LINE__);
+	ExpectLog({"match:r"}, __LINE__);
+	I2C_TRUE(holdStatus == ResultStatus::ok);
+	I2C_TRUE(i2cHardwareStub.stretched);
+	I2C_TRUE(i2cHardwareStub.txFifo.empty());
+	I2C_TRUE(fillCalls == 0);
+}
+
+
+// The replay of a held read serves it: the second match passes, and the FIFO is filled and the stretch cleared.
+void TestReleaseServesRead() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::Pass};
+
+	I2cSlaveStubRaiseRequest();
+	ClearCalls();
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+
+	ExpectLog({"match:r", "match:r"}, __LINE__);
+	ExpectCalls({
+		"i2c_ll_txfifo_rst",
+		"i2c_ll_write_txfifo:" + std::to_string(fifoLength),
+		"i2c_ll_slave_enable_tx_it",
+		"i2c_ll_slave_clear_stretch"
+	}, __LINE__);
+	I2C_TRUE(fillCalls == fifoLength);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+}
+
+
+// The end of a read is reported at the next event, because the driver gives no callback when a read completes on this chip
+// (i2c_slave_v2.c:183-190 runs only without the stretch cause).
+void TestReadEndsAtNextEvent() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseRequest();
+	ExpectLog({"match:r"}, __LINE__);
+
+	I2cSlaveStubRaiseReceive({0x01}, false);
+	ExpectLog({"match:r", "stop:r", "end", "match:w", ReadEntry(0x01), "stop:w", "end"}, __LINE__);
+}
+
+
+// A probe is an address with no data. The driver reports nothing for it (on_receive needs bytes, i2c_slave_v2.c:122 and :171), so the
+// adapter is not called and does not touch the hardware.
+void TestProbeIsInvisible() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseReceive({}, false);
+
+	ExpectLog({}, __LINE__);
+	ExpectCalls({}, __LINE__);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+}
+
+
+// A stop while a read is held releases the SCL: the FIFO is reset and the stretch cleared, so the master reads filler, the device is
+// removed, and the held match is not served.
+void TestStopDuringHeldReadReleasesStretch() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold};
+	I2cSlaveStubRaiseRequest();
+	ClearCalls();
+
+	I2C_TRUE(adapter.SetSlaveListen(false) == ResultStatus::ok);
+
+	ExpectCalls({"i2c_ll_txfifo_rst", "i2c_ll_slave_clear_stretch", "i2c_del_slave_device"}, __LINE__);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+	I2C_TRUE(i2cHardwareStub.txFifo.empty());
+	I2C_TRUE(fillCalls == 0);
+	ExpectLog({"match:r"}, __LINE__);
+}
+
+
+// A stop from onSlaveWrite, during the fill: the device is kept, since the interrupt must not delete it, and the fill ends with an empty
+// FIFO and the stretch released, so the master reads no bytes of a listen that is off.
+void TestStopInsideFillKeepsDeviceAndEmptyFifo() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	stopOnFill = true;
+
+	I2cSlaveStubRaiseRequest();
+
+	I2C_TRUE(!CallsContain("i2c_del_slave_device"));
+	I2C_TRUE(i2cHardwareStub.txFifo.empty());
+	I2C_TRUE(!i2cHardwareStub.stretched);
+	ExpectLog({"match:r"}, __LINE__);
+
+	I2C_TRUE(adapter.Deinitialization() == ResultStatus::ok);
+	I2C_TRUE(CallsContain("i2c_del_slave_device"));
+}
+
+
+// A stop inside the address-match callback arms nothing: the read is not served, the stretch is released, and a later release does
+// nothing. The device is removed by the adapter's next thread-side call, since the driver's interrupt must not delete it.
+void TestStopInsideCallbackArmsNothing() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Stop};
+
+	I2cSlaveStubRaiseRequest();
+
+	ExpectLog({"match:r"}, __LINE__);
+	ExpectCalls({"driver:on_request", "i2c_ll_txfifo_rst", "i2c_ll_slave_clear_stretch"}, __LINE__);
+	I2C_TRUE(fillCalls == 0);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+	ExpectLog({"match:r"}, __LINE__);
+
+	ClearCalls();
+	I2C_TRUE(adapter.Deinitialization() == ResultStatus::ok);
+	ExpectCalls({"i2c_del_slave_device"}, __LINE__);
+}
+
+
+void RunTest(void (*test)()) {
+	test();
+}
+
+
+}
+
+
+int main() {
+	RunTest(TestReadFillsFifoAndClearsStretch);
+	RunTest(TestTxFifoResetBeforeFill);
+	RunTest(TestWriteCallbacks);
+	RunTest(TestRepeatedStartWriteThenRead);
+	RunTest(TestHoldWriteDefersDelivery);
+	RunTest(TestReleaseDeliversWrite);
+	RunTest(TestHeldWriteThenReadHoldsBoth);
+	RunTest(TestSecondWriteWhileDeferredIsDropped);
+	RunTest(TestOversizeHeldWriteIsDropped);
+	RunTest(TestHeldWriteAtCapacityIsDelivered);
+	RunTest(TestHoldReadKeepsStretch);
+	RunTest(TestReleaseServesRead);
+	RunTest(TestReadEndsAtNextEvent);
+	RunTest(TestProbeIsInvisible);
+	RunTest(TestStopDuringHeldReadReleasesStretch);
+	RunTest(TestStopInsideFillKeepsDeviceAndEmptyFifo);
+	RunTest(TestStopInsideCallbackArmsNothing);
+
+	if (failureCount != 0) {
+		std::fprintf(stderr, "TestI2cSlave: %d check(s) failed\n", failureCount);
+		return 1;
+	}
+
+	std::printf("TestI2cSlave: all checks passed\n");
+	return 0;
+}
