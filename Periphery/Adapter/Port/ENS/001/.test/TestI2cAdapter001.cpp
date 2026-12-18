@@ -226,6 +226,7 @@ void TestReadTransactionCallbacks() {
 
 	VHAL_CHECK(trail.events == "rooTE");
 	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0xA2);
+	VHAL_CHECK_EQ(simAddressClearCount, 1U);
 }
 
 
@@ -263,6 +264,7 @@ void TestProbeGivesMatchAndStop() {
 	RaiseEvent(i2c, flagStopf);
 
 	VHAL_CHECK(trail.events == "wSE");
+	VHAL_CHECK_EQ(simAddressClearCount, 1U);
 }
 
 
@@ -354,6 +356,7 @@ void TestByteAndStopInOneEntry() {
 
 	VHAL_CHECK(trail.events == "wdSE");
 	VHAL_CHECK_EQ(trail.received[0], 0x44);
+	VHAL_CHECK_EQ(simAddressClearCount, 1U);
 }
 
 
@@ -411,6 +414,27 @@ void TestBusErrorAbortsTransferAndServesNext() {
 
 	VHAL_CHECK(trail.events == "wdewdSE");
 	VHAL_CHECK_EQ(trail.received[1], 0x44);
+	VHAL_CHECK_EQ(simAddressClearCount, 2U);
+}
+
+
+// A bus error during a write gives onError and then nothing more for that transfer: no Stop and no EndTransfer follow it.
+void TestBusErrorDuringWriteGivesErrorOnly() {
+	ResetRegisters();
+	I2cAdapter001 i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetSlaveListen(true) == ResultStatus::ok);
+	SlaveTrail trail;
+	AttachSlaveTrail(i2c, trail);
+
+	RaiseEvent(i2c, flagAddr);
+	simI2c0.I2C_DR = 0x55;
+	RaiseEvent(i2c, flagRxne);
+	RaiseEvent(i2c, flagBerr);
+
+	VHAL_CHECK(trail.events == "wde");
+	VHAL_CHECK(trail.lastError == I2cAdapter001::Error::MisplacedStartStop);
+	VHAL_CHECK_EQ(trail.errorCount, 1U);
 }
 
 
@@ -505,6 +529,24 @@ void TestStopWithoutListenServesNothing() {
 	RaiseEvent(i2c, flagAddr);
 
 	VHAL_CHECK(trail.events == "");
+}
+
+
+// SetParameters is refused with busy while the listen is armed: its software reset would stop the listen. Once the listen has
+// stopped, the parameters are accepted.
+void TestSetParametersBusyWhileListening() {
+	ResetRegisters();
+	I2cAdapter001 i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetSlaveListen(true) == ResultStatus::ok);
+	uint32 control1 = simI2c0.I2C_CR1;
+
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::busy);
+	VHAL_CHECK_EQ(simI2c0.I2C_CR1, control1);
+	VHAL_CHECK(simI2c0.I2C_CR2 & cr2EventInterrupt);
+
+	VHAL_CHECK(i2c.SetSlaveListen(false) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
 }
 
 
@@ -850,6 +892,8 @@ int main() {
 	TestStopSlaveListenDisablesAndNacks();
 	TestStopInsideMatchLeavesNothingArmed();
 	TestStopWithoutListenServesNothing();
+	TestBusErrorDuringWriteGivesErrorOnly();
+	TestSetParametersBusyWhileListening();
 	TestHoldSlaveIsNotSupported();
 	TestReleaseSlaveDoesNothing();
 	TestMasterStartsRefusedInSlaveMode();

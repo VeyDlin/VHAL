@@ -10,8 +10,9 @@ using AI2c = class I2cAdapter001;
 // Slave mode (Parameters::mode Slave) on the ENS001 I2C block (RM ENS001 chapter 12, p.113-126). Verified on the simulator only: no
 // ENS001 board is at hand.
 //   - The block cannot hold the bus. ADDR is cleared by reading SR (p.116-117), and the interrupt must read SR to learn what happened,
-//     so the clock cannot stay stretched while software decides. SupportsSlaveHold() is false and HoldSlave() returns notSupported.
-//     ReleaseSlave() returns ok and does nothing.
+//     so the clock cannot stay stretched while software decides. SupportsSlaveHold() is false and HoldSlave() returns notSupported,
+//     inside onSlaveAddressMatch and outside it. ReleaseSlave() returns ok and does nothing.
+//   - SetParameters returns busy while a listen is armed, since its software reset would stop the listen.
 //   - Because of that, an I2cRegisterView on this port needs CommitInInterrupt = true.
 //   - onSlaveAddressMatch(isRead) runs on each match, with the direction from SR TRA (p.124-125), and BUF_INTEN is enabled after it
 //     returns. onSlaveRead on RXNE (p.117), onSlaveWrite on TXE (p.116), onSlaveStop(wasRead) and onSlaveEndTransfer on each STOPF.
@@ -22,7 +23,9 @@ using AI2c = class I2cAdapter001;
 //   - One status read per interrupt entry. That read clears ADDR, so the entry acts on every flag it shows: errors, then the current
 //     transfer's data and AF, then STOPF, then ADDR. A slave's IrqErrorHandler runs the same dispatch, not a second read.
 //   - NOSTRETCH (CR1 bit 2, p.121-122) follows Parameters::clockStretching. The datasheet facts give no timing reason to refuse a slave
-//     without stretching, so it is accepted. Its timing is not verified.
+//     without stretching, so it is accepted. Its timing is not verified. Duty: with no stretching, a slave transmitter must load each
+//     byte before the master clocks it, or the master reads a stale byte. The port holds nothing, so the adapter's onSlaveWrite must
+//     return the next byte in time.
 
 class I2cAdapter001 : public I2cAdapter<CMSDK_I2C_TypeDef> {
 public:
@@ -153,6 +156,21 @@ public:
 
 
 public:
+	// The software reset in Initialization would stop an armed listen, so a listen refuses SetParameters with busy until it stops.
+	virtual ResultStatus SetParameters(Parameters val) override {
+		System::CriticalSection(true);
+		bool listening = slaveListening;
+		System::CriticalSection(false);
+
+		if (listening) {
+			return ResultStatus::busy;
+		}
+
+		return I2cAdapter::SetParameters(val);
+	}
+
+
+
 	// Answers the own address (ACK) and enables the event and error interrupts. The buffer interrupt stays off until the address-match
 	// callback has returned (SlaveAddressMatch). A port that SetParameters has not configured, or that is a master, has no listen.
 	virtual ResultStatus StartSlaveListen() override {
@@ -291,12 +309,13 @@ private:
 	constexpr static uint32 interruptEvent = 1U << 7;
 	constexpr static uint32 interruptBuffer = 1U << 8;
 
-	// Slave state. The direction is taken from TRA at the address match and stored: the STOP and the AF use the stored value.
-	bool slaveTransferIsRead = false;
+	// Slave state, shared between the interrupt and StopSlaveListen, so each is volatile. The direction is taken from TRA at the address
+	// match and stored: the STOP and the AF use the stored value.
+	volatile bool slaveTransferIsRead = false;
 	// A match was served and its Stop has not been reported yet. An error or a Stop closes it.
-	bool slaveTransferOpen = false;
+	volatile bool slaveTransferOpen = false;
 	// An acknowledge failure ended a read and reported its Stop, so the STOPF that follows reports nothing.
-	bool slaveReadEnded = false;
+	volatile bool slaveReadEnded = false;
 	// Set by StartSlaveListen and cleared by StopSlaveListen. A callback can stop the listen, so the interrupt reads it.
 	volatile bool slaveListening = false;
 
@@ -458,7 +477,8 @@ private:
 
 
 
-	// An error ends the open transfer with no Stop: the buffer interrupt goes off and the direction is dropped. The enables stay as they are.
+	// An error ends the open transfer with no Stop: the buffer interrupt goes off and the direction is dropped. The event and error
+	// interrupts stay on, so the listen serves the next match.
 	inline void SlaveAbortTransfer() {
 		i2cHandle->I2C_CR2 &= ~interruptBuffer;
 		slaveTransferOpen = false;

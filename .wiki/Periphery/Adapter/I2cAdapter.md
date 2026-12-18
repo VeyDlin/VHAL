@@ -58,8 +58,8 @@ struct Parameters {
 | `Await()` | `ResultStatus` | Block until the async operation completes, or until the timeout from `SetTimeout` expires (returns `timeout`). The default timeout is 1000 ms. A timeout does not stop the transfer: the bus stays busy until the interrupt completes it |
 | `SetSlaveListen(bool mode)` | `ResultStatus` | Enable/disable slave listen mode. `SetSlaveLiisten` is deprecated and forwards to it |
 | `SupportsSlaveHold()` | `bool` | `true` when the port can hold the bus after an address match (see [Slave Hold](#slave-hold)) |
-| `HoldSlave()` | `ResultStatus` | Holds the bus after an address match. Valid only inside `onSlaveAddressMatch`; `busy` elsewhere, `notSupported` when the port cannot hold |
-| `ReleaseSlave()` | `ResultStatus` | Lets a held transfer go on, from a thread. `ok` and no effect when nothing is held |
+| `HoldSlave()` | `ResultStatus` | Holds the bus after an address match. Valid only inside `onSlaveAddressMatch`; `busy` elsewhere on a port that can hold, and `notSupported` on a port with no hold, inside the callback and outside it |
+| `ReleaseSlave()` | `ResultStatus` | Lets a held transfer go on, from a thread. `ok` and no effect when nothing is held, on an adapter that implements slave mode; `notSupported` on an adapter with no slave mode at all |
 | `CheckDevice(uint8 addr, uint16 repeat = 1)` | `ResultStatus` | Ping a device address |
 | `CheckDeviceAsync(uint8 addr, uint16 repeat = 1)` | `ResultStatus` | Async device check |
 | `Scan(uint8* list, uint8 size)` | `Result<uint8>` | Scan bus, returns number of found devices |
@@ -93,15 +93,28 @@ struct Parameters {
 
 Replace a callback while its interrupt may run with its setter: `SetOnSlaveRead(handler)`, `SetOnSlaveWrite(handler)`, `SetOnSlaveEndTransfer(handler)`, `SetOnSlaveAddressMatch(handler)`, `SetOnSlaveStop(handler)`, `SetOnError(handler)` and `SetOnComplete(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 
+## Contract
+
+Every port must meet these rules. They cover the listen, the errors, the master calls and the hold.
+
+- A port in slave mode returns `busy` from every master call: the blocking and asynchronous reads and writes, `CheckDevice`, `CheckDeviceAsync`, `Scan` and `ScanAsync`. The call touches no register.
+- `SetParameters` returns `busy` while a slave listen is armed, or a hold or a replay is pending. Once `SetSlaveListen(false)` has returned, the parameters are accepted.
+- `StopSlaveListen` (`SetSlaveListen(false)`): after it returns, no slave callback is called. A transfer it cuts (open, held or deferred) gets no `onSlaveStop` and no `onSlaveEndTransfer`. On a port that is not listening it touches nothing and returns `ok`. The one exception is a port with a late read end (the ESP32 port, see below): it reports a read end that is already pending inside `StopSlaveListen`, before the call returns.
+- `onError` ends the current transfer, and no `onSlaveStop` or `onSlaveEndTransfer` follows for it.
+- A port with no read-end event (the ESP32 port) reports a read's `onSlaveStop(true)` and `onSlaveEndTransfer()` at the next slave event, or inside `StopSlaveListen`.
+- A port with no hold returns `notSupported` from `HoldSlave()`, inside the callback and outside it. `ReleaseSlave()` returns `ok` when nothing is held on an adapter that implements slave mode, whatever its current mode, and `notSupported` on an adapter with no slave mode at all.
+
 ## Slave Hold
 
-A slave can keep the bus stretched after an address match, so the application can prepare the reply before the master clocks a byte. Ports with clock stretching (`SupportsSlaveHold()` is `true`, today the G0 and G4 ports, and the nRF52 slave on TWIS, [I2cSlaveAdapterNRF52](Port/Nordic/NRF52/I2cSlaveAdapterNRF52.md)) support it.
+A slave can keep the bus stretched after an address match, so the application can prepare the reply before the master clocks a byte. Ports with clock stretching (`SupportsSlaveHold()` is `true`) support it: the G0, G4, F1 and F4 ports, the ESP32 port for a read only (see below), and the nRF52 slave on TWIS, [I2cSlaveAdapterNRF52](Port/Nordic/NRF52/I2cSlaveAdapterNRF52.md).
 
-- `HoldSlave()` is called inside `onSlaveAddressMatch`. The port acknowledges the address, keeps SCL low after the callback returns, and does not go on with the transfer. Outside that callback it returns `busy`. A port that cannot stretch returns `notSupported`.
+- `HoldSlave()` is called inside `onSlaveAddressMatch`. The port acknowledges the address, keeps SCL low after the callback returns, and does not go on with the transfer. On the ESP32 port this holds only for a read: a held write is delivered at `ReleaseSlave()`, and the bus is not held. Outside that callback it returns `busy` on a port that can hold. A port with no hold returns `notSupported`, inside the callback and outside it.
 - `ReleaseSlave()` is called from a thread. The port runs its address-match step again, so `onSlaveAddressMatch(isRead)` is called a second time for the same match. That call can serve it, or hold again: a second hold is replayed the same way, by the next `ReleaseSlave()`. Outside a held transfer it returns `ok` and does nothing.
-- Stopping the listen while a transfer is held (`SetSlaveListen(false)`) ends the hold. On the STM32 ports the PE is reset in ST's software-reset sequence (clear, read back until 0, set), which releases the bus and resets the status bits. A later `ReleaseSlave()` returns `ok` and does nothing. A stop without a hold leaves a master transfer alone.
+- Stopping the listen (`SetSlaveListen(false)`) ends a hold, and on the G0 and G4 ports every stop in slave mode resets PE by the adapter's own sequence (clear, read back until 0, set). PE = 0 releases the bus, clears the pending STOPF and RXNE, and resets the status bits. The read-back is the adapter's, not ST's: STM32Cube's `LL_I2C_Init` has no read-back, it is a Disable, a set and an Enable. A read of 0 shows that the bit has cleared; the 3-cycle minimum the LL note asks for (`stm32g0xx_ll_i2c.h:438`, `stm32g4xx_ll_i2c.h:438`) is not measured. A later `ReleaseSlave()` returns `ok` and does nothing. A stop on a port that is not listening touches nothing.
 
 ```cpp
+volatile bool replyIsReady = false; // Shared with the callback: set from a thread, read in the interrupt
+
 Bsp::i2c1.onSlaveAddressMatch = [](bool isRead) {
     if (!replyIsReady) {
         Bsp::i2c1.HoldSlave();
@@ -135,7 +148,7 @@ A slave that is reset in the middle of a transfer can keep SDA low after the mas
 AI2c(i2c_port_num_t port, int sda, int scl);
 ```
 
-- Master only. `Mode::Slave` returns `ResultStatus::notSupported`.
+- Slave mode needs the IDF slave driver v2 (`CONFIG_I2C_ENABLE_SLAVE_DRIVER_VERSION_2`) and a chip with `SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE`. Otherwise `Mode::Slave` returns `ResultStatus::notSupported`. The slave mode is described on the [ESP32 I2C port page](Port/ESP32/Common/I2cAdapter.md).
 - Operations return `noInit` until `SetParameters()` has created the bus.
 - Read and write calls with a device address of 128 or more return `ResultStatus::badAddress`. The address is compared against 128 only in these calls; `CheckDevice` and `Scan` do not check it.
 - `digitalFilter`: when non-zero it is used as the glitch filter width. When zero, the driver uses 7.
@@ -200,7 +213,8 @@ void I2C1_IRQHandler() {
 
 Slave mode is verified on the simulator only. No ENS001 board is at hand, so the register sequence is taken from the datasheet (ENS1A Rev 1.3, chapter 12, p.113-126) and has not been run on the part.
 
-- The port cannot hold the bus. `SupportsSlaveHold()` returns `false`, `HoldSlave()` returns `notSupported` (inside `onSlaveAddressMatch` too), and `ReleaseSlave()` returns `ok` and does nothing. The reason is the datasheet's SR read: ADDR is cleared by reading SR (p.116-117), and the interrupt must read SR to learn what happened, so the clock cannot stay stretched while software decides.
+- The port cannot hold the bus. `SupportsSlaveHold()` returns `false`, `HoldSlave()` returns `notSupported` everywhere, inside `onSlaveAddressMatch` and outside it, and `ReleaseSlave()` returns `ok` and does nothing.
+- `SetParameters` returns `busy` while a listen is armed, since its software reset would stop the listen. After `SetSlaveListen(false)` it is accepted. The reason is the datasheet's SR read: ADDR is cleared by reading SR (p.116-117), and the interrupt must read SR to learn what happened, so the clock cannot stay stretched while software decides.
 - Because of that, an `I2cRegisterView` on this port runs only with `CommitInInterrupt = true`.
 - The own address goes in `I2C_OAR` bits 7:1 (p.120).
 - `StartSlaveListen()` enables ACK, the event and error interrupts (CR2 bits 7 and 6). The buffer interrupt goes on after `onSlaveAddressMatch` returns. `StopSlaveListen()` turns the event, buffer and error interrupts off and clears ACK, in one critical section. A stop inside the address-match callback leaves nothing armed.
@@ -210,7 +224,7 @@ Slave mode is verified on the simulator only. No ENS001 board is at hand, so the
 - Each interrupt entry reads SR once. That read clears ADDR, so the entry acts on every flag it shows, in this order: errors (the transfer is aborted and `onError` runs), then the current transfer's data and AF, then STOPF, then ADDR. A byte and a STOP in one entry give the callbacks in that order, and a last byte and a repeated START give the byte before the new match. On a slave, `IrqErrorHandler()` runs the same dispatch, so the vectors may call either one; a second call in the same entry reads what the first left.
 - The AF and STOPF clears, and the clears of OVR, ARLO and BERR, are a write to `I2C_STS_CLR`, as the master path does. The write is assumed to clear only the bits written as 1 (write-1-clear). The datasheet marks those bits RC_W0 (p.124-125) without defining the term, so hardware must confirm the write-1-clear and the clears.
 - A master start (blocking, asynchronous, probe and scan) returns `busy` while the port is in slave mode.
-- A slave without clock stretching (NOSTRETCH, CR1 bit 2, p.121-122) is accepted. The datasheet facts give no timing reason to refuse it. Its timing is not verified.
+- A slave without clock stretching (NOSTRETCH, CR1 bit 2, p.121-122) is accepted. The datasheet facts give no timing reason to refuse it. Its timing is not verified. The duty is the application's: with no stretching, a slave transmitter must load each byte before the master clocks it, or the master reads a stale byte.
 - The port has no `ResetPeripheral()` or `RecoverBus()`, so there is no reset path to keep a listen across.
 
 ## BSP Configuration Example

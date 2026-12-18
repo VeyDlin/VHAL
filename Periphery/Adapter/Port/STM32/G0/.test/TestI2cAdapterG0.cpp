@@ -372,9 +372,10 @@ void TestStopListenDuringHoldReleasesBus() {
 }
 
 
-// During a held read match no event source is enabled, and a stray entry of the interrupt does nothing: the address match is not
-// run again and TXIS is not served. ReleaseSlave then arms the match, and the next interrupt serves it.
-void TestNoEventInterruptDuringHold() {
+// During a held read match the address, transmit and receive interrupts are off, and the error, NACK and STOP interrupts stay on:
+// ERR is what ends a hold. A stray entry of the interrupt does nothing: the address match is not run again and TXIS is not served.
+// ReleaseSlave then arms the match, and the next interrupt serves it.
+void TestHoldEnablesOnlyErrorNackAndStop() {
 	ResetCase();
 	I2cAdapterG0 adapter(&regs, 16000000);
 	WireCallbacks(adapter);
@@ -386,6 +387,8 @@ void TestNoEventInterruptDuringHold() {
 	EXPECT(firstMatchHoldResult == ResultStatus::ok);
 	EXPECT((regs.CR1 & I2C_CR1_TXIE) == 0);
 	EXPECT((regs.CR1 & I2C_CR1_RXIE) == 0);
+	EXPECT((regs.CR1 & I2C_CR1_ADDRIE) == 0);
+	EXPECT((regs.CR1 & (I2C_CR1_NACKIE | I2C_CR1_ERRIE | I2C_CR1_STOPIE)) == (I2C_CR1_NACKIE | I2C_CR1_ERRIE | I2C_CR1_STOPIE));
 
 	regs.ISR = I2C_ISR_ADDR | I2C_ISR_TXIS;
 	adapter.IrqHandler();
@@ -460,17 +463,17 @@ void TestErrorDuringHoldDoesNotReplayMatch() {
 }
 
 
-// A plain stop of the listen, with no hold, leaves PE alone, so a master transfer in progress is not aborted.
-void TestStopListenWithoutHoldLeavesPe() {
+// A plain stop of the listen, with no hold, still resets PE in slave mode (ruling 46): PE is cleared and set again, so a read not yet
+// taken from RXDR cannot keep SCL stretched. Master calls are refused in slave mode, so no master transfer is cut.
+void TestStopListenWithoutHoldResetsPe() {
 	ResetCase();
 	I2cAdapterG0 adapter(&regs, 16000000);
 	ListenAt(adapter, 0x50);
 
-	uint32 peBefore = regs.CR1 & I2C_CR1_PE;
 	uint32 disablesBefore = simPeDisableCount;
 	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
-	EXPECT_EQ(simPeDisableCount - disablesBefore, 0);
-	EXPECT_EQ(regs.CR1 & I2C_CR1_PE, peBefore);
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
 }
 
 
@@ -499,6 +502,22 @@ void TestHoldWithoutStretchingIsNotSupported() {
 	EXPECT_EQ(addressMatches.size(), 1);
 	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
 	EXPECT(regs.CR1 & I2C_CR1_RXIE);
+}
+
+
+// A port with no hold (clock stretching off) returns notSupported from HoldSlave outside the callback too, not busy.
+void TestHoldOutsideCallbackWithoutStretchingIsNotSupported() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	I2cAdapterG0::Parameters params;
+	params.speed = I2cAdapterG0::Speed::Standard;
+	params.mode = I2cAdapterG0::Mode::Slave;
+	params.slaveAddress = 0x50;
+	params.clockStretching = false;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+	EXPECT(adapter.SetSlaveListen(true) == ResultStatus::ok);
+
+	EXPECT(adapter.HoldSlave() == ResultStatus::notSupported);
 }
 
 
@@ -560,6 +579,233 @@ void TestStopListenWithStuckPeIsBounded() {
 	EXPECT_EQ(simPeReadBacks - readBacksBefore, 8);
 	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
 	EXPECT((regs.CR1 & I2C_CR1_ADDRIE) == 0);
+}
+
+
+I2cAdapterG0::Parameters MasterParameters() {
+	I2cAdapterG0::Parameters params;
+	params.speed = I2cAdapterG0::Speed::Standard;
+	params.mode = I2cAdapterG0::Mode::Master;
+	return params;
+}
+
+
+// A stop of a port that is not listening touches nothing and returns ok.
+void TestStopWhenNotListeningTouchesNothing() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	I2cAdapterG0::Parameters params = MasterParameters();
+	params.mode = I2cAdapterG0::Mode::Slave;
+	params.slaveAddress = 0x50;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+
+	uint32 cr1Before = regs.CR1;
+	uint32 disablesBefore = simPeDisableCount;
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT_EQ(regs.CR1, cr1Before);
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 0);
+}
+
+
+// A master call on a port in slave mode is refused with busy and writes no register: the master path would otherwise run on the
+// slave's interrupt flags.
+void TestMasterCallsRefusedInSlaveMode() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	ListenAt(adapter, 0x50);
+	simCr2Writes.clear();
+	simWritten.clear();
+	uint32 cr1Before = regs.CR1;
+	uint32 cr2Before = regs.CR2.value;
+	uint8 data[2] = { 0x55, 0x66 };
+	uint8 readData[2] = { 0, 0 };
+	uint8 list[1] = { 0 };
+
+	EXPECT(adapter.WriteByteArray(0x50, 0x10, 1, data, 2) == ResultStatus::busy);
+	EXPECT(adapter.ReadByteArray(0x50, 0x10, 1, readData, 2) == ResultStatus::busy);
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 2) == ResultStatus::busy);
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0x10, 1, readData, 2) == ResultStatus::busy);
+	EXPECT(adapter.CheckDevice(0x50, 1) == ResultStatus::busy);
+	EXPECT(adapter.CheckDeviceAsync(0x50, 1) == ResultStatus::busy);
+	Result<uint8> scan = adapter.Scan(list, 1);
+	EXPECT(scan.IsErr() && scan.Error() == ResultStatus::busy);
+	Result<uint8> scanAsync = adapter.ScanAsync(list, 1);
+	EXPECT(scanAsync.IsErr() && scanAsync.Error() == ResultStatus::busy);
+
+	EXPECT_EQ(regs.CR1, cr1Before);
+	EXPECT_EQ(regs.CR2.value, cr2Before);
+	EXPECT(simCr2Writes.empty());
+	EXPECT(simWritten.empty());
+}
+
+
+// SetParameters is refused with busy while the listen is armed, and it is accepted once the listen has stopped.
+void TestSetParametersBusyWhileListening() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	ListenAt(adapter, 0x50);
+
+	EXPECT(adapter.SetParameters(MasterParameters()) == ResultStatus::busy);
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(MasterParameters()) == ResultStatus::ok);
+}
+
+
+// SetParameters is refused with busy while a hold is pending, and the held match stays held.
+void TestSetParametersBusyWhileHoldIsPending() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	EXPECT(adapter.SetParameters(MasterParameters()) == ResultStatus::busy);
+	EXPECT(regs.ISR & I2C_ISR_ADDR);
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(MasterParameters()) == ResultStatus::ok);
+}
+
+
+// SetParameters is refused with busy while a replay is pending: after ReleaseSlave the match is armed to run again.
+void TestSetParametersBusyWhileReplayIsPending() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+
+	EXPECT(adapter.SetParameters(MasterParameters()) == ResultStatus::busy);
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(MasterParameters()) == ResultStatus::ok);
+}
+
+
+// A BERR in the middle of a write ends the transfer with onError. The STOPF that follows it reports nothing (ruling 35).
+void TestBusErrorDuringWriteThenStopGivesErrorOnly() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	simRxQueue = { 0x12 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	EXPECT_EQ(received.size(), 1);
+
+	regs.ISR = I2C_ISR_BERR;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+
+	EXPECT(errors.size() == 1 && errors[0] == I2cAdapterG0::Error::MisplacedStartStop);
+	EXPECT(stops.empty());
+	EXPECT_EQ(endTransferCount, 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+}
+
+
+// A stop from a thread in the middle of a write resets PE: the unread byte and the pending flags are cleared, so SCL is not held.
+// The cut transfer gets no Stop and no EndTransfer, and no later interrupt calls a callback.
+void TestStopFromThreadMidWriteResetsPe() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	simRxQueue = { 0x12 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+
+	uint32 disablesBefore = simPeDisableCount;
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
+
+	simRxQueue = { 0x34 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+
+	EXPECT_EQ(received.size(), 1);
+	EXPECT(stops.empty());
+	EXPECT_EQ(endTransferCount, 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+}
+
+
+// A stop inside the address-match callback resets PE, and leaves nothing armed: the match step enables nothing after the callback,
+// and no later interrupt calls a callback.
+void TestStopInsideMatchLeavesNothingArmed() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	adapter.onSlaveAddressMatch = [&adapter](bool isRead) {
+		addressMatches.push_back(isRead);
+		adapter.SetSlaveListen(false);
+	};
+	ListenAt(adapter, 0x50);
+
+	uint32 disablesBefore = simPeDisableCount;
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT((regs.CR1 & (I2C_CR1_ADDRIE | I2C_CR1_TXIE | I2C_CR1_RXIE)) == 0);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+
+	simRxQueue = { 0x12 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+	EXPECT(received.empty());
+	EXPECT(stops.empty());
+	EXPECT_EQ(endTransferCount, 0);
+}
+
+
+// A stop inside the callback of a held match ends the hold, and ReleaseSlave afterwards arms nothing.
+void TestStopInsideHeldMatchLeavesNothingArmed() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	adapter.onSlaveAddressMatch = [&adapter](bool isRead) {
+		addressMatches.push_back(isRead);
+		firstMatchHoldResult = adapter.HoldSlave();
+		adapter.SetSlaveListen(false);
+	};
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, true);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT((regs.CR1 & (I2C_CR1_ADDRIE | I2C_CR1_TXIE | I2C_CR1_RXIE)) == 0);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT((regs.CR1 & I2C_CR1_ADDRIE) == 0);
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT(stops.empty());
+	EXPECT_EQ(simWritten.size(), 0);
 }
 
 
@@ -877,15 +1123,25 @@ int main() {
 	TestRepeatedStartOrder();
 	TestProbeGivesMatchAndStop();
 	TestStopListenDuringHoldReleasesBus();
-	TestNoEventInterruptDuringHold();
+	TestHoldEnablesOnlyErrorNackAndStop();
 	TestErrorDuringHoldEndsIt();
 	TestErrorDuringHoldDoesNotReplayMatch();
-	TestStopListenWithoutHoldLeavesPe();
+	TestStopListenWithoutHoldResetsPe();
 	TestHoldWithoutStretchingIsNotSupported();
+	TestHoldOutsideCallbackWithoutStretchingIsNotSupported();
 	TestReleaseWithoutHoldDoesNothing();
 	TestInitEnablesPeAsLlInitDoes();
 	TestStopListenReadsPeBackBeforeSetting();
 	TestStopListenWithStuckPeIsBounded();
+	TestStopWhenNotListeningTouchesNothing();
+	TestMasterCallsRefusedInSlaveMode();
+	TestSetParametersBusyWhileListening();
+	TestSetParametersBusyWhileHoldIsPending();
+	TestSetParametersBusyWhileReplayIsPending();
+	TestStopInsideMatchLeavesNothingArmed();
+	TestStopInsideHeldMatchLeavesNothingArmed();
+	TestBusErrorDuringWriteThenStopGivesErrorOnly();
+	TestStopFromThreadMidWriteResetsPe();
 	TestTimingMeetsBusLimitsAcrossClocks();
 	TestEightMegahertzIsComputed();
 	TestFastPlusIsNotSupported();
