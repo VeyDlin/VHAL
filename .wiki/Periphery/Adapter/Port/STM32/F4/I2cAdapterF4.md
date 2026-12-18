@@ -10,7 +10,7 @@ Class: `I2cAdapterF4`. Alias: `AI2c`. The constructor takes the peripheral handl
 
 | Method | Notes |
 |--------|-------|
-| `SetParameters()` | Speed `Low`, `Standard` (run at 88 kHz, ES0287 2.9.4), `Fast`. `DutyCycle::D16_9` is applied. Returns `notSupported` for `FastPlus`, before the user's `beforePeripheryInitialization` runs. Returns `busy` while an asynchronous transfer runs, and keeps the settings it started with. |
+| `SetParameters()` | Speed `Low`, `Standard` (run at 88 kHz, ES0287 2.9.4), `Fast`. `DutyCycle::D16_9` is applied. Returns `notSupported` for `FastPlus`, before the parameters are stored and before the user's `beforePeripheryInitialization` runs. Returns `busy` while an asynchronous transfer runs, and keeps the settings it started with. |
 | `CheckDevice(addr, repeat)` | Blocking. Retries `repeat` times. Address `0x00` to `0x7F`. |
 | `Scan(list, size)` | Blocking. Probes `0x08` to `0x77` only (the others are reserved by UM10204). Stops when `list` is full. |
 | `Write`, `WriteArray`, `WriteByteArray` | Blocking. Register address (1 or 2 bytes, high byte first), then data. |
@@ -47,7 +47,7 @@ The BSP does the following before the first `SetParameters()`:
 
 Set `Parameters::mode` to `Slave` and `slaveAddress` to the 7-bit address, then `SetSlaveListen(true)`. `SetSlaveListen(false)` ends the listen. `StartSlaveListen()` returns `noInit` on a port that `SetParameters()` has not configured, and `notSupported` on a master port.
 
-A slave-mode port is not a master. While the listen is armed, a hold is set or a replay is pending, `WriteByteArray()`, `ReadByteArray()`, their asynchronous forms, `CheckDevice()` and `Scan()` return `busy` and start nothing on the bus. `SetSlaveListen(false)` disables the event, buffer and error interrupts in the same critical section that clears the hold and the pending replay, so a `HoldSlave()` in a callback that runs after the stop returns `busy`.
+A slave-mode port is not a master. In slave mode (`Parameters::mode` Slave), whatever the listen, hold or replay state, `WriteByteArray()`, `ReadByteArray()`, their asynchronous forms, `CheckDevice()` and `Scan()` return `busy` and start nothing on the bus. `SetSlaveListen(false)` disables the event, buffer and error interrupts in the same critical section that clears the hold and the pending replay, so a `HoldSlave()` in a callback that runs after the stop returns `busy`.
 
 - `onSlaveAddressMatch(isRead)` runs on every match, before any data interrupt is enabled. The direction is SR2 TRA, read when the match is taken: a read is the master reading the slave. Later STOP and AF events keep the direction of their own match, and do not read TRA again.
 - `onSlaveRead(data)` runs per received byte (RXNE). `onSlaveWrite()` runs per byte the master reads (TXE).
@@ -65,7 +65,7 @@ A slave-mode port is not a master. While the listen is armed, a hold is set or a
 - `ReleaseSlave()` clears the hold, sets the replay flag and enables ITEVTEN inside one critical section. The re-enabled interrupt runs the address match a second time with the same direction, so `onSlaveAddressMatch` runs again for the held match. Without a hold it returns `ok` and does nothing.
 - An error during a hold or a pending replay (`BERR`, `ARLO`, `OVR`) ends it. The held ADDR is cleared with the SR1 then SR2 sequence, so the match is not replayed, and the next fresh match is served. ST's error treatment reads only SR1 so that SR2 does not clear ADDR (`HAL_I2C_EV_IRQHandler`, slave branch); this port clears it on purpose.
 - `SetSlaveListen(false)` during a hold clears the held ADDR, so SCL is released. ST's `HAL_I2C_DisableListen_IT` clears ACK and the EVT and ERR interrupts only, and leaves a pending ADDR alone.
-- `SetParameters()` returns `busy` while a hold is in place or a replay is pending. A held or released bus is not idle.
+- `SetParameters()` returns `busy` while the listen is armed, a hold is in place or a replay is pending. A listening, held or released bus is not idle.
 - `ResetPeripheral()` is not refused by a hold. It ends the hold or a pending replay with no replay (the held ADDR is cleared), then re-arms the listen if it was armed.
 
 ### Slave errors
@@ -98,9 +98,10 @@ A STOP is sent only while a transfer runs, so the bus is not left held after an 
 
 Errata of the F4 (ES0287 Rev 6, section 2.9) that the adapter handles or that the application must handle:
 - 2.9.1 spurious bus error: handled as above.
-- 2.9.3 START after a misplaced STOP: call `ResetPeripheral()` after the `MisplacedStartStop` error. It pulses the software reset and reprograms the parameters, and returns `busy` during a transfer or inside `onSlaveAddressMatch`. A held or replay-pending slave ends with no replay, and an armed listen is re-armed after the reset.
+- 2.9.3 START after a misplaced STOP: call `ResetPeripheral()` after the `MisplacedStartStop` error. It pulses the software reset and reprograms the parameters, and returns `busy` during a master transfer or inside `onSlaveAddressMatch`. In slave mode no transfer is busy, so a reset cuts a transfer in flight with no callbacks. A held or replay-pending slave ends with no replay, and an armed listen is re-armed after the reset.
 - 2.9.4 Tsu;sta at 88 to 100 kHz in standard mode: handled by the 88 kHz limit.
-- 2.9.2 SMBus, 2.9.5 tVD;DAT with NOSTRETCH in target transmit, 2.9.6 rise time above VDD+0.3/0.7: duties of the application and the board (target mode and the bus voltage are not supported here).
+- 2.9.2 SMBus, 2.9.6 rise time above VDD+0.3/0.7: duties of the application and the board.
+- 2.9.5 tVD;DAT with NOSTRETCH in target transmit: a slave without clock stretching (`clockStretching = false`) is accepted and has no hold, since NOSTRETCH is set (`LL_I2C_DisableClockStretching`, stm32f4xx_ll_i2c.h). The transmitter has to load each byte in time, as the bus does not wait for it.
 
 The blocking calls return `error` or `timeout` as before, and use the timeout set with `SetTimeout()`.
 

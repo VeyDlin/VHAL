@@ -687,6 +687,9 @@ void TestSetParametersRefusedDuringHold() {
 	// ReleaseSlave leaves the match pending until the interrupt serves it, so the parameters wait for that interrupt too.
 	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
 	Interrupt(adapter, I2C_SR1_ADDR);
+	// The listen is still armed, so the parameters wait for StopSlaveListen (ruling 36).
+	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
+	EXPECT(adapter.StopSlaveListen() == ResultStatus::ok);
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
 }
 
@@ -707,6 +710,9 @@ void TestSetParametersRefusedWhileReplayPending() {
 
 	Interrupt(adapter, I2C_SR1_ADDR);
 	EXPECT_EQ(addressMatches.size(), 2);
+	// The listen is still armed, so the parameters wait for StopSlaveListen (ruling 36).
+	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
+	EXPECT(adapter.StopSlaveListen() == ResultStatus::ok);
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
 }
 
@@ -1122,6 +1128,98 @@ void TestAbortDuringReplayPendingDropsMatch() {
 	Match(adapter, false);
 	EXPECT_EQ(addressMatches.size(), 2);
 }
+
+
+
+// An armed listen refuses the parameters, as a hold and a pending replay do. StopSlaveListen lets them through again.
+void TestSetParametersRefusedWhileListening() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	ListenAt(adapter, 0x50);
+
+	I2cAdapterF1::Parameters params = SlaveParameters(0x50);
+	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
+
+	EXPECT(adapter.StopSlaveListen() == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+}
+
+
+
+// FastPlus is refused before the parameters are stored, so the port keeps the parameters it runs. A stored Master would make the
+// listen refuse, so the listen is the check.
+void TestFastPlusRefusedKeepsParameters() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	EXPECT(adapter.SetParameters(SlaveParameters(0x50)) == ResultStatus::ok);
+
+	I2cAdapterF1::Parameters fastPlus = MasterParameters();
+	fastPlus.speed = I2cAdapterF1::Speed::FastPlus;
+	EXPECT(adapter.SetParameters(fastPlus) == ResultStatus::notSupported);
+	EXPECT(adapter.StartSlaveListen() == ResultStatus::ok);
+	EXPECT(adapter.SupportsSlaveHold());
+}
+
+
+
+// A port that does not listen has nothing to stop: StopSlaveListen touches no register, so a master transfer in flight keeps its
+// CR1 and CR2, and it completes.
+void TestStopListenDuringMasterTransferTouchesNothing() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	adapter.onComplete = []() {
+		completeCount++;
+	};
+	EXPECT(adapter.SetParameters(MasterParameters()) == ResultStatus::ok);
+
+	uint8 out[2] = { 0, 0 };
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0x10, 1, out, 2) == ResultStatus::ok);
+	Interrupt(adapter, I2C_SR1_SB);
+
+	uint32 cr1Before = regs.CR1;
+	uint32 cr2Before = regs.CR2;
+	EXPECT(adapter.StopSlaveListen() == ResultStatus::ok);
+	EXPECT_EQ(regs.CR1, cr1Before);
+	EXPECT_EQ(regs.CR2, cr2Before);
+
+	Interrupt(adapter, I2C_SR1_ADDR);
+	Interrupt(adapter, I2C_SR1_TXE);
+	Interrupt(adapter, I2C_SR1_BTF);
+	Interrupt(adapter, I2C_SR1_SB);
+	Interrupt(adapter, I2C_SR1_ADDR);
+	simRxQueue = { 0x11, 0x22 };
+	Interrupt(adapter, I2C_SR1_BTF);
+	EXPECT(out[0] == 0x11 && out[1] == 0x22);
+	EXPECT_EQ(completeCount, 1);
+	EXPECT(adapter.Await() == ResultStatus::ok);
+}
+
+
+
+// A match that the interrupt raises after a reset has started would latch a hold. The event interrupt is disabled before the hold is
+// cleared, so the reset pulse raises no match, and no hold is left for the next match to find. The hook models the interrupt: it
+// runs the match only while ITEVTEN is set, as the hardware would.
+void TestMatchAfterResetStartLatchesNoHold() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	simOnReset = [&adapter]() {
+		if (regs.CR2 & I2C_CR2_ITEVTEN) {
+			Match(adapter, false);
+		}
+	};
+
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::ok);
+	simOnReset = nullptr;
+	EXPECT_EQ(addressMatches.size(), 0);
+
+	// The listen serves the next match, so no hold is left from the reset. HoldFirstMatch holds this match, as it holds the first.
+	Match(adapter, false);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+}
 }
 
 
@@ -1166,6 +1264,10 @@ int main() {
 	TestResetEndsHoldWithoutReplay();
 	TestRecoverBusKeepsListenArmed();
 	TestRecoverBusEndsHoldWithoutReplay();
+	TestSetParametersRefusedWhileListening();
+	TestFastPlusRefusedKeepsParameters();
+	TestStopListenDuringMasterTransferTouchesNothing();
+	TestMatchAfterResetStartLatchesNoHold();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
