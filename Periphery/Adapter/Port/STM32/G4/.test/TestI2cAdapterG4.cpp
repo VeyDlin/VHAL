@@ -262,6 +262,117 @@ void TestStopListenDuringHoldReleasesBus() {
 }
 
 
+// During a held read match no event source is enabled, and a stray entry of the interrupt does nothing: the address match is not
+// run again and TXIS is not served. ReleaseSlave then arms the match, and the next interrupt serves it.
+void TestNoEventInterruptDuringHold() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, true);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+	EXPECT((regs.CR1 & I2C_CR1_TXIE) == 0);
+	EXPECT((regs.CR1 & I2C_CR1_RXIE) == 0);
+
+	regs.ISR = I2C_ISR_ADDR | I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT_EQ(simWritten.size(), 0);
+	EXPECT(regs.ISR & I2C_ISR_ADDR);
+
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	regs.ISR = AddressMatchIsr(0x50, true);
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 2);
+	EXPECT(regs.CR1 & I2C_CR1_TXIE);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+}
+
+
+// A bus error during a hold ends the hold: the match is armed again, so the next match is served, and ReleaseSlave is a no-op.
+void TestErrorDuringHoldEndsIt() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	regs.ISR = I2C_ISR_BERR;
+	adapter.IrqHandler();
+	EXPECT(errors.size() == 1 && errors[0] == I2cAdapterG4::Error::MisplacedStartStop);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 2);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+}
+
+
+// A plain stop of the listen, with no hold, leaves PE alone, so a master transfer in progress is not aborted.
+void TestStopListenWithoutHoldLeavesPe() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	ListenAt(adapter, 0x50);
+
+	uint32 peBefore = regs.CR1 & I2C_CR1_PE;
+	uint32 disablesBefore = simPeDisableCount;
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 0);
+	EXPECT_EQ(regs.CR1 & I2C_CR1_PE, peBefore);
+}
+
+
+// With clock stretching off a hold is refused: SupportsSlaveHold is false, HoldSlave returns notSupported, and the match is
+// finished as usual.
+void TestHoldWithoutStretchingIsNotSupported() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	adapter.onSlaveAddressMatch = [&adapter](bool isRead) {
+		addressMatches.push_back(isRead);
+		firstMatchHoldResult = adapter.HoldSlave();
+	};
+
+	I2cAdapterG4::Parameters params;
+	params.speed = I2cAdapterG4::Speed::Standard;
+	params.mode = I2cAdapterG4::Mode::Slave;
+	params.slaveAddress = 0x50;
+	params.clockStretching = false;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+	EXPECT(adapter.SetSlaveListen(true) == ResultStatus::ok);
+	EXPECT(!adapter.SupportsSlaveHold());
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::notSupported);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+	EXPECT(regs.CR1 & I2C_CR1_RXIE);
+}
+
+
+// ReleaseSlave with no hold returns ok and leaves the match interrupt as it was.
+void TestReleaseWithoutHoldDoesNothing() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	ListenAt(adapter, 0x50);
+
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+}
+
+
 void MasterAt(I2cAdapterG4 &adapter) {
 	I2cAdapterG4::Parameters params;
 	params.speed = I2cAdapterG4::Speed::Standard;
@@ -1205,6 +1316,11 @@ int main() {
 	TestRepeatedStartOrder();
 	TestProbeGivesMatchAndStop();
 	TestStopListenDuringHoldReleasesBus();
+	TestNoEventInterruptDuringHold();
+	TestErrorDuringHoldEndsIt();
+	TestStopListenWithoutHoldLeavesPe();
+	TestHoldWithoutStretchingIsNotSupported();
+	TestReleaseWithoutHoldDoesNothing();
 	TestBlockingWriteWithOneByteRegister();
 	TestBlockingReadWithTwoByteRegisterRepeatsStart();
 	TestWriteLongerThan255UsesReload();

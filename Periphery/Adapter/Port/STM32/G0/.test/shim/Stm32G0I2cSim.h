@@ -96,7 +96,8 @@ inline std::vector<uint32> simWritten;
 inline std::vector<uint32> simCr2Writes;
 inline std::deque<uint8> simRxQueue;
 inline std::vector<uint32> simAckDevices;
-// The number of times PE was cleared. A clear of PE releases SCL and SDA and resets the status bits, so the model clears them too.
+// The number of times PE was cleared. The LL_I2C_Disable note in stm32g0xx_ll_i2c.h says a clear of PE releases SCL and SDA and
+// resets the status bits, and the model clears the status bits the adapter uses.
 inline uint32 simPeDisableCount = 0;
 inline bool simMasterAuto = false;
 inline uint32 simInitTiming = 0;

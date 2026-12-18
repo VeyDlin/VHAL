@@ -33,10 +33,10 @@
 //   - onSlaveRead(data) for every received byte (write transactions).
 //   - onSlaveWrite() for every byte the master reads (TX), called once per byte.
 //   - onSlaveStop(wasRead) and onSlaveEndTransfer() on every STOP condition.
-//   - HoldSlave() inside onSlaveAddressMatch keeps SCL stretched after the callback: ADDR stays set and ADDRIE is off, so the
-//     interrupt does not run again. ReleaseSlave() turns ADDRIE back on, and the match is served again through a second
-//     onSlaveAddressMatch. Holding needs clock stretching (SupportsSlaveHold() is clockStretching). Stopping the listen ends a
-//     hold: PE is cleared and set again, which releases the bus.
+//   - HoldSlave() inside onSlaveAddressMatch keeps SCL stretched after the callback: ADDR stays set and ADDRIE, TXIE and RXIE
+//     are off, so no interrupt runs until ReleaseSlave. ReleaseSlave() turns ADDRIE back on, and the match is served again
+//     through a second onSlaveAddressMatch. An error ends a hold. Holding needs clock stretching (SupportsSlaveHold() is
+//     clockStretching). Stopping the listen ends a hold: PE is cleared and set again (see StopSlaveListen).
 //   - onError(...) on bus error, arbitration loss and overrun. The listen state stays armed,
 //     so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
 //
@@ -209,8 +209,9 @@ public:
 		slaveInAddressMatch = false;
 		System::CriticalSection(false);
 
-		// A held bus is released by clearing PE, which also resets the status bits (LL_I2C_Disable); setting PE again leaves the
-		// peripheral enabled. Only a hold needs this, so a stop without one leaves a master transfer alone.
+		// A held bus is released by clearing PE: the LL_I2C_Disable note in stm32g4xx_ll_i2c.h says PE = 0 releases SCL and SDA and
+		// resets the status bits. The same note asks PE to stay low for at least 3 APB clock cycles, and this toggle does not wait
+		// for them. Only a hold needs this, so a stop without one leaves a master transfer alone.
 		if(wasHeld) {
 			LL_I2C_Disable(i2cHandle);
 			LL_I2C_Enable(i2cHandle);
@@ -480,6 +481,12 @@ private:
 
 
 	inline void SlaveIrqEvent() {
+		// A hold enables no event source, so an entry here during a hold is stray: ADDR stays set until ReleaseSlave, and nothing
+		// runs the address match a second time.
+		if(slaveHoldRequested) {
+			return;
+		}
+
 		if(LL_I2C_IsActiveFlag_ADDR(i2cHandle)) {
 			SlaveAddressMatch();
 			return;
@@ -522,24 +529,26 @@ private:
 
 		slaveTransferIsRead = (LL_I2C_GetTransferDirection(i2cHandle) == LL_I2C_DIRECTION_READ);
 
+		// The callback runs before the transfer's interrupts are enabled, so the application resets its TX index before the first TXIS.
+		slaveInAddressMatch = true;
+		CallSlaveAddressMatch(slaveTransferIsRead);
+		slaveInAddressMatch = false;
+
+		// A held match keeps ADDR set and enables no event source: ADDRIE, TXIE and RXIE are off, so the bus stays stretched and no
+		// interrupt runs until ReleaseSlave. A pending TXIS with ADDR set would otherwise fire again and again.
+		if(slaveHoldRequested) {
+			LL_I2C_DisableIT_ADDR(i2cHandle);
+			LL_I2C_DisableIT_TX(i2cHandle);
+			LL_I2C_DisableIT_RX(i2cHandle);
+			return;
+		}
+
 		if(slaveTransferIsRead) {
 			LL_I2C_DisableIT_RX(i2cHandle);
 			LL_I2C_EnableIT_TX(i2cHandle);
 		} else {
 			LL_I2C_DisableIT_TX(i2cHandle);
 			LL_I2C_EnableIT_RX(i2cHandle);
-		}
-
-		// Called before ADDR is cleared, so the application resets its TX index before the first TXIS.
-		slaveInAddressMatch = true;
-		CallSlaveAddressMatch(slaveTransferIsRead);
-		slaveInAddressMatch = false;
-
-		// A held match keeps ADDR set and ADDRIE off, so the bus stays stretched and the interrupt does not run again until
-		// ReleaseSlave. Clearing ADDR here would let the transfer go on.
-		if(slaveHoldRequested) {
-			LL_I2C_DisableIT_ADDR(i2cHandle);
-			return;
 		}
 
 		LL_I2C_ClearFlag_ADDR(i2cHandle);
@@ -565,6 +574,14 @@ private:
 		LL_I2C_DisableIT_RX(i2cHandle);
 		LL_I2C_ClearFlag_TXE(i2cHandle);
 		slaveTransferIsRead = false;
+
+		// An error ends a hold: the bus is no longer the held transfer's, so the match interrupt is armed for the next match. This
+		// runs in the interrupt, which excludes ReleaseSlave's critical section on one core, so it needs none.
+		if(slaveHoldRequested) {
+			slaveHoldRequested = false;
+			slaveInAddressMatch = false;
+			LL_I2C_EnableIT_ADDR(i2cHandle);
+		}
 	}
 
 

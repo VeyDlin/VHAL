@@ -28,10 +28,11 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 
 `SupportsSlaveHold()` is `clockStretching`, so a G0 with stretching off returns `notSupported` from `HoldSlave()`.
 
-- `HoldSlave()` inside `onSlaveAddressMatch` leaves ADDR set and clears ADDRIE, so the peripheral holds SCL low after the callback. Nothing is acknowledged past the address until the transfer goes on.
+- `HoldSlave()` inside `onSlaveAddressMatch` leaves ADDR set and clears ADDRIE, TXIE and RXIE, so the peripheral holds SCL low after the callback. No event source is enabled, so no interrupt runs until `ReleaseSlave()`; the address match is not run again. Nothing is acknowledged past the address until the transfer goes on.
+- A bus error, arbitration loss or overrun during a hold ends it: the flags are cleared and ADDRIE is set again, so the next match is served. `ReleaseSlave()` after that returns `ok` and does nothing.
 - `ReleaseSlave()` sets ADDRIE again. The pending ADDR fires the interrupt, and `onSlaveAddressMatch` runs a second time for the same match, with ADDR cleared after it returns, unless that call holds again.
 - `ReleaseSlave()` outside a held transfer returns `ok` and does nothing. `HoldSlave()` outside the callback returns `busy`.
-- `SetSlaveListen(false)` during a hold ends it: the flags are cleared, and PE is cleared and set again (`LL_I2C_Disable` then `LL_I2C_Enable`), which releases SCL and SDA and resets the status bits. A `ReleaseSlave()` after that returns `ok` and does not re-arm ADDRIE.
+- `SetSlaveListen(false)` during a hold ends it: the flags are cleared, and PE is cleared and set again (`LL_I2C_Disable` then `LL_I2C_Enable`), which, per the `LL_I2C_Disable` note in `stm32g0xx_ll_i2c.h`, releases SCL and SDA and resets the status bits. That note also asks PE to stay low for at least 3 APB clock cycles, which this toggle does not wait for. A `ReleaseSlave()` after that returns `ok` and does not re-arm ADDRIE.
 - The hold flags are volatile: the interrupt sets them and a thread clears them in `ReleaseSlave()` and `SetSlaveListen(false)`, each inside a critical section.
 - The callback order is the one in [I2cAdapter](../../../I2cAdapter.md#callback-order). A repeated START gives the next `onSlaveAddressMatch` with no `onSlaveStop` before it.
 
