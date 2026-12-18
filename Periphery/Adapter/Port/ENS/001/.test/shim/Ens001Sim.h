@@ -27,6 +27,10 @@ struct CMSDK_SYSCON_TypeDef {
 };
 
 
+// I2C_STS and I2C_STS_CLR share one word, and a plain store does the write, so a write to I2C_STS_CLR replaces the status word with
+// the mask. Test assumption: the STOPF and AF clears of the slave leave TRA (bit 14) low, since the word then holds only the mask.
+// The hardware clears only the bits written as 1 (the datasheet marks them RC_W0, p.124-125, without defining it). A test sets
+// I2C_STS before each interrupt entry, as the part shows the status at that entry.
 struct CMSDK_I2C_TypeDef {
 	volatile uint32 I2C_DR;
 	volatile uint32 I2C_OAR;

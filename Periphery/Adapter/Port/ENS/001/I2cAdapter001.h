@@ -6,6 +6,22 @@
 
 using AI2c = class I2cAdapter001;
 
+
+// Slave mode (Parameters::mode Slave) on the ENS001 I2C block (RM ENS001 chapter 12, p.113-126). Verified on the simulator only: no
+// ENS001 board is at hand.
+//   - The block cannot hold the bus. ADDR is cleared by reading SR (p.116-117), and the interrupt must read SR to learn what happened,
+//     so the clock cannot stay stretched while software decides. SupportsSlaveHold() is false and HoldSlave() returns notSupported.
+//     ReleaseSlave() returns ok and does nothing.
+//   - Because of that, an I2cRegisterView on this port needs CommitInInterrupt = true.
+//   - onSlaveAddressMatch(isRead) runs on each match, with the direction from SR TRA (p.124-125), and BUF_INTEN is enabled after it
+//     returns. onSlaveRead on RXNE (p.117), onSlaveWrite on TXE (p.116), onSlaveStop(wasRead) and onSlaveEndTransfer on each STOPF.
+//   - A master NACK after a read raises AF. That is the normal end of the read: Stop(true) and EndTransfer, with no error.
+//   - BERR, ARLO and OVR abort the transfer and report onError. The listen stays armed.
+//   - AF, STOPF, OVR, ARLO and BERR are marked RC_W0 (p.124-125), a term the datasheet does not define. The clears are a write to
+//     I2C_STS_CLR, as the master path does, and hardware has not confirmed them.
+//   - NOSTRETCH (CR1 bit 2, p.121-122) follows Parameters::clockStretching. The datasheet facts give no timing reason to refuse a slave
+//     without stretching, so it is accepted. Its timing is not verified.
+
 class I2cAdapter001 : public I2cAdapter<CMSDK_I2C_TypeDef> {
 public:
 	I2cAdapter001() { }
@@ -48,6 +64,9 @@ public:
 		txDataCounter = 0;
 		txDataPointer = nullptr;
 		state = ResultStatus::ready;
+		slaveListening = false;
+		slaveTransferIsRead = false;
+		slaveReadEnded = false;
 
 		peripheryState = PeripheryState::deinitialized;
 		return AfterDeinitialization();
@@ -55,18 +74,13 @@ public:
 
 
 
-	// Slave mode is refused before anything is stored or configured: the slave events are not handled on this part yet.
-	virtual ResultStatus SetParameters(Parameters val) override {
-		if (val.mode == Mode::Slave) {
-			return ResultStatus::notSupported;
-		}
-		return I2cAdapter::SetParameters(val);
-	}
-
-
-
 	virtual void IrqEventHandler() override {
-		uint32 sts = i2cHandle->I2C_STS;
+		uint32 sts = i2cHandle->I2C_STS; // reading SR clears ADDR (p.116-117)
+
+		if (parameters.mode == Mode::Slave) {
+			SlaveIrqEvent(sts);
+			return;
+		}
 
 		if (sts & (1 << 8)) {  // BUS_ERR
 			i2cHandle->I2C_STS_CLR = (1 << 8);
@@ -92,17 +106,19 @@ public:
 			return;
 		}
 
-		if (parameters.mode == Mode::Master) {
-			MasterIrqEvent(sts);
-		} else {
-			SlaveIrqEvent(sts);
-		}
+		MasterIrqEvent(sts);
 	}
 
 
 
 	virtual void IrqErrorHandler() override {
 		uint32 sts = i2cHandle->I2C_STS;
+
+		// A slave never generates the master's STOP: its errors abort the transfer and the listen stays armed.
+		if (parameters.mode == Mode::Slave) {
+			SlaveErrorHandler(sts);
+			return;
+		}
 
 		if (sts & (1 << 8)) {  // BUS_ERR
 			i2cHandle->I2C_STS_CLR = (1 << 8);
@@ -133,9 +149,74 @@ public:
 
 
 public:
+	// Answers the own address (ACK) and enables the event and error interrupts. The buffer interrupt stays off until the address-match
+	// callback has returned (SlaveAddressMatch). A port that SetParameters has not configured, or that is a master, has no listen.
+	virtual ResultStatus StartSlaveListen() override {
+		if (peripheryState != PeripheryState::initialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (parameters.mode != Mode::Slave) {
+			return ResultStatus::notSupported;
+		}
+
+		if (state == ResultStatus::busy) {
+			return ResultStatus::busy;
+		}
+
+		RearmSlaveListen();
+		slaveListening = true;
+		return ResultStatus::ok;
+	}
+
+
+
+	// Turns EVT, BUF and ERR off and clears ACK in one critical section, so the interrupt cannot run between the enables and the flag.
+	// Called inside onSlaveAddressMatch it leaves nothing armed: SlaveAddressMatch then enables no buffer interrupt.
+	virtual ResultStatus StopSlaveListen() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		System::CriticalSection(true);
+		i2cHandle->I2C_CR2 &= ~(interruptEvent | interruptBuffer | interruptError);
+		i2cHandle->I2C_CR1 &= ~controlAcknowledge;
+		slaveListening = false;
+		System::CriticalSection(false);
+
+		return ResultStatus::ok;
+	}
+
+
+
+	// The ENS001 cannot hold the bus: ADDR is cleared by the SR read that the interrupt makes (p.116-117), so there is no stretch to keep.
+	virtual bool SupportsSlaveHold() const override {
+		return false;
+	}
+
+
+
+	// Not supported on this port (see the header comment). Inside onSlaveAddressMatch it is notSupported too.
+	virtual ResultStatus HoldSlave() override {
+		return ResultStatus::notSupported;
+	}
+
+
+
+	// Nothing is held, so there is nothing to release. Returns ok and changes nothing.
+	virtual ResultStatus ReleaseSlave() override {
+		return ResultStatus::ok;
+	}
+
+
+
 	virtual ResultStatus CheckDevice(uint8 /*deviceAddress*/, uint16 /*repeat*/) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		return ResultStatus::notSupported;
@@ -147,6 +228,10 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -156,6 +241,10 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -163,6 +252,10 @@ public:
 	virtual Result<uint8> ScanAsync(uint8 * /*listBuffer*/, uint8 /*size*/) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		return ResultStatus::notSupported;
@@ -177,6 +270,28 @@ private:
 	AsyncDirection asyncDirection = AsyncDirection::Transmit;
 	AsyncPhase asyncPhase = AsyncPhase::Start;
 	uint8 asyncRegAddrBytesSent = 0;
+
+	// SR bits (p.124-125) and CR1 and CR2 bits (p.121-123) that the slave uses.
+	constexpr static uint32 statusAddressMatch = 1U << 1;
+	constexpr static uint32 statusStopDetected = 1U << 4;
+	constexpr static uint32 statusRxNotEmpty = 1U << 5;
+	constexpr static uint32 statusTxEmpty = 1U << 6;
+	constexpr static uint32 statusBusError = 1U << 8;
+	constexpr static uint32 statusArbitrationLost = 1U << 9;
+	constexpr static uint32 statusAcknowledgeFailure = 1U << 10;
+	constexpr static uint32 statusOverrun = 1U << 11;
+	constexpr static uint32 statusTransmitter = 1U << 14;
+	constexpr static uint32 controlAcknowledge = 1U << 5;
+	constexpr static uint32 interruptError = 1U << 6;
+	constexpr static uint32 interruptEvent = 1U << 7;
+	constexpr static uint32 interruptBuffer = 1U << 8;
+
+	// Slave state. The direction is taken from TRA at the address match and stored: the STOP and the AF use the stored value.
+	bool slaveTransferIsRead = false;
+	// An acknowledge failure ended a read and reported its Stop, so the STOPF that follows reports nothing.
+	bool slaveReadEnded = false;
+	// Set by StartSlaveListen and cleared by StopSlaveListen. A callback can stop the listen, so the interrupt reads it.
+	volatile bool slaveListening = false;
 
 
 	inline void AsyncComplete() {
@@ -198,8 +313,142 @@ private:
 	}
 
 
-	inline void SlaveIrqEvent(uint32 /*sts*/) {
-		// Slave mode not implemented for ENS001
+	// Serves the event interrupt of a slave listen. The status word was read once at entry, and that read cleared ADDR. Errors and AF come
+	// first, then ADDR, STOPF and the data. A stopped listen runs nothing.
+	inline void SlaveIrqEvent(uint32 sts) {
+		if (!slaveListening) {
+			return;
+		}
+
+		if (sts & (statusBusError | statusArbitrationLost | statusOverrun | statusAcknowledgeFailure)) {
+			SlaveErrorHandler(sts);
+			return;
+		}
+
+		if (sts & statusAddressMatch) {
+			SlaveAddressMatch((sts & statusTransmitter) != 0U);
+			return;
+		}
+
+		if (sts & statusStopDetected) {
+			SlaveStop();
+			return;
+		}
+
+		if (slaveTransferIsRead) {
+			if (sts & statusTxEmpty) {
+				i2cHandle->I2C_DR = CallSlaveWrite();
+			}
+			return;
+		}
+
+		if (sts & statusRxNotEmpty) {
+			CallSlaveRead(static_cast<uint8>(i2cHandle->I2C_DR));
+		}
+	}
+
+
+
+	// The address match. The callback runs first, with no data interrupt enabled. A stop inside it has already left the listen off, and then
+	// nothing is enabled. Otherwise the buffer interrupt goes on, and the data flows (p.116-117).
+	inline void SlaveAddressMatch(bool isRead) {
+		slaveTransferIsRead = isRead;
+		slaveReadEnded = false;
+
+		CallSlaveAddressMatch(isRead);
+
+		if (!slaveListening) {
+			return;
+		}
+
+		i2cHandle->I2C_CR2 |= interruptBuffer;
+	}
+
+
+
+	// STOPF: the master ended the transfer. The flag is cleared by a write to I2C_STS_CLR, which the datasheet does not confirm (p.124-125).
+	// A read that an acknowledge failure already ended reports nothing more.
+	inline void SlaveStop() {
+		i2cHandle->I2C_CR2 &= ~interruptBuffer;
+		i2cHandle->I2C_STS_CLR = statusStopDetected;
+
+		if (slaveReadEnded) {
+			slaveReadEnded = false;
+			return;
+		}
+
+		CallSlaveStop(slaveTransferIsRead);
+		CallSlaveEndTransfer();
+	}
+
+
+
+	// The master's NACK after its last byte raises AF, which is the normal end of a read (p.116): Stop(true) and EndTransfer, with no error.
+	// AF is cleared by a write to I2C_STS_CLR, as the master path does. The datasheet marks it RC_W0 without defining that, so the clear is
+	// not confirmed by hardware. A receive only clears AF.
+	inline void SlaveAcknowledgeFailure() {
+		i2cHandle->I2C_STS_CLR = statusAcknowledgeFailure;
+
+		if (!slaveTransferIsRead) {
+			return;
+		}
+
+		i2cHandle->I2C_CR2 &= ~interruptBuffer;
+		slaveReadEnded = true;
+		CallSlaveStop(true);
+		CallSlaveEndTransfer();
+	}
+
+
+
+	// The slave's errors. A bus error, an arbitration loss or an overrun is cleared, aborts the transfer and reports onError. The listen
+	// stays armed, so the next match is served. An acknowledge failure is the end of a read, not an error (SlaveAcknowledgeFailure).
+	inline void SlaveErrorHandler(uint32 sts) {
+		if (sts & statusBusError) {
+			i2cHandle->I2C_STS_CLR = statusBusError;
+			SlaveAbortTransfer();
+			CallError(Error::MisplacedStartStop);
+		}
+
+		if (sts & statusArbitrationLost) {
+			i2cHandle->I2C_STS_CLR = statusArbitrationLost;
+			SlaveAbortTransfer();
+			CallError(Error::ArbitrationLost);
+		}
+
+		if (sts & statusOverrun) {
+			i2cHandle->I2C_STS_CLR = statusOverrun;
+			SlaveAbortTransfer();
+			CallError(Error::OverUnderRun);
+		}
+
+		if (sts & statusAcknowledgeFailure) {
+			SlaveAcknowledgeFailure();
+		}
+	}
+
+
+
+	// An error ends the transfer: the buffer interrupt goes off and the direction is dropped. The event and error enables stay as they are.
+	inline void SlaveAbortTransfer() {
+		i2cHandle->I2C_CR2 &= ~interruptBuffer;
+		slaveTransferIsRead = false;
+		slaveReadEnded = false;
+	}
+
+
+
+	// Arms the listen: ACK on, and the event and error interrupts on. The buffer interrupt stays off until an address match is served.
+	void RearmSlaveListen() {
+		i2cHandle->I2C_CR1 |= controlAcknowledge;
+		i2cHandle->I2C_CR2 |= interruptEvent | interruptError;
+	}
+
+
+
+	// A slave-mode port is not a master: a master transfer on it is refused with busy.
+	bool SlaveOwnsPort() const {
+		return parameters.mode == Mode::Slave;
 	}
 
 
@@ -431,9 +680,12 @@ protected:
 			return status;
 		}
 
-		// Software reset
+		// Software reset. It clears the listen enables, so a listen has to be started again after it.
 		i2cHandle->I2C_CR1 |= (1 << 15);  // SWRST
 		i2cHandle->I2C_CR1 &= ~(1 << 15); // Release SWRST
+		slaveListening = false;
+		slaveTransferIsRead = false;
+		slaveReadEnded = false;
 
 		// Set speed selection in CR2 (ENS001 uses predefined speed constants)
 		uint32 speedSel = 0x9; // Default: 100 kHz
@@ -452,8 +704,8 @@ protected:
 			i2cHandle->I2C_CR1 &= ~(1 << 2);
 		}
 
-		// Set own address for slave mode
-		i2cHandle->I2C_OAR = parameters.slaveAddress;
+		// The own address goes in OAR bits 7:1 (p.120), so the 7-bit address is shifted.
+		i2cHandle->I2C_OAR = static_cast<uint32>(parameters.slaveAddress) << 1U;
 
 		// Enable ACK
 		i2cHandle->I2C_CR1 |= (1 << 5); // ACK
@@ -470,6 +722,10 @@ public:
 	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		// Wait for bus not busy
@@ -551,6 +807,10 @@ public:
 	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		// Wait for bus not busy
@@ -702,6 +962,10 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
+		}
+
 		if (state != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -733,6 +997,10 @@ public:
 	virtual ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		if (state != ResultStatus::ready) {

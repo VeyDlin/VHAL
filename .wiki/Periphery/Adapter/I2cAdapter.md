@@ -196,6 +196,22 @@ void I2C1_IRQHandler() {
 
 `Deinitialization()` ends a running asynchronous transfer with a STOP, disables the event, error and buffer interrupts (`I2C_CR2` bits 6 to 8), and clears the peripheral enable (`I2C_CR1` bit 0). The device header names no reset bit for the block, so no reset is written. The clock gate (`APB_CLKEN` bits 4 and 5) stays on, because the BSP owns the clock, and the speed field, the own address and the stored parameters are kept. A failing before-hook changes nothing. After a successful call, the operations that return a status, `CheckDevice()` and `Scan()` among them, return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
 
+## Slave Mode on ENS 001
+
+Slave mode is verified on the simulator only. No ENS001 board is at hand, so the register sequence is taken from the datasheet (ENS1A Rev 1.3, chapter 12, p.113-126) and has not been run on the part.
+
+- The port cannot hold the bus. `SupportsSlaveHold()` returns `false`, `HoldSlave()` returns `notSupported` (inside `onSlaveAddressMatch` too), and `ReleaseSlave()` returns `ok` and does nothing. The reason is the datasheet's SR read: ADDR is cleared by reading SR (p.116-117), and the interrupt must read SR to learn what happened, so the clock cannot stay stretched while software decides.
+- Because of that, an `I2cRegisterView` on this port runs only with `CommitInInterrupt = true`.
+- The own address goes in `I2C_OAR` bits 7:1 (p.120).
+- `StartSlaveListen()` enables ACK, the event and error interrupts (CR2 bits 7 and 6). The buffer interrupt goes on after `onSlaveAddressMatch` returns. `StopSlaveListen()` turns the event, buffer and error interrupts off and clears ACK, in one critical section. A stop inside the address-match callback leaves nothing armed.
+- The direction is read from SR TRA (p.124-125) at the address match and stored. `onSlaveStop` and the AF end use the stored direction.
+- Callback order: a write is `onSlaveAddressMatch(false)`, `onSlaveRead(byte)` for each byte, `onSlaveStop(false)`, `onSlaveEndTransfer()`. A read is `onSlaveAddressMatch(true)`, `onSlaveWrite()` for each byte, then at the master's NACK (AF) `onSlaveStop(true)` and `onSlaveEndTransfer()` with no error. A repeated START is the next `onSlaveAddressMatch` with no stop before it.
+- BERR, ARLO and OVR abort the transfer and report `onError`. The listen stays armed, and the next match is served.
+- The AF and STOPF clears, and the clears of OVR, ARLO and BERR, are a write to `I2C_STS_CLR`, as the master path does. The datasheet marks those bits RC_W0 (p.124-125) without defining the term, so hardware has not confirmed the clears.
+- A master start (blocking, asynchronous, probe and scan) returns `busy` while the port is in slave mode.
+- A slave without clock stretching (NOSTRETCH, CR1 bit 2, p.121-122) is accepted. The datasheet facts give no timing reason to refuse it. Its timing is not verified.
+- The port has no `ResetPeripheral()` or `RecoverBus()`, so there is no reset path to keep a listen across.
+
 ## BSP Configuration Example
 
 ```cpp
