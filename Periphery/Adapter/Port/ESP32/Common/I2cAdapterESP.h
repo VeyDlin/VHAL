@@ -10,6 +10,8 @@
 #if CONFIG_I2C_ENABLE_SLAVE_DRIVER_VERSION_2 && SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE
 #define VHAL_ESP_I2C_SLAVE_ENABLED 1
 #include "driver/i2c_slave.h"
+// task.h refuses to compile unless FreeRTOS.h comes first (freertos/task.h:38).
+#include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/i2c_ll.h"
 #else
