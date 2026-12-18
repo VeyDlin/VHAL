@@ -201,7 +201,7 @@ private:
 
 			if (segment.isRead) {
 				while (position < segment.readCount) {
-					uint8 data = 0xFF;
+					uint8 data = 0xFFU;
 					if (onWrite) {
 						data = onWrite();
 					}

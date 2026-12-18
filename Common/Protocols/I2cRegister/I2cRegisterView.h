@@ -81,6 +81,19 @@ constexpr bool I2cRegisterPlacementsWithin(const std::array<I2cRegisterPlacement
 }
 
 
+// The number of present placements: the most values one commit can write.
+template<std::size_t Count>
+constexpr std::size_t I2cRegisterPlacedCount(const std::array<I2cRegisterPlacement, Count>& placements) {
+	std::size_t placed = 0;
+	for (std::size_t index = 0; index < Count; index++) {
+		if (placements[index].present) {
+			placed++;
+		}
+	}
+	return placed;
+}
+
+
 // True when a present placement reads through a source that can fail. The interrupt copies a value, so such a value is refused.
 template<std::size_t Count>
 constexpr bool I2cRegisterAnyFallible(const std::array<I2cRegisterPlacement, Count>& placements) {
@@ -95,13 +108,21 @@ constexpr bool I2cRegisterAnyFallible(const std::array<I2cRegisterPlacement, Cou
 
 // A bound register map served as the registers of an I2C slave, through any adapter's slave mode. A master writes a register pointer and
 // data, and reads from the pointer. The pointer is AddressWidth bytes, high byte first. A write's data is cut into the values it covers
-// and written in one batch of the map, so a write is all or nothing: a write that does not cover whole values, starts inside one, lands
-// on an unmapped address, or is longer than MaxTransaction is dropped.
+// and written in one batch of the map. The drops are all or nothing: a write that does not cover whole values, starts inside one, lands
+// on an unmapped address, or is longer than MaxTransaction is dropped before any store, and counts in DroppedWrites. A batch that fails
+// its checks writes nothing, since WriteBatch checks every record before it stores one. A set function that fails during the stores stops
+// the batch, and the records before it stay written, as WriteBatch documents (RegisterMapBinding.h). The view does not undo them.
 //
 // Thread mode (CommitInInterrupt false): the interrupt only stores the write. The write is committed by Process, in a thread. An address
 // match that comes while a write waits is held until Process has committed it, so the master waits for the commit. Interrupt mode
 // commits the write in the STOP or the repeated START, inside the interrupt, and Process does nothing.
-template<typename Bound, typename Adapter, ByteOrder Order = ByteOrder::big, uint8 AddressWidth = 1, std::size_t MaxTransaction = 32, bool CommitInInterrupt = false>
+template<
+	typename Bound,
+	typename Adapter,
+	ByteOrder Order = ByteOrder::big,
+	uint8 AddressWidth = 1,
+	std::size_t MaxTransaction = 32,
+	bool CommitInInterrupt = false>
 class I2cRegisterView {
 public:
 	Callback::Function<void(std::span<const uint16> ids)> onCommitted;
@@ -110,14 +131,25 @@ public:
 private:
 	static constexpr std::size_t placementCount = Bound::Merged::count;
 	static constexpr std::array<I2cRegisterPlacement, placementCount> placements = I2cRegisterPlacements<Bound>();
-	static constexpr std::size_t lastAddress = AddressWidth == 1 ? 0xFF : 0xFFFF;
+	static constexpr std::size_t lastAddress = AddressWidth == 1 ? 0xFFU : 0xFFFFU;
+	// A commit makes at most one record per value with a placement, so its stack arrays are sized by that count, up to MaxTransaction.
+	static constexpr std::size_t placedCount = I2cRegisterPlacedCount<placementCount>(placements);
+	static constexpr std::size_t recordCapacity = placedCount < MaxTransaction ? placedCount : MaxTransaction;
 
-	static_assert(AddressWidth == 1 || AddressWidth == 2, "I2cRegisterView: AddressWidth is 1 or 2");
-	static_assert(I2cRegisterPlacementsWithin<placementCount>(placements, lastAddress), "I2cRegisterView: with a one-byte address every placement and value end must stay at or below 0xFF");
-	static_assert(I2cRegisterPlacementsDisjoint<placementCount>(placements), "I2cRegisterView: two values overlap on the I2C map");
-	static_assert(!I2cRegisterAnyFallible<placementCount>(placements), "I2cRegisterView: a value read in the interrupt cannot be fallible");
+	static_assert(
+		AddressWidth == 1 || AddressWidth == 2,
+		"I2cRegisterView: AddressWidth is 1 or 2");
+	static_assert(
+		I2cRegisterPlacementsWithin<placementCount>(placements, lastAddress),
+		"I2cRegisterView: with a one-byte address every placement and value end must stay at or below 0xFF");
+	static_assert(
+		I2cRegisterPlacementsDisjoint<placementCount>(placements),
+		"I2cRegisterView: two values overlap on the I2C map");
+	static_assert(
+		!I2cRegisterAnyFallible<placementCount>(placements),
+		"I2cRegisterView: a value read in the interrupt cannot be fallible");
 
-	static constexpr uint8 unmappedByte = 0xFF;
+	static constexpr uint8 unmappedByte = 0xFFU;
 
 	Adapter& adapter;
 	// The bytes of the transaction being received: the pointer, then the data. The data of a ready write waits here until Process.
@@ -137,9 +169,11 @@ private:
 	volatile bool writeReady = false;
 	// Set when an address match was held, so Process releases it. Cleared inside a critical section before the release.
 	volatile bool holdPending = false;
-	uint32 droppedWrites = 0;
-	uint32 rejectedBatches = 0;
-	ResultStatus lastStatus = ResultStatus::ok;
+	// The interrupt writes these and the thread reads them, so they are volatile. A 32-bit read or write is a single access on the targets,
+	// so a reader sees a whole value; each increment runs in a critical section, since a read-modify-write is not one access.
+	volatile uint32 droppedWrites = 0;
+	volatile uint32 rejectedBatches = 0;
+	volatile ResultStatus lastStatus = ResultStatus::ok;
 
 
 public:
@@ -358,7 +392,9 @@ private:
 
 
 	// Cuts the data of the write into one record per value, from the pointer upward, and writes the records in one batch. Every value the
-	// data reaches must be covered whole, and the data must not overflow. A failed batch is counted as rejected and writes nothing.
+	// data reaches must be covered whole, and the data must not overflow; a drop writes nothing. The records and the ids are on the stack, so
+		// the commit uses recordCapacity ByteRecords and recordCapacity 16-bit ids; in interrupt mode that is the interrupt stack. A batch that
+		// WriteBatch refuses writes nothing and counts as rejected.
 	void CommitWrite() {
 		if (receiveOverflowed) {
 			CountDroppedWrite();
@@ -366,8 +402,8 @@ private:
 		}
 
 		std::size_t dataEnd = pointer + (receivedBytes - AddressWidth);
-		std::array<ByteRecord, MaxTransaction> records{};
-		std::array<uint16, MaxTransaction> ids{};
+		std::array<ByteRecord, recordCapacity> records{};
+		std::array<uint16, recordCapacity> ids{};
 		std::size_t recordCount = 0;
 		std::size_t address = pointer;
 		while (address < dataEnd) {
@@ -392,7 +428,7 @@ private:
 		ResultStatus status = Bound::template WriteBatch<Order>(std::span<const ByteRecord>(records.data(), recordCount));
 		lastStatus = status;
 		if (status != ResultStatus::ok) {
-			rejectedBatches++;
+			CountRejectedBatch();
 			return;
 		}
 
@@ -405,7 +441,15 @@ private:
 	// Counts a dropped write. The interrupt and Process both count, so the increment runs in a critical section.
 	void CountDroppedWrite() {
 		System::CriticalSection(true);
-		droppedWrites++;
+		droppedWrites = droppedWrites + 1;
+		System::CriticalSection(false);
+	}
+
+
+	// Counts a refused batch, in the same critical section as a dropped write.
+	void CountRejectedBatch() {
+		System::CriticalSection(true);
+		rejectedBatches = rejectedBatches + 1;
 		System::CriticalSection(false);
 	}
 

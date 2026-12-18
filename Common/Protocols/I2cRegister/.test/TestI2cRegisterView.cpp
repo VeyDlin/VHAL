@@ -15,6 +15,16 @@ uint16 levelValue = 0;
 int32 offsetValue = 0;
 uint32 offsetGets = 0;
 std::array<uint8, 4> blockValue{};
+uint16 wideFirst = 0;
+uint16 wideSecond = 0;
+uint8 partialFirst = 0;
+uint16 partialHidden = 0;
+uint8 partialLast = 0;
+
+enum class Wide : uint16 {
+	first = 1,
+	second = 2
+};
 uint32 committedCalls = 0;
 std::vector<uint16> committedIds;
 
@@ -88,10 +98,10 @@ void TestWriteThenReadEachSize() {
 	VHAL_CHECK(levelValue == 0x1234);
 	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x01 }, 2) == std::vector<uint8>{ 0x12, 0x34 }));
 
-	slave.MasterWrite(std::array<uint8, 5>{ 0x03, 0xFF, 0xFF, 0xFC, 0x18 });
+	slave.MasterWrite(std::array<uint8, 5>{ 0x03, 0xFFU, 0xFFU, 0xFCU, 0x18U });
 	view.Process();
 	VHAL_CHECK(offsetValue == -1000);
-	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x03 }, 4) == std::vector<uint8>{ 0xFF, 0xFF, 0xFC, 0x18 }));
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x03 }, 4) == std::vector<uint8>{ 0xFFU, 0xFFU, 0xFCU, 0x18U }));
 
 	slave.MasterWrite(std::array<uint8, 5>{ 0x10, 0x01, 0x02, 0x03, 0x04 });
 	view.Process();
@@ -179,7 +189,10 @@ void TestWriteToUnmappedAddressIsDropped() {
 }
 
 
-// The pointer 0x00, then MaxTransaction + 1 data bytes. The data is past the buffer, so the write is marked overflowed and is dropped.
+// Two overflows, each dropped whole. The first is the pointer 0x00 and MaxTransaction + 1 data bytes, past the buffer of the default view;
+// those bytes reach unmapped addresses too, so it is one drop either way. The second is the pointer 0x01 and six data bytes that cover the
+// uint16 and the int32, all mapped, on a view with MaxTransaction of four: only the overflow stops it, since the same bytes on the default
+// view would commit.
 void TestOverflowIsDropped() {
 	ResetRegisters();
 	FakeI2cSlave slave;
@@ -194,23 +207,99 @@ void TestOverflowIsDropped() {
 	VHAL_CHECK(flagValue == 0x11);
 	VHAL_CHECK(levelValue == 0x2233);
 	VHAL_CHECK(view.DroppedWrites() == 1);
+
+	ResetRegisters();
+	FakeI2cSlave smallSlave;
+	SmallView smallView(smallSlave);
+	VHAL_CHECK(smallView.Start() == ResultStatus::ok);
+
+	smallSlave.MasterWrite(std::array<uint8, 7>{ 0x01, 0x12, 0x34, 0x00, 0x00, 0x00, 0x05 });
+	smallView.Process();
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(smallView.DroppedWrites() == 1);
+	VHAL_CHECK(smallView.RejectedBatches() == 0);
 }
 
 
-// The pointer 0x01 and six data bytes cover the uint16 and the int32, all mapped. Six data bytes are past a MaxTransaction of four, so the
-// write overflows and is dropped whole; the same bytes with the default MaxTransaction would commit.
-void TestOverflowIsDroppedAllMapped() {
-	ResetRegisters();
+// A map with values above 0xFF, a two-byte pointer high byte first. The pointer 0x0100 holds a uint16, and 0x0102 holds the next one.
+using WideRegisters = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Wide::first>(Variable(&wideFirst)).I2c(0x0100)
+		.Entry<Wide::second>(Variable(&wideSecond)).I2c(0x0102);
+}>;
+
+
+using WideView = I2cRegisterView<WideRegisters, FakeI2cSlave, ByteOrder::big, 2>;
+
+
+void TestTwoBytePointer() {
+	wideFirst = 0x0000;
+	wideSecond = 0x0000;
 	FakeI2cSlave slave;
-	SmallView view(slave);
+	WideView view(slave);
 	VHAL_CHECK(view.Start() == ResultStatus::ok);
 
-	slave.MasterWrite(std::array<uint8, 7>{ 0x01, 0x12, 0x34, 0x00, 0x00, 0x00, 0x05 });
+	// The pointer 0x0100, high byte first, then the data of the first value.
+	slave.MasterWrite(std::array<uint8, 4>{ 0x01, 0x00, 0x12, 0x34 });
 	view.Process();
-	VHAL_CHECK(levelValue == 0x2233);
-	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(wideFirst == 0x1234);
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 2>{ 0x01, 0x00 }, 2) == std::vector<uint8>{ 0x12, 0x34 }));
+
+	// The pointer 0x0102 reaches the second value.
+	slave.MasterWrite(std::array<uint8, 4>{ 0x01, 0x02, 0x56, 0x78 });
+	view.Process();
+	VHAL_CHECK(wideSecond == 0x5678);
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 2>{ 0x01, 0x02 }, 2) == std::vector<uint8>{ 0x56, 0x78 }));
+
+	// One pointer byte alone is a partial pointer: the write is dropped and the pointer stays at 0x0102.
+	slave.MasterWrite(std::array<uint8, 1>{ 0x01 });
 	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK((slave.MasterRead(2) == std::vector<uint8>{ 0x56, 0x78 }));
+	VHAL_CHECK(wideFirst == 0x1234);
 	VHAL_CHECK(view.RejectedBatches() == 0);
+}
+
+
+// A map where the value between two placed values has no I2C placement. Its bytes are not reachable: a write into the gap is dropped, a
+// read there gives 0xFF, and the value itself is not changed.
+enum class Partial : uint16 {
+	first = 1,
+	hidden = 2,
+	last = 3
+};
+
+
+using PartialRegisters = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Partial::first>(Variable(&partialFirst)).I2c(0x00)
+		.Entry<Partial::hidden>(Variable(&partialHidden))
+		.Entry<Partial::last>(Variable(&partialLast)).I2c(0x03);
+}>;
+
+
+using PartialView = I2cRegisterView<PartialRegisters, FakeI2cSlave>;
+
+
+void TestEntryWithoutPlacementIsUnmapped() {
+	partialFirst = 0x11;
+	partialHidden = 0xABCD;
+	partialLast = 0x22;
+	FakeI2cSlave slave;
+	PartialView view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	// The hidden uint16 sits at 0x01 and 0x02, which no placement reaches. A write there is dropped.
+	slave.MasterWrite(std::array<uint8, 3>{ 0x01, 0x12, 0x34 });
+	view.Process();
+	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK(partialHidden == 0xABCD);
+	VHAL_CHECK(partialFirst == 0x11);
+
+	// A read of the gap gives 0xFF, and the placed value after it reads as usual.
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x01 }, 2) == std::vector<uint8>{ 0xFFU, 0xFFU }));
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x03 }, 1) == std::vector<uint8>{ 0x22 }));
+	VHAL_CHECK(partialHidden == 0xABCD);
 }
 
 
@@ -325,10 +414,10 @@ void TestReadPastTheMapGivesFill() {
 	View view(slave);
 	VHAL_CHECK(view.Start() == ResultStatus::ok);
 
-	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x14 }, 3) == std::vector<uint8>{ 0xFF, 0xFF, 0xFF }));
-	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x12 }, 4) == std::vector<uint8>{ 0xA2, 0xA3, 0xFF, 0xFF }));
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x14 }, 3) == std::vector<uint8>{ 0xFFU, 0xFFU, 0xFFU }));
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x12 }, 4) == std::vector<uint8>{ 0xA2, 0xA3, 0xFFU, 0xFFU }));
 
-	std::vector<uint8> expected(34, 0xFF);
+	std::vector<uint8> expected(34, 0xFFU);
 	expected[0] = 0x11;
 	expected[1] = 0x22;
 	expected[2] = 0x33;
@@ -418,7 +507,8 @@ int main() {
 	TestWriteIntoAValueIsDropped();
 	TestWriteToUnmappedAddressIsDropped();
 	TestOverflowIsDropped();
-	TestOverflowIsDroppedAllMapped();
+	TestTwoBytePointer();
+	TestEntryWithoutPlacementIsUnmapped();
 	TestRefusedHoldServesReadFromMap();
 	TestRefusedHoldDropsSecondWrite();
 	TestPointerOnlyWriteThenRead();

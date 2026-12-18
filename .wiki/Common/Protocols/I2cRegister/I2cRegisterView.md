@@ -39,7 +39,9 @@ A write is the pointer bytes, then the data. A read starts at the pointer.
 
 - A write with only the pointer sets the pointer. It commits nothing and counts nothing.
 - A write with data is committed as one batch: the data is cut into the values it covers, from the pointer upward, and written with
-  the map's `WriteBatch`. The batch is all or nothing, so a value out of its range leaves all of them unchanged.
+  the map's `WriteBatch`. A batch that fails its checks writes nothing: `WriteBatch` checks every record before it stores one, so a
+  value out of its range leaves all of them unchanged. A set function that fails during the stores stops the batch, and the records
+  before it stay written, as `WriteBatch` documents (`Utilities/Data/RegisterMap/RegisterMapBinding.h`). The view does not undo them.
 - A write is dropped whole, and counts in `DroppedWrites`, when the data does not cover whole values, starts inside a value, reaches
   an address with no value, or is longer than `MaxTransaction`. A write with less than a full pointer is also dropped, and leaves the
   pointer alone.
@@ -76,3 +78,10 @@ message.
 
 The buffers are static: `AddressWidth + MaxTransaction` bytes for a write and `MaxTransaction` bytes for a read. A read fills its buffer
 in the interrupt at the address match, which is why a fallible source is refused.
+
+The commit keeps its records and ids on the stack: `recordCapacity` `ByteRecord`s (`sizeof(ByteRecord)` each) and `recordCapacity`
+16-bit ids. `recordCapacity` is the number of values with an I2C placement, capped by `MaxTransaction`, since a commit makes at most one
+record per placed value. In interrupt mode the commit runs on the interrupt stack, so that size counts against the interrupt's stack.
+
+The counters and `LastStatus` are `volatile`: the interrupt writes them and the thread reads them. A 32-bit access is one access on the
+targets, so a reader sees a whole value.
