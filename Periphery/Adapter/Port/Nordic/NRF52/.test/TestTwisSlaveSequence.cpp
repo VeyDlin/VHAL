@@ -132,7 +132,7 @@ struct Buffers {
 };
 
 
-void CheckWriteThenStopDeliversBytesAfterStop() {
+void TestWriteThenStopDeliversBytesAfterStop() {
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -150,7 +150,7 @@ void CheckWriteThenStopDeliversBytesAfterStop() {
 }
 
 
-void CheckReadFillsTransmitThenStops() {
+void TestReadFillsTransmitThenStops() {
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -170,7 +170,7 @@ void CheckReadFillsTransmitThenStops() {
 }
 
 
-void CheckRepeatedStartEndsWriteWithoutStop() {
+void TestRepeatedStartEndsWriteWithoutStop() {
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -193,7 +193,7 @@ void CheckRepeatedStartEndsWriteWithoutStop() {
 }
 
 
-void CheckProbeWriteWithoutDataStopsEmpty() {
+void TestProbeWriteWithoutDataStopsEmpty() {
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -206,7 +206,7 @@ void CheckProbeWriteWithoutDataStopsEmpty() {
 }
 
 
-void CheckReceivePastBufferReportsOverUnderRunAndDropsExtraBytes() {
+void TestReceivePastBufferReportsOverUnderRunAndDropsExtraBytes() {
 	std::array<uint8, 2> receive{};
 	std::array<uint8, 4> transmit{};
 	Sequence sequence;
@@ -226,7 +226,7 @@ void CheckReceivePastBufferReportsOverUnderRunAndDropsExtraBytes() {
 }
 
 
-void CheckOverReadIsNotAnError() {
+void TestOverReadIsNotAnError() {
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -243,7 +243,7 @@ void CheckOverReadIsNotAnError() {
 }
 
 
-void CheckWriteHoldPreparesNothingUntilRelease() {
+void TestWriteHoldPreparesNothingUntilRelease() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -270,7 +270,7 @@ void CheckWriteHoldPreparesNothingUntilRelease() {
 }
 
 
-void CheckReadHoldFillsNothingUntilRelease() {
+void TestReadHoldFillsNothingUntilRelease() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -298,7 +298,7 @@ void CheckReadHoldFillsNothingUntilRelease() {
 }
 
 
-void CheckStopInCallbackArmsNothing() {
+void TestStopInCallbackArmsNothing() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -322,7 +322,7 @@ void CheckStopInCallbackArmsNothing() {
 }
 
 
-void CheckStopDuringHoldReleasesNothing() {
+void TestStopDuringHoldReleasesNothing() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -344,7 +344,7 @@ void CheckStopDuringHoldReleasesNothing() {
 }
 
 
-void CheckErrorDuringHoldEndsHoldWithoutReplay() {
+void TestErrorDuringHoldEndsHoldWithoutReplay() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -369,7 +369,7 @@ void CheckErrorDuringHoldEndsHoldWithoutReplay() {
 }
 
 
-void CheckStopWithoutHoldIsQuiet() {
+void TestStopWithoutHoldIsQuiet() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -386,7 +386,7 @@ void CheckStopWithoutHoldIsQuiet() {
 }
 
 
-void CheckReleaseWithoutHoldIsNoOp() {
+void TestReleaseWithoutHoldIsNoOp() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -399,7 +399,7 @@ void CheckReleaseWithoutHoldIsNoOp() {
 }
 
 
-void CheckHoldOutsideCallbackIsBusy() {
+void TestHoldOutsideCallbackIsBusy() {
 	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
@@ -411,7 +411,7 @@ void CheckHoldOutsideCallbackIsBusy() {
 }
 
 
-void CheckStartNeedsBothBuffers() {
+void TestStartNeedsBothBuffers() {
 	Buffers buffers;
 	Sequence sequence;
 	SC_EQ(sequence.StartListen(), ResultStatus::invalidParameter);
@@ -425,8 +425,6 @@ void CheckStartNeedsBothBuffers() {
 	SC_EQ(sequence.StartListen(), ResultStatus::ok);
 	SC_TRUE(sequence.Listening());
 }
-
-
 
 
 // A second hold in the replayed callback is allowed (the STM32 ports test it too): the replay holds again, nothing is prepared, and
@@ -476,27 +474,84 @@ void TestBuffersCannotChangeWhileListening() {
 	SC_TRUE(sequence.ReceiveBuffer().data() == otherReceive.data());
 }
 
+
+// Busy covers the listen and the hold: SetParameters and the buffers are refused while it is true (ruling 36).
+void TestBusyWhileListenOrHold() {
+	bool wasRead = false;
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_TRUE(!sequence.Busy());
+
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+	SC_TRUE(sequence.Busy());
+
+	RecordingSink sink;
+	sink.onMatch = [&sequence](bool) {
+		SC_EQ(sequence.RequestHold(), ResultStatus::ok);
+	};
+	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::none, true);
+	SC_TRUE(sequence.Busy());
+	SC_TRUE(sequence.TakeHold(wasRead));
+	SC_TRUE(sequence.Busy());
+
+	sequence.StopListen();
+	SC_TRUE(!sequence.Busy());
+}
+
+
+// The replay returns its prepare, and the adapter arms it inside the critical section of the stop. A stop that lands before the arm
+// leaves Admitted with none, so no PREPARE is triggered after the stop (the stop of StopSlaveListen).
+void TestStopBeforeArmPreparesNothing() {
+	bool wasRead = false;
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	int matchCount = 0;
+	sink.onMatch = [&sequence, &matchCount](bool) {
+		if (matchCount == 0) {
+			SC_EQ(sequence.RequestHold(), ResultStatus::ok);
+		}
+		matchCount++;
+	};
+
+	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::none, true);
+	SC_TRUE(sequence.TakeHold(wasRead));
+
+	Sequence::Action action = sequence.Replay(wasRead, sink);
+	SC_EQ(action == Sequence::Action::prepareReceive, true);
+	SC_EQ(sequence.Admitted(action) == Sequence::Action::prepareReceive, true);
+
+	sequence.StopListen();
+	SC_EQ(sequence.Admitted(action) == Sequence::Action::none, true);
+}
+
 }
 
 
 int main() {
-	CheckWriteThenStopDeliversBytesAfterStop();
-	CheckReadFillsTransmitThenStops();
-	CheckRepeatedStartEndsWriteWithoutStop();
-	CheckProbeWriteWithoutDataStopsEmpty();
-	CheckReceivePastBufferReportsOverUnderRunAndDropsExtraBytes();
-	CheckOverReadIsNotAnError();
-	CheckWriteHoldPreparesNothingUntilRelease();
-	CheckReadHoldFillsNothingUntilRelease();
-	CheckStopInCallbackArmsNothing();
-	CheckStopDuringHoldReleasesNothing();
-	CheckErrorDuringHoldEndsHoldWithoutReplay();
-	CheckStopWithoutHoldIsQuiet();
-	CheckReleaseWithoutHoldIsNoOp();
-	CheckHoldOutsideCallbackIsBusy();
-	CheckStartNeedsBothBuffers();
+	TestWriteThenStopDeliversBytesAfterStop();
+	TestReadFillsTransmitThenStops();
+	TestRepeatedStartEndsWriteWithoutStop();
+	TestProbeWriteWithoutDataStopsEmpty();
+	TestReceivePastBufferReportsOverUnderRunAndDropsExtraBytes();
+	TestOverReadIsNotAnError();
+	TestWriteHoldPreparesNothingUntilRelease();
+	TestReadHoldFillsNothingUntilRelease();
+	TestStopInCallbackArmsNothing();
+	TestStopDuringHoldReleasesNothing();
+	TestErrorDuringHoldEndsHoldWithoutReplay();
+	TestStopWithoutHoldIsQuiet();
+	TestReleaseWithoutHoldIsNoOp();
+	TestHoldOutsideCallbackIsBusy();
+	TestStartNeedsBothBuffers();
 	TestSecondHoldInReplay();
 	TestBuffersCannotChangeWhileListening();
+	TestBusyWhileListenOrHold();
+	TestStopBeforeArmPreparesNothing();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestTwisSlaveSequence: %d failure(s)\n", failureCount);

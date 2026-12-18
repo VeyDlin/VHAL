@@ -34,7 +34,7 @@ The base addresses are `nrf52840.h` lines 3003 and 3009. An instance runs one of
 | `addressingMode` | `B7` only. `B10` returns `notSupported` |
 | `dutyCycle`, the input filters | Not supported (`notSupported`) |
 
-`SetParameters()` disables the TWIS and turns the listen off. A refused call keeps the previous parameters.
+`SetParameters()` is refused with `busy` while the listen is on, or while a hold or a replay is pending (ruling 36). The caller calls `SetSlaveListen(false)` first. A refused call keeps the previous parameters, and a call that is accepted disables the TWIS and writes the new registers.
 
 ## Buffers
 
@@ -55,8 +55,8 @@ slave.SetSlaveBuffers(receive, transmit);
 
 | Method | Notes |
 |--------|-------|
-| `SetParameters()` | Checks the options and the pins, then disables the TWIS, sets the pins and the address, and writes ORC. |
-| `SetSlaveBuffers()` | The receive and transmit buffers, as above. |
+| `SetParameters()` | Refused with `busy` while the listen is on, or a hold or a replay is pending. Otherwise it checks the options and the pins, then disables the TWIS, sets the pins and the address, and writes ORC. |
+| `SetSlaveBuffers()` | The receive and transmit buffers, as above. Refused with `busy` while the listen is on, before the buffer checks. |
 | `SetSlaveListen(true)` | Enables the TWIS and its interrupts. |
 | `SetSlaveListen(false)` | Disables the TWIS. A held transfer ends with it: the bus is released. |
 | `SupportsSlaveHold()` | `true`. |
@@ -92,7 +92,7 @@ The TWIS stretches SCL after a write or a read event until the slave triggers `P
 - `OVERREAD` (bit 3, "TX buffer over-read detected, and prevented"): a master that reads past `transmit` gets the ORC byte, which is 0xFF here. This is the normal end of a long read, and it is not reported.
 - `DNACK` (bit 2, "NACK sent after receiving a data byte"): cleared with the other flags. The overflow that causes it is the error that is reported.
 
-The flags are cleared by writing the value back, as nrfx does (`nrf_twis.h` lines 793 and 794).
+The flags are cleared by writing the value back, as nrfx does (`nrf_twis.h` lines 792 to 795, `nrf_twis_error_source_get_and_clear`).
 
 ## Not supported
 

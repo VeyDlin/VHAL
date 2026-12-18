@@ -43,11 +43,13 @@ private:
 	std::span<uint8> receiveBuffer;
 	std::span<uint8> transmitBuffer;
 
-	// True while the listen is on. A stop clears it, and then no call arms anything.
-	bool listening = false;
+	// True while the listen is on. The interrupt reads it and a stop from a thread clears it, so it is volatile. A stop clears it, and then
+	// no call arms anything.
+	volatile bool listening = false;
 
-	// True only while the AddressMatch callback runs: the one place where RequestHold is valid. Set and cleared by ServeMatch.
-	bool inAddressMatch = false;
+	// True only while the AddressMatch callback runs: the one place where RequestHold is valid. Set and cleared by ServeMatch, which runs
+	// in the interrupt and in the replay of ReleaseSlave, so it is volatile.
+	volatile bool inAddressMatch = false;
 
 	// The hold state. The interrupt sets and clears it, and ReleaseSlave reads and clears it from a thread, so all three are volatile:
 	// holdPending is the request of the callback; replayPending is true from a held match until its replay is taken, and heldIsRead is
@@ -57,8 +59,9 @@ private:
 	volatile bool heldIsRead = false;
 
 	// The transfer that is open: a write waits for its STOPPED (or a READ, which is a repeated START), and a read waits for its STOPPED.
-	bool writeOpen = false;
-	bool readOpen = false;
+	// The interrupt sets and clears them, and a stop from a thread clears them, so they are volatile.
+	volatile bool writeOpen = false;
+	volatile bool readOpen = false;
 
 
 public:
@@ -90,7 +93,8 @@ public:
 	}
 
 
-	// Turns the listen off. It calls no callback: the adapter disables the TWIS, which ends the transfer, and nothing is armed afterwards.
+	// Turns the listen off. It calls no callback. The adapter disables the TWIS, which ends the transfer. From this call on, Admitted returns
+	// none for any action, so the adapter, which checks it in the same critical section as the stop, triggers no PREPARE.
 	void StopListen() {
 		listening = false;
 		holdPending = false;
@@ -102,6 +106,20 @@ public:
 
 	bool Listening() const {
 		return listening;
+	}
+
+
+	// True while the listen is on, or a hold or a replay is pending. The adapter refuses SetParameters and the buffers with busy then
+	// (ruling 36): a change of the parameters would stop a listen that the caller has not stopped.
+	bool Busy() const {
+		return listening || holdPending || replayPending;
+	}
+
+
+	// The action the adapter may trigger. A replay returns its prepare before the adapter arms it, and the adapter arms it only if the
+	// listen is still on. The adapter calls this inside the critical section of the arm, the one StopSlaveListen also takes.
+	Action Admitted(Action action) const {
+		return listening ? action : Action::none;
 	}
 
 

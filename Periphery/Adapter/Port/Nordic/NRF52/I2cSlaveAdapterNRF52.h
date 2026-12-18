@@ -138,23 +138,28 @@ public:
 
 
 	~I2cSlaveAdapterNRF52() {
-		if(peripheryState == PeripheryState::initialized) {
+		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}
 	}
 
 
 	// Checks the parameters before any register is written, then keeps them as the current ones. On any status other than ok the previous
-	// Parameters are kept, so they match the registers that were left unchanged. Changing the parameters turns the listen off.
+	// Parameters are kept, so they match the registers that were left unchanged. Refused with busy while the listen is on, or while a hold
+	// or a replay is pending (ruling 36): the caller stops the listen first, so the parameters never change under a transfer.
 	virtual ResultStatus SetParameters(Parameters val) override {
+		if (sequence.Busy()) {
+			return ResultStatus::busy;
+		}
+
 		Parameters previous = parameters;
 		parameters = val;
 		ResultStatus status = Initialization();
-		if(status != ResultStatus::ok) {
+		if (status != ResultStatus::ok) {
 			parameters = previous;
 		}
 
-		if(status == ResultStatus::ok) {
+		if (status == ResultStatus::ok) {
 			peripheryState = PeripheryState::initialized;
 		}
 
@@ -164,9 +169,13 @@ public:
 
 	// Sets the receive and the transmit buffers of the slave. The TWIS writes the received bytes to receive and sends the bytes of transmit,
 	// so both must be in RAM and at most 0xFFFF bytes. An empty buffer is allowed here, and StartSlaveListen refuses it. Refused with busy
-	// while the listen is on.
+	// while the listen is on. Busy is checked before the fit, so a busy call reports busy whatever the buffers are.
 	ResultStatus SetSlaveBuffers(std::span<uint8> receive, std::span<uint8> transmit) {
-		if(!BufferFits(receive) || !BufferFits(transmit)) {
+		if (sequence.Busy()) {
+			return ResultStatus::busy;
+		}
+
+		if (!BufferFits(receive) || !BufferFits(transmit)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -197,12 +206,18 @@ public:
 		bool replay = sequence.TakeHold(wasRead);
 		System::CriticalSection(false);
 
-		if(!replay) {
+		if (!replay) {
 			return ResultStatus::ok;
 		}
 
 		CallbackSink sink{ *this };
-		Arm(sequence.Replay(wasRead, sink));
+		TwisSlaveSequence::Action action = sequence.Replay(wasRead, sink);
+
+		// A stop from another thread can land after the replay and before the arm. The listen is checked again inside the critical section
+		// of the arm, which StopSlaveListen also takes, so a stopped listen triggers no PREPARE.
+		System::CriticalSection(true);
+		Arm(sequence.Admitted(action));
+		System::CriticalSection(false);
 		return ResultStatus::ok;
 	}
 
@@ -231,37 +246,37 @@ public:
 	// The interrupt of the instance for the transfer events: STOPPED is handled first, so a transfer ends before the next one starts. The
 	// board's handler for the line calls IrqErrorHandler before it.
 	virtual void IrqEventHandler() override {
-		if(i2cHandle == nullptr) {
+		if (i2cHandle == nullptr) {
 			return;
 		}
 
 		CallbackSink sink{ *this };
 
-		if(i2cHandle->EVENTS_STOPPED != 0) {
+		if (i2cHandle->EVENTS_STOPPED != 0) {
 			i2cHandle->EVENTS_STOPPED = 0;
 			Arm(sequence.OnStoppedEvent(ReceivedCount(), sink));
 		}
 
-		if(i2cHandle->EVENTS_READ != 0) {
+		if (i2cHandle->EVENTS_READ != 0) {
 			i2cHandle->EVENTS_READ = 0;
 			Arm(sequence.OnReadEvent(ReceivedCount(), sink));
 		}
 
-		if(i2cHandle->EVENTS_WRITE != 0) {
+		if (i2cHandle->EVENTS_WRITE != 0) {
 			i2cHandle->EVENTS_WRITE = 0;
 			Arm(sequence.OnWriteEvent(ReceivedCount(), sink));
 		}
 	}
 
 
-	// The interrupt of the instance for an error. The error source is read and cleared (nrf_twis.h lines 793 and 794 read ERRORSRC and
-	// write the value back), and the sequence reports an overflow and ends a hold.
+	// The interrupt of the instance for an error. The error source is read and cleared (nrf_twis.h lines 792 to 795,
+	// nrf_twis_error_source_get_and_clear: it reads ERRORSRC and writes the value back), and the sequence reports an overflow and ends a hold.
 	virtual void IrqErrorHandler() override {
-		if(i2cHandle == nullptr) {
+		if (i2cHandle == nullptr) {
 			return;
 		}
 
-		if(i2cHandle->EVENTS_ERROR != 0) {
+		if (i2cHandle->EVENTS_ERROR != 0) {
 			i2cHandle->EVENTS_ERROR = 0;
 			const uint32 sources = i2cHandle->ERRORSRC;
 			i2cHandle->ERRORSRC = sources & errorSourceMask;
@@ -276,7 +291,7 @@ public:
 	// Turns the TWIS off. The listen ends with it, and the pins stay as they are configured. The NVIC line is left to the board.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
-		if(status != ResultStatus::ok) {
+		if (status != ResultStatus::ok) {
 			return status;
 		}
 
@@ -292,12 +307,12 @@ protected:
 	// the TWIS has no clock register.
 	virtual ResultStatus Initialization() override {
 		ResultStatus status = BeforeInitialization();
-		if(status != ResultStatus::ok) {
+		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		status = CheckParameters();
-		if(status != ResultStatus::ok) {
+		if (status != ResultStatus::ok) {
 			return status;
 		}
 
@@ -325,12 +340,12 @@ protected:
 
 	// Turns the listen on: the sequence needs both buffers, the events are cleared, and the TWIS is enabled with its interrupts.
 	virtual ResultStatus StartSlaveListen() override {
-		if(peripheryState != PeripheryState::initialized) {
+		if (peripheryState != PeripheryState::initialized) {
 			return ResultStatus::noInit;
 		}
 
 		ResultStatus status = sequence.StartListen();
-		if(status != ResultStatus::ok) {
+		if (status != ResultStatus::ok) {
 			return status;
 		}
 
@@ -346,18 +361,18 @@ protected:
 	}
 
 
-	// Disables the TWIS, which releases the bus (nrf_twis.h line 810 writes ENABLE Disabled), so a hold does not keep SCL low. The sequence
-	// is stopped in a critical section, since the interrupt reads its state. A stop from the callback arms nothing, because the sequence
-	// checks the listen after the callback returns.
+	// Disables the TWIS, which releases the bus (nrf_twis.h line 810 writes ENABLE Disabled), so a hold does not keep SCL low. The disable
+	// and the stop of the sequence are one critical section, the one the arm of a replay takes (ReleaseSlave): after this returns, no
+	// PREPARE is triggered. A stop from the callback arms nothing either, since the sequence is no longer listening.
 	virtual ResultStatus StopSlaveListen() override {
-		if(peripheryState != PeripheryState::initialized) {
+		if (peripheryState != PeripheryState::initialized) {
 			return ResultStatus::noInit;
 		}
 
 		i2cHandle->INTENCLR = interruptMask;
-		i2cHandle->ENABLE = TWIS_ENABLE_ENABLE_Disabled;
 
 		System::CriticalSection(true);
+		i2cHandle->ENABLE = TWIS_ENABLE_ENABLE_Disabled;
 		sequence.StopListen();
 		System::CriticalSection(false);
 		return ResultStatus::ok;
@@ -406,7 +421,7 @@ private:
 
 	// A buffer is refused when it is outside RAM or longer than MAXCNT. An empty buffer is accepted and refused by StartSlaveListen.
 	static bool BufferFits(std::span<uint8> buffer) {
-		if(buffer.empty()) {
+		if (buffer.empty()) {
 			return true;
 		}
 
@@ -423,7 +438,7 @@ private:
 
 	// SCL and SDA: an input with the input buffer connected, the pull-up on and the S0D1 drive, as the master's pins (I2cAdapterNRF52.h).
 	static void ConfigurePin(uint32 pinNumber) {
-		if(!IsPin(pinNumber)) {
+		if (!IsPin(pinNumber)) {
 			return;
 		}
 
@@ -440,31 +455,31 @@ private:
 
 	// Refuses the options the TWIS does not have, and the pins and the address, before any register is written.
 	ResultStatus CheckParameters() const {
-		if(parameters.mode != Mode::Slave) {
+		if (parameters.mode != Mode::Slave) {
 			return ResultStatus::notSupported;
 		}
 
-		if(parameters.addressingMode == AddressingMode::B10) {
+		if (parameters.addressingMode == AddressingMode::B10) {
 			return ResultStatus::notSupported;
 		}
 
-		if(parameters.dutyCycle == DutyCycle::D16_9) {
+		if (parameters.dutyCycle == DutyCycle::D16_9) {
 			return ResultStatus::notSupported;
 		}
 
-		if(parameters.analogFilter || parameters.digitalFilter != 0) {
+		if (parameters.analogFilter || parameters.digitalFilter != 0) {
 			return ResultStatus::notSupported;
 		}
 
-		if(!parameters.clockStretching) {
+		if (!parameters.clockStretching) {
 			return ResultStatus::notSupported;
 		}
 
-		if(parameters.slaveAddress > maxDeviceAddress) {
+		if (parameters.slaveAddress > maxDeviceAddress) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if(!IsPin(pins.scl) || !IsPin(pins.sda)) {
+		if (!IsPin(pins.scl) || !IsPin(pins.sda)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -480,21 +495,21 @@ private:
 
 	// Triggers the task the sequence asked for. The receive and the transmit buffers are set in their registers before their PREPARE task.
 	void Arm(TwisSlaveSequence::Action action) {
-		if(action == TwisSlaveSequence::Action::prepareReceive) {
+		if (action == TwisSlaveSequence::Action::prepareReceive) {
 			std::span<uint8> receive = sequence.ReceiveBuffer();
 			i2cHandle->RXD.PTR = AddressOf(receive.data());
 			i2cHandle->RXD.MAXCNT = static_cast<uint32>(receive.size());
 			i2cHandle->TASKS_PREPARERX = TWIS_TASKS_PREPARERX_TASKS_PREPARERX_Trigger;
 		}
 
-		if(action == TwisSlaveSequence::Action::prepareTransmit) {
+		if (action == TwisSlaveSequence::Action::prepareTransmit) {
 			std::span<uint8> transmit = sequence.TransmitBuffer();
 			i2cHandle->TXD.PTR = AddressOf(transmit.data());
 			i2cHandle->TXD.MAXCNT = static_cast<uint32>(transmit.size());
 			i2cHandle->TASKS_PREPARETX = TWIS_TASKS_PREPARETX_TASKS_PREPARETX_Trigger;
 		}
 
-		if(action == TwisSlaveSequence::Action::stop) {
+		if (action == TwisSlaveSequence::Action::stop) {
 			i2cHandle->TASKS_STOP = TWIS_TASKS_STOP_TASKS_STOP_Trigger;
 		}
 	}
