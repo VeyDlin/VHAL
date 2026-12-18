@@ -58,6 +58,10 @@ private:
 	volatile bool replayPending = false;
 	volatile bool heldIsRead = false;
 
+	// True from BeginReplay to EndReplay, and the task that runs the replay. A stop from another task reads them and waits (ReplayOfAnotherTask).
+	volatile bool replaying = false;
+	const void *volatile replayOwner = nullptr;
+
 	// The transfer that is open: a write waits for its STOPPED (or a READ, which is a repeated START), and a read waits for its STOPPED.
 	// The interrupt sets and clears them, and a stop from a thread clears them, so they are volatile.
 	volatile bool writeOpen = false;
@@ -120,6 +124,26 @@ public:
 	// listen is still on. The adapter calls this inside the critical section of the arm, the one StopSlaveListen also takes.
 	Action Admitted(Action action) const {
 		return listening ? action : Action::none;
+	}
+
+
+	// A replay runs in the task that calls ReleaseSlave, the owner. BeginReplay records the owner when the replay is taken, and EndReplay clears
+	// it when the replay has finished. ReplayOfAnotherTask is true while a replay of another task runs: a stop from another task waits for it,
+	// and a stop from the owner (inside the replayed callback) does not wait, since the replay ends when that callback returns.
+	void BeginReplay(const void *caller) {
+		replaying = true;
+		replayOwner = caller;
+	}
+
+
+	void EndReplay() {
+		replaying = false;
+		replayOwner = nullptr;
+	}
+
+
+	bool ReplayOfAnotherTask(const void *caller) const {
+		return replaying && replayOwner != caller;
 	}
 
 

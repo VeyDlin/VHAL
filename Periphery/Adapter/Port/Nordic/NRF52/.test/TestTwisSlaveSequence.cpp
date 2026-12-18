@@ -475,6 +475,66 @@ void TestBuffersCannotChangeWhileListening() {
 }
 
 
+// A replay that another task runs is in progress until EndReplay: a stop from another task waits for it (ruling 34), and the owner does not.
+void TestReplayOfAnotherTaskMakesStopWait() {
+	bool wasRead = false;
+	char ownerTask = 0;
+	char otherTask = 0;
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	sink.onMatch = [&sequence](bool) {
+		SC_EQ(sequence.RequestHold(), ResultStatus::ok);
+	};
+	SC_EQ(sequence.OnReadEvent(0, sink) == Sequence::Action::none, true);
+
+	SC_TRUE(sequence.TakeHold(wasRead));
+	sequence.BeginReplay(&ownerTask);
+	SC_TRUE(sequence.ReplayOfAnotherTask(&otherTask));
+	SC_TRUE(!sequence.ReplayOfAnotherTask(&ownerTask));
+
+	sink.onMatch = nullptr;
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::prepareTransmit, true);
+	SC_TRUE(sequence.ReplayOfAnotherTask(&otherTask));
+	sequence.EndReplay();
+	SC_TRUE(!sequence.ReplayOfAnotherTask(&otherTask));
+}
+
+
+// A stop from inside the replay's own callback is the owner's: it does not wait, and the callback's stop leaves no prepare behind.
+void TestStopInsideOwnReplayDoesNotWait() {
+	bool wasRead = false;
+	char ownerTask = 0;
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	int matchCount = 0;
+	sink.onMatch = [&sequence, &matchCount, &ownerTask](bool) {
+		if (matchCount == 0) {
+			SC_EQ(sequence.RequestHold(), ResultStatus::ok);
+		}
+		if (matchCount == 1) {
+			SC_TRUE(!sequence.ReplayOfAnotherTask(&ownerTask));
+			sequence.StopListen();
+		}
+		matchCount++;
+	};
+	SC_EQ(sequence.OnReadEvent(0, sink) == Sequence::Action::none, true);
+	SC_TRUE(sequence.TakeHold(wasRead));
+	sequence.BeginReplay(&ownerTask);
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::none, true);
+	sequence.EndReplay();
+	SC_TRUE(!sequence.ReplayOfAnotherTask(&ownerTask));
+	SC_EVENTS(sink.events, std::vector<Event>{ readMatch, readMatch });
+}
+
+
 // Busy covers the listen and the hold: SetParameters and the buffers are refused while it is true (ruling 36).
 void TestBusyWhileListenOrHold() {
 	bool wasRead = false;
@@ -552,6 +612,8 @@ int main() {
 	TestBuffersCannotChangeWhileListening();
 	TestBusyWhileListenOrHold();
 	TestStopBeforeArmPreparesNothing();
+	TestReplayOfAnotherTaskMakesStopWait();
+	TestStopInsideOwnReplayDoesNotWait();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestTwisSlaveSequence: %d failure(s)\n", failureCount);

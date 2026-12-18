@@ -144,6 +144,17 @@ public:
 	}
 
 
+	// The owner of a replay is the task that calls ReleaseSlave. This port has no task scheduler, so by default every call has the same owner
+	// (nullptr), and a stop never waits for a replay. A port with a scheduler sets the hook to return its current task handle. A host test
+	// does not reach the adapter (it needs the MDK), and tests the owner rule through TwisSlaveSequence instead.
+	using CurrentTaskFunction = const void *(*)();
+
+
+	static void SetCurrentTaskHook(CurrentTaskFunction hook) {
+		currentTaskHook = hook;
+	}
+
+
 	// Checks the parameters before any register is written, then keeps them as the current ones. On any status other than ok the previous
 	// Parameters are kept, so they match the registers that were left unchanged. Refused with busy while the listen is on, or while a hold
 	// or a replay is pending (ruling 36): the caller stops the listen first, so the parameters never change under a transfer.
@@ -204,6 +215,9 @@ public:
 		System::CriticalSection(true);
 		bool wasRead = false;
 		bool replay = sequence.TakeHold(wasRead);
+		if (replay) {
+			sequence.BeginReplay(CurrentTask());
+		}
 		System::CriticalSection(false);
 
 		if (!replay) {
@@ -214,9 +228,11 @@ public:
 		TwisSlaveSequence::Action action = sequence.Replay(wasRead, sink);
 
 		// A stop from another thread can land after the replay and before the arm. The listen is checked again inside the critical section
-		// of the arm, which StopSlaveListen also takes, so a stopped listen triggers no PREPARE.
+		// of the arm, which StopSlaveListen also takes, so a stopped listen triggers no PREPARE. The replay ends in the same section, so a
+		// stop that waits for it sees the arm done.
 		System::CriticalSection(true);
 		Arm(sequence.Admitted(action));
+		sequence.EndReplay();
 		System::CriticalSection(false);
 		return ResultStatus::ok;
 	}
@@ -369,12 +385,25 @@ protected:
 			return ResultStatus::noInit;
 		}
 
-		i2cHandle->INTENCLR = interruptMask;
+		// A replay that another task runs (ReleaseSlave) finishes first, so no callback runs after this returns (ruling 34). The replay of the
+		// caller's own task is not waited for: its callback stops the listen, and the replay ends when the callback returns. An interrupt does
+		// not wait. The check and the disable are one critical section, so a replay cannot start between them.
+		const void *caller = CurrentTask();
+		bool waiting = true;
+		while (waiting) {
+			System::CriticalSection(true);
+			waiting = !System::IsInterrupt() && sequence.ReplayOfAnotherTask(caller);
+			if (!waiting) {
+				i2cHandle->INTENCLR = interruptMask;
+				i2cHandle->ENABLE = TWIS_ENABLE_ENABLE_Disabled;
+				sequence.StopListen();
+			}
+			System::CriticalSection(false);
 
-		System::CriticalSection(true);
-		i2cHandle->ENABLE = TWIS_ENABLE_ENABLE_Disabled;
-		sequence.StopListen();
-		System::CriticalSection(false);
+			if (waiting) {
+				System::DelayMs(1);
+			}
+		}
 		return ResultStatus::ok;
 	}
 
@@ -401,6 +430,15 @@ protected:
 
 
 private:
+	// The current task, as the hook reports it. Without a hook there is one owner, nullptr.
+	static const void *CurrentTask() {
+		return currentTaskHook != nullptr ? currentTaskHook() : nullptr;
+	}
+
+
+	static inline CurrentTaskFunction currentTaskHook = nullptr;
+
+
 	static uint32 AddressOf(const void *pointer) {
 		return static_cast<uint32>(reinterpret_cast<std::uintptr_t>(pointer));
 	}

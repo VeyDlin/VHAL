@@ -85,6 +85,8 @@ The TWIS stretches SCL after a write or a read event until the slave triggers `P
 - A stop of the listen during a hold (`SetSlaveListen(false)`) disables the TWIS (`ENABLE` Disabled, `nrf_twis.h` line 810), which releases the bus. The nrfx TWIS driver uses the same disable when it uninitializes (`nrfx_twis.c` lines 88 to 93).
 - An error during a hold ends the hold without a replay. The adapter triggers `TASKS_STOP` ("Stop TWI transaction", `nrf52840_bitfields.h` line 16108), and the STOPPED event then closes the transfer with `onSlaveStop` and `onSlaveEndTransfer`.
 - A stop inside `onSlaveAddressMatch` arms nothing, and a `HoldSlave()` after it returns `notSupported`.
+- **No callback runs after `SetSlaveListen(false)` returns** (ruling 34). A stop from a thread waits for a `ReleaseSlave()` replay that runs in another task to finish, and the check and the disable are one critical section, so the replay cannot start between them. The replay's owner is the task that calls `ReleaseSlave()`. A stop from the replay's own callback does not wait, since that callback is the owner's, and the replay ends when it returns; after such a stop nothing more is called (the sequence checks the listen before each call and prepares nothing).
+- The owner comes from `I2cSlaveAdapterNRF52::SetCurrentTaskHook()`. The port has no task scheduler, so without a hook every call has the same owner and a stop never waits. A port with a scheduler sets the hook to its current task handle. An interrupt never waits.
 
 ## Errors
 
