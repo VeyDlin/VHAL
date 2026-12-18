@@ -19,7 +19,9 @@ The version 2 driver stretches SCL on each read address match until the adapter 
 | A write followed by a read in one interrupt (repeated START) | The write with no Stop, then the read |
 | A probe (an address with no data) | Nothing. The driver reports no callback without bytes (`i2c_slave_v2.c`, lines 122 and 171) |
 
-The probe is invisible on this port, so a master that only probes a slave does not reach the application.
+The probe is invisible on this port, so a master that only probes a slave does not reach the application. This is unverified on hardware: the claim comes from the driver source, and no board has measured it yet.
+
+The driver calls `on_request` for every address match, a write too (`i2c_slave_v2.c`, lines 134-137, with no direction check). The adapter reads the read/write status first: a write match only clears the stretch, with no callback and no fill.
 
 ## Read
 
@@ -51,15 +53,18 @@ A write cannot be held on the bus, because the receive FIFO drains at once (`i2c
 - A second write that arrives while one is deferred is dropped, and onError(OverUnderRun) is reported. The deferred write is still delivered.
 - A held write longer than 64 bytes ends with onError(OverUnderRun), then Stop(false) and EndTransfer, with no bytes.
 - A write that arrives while `ReleaseSlave` replays is dropped with onError(OverUnderRun).
+- Every write whose AddressMatch(false) was reported ends with Stop(false) and EndTransfer: delivered, oversized, stopped or discarded. The one exception is a delivered write that a repeated START follows, which gets no Stop (see Bus events).
 - A read that follows a deferred write, even a fresh one, waits behind it: the write is delivered first.
 
 ## Stop
 
-`StopSlaveListen` discards a deferred write and releases a held read: the TX FIFO is reset and the stretch cleared, so the master reads an empty FIFO. It reports a pending read end first, then deletes the driver device.
+`StopSlaveListen` discards a deferred write, which still gets its Stop(false) and EndTransfer, and releases a held read: the TX FIFO is reset and the stretch cleared, so the master reads an empty FIFO. It reports a pending read end first, then deletes the driver device.
 
 A stop from inside a callback does not delete the device, because the driver's interrupt must not delete it. The next call from a thread (`StopSlaveListen`, `SetParameters` or `Deinitialization`) deletes it. Until then the device ignores events and answers reads with an empty FIFO.
 
 If onSlaveWrite stops the listen during a read's fill, the fill is dropped, the FIFO is left empty and the stretch released.
+
+A read request that arrives while `ReleaseSlave` replays a held read is served by that replay, once: the stretch that is still up is the held read's, so it gets one fill and one clear.
 
 ## Buffers
 
@@ -67,4 +72,10 @@ The driver's receive ring and buffer are 256 bytes. A write longer than that los
 
 ## Thread safety
 
-State the interrupt shares with the thread is `volatile`. `ReleaseSlave` takes the hold in one `System::CriticalSection`, and runs the replay after the section closes.
+The interrupt and the thread share state under one `System::CriticalSection`. On this port it is the port's spinlock (`portENTER_CRITICAL_SAFE`, RISC-V `portmacro.h`), which an interrupt may take, so the same lock guards both sides.
+
+Each side decides under the lock and acts outside it: no callback and no FIFO fill runs inside the lock. Two claims keep the sides apart. The interrupt claims its event (`interruptInEvent`), and `ReleaseSlave` claims its replay (`threadReplaying`). A claim is taken only when the other side holds none.
+
+- `ReleaseSlave` waits for an event in progress. It returns busy when called from an interrupt callback, since it would wait for its own event.
+- `StopSlaveListen` from a thread waits for an event in progress. From inside a callback it does not wait, and the device is kept (see Stop).
+- The replay's FIFO writes run outside the driver's spinlock. This is safe: the stretch keeps the bus idle, so no transfer is in the FIFO; the TX ring is empty, so `i2c_slave_handle_tx_fifo` only disables the TX interrupt (`i2c_slave_v2.c`, lines 83-85); and the stretch is cleared last.

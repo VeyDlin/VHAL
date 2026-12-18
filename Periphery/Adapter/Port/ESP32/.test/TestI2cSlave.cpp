@@ -18,7 +18,7 @@ namespace {
 
 
 // What the address-match callback does at each match, in the order the matches come. Pass lets the transfer go on.
-enum class MatchAction { Pass, Hold, Stop };
+enum class MatchAction { Pass, Hold, Stop, RaiseRead };
 
 
 // The FIFO length the adapter fills (SOC_I2C_FIFO_LEN), and the largest write it can hold while a write is deferred (the adapter's
@@ -121,6 +121,10 @@ void OnAddressMatch(bool isRead) {
 	if (action == MatchAction::Stop) {
 		slave->SetSlaveListen(false);
 	}
+	if (action == MatchAction::RaiseRead) {
+		// A read arrives while the thread is in the replay: the interrupt runs inside this callback.
+		I2cSlaveStubRaiseRequest();
+	}
 }
 
 
@@ -130,6 +134,18 @@ uint8 OnFillByte() {
 		slave->SetSlaveListen(false);
 	}
 	return nextFillByte++;
+}
+
+
+std::size_t CountCalls(const char *name) {
+	std::size_t count = 0;
+	for (const std::string &call : i2cHardwareStub.calls) {
+		if (call == name) {
+			count++;
+		}
+	}
+
+	return count;
 }
 
 
@@ -187,6 +203,7 @@ void TestReadFillsFifoAndClearsStretch() {
 
 	ExpectCalls({
 		"driver:on_request",
+		"i2c_ll_slave_get_read_write_status",
 		"i2c_ll_txfifo_rst",
 		"i2c_ll_write_txfifo:" + std::to_string(fifoLength),
 		"i2c_ll_slave_enable_tx_it",
@@ -214,6 +231,7 @@ void TestTxFifoResetBeforeFill() {
 
 	ExpectCalls({
 		"driver:on_request",
+		"i2c_ll_slave_get_read_write_status",
 		"i2c_ll_txfifo_rst",
 		"i2c_ll_write_txfifo:" + std::to_string(fifoLength),
 		"i2c_ll_slave_enable_tx_it",
@@ -328,7 +346,7 @@ void TestOversizeHeldWriteIsDropped() {
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
 	StartSlave(adapter);
 	matchPlan = {MatchAction::Hold};
-	std::vector<uint8_t> oversize(deferredCapacity + 1, 0x55);
+	std::vector<uint8> oversize(deferredCapacity + 1, 0x55);
 
 	I2cSlaveStubRaiseReceive(oversize, false);
 
@@ -344,7 +362,7 @@ void TestHeldWriteAtCapacityIsDelivered() {
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
 	StartSlave(adapter);
 	matchPlan = {MatchAction::Hold, MatchAction::Pass};
-	std::vector<uint8_t> full(deferredCapacity, 0x66);
+	std::vector<uint8> full(deferredCapacity, 0x66);
 
 	I2cSlaveStubRaiseReceive(full, false);
 	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
@@ -363,7 +381,7 @@ void TestHoldReadKeepsStretch() {
 
 	I2cSlaveStubRaiseRequest();
 
-	ExpectCalls({"driver:on_request"}, __LINE__);
+	ExpectCalls({"driver:on_request", "i2c_ll_slave_get_read_write_status"}, __LINE__);
 	ExpectLog({"match:r"}, __LINE__);
 	I2C_TRUE(holdStatus == ResultStatus::ok);
 	I2C_TRUE(i2cHardwareStub.stretched);
@@ -465,6 +483,73 @@ void TestStopInsideFillKeepsDeviceAndEmptyFifo() {
 }
 
 
+// A stop while a write is deferred discards it, and the write still gets its end: Stop(false) and EndTransfer after its address match.
+void TestStopDuringHeldWriteEndsIt() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold};
+
+	I2cSlaveStubRaiseReceive({0xF1}, false);
+	I2C_TRUE(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+}
+
+
+// A stop inside the write's own address match: the bytes are not delivered, and the write still gets its Stop(false) and EndTransfer.
+void TestStopInsideWriteMatchEndsIt() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Stop};
+
+	I2cSlaveStubRaiseReceive({0xF2, 0xF3}, false);
+
+	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+}
+
+
+// An address match of a write (the driver calls on_request for it too) is not a read: the stretch is cleared, and nothing is filled or
+// reported. The write's bytes come through on_receive.
+void TestAddressMatchForWriteIsNotServedAsRead() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseAddressMatch(false);
+
+	ExpectCalls({"driver:on_request", "i2c_ll_slave_get_read_write_status", "i2c_ll_slave_clear_stretch"}, __LINE__);
+	ExpectLog({}, __LINE__);
+	I2C_TRUE(fillCalls == 0);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+}
+
+
+// A read request that arrives while ReleaseSlave is replaying (its interrupt runs inside the replayed callback) is served exactly once: the
+// stretched read is the replayed one, so one fill and one clear.
+void TestReadRaisedDuringReplayIsServedOnce() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::RaiseRead};
+
+	I2cSlaveStubRaiseRequest();
+	ClearCalls();
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+
+	// The raised read is the same stretched read the replay is serving: its match is the replayed one, so it is served once.
+	ExpectLog({"match:r", "match:r"}, __LINE__);
+	I2C_TRUE(CountCalls("i2c_ll_slave_clear_stretch") == 1);
+	I2C_TRUE(fillCalls == fifoLength);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+}
+
+
 // A stop inside the address-match callback arms nothing: the read is not served, the stretch is released, and a later release does
 // nothing. The device is removed by the adapter's next thread-side call, since the driver's interrupt must not delete it.
 void TestStopInsideCallbackArmsNothing() {
@@ -476,7 +561,7 @@ void TestStopInsideCallbackArmsNothing() {
 	I2cSlaveStubRaiseRequest();
 
 	ExpectLog({"match:r"}, __LINE__);
-	ExpectCalls({"driver:on_request", "i2c_ll_txfifo_rst", "i2c_ll_slave_clear_stretch"}, __LINE__);
+	ExpectCalls({"driver:on_request", "i2c_ll_slave_get_read_write_status", "i2c_ll_txfifo_rst", "i2c_ll_slave_clear_stretch"}, __LINE__);
 	I2C_TRUE(fillCalls == 0);
 	I2C_TRUE(!i2cHardwareStub.stretched);
 
@@ -514,6 +599,10 @@ int main() {
 	RunTest(TestProbeIsInvisible);
 	RunTest(TestStopDuringHeldReadReleasesStretch);
 	RunTest(TestStopInsideFillKeepsDeviceAndEmptyFifo);
+	RunTest(TestStopDuringHeldWriteEndsIt);
+	RunTest(TestStopInsideWriteMatchEndsIt);
+	RunTest(TestAddressMatchForWriteIsNotServedAsRead);
+	RunTest(TestReadRaisedDuringReplayIsServedOnce);
 	RunTest(TestStopInsideCallbackArmsNothing);
 
 	if (failureCount != 0) {

@@ -119,19 +119,29 @@ inline esp_err_t i2c_del_slave_device(i2c_slave_dev_handle_t i2c_slave) {
 }
 
 
-// The address match of a read. The stretch is raised before on_request runs, and the adapter clears it.
-inline void I2cSlaveStubRaiseRequest() {
+// The address match of a transfer, read or write. The driver raises the stretch and calls on_request for either direction
+// (i2c_slave_v2.c:134-137 has no direction check); the hardware reports the direction through the read/write status.
+inline void I2cSlaveStubRaiseAddressMatch(bool isRead) {
 	i2c_slave_dev_t &device = i2cSlaveDriverStub.device;
 	if (!device.inUse) {
 		return;
 	}
 
+	i2cHardwareStub.readWriteStatus = isRead ? I2C_SLAVE_READ_BY_MASTER : I2C_SLAVE_WRITE_BY_MASTER;
 	i2cHardwareStub.stretched = true;
 	i2cHardwareStub.calls.push_back("driver:on_request");
 	if (device.callbacks.on_request != nullptr) {
 		i2c_slave_request_event_data_t evt = {};
+		simInterruptContext = true;
 		device.callbacks.on_request(&device, &evt, device.userArg);
+		simInterruptContext = false;
 	}
+}
+
+
+// The address match of a read: the common case of I2cSlaveStubRaiseAddressMatch.
+inline void I2cSlaveStubRaiseRequest() {
+	I2cSlaveStubRaiseAddressMatch(true);
 }
 
 
@@ -151,7 +161,9 @@ inline void I2cSlaveStubRaiseReceive(const std::vector<uint8_t> &bytes, bool rea
 	evt.length = static_cast<uint32_t>(device.receiveBuffer.size());
 	i2cHardwareStub.calls.push_back("driver:on_receive");
 	if (device.callbacks.on_receive != nullptr) {
+		simInterruptContext = true;
 		device.callbacks.on_receive(&device, &evt, device.userArg);
+		simInterruptContext = false;
 	}
 }
 
