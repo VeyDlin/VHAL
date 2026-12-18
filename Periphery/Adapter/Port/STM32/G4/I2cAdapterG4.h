@@ -23,8 +23,12 @@
 //     through onError on the asynchronous path.
 //   - Every wait is bounded by the timeout of SetTimeout, measured with the system tick.
 //   - CheckDeviceAsync and ScanAsync are notSupported.
+//   - In slave mode every master call (the blocking and asynchronous calls, CheckDevice, Scan) returns busy and touches no
+//     register.
 //
 // Slave behaviour:
+//   - SetParameters returns busy while the listen is armed. StopSlaveListen on a port that is not listening touches nothing
+//     and returns ok.
 //   - 7-bit own address (Parameters::slaveAddress), clock stretching enabled by default.
 //   - onSlaveAddressMatch(isRead) on every address match, before the first data byte.
 //   - Callback order: a write is AddressMatch(false), Read(byte) for each byte, then Stop(false) and EndTransfer(). A read is
@@ -93,6 +97,11 @@ private:
 	// True only while onSlaveAddressMatch runs: the one place where HoldSlave is valid. The interrupt sets and clears it, and
 	// StopSlaveListen clears it too.
 	volatile bool slaveInAddressMatch = false;
+	// True from StartSlaveListen to StopSlaveListen. The interrupt reads it, and SetParameters and the master calls read it too. A
+	// hold and a replay exist only while the listen is armed, so this flag covers them.
+	volatile bool slaveListening = false;
+	// StopSlaveListen ran inside onSlaveAddressMatch. The match step then enables nothing and clears ADDR after the callback.
+	volatile bool slaveListenStoppedInCallback = false;
 	MasterPhase masterPhase = MasterPhase::Write;
 	bool masterIsRead = false;
 	// A NACK was seen in an asynchronous transfer. The error is reported at the STOP that the controller sends after it.
@@ -167,9 +176,14 @@ public:
 
 
 
-	// The clock and the pins are set up only while the bus is idle, so a transfer keeps the settings it started with.
+	// The clock and the pins are set up only while the bus is idle, so a transfer keeps the settings it started with. A slave listen
+	// (with any hold or replay in it) keeps the settings too: the port is refused with busy until the listen stops.
 	virtual ResultStatus SetParameters(Parameters val) override {
-		if(state == ResultStatus::busy) {
+		System::CriticalSection(true);
+		bool listening = slaveListening;
+		System::CriticalSection(false);
+
+		if(state == ResultStatus::busy || listening) {
 			return ResultStatus::busy;
 		}
 
@@ -184,7 +198,12 @@ public:
 
 
 
+	// The listen flag is set before the interrupt enables go on, so an interrupt that runs at once sees a listen.
 	virtual ResultStatus StartSlaveListen() override {
+		System::CriticalSection(true);
+		slaveListening = true;
+		System::CriticalSection(false);
+
 		LL_I2C_EnableOwnAddress1(i2cHandle);
 		LL_I2C_EnableIT_ADDR(i2cHandle);
 		LL_I2C_EnableIT_NACK(i2cHandle);
@@ -195,7 +214,15 @@ public:
 
 
 
+	// Turns the listen off. A port that is not listening has nothing to stop and is left alone. The interrupt enables go off in the
+	// same critical section as the flags, so the interrupt cannot run between them. A stop inside onSlaveAddressMatch is recorded for
+	// the match step, which then enables nothing.
 	virtual ResultStatus StopSlaveListen() override {
+		if(!slaveListening) {
+			return ResultStatus::ok;
+		}
+
+		System::CriticalSection(true);
 		LL_I2C_DisableOwnAddress1(i2cHandle);
 		LL_I2C_DisableIT_ADDR(i2cHandle);
 		LL_I2C_DisableIT_NACK(i2cHandle);
@@ -204,17 +231,20 @@ public:
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
 
-		// A hold ends with the listen. The flags are read and cleared in a critical section, because the interrupt reads them.
-		System::CriticalSection(true);
+		// A hold ends with the listen. The flags are read and cleared in this critical section, because the interrupt reads them.
 		bool wasHeld = slaveHoldRequested;
+		slaveListenStoppedInCallback = slaveInAddressMatch;
 		slaveHoldRequested = false;
 		slaveInAddressMatch = false;
+		slaveListening = false;
 		System::CriticalSection(false);
 
-		// Only a hold needs the PE reset, so a stop without one leaves a master transfer alone. The reset is ST's software-reset
-		// sequence: clear PE, read it back until it reads 0, then set PE. The LL_I2C_Disable note in stm32g4xx_ll_i2c.h says PE = 0
-		// releases SCL and SDA and resets the status bits, and that PE must stay low for at least 3 APB clock cycles. The read-back
-		// covers that minimum. On the chip one read is enough; the bound only stops a broken peripheral from hanging the call.
+		// Only a hold needs the PE reset, so a stop without one leaves a master transfer alone. The reset is this adapter's own
+		// sequence, not ST's: clear PE, read it back until it reads 0, then set PE. STM32Cube's LL_I2C_Init has no read-back; it is a
+		// Disable, a set and an Enable (stm32g4xx_ll_i2c.c:160, :177). The LL_I2C_Disable note in stm32g4xx_ll_i2c.h:438 says that
+		// PE = 0 releases SCL and SDA and resets the status bits, and that PE must stay low for at least 3 APB clock cycles. A read of 0
+		// shows that the bit has cleared; the 3-cycle minimum is not measured. On the chip one read is expected to be enough; the bound
+		// only stops a broken peripheral from hanging the call.
 		if(wasHeld) {
 			LL_I2C_Disable(i2cHandle);
 
@@ -242,13 +272,14 @@ public:
 
 
 
+	// A port with no hold (clock stretching off) returns notSupported inside the callback and outside it.
 	virtual ResultStatus HoldSlave() override {
-		if(!slaveInAddressMatch) {
-			return ResultStatus::busy;
-		}
-
 		if(!SupportsSlaveHold()) {
 			return ResultStatus::notSupported;
+		}
+
+		if(!slaveInAddressMatch) {
+			return ResultStatus::busy;
 		}
 
 		slaveHoldRequested = true;
@@ -298,6 +329,10 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		if(SlaveOwnsPort()) {
+			return ResultStatus::busy;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -308,6 +343,10 @@ public:
 	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if(SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		uint8 count = 0;
@@ -327,6 +366,10 @@ public:
 	virtual Result<uint8> ScanAsync(uint8 *, uint8) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if(SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		return { ResultStatus::notSupported };
@@ -495,9 +538,9 @@ private:
 
 
 	inline void SlaveIrqEvent() {
-		// A hold enables no event source, so an entry here during a hold is stray: ADDR stays set until ReleaseSlave, and nothing
-		// runs the address match a second time.
-		if(slaveHoldRequested) {
+		// A stopped listen runs nothing. A hold enables no event source, so an entry here during a hold is stray: ADDR stays set until
+		// ReleaseSlave, and nothing runs the address match a second time.
+		if(!slaveListening || slaveHoldRequested) {
 			return;
 		}
 
@@ -547,6 +590,14 @@ private:
 		slaveInAddressMatch = true;
 		CallSlaveAddressMatch(slaveTransferIsRead);
 		slaveInAddressMatch = false;
+
+		// A stop inside the callback leaves nothing armed. ADDR is cleared, so the clock is not held stretched with no interrupt to
+		// release it; nothing else is enabled.
+		if(slaveListenStoppedInCallback) {
+			slaveListenStoppedInCallback = false;
+			LL_I2C_ClearFlag_ADDR(i2cHandle);
+			return;
+		}
 
 		// A held match keeps ADDR set and enables no event source: ADDRIE, TXIE and RXIE are off, so the bus stays stretched and no
 		// interrupt runs until ReleaseSlave. A pending TXIS with ADDR set would otherwise fire again and again.
@@ -719,9 +770,16 @@ private:
 
 
 
+	// A port in slave mode is not a master: its interrupts serve the slave, so every master start is refused with busy.
+	bool SlaveOwnsPort() const {
+		return parameters.mode == Mode::Slave;
+	}
+
+
+
 	// Waits for the bus to be free and turns the peripheral on. A transfer that is still running asynchronously is busy.
 	ResultStatus PrepareBlocking() {
-		if(state == ResultStatus::busy) {
+		if(state == ResultStatus::busy || SlaveOwnsPort()) {
 			return ResultStatus::busy;
 		}
 
@@ -891,7 +949,7 @@ private:
 
 
 	ResultStatus StartMasterAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *buffer, uint32 size, bool isRead) {
-		if(state == ResultStatus::busy) {
+		if(state == ResultStatus::busy || SlaveOwnsPort()) {
 			return ResultStatus::busy;
 		}
 
