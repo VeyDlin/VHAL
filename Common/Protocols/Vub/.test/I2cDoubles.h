@@ -73,6 +73,9 @@ public:
 	// master takes beyond them. Bytes the master does not take are thrown away.
 	std::size_t fillAheadBytes = 0;
 
+	// The number of onSlaveWrite calls so far, counted whether or not a callback is installed.
+	uint32 slaveWriteCalls = 0;
+
 
 private:
 	Callback::Function<void(bool isRead)> onAddressMatch;
@@ -225,6 +228,7 @@ private:
 	// What the slave gives for one byte. Without an onSlaveWrite the slave gives 0xFF, as a bus with no data does.
 	uint8 DeliverWrite() {
 		FakeI2cInterruptScope scope;
+		slaveWriteCalls++;
 		if (onWrite) {
 			return onWrite();
 		}

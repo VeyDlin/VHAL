@@ -219,6 +219,22 @@ void TestFillAheadSlave() {
 }
 
 
+// A packet is pending and no frame read has been served. A status command and its read on a port that fills ahead do not let the packet
+// go: only the let-go of a frame read's flag does.
+void TestFillAheadStatusKeepsAPendingPacket() {
+	FakeI2cSlavePort port;
+	port.fillAheadBytes = 16;
+	Link link(port);
+	PacketRecord record;
+	link.SetReceiver(PacketRecordReceiver(record));
+
+	std::array<uint8, 3> packet = {1, 2, 3};
+	SIM_EXPECT(link.Send(packet) == ResultStatus::ok);
+	SIM_EXPECT(ReadStatus(port) == BytesOf({3, 0, 0x01}));
+	SIM_EXPECT(!link.Ready());
+}
+
+
 // A packet write is delivered at its stop.
 void TestPacketDeliveredAtStop() {
 	FakeI2cSlavePort port;
@@ -232,12 +248,35 @@ void TestPacketDeliveredAtStop() {
 }
 
 
-// A packet write with no stop is delivered at the next address match, a repeated START. Before that match it is not delivered.
+// What a receiver saw at each feed: the packets, and the port's onSlaveWrite count at the moment each was fed.
+struct RepeatedStartRecord {
+	const FakeI2cSlavePort* port = nullptr;
+	std::vector<std::vector<uint8>> packets;
+	std::vector<uint32> writeCallsAtFeed;
+};
+
+
+void FeedRepeatedStartRecord(void* owner, std::span<const uint8> packet) {
+	RepeatedStartRecord* record = static_cast<RepeatedStartRecord*>(owner);
+	record->packets.emplace_back(packet.begin(), packet.end());
+	record->writeCallsAtFeed.push_back(record->port->slaveWriteCalls);
+}
+
+
+std::size_t RoomOfRepeatedStartRecord(void* owner) {
+	RepeatedStartRecord* record = static_cast<RepeatedStartRecord*>(owner);
+	return record->port != nullptr ? 4 : 0;
+}
+
+
+// A packet write with no stop is delivered at the next address match, a repeated START. Before that match it is not delivered, and the
+// feed runs before the read's first byte is served: the port has served no onSlaveWrite byte when the packet is fed.
 void TestPacketDeliveredAtRepeatedStart() {
 	FakeI2cSlavePort port;
 	Link link(port);
-	PacketRecord record;
-	link.SetReceiver(PacketRecordReceiver(record));
+	RepeatedStartRecord record;
+	record.port = &port;
+	link.SetReceiver(Vub::Receiver(&record, nullptr, &FeedRepeatedStartRecord, &RoomOfRepeatedStartRecord));
 
 	port.Write({0x03, 9, 8, 7}, false);
 	SIM_EXPECT(record.packets.empty());
@@ -245,6 +284,9 @@ void TestPacketDeliveredAtRepeatedStart() {
 	std::vector<uint8> readByte = port.Read(1);
 	SIM_EXPECT(record.packets.size() == 1);
 	SIM_EXPECT(record.packets[0] == BytesOf({9, 8, 7}));
+	SIM_EXPECT(record.writeCallsAtFeed.size() == 1);
+	SIM_EXPECT(record.writeCallsAtFeed[0] == 0);
+	SIM_EXPECT(port.slaveWriteCalls == 1);
 	SIM_EXPECT(readByte == BytesOf({0xFF}));
 }
 
@@ -414,6 +456,7 @@ int main() {
 	TestFrameCommandWithoutReadKeepsThePacket();
 	TestDropLetsGoAlways();
 	TestFillAheadSlave();
+	TestFillAheadStatusKeepsAPendingPacket();
 	TestPacketDeliveredAtStop();
 	TestPacketDeliveredAtRepeatedStart();
 	TestPacketOfMaxPacketIsDelivered();
