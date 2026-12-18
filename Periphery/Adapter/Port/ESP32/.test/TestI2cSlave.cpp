@@ -26,7 +26,10 @@ enum class MatchAction { Pass, Hold, Stop, RaiseRead, BlockReplay };
 
 // The task that owns a replay, and another task that stops the listen during it. The shim's task handles are only addresses.
 char replayOwnerTask = 0;
+char secondOwnerTask = 0;
 char otherTask = 0;
+std::thread firstReplayThread;
+std::thread secondReplayThread;
 
 
 // The replay thread waits in its callback until the test releases it, so the test can start a stop while the replay runs.
@@ -49,7 +52,7 @@ ResultStatus holdStatus = ResultStatus::notSupported;
 std::size_t fillCalls = 0;
 uint8 nextFillByte = 0x10;
 bool stopOnFill = false;
-int yieldCalls = 0;
+int sleepCalls = 0;
 
 
 void ExpectTrue(bool condition, const char *expression, int line) {
@@ -108,9 +111,9 @@ void ResetStub() {
 	nextFillByte = 0x10;
 	stopOnFill = false;
 	slave = nullptr;
-	yieldCalls = 0;
+	sleepCalls = 0;
 	freertosCurrentTask = nullptr;
-	freertosYieldHook = nullptr;
+	System::rtosDelayMsHandle = nullptr;
 	replayInCallback = false;
 	releaseReplay = false;
 }
@@ -507,7 +510,8 @@ void TestStopDuringHeldReadReleasesStretch() {
 
 
 // A stop from onSlaveWrite, during the fill: the device is kept, since the interrupt must not delete it, and the fill ends with an empty
-// FIFO and the stretch released, so the master reads no bytes of a listen that is off.
+// FIFO and the stretch released, so the master reads no bytes of a listen that is off. No onSlaveWrite runs after the stop: the stop is
+// on the first call, so the fill makes one call.
 void TestStopInsideFillKeepsDeviceAndEmptyFifo() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
@@ -516,6 +520,7 @@ void TestStopInsideFillKeepsDeviceAndEmptyFifo() {
 
 	I2cSlaveStubRaiseRequest();
 
+	I2C_TRUE(fillCalls == 1);
 	I2C_TRUE(!CallsContain("i2c_del_slave_device"));
 	I2C_TRUE(i2cHardwareStub.txFifo.empty());
 	I2C_TRUE(!i2cHardwareStub.stretched);
@@ -598,11 +603,12 @@ void TestStopFromOtherTaskWaitsForReplay() {
 		std::this_thread::yield();
 	}
 
-	freertosYieldHook = []() {
-		yieldCalls++;
-		if (yieldCalls == 3) {
+	System::rtosDelayMsHandle = [](uint32) -> bool {
+		sleepCalls++;
+		if (sleepCalls == 3) {
 			releaseReplay = true;
 		}
+		return true;
 	};
 	freertosCurrentTask = &otherTask;
 	I2C_TRUE(adapter.SetSlaveListen(false) == ResultStatus::ok);
@@ -610,11 +616,11 @@ void TestStopFromOtherTaskWaitsForReplay() {
 	// If the stop did not wait, the replay is still held here, so it is released before the join.
 	releaseReplay = true;
 	replayThread.join();
-	freertosYieldHook = nullptr;
+	System::rtosDelayMsHandle = nullptr;
 	freertosCurrentTask = nullptr;
 
 	// The stop yields at least until the release at the third yield, and it may yield again while the replay finishes.
-	I2C_TRUE(yieldCalls >= 3);
+	I2C_TRUE(sleepCalls >= 3);
 	ExpectLog({"match:r", "match:r", "stop:r", "end"}, __LINE__);
 	I2C_TRUE(CallsContain("i2c_del_slave_device"));
 }
@@ -630,17 +636,18 @@ void TestStopFromOwnReplayDoesNotWait() {
 	ClearCalls();
 
 	freertosCurrentTask = &replayOwnerTask;
-	freertosYieldHook = []() {
-		yieldCalls++;
+	System::rtosDelayMsHandle = [](uint32) -> bool {
+		sleepCalls++;
+		return true;
 	};
 	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
 
-	I2C_TRUE(yieldCalls == 0);
+	I2C_TRUE(sleepCalls == 0);
 	ExpectLog({"match:r", "match:r"}, __LINE__);
 	ExpectCalls({"i2c_ll_txfifo_rst", "i2c_ll_slave_clear_stretch"}, __LINE__);
 	I2C_TRUE(!i2cHardwareStub.stretched);
 	I2C_TRUE(!CallsContain("i2c_del_slave_device"));
-	freertosYieldHook = nullptr;
+	System::rtosDelayMsHandle = nullptr;
 	freertosCurrentTask = nullptr;
 }
 
@@ -726,6 +733,60 @@ void TestStopInsideCallbackArmsNothing() {
 }
 
 
+// The stop waits again when a replay of another task is claimed in the gap between its check and its decision. The sleep hook makes the
+// claim. Its first call ends the first replay (its owner is another task) and starts a second one, whose callback holds until the second
+// call. The stop sleeps while each replay runs, and decides only after the second replay has ended.
+void TestStopWaitsAgainForReplayClaimedDuringWait() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::BlockReplay, MatchAction::Hold, MatchAction::BlockReplay};
+	I2cSlaveStubRaiseRequest();
+	ClearCalls();
+
+	firstReplayThread = std::thread([]() {
+		freertosCurrentTask = &replayOwnerTask;
+		slave->ReleaseSlave();
+	});
+	while (!replayInCallback) {
+		std::this_thread::yield();
+	}
+
+	System::rtosDelayMsHandle = [](uint32) -> bool {
+		sleepCalls++;
+		if (sleepCalls == 1) {
+			releaseReplay = true;
+			firstReplayThread.join();
+			replayInCallback = false;
+			releaseReplay = false;
+			I2cSlaveStubRaiseRequest();
+			secondReplayThread = std::thread([]() {
+				freertosCurrentTask = &secondOwnerTask;
+				slave->ReleaseSlave();
+			});
+			while (!replayInCallback) {
+				std::this_thread::yield();
+			}
+		}
+		if (sleepCalls == 2) {
+			releaseReplay = true;
+		}
+		return true;
+	};
+	freertosCurrentTask = &otherTask;
+	I2C_TRUE(slave->SetSlaveListen(false) == ResultStatus::ok);
+
+	releaseReplay = true;
+	secondReplayThread.join();
+	System::rtosDelayMsHandle = nullptr;
+	freertosCurrentTask = nullptr;
+
+	I2C_TRUE(sleepCalls >= 2);
+	ExpectLog({"match:r", "match:r", "stop:r", "end", "match:r", "match:r", "stop:r", "end"}, __LINE__);
+	I2C_TRUE(CallsContain("i2c_del_slave_device"));
+}
+
+
 void RunTest(void (*test)()) {
 	test();
 }
@@ -756,6 +817,7 @@ int main() {
 	RunTest(TestOversizeWriteThenRepeatedStartReadHasNoStop);
 	RunTest(TestSetParametersRefusedWhileListening);
 	RunTest(TestStopFromOtherTaskWaitsForReplay);
+	RunTest(TestStopWaitsAgainForReplayClaimedDuringWait);
 	RunTest(TestStopFromOwnReplayDoesNotWait);
 	RunTest(TestStopReportsPendingReadEnd);
 	RunTest(TestAddressMatchForWriteIsNotServedAsRead);

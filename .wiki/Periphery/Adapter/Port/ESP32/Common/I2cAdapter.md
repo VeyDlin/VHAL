@@ -33,7 +33,7 @@ The driver calls `on_request` for every address match, a write too (`i2c_slave_v
 
 The order is the one `i2c_slave_write` uses (`i2c_slave_v2.c`, lines 380-418). The adapter does not call `i2c_slave_write`: it takes a mutex with a wait (line 368), which an interrupt cannot do.
 
-Write() runs 32 times at every read match, however many bytes the master reads.
+Write() runs 32 times at every read match, however many bytes the master reads, unless a stop inside one of the calls ends the fill (see Stop).
 
 A read longer than 32 bytes: when the FIFO empties, the driver's TX_EMPTY handler finds its ring empty, writes nothing, and disables the TX interrupt (`i2c_slave_v2.c`, lines 74-87), and then clears the stretch (lines 139-141). The source does not say which byte the hardware then sends from an empty FIFO. This must be measured on a board before a long read is relied on. What the master reads past the bytes in the FIFO is not verified on hardware: the spec's 0xFF for this case is not confirmed on ESP32, and a board check is pending.
 
@@ -64,7 +64,7 @@ A write cannot be held on the bus, because the receive FIFO drains at once (`i2c
 
 A stop from inside a callback does not delete the device, because the driver's interrupt must not delete it. The next call from a thread (`StopSlaveListen`, `SetParameters` or `Deinitialization`) deletes it. Until then the device ignores events and answers reads with an empty FIFO.
 
-If onSlaveWrite stops the listen during a read's fill, the fill is dropped, the FIFO is left empty and the stretch released.
+If onSlaveWrite stops the listen during a read's fill, the listen is checked after each call, so no further onSlaveWrite runs. The fill ends there, the FIFO is left empty and the stretch released.
 
 A read request that arrives while `ReleaseSlave` replays a held read is served by that replay, once: the stretch that is still up is the held read's, so it gets one fill and one clear.
 
@@ -79,6 +79,7 @@ The interrupt and the thread share state under one `System::CriticalSection`. On
 Each side decides under the lock and acts outside it: no callback and no FIFO fill runs inside the lock. Two claims keep the sides apart. The interrupt claims its event (`interruptInEvent`), and `ReleaseSlave` claims its replay (`threadReplaying`). A claim is taken only when the other side holds none.
 
 - `ReleaseSlave` waits for an event in progress. It returns busy when called from an interrupt callback, since it would wait for its own event.
-- `StopSlaveListen` from a thread waits for an event in progress, and for a replay that another task runs: the replay's owner task is recorded (`replayOwner`), and the wait yields between its checks. From inside a callback, or from the replay's own task, it does not wait, and the device is kept (see Stop). The decision on the pending read end is taken under the lock after the wait.
+- `StopSlaveListen` from a thread waits for an event in progress, and for a replay that another task owns (`replayOwner`). Under the lock it checks both. If either is there, it releases the lock, sleeps 1 ms with `System::DelayMs(1)` (not a yield: a yield runs only ready tasks of equal or higher priority, so a lower-priority replay owner would never run), and checks again. When neither is there, it clears the listen and takes the decision (the pending read end, the released stretch, the device teardown) in the same critical section, so no event or replay can start between the check and the decision (ruling 34). From inside a callback, or from the replay's own task, it does not wait, and the device is kept (see Stop).
+- `ReleaseSlave` starts a replay only while the listen is on, checked under the lock. A stop that has ended the listen leaves nothing to replay.
 - `deferredBytes` and `deferredLength` are handed off by `writeDeferred`, not locked on every access (see the comment on the shared state in I2cAdapterESP.h).
 - The replay's FIFO writes run outside the driver's spinlock. This is safe: the stretch keeps the bus idle, so no transfer is in the FIFO; the TX ring is empty, so `i2c_slave_handle_tx_fifo` only disables the TX interrupt (`i2c_slave_v2.c`, lines 83-85); and the stretch is cleared last.

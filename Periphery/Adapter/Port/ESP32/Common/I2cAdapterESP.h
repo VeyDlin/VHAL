@@ -324,7 +324,8 @@ public:
 			System::CriticalSection(true);
 			waiting = interruptInEvent;
 			if (!waiting) {
-				hasHold = !threadReplaying && (writeDeferred || readStretched);
+				// A replay starts only while the listen is on, checked here under the lock: a stop that has ended the listen leaves nothing to replay.
+				hasHold = slaveListening && !threadReplaying && (writeDeferred || readStretched);
 				if (hasHold) {
 					threadReplaying = true;
 					replayOwner = xTaskGetCurrentTaskHandle();
@@ -443,25 +444,36 @@ protected:
 			return ResultStatus::ok;
 		}
 
-		// The waits come first, so the decision below sees the event and the replay that are running. A stop from a thread waits for the
-		// interrupt's event, and for a replay that another task runs. A stop from the replay's own task does not wait for it.
-		if (!System::IsInterrupt()) {
-			WaitForInterruptEvent();
-			WaitForOtherTaskReplay();
+		// The wait and the decision are one step. Under the lock, the stop checks for an interrupt event in flight, and for a replay that another
+		// task owns. If there is one, it releases the lock, sleeps and checks again. If there is none, it clears the listen and takes the
+		// decision in the same critical section, so no event and no replay can start between the check and the decision (ruling 34). An
+		// interrupt never waits. The caller of a replay is its own task, so the replay's own callbacks stop without waiting.
+		const bool fromInterrupt = System::IsInterrupt();
+		const TaskHandle_t caller = xTaskGetCurrentTaskHandle();
+		bool pendingEnd = false;
+		bool releasedRead = false;
+		bool insideEvent = false;
+		bool waiting = true;
+		while (waiting) {
+			System::CriticalSection(true);
+			waiting = !fromInterrupt && (interruptInEvent || (threadReplaying && replayOwner != caller));
+			if (!waiting) {
+				slaveListening = false;
+				pendingEnd = readPendingEnd;
+				readPendingEnd = false;
+				writeDeferred = false;
+				releasedRead = readStretched;
+				readStretched = false;
+				insideEvent = interruptInEvent || threadReplaying;
+			}
+			System::CriticalSection(false);
+
+			if (waiting) {
+				System::DelayMs(1);
+			}
 		}
 
-		// The pending read end is taken in the same critical section as the listen's end, so a read that was served before it is reported
-		// here, and nothing after it can report it again.
-		System::CriticalSection(true);
-		slaveListening = false;
-		bool pendingEnd = readPendingEnd;
-		readPendingEnd = false;
-		writeDeferred = false;
-		bool releasedRead = readStretched;
-		readStretched = false;
-		bool insideEvent = interruptInEvent || threadReplaying;
-		System::CriticalSection(false);
-
+		// The pending read end is reported after the decision, once: the listen is off, so no later event reports it again.
 		if (pendingEnd) {
 			CallSlaveStop(true);
 			CallSlaveEndTransfer();
@@ -740,7 +752,7 @@ private:
 
 
 	// Fills the TX FIFO and clears the stretch, in the order of i2c_slave_write (i2c_slave_v2.c:380-418), without the ring. The reset comes first,
-	// so bytes the last master left unread are not sent again. onSlaveWrite is called SOC_I2C_FIFO_LEN times here, however many bytes the master
+	// so bytes the last master left unread are not sent again. onSlaveWrite is called SOC_I2C_FIFO_LEN times here unless a stop ends the fill, however many bytes the master
 	// reads. A read longer than the FIFO gets what the hardware sends from an empty FIFO: the driver's TX_EMPTY handler writes nothing when its
 	// ring is empty (i2c_slave_v2.c:74-87), and it only clears the stretch (:139-141). What the master reads past the bytes in the FIFO is not
 	// verified on hardware: the spec's 0xFF for this case is not confirmed on ESP32, and a board check is pending.
@@ -754,6 +766,16 @@ private:
 		i2c_ll_txfifo_rst(hardware);
 		for (uint8 index = 0; index < fifoLength; index++) {
 			fillBytes[index] = CallSlaveWrite();
+
+			// A stop inside the callback ends the fill. The listen is checked after each call, so no further onSlaveWrite runs. The FIFO is
+			// left empty and the stretch released, as a stop that lands before the fill does (ReleaseStretchWithFiller).
+			System::CriticalSection(true);
+			bool stillListening = slaveListening;
+			System::CriticalSection(false);
+			if (!stillListening) {
+				ReleaseStretchWithFiller();
+				return;
+			}
 		}
 
 		// The decision is taken under the lock. A stop that comes after it finds the read served and its end pending. A stop before it finds the
@@ -811,34 +833,6 @@ private:
 		System::CriticalSection(true);
 		interruptInEvent = false;
 		System::CriticalSection(false);
-	}
-
-
-	// Waits for the interrupt's event to end. The interrupt never waits, so a thread call that finds an event running only waits for it.
-	void WaitForInterruptEvent() {
-		bool busy = true;
-		while (busy) {
-			System::CriticalSection(true);
-			busy = interruptInEvent;
-			System::CriticalSection(false);
-		}
-	}
-
-
-	// Waits while a replay that another task runs is in progress. The replay's own task does not wait: its callbacks stop the listen inside
-	// the replay, and the replay ends when they return. The wait yields between the checks, so the replaying task can finish.
-	void WaitForOtherTaskReplay() {
-		TaskHandle_t caller = xTaskGetCurrentTaskHandle();
-		bool busy = true;
-		while (busy) {
-			System::CriticalSection(true);
-			busy = threadReplaying && replayOwner != caller;
-			System::CriticalSection(false);
-
-			if (busy) {
-				taskYIELD();
-			}
-		}
 	}
 
 

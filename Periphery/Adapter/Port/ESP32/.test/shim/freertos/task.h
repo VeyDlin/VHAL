@@ -26,18 +26,6 @@ inline TaskHandle_t xTaskGetCurrentTaskHandle(void) {
 }
 
 
-// The yield of a thread that waits for another task. The host has no other task to run, so a test sets the hook: the hook runs at each
-// yield, and it can end the wait by throwing, since the replay the wait is for is below it on the same stack.
-inline void (*freertosYieldHook)() = nullptr;
-
-
-inline void taskYIELD(void) {
-	if (freertosYieldHook != nullptr) {
-		freertosYieldHook();
-	}
-}
-
-
 // The calls the stand-ins record in order: the task calls here, and the driver calls of uart.h. A test reads it to check the order
 // in which an adapter releases its objects.
 inline std::vector<std::string> freertosCallLog;
