@@ -468,8 +468,18 @@ inline uint32 LL_I2C_GetTransferDirection(I2C_TypeDef *i2cx) {
 }
 
 
-inline void LL_I2C_ClearFlag_AF(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_AF; }
-inline void LL_I2C_ClearFlag_STOP(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_STOPF; }
+// TRA is cleared when the STOP or the acknowledge failure is cleared. This is a test assumption, a conservative model of the bus
+// between transfers, not a claim of the reference manual: it makes a stale direction read visible to the tests.
+inline void LL_I2C_ClearFlag_AF(I2C_TypeDef *i2cx) {
+	i2cx->SR1 &= ~I2C_SR1_AF;
+	i2cx->SR2 &= ~I2C_SR2_TRA;
+}
+
+
+inline void LL_I2C_ClearFlag_STOP(I2C_TypeDef *i2cx) {
+	i2cx->SR1 &= ~I2C_SR1_STOPF;
+	i2cx->SR2 &= ~I2C_SR2_TRA;
+}
 inline void LL_I2C_ClearFlag_BERR(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_BERR; }
 inline void LL_I2C_ClearFlag_ARLO(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_ARLO; }
 inline void LL_I2C_ClearFlag_OVR(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_OVR; }

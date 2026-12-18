@@ -66,6 +66,9 @@ private:
 	// Slave state. The address match runs in the interrupt, while HoldSlave and ReleaseSlave run from the callback or a thread. The
 	// flags that a thread can change are volatile, and each such change runs in a critical section.
 	bool slaveTransferIsRead = false;
+	// The direction SR2 TRA gave when the interrupt was entered. Only the address match step takes it as the transfer's direction, so a
+	// STOP or an acknowledge failure keeps the direction of its own match.
+	bool slaveEntryIsRead = false;
 	// An acknowledge failure ended a read and its Stop has been reported, so the STOP that follows reports nothing.
 	bool slaveReadEnded = false;
 	// HoldSlave was called in the address match callback: ADDR stays set and no event source is enabled until ReleaseSlave.
@@ -271,7 +274,7 @@ public:
 	// found ADDR set clears ADDR (LL_I2C_ClearFlag_ADDR, stm32f1xx_ll_i2c.h). A held or released match keeps its direction.
 	inline void IrqHandler() {
 		if (parameters.mode == Mode::Slave && !slaveHoldRequested && !slaveAddressReplayPending) {
-			slaveTransferIsRead = LL_I2C_GetTransferDirection(i2cHandle) == LL_I2C_DIRECTION_WRITE;
+			slaveEntryIsRead = LL_I2C_GetTransferDirection(i2cHandle) == LL_I2C_DIRECTION_WRITE;
 		}
 
 		bool errorRaised = LL_I2C_IsActiveFlag_BERR(i2cHandle) || LL_I2C_IsActiveFlag_ARLO(i2cHandle) ||
@@ -344,6 +347,8 @@ public:
 		// The flags are read and cleared in a critical section, because the interrupt and ReleaseSlave use them. A stop inside the address
 		// match callback counts as held: the match is still open, so its ADDR is cleared here, and SlaveAddressMatch then returns
 		// without enabling anything.
+		// The interrupt enables go off in the same section as the flags. Otherwise an event could run between the two, and a HoldSlave in
+		// that callback would set a hold on a listen that has already stopped.
 		System::CriticalSection(true);
 		bool inAddressMatch = slaveInAddressMatch;
 		bool addressHeld = slaveHoldRequested || slaveAddressReplayPending || inAddressMatch;
@@ -351,17 +356,17 @@ public:
 		slaveInAddressMatch = false;
 		slaveAddressReplayPending = false;
 		slaveListenStoppedInCallback = inAddressMatch;
-		System::CriticalSection(false);
+		LL_I2C_DisableIT_EVT(i2cHandle);
+		LL_I2C_DisableIT_BUF(i2cHandle);
+		LL_I2C_DisableIT_ERR(i2cHandle);
+		LL_I2C_AcknowledgeNextData(i2cHandle, LL_I2C_NACK);
 		slaveListening = false;
+		System::CriticalSection(false);
 
 		if (addressHeld) {
 			LL_I2C_ClearFlag_ADDR(i2cHandle);
 		}
 
-		LL_I2C_DisableIT_EVT(i2cHandle);
-		LL_I2C_DisableIT_BUF(i2cHandle);
-		LL_I2C_DisableIT_ERR(i2cHandle);
-		LL_I2C_AcknowledgeNextData(i2cHandle, LL_I2C_NACK);
 		return ResultStatus::ok;
 	}
 
@@ -409,6 +414,10 @@ public:
 	virtual ResultStatus CheckDevice(uint8 device, uint16 repeat) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		uint16 repeatCount = 0;
@@ -508,6 +517,11 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		// Without this, every probe would report busy and the scan would read as an empty bus.
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
+		}
+
 		uint8 count = 0;
 
 		for (uint8 address = 0x08; address <= 0x77 && count < size; address++) {
@@ -535,6 +549,10 @@ public:
 	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		if (addressSize == 0 || addressSize > 2) {
@@ -588,6 +606,10 @@ public:
 	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if (SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		uint32 count = dataSize;
@@ -776,6 +798,14 @@ protected:
 
 
 private:
+	// A slave-mode port is not a master. Its listen, its hold and its pending replay own the bus and the interrupts, and the master's
+	// interrupt path does not run for them, so a master transfer on it is refused with busy.
+	bool SlaveOwnsPort() const {
+		return parameters.mode == Mode::Slave;
+	}
+
+
+
 	// Arms the listen: ACK on, and the event and error interrupts on. The buffer interrupt stays off, since SlaveAddressMatch enables it
 	// after each callback. StartSlaveListen, and the reset and the recovery that keep a listen, use this.
 	void RearmSlaveListen() {
@@ -825,6 +855,12 @@ private:
 	// Serves the slave's event interrupt. A hold ignores it, a released match runs again, and otherwise ADDR, then STOPF, then the
 	// data interrupts are served in that order.
 	inline void SlaveIrqEvent() {
+		// A stopped listen runs nothing. StopSlaveListen disables the interrupts in the same critical section that clears the flags, and this
+		// guard covers an entry that was already on its way.
+		if (!slaveListening) {
+			return;
+		}
+
 		// A hold enables no event source, so an entry here during a hold is stray: ADDR stays set until ReleaseSlave, and nothing runs.
 		if (slaveHoldRequested) {
 			return;
@@ -840,8 +876,9 @@ private:
 			return;
 		}
 
+		// A fresh match takes the direction the interrupt entry read from SR2 TRA, as ST's I2C_Slave_ADDR does.
 		if (LL_I2C_IsActiveFlag_ADDR(i2cHandle)) {
-			SlaveAddressMatch(slaveTransferIsRead);
+			SlaveAddressMatch(slaveEntryIsRead);
 			return;
 		}
 
@@ -969,14 +1006,15 @@ private:
 	// in its slave branch, reads only SR1 when ErrorCode is set, so that SR2 does not clear ADDR in the error treatment. This port
 	// clears ADDR on purpose, to drop the held match.
 	// The error runs in the interrupt, which excludes ReleaseSlave's critical section on one core, so the flags need none here.
+	// A replay that ReleaseSlave made pending holds the same ADDR as a hold does, so an error drops it the same way.
 	inline void SlaveAbortTransfer() {
 		LL_I2C_DisableIT_BUF(i2cHandle);
 		slaveTransferIsRead = false;
 		slaveReadEnded = false;
-		slaveAddressReplayPending = false;
 
-		if (slaveHoldRequested) {
+		if (slaveHoldRequested || slaveAddressReplayPending) {
 			slaveHoldRequested = false;
+			slaveAddressReplayPending = false;
 			slaveInAddressMatch = false;
 			LL_I2C_ClearFlag_ADDR(i2cHandle);
 			LL_I2C_EnableIT_EVT(i2cHandle);
@@ -987,7 +1025,7 @@ private:
 
 	// Starts an asynchronous transfer. A transfer that failed leaves the state at error, and a new transfer may start from it.
 	ResultStatus StartAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *buffer, uint32 size, bool isRead) {
-		if (state == ResultStatus::busy) {
+		if (state == ResultStatus::busy || SlaveOwnsPort()) {
 			return ResultStatus::busy;
 		}
 
