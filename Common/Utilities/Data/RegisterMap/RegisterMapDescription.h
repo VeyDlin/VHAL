@@ -443,7 +443,7 @@ struct RegisterMapChain {
 		} else {
 			Require<"RegisterMap: a register value is an integer of 2, 4 or 8 bytes, or an array of 16-bit integers">(RegisterMapIsRegisterValue<Value>());
 		}
-		Require<"RegisterMap: a block runs past Modbus address 0xFFFF">(static_cast<std::size_t>(address) + RegisterMapAddressCount<Value>(table) - 1 <= 0xFFFF);
+		Require<"RegisterMap: a block runs past Modbus address 0xFFFF">(static_cast<std::size_t>(address) + RegisterMapAddressCount<Value>(table) - 1 <= 0xFFFFU);
 		return Replace([table, address](const auto& entry) {
 			RegisterMapModbus modbus{ table, address };
 			return RegisterMapRetype(entry, entry.range, modbus, entry.i2c, entry.atomic);
@@ -455,7 +455,7 @@ struct RegisterMapChain {
 	// each. The last byte must stay within 0xFFFF, so a value that runs past it is a compile error.
 	constexpr auto I2c(uint16 address) const {
 		using Value = typename LastEntry::Value;
-		Require<"RegisterMap: a value runs past I2C address 0xFFFF">(static_cast<std::size_t>(address) + sizeof(Value) - 1 <= 0xFFFF);
+		Require<"RegisterMap: a value runs past I2C address 0xFFFF">(static_cast<std::size_t>(address) + sizeof(Value) - 1 <= 0xFFFFU);
 		return Replace([address](const auto& entry) {
 			RegisterMapI2c i2c{ address };
 			return RegisterMapRetype(entry, entry.range, entry.modbus, i2c, entry.atomic);

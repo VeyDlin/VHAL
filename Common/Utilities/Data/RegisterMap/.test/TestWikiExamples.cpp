@@ -3,6 +3,7 @@
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterFailure.h>
 #include <Utilities/Data/RegisterMap/RegisterImage.h>
+#include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Data/RegisterMap/RegisterScript.h>
 #include <Utilities/Data/RegisterMap/RegisterSet.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
@@ -204,6 +205,28 @@ namespace ScriptPage {
 		.Write<Config>(0x03)
 		.Build();
 	static_assert(Init.size == 7);
+}
+
+
+namespace I2cPlacementPage {
+	enum class Value : uint16 {
+		setpoint = 0x0010,
+		temperature = 0x0011,
+		state = 0x0012
+	};
+
+
+	using Sensor = RegisterMapDescription<+[] {
+		return RegisterMapBuilder()
+			.Entry<Value::setpoint, uint16>().I2c(0x0010)
+			.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011).I2c(0x0012)
+			.Entry<Value::state, uint8>().ReadOnly();
+	}>;
+
+
+	static_assert(Sensor::Find<Value::setpoint>().i2c.hasI2c);
+	static_assert(Sensor::Find<Value::setpoint>().i2c.address == 0x0010);
+	static_assert(!Sensor::Find<Value::state>().i2c.hasI2c);
 }
 
 

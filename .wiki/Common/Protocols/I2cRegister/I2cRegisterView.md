@@ -6,34 +6,315 @@ The register view of a bound map, served through an I2C slave. The values are pl
 description (see [RegisterMap](../../Utilities/Data/RegisterMap/RegisterMap)). A value's first byte is at its address, and each further
 byte takes the next address up.
 
+The examples use a stand-in port with the adapter's slave contract: a board's `I2cAdapterG4` has the same members, and takes its place.
+
 ```cpp
-I2cRegisterView<Registers, I2cAdapterG4> view(port);
-view.onCommitted = &OnRegistersWritten;   // or view.SetOnCommitted(...) for a hook set while the bus runs
-view.Start();                             // the adapter's callbacks are set and the slave listen is on
+#include <Protocols/I2cRegister/I2cRegisterView.h>
+#include <span>
+
+// The port's I2C contract, as a stand-in. The view calls these members, and a board's I2cAdapterG4 has the same ones.
+struct Port {
+	enum class Error { None, OverUnderRun };
+
+
+	template<typename Handler>
+	void SetOnSlaveAddressMatch(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveRead(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveWrite(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveStop(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnError(const Handler&) {
+	}
+
+
+	ResultStatus SetSlaveListen(bool) {
+		return ResultStatus::ok;
+	}
+
+
+	bool SupportsSlaveHold() const {
+		return true;
+	}
+
+
+	ResultStatus HoldSlave() {
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus ReleaseSlave() {
+		return ResultStatus::ok;
+	}
+};
+
+
+enum class Register : uint16 {
+	setpoint = 0x0000,
+	level = 0x0002
+};
+
+
+uint8 setpoint = 0;
+uint16 level = 0;
+uint32 writesCommitted = 0;
+
+
+bool CheckSetpoint(uint8 value) {
+	return value <= 100;
+}
+
+
+using Registers = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Register::setpoint>(Variable(&setpoint, &CheckSetpoint)).I2c(0x00)
+		.Entry<Register::level>(Variable(&level)).ReadOnly().I2c(0x02);
+}>;
+
+
+void OnRegistersWritten(std::span<const uint16> ids) {
+	writesCommitted += static_cast<uint32>(ids.size());
+}
+
+
+Port port;
+I2cRegisterView<Registers, Port> view(port);
+
+
+// The hook runs after each commit. The view sets the adapter's callbacks in Start, and Start returns notSupported in thread mode when the
+// port cannot hold the bus, so the caller checks the status.
+bool StartRegisters() {
+	view.onCommitted = &OnRegistersWritten;   // or view.SetOnCommitted(...) for a hook set while the bus runs
+	if (view.Start() != ResultStatus::ok) {
+		return false;
+	}
+	return true;
+}
 ```
 
 | Member | What it does |
 |---|---|
-| `Start()` | Sets the adapter's slave callbacks and turns the listen on. In thread mode it returns `notSupported` when the adapter cannot hold the bus. |
-| `Stop()` | Turns the listen off. |
+| `Start()` | Sets the adapter's slave callbacks and its error callback, and turns the listen on. In thread mode it returns `notSupported` when the adapter cannot hold the bus. |
+| `Stop()` | Turns the listen off. The callbacks stay set. |
 | `Process()` | Thread mode: commits a ready write, then releases a held address match. Interrupt mode: does nothing. |
-| `SetOnCommitted(hook)` | Sets the hook that runs after a commit, with the ids of the values written. |
+| `onCommitted` | The hook that runs after a commit, with the ids of the values written. `SetOnCommitted(hook)` sets it while the bus runs. |
+| `onError` | The hook that runs when the adapter reports an error, after the view has dropped the write that the error ended. The view owns the adapter's error callback, so a handler set on the adapter is replaced by `Start()`; set this hook instead. |
 | `DroppedWrites()` | The writes dropped (see below). |
 | `RejectedBatches()` | The batches the map refused. |
 | `LastStatus()` | The status of the last commit, or of the last failed read. |
 
-## Template parameters
+## Interrupt form for a port that cannot hold the bus
 
-| Parameter | Default | Meaning |
-|---|---|---|
-| `Bound` | (none) | A bound map: `RegisterMap` or `RegisterMapBinding`. |
-| `Adapter` | (none) | The I2C adapter. It needs the slave contract. |
-| `Order` | `ByteOrder::big` | The byte order of a multi-byte value on the wire. |
-| `AddressWidth` | `1` | The register pointer's size in bytes: 1 or 2, high byte first. |
-| `MaxTransaction` | `32` | The most data bytes of one write, and of one read. |
-| `CommitInInterrupt` | `false` | `true` commits a write in the STOP or the repeated START, inside the interrupt. |
+A port that cannot hold the bus cannot serve in thread mode. Set `CommitInInterrupt` to `true`: the write is committed in the STOP or the
+repeated START, and `Start()` does not need a hold.
 
-## The wire format
+```cpp
+#include <Protocols/I2cRegister/I2cRegisterView.h>
+
+// The port's I2C contract, as a stand-in. A port that cannot hold the bus reports it from SupportsSlaveHold, and the view still calls
+// HoldSlave, so the members are the same as in thread mode.
+struct Port {
+	enum class Error { None, OverUnderRun };
+
+
+	template<typename Handler>
+	void SetOnSlaveAddressMatch(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveRead(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveWrite(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveStop(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnError(const Handler&) {
+	}
+
+
+	ResultStatus SetSlaveListen(bool) {
+		return ResultStatus::ok;
+	}
+
+
+	bool SupportsSlaveHold() const {
+		return false;
+	}
+
+
+	ResultStatus HoldSlave() {
+		return ResultStatus::notSupported;
+	}
+
+
+	ResultStatus ReleaseSlave() {
+		return ResultStatus::notSupported;
+	}
+};
+
+
+enum class Register : uint16 {
+	setpoint = 0x0000,
+	level = 0x0002
+};
+
+
+uint8 setpoint = 0;
+uint16 level = 0;
+
+
+bool CheckSetpoint(uint8 value) {
+	return value <= 100;
+}
+
+
+using Registers = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Register::setpoint>(Variable(&setpoint, &CheckSetpoint)).I2c(0x00)
+		.Entry<Register::level>(Variable(&level)).ReadOnly().I2c(0x02);
+}>;
+
+
+Port port;
+I2cRegisterView<Registers, Port, ByteOrder::big, 1, 32, true> view(port);
+
+
+// No Process is needed: the write is committed inside the interrupt. The status is checked as in thread mode.
+bool StartRegistersInInterrupt() {
+	if (view.Start() != ResultStatus::ok) {
+		return false;
+	}
+	return true;
+}
+```
+
+## The adapter's error
+
+An adapter error ends the transfer it is in, and no stop follows it. The view drops the write being received, so it is not committed by
+the next match, and then calls `onError`. The example below sets the hook before `Start()`.
+
+```cpp
+#include <Protocols/I2cRegister/I2cRegisterView.h>
+
+// The port's I2C contract, as a stand-in: the error type and the members the view calls.
+struct Port {
+	enum class Error { None, OverUnderRun };
+
+
+	template<typename Handler>
+	void SetOnSlaveAddressMatch(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveRead(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveWrite(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnSlaveStop(const Handler&) {
+	}
+
+
+	template<typename Handler>
+	void SetOnError(const Handler&) {
+	}
+
+
+	ResultStatus SetSlaveListen(bool) {
+		return ResultStatus::ok;
+	}
+
+
+	bool SupportsSlaveHold() const {
+		return true;
+	}
+
+
+	ResultStatus HoldSlave() {
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus ReleaseSlave() {
+		return ResultStatus::ok;
+	}
+};
+
+
+enum class Register : uint16 {
+	setpoint = 0x0000,
+	level = 0x0002
+};
+
+
+uint8 setpoint = 0;
+uint16 level = 0;
+uint32 adapterErrors = 0;
+Port::Error lastError = Port::Error::None;
+
+
+bool CheckSetpoint(uint8 value) {
+	return value <= 100;
+}
+
+
+using Registers = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Register::setpoint>(Variable(&setpoint, &CheckSetpoint)).I2c(0x00)
+		.Entry<Register::level>(Variable(&level)).ReadOnly().I2c(0x02);
+}>;
+
+
+void OnAdapterError(Port::Error errorType) {
+	adapterErrors++;
+	lastError = errorType;
+}
+
+
+Port port;
+I2cRegisterView<Registers, Port> view(port);
+
+
+bool StartWithErrorHook() {
+	view.onError = &OnAdapterError;   // set before Start: Start takes the adapter's error slot
+	if (view.Start() != ResultStatus::ok) {
+		return false;
+	}
+	return true;
+}
+```
+
+## Wire format
 
 A write is the pointer bytes, then the data. A read starts at the pointer.
 
@@ -45,9 +326,12 @@ A write is the pointer bytes, then the data. A read starts at the pointer.
 - A write is dropped whole, and counts in `DroppedWrites`, when the data does not cover whole values, starts inside a value, reaches
   an address with no value, or is longer than `MaxTransaction`. A write with less than a full pointer is also dropped, and leaves the
   pointer alone.
+- A write that an adapter error ends is dropped whole, and counts in `DroppedWrites`. Its bytes are not committed, even when they form
+  whole values, and `onError` runs after the drop.
 - A read fills its send buffer at the address match, from the pointer upward, one batch read per value. A byte with no value is `0xFF`,
   and so is a byte past `MaxTransaction`. The pointer does not move after a read.
-- The pointer is set by the most recent write that has a full pointer.
+- The pointer is set by the most recent write that has a full pointer. A write dropped after a refused hold does not set the pointer,
+  because its bytes are never stored.
 
 ## Thread mode and interrupt mode
 

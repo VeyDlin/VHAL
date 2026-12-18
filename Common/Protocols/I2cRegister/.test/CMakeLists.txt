@@ -26,3 +26,6 @@ vhal_headers(
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
+
+# The wiki snippet check of the folder: every C++ block of the view, remote and overview pages compiles as its own translation unit.
+vhal_check(../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/I2cRegister)

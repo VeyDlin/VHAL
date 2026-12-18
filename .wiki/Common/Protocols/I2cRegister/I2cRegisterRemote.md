@@ -6,13 +6,66 @@ The master side of a described map over I2C. A remote reads and writes the value
 by id, through an I2C bus, by the I2C placement each value has in the description (`.I2c(address)`). It is the I2C counterpart of
 [ModbusRemote](../Modbus/ModbusView#client-side): the same free `Read` and `Write`, and the same compile-time checks.
 
-```cpp
-using Bus = I2cRegisterBus<I2cAdapterG4>;
+The example uses a stand-in port with the bus's master contract: a board's `I2cAdapterG4` has `ReadArray` and `WriteArray`, and takes its place.
 
+```cpp
+#include <Drivers/Bus/RegisterBus/I2cRegisterBus.h>
+#include <Protocols/I2cRegister/I2cRegisterRemote.h>
+#include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
+
+// The port's I2C master contract, as a stand-in: the bus calls ReadArray and WriteArray. A board's I2cAdapterG4 has both.
+struct Port {
+	template<typename Address>
+	ResultStatus ReadArray(uint8, Address, uint8*, uint32) {
+		return ResultStatus::ok;
+	}
+
+
+	template<typename Address>
+	ResultStatus WriteArray(uint8, Address, const uint8*, uint32) {
+		return ResultStatus::ok;
+	}
+};
+
+
+enum class Register : uint16 {
+	setpoint = 0x0000,
+	level = 0x0002
+};
+
+
+uint8 setpoint = 0;
+uint16 level = 0;
+
+
+bool CheckSetpoint(uint8 value) {
+	return value <= 100;
+}
+
+
+using Registers = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Register::setpoint>(Variable(&setpoint, &CheckSetpoint)).I2c(0x00)
+		.Entry<Register::level>(Variable(&level)).ReadOnly().I2c(0x02);
+}>;
+
+
+using Bus = I2cRegisterBus<Port>;
+
+
+Port port;
 Bus bus(port);
 I2cRegisterRemote<Registers, Bus> remote(bus, 0x2A);
-Result<uint16> level = Read<Register::level>(remote);
-ResultStatus status = Write<Register::level>(remote, 300);
+
+
+// The write is ok once the bytes are sent. The read is one transaction of the value's bytes.
+bool SetAndReadBack() {
+	if (Write<Register::setpoint>(remote, 30) != ResultStatus::ok) {
+		return false;
+	}
+	Result<uint16> levelNow = Read<Register::level>(remote);
+	return levelNow.IsOk();
+}
 ```
 
 The map is a description or the shared form of a binding; both give the same placements. The remote's type names its map, so the
@@ -26,7 +79,8 @@ free functions need no map argument.
 | `AddressWidth` | `1` | The register pointer's size in bytes: 1 or 2, high byte first. It must match the view's `AddressWidth`. |
 
 Each `Read` and `Write` is one transaction of the value's bytes: a read is the pointer, a repeated START and the read; a write is the
-pointer and the data. The device address is the one given to the constructor.
+pointer and the data. The device address is the one given to the constructor. A write sends the pointer, then the value's bytes in the
+map's `Order`, so the view reads the same bytes back as the value.
 
 ## Compile-time checks
 
@@ -34,6 +88,8 @@ pointer and the data. The device address is the one given to the constructor.
 - A write-only value does not compile to `Read`: `RegisterMap: a write-only value cannot be read over I2C`.
 - A read-only value does not compile to `Write`: `RegisterMap: a read-only value cannot be written over I2C`.
 - `AddressWidth` is 1 or 2.
+- With a one-byte pointer, a value's last byte must stay at or below `0xFF`. A placement above it does not compile, with the view's
+  message `I2cRegisterView: with a one-byte address every placement and value end must stay at or below 0xFF`.
 
 ## Writes are fire-and-forget
 

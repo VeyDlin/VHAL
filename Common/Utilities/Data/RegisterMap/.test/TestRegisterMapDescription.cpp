@@ -88,6 +88,28 @@ static_assert(I2cDescription::EntryOf<Value::setpoint>::I2cStep::hasI2c);
 static_assert(!MotorDescription::EntryOf<Value::setpoint>::I2cStep::hasI2c);
 
 
+// The edge of the I2C map: a uint8 at 0xFFFF and an int32 at 0xFFFC are the last placements that fit. The last byte of each is at 0xFFFF.
+using I2cEdgeDescription = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::state, uint8>().ReadOnly().I2c(0xFFFF)
+		.Entry<Value::counter, int32>().I2c(0xFFFC);
+}>;
+
+
+static_assert(I2cEdgeDescription::Find<Value::state>().i2c.address == 0xFFFFU);
+static_assert(I2cEdgeDescription::Find<Value::counter>().i2c.address == 0xFFFCU);
+
+
+// A repeated I2c replaces the earlier placement, as Modbus does: the last step sets the address.
+using I2cRepeatedDescription = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::setpoint, uint16>().I2c(0x0010).I2c(0x0020);
+}>;
+
+
+static_assert(I2cRepeatedDescription::Find<Value::setpoint>().i2c.address == 0x0020U);
+
+
 int main() {
 	SimCheck(MotorDescription::Find<Value::counter>().modbus.address == 0x0030);
 	SimCheck(MotorDescription::Find<Value::rampMs>().range.min == 100);

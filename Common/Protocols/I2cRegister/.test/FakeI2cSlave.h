@@ -15,12 +15,19 @@
 // An address match that the slave holds stops the transfer where it is. ReleaseSlave replays the match, as the port does, and the
 // transfer goes on from there. The callbacks run in the calling thread, so a test is the interrupt and the thread at once.
 class FakeI2cSlave {
+public:
+	// The errors of the adapter's contract, in the order of I2cAdapter::Error.
+	enum class Error { None, SlaveAddressMatch, Busy, ArbitrationLost, OverUnderRun, AcknowledgeFailure, MisplacedStartStop };
+
+
 private:
 	// One part of a transfer: the address match of a read or a write, and its data. A write sends writeBytes; a read takes readCount bytes.
+	// An aborted segment ends with the adapter's error, not with a stop.
 	struct Segment {
 		bool isRead = false;
 		std::vector<uint8> writeBytes;
 		std::size_t readCount = 0;
+		bool abortedByError = false;
 	};
 
 
@@ -28,6 +35,7 @@ private:
 	Callback::Function<void(uint8 data)> onRead;
 	Callback::Function<uint8()> onWrite;
 	Callback::Function<void(bool wasRead)> onStop;
+	Callback::Function<void(Error errorType)> onError;
 	bool supportsHold = true;
 	bool holdRefused = false;
 	bool listening = false;
@@ -68,6 +76,11 @@ public:
 
 	void SetOnSlaveStop(Callback::Function<void(bool wasRead)> handler) {
 		onStop = handler;
+	}
+
+
+	void SetOnError(Callback::Function<void(Error errorType)> handler) {
+		onError = handler;
 	}
 
 
@@ -152,6 +165,18 @@ public:
 	}
 
 
+	// A master write of bytes that an adapter error ends: the bytes arrive, the error is raised, and no stop follows. The error is
+	// OverUnderRun.
+	void MasterWriteThenError(std::span<const uint8> bytes) {
+		transfer.clear();
+		Segment segment;
+		segment.writeBytes.assign(bytes.begin(), bytes.end());
+		segment.abortedByError = true;
+		transfer.push_back(segment);
+		StartTransfer();
+	}
+
+
 	// A probe: an address match with false, then a stop, with no data.
 	void Probe() {
 		transfer.clear();
@@ -164,6 +189,13 @@ public:
 	// The number of address matches the slave held.
 	uint32 HoldCount() const {
 		return holdCount;
+	}
+
+
+	// The bytes the slave gave to the last master read. A held read gets its bytes when ReleaseSlave runs the rest of the transfer, so a
+	// test reads them after the release.
+	std::vector<uint8> ReceivedBytes() const {
+		return received;
 	}
 
 
@@ -217,9 +249,16 @@ private:
 				}
 			}
 
-			// A stop ends the transfer only after its last segment. A repeated START between two segments has no stop.
-			if (segmentIndex + 1 == transfer.size() && onStop) {
-				onStop(segment.isRead);
+			// A stop ends the transfer only after its last segment. A repeated START between two segments has no stop. An aborted segment
+			// raises the adapter's error in place of the stop.
+			if (segmentIndex + 1 == transfer.size()) {
+				if (segment.abortedByError) {
+					if (onError) {
+						onError(Error::OverUnderRun);
+					}
+				} else if (onStop) {
+					onStop(segment.isRead);
+				}
 			}
 			segmentIndex++;
 			position = 0;

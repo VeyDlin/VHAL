@@ -7,7 +7,6 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
-#include <cstddef>
 
 
 // The I2C remote: reads and writes the values of a described map over an I2C bus, by the I2C placement each value has in the
@@ -56,6 +55,9 @@ public:
 		constexpr typename Description::template EntryOf<Id> placement = Description::template Find<Id>();
 		static_assert(placement.i2c.hasI2c, "RegisterMap: the value has no I2C placement");
 		static_assert(placement.access != RegisterAccess::Write, "RegisterMap: a write-only value cannot be read over I2C");
+		static_assert(
+			AddressWidth == 2 || placement.i2c.address + sizeof(Value) - 1 <= 0xFFU,
+			"I2cRegisterView: with a one-byte address every placement and value end must stay at or below 0xFF");
 		RegisterRef where = Where(static_cast<uint16>(placement.i2c.address));
 		std::array<uint8, sizeof(Value)> bytes{};
 		ResultStatus status = bus.ReadRegs(where, bytes);
@@ -73,6 +75,9 @@ public:
 		constexpr typename Description::template EntryOf<Id> placement = Description::template Find<Id>();
 		static_assert(placement.i2c.hasI2c, "RegisterMap: the value has no I2C placement");
 		static_assert(placement.access != RegisterAccess::Read, "RegisterMap: a read-only value cannot be written over I2C");
+		static_assert(
+			AddressWidth == 2 || placement.i2c.address + sizeof(Value) - 1 <= 0xFFU,
+			"I2cRegisterView: with a one-byte address every placement and value end must stay at or below 0xFF");
 		RegisterRef where = Where(static_cast<uint16>(placement.i2c.address));
 		std::array<uint8, sizeof(Value)> bytes = ToBytes<Order>(value);
 		return bus.WriteRegs(where, bytes);
