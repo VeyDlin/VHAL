@@ -6,6 +6,7 @@ writes a register pointer and data, or writes the pointer and reads from it. The
 | Header | What it gives | Page |
 |---|---|---|
 | `I2cRegisterView.h` | `I2cRegisterView<Bound, Adapter, Order, AddressWidth, MaxTransaction, CommitInInterrupt>`, the slave register view | [I2cRegisterView](I2cRegisterView) |
+| `I2cRegisterRemote.h` | `I2cRegisterRemote<Map, Bus, Order, AddressWidth>`, the master's typed reads and writes of a map, by id | [I2cRegisterRemote](I2cRegisterRemote) |
 
 A slave with two values, a pointer of one byte, and a commit in a thread:
 
