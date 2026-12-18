@@ -7,7 +7,6 @@
 #include <VhalCheck.h>
 #include <array>
 #include <type_traits>
-#include <vector>
 
 
 // The I2C remote over the fake master, the fake slave and the view. The expectations are written by hand from the register values and
@@ -179,6 +178,74 @@ void TestTwoByteAddressWidth() {
 }
 
 
+// A master that records the last write its bus sends: the device, the pointer and the bytes. The bytes are kept in an array, so the test
+// needs no vector.
+struct RecordingMaster {
+	uint8 device = 0;
+	uint16 pointer = 0;
+	std::array<uint8, 4> bytes{};
+	uint32 size = 0;
+
+
+	ResultStatus WriteArray(uint8 deviceAddress, uint8 address, const uint8* buffer, uint32 count) {
+		return Record(deviceAddress, address, buffer, count);
+	}
+
+
+	ResultStatus WriteArray(uint8 deviceAddress, uint16 address, const uint8* buffer, uint32 count) {
+		return Record(deviceAddress, address, buffer, count);
+	}
+
+
+private:
+	template<typename AddressType>
+	ResultStatus Record(uint8 deviceAddress, AddressType address, const uint8* buffer, uint32 count) {
+		device = deviceAddress;
+		pointer = static_cast<uint16>(address);
+		size = count;
+		for (uint32 index = 0; index < count && index < bytes.size(); index++) {
+			bytes[index] = buffer[index];
+		}
+		return ResultStatus::ok;
+	}
+};
+
+
+using RecordingBus = I2cRegisterBus<RecordingMaster>;
+using RecordingRemote = I2cRegisterRemote<Registers, RecordingBus>;
+using WideRecordingRemote = I2cRegisterRemote<WideRegisters, RecordingBus, ByteOrder::big, 2>;
+
+
+// A write sends the device, the pointer, and then the value's bytes, high byte first for a 16-bit value, in the map's order. These are the
+// bytes the view reads, so they are pinned by hand from the pointer and the value.
+void TestRemoteWriteBytesOnTheWire() {
+	RecordingMaster recording;
+	RecordingBus bus(recording);
+	RecordingRemote remote(bus, slaveDevice);
+
+	VHAL_CHECK(Write<Register::level>(remote, 0x1234) == ResultStatus::ok);
+	VHAL_CHECK(recording.device == slaveDevice);
+	VHAL_CHECK(recording.pointer == 0x01);
+	VHAL_CHECK(recording.size == 2);
+	VHAL_CHECK((recording.bytes == std::array<uint8, 4>{ 0x12, 0x34, 0x00, 0x00 }));
+
+	VHAL_CHECK(Write<Register::block>(remote, std::array<uint8, 4>{ 1, 2, 3, 4 }) == ResultStatus::ok);
+	VHAL_CHECK(recording.pointer == 0x10);
+	VHAL_CHECK(recording.size == 4);
+	VHAL_CHECK((recording.bytes == std::array<uint8, 4>{ 1, 2, 3, 4 }));
+
+	// With a two-byte pointer the pointer goes out high byte first, and the value follows it.
+	RecordingMaster wideRecording;
+	RecordingBus wideBus(wideRecording);
+	WideRecordingRemote wideRemote(wideBus, slaveDevice);
+	VHAL_CHECK(Write<Wide::second>(wideRemote, 0x5678) == ResultStatus::ok);
+	VHAL_CHECK(wideRecording.device == slaveDevice);
+	VHAL_CHECK(wideRecording.pointer == 0x0102);
+	VHAL_CHECK(wideRecording.size == 2);
+	VHAL_CHECK((wideRecording.bytes == std::array<uint8, 4>{ 0x56, 0x78, 0x00, 0x00 }));
+}
+
+
 // A device address that is not the slave's gets a nack, and the slave sees nothing.
 void TestOtherDeviceIsNacked() {
 	ResetRegisters();
@@ -203,5 +270,6 @@ int main() {
 	TestRefusedWriteLeavesValue();
 	TestTwoByteAddressWidth();
 	TestOtherDeviceIsNacked();
+	TestRemoteWriteBytesOnTheWire();
 	return VhalCheck::Finish("I2cRegisterRemote");
 }
