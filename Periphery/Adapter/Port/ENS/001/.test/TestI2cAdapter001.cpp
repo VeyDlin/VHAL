@@ -225,7 +225,7 @@ void TestReadTransactionCallbacks() {
 	RaiseEvent(i2c, flagAf);
 
 	VHAL_CHECK(trail.events == "rooTE");
-	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0xA2);
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0xA2);
 }
 
 
@@ -575,14 +575,31 @@ void TestMasterStartsRefusedInSlaveMode() {
 	VHAL_CHECK(i2c.State() == ResultStatus::ready);
 	VHAL_CHECK_EQ(simI2c0.I2C_CR1, control1);
 	VHAL_CHECK_EQ(simI2c0.I2C_CR2, control2);
-	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0U);
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0U);
 }
 
 
-// A slave session that was stopped, then the port set back to Master: an asynchronous write runs through its events and sends the
-// register and the data. The events are raised one at a time, since the status read clears ADDR (p.116-117), so a blocking poll that
-// reads SR for START would clear the ADDR that its later poll waits for.
+// A slave session that was stopped, then the port set back to Master: a blocking write runs and sends the register and the data.
 void TestMasterModeUnchanged() {
+	ResetRegisters();
+	I2cProbe i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetSlaveListen(true) == ResultStatus::ok);
+	RaiseEvent(i2c, flagAddr);
+	RaiseEvent(i2c, flagStopf);
+	VHAL_CHECK(i2c.SetSlaveListen(false) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
+	VHAL_CHECK(i2c.StoredMode() == I2cProbe::Mode::Master);
+
+	simI2c0.I2C_STS = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6);
+	uint8 data[1] = { 0x55 };
+	VHAL_CHECK(i2c.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0x55U);
+}
+
+
+// The asynchronous write after the same slave session runs through its events, one status per entry.
+void TestMasterAsyncWriteAfterSlaveSession() {
 	ResetRegisters();
 	I2cProbe i2c(CMSDK_I2C0, 48000000);
 	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
@@ -605,7 +622,7 @@ void TestMasterModeUnchanged() {
 	RaiseEvent(i2c, 1U << 2);  // BTF: the data byte is out, so STOP
 
 	VHAL_CHECK(completed);
-	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0x55U);
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0x55U);
 	VHAL_CHECK(i2c.State() == ResultStatus::ready);
 }
 
@@ -705,18 +722,31 @@ void TestDeinitializedRefusesAndRestores() {
 	VHAL_CHECK(i2c.Await() == ResultStatus::noInit);
 	VHAL_CHECK_EQ(simI2c0.I2C_CR1, control1);
 	VHAL_CHECK_EQ(simI2c0.I2C_CR2, control2);
-	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0);
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0);
 
 	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
-	// The write runs through its events, one status per entry. A blocking write polls START first, and that read clears the ADDR
-	// the static status above holds, so the blocking path would wait for an ADDR that no longer comes (p.116-117).
+	VHAL_CHECK(i2c.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0x55);
+}
+
+
+// After Deinitialization and a new SetParameters the asynchronous write runs through its events, one status per entry.
+void TestDeinitializedAsyncWriteRuns() {
+	ResetRegisters();
+	I2cProbe i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
+	VHAL_CHECK(i2c.Deinitialization() == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
+	uint8 data[1] = { 0x55 };
+
 	VHAL_CHECK(i2c.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
-	RaiseEvent(i2c, 1U << 0);
-	RaiseEvent(i2c, flagAddr);
-	RaiseEvent(i2c, flagTxe);
-	RaiseEvent(i2c, flagTxe);
-	RaiseEvent(i2c, 1U << 2);
-	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0x55);
+	RaiseEvent(i2c, 1U << 0);  // START: device address for write
+	RaiseEvent(i2c, flagAddr); // ADDR: register address phase
+	RaiseEvent(i2c, flagTxe);  // register address byte
+	RaiseEvent(i2c, flagTxe);  // register address sent: the data byte
+	RaiseEvent(i2c, 1U << 2);  // BTF: the data byte is out, so STOP
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0x55U);
+	VHAL_CHECK(i2c.State() == ResultStatus::ready);
 }
 
 
@@ -824,10 +854,12 @@ int main() {
 	TestReleaseSlaveDoesNothing();
 	TestMasterStartsRefusedInSlaveMode();
 	TestMasterModeUnchanged();
+	TestMasterAsyncWriteAfterSlaveSession();
 	TestMasterAsyncReadAfterSlaveSession();
 	TestDeinitializationTurnsPeripheralOff();
 	TestDeinitializationEndsAsyncTransfer();
 	TestDeinitializedRefusesAndRestores();
+	TestDeinitializedAsyncWriteRuns();
 	TestFailingBeforeHookChangesNothing();
 	TestHooksRunInOrder();
 	TestDestructorTurnsInitializedPeripheralOff();

@@ -41,6 +41,12 @@ struct CMSDK_I2C_StatusRead {
 
 	operator uint32() {
 		uint32 value = bits;
+		// While SB (bit 0) is set the address byte is not written yet, so a preset ADDR is not shown, and it is not cleared either. The
+		// address write (CMSDK_I2C_DataRegister) clears SB and sets ADDR. This is the simulator's model of the master sequence, not a
+		// datasheet claim: the datasheet describes ADDR for the slave (p.116-117).
+		if (value & (1U << 0)) {
+			return value & ~(1U << 1);
+		}
 		if (value & (1U << 1)) {
 			bits = value & ~(1U << 1);
 			simAddressClearCount++;
@@ -65,8 +71,26 @@ struct CMSDK_I2C_StatusClear {
 };
 
 
+struct CMSDK_I2C_TypeDef;
+
+
+// The data register, DR at offset 0x00. A write while SB (bit 0) is set is the master's address byte: it clears SB and sets ADDR, so the
+// blocking master waits for ADDR only after the address has gone out. Test-side model, see CMSDK_I2C_StatusRead.
+struct CMSDK_I2C_DataRegister {
+	volatile uint32 bits;
+	// The block this register sits in. SimResetI2cBlock sets it.
+	CMSDK_I2C_TypeDef* block;
+
+	operator uint32() {
+		return bits;
+	}
+
+	CMSDK_I2C_DataRegister& operator=(uint32 value);
+};
+
+
 struct CMSDK_I2C_TypeDef {
-	volatile uint32 I2C_DR;
+	CMSDK_I2C_DataRegister I2C_DR;
 	volatile uint32 I2C_OAR;
 	volatile uint32 I2C_CR1;
 	volatile uint32 I2C_CR2;
@@ -78,9 +102,21 @@ struct CMSDK_I2C_TypeDef {
 };
 
 
-// Sets every register of an I2C block to zero. The block has no copy assignment, since its status word is a class.
+inline CMSDK_I2C_DataRegister& CMSDK_I2C_DataRegister::operator=(uint32 value) {
+	bits = value;
+	if (block != nullptr && (block->I2C_STS.bits & (1U << 0))) {
+		block->I2C_STS.bits = (block->I2C_STS.bits & ~(1U << 0)) | (1U << 1);
+	}
+	return *this;
+}
+
+
+// Sets every register of an I2C block to zero, and links the data register to its block. The block has no copy assignment, since its
+// status word is a class.
 inline void SimResetI2cBlock(CMSDK_I2C_TypeDef& block) {
-	block.I2C_DR = 0;
+	block.I2C_DR.block = nullptr;
+	block.I2C_DR.bits = 0;
+	block.I2C_DR.block = &block;
 	block.I2C_OAR = 0;
 	block.I2C_CR1 = 0;
 	block.I2C_CR2 = 0;
