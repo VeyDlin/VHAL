@@ -58,8 +58,8 @@ public:
 	using Error = FakeI2cError;
 
 
-	// The result of SetSlaveListen when it turns on, and whether the port listens. The counts are the calls of each turn, and the two flags
-	// tell whether the callbacks were installed at the last turn on and the last turn off.
+	// The result of SetSlaveListen when it turns on, and whether the port listens. The counts are the calls of each turn. The two flags tell
+	// whether ALL five slave callbacks were installed at the last turn on and at the last turn off; HasCallbacks is true when ANY is.
 	ResultStatus listenResult = ResultStatus::ok;
 	bool listening = false;
 	uint32 listenOnCalls = 0;
@@ -117,25 +117,27 @@ public:
 	}
 
 
-	// Turns the listen on or off. Turning on returns listenResult, and the port listens only when that is ok.
+	// Turns the listen on or off. Turning on returns listenResult, and the port listens only when that is ok. callbacksAtListenOn and
+	// callbacksAtListenOff record whether all five slave callbacks were installed at that turn.
 	ResultStatus SetSlaveListen(bool mode) {
 		if (mode) {
 			listenOnCalls++;
-			callbacksAtListenOn = HasCallbacks();
+			callbacksAtListenOn = AllCallbacksInstalled();
 			listening = listenResult == ResultStatus::ok;
 			return listenResult;
 		}
 
 		listenOffCalls++;
-		callbacksAtListenOff = HasCallbacks();
+		callbacksAtListenOff = AllCallbacksInstalled();
 		listening = false;
 		return ResultStatus::ok;
 	}
 
 
-	// True when all five slave callbacks are installed.
+	// True when any of the five slave callbacks is installed, so a detach that clears only some of them is seen.
 	bool HasCallbacks() const {
-		return onAddressMatch && onRead && onWrite && onStop && onError;
+		return static_cast<bool>(onAddressMatch) || static_cast<bool>(onRead) || static_cast<bool>(onWrite) || static_cast<bool>(onStop)
+			|| static_cast<bool>(onError);
 	}
 
 
@@ -195,6 +197,13 @@ public:
 
 
 private:
+	// True when all five slave callbacks are installed: the state the listen turns are recorded with.
+	bool AllCallbacksInstalled() const {
+		return static_cast<bool>(onAddressMatch) && static_cast<bool>(onRead) && static_cast<bool>(onWrite) && static_cast<bool>(onStop)
+			&& static_cast<bool>(onError);
+	}
+
+
 	void DeliverAddressMatch(bool isRead) {
 		FakeI2cInterruptScope scope;
 		if (onAddressMatch) {

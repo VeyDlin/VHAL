@@ -451,6 +451,34 @@ void TestScriptedSlaveServesStatusAndFrame() {
 }
 
 
+// HasCallbacks is true while any slave callback is installed, so a detach that clears only some of them is seen. The listen flags record
+// whether all five were installed.
+void TestHasCallbacksSeesAnyCallback() {
+	FakeI2cSlavePort slave;
+	SIM_EXPECT(!slave.HasCallbacks());
+
+	SlaveLog log;
+	AttachSlaveLog(slave, log);
+	SIM_EXPECT(slave.HasCallbacks());
+	SIM_EXPECT(slave.SetSlaveListen(true) == ResultStatus::ok);
+	SIM_EXPECT(slave.callbacksAtListenOn);
+
+	slave.SetOnSlaveAddressMatch(nullptr);
+	slave.SetOnSlaveRead(nullptr);
+	slave.SetOnSlaveWrite(nullptr);
+	slave.SetOnSlaveStop(nullptr);
+	SIM_EXPECT(slave.HasCallbacks());
+	SIM_EXPECT(slave.SetSlaveListen(false) == ResultStatus::ok);
+	SIM_EXPECT(!slave.callbacksAtListenOff);
+
+	SIM_EXPECT(slave.SetSlaveListen(true) == ResultStatus::ok);
+	SIM_EXPECT(!slave.callbacksAtListenOn);
+
+	slave.SetOnError(nullptr);
+	SIM_EXPECT(!slave.HasCallbacks());
+}
+
+
 int main() {
 	TestRawWriteReachesTheSlaveInOrder();
 	TestRegisterReadHasARepeatedStart();
@@ -463,5 +491,6 @@ int main() {
 	TestRefusedStart();
 	TestTwoSlavesByAddress();
 	TestScriptedSlaveServesStatusAndFrame();
+	TestHasCallbacksSeesAnyCallback();
 	return SimFinish("TestVubI2cDoubles");
 }
