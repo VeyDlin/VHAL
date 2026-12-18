@@ -96,6 +96,8 @@ inline std::vector<uint32> simWritten;
 inline std::vector<uint32> simCr2Writes;
 inline std::deque<uint8> simRxQueue;
 inline std::vector<uint32> simAckDevices;
+// The number of times PE was cleared. A clear of PE releases SCL and SDA and resets the status bits, so the model clears them too.
+inline uint32 simPeDisableCount = 0;
 inline bool simMasterAuto = false;
 inline uint32 simInitTiming = 0;
 inline uint32 simInitOwnAddress1 = 0;
@@ -124,6 +126,7 @@ inline void SimResetModel() {
 	simCr2Writes.clear();
 	simRxQueue.clear();
 	simAckDevices.clear();
+	simPeDisableCount = 0;
 	simMasterAuto = false;
 	simInitTiming = 0;
 	simInitOwnAddress1 = 0;
@@ -445,8 +448,16 @@ inline void LL_I2C_DisableClockStretching(I2C_TypeDef *i2cx) { i2cx->CR1 |= I2C_
 inline void LL_I2C_EnableAutoEndMode(I2C_TypeDef *i2cx) { i2cx->CR2 = i2cx->CR2 | I2C_CR2_AUTOEND; }
 inline void LL_I2C_DisableAutoEndMode(I2C_TypeDef *i2cx) { i2cx->CR2 = i2cx->CR2 & ~I2C_CR2_AUTOEND; }
 
-inline void LL_I2C_Enable(I2C_TypeDef *i2cx) { i2cx->CR1 |= I2C_CR1_PE; }
-inline void LL_I2C_Disable(I2C_TypeDef *i2cx) { i2cx->CR1 &= ~I2C_CR1_PE; }
+inline void LL_I2C_Enable(I2C_TypeDef *i2cx) {
+	i2cx->CR1 |= I2C_CR1_PE;
+}
+
+
+inline void LL_I2C_Disable(I2C_TypeDef *i2cx) {
+	simPeDisableCount++;
+	i2cx->CR1 &= ~I2C_CR1_PE;
+	i2cx->ISR &= ~(I2C_ISR_TXIS | I2C_ISR_RXNE | I2C_ISR_ADDR | I2C_ISR_NACKF | I2C_ISR_STOPF | I2C_ISR_TC | I2C_ISR_TCR | I2C_ISR_BERR | I2C_ISR_ARLO | I2C_ISR_OVR);
+}
 inline uint32 LL_I2C_IsEnabled(I2C_TypeDef *i2cx) { return (i2cx->CR1 & I2C_CR1_PE) != 0; }
 
 

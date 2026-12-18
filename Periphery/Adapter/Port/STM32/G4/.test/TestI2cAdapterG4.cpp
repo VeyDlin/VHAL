@@ -238,6 +238,30 @@ void TestProbeGivesMatchAndStop() {
 }
 
 
+// Stopping the listen while a hold is in place ends the hold: PE is cleared and set again, which releases the bus and the status
+// bits, so ADDR does not stay set and a later ReleaseSlave does not re-arm the match.
+void TestStopListenDuringHoldReleasesBus() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+	EXPECT(regs.ISR & I2C_ISR_ADDR);
+
+	uint32 disablesBefore = simPeDisableCount;
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT_EQ(simPeDisableCount - disablesBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT((regs.CR1 & I2C_CR1_ADDRIE) == 0);
+}
+
+
 void MasterAt(I2cAdapterG4 &adapter) {
 	I2cAdapterG4::Parameters params;
 	params.speed = I2cAdapterG4::Speed::Standard;
@@ -1180,6 +1204,7 @@ int main() {
 	TestHoldOutsideCallbackIsBusy();
 	TestRepeatedStartOrder();
 	TestProbeGivesMatchAndStop();
+	TestStopListenDuringHoldReleasesBus();
 	TestBlockingWriteWithOneByteRegister();
 	TestBlockingReadWithTwoByteRegisterRepeatsStart();
 	TestWriteLongerThan255UsesReload();

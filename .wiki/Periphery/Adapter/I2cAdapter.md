@@ -99,6 +99,7 @@ A slave can keep the bus stretched after an address match, so the application ca
 
 - `HoldSlave()` is called inside `onSlaveAddressMatch`. The port acknowledges the address, keeps SCL low after the callback returns, and does not go on with the transfer. Outside that callback it returns `busy`. A port that cannot stretch returns `notSupported`.
 - `ReleaseSlave()` is called from a thread. The port runs its address-match step again, so `onSlaveAddressMatch(isRead)` is called a second time for the same match. That call can serve it, and it must not hold again. Outside a held transfer it returns `ok` and does nothing.
+- Stopping the listen while a transfer is held (`SetSlaveListen(false)`) ends the hold. The port clears PE and sets it again, which releases the bus and the status bits, so a later `ReleaseSlave()` returns `ok` and does nothing. A stop without a hold leaves a master transfer alone.
 
 ```cpp
 Bsp::i2c1.onSlaveAddressMatch = [](bool isRead) {

@@ -35,7 +35,8 @@
 //   - onSlaveStop(wasRead) and onSlaveEndTransfer() on every STOP condition.
 //   - HoldSlave() inside onSlaveAddressMatch keeps SCL stretched after the callback: ADDR stays set and ADDRIE is off, so the
 //     interrupt does not run again. ReleaseSlave() turns ADDRIE back on, and the match is served again through a second
-//     onSlaveAddressMatch. Holding needs clock stretching (SupportsSlaveHold() is clockStretching).
+//     onSlaveAddressMatch. Holding needs clock stretching (SupportsSlaveHold() is clockStretching). Stopping the listen ends a
+//     hold: PE is cleared and set again, which releases the bus.
 //   - onError(...) on bus error, arbitration loss and overrun. The listen state stays armed,
 //     so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
 //
@@ -83,10 +84,13 @@ private:
 	static constexpr uint8 MaxDeviceAddress = 0x7F;
 
 	bool slaveTransferIsRead = false;
-	// HoldSlave was called in the address match callback, and the bus stays stretched until ReleaseSlave clears it.
-	bool slaveHoldRequested = false;
-	// True only while onSlaveAddressMatch runs: the one place where HoldSlave is valid.
-	bool slaveInAddressMatch = false;
+	// HoldSlave was called in the address match callback, and the bus stays stretched until ReleaseSlave clears it. The flag is
+	// set in the interrupt and cleared from a thread (ReleaseSlave, StopSlaveListen), so it is volatile and each clear runs in a
+	// critical section.
+	volatile bool slaveHoldRequested = false;
+	// True only while onSlaveAddressMatch runs: the one place where HoldSlave is valid. The interrupt sets and clears it, and
+	// StopSlaveListen clears it too.
+	volatile bool slaveInAddressMatch = false;
 	MasterPhase masterPhase = MasterPhase::Write;
 	bool masterIsRead = false;
 	// A NACK was seen in an asynchronous transfer. The error is reported at the STOP that the controller sends after it.
@@ -221,6 +225,20 @@ public:
 		LL_I2C_DisableIT_STOP(i2cHandle);
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
+
+		// A hold ends with the listen. The flags are read and cleared in a critical section, because the interrupt reads them.
+		System::CriticalSection(true);
+		bool wasHeld = slaveHoldRequested;
+		slaveHoldRequested = false;
+		slaveInAddressMatch = false;
+		System::CriticalSection(false);
+
+		// A held bus is released by clearing PE, which also resets the status bits (LL_I2C_Disable); setting PE again leaves the
+		// peripheral enabled. Only a hold needs this, so a stop without one leaves a master transfer alone.
+		if(wasHeld) {
+			LL_I2C_Disable(i2cHandle);
+			LL_I2C_Enable(i2cHandle);
+		}
 		return ResultStatus::ok;
 	}
 
@@ -249,13 +267,14 @@ public:
 
 
 	virtual ResultStatus ReleaseSlave() override {
-		if(!slaveHoldRequested) {
-			return ResultStatus::ok;
-		}
-
-		slaveHoldRequested = false;
+		// Runs from a thread while the interrupt may read the flag, so the read, the clear and the re-arm are one critical section.
 		// ADDR is still set, so the enabled interrupt fires at once and runs the address-match step again.
-		LL_I2C_EnableIT_ADDR(i2cHandle);
+		System::CriticalSection(true);
+		if(slaveHoldRequested) {
+			slaveHoldRequested = false;
+			LL_I2C_EnableIT_ADDR(i2cHandle);
+		}
+		System::CriticalSection(false);
 		return ResultStatus::ok;
 	}
 
