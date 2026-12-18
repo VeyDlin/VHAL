@@ -59,6 +59,10 @@ public:
 	static constexpr uint32 noPin = 0xFFFFFFFFU;
 
 
+	// Returns the current task, for the owner of a replay (SetCurrentTaskHook).
+	using CurrentTaskFunction = const void *(*)();
+
+
 	// The pins as pin numbers (port * 32 + pin).
 	struct Pins {
 		uint32 scl = noPin;
@@ -147,9 +151,6 @@ public:
 	// The owner of a replay is the task that calls ReleaseSlave. This port has no task scheduler, so by default every call has the same owner
 	// (nullptr), and a stop never waits for a replay. A port with a scheduler sets the hook to return its current task handle. A host test
 	// does not reach the adapter (it needs the MDK), and tests the owner rule through TwisSlaveSequence instead.
-	using CurrentTaskFunction = const void *(*)();
-
-
 	static void SetCurrentTaskHook(CurrentTaskFunction hook) {
 		currentTaskHook = hook;
 	}

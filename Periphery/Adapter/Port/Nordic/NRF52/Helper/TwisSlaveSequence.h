@@ -207,7 +207,8 @@ public:
 			DeliverReceived(receivedCount, sink);
 		}
 
-		if (writeOpen || readOpen) {
+		// A stop inside a Read of the delivery ends the transfer with no Stop or EndTransfer (ruling 34).
+		if (listening && (writeOpen || readOpen)) {
 			sink.Stop(readOpen);
 			sink.EndTransfer();
 		}
@@ -290,8 +291,12 @@ private:
 		}
 
 		if (isRead) {
+			// A stop inside a Write ends the fill there, and nothing is prepared (ruling 34).
 			for (uint8& byte : transmitBuffer) {
 				byte = sink.Write();
+				if (!listening) {
+					return Action::none;
+				}
 			}
 
 			return Action::prepareTransmit;
@@ -306,7 +311,7 @@ private:
 	template<typename Sink>
 	void DeliverReceived(uint32 receivedCount, Sink& sink) {
 		const std::size_t count = receivedCount < receiveBuffer.size() ? static_cast<std::size_t>(receivedCount) : receiveBuffer.size();
-		for (std::size_t index = 0; index < count; index++) {
+		for (std::size_t index = 0; index < count && listening; index++) {
 			sink.Read(receiveBuffer[index]);
 		}
 	}

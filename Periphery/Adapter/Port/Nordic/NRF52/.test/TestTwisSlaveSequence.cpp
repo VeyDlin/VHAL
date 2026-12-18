@@ -39,6 +39,7 @@ struct Event {
 struct RecordingSink {
 	std::vector<Event> events;
 	std::function<void(bool)> onMatch;
+	std::function<void()> onByte;
 	uint8 nextTransmitByte = 0x40;
 
 	void AddressMatch(bool isRead) {
@@ -50,12 +51,18 @@ struct RecordingSink {
 
 	void Read(uint8 data) {
 		events.push_back(Event{ EventKind::read, data });
+		if (onByte) {
+			onByte();
+		}
 	}
 
 	uint8 Write() {
 		const uint8 data = nextTransmitByte;
 		nextTransmitByte++;
 		events.push_back(Event{ EventKind::write, data });
+		if (onByte) {
+			onByte();
+		}
 		return data;
 	}
 
@@ -589,6 +596,46 @@ void TestStopBeforeArmPreparesNothing() {
 	SC_EQ(sequence.Admitted(action) == Sequence::Action::none, true);
 }
 
+
+// A stop inside a Write of the fill ends the fill there: no later Write runs and nothing is prepared (ruling 34).
+void TestStopInsideFillEndsIt() {
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	int byteCount = 0;
+	sink.onByte = [&sequence, &byteCount]() {
+		byteCount++;
+		if (byteCount == 2) {
+			sequence.StopListen();
+		}
+	};
+
+	SC_EQ(sequence.OnReadEvent(0, sink) == Sequence::Action::none, true);
+	SC_EVENTS(sink.events, std::vector<Event>{ readMatch, WriteByte(0x40), WriteByte(0x41) });
+}
+
+
+// A stop inside a Read of the delivery ends it there: no later Read, and no Stop or EndTransfer (ruling 34).
+void TestStopInsideDeliveryEndsIt() {
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::prepareReceive, true);
+	sink.onByte = [&sequence]() {
+		sequence.StopListen();
+	};
+
+	buffers.receive = { 0x11, 0x22, 0x33 };
+	SC_EQ(sequence.OnStoppedEvent(3, sink) == Sequence::Action::none, true);
+	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, ReadByte(0x11) });
+}
+
 }
 
 
@@ -614,6 +661,8 @@ int main() {
 	TestStopBeforeArmPreparesNothing();
 	TestReplayOfAnotherTaskMakesStopWait();
 	TestStopInsideOwnReplayDoesNotWait();
+	TestStopInsideFillEndsIt();
+	TestStopInsideDeliveryEndsIt();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestTwisSlaveSequence: %d failure(s)\n", failureCount);
