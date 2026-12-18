@@ -226,7 +226,8 @@ void TestMarkStuckByAnotherOwnerIsIgnored() {
 }
 
 
-// An abandoned transfer keeps the bus busy until its end, and the end is dropped: the owner that left gets nothing.
+// An abandoned transfer marks the bus stuck while it runs, so the links on it see busy, and the end is dropped: the owner that left gets
+// nothing. The late end frees the bus.
 void TestAbandonedTransferEndIsDropped() {
 	BusRig rig;
 	Owner first;
@@ -234,11 +235,12 @@ void TestAbandonedTransferEndIsDropped() {
 
 	SIM_EXPECT(rig.masterBus.StartRead(&first, &OnCompleted, slaveAddress, 0x01, data.data(), 3U) == ResultStatus::ok);
 	rig.masterBus.Abandon(&first);
+	SIM_EXPECT(rig.masterBus.IsStuck());
 	SIM_EXPECT(rig.masterBus.Busy());
-	SIM_EXPECT(!rig.masterBus.IsStuck());
 
 	rig.bus.Step();
 	SIM_EXPECT(first.completions == 0U);
+	SIM_EXPECT(!rig.masterBus.IsStuck());
 	SIM_EXPECT(!rig.masterBus.Busy());
 }
 

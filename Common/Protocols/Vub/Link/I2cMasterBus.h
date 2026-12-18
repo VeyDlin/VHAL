@@ -22,10 +22,15 @@ namespace Vub {
 //
 // Stuck. A link whose transfer runs past its deadline calls MarkStuck. The claim stays with no owner, so the late result is dropped, every
 // start returns busy, and IsStuck reports it. The end of that transfer frees the bus. An application that has reset the port calls
-// Recovered(), which frees a stuck bus at once; on a bus that is not stuck it does nothing, since the port may still run its transfer.
+// Recovered(), which frees a stuck bus at once (its precondition is below).
 //
-// Abandon is the owner leaving while its transfer runs (a link destroyed in that state). The claim stays until the end comes, and the end
-// is dropped. The bus is not stuck.
+// Abandon is the owner leaving while its transfer runs (a link destroyed in that state). It marks the bus stuck, as MarkStuck does: an
+// abandoned transfer that never ends would otherwise hold every link on the bus busy with no signal. The owner gets nothing, and the end
+// of the transfer frees the bus.
+//
+// Recovered() precondition: the port has no transfer running. Its end has come, or the port was reset (Deinitialization() and
+// SetParameters(), or the port's own reset). If it is broken, Recovered() clears the claim while the port still runs, and that transfer's
+// end then reaches the next owner as its own result. The bus cannot tell the two ends apart.
 //
 // The port keeps the buffer it is given until the end, so the caller keeps it alive until then. While the bus lives, no other code uses the
 // port's asynchronous calls. The bus must outlive the transfers it started: its destructor clears the port's callbacks, so an end that comes
@@ -94,26 +99,14 @@ public:
 
 	// Called by the owner whose transfer ran past its deadline. It has effect only when the owner holds the claim.
 	void MarkStuck(void* owner) {
-		System::CriticalSection(true);
-		if (HoldsClaim(owner)) {
-			claimOwner = nullptr;
-			claimCompletion = nullptr;
-			stuck = true;
-		}
-
-		System::CriticalSection(false);
+		DropOwner(owner);
 	}
 
 
-	// Called by an owner that leaves while its transfer runs. It has effect only when the owner holds the claim.
+	// Called by an owner that leaves while its transfer runs. It has effect only when the owner holds the claim. The bus is stuck after it,
+	// as after MarkStuck (see the header comment).
 	void Abandon(void* owner) {
-		System::CriticalSection(true);
-		if (HoldsClaim(owner)) {
-			claimOwner = nullptr;
-			claimCompletion = nullptr;
-		}
-
-		System::CriticalSection(false);
+		DropOwner(owner);
 	}
 
 
@@ -128,7 +121,9 @@ public:
 	}
 
 
-	// Frees a stuck bus, after the application has reset the port. On a bus that is not stuck it does nothing.
+	// Frees a stuck bus. Precondition: the port has no transfer running, because its end came or the port was reset (Deinitialization() and
+	// SetParameters(), or the port's own reset). If that is not so, a stale end can reach the next owner. On a bus that is not stuck it does
+	// nothing.
 	void Recovered() {
 		System::CriticalSection(true);
 		if (stuck) {
@@ -184,6 +179,19 @@ private:
 		if (owner != nullptr && completion != nullptr) {
 			completion(owner, error);
 		}
+	}
+
+
+	// Takes the owner off the claim and marks the bus stuck, when owner holds it. Shared by MarkStuck and Abandon.
+	void DropOwner(void* owner) {
+		System::CriticalSection(true);
+		if (HoldsClaim(owner)) {
+			claimOwner = nullptr;
+			claimCompletion = nullptr;
+			stuck = true;
+		}
+
+		System::CriticalSection(false);
 	}
 
 
