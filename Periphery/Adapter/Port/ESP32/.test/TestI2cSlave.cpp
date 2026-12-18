@@ -608,6 +608,8 @@ void TestStopFromOtherTaskWaitsForReplay() {
 		if (sleepCalls == 3) {
 			releaseReplay = true;
 		}
+		// The port sleeps here, so the replay's thread gets the section.
+		std::this_thread::yield();
 		return true;
 	};
 	freertosCurrentTask = &otherTask;
@@ -771,6 +773,7 @@ void TestStopWaitsAgainForReplayClaimedDuringWait() {
 		if (sleepCalls == 2) {
 			releaseReplay = true;
 		}
+		std::this_thread::yield();
 		return true;
 	};
 	freertosCurrentTask = &otherTask;

@@ -1,8 +1,8 @@
 #pragma once
 // Desktop stand-in for the VHAL umbrella header, for the adapter base class host tests. The real System declaration is kept,
-// so the shared headers compile unchanged. Only the System functions the tests reach are defined here. There are no interrupts
-// on the PC, so a critical section protects nothing by itself, but the shim keeps the depth and counts the enters.
-// A leave at depth 0 has no matching enter on any port, so it aborts.
+// so the shared headers compile unchanged. Only the System functions the tests reach are defined here. A critical section is a
+// recursive lock, so a test that runs the adapter on two threads gets the exclusion the port's section gives; the shim also keeps
+// the depth and counts the enters. A leave on a thread that holds no section has no matching enter on any port, so it aborts.
 // The tick is System::tickLow, which GetTick32 reads inline as it does on a port. A test that needs time passing runs a thread
 // that advances it once per millisecond, as SysTick would. The RTOS delay handle is defined here because System.cpp is not linked.
 #include <System/System.h>
@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <mutex>
 
 
 inline volatile uint32 System::tickLow = 0;
@@ -50,9 +51,17 @@ inline uint32 simCriticalEnters = 0;
 // to look at the state a section protects while the section is open. Empty by default.
 inline std::function<void(bool isEnable)> simCriticalHook;
 
+// The lock behind the sections. It is recursive because the sections nest.
+inline std::recursive_mutex simCriticalLock;
+
+// The sections the calling thread holds open.
+inline thread_local int simCriticalThreadDepth = 0;
+
 
 inline void System::CriticalSection(bool isEnable) {
 	if (isEnable) {
+		simCriticalLock.lock();
+		simCriticalThreadDepth++;
 		simCriticalDepth++;
 		simCriticalEnters++;
 		if (simCriticalHook) {
@@ -61,7 +70,7 @@ inline void System::CriticalSection(bool isEnable) {
 		return;
 	}
 
-	if (simCriticalDepth == 0) {
+	if (simCriticalThreadDepth == 0) {
 		System::Abort("critical section left without a matching entry", __FILE__, __LINE__);
 	}
 
@@ -70,6 +79,8 @@ inline void System::CriticalSection(bool isEnable) {
 	}
 
 	simCriticalDepth--;
+	simCriticalThreadDepth--;
+	simCriticalLock.unlock();
 }
 
 
