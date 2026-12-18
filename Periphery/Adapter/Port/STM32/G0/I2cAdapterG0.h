@@ -82,6 +82,8 @@ private:
 
 	static constexpr uint32 MaxChunkBytes = 255;
 	static constexpr uint8 MaxDeviceAddress = 0x7F;
+	// The PE read-back of StopSlaveListen gives up after this many reads, when PE still reads set.
+	static constexpr uint8 MaxPeReadBacks = 8;
 
 	bool slaveTransferIsRead = false;
 	// HoldSlave was called in the address match callback, and the bus stays stretched until ReleaseSlave clears it. The flag is
@@ -233,11 +235,23 @@ public:
 		slaveInAddressMatch = false;
 		System::CriticalSection(false);
 
-		// A held bus is released by clearing PE: the LL_I2C_Disable note in stm32g0xx_ll_i2c.h says PE = 0 releases SCL and SDA and
-		// resets the status bits. The same note asks PE to stay low for at least 3 APB clock cycles, and this toggle does not wait
-		// for them. Only a hold needs this, so a stop without one leaves a master transfer alone.
+		// Only a hold needs the PE reset, so a stop without one leaves a master transfer alone. The reset is ST's software-reset
+		// sequence: clear PE, read it back until it reads 0, then set PE. The LL_I2C_Disable note in stm32g0xx_ll_i2c.h says PE = 0
+		// releases SCL and SDA and resets the status bits, and that PE must stay low for at least 3 APB clock cycles. The read-back
+		// covers that minimum. On the chip one read is enough; the bound only stops a broken peripheral from hanging the call.
 		if(wasHeld) {
 			LL_I2C_Disable(i2cHandle);
+
+			bool peCleared = false;
+			uint8 readBacks = 0;
+			while(!peCleared && readBacks < MaxPeReadBacks) {
+				readBacks++;
+				peCleared = !LL_I2C_IsEnabled(i2cHandle);
+			}
+
+			if(!peCleared) {
+				return ResultStatus::error;
+			}
 			LL_I2C_Enable(i2cHandle);
 		}
 		return ResultStatus::ok;

@@ -483,6 +483,55 @@ void TestReleaseWithoutHoldDoesNothing() {
 }
 
 
+// LL_I2C_Init ends by enabling the peripheral (stm32g0xx_ll_i2c.c, LL_I2C_Init, "Enable the selected I2Cx Peripheral"), so a
+// configured adapter has PE set.
+void TestInitEnablesPeAsLlInitDoes() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	ListenAt(adapter, 0x50);
+
+	EXPECT(regs.CR1 & I2C_CR1_PE);
+}
+
+
+// The PE reset reads PE back after the clear and sets it only once the read shows 0. On the chip one read is enough.
+void TestStopListenReadsPeBackBeforeSetting() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	uint32 readBacksBefore = simPeReadBacks;
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT_EQ(simPeReadBacks - readBacksBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
+}
+
+
+// A PE that stays set after the clear must not hang the stop: the read-back is bounded, and the stop reports error.
+void TestStopListenWithStuckPeIsBounded() {
+	ResetCase();
+	I2cAdapterG0 adapter(&regs, 16000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	simPeStuck = true;
+	uint32 readBacksBefore = simPeReadBacks;
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::error);
+	EXPECT_EQ(simPeReadBacks - readBacksBefore, 8);
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT((regs.CR1 & I2C_CR1_ADDRIE) == 0);
+}
+
+
 void MasterAt(I2cAdapterG0 &adapter) {
 	I2cAdapterG0::Parameters params;
 	params.speed = I2cAdapterG0::Speed::Standard;
@@ -802,6 +851,9 @@ int main() {
 	TestStopListenWithoutHoldLeavesPe();
 	TestHoldWithoutStretchingIsNotSupported();
 	TestReleaseWithoutHoldDoesNothing();
+	TestInitEnablesPeAsLlInitDoes();
+	TestStopListenReadsPeBackBeforeSetting();
+	TestStopListenWithStuckPeIsBounded();
 	TestTimingMeetsBusLimitsAcrossClocks();
 	TestEightMegahertzIsComputed();
 	TestFastPlusIsNotSupported();
