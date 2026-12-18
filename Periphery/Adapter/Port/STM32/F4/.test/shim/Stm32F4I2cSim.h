@@ -9,6 +9,7 @@
 #include <SimTick.h>
 #include <Stm32F4ErrorStatusSim.h>
 #include <deque>
+#include <functional>
 #include <vector>
 
 
@@ -94,6 +95,11 @@ inline uint32 simAddressClearCount = 0;
 inline int simLastEvtEnableDepth = -1;
 
 
+// Runs inside the reset pulse, after the software reset is set and before the listen enables are cleared. A test raises a match here to
+// model an interrupt that arrives while the reset starts.
+inline std::function<void()> simOnReset;
+
+
 inline void SimResetModel() {
 	simWritten.clear();
 	simRxQueue.clear();
@@ -106,6 +112,7 @@ inline void SimResetModel() {
 	simStopLeavesBusy = false;
 	simSr1AddrSeen = false;
 	simAddressClearCount = 0;
+	simOnReset = nullptr;
 	simLastEvtEnableDepth = -1;
 }
 
@@ -303,6 +310,9 @@ inline uint32 simResetCount = 0;
 // drops the listen, not a claim of the reference manual: without it a test that the listen is armed again would pass without re-arming.
 inline void LL_I2C_EnableReset(I2C_TypeDef *i2cx) {
 	i2cx->CR1 |= I2C_CR1_SWRST;
+	if (simOnReset) {
+		simOnReset();
+	}
 	i2cx->CR1 &= ~I2C_CR1_ACK;
 	i2cx->CR2 &= ~(I2C_CR2_ITERREN | I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN);
 	simResetCount++;

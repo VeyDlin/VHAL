@@ -128,7 +128,8 @@ public:
 
 	// Pulses the software reset (CR1 SWRST) and programs the parameters again. The workaround for a misplaced STOP that stops a
 	// START from being generated (ES096 2.8.4): the application calls it after the MisplacedStartStop error. It refuses while a
-	// transfer is running, and it is not called from an interrupt.
+	// master transfer is running, and inside onSlaveAddressMatch. In slave mode no transfer is busy, so a reset cuts a transfer in flight
+	// with no callbacks, and an armed listen is re-armed. It is not called from an interrupt.
 	ResultStatus ResetPeripheral() {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
@@ -196,6 +197,7 @@ public:
 		slaveInAddressMatch = false;
 		slaveAddressReplayPending = false;
 		slaveListenStoppedInCallback = false;
+		slaveEntryIsRead = false;
 		slaveListening = false;
 
 		if(LL_I2C_DeInit(i2cHandle) != static_cast<uint32>(ErrorStatus::SUCCESS)) {
@@ -289,15 +291,26 @@ public:
 
 
 
-	// The clock and the pins are set up only while the bus is idle, so a transfer keeps the settings it started with. A held or
-	// replay-pending slave is not idle, so the settings wait until it is released. A slave without clock stretching is refused
-	// before the parameters are stored, so the port keeps the configuration it runs (ES096 2.8.6).
+	// The clock and the pins are set up only while the bus is idle, so a transfer keeps the settings it started with. An armed
+	// listen, a held slave and a slave with a pending replay are not idle, so the settings wait until the listen is stopped and
+	// the hold is released. A slave without clock stretching and FastPlus are refused before the parameters are stored, so the port
+	// keeps the configuration it runs (ES096 2.8.6).
 	virtual ResultStatus SetParameters(Parameters val) override {
 		if (val.mode == Mode::Slave && !val.clockStretching) {
 			return ResultStatus::notSupported;
 		}
 
-		if (state == ResultStatus::busy || slaveHoldRequested || slaveAddressReplayPending) {
+		// FastPlus is refused before the parameters are stored, so a refused value leaves the port running the parameters it had.
+		if (val.speed == Speed::FastPlus) {
+			return ResultStatus::notSupported;
+		}
+
+		// The flags are read in one critical section, because the interrupt and ReleaseSlave change them. An armed listen counts as busy:
+		// its interrupts stay on, so the clock and the pins cannot change under it.
+		System::CriticalSection(true);
+		bool refused = state == ResultStatus::busy || slaveListening || slaveHoldRequested || slaveAddressReplayPending;
+		System::CriticalSection(false);
+		if (refused) {
 			return ResultStatus::busy;
 		}
 
@@ -337,11 +350,16 @@ public:
 
 	// Ends the listen. A held address, or one that ReleaseSlave released and no interrupt has served yet, is cleared with the SR1 then
 	// SR2 sequence (LL_I2C_ClearFlag_ADDR), so SCL is not left stretched. ST's HAL_I2C_DisableListen_IT (stm32f1xx_hal_i2c.c) only clears
-	// ACK and disables the EVT and ERR interrupts, and it leaves a pending ADDR alone. Without a held address this clears nothing, so a
-	// master transfer in flight is not touched.
+	// ACK and disables the EVT and ERR interrupts, and it leaves a pending ADDR alone. A port that is not listening is not touched at all.
 	virtual ResultStatus StopSlaveListen() override {
 		if (peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		// A port that is not listening is left alone, so a master transfer in flight keeps its registers. A listening port runs no master
+		// transfer, since SlaveOwnsPort refuses one.
+		if (!slaveListening) {
+			return ResultStatus::ok;
 		}
 
 		// The flags are read and cleared in a critical section, because the interrupt and ReleaseSlave use them. A stop inside the address
@@ -819,7 +837,11 @@ private:
 	// Ends a hold or a pending replay with no replay, as SlaveAbortTransfer does: a held ADDR is cleared with the SR1 then SR2 sequence,
 	// so SCL is released, and the match is dropped. Returns whether the listen was armed, so the caller can arm it again afterwards.
 	bool SuspendSlaveListenForReset() {
+		// The event and error interrupts go off first, in the same section that clears the hold. A match that the interrupt raises after
+		// this point then latches no hold, and the reset clears the enables anyway.
 		System::CriticalSection(true);
+		LL_I2C_DisableIT_EVT(i2cHandle);
+		LL_I2C_DisableIT_ERR(i2cHandle);
 		bool addressHeld = slaveHoldRequested || slaveAddressReplayPending;
 		slaveHoldRequested = false;
 		slaveAddressReplayPending = false;
