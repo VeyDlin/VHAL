@@ -59,7 +59,7 @@ struct Parameters {
 | `SetSlaveListen(bool mode)` | `ResultStatus` | Enable/disable slave listen mode. `SetSlaveLiisten` is deprecated and forwards to it |
 | `SupportsSlaveHold()` | `bool` | `true` when the port can hold the bus after an address match (see [Slave Hold](#slave-hold)) |
 | `HoldSlave()` | `ResultStatus` | Holds the bus after an address match. Valid only inside `onSlaveAddressMatch`; `busy` elsewhere on a port that can hold, and `notSupported` on a port with no hold, inside the callback and outside it |
-| `ReleaseSlave()` | `ResultStatus` | Lets a held transfer go on, from a thread. `ok` and no effect when nothing is held, on a port in slave mode; `notSupported` on a port without slave mode |
+| `ReleaseSlave()` | `ResultStatus` | Lets a held transfer go on, from a thread. `ok` and no effect when nothing is held, on an adapter that implements slave mode; `notSupported` on an adapter with no slave mode at all |
 | `CheckDevice(uint8 addr, uint16 repeat = 1)` | `ResultStatus` | Ping a device address |
 | `CheckDeviceAsync(uint8 addr, uint16 repeat = 1)` | `ResultStatus` | Async device check |
 | `Scan(uint8* list, uint8 size)` | `Result<uint8>` | Scan bus, returns number of found devices |
@@ -102,7 +102,7 @@ Every port must meet these rules. They cover the listen, the errors, the master 
 - `StopSlaveListen` (`SetSlaveListen(false)`): after it returns, no slave callback is called. A transfer it cuts (open, held or deferred) gets no `onSlaveStop` and no `onSlaveEndTransfer`. On a port that is not listening it touches nothing and returns `ok`. The one exception is a port with a late read end (the ESP32 port, see below): it reports a read end that is already pending inside `StopSlaveListen`, before the call returns.
 - `onError` ends the current transfer, and no `onSlaveStop` or `onSlaveEndTransfer` follows for it.
 - A port with no read-end event (the ESP32 port) reports a read's `onSlaveStop(true)` and `onSlaveEndTransfer()` at the next slave event, or inside `StopSlaveListen`.
-- A port with no hold returns `notSupported` from `HoldSlave()`, inside the callback and outside it. `ReleaseSlave()` returns `ok` when nothing is held on a port in slave mode, and `notSupported` on a port without slave mode.
+- A port with no hold returns `notSupported` from `HoldSlave()`, inside the callback and outside it. `ReleaseSlave()` returns `ok` when nothing is held on an adapter that implements slave mode, whatever its current mode, and `notSupported` on an adapter with no slave mode at all.
 
 ## Slave Hold
 
@@ -110,7 +110,7 @@ A slave can keep the bus stretched after an address match, so the application ca
 
 - `HoldSlave()` is called inside `onSlaveAddressMatch`. The port acknowledges the address, keeps SCL low after the callback returns, and does not go on with the transfer. On the ESP32 port this holds only for a read: a held write is delivered at `ReleaseSlave()`, and the bus is not held. Outside that callback it returns `busy` on a port that can hold. A port with no hold returns `notSupported`, inside the callback and outside it.
 - `ReleaseSlave()` is called from a thread. The port runs its address-match step again, so `onSlaveAddressMatch(isRead)` is called a second time for the same match. That call can serve it, or hold again: a second hold is replayed the same way, by the next `ReleaseSlave()`. Outside a held transfer it returns `ok` and does nothing.
-- Stopping the listen (`SetSlaveListen(false)`) ends a hold, and on the STM32 ports every stop in slave mode resets PE by the adapter's own sequence (clear, read back until 0, set). PE = 0 releases the bus, clears the pending STOPF and RXNE, and resets the status bits. The read-back is the adapter's, not ST's: STM32Cube's `LL_I2C_Init` has no read-back, it is a Disable, a set and an Enable. A read of 0 shows that the bit has cleared; the 3-cycle minimum the LL note asks for (`stm32g0xx_ll_i2c.h:438`, `stm32g4xx_ll_i2c.h:438`) is not measured. A later `ReleaseSlave()` returns `ok` and does nothing. A stop without a hold leaves a master transfer alone.
+- Stopping the listen (`SetSlaveListen(false)`) ends a hold, and on the G0 and G4 ports every stop in slave mode resets PE by the adapter's own sequence (clear, read back until 0, set). PE = 0 releases the bus, clears the pending STOPF and RXNE, and resets the status bits. The read-back is the adapter's, not ST's: STM32Cube's `LL_I2C_Init` has no read-back, it is a Disable, a set and an Enable. A read of 0 shows that the bit has cleared; the 3-cycle minimum the LL note asks for (`stm32g0xx_ll_i2c.h:438`, `stm32g4xx_ll_i2c.h:438`) is not measured. A later `ReleaseSlave()` returns `ok` and does nothing. A stop on a port that is not listening touches nothing.
 
 ```cpp
 volatile bool replyIsReady = false; // Shared with the callback: set from a thread, read in the interrupt

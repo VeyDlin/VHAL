@@ -217,9 +217,9 @@ public:
 
 
 	// Called from a thread. Lets a held transfer go on: the port runs its address-match step again, so onSlaveAddressMatch is called
-	// a second time for the same match, and that call can serve it. Outside a held transfer it returns ok and does nothing. A port in
-	// slave mode returns ok when nothing is held; a port without slave mode returns notSupported (ruling 40). The base class returns
-	// notSupported.
+	// a second time for the same match, and that call can serve it. Outside a held transfer it returns ok and does nothing, on every
+	// adapter that implements slave mode, whatever its current mode. This base version, used by an adapter with no slave mode at all,
+	// returns notSupported.
 	virtual ResultStatus ReleaseSlave() {
 		return ResultStatus::notSupported;
 	}
