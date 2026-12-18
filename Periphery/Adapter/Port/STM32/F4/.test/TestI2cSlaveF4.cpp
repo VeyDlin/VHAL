@@ -627,6 +627,87 @@ void TestMasterModeUnchanged() {
 }
 
 
+// The master's asynchronous read after a slave session that was stopped: the register address, the repeated START, then two bytes.
+// The slave's ACK, interrupt enables and clock stretching must not get in the way of the master's own setup.
+void TestMasterReadAfterSlaveSession() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	WireCallbacks(adapter);
+	adapter.onComplete = []() {
+		completeCount++;
+	};
+	ListenAt(adapter, 0x50);
+
+	Match(adapter, true);
+	Interrupt(adapter, I2C_SR1_TXE);
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+
+	I2cAdapterF4::Parameters masterParameters;
+	masterParameters.speed = I2cAdapterF4::Speed::Standard;
+	masterParameters.mode = I2cAdapterF4::Mode::Master;
+	EXPECT(adapter.SetParameters(masterParameters) == ResultStatus::ok);
+
+	uint8 out[2] = { 0, 0 };
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0x10, 1, out, 2) == ResultStatus::ok);
+
+	Interrupt(adapter, I2C_SR1_SB);
+	EXPECT_EQ(LastWritten(), 0xA0);
+
+	Interrupt(adapter, I2C_SR1_ADDR);
+	Interrupt(adapter, I2C_SR1_TXE);
+	EXPECT_EQ(LastWritten(), 0x10);
+
+	// The register byte has left the shift register: a repeated START sends the device address for read.
+	Interrupt(adapter, I2C_SR1_BTF);
+	EXPECT_EQ(simStartCount, 2);
+
+	Interrupt(adapter, I2C_SR1_SB);
+	EXPECT_EQ(LastWritten(), 0xA1);
+
+	Interrupt(adapter, I2C_SR1_ADDR);
+	simRxQueue = { 0x11, 0x22 };
+	Interrupt(adapter, I2C_SR1_BTF);
+	EXPECT(out[0] == 0x11 && out[1] == 0x22);
+	EXPECT_EQ(completeCount, 1);
+	EXPECT(adapter.Await() == ResultStatus::ok);
+}
+
+
+// A listen stopped inside its own address-match callback leaves nothing armed. The stop clears the match's ADDR and disables the
+// interrupts, and the port returns from the match without enabling anything. So the buffer interrupt stays off after the listen is
+// armed again, until the next match's callback has returned.
+void TestStopListenInsideCallbackLeavesNothingArmed() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	ResultStatus stopResult = ResultStatus::notSupported;
+	adapter.onSlaveAddressMatch = [&adapter, &stopResult](bool isRead) {
+		addressMatches.push_back(isRead);
+		if (addressMatches.size() == 1) {
+			stopResult = adapter.SetSlaveListen(false);
+		}
+	};
+	ListenAt(adapter, 0x50);
+
+	Match(adapter, false);
+	EXPECT(stopResult == ResultStatus::ok);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT((regs.CR2 & (I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN | I2C_CR2_ITERREN)) == 0);
+	EXPECT((regs.CR1 & I2C_CR1_ACK) == 0);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+	EXPECT_EQ(simAddressClearCount, 1);
+
+	// Arming the listen again enables the event interrupt only: the buffer interrupt waits for the next match's callback.
+	EXPECT(adapter.SetSlaveListen(true) == ResultStatus::ok);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+	EXPECT((regs.CR2 & I2C_CR2_ITBUFEN) == 0);
+
+	Match(adapter, false);
+	EXPECT_EQ(addressMatches.size(), 2);
+	EXPECT(regs.CR2 & I2C_CR2_ITBUFEN);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+}
+
+
 }
 
 
@@ -655,6 +736,8 @@ int main() {
 	TestSetParametersRefusedDuringHold();
 	TestDeinitializationReleasesHeldAddress();
 	TestMasterModeUnchanged();
+	TestMasterReadAfterSlaveSession();
+	TestStopListenInsideCallbackLeavesNothingArmed();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

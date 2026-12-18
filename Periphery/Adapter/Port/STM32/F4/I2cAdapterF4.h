@@ -56,6 +56,9 @@ private:
 	volatile bool slaveInAddressMatch = false;
 	// ReleaseSlave set this: the next event runs the address match again for the held ADDR, with the direction of the first match.
 	volatile bool slaveAddressReplayPending = false;
+	// StopSlaveListen ran inside onSlaveAddressMatch. It has already cleared ADDR and disabled the interrupts, so SlaveAddressMatch
+	// must enable nothing when the callback returns. Written by the stop, consumed by the match.
+	volatile bool slaveListenStoppedInCallback = false;
 
 
 
@@ -220,6 +223,7 @@ public:
 		slaveHoldRequested = false;
 		slaveInAddressMatch = false;
 		slaveAddressReplayPending = false;
+		slaveListenStoppedInCallback = false;
 
 		if(LL_I2C_DeInit(i2cHandle) != static_cast<uint32>(ErrorStatus::SUCCESS)) {
 			return ResultStatus::error;
@@ -258,12 +262,16 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		// The hold flags are read and cleared in a critical section, because the interrupt and ReleaseSlave use them.
+		// The flags are read and cleared in a critical section, because the interrupt and ReleaseSlave use them. A stop inside the address
+		// match callback counts as held: the match is still open, so its ADDR is cleared here, and SlaveAddressMatch then returns
+		// without enabling anything.
 		System::CriticalSection(true);
-		bool addressHeld = slaveHoldRequested || slaveAddressReplayPending;
+		bool inAddressMatch = slaveInAddressMatch;
+		bool addressHeld = slaveHoldRequested || slaveAddressReplayPending || inAddressMatch;
 		slaveHoldRequested = false;
 		slaveInAddressMatch = false;
 		slaveAddressReplayPending = false;
+		slaveListenStoppedInCallback = inAddressMatch;
 		System::CriticalSection(false);
 
 		if (addressHeld) {
@@ -746,6 +754,11 @@ private:
 		CallSlaveAddressMatch(isRead);
 		slaveInAddressMatch = false;
 
+		if (slaveListenStoppedInCallback) {
+			slaveListenStoppedInCallback = false;
+			return;
+		}
+
 		if (slaveHoldRequested) {
 			LL_I2C_DisableIT_EVT(i2cHandle);
 			LL_I2C_DisableIT_BUF(i2cHandle);
@@ -775,8 +788,11 @@ private:
 
 
 
-	// The master's NACK after its last byte raises AF. For a read that is the normal end: AF is cleared, the dummy byte ST's I2C_Flush_DR
-	// writes clears a pending TXE, and Stop(true) and EndTransfer run without an error. A receive only clears AF.
+	// The master's NACK after its last byte raises AF, which ends a read normally, with no error. Taken from ST's I2C_Slave_AF
+	// (stm32f4xx_hal_i2c.c): AF is cleared, and a pending TXE is cleared by a dummy write to DR (I2C_Flush_DR). Then Stop(true) and
+	// EndTransfer run. ST's I2C_Slave_AF also disables EVT, BUF and ERR and clears ACK, which ends its listen. This port does not: it
+	// disables only BUF, the transfer's data source, and keeps ACK, EVT and ERR on, so the next transaction is served without a re-arm.
+	// A receive only clears AF.
 	inline void SlaveAcknowledgeFailure() {
 		LL_I2C_ClearFlag_AF(i2cHandle);
 
