@@ -1,10 +1,13 @@
 #include <VHAL.h>
 #include <driver/i2c_slave.h>
+#include <freertos/task.h>
 #include <hal/i2c_ll.h>
 #include <Adapter/Port/ESP32/Common/I2cAdapterESP.h>
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Host tests for slave mode on the ESP32 I2C adapter, against the version 2 driver model in shim/driver/i2c_slave.h and the LL model
@@ -18,7 +21,17 @@ namespace {
 
 
 // What the address-match callback does at each match, in the order the matches come. Pass lets the transfer go on.
-enum class MatchAction { Pass, Hold, Stop, RaiseRead };
+enum class MatchAction { Pass, Hold, Stop, RaiseRead, BlockReplay };
+
+
+// The task that owns a replay, and another task that stops the listen during it. The shim's task handles are only addresses.
+char replayOwnerTask = 0;
+char otherTask = 0;
+
+
+// The replay thread waits in its callback until the test releases it, so the test can start a stop while the replay runs.
+std::atomic<bool> replayInCallback{ false };
+std::atomic<bool> releaseReplay{ false };
 
 
 // The FIFO length the adapter fills (SOC_I2C_FIFO_LEN), and the largest write it can hold while a write is deferred (the adapter's
@@ -36,6 +49,7 @@ ResultStatus holdStatus = ResultStatus::notSupported;
 std::size_t fillCalls = 0;
 uint8 nextFillByte = 0x10;
 bool stopOnFill = false;
+int yieldCalls = 0;
 
 
 void ExpectTrue(bool condition, const char *expression, int line) {
@@ -94,6 +108,11 @@ void ResetStub() {
 	nextFillByte = 0x10;
 	stopOnFill = false;
 	slave = nullptr;
+	yieldCalls = 0;
+	freertosCurrentTask = nullptr;
+	freertosYieldHook = nullptr;
+	replayInCallback = false;
+	releaseReplay = false;
 }
 
 
@@ -124,6 +143,13 @@ void OnAddressMatch(bool isRead) {
 	if (action == MatchAction::RaiseRead) {
 		// A read arrives while the thread is in the replay: the interrupt runs inside this callback.
 		I2cSlaveStubRaiseRequest();
+	}
+	if (action == MatchAction::BlockReplay) {
+		// The replay is in its callback. It stays here until the test releases it, while another task stops the listen.
+		replayInCallback = true;
+		while (!releaseReplay) {
+			std::this_thread::yield();
+		}
 	}
 }
 
@@ -340,7 +366,8 @@ void TestSecondWriteWhileDeferredIsDropped() {
 }
 
 
-// A write longer than the deferred buffer cannot be held. It ends with the error, and the transfer is closed with no bytes.
+// A write longer than the deferred buffer cannot be held. It ends with the error, and the transfer is ended with no Stop and no EndTransfer
+// (ruling 35).
 void TestOversizeHeldWriteIsDropped() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
@@ -350,9 +377,25 @@ void TestOversizeHeldWriteIsDropped() {
 
 	I2cSlaveStubRaiseReceive(oversize, false);
 
-	ExpectLog({"match:w", "error:OverUnderRun", "stop:w", "end"}, __LINE__);
+	ExpectLog({"match:w", "error:OverUnderRun"}, __LINE__);
 	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
-	ExpectLog({"match:w", "error:OverUnderRun", "stop:w", "end"}, __LINE__);
+	ExpectLog({"match:w", "error:OverUnderRun"}, __LINE__);
+}
+
+
+// An oversize write followed by a repeated START read: the error comes with no Stop between the write's match and the read's match.
+void TestOversizeWriteThenRepeatedStartReadHasNoStop() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::Pass};
+	std::vector<uint8> oversize(deferredCapacity + 1, 0x55);
+
+	I2cSlaveStubRaiseRepeatedStart(oversize);
+
+	ExpectLog({"match:w", "error:OverUnderRun", "match:r"}, __LINE__);
+	I2C_TRUE(fillCalls == fifoLength);
+	I2C_TRUE(!i2cHardwareStub.stretched);
 }
 
 
@@ -483,8 +526,9 @@ void TestStopInsideFillKeepsDeviceAndEmptyFifo() {
 }
 
 
-// A stop while a write is deferred discards it, and the write still gets its end: Stop(false) and EndTransfer after its address match.
-void TestStopDuringHeldWriteEndsIt() {
+// A stop while a write is deferred discards it with no Stop and no EndTransfer (ruling 34): the write's match was reported, and nothing
+// after the stop is called.
+void TestStopDuringHeldWriteDropsItSilently() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
 	StartSlave(adapter);
@@ -492,15 +536,15 @@ void TestStopDuringHeldWriteEndsIt() {
 
 	I2cSlaveStubRaiseReceive({0xF1}, false);
 	I2C_TRUE(adapter.SetSlaveListen(false) == ResultStatus::ok);
-	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+	ExpectLog({"match:w"}, __LINE__);
 
 	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
-	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+	ExpectLog({"match:w"}, __LINE__);
 }
 
 
-// A stop inside the write's own address match: the bytes are not delivered, and the write still gets its Stop(false) and EndTransfer.
-void TestStopInsideWriteMatchEndsIt() {
+// A stop inside the write's own address match: the bytes are not delivered, and no Stop or EndTransfer follows (ruling 34).
+void TestStopInsideWriteMatchDropsItSilently() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
 	StartSlave(adapter);
@@ -508,9 +552,117 @@ void TestStopInsideWriteMatchEndsIt() {
 
 	I2cSlaveStubRaiseReceive({0xF2, 0xF3}, false);
 
-	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+	ExpectLog({"match:w"}, __LINE__);
 	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
-	ExpectLog({"match:w", "stop:w", "end"}, __LINE__);
+	ExpectLog({"match:w"}, __LINE__);
+}
+
+
+// SetParameters is refused with busy while the listen is on, and while a hold is pending (ruling 36). The parameters change after the stop.
+void TestSetParametersRefusedWhileListening() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cAdapterESP::Parameters parameters;
+	parameters.mode = I2cAdapterESP::Mode::Slave;
+	parameters.slaveAddress = 0x43;
+	I2C_TRUE(adapter.SetParameters(parameters) == ResultStatus::busy);
+
+	matchPlan = {MatchAction::Hold};
+	I2cSlaveStubRaiseRequest();
+	I2C_TRUE(adapter.SetParameters(parameters) == ResultStatus::busy);
+	ExpectLog({"match:r"}, __LINE__);
+
+	I2C_TRUE(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	I2C_TRUE(adapter.SetParameters(parameters) == ResultStatus::ok);
+}
+
+
+// A stop from another task waits until the replay of the owner task has ended. The replay runs on a thread that is the owner, and its
+// callback is held by the test. The stop yields while it waits, and the test releases the replay at the third yield. The replay then
+// serves the held read, since the listen is still on, and the stop reports that read's end and deletes the device after it.
+void TestStopFromOtherTaskWaitsForReplay() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::BlockReplay};
+	I2cSlaveStubRaiseRequest();
+	ClearCalls();
+
+	std::thread replayThread([&adapter]() {
+		freertosCurrentTask = &replayOwnerTask;
+		adapter.ReleaseSlave();
+	});
+	while (!replayInCallback) {
+		std::this_thread::yield();
+	}
+
+	freertosYieldHook = []() {
+		yieldCalls++;
+		if (yieldCalls == 3) {
+			releaseReplay = true;
+		}
+	};
+	freertosCurrentTask = &otherTask;
+	I2C_TRUE(adapter.SetSlaveListen(false) == ResultStatus::ok);
+
+	// If the stop did not wait, the replay is still held here, so it is released before the join.
+	releaseReplay = true;
+	replayThread.join();
+	freertosYieldHook = nullptr;
+	freertosCurrentTask = nullptr;
+
+	// The stop yields at least until the release at the third yield, and it may yield again while the replay finishes.
+	I2C_TRUE(yieldCalls >= 3);
+	ExpectLog({"match:r", "match:r", "stop:r", "end"}, __LINE__);
+	I2C_TRUE(CallsContain("i2c_del_slave_device"));
+}
+
+
+// A stop from inside the replay's own callback does not wait for the replay, which is the same task, and the held read is released.
+void TestStopFromOwnReplayDoesNotWait() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+	matchPlan = {MatchAction::Hold, MatchAction::Stop};
+	I2cSlaveStubRaiseRequest();
+	ClearCalls();
+
+	freertosCurrentTask = &replayOwnerTask;
+	freertosYieldHook = []() {
+		yieldCalls++;
+	};
+	I2C_TRUE(adapter.ReleaseSlave() == ResultStatus::ok);
+
+	I2C_TRUE(yieldCalls == 0);
+	ExpectLog({"match:r", "match:r"}, __LINE__);
+	ExpectCalls({"i2c_ll_txfifo_rst", "i2c_ll_slave_clear_stretch"}, __LINE__);
+	I2C_TRUE(!i2cHardwareStub.stretched);
+	I2C_TRUE(!CallsContain("i2c_del_slave_device"));
+	freertosYieldHook = nullptr;
+	freertosCurrentTask = nullptr;
+}
+
+
+// A read end that was served and not yet reported is reported by the stop, before it returns, once. A listen that starts again reports
+// nothing more for that read.
+void TestStopReportsPendingReadEnd() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartSlave(adapter);
+
+	I2cSlaveStubRaiseRequest();
+	ExpectLog({"match:r"}, __LINE__);
+	ClearCalls();
+
+	I2C_TRUE(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	ExpectLog({"match:r", "stop:r", "end"}, __LINE__);
+	ExpectCalls({"i2c_del_slave_device"}, __LINE__);
+
+	I2C_TRUE(adapter.SetSlaveListen(true) == ResultStatus::ok);
+	I2cSlaveStubRaiseReceive({0x01}, false);
+	ExpectLog({"match:r", "stop:r", "end", "match:w", ReadEntry(0x01), "stop:w", "end"}, __LINE__);
 }
 
 
@@ -599,8 +751,13 @@ int main() {
 	RunTest(TestProbeIsInvisible);
 	RunTest(TestStopDuringHeldReadReleasesStretch);
 	RunTest(TestStopInsideFillKeepsDeviceAndEmptyFifo);
-	RunTest(TestStopDuringHeldWriteEndsIt);
-	RunTest(TestStopInsideWriteMatchEndsIt);
+	RunTest(TestStopDuringHeldWriteDropsItSilently);
+	RunTest(TestStopInsideWriteMatchDropsItSilently);
+	RunTest(TestOversizeWriteThenRepeatedStartReadHasNoStop);
+	RunTest(TestSetParametersRefusedWhileListening);
+	RunTest(TestStopFromOtherTaskWaitsForReplay);
+	RunTest(TestStopFromOwnReplayDoesNotWait);
+	RunTest(TestStopReportsPendingReadEnd);
 	RunTest(TestAddressMatchForWriteIsNotServedAsRead);
 	RunTest(TestReadRaisedDuringReplayIsServedOnce);
 	RunTest(TestStopInsideCallbackArmsNothing);

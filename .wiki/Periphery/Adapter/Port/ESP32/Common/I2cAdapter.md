@@ -35,7 +35,7 @@ The order is the one `i2c_slave_write` uses (`i2c_slave_v2.c`, lines 380-418). T
 
 Write() runs 32 times at every read match, however many bytes the master reads.
 
-A read longer than 32 bytes: when the FIFO empties, the driver's TX_EMPTY handler finds its ring empty, writes nothing, and disables the TX interrupt (`i2c_slave_v2.c`, lines 74-87), and then clears the stretch (lines 139-141). The source does not say which byte the hardware then sends from an empty FIFO. This must be measured on a board before a long read is relied on.
+A read longer than 32 bytes: when the FIFO empties, the driver's TX_EMPTY handler finds its ring empty, writes nothing, and disables the TX interrupt (`i2c_slave_v2.c`, lines 74-87), and then clears the stretch (lines 139-141). The source does not say which byte the hardware then sends from an empty FIFO. This must be measured on a board before a long read is relied on. What the master reads past the bytes in the FIFO is not verified on hardware: the spec's 0xFF for this case is not confirmed on ESP32, and a board check is pending.
 
 The end of a read is not reported by the driver on this chip: its COMPLETE handler calls `on_request` only without the stretch cause (lines 183-190). The adapter reports Stop(true) and EndTransfer at the next event (a write or a read) or at `StopSlaveListen`.
 
@@ -51,14 +51,16 @@ A held read is not filled. Its stretch stays on, so SCL stays low and the master
 A write cannot be held on the bus, because the receive FIFO drains at once (`i2c_slave_v2.c`, lines 142-145). The adapter copies the held bytes into a buffer of 64 bytes (`deferredCapacity`) and delivers them in `ReleaseSlave`:
 
 - A second write that arrives while one is deferred is dropped, and onError(OverUnderRun) is reported. The deferred write is still delivered.
-- A held write longer than 64 bytes ends with onError(OverUnderRun), then Stop(false) and EndTransfer, with no bytes.
+- A held write longer than 64 bytes ends with onError(OverUnderRun), and no Stop or EndTransfer follows, whether or not a STOP or a repeated START comes after it (ruling 35). A repeated START read after it is reported as its own match, with no Stop between.
 - A write that arrives while `ReleaseSlave` replays is dropped with onError(OverUnderRun).
-- Every write whose AddressMatch(false) was reported ends with Stop(false) and EndTransfer: delivered, oversized, stopped or discarded. The one exception is a delivered write that a repeated START follows, which gets no Stop (see Bus events).
+- A delivered write ends with Stop(false) and EndTransfer. The one exception is a delivered write that a repeated START follows, which gets no Stop (see Bus events). A write that a stop discards, or that is oversize, ends with no Stop and no EndTransfer (rulings 34 and 35).
 - A read that follows a deferred write, even a fresh one, waits behind it: the write is delivered first.
 
 ## Stop
 
-`StopSlaveListen` discards a deferred write, which still gets its Stop(false) and EndTransfer, and releases a held read: the TX FIFO is reset and the stretch cleared, so the master reads an empty FIFO. It reports a pending read end first, then deletes the driver device.
+`StopSlaveListen` discards a deferred write with no Stop and no EndTransfer (ruling 34), and releases a held read: the TX FIFO is reset and the stretch cleared, so the master reads an empty FIFO. It reports a pending read end before it returns, once, then deletes the driver device. From a thread it first waits for an event in progress and for a replay that another task runs; from the replay's own task it does not wait (see Thread safety).
+
+`SetParameters` returns `busy` while the listen is on, or while a held read or write or a replay is pending (ruling 36). The caller stops the listen first.
 
 A stop from inside a callback does not delete the device, because the driver's interrupt must not delete it. The next call from a thread (`StopSlaveListen`, `SetParameters` or `Deinitialization`) deletes it. Until then the device ignores events and answers reads with an empty FIFO.
 
@@ -77,5 +79,6 @@ The interrupt and the thread share state under one `System::CriticalSection`. On
 Each side decides under the lock and acts outside it: no callback and no FIFO fill runs inside the lock. Two claims keep the sides apart. The interrupt claims its event (`interruptInEvent`), and `ReleaseSlave` claims its replay (`threadReplaying`). A claim is taken only when the other side holds none.
 
 - `ReleaseSlave` waits for an event in progress. It returns busy when called from an interrupt callback, since it would wait for its own event.
-- `StopSlaveListen` from a thread waits for an event in progress. From inside a callback it does not wait, and the device is kept (see Stop).
+- `StopSlaveListen` from a thread waits for an event in progress, and for a replay that another task runs: the replay's owner task is recorded (`replayOwner`), and the wait yields between its checks. From inside a callback, or from the replay's own task, it does not wait, and the device is kept (see Stop). The decision on the pending read end is taken under the lock after the wait.
+- `deferredBytes` and `deferredLength` are handed off by `writeDeferred`, not locked on every access (see the comment on the shared state in I2cAdapterESP.h).
 - The replay's FIFO writes run outside the driver's spinlock. This is safe: the stretch keeps the bus idle, so no transfer is in the FIFO; the TX ring is empty, so `i2c_slave_handle_tx_fifo` only disables the TX interrupt (`i2c_slave_v2.c`, lines 83-85); and the stretch is cleared last.
