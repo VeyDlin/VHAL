@@ -10,6 +10,9 @@
 #if CONFIG_I2C_ENABLE_SLAVE_DRIVER_VERSION_2 && SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE
 #define VHAL_ESP_I2C_SLAVE_ENABLED 1
 #include "driver/i2c_slave.h"
+// task.h refuses to compile unless FreeRTOS.h comes first (freertos/task.h:38).
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "hal/i2c_ll.h"
 #else
 #define VHAL_ESP_I2C_SLAVE_ENABLED 0
@@ -44,15 +47,23 @@ private:
 	// The slave device of the driver. Only the thread changes it, and the interrupt does not read it.
 	i2c_slave_dev_handle_t slaveHandle = nullptr;
 
-	// The state shared by the interrupt and the thread. Every read and write of it is made under System::CriticalSection, which is the
-	// port's spinlock and is valid in an interrupt (see ServeRead). A decision is taken under the lock, and the callbacks and the FIFO fill
-	// run after it, outside the lock.
+	// The state shared by the interrupt and the thread. The flags and the counts are read and written under System::CriticalSection, which is
+	// the port's spinlock and is valid in an interrupt (see ServeRead). A decision is taken under the lock, and the callbacks and the FIFO
+	// fill run after it, outside the lock.
+	//
+	// The held bytes are the exception: deferredBytes and deferredLength are not locked on each access. The interrupt copies the bytes and the
+	// length, and only then sets writeDeferred under the lock. The thread reads them only after it sees writeDeferred under the lock, and it
+	// clears writeDeferred before it reads them again. While writeDeferred is set, the interrupt drops a second write (HandleReceive), so
+	// nothing writes the bytes during the hand-off.
 	volatile bool slaveListening = false;
 
 	// The claims on the transfer. An interrupt that serves an event sets interruptInEvent for the length of the event. ReleaseSlave waits for
 	// it to clear, then sets threadReplaying for the length of its replay. Each context clears only its own flag.
 	volatile bool interruptInEvent = false;
 	volatile bool threadReplaying = false;
+
+	// The task that runs the replay that threadReplaying claims. A stop from another task waits for that replay (StopSlaveListen).
+	volatile TaskHandle_t replayOwner = nullptr;
 
 	volatile bool inAddressMatch = false;
 	volatile bool holdRequested = false;
@@ -75,6 +86,18 @@ public:
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}
+	}
+
+
+	// Refused with busy while the slave listens, or while a held read or write or a replay is pending (ruling 36). The caller stops the listen
+	// first, since a change of the parameters would otherwise stop a listen it did not stop.
+	ResultStatus SetParameters(Parameters val) override {
+#if VHAL_ESP_I2C_SLAVE_ENABLED
+		if (SlaveBusy()) {
+			return ResultStatus::busy;
+		}
+#endif
+		return I2cAdapter<void>::SetParameters(val);
 	}
 
 
@@ -301,9 +324,11 @@ public:
 			System::CriticalSection(true);
 			waiting = interruptInEvent;
 			if (!waiting) {
-				hasHold = !threadReplaying && (writeDeferred || readStretched);
+				// A replay starts only while the listen is on, checked here under the lock: a stop that has ended the listen leaves nothing to replay.
+				hasHold = slaveListening && !threadReplaying && (writeDeferred || readStretched);
 				if (hasHold) {
 					threadReplaying = true;
+					replayOwner = xTaskGetCurrentTaskHandle();
 				}
 			}
 			System::CriticalSection(false);
@@ -408,32 +433,50 @@ protected:
 	}
 
 
-	// Ends the listen. From a thread, it first waits for an event the interrupt is serving, so the release below does not race it. A pending read
-	// end is reported. A write whose address match was reported gets its end (Stop(false) and EndTransfer) even when it is discarded here. A
-	// read held by the stretch is released: the TX FIFO is reset and the stretch cleared, so the master reads filler. Inside an event or a
-	// replay the device is kept (see StartSlaveListen).
+	// Ends the listen. From a thread, it first waits for an event the interrupt is serving, and for a replay another task runs, so the release
+	// below does not race them. A pending read end is reported before it returns, once. A held write is discarded with no Stop and no
+	// EndTransfer, since a stop is not an error and the transfer's end is not reported after it (ruling 34). A read held by the stretch is
+	// released: the TX FIFO is reset and the stretch cleared, so the master reads filler. Inside an event or a replay of this task the device
+	// is kept (see StartSlaveListen).
 	ResultStatus StopSlaveListen() override {
 #if VHAL_ESP_I2C_SLAVE_ENABLED
 		if (slaveHandle == nullptr) {
 			return ResultStatus::ok;
 		}
 
-		if (!System::IsInterrupt()) {
-			WaitForInterruptEvent();
+		// The wait and the decision are one step. Under the lock, the stop checks for an interrupt event in flight, and for a replay that another
+		// task owns. If there is one, it releases the lock, sleeps and checks again. If there is none, it clears the listen and takes the
+		// decision in the same critical section, so no event and no replay can start between the check and the decision (ruling 34). An
+		// interrupt never waits. The caller of a replay is its own task, so the replay's own callbacks stop without waiting.
+		const bool fromInterrupt = System::IsInterrupt();
+		const TaskHandle_t caller = xTaskGetCurrentTaskHandle();
+		bool pendingEnd = false;
+		bool releasedRead = false;
+		bool insideEvent = false;
+		bool waiting = true;
+		while (waiting) {
+			System::CriticalSection(true);
+			waiting = !fromInterrupt && (interruptInEvent || (threadReplaying && replayOwner != caller));
+			if (!waiting) {
+				slaveListening = false;
+				pendingEnd = readPendingEnd;
+				readPendingEnd = false;
+				writeDeferred = false;
+				releasedRead = readStretched;
+				readStretched = false;
+				insideEvent = interruptInEvent || threadReplaying;
+			}
+			System::CriticalSection(false);
+
+			if (waiting) {
+				System::DelayMs(1);
+			}
 		}
-		EndPendingRead();
 
-		System::CriticalSection(true);
-		slaveListening = false;
-		bool discardedWrite = writeDeferred;
-		writeDeferred = false;
-		bool releasedRead = readStretched;
-		readStretched = false;
-		bool insideEvent = interruptInEvent || threadReplaying;
-		System::CriticalSection(false);
-
-		if (discardedWrite) {
-			EndWriteTransfer();
+		// The pending read end is reported after the decision, once: the listen is off, so no later event reports it again.
+		if (pendingEnd) {
+			CallSlaveStop(true);
+			CallSlaveEndTransfer();
 		}
 		if (releasedRead) {
 			ReleaseStretchWithFiller();
@@ -654,8 +697,9 @@ private:
 	}
 
 
-	// Handles a write whose claim is taken. A write that its match holds is kept for ReleaseSlave. Every write that its match reported ends:
-	// delivered with a Stop, or closed with Stop(false) and EndTransfer when it is stopped, oversized or discarded.
+	// Handles a write whose claim is taken. A write that its match holds is kept for ReleaseSlave. A delivered write ends with Stop(false) and
+	// EndTransfer, unless a repeated START follows it. A write that a stop ends, or that is oversize, ends with no Stop and no EndTransfer:
+	// the error (for the oversize one) is its end (rulings 34 and 35).
 	void ReceiveClaimed(const uint8 *bytes, uint32 length) {
 		EndPendingRead();
 		bool stop = i2c_ll_slave_get_read_write_status(I2C_LL_GET_HW(port)) != I2C_SLAVE_READ_BY_MASTER;
@@ -674,7 +718,6 @@ private:
 		System::CriticalSection(false);
 
 		if (!listening) {
-			EndWriteTransfer();
 			return;
 		}
 
@@ -688,10 +731,10 @@ private:
 			return;
 		}
 
-		// A write longer than the deferred buffer can not be kept. It ends with the error, and its transfer is closed with no bytes.
+		// A write longer than the deferred buffer can not be kept. It ends with the error and no Stop or EndTransfer, whether or not a STOP or a
+		// repeated START follows it (ruling 35).
 		if (length > deferredCapacity) {
 			CallError(Error::OverUnderRun);
-			EndWriteTransfer();
 			return;
 		}
 
@@ -709,9 +752,10 @@ private:
 
 
 	// Fills the TX FIFO and clears the stretch, in the order of i2c_slave_write (i2c_slave_v2.c:380-418), without the ring. The reset comes first,
-	// so bytes the last master left unread are not sent again. onSlaveWrite is called SOC_I2C_FIFO_LEN times here, however many bytes the master
+	// so bytes the last master left unread are not sent again. onSlaveWrite is called SOC_I2C_FIFO_LEN times here unless a stop ends the fill, however many bytes the master
 	// reads. A read longer than the FIFO gets what the hardware sends from an empty FIFO: the driver's TX_EMPTY handler writes nothing when its
-	// ring is empty (i2c_slave_v2.c:74-87), and it only clears the stretch (:139-141).
+	// ring is empty (i2c_slave_v2.c:74-87), and it only clears the stretch (:139-141). What the master reads past the bytes in the FIFO is not
+	// verified on hardware: the spec's 0xFF for this case is not confirmed on ESP32, and a board check is pending.
 	//
 	// The FIFO writes run outside the driver's spinlock, and that is safe: the stretch holds the bus idle so no transfer is in the FIFO, the TX
 	// ring is empty so i2c_slave_handle_tx_fifo only disables TX IT (i2c_slave_v2.c:83-85), and the stretch is cleared last.
@@ -722,6 +766,16 @@ private:
 		i2c_ll_txfifo_rst(hardware);
 		for (uint8 index = 0; index < fifoLength; index++) {
 			fillBytes[index] = CallSlaveWrite();
+
+			// A stop inside the callback ends the fill. The listen is checked after each call, so no further onSlaveWrite runs. The FIFO is
+			// left empty and the stretch released, as a stop that lands before the fill does (ReleaseStretchWithFiller).
+			System::CriticalSection(true);
+			bool stillListening = slaveListening;
+			System::CriticalSection(false);
+			if (!stillListening) {
+				ReleaseStretchWithFiller();
+				return;
+			}
 		}
 
 		// The decision is taken under the lock. A stop that comes after it finds the read served and its end pending. A stop before it finds the
@@ -782,14 +836,12 @@ private:
 	}
 
 
-	// Waits for the interrupt's event to end. The interrupt never waits, so a thread call that finds an event running only waits for it.
-	void WaitForInterruptEvent() {
-		bool busy = true;
-		while (busy) {
-			System::CriticalSection(true);
-			busy = interruptInEvent;
-			System::CriticalSection(false);
-		}
+	// True while the listen is on, or a held read or write or a replay is pending. SetParameters is refused then (ruling 36).
+	bool SlaveBusy() {
+		System::CriticalSection(true);
+		bool busy = slaveListening || writeDeferred || readStretched || threadReplaying;
+		System::CriticalSection(false);
+		return busy;
 	}
 
 
@@ -815,7 +867,8 @@ private:
 
 
 	// Replays the deferred write: its address match a second time, then the bytes and the end. Returns true when the match holds it again, and the
-	// write stays deferred. A stop inside the match has already ended the write, since StopSlaveListen discards a deferred write.
+	// write stays deferred. A stop inside the match has already dropped the write with no Stop, since StopSlaveListen discards a deferred write
+	// without an end (ruling 34).
 	bool ReplayWrite() {
 		System::CriticalSection(true);
 		holdRequested = false;
@@ -858,6 +911,7 @@ private:
 		bool keep = readStretched && slaveListening;
 		if (!keep) {
 			threadReplaying = false;
+			replayOwner = nullptr;
 		}
 		System::CriticalSection(false);
 		return keep;
@@ -867,6 +921,7 @@ private:
 	void EndReplay() {
 		System::CriticalSection(true);
 		threadReplaying = false;
+		replayOwner = nullptr;
 		System::CriticalSection(false);
 	}
 #endif

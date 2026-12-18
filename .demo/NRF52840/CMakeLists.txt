@@ -42,15 +42,14 @@ add_compile_options(-Wextra)
 
 # --- Target ---
 # The NOR test over RTT: the flash is the W25Q128JV of the module, on SPIM3.
-# The I2C slave demo (Application/DemoI2cSlave) is compiled into this image too, but it is not selected here: VHAL_I2C_SLAVE selects it
-# (the NRF52840I2cSlave target below).
+# The I2C slave demo (Application/DemoI2cSlave) is not compiled into this image: its global TWIS object would be built at boot and used by
+# nothing. VHAL_I2C_SLAVE selects it, in the NRF52840I2cSlave target below.
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
         Bsp
         Application/Application.cpp
         Application/DemoNor
-        Application/DemoI2cSlave
     INCLUDES
         Bsp
         Application

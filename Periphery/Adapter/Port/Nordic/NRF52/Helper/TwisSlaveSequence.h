@@ -43,11 +43,13 @@ private:
 	std::span<uint8> receiveBuffer;
 	std::span<uint8> transmitBuffer;
 
-	// True while the listen is on. A stop clears it, and then no call arms anything.
-	bool listening = false;
+	// True while the listen is on. The interrupt reads it and a stop from a thread clears it, so it is volatile. A stop clears it, and then
+	// no call arms anything.
+	volatile bool listening = false;
 
-	// True only while the AddressMatch callback runs: the one place where RequestHold is valid. Set and cleared by ServeMatch.
-	bool inAddressMatch = false;
+	// True only while the AddressMatch callback runs: the one place where RequestHold is valid. Set and cleared by ServeMatch, which runs
+	// in the interrupt and in the replay of ReleaseSlave, so it is volatile.
+	volatile bool inAddressMatch = false;
 
 	// The hold state. The interrupt sets and clears it, and ReleaseSlave reads and clears it from a thread, so all three are volatile:
 	// holdPending is the request of the callback; replayPending is true from a held match until its replay is taken, and heldIsRead is
@@ -56,9 +58,14 @@ private:
 	volatile bool replayPending = false;
 	volatile bool heldIsRead = false;
 
+	// True from BeginReplay to EndReplay, and the task that runs the replay. A stop from another task reads them and waits (ReplayOfAnotherTask).
+	volatile bool replaying = false;
+	const void *volatile replayOwner = nullptr;
+
 	// The transfer that is open: a write waits for its STOPPED (or a READ, which is a repeated START), and a read waits for its STOPPED.
-	bool writeOpen = false;
-	bool readOpen = false;
+	// The interrupt sets and clears them, and a stop from a thread clears them, so they are volatile.
+	volatile bool writeOpen = false;
+	volatile bool readOpen = false;
 
 
 public:
@@ -90,7 +97,8 @@ public:
 	}
 
 
-	// Turns the listen off. It calls no callback: the adapter disables the TWIS, which ends the transfer, and nothing is armed afterwards.
+	// Turns the listen off. It calls no callback. The adapter disables the TWIS, which ends the transfer. From this call on, Admitted returns
+	// none for any action, so the adapter, which checks it in the same critical section as the stop, triggers no PREPARE.
 	void StopListen() {
 		listening = false;
 		holdPending = false;
@@ -102,6 +110,40 @@ public:
 
 	bool Listening() const {
 		return listening;
+	}
+
+
+	// True while the listen is on, or a hold or a replay is pending. The adapter refuses SetParameters and the buffers with busy then
+	// (ruling 36): a change of the parameters would stop a listen that the caller has not stopped.
+	bool Busy() const {
+		return listening || holdPending || replayPending;
+	}
+
+
+	// The action the adapter may trigger. A replay returns its prepare before the adapter arms it, and the adapter arms it only if the
+	// listen is still on. The adapter calls this inside the critical section of the arm, the one StopSlaveListen also takes.
+	Action Admitted(Action action) const {
+		return listening ? action : Action::none;
+	}
+
+
+	// A replay runs in the task that calls ReleaseSlave, the owner. BeginReplay records the owner when the replay is taken, and EndReplay clears
+	// it when the replay has finished. ReplayOfAnotherTask is true while a replay of another task runs: a stop from another task waits for it,
+	// and a stop from the owner (inside the replayed callback) does not wait, since the replay ends when that callback returns.
+	void BeginReplay(const void *caller) {
+		replaying = true;
+		replayOwner = caller;
+	}
+
+
+	void EndReplay() {
+		replaying = false;
+		replayOwner = nullptr;
+	}
+
+
+	bool ReplayOfAnotherTask(const void *caller) const {
+		return replaying && replayOwner != caller;
 	}
 
 
@@ -165,7 +207,8 @@ public:
 			DeliverReceived(receivedCount, sink);
 		}
 
-		if (writeOpen || readOpen) {
+		// A stop inside a Read of the delivery ends the transfer with no Stop or EndTransfer (ruling 34).
+		if (listening && (writeOpen || readOpen)) {
 			sink.Stop(readOpen);
 			sink.EndTransfer();
 		}
@@ -176,7 +219,8 @@ public:
 	}
 
 
-	// The event of an error. An overflow (a received byte past the buffer) is reported as OverUnderRun; the overread of a long read is
+	// The event of an error. An overflow (a received byte past the buffer) is reported as OverUnderRun and ends the transfer, so its
+	// STOPPED gives no bytes, Stop or EndTransfer (ruling 35); after a stop it calls nothing (ruling 34). The overread of a long read is
 	// the normal end and is passed as overflowed false. Any error ends a hold, and then the adapter stops the transfer: the held match is
 	// dropped, not replayed.
 	template<typename Sink>
@@ -185,7 +229,12 @@ public:
 		holdPending = false;
 		replayPending = false;
 		if (overflowed) {
-			sink.OverUnderRun();
+			const bool transferOpen = writeOpen || readOpen;
+			writeOpen = false;
+			readOpen = false;
+			if (listening && transferOpen) {
+				sink.OverUnderRun();
+			}
 		}
 
 		if (endedHold) {
@@ -220,6 +269,11 @@ private:
 			DeliverReceived(receivedCount, sink);
 		}
 
+		// A stop inside a Read of the delivery ends here: the new match is not reported (ruling 34).
+		if (!listening) {
+			return Action::none;
+		}
+
 		writeOpen = false;
 		readOpen = false;
 		return ServeMatch(isRead, sink);
@@ -248,8 +302,12 @@ private:
 		}
 
 		if (isRead) {
+			// A stop inside a Write ends the fill there, and nothing is prepared (ruling 34).
 			for (uint8& byte : transmitBuffer) {
 				byte = sink.Write();
+				if (!listening) {
+					return Action::none;
+				}
 			}
 
 			return Action::prepareTransmit;
@@ -264,7 +322,7 @@ private:
 	template<typename Sink>
 	void DeliverReceived(uint32 receivedCount, Sink& sink) {
 		const std::size_t count = receivedCount < receiveBuffer.size() ? static_cast<std::size_t>(receivedCount) : receiveBuffer.size();
-		for (std::size_t index = 0; index < count; index++) {
+		for (std::size_t index = 0; index < count && listening; index++) {
 			sink.Read(receiveBuffer[index]);
 		}
 	}
