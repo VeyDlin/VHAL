@@ -299,8 +299,12 @@ inline void LL_I2C_Disable(I2C_TypeDef *i2cx) {
 inline uint32 simResetCount = 0;
 
 
+// The pulse clears ACK and the event, buffer and error interrupt enables. This is a test assumption, the model's view of a reset that
+// drops the listen, not a claim of the reference manual: without it a test that the listen is armed again would pass without re-arming.
 inline void LL_I2C_EnableReset(I2C_TypeDef *i2cx) {
 	i2cx->CR1 |= I2C_CR1_SWRST;
+	i2cx->CR1 &= ~I2C_CR1_ACK;
+	i2cx->CR2 &= ~(I2C_CR2_ITERREN | I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN);
 	simResetCount++;
 }
 
@@ -445,8 +449,18 @@ inline void LL_I2C_ClearFlag_ADDR(I2C_TypeDef *i2cx) {
 inline uint32 LL_I2C_GetTransferDirection(I2C_TypeDef *i2cx) {
 	return SimReadSr2(i2cx) & I2C_SR2_TRA;
 }
-inline void LL_I2C_ClearFlag_AF(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_AF; }
-inline void LL_I2C_ClearFlag_STOP(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_STOPF; }
+// TRA is cleared when the STOP or the acknowledge failure is cleared. This is a test assumption, a conservative model of the bus
+// between transfers, not a claim of the reference manual: it makes a stale direction read visible to the tests.
+inline void LL_I2C_ClearFlag_AF(I2C_TypeDef *i2cx) {
+	i2cx->SR1 &= ~I2C_SR1_AF;
+	i2cx->SR2 &= ~I2C_SR2_TRA;
+}
+
+
+inline void LL_I2C_ClearFlag_STOP(I2C_TypeDef *i2cx) {
+	i2cx->SR1 &= ~I2C_SR1_STOPF;
+	i2cx->SR2 &= ~I2C_SR2_TRA;
+}
 inline void LL_I2C_ClearFlag_BERR(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_BERR; }
 inline void LL_I2C_ClearFlag_ARLO(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_ARLO; }
 inline void LL_I2C_ClearFlag_OVR(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_OVR; }

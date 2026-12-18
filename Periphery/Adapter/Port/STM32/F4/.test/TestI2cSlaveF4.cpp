@@ -310,7 +310,7 @@ void TestArbitrationLossAndOverrunAbort() {
 
 // The hold keeps SCL low: ADDR stays set, ITEVTEN and ITBUFEN are off, and the error interrupt stays armed. SR2 is not read after
 // SR1 in the hold, so the ADDR clear sequence does not run.
-void TestHoldKeepsAddressUnacknowledged() {
+void TestHoldKeepsBusStretched() {
 	ResetCase();
 	I2cAdapterF4 adapter(&regs, 42000000);
 	HoldFirstMatch(adapter);
@@ -567,7 +567,10 @@ void TestSetParametersRefusedDuringHold() {
 	params.slaveAddress = 0x50;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
 
+	// A released match is still pending: the port stays busy until the replay has run, as on F1.
 	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
+	Interrupt(adapter, I2C_SR1_ADDR);
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
 }
 
@@ -708,6 +711,172 @@ void TestStopListenInsideCallbackLeavesNothingArmed() {
 }
 
 
+
+// A stop while a replay is pending: the stop clears the pending match and disables the interrupts in its own critical section. An
+// event that runs after the stop finds the listen stopped, so it runs no callback and no hold, and nothing is armed.
+void TestStopWithReplayPendingLeavesNothingArmed() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	Match(adapter, false);
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+
+	EXPECT(adapter.SetSlaveListen(false) == ResultStatus::ok);
+	EXPECT((regs.CR2 & (I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN | I2C_CR2_ITERREN)) == 0);
+	EXPECT((regs.CR1 & I2C_CR1_ACK) == 0);
+
+	// The event runs anyway, with ADDR set: the stopped listen ignores it.
+	Interrupt(adapter, I2C_SR1_ADDR);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT((regs.CR2 & (I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN)) == 0);
+}
+
+
+// The direction of a read is the one the address match read, even when TRA is clear at the STOP. The model clears TRA at a STOP, so
+// a stop that read TRA again would report a write.
+void TestStopReportsDirectionOfTheMatch() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	Match(adapter, true);
+	Interrupt(adapter, I2C_SR1_TXE);
+	EXPECT_EQ(simWritten.size(), 1);
+
+	// TRA is clear when the STOP arrives, as the model leaves it between transfers.
+	regs.SR2 = 0;
+	Interrupt(adapter, I2C_SR1_STOPF);
+	EXPECT(stops.size() == 1 && stops[0] == true);
+	EXPECT_EQ(endTransferCount, 1);
+}
+
+
+// A master transfer on a slave-mode port is refused while the listen is armed, while a hold is set, and while a replay is pending.
+void TestMasterStartRefusedWhileListening() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	ListenAt(adapter, 0x50);
+
+	uint8 data[1] = { 0xD0 };
+	uint8 out[2] = { 0, 0 };
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::busy);
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0x10, 1, out, 2) == ResultStatus::busy);
+	EXPECT(adapter.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::busy);
+	EXPECT(adapter.ReadByteArray(0x50, 0x10, 1, out, 2) == ResultStatus::busy);
+	EXPECT(adapter.CheckDevice(0x50, 1) == ResultStatus::busy);
+	EXPECT_EQ(simStartCount, 0);
+	EXPECT(simWritten.empty());
+
+	// A hold, and then a replay pending, refuse the same starts.
+	ResetCase();
+	I2cAdapterF4 held(&regs, 42000000);
+	HoldFirstMatch(held);
+	ListenAt(held, 0x50);
+	Match(held, false);
+	EXPECT(held.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::busy);
+	EXPECT(held.ReadByteArray(0x50, 0x10, 1, out, 2) == ResultStatus::busy);
+	EXPECT(held.ReleaseSlave() == ResultStatus::ok);
+	EXPECT(held.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::busy);
+	EXPECT_EQ(simStartCount, 0);
+}
+
+
+// An error during a replay that ReleaseSlave made pending drops the held ADDR, as an error during a hold does: no replay runs, and the
+// next fresh match is served.
+void TestAbortDuringReplayPendingDropsMatch() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	WireCallbacks(adapter);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	Match(adapter, false);
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+
+	uint32 clearsBefore = simAddressClearCount;
+	Interrupt(adapter, I2C_SR1_ADDR | I2C_SR1_BERR);
+	EXPECT(errors.size() == 1 && errors[0] == I2cAdapterF4::Error::MisplacedStartStop);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+	EXPECT_EQ(simAddressClearCount - clearsBefore, 1);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+
+	Interrupt(adapter, 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+
+	Match(adapter, false);
+	EXPECT_EQ(addressMatches.size(), 2);
+}
+
+
+// SetParameters is busy while a replay is pending, and it is accepted once the replay has been served, as it is after a hold.
+void TestSetParametersRefusedWhileReplayPending() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+	Match(adapter, false);
+
+	I2cAdapterF4::Parameters params;
+	params.speed = I2cAdapterF4::Speed::Standard;
+	params.mode = I2cAdapterF4::Mode::Slave;
+	params.slaveAddress = 0x50;
+
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
+	Interrupt(adapter, I2C_SR1_ADDR);
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+}
+
+
+// StartSlaveListen needs a configured slave: a port that was never set up gives noInit, and a master port gives notSupported.
+void TestStartSlaveListenNeedsSlavePort() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	EXPECT(adapter.StartSlaveListen() == ResultStatus::noInit);
+
+	I2cAdapterF4::Parameters master;
+	master.speed = I2cAdapterF4::Speed::Standard;
+	EXPECT(adapter.SetParameters(master) == ResultStatus::ok);
+	EXPECT(adapter.StartSlaveListen() == ResultStatus::notSupported);
+	EXPECT((regs.CR2 & I2C_CR2_ITEVTEN) == 0);
+}
+
+
+// ResetPeripheral keeps an armed listen: the reset clears the enables, and the listen is armed again when the peripheral came up.
+void TestResetKeepsListenArmed() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	ListenAt(adapter, 0x50);
+
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::ok);
+	EXPECT_EQ(simResetCount, 1);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+	EXPECT(regs.CR2 & I2C_CR2_ITERREN);
+	EXPECT(regs.CR1 & I2C_CR1_ACK);
+	EXPECT_EQ(addressMatches.size(), 0);
+}
+
+
+// ResetPeripheral during a hold is not refused: the hold ends with no replay (the held ADDR is cleared), and the listen is armed again.
+void TestResetEndsHoldWithoutReplay() {
+	ResetCase();
+	I2cAdapterF4 adapter(&regs, 42000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+	Match(adapter, false);
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::ok);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+	EXPECT(regs.CR1 & I2C_CR1_ACK);
+}
 }
 
 
@@ -721,7 +890,15 @@ int main() {
 	TestMasterNackEndsReadWithoutError();
 	TestBusErrorAbortsTransferAndServesNext();
 	TestArbitrationLossAndOverrunAbort();
-	TestHoldKeepsAddressUnacknowledged();
+	TestHoldKeepsBusStretched();
+	TestStopWithReplayPendingLeavesNothingArmed();
+	TestStopReportsDirectionOfTheMatch();
+	TestMasterStartRefusedWhileListening();
+	TestAbortDuringReplayPendingDropsMatch();
+	TestSetParametersRefusedWhileReplayPending();
+	TestStartSlaveListenNeedsSlavePort();
+	TestResetKeepsListenArmed();
+	TestResetEndsHoldWithoutReplay();
 	TestReleaseServesTheMatchAgain();
 	TestHoldOutsideCallbackIsBusy();
 	TestNoEventInterruptDuringHold();

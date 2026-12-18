@@ -141,7 +141,7 @@ void TestSetSlaveListenArmsListen() {
 }
 
 
-void TestHoldKeepsAddressUnacknowledged() {
+void TestHoldKeepsBusStretched() {
 	ResetCase();
 	I2cAdapterG4 adapter(&regs, 16000000);
 	HoldFirstMatch(adapter);
@@ -1390,7 +1390,7 @@ int main() {
 	TestBusErrorAbortsTransferAndServesNext();
 	TestArbitrationLossAndOverrunAbort();
 	TestSetSlaveListenArmsListen();
-	TestHoldKeepsAddressUnacknowledged();
+	TestHoldKeepsBusStretched();
 	TestReleaseServesTheMatchAgain();
 	TestHoldOutsideCallbackIsBusy();
 	TestRepeatedStartOrder();
