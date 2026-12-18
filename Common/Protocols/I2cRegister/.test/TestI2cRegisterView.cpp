@@ -1,0 +1,368 @@
+#include <VhalSystem.h>
+#include <Protocols/I2cRegister/I2cRegisterView.h>
+#include "FakeI2cSlave.h"
+#include <VhalCheck.h>
+#include <array>
+#include <vector>
+
+
+// The I2C register view. The expectations are written by hand from the wire format and the rules of the write and the read, not from the
+// code under test.
+
+
+uint8 flagValue = 0;
+uint16 levelValue = 0;
+int32 offsetValue = 0;
+uint32 offsetGets = 0;
+std::array<uint8, 4> blockValue{};
+uint32 committedCalls = 0;
+std::vector<uint16> committedIds;
+
+
+int32 ReadOffset() {
+	offsetGets++;
+	return offsetValue;
+}
+
+
+ResultStatus WriteOffset(int32 value) {
+	offsetValue = value;
+	return ResultStatus::ok;
+}
+
+
+void RecordCommitted(std::span<const uint16> ids) {
+	committedCalls++;
+	committedIds.assign(ids.begin(), ids.end());
+}
+
+
+enum class Register : uint16 {
+	flag = 1,
+	level = 2,
+	offset = 3,
+	block = 4
+};
+
+
+// The values sit at 0x00 (a uint8), 0x01 (a uint16), 0x03 (an int32 with a range), and 0x10 (a 4-byte array).
+using Registers = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Register::flag>(Variable(&flagValue)).I2c(0x00)
+		.Entry<Register::level>(Variable(&levelValue)).I2c(0x01)
+		.Entry<Register::offset>(Computed(&ReadOffset, &WriteOffset)).Range(-1000, 1000).I2c(0x03)
+		.Entry<Register::block>(Variable(&blockValue)).I2c(0x10);
+}>;
+
+
+using View = I2cRegisterView<Registers, FakeI2cSlave>;
+using LittleView = I2cRegisterView<Registers, FakeI2cSlave, ByteOrder::little>;
+using InterruptView = I2cRegisterView<Registers, FakeI2cSlave, ByteOrder::big, 1, 32, true>;
+
+
+void ResetRegisters() {
+	flagValue = 0x11;
+	levelValue = 0x2233;
+	offsetValue = 0;
+	offsetGets = 0;
+	blockValue = { 0xA0, 0xA1, 0xA2, 0xA3 };
+	committedCalls = 0;
+	committedIds.clear();
+}
+
+
+void TestWriteThenReadEachSize() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 2>{ 0x00, 0x5A });
+	view.Process();
+	VHAL_CHECK(flagValue == 0x5A);
+	VHAL_CHECK(slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x00 }, 1) == std::vector<uint8>{ 0x5A });
+
+	slave.MasterWrite(std::array<uint8, 3>{ 0x01, 0x12, 0x34 });
+	view.Process();
+	VHAL_CHECK(levelValue == 0x1234);
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x01 }, 2) == std::vector<uint8>{ 0x12, 0x34 }));
+
+	slave.MasterWrite(std::array<uint8, 5>{ 0x03, 0xFF, 0xFF, 0xFC, 0x18 });
+	view.Process();
+	VHAL_CHECK(offsetValue == -1000);
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x03 }, 4) == std::vector<uint8>{ 0xFF, 0xFF, 0xFC, 0x18 }));
+
+	slave.MasterWrite(std::array<uint8, 5>{ 0x10, 0x01, 0x02, 0x03, 0x04 });
+	view.Process();
+	VHAL_CHECK(blockValue[0] == 0x01 && blockValue[3] == 0x04);
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x10 }, 4) == std::vector<uint8>{ 0x01, 0x02, 0x03, 0x04 }));
+
+	VHAL_CHECK(view.DroppedWrites() == 0);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+	VHAL_CHECK(slave.HoldCount() == 0);
+}
+
+
+void TestLittleEndianOrder() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	LittleView view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 3>{ 0x01, 0x34, 0x12 });
+	view.Process();
+	VHAL_CHECK(levelValue == 0x1234);
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x01 }, 2) == std::vector<uint8>{ 0x34, 0x12 }));
+}
+
+
+void TestBatchWithBadValueWritesNothing() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	// The uint16 is fine; the int32 holds 5000, which is out of its range of -1000 to 1000. The batch is refused as a whole.
+	slave.MasterWrite(std::array<uint8, 7>{ 0x01, 0x12, 0x34, 0x00, 0x00, 0x13, 0x88 });
+	view.Process();
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(view.RejectedBatches() == 1);
+	VHAL_CHECK(view.LastStatus() == ResultStatus::invalidData);
+	VHAL_CHECK(view.DroppedWrites() == 0);
+}
+
+
+void TestShortWriteIsDropped() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	// Two bytes of the int32 at 0x03: the value is not covered whole.
+	slave.MasterWrite(std::array<uint8, 3>{ 0x03, 0x00, 0x05 });
+	view.Process();
+	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+}
+
+
+void TestWriteIntoAValueIsDropped() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	// The pointer 0x04 is inside the int32 at 0x03.
+	slave.MasterWrite(std::array<uint8, 5>{ 0x04, 0x00, 0x00, 0x00, 0x07 });
+	view.Process();
+	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+}
+
+
+void TestWriteToUnmappedAddressIsDropped() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 2>{ 0x08, 0x01 });
+	view.Process();
+	VHAL_CHECK(flagValue == 0x11);
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(blockValue[0] == 0xA0);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+}
+
+
+// The pointer 0x00, then MaxTransaction + 1 data bytes. The data is past the buffer, so the write is marked overflowed and is dropped.
+void TestOverflowIsDropped() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	std::array<uint8, 34> frame{};
+	frame.fill(0x55);
+	frame[0] = 0x00;
+	slave.MasterWrite(frame);
+	view.Process();
+	VHAL_CHECK(flagValue == 0x11);
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+}
+
+
+// A write of the pointer alone sets the pointer. The read after it, with a repeated START, starts there, and no hold is needed.
+void TestPointerOnlyWriteThenRead() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	view.SetOnCommitted(&RecordCommitted);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x01 }, 2) == std::vector<uint8>{ 0x22, 0x33 }));
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(committedCalls == 0);
+	VHAL_CHECK(view.DroppedWrites() == 0);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+	VHAL_CHECK(slave.HoldCount() == 0);
+}
+
+
+// Two writes with no Process between them. The second match is held until the first is committed. After the first Process the second is
+// served and is ready, and after the second Process both values hold its data where they overlap.
+void TestSecondWriteWaitsForCommit() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 2>{ 0x00, 0x66 });
+	VHAL_CHECK(flagValue == 0x11);
+
+	slave.MasterWrite(std::array<uint8, 4>{ 0x00, 0x77, 0x88, 0x99 });
+	VHAL_CHECK(slave.HoldCount() == 1);
+	VHAL_CHECK(flagValue == 0x11);
+	VHAL_CHECK(levelValue == 0x2233);
+
+	view.Process();
+	VHAL_CHECK(flagValue == 0x66);
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(slave.HoldCount() == 1);
+
+	view.Process();
+	VHAL_CHECK(flagValue == 0x77);
+	VHAL_CHECK(levelValue == 0x8899);
+	VHAL_CHECK(view.DroppedWrites() == 0);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+}
+
+
+// The source of the int32 counts its gets. A read from 0x05 is inside the int32 at 0x03, so the value is read once and its last two bytes
+// are returned.
+void TestReadFromInsideAValue() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+	offsetValue = 0x12345678;
+
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x05 }, 2) == std::vector<uint8>{ 0x56, 0x78 }));
+	VHAL_CHECK(offsetGets == 1);
+}
+
+
+// Past the map the bytes are 0xFF: the gap after the int32, the bytes after the array, and the bytes past the send buffer of MaxTransaction.
+void TestReadPastTheMapGivesFill() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x14 }, 3) == std::vector<uint8>{ 0xFF, 0xFF, 0xFF }));
+	VHAL_CHECK((slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x12 }, 4) == std::vector<uint8>{ 0xA2, 0xA3, 0xFF, 0xFF }));
+
+	std::vector<uint8> expected(34, 0xFF);
+	expected[0] = 0x11;
+	expected[1] = 0x22;
+	expected[2] = 0x33;
+	// The int32 at 0x03 holds 0, so its four bytes are zero, not the fill.
+	expected[3] = 0x00;
+	expected[4] = 0x00;
+	expected[5] = 0x00;
+	expected[6] = 0x00;
+	expected[16] = 0xA0;
+	expected[17] = 0xA1;
+	expected[18] = 0xA2;
+	expected[19] = 0xA3;
+	VHAL_CHECK(slave.MasterWriteThenRead(std::array<uint8, 1>{ 0x00 }, 34) == expected);
+}
+
+
+// A probe is an address match with no data. It commits nothing and counts nothing.
+void TestProbeCommitsNothing() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	view.SetOnCommitted(&RecordCommitted);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.Probe();
+	VHAL_CHECK(flagValue == 0x11);
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(committedCalls == 0);
+	VHAL_CHECK(view.DroppedWrites() == 0);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+	VHAL_CHECK(slave.HoldCount() == 0);
+}
+
+
+// A write of the uint16 and the int32 calls the committed hook once, with the ids of those two values.
+void TestCommittedHookGetsIds() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	view.SetOnCommitted(&RecordCommitted);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 7>{ 0x01, 0x12, 0x34, 0x00, 0x00, 0x00, 0x05 });
+	view.Process();
+	VHAL_CHECK(committedCalls == 1);
+	VHAL_CHECK(committedIds == (std::vector<uint16>{ static_cast<uint16>(Register::level), static_cast<uint16>(Register::offset) }));
+	VHAL_CHECK(levelValue == 0x1234);
+	VHAL_CHECK(offsetValue == 5);
+}
+
+
+// In interrupt mode the write is committed at the STOP, so the values change with no Process.
+void TestInterruptModeCommitsAtStop() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	InterruptView view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 2>{ 0x00, 0x7F });
+	VHAL_CHECK(flagValue == 0x7F);
+	VHAL_CHECK(slave.HoldCount() == 0);
+
+	view.Process();
+	VHAL_CHECK(flagValue == 0x7F);
+	VHAL_CHECK(view.DroppedWrites() == 0);
+}
+
+
+// Thread mode needs an adapter that can hold the bus. One that cannot gets notSupported, and the interrupt mode starts on it.
+void TestThreadModeNeedsHold() {
+	ResetRegisters();
+	FakeI2cSlave noHold(false);
+	View threadView(noHold);
+	VHAL_CHECK(threadView.Start() == ResultStatus::notSupported);
+
+	InterruptView interruptView(noHold);
+	VHAL_CHECK(interruptView.Start() == ResultStatus::ok);
+}
+
+
+int main() {
+	TestWriteThenReadEachSize();
+	TestLittleEndianOrder();
+	TestBatchWithBadValueWritesNothing();
+	TestShortWriteIsDropped();
+	TestWriteIntoAValueIsDropped();
+	TestWriteToUnmappedAddressIsDropped();
+	TestOverflowIsDropped();
+	TestPointerOnlyWriteThenRead();
+	TestSecondWriteWaitsForCommit();
+	TestReadFromInsideAValue();
+	TestReadPastTheMapGivesFill();
+	TestProbeCommitsNothing();
+	TestCommittedHookGetsIds();
+	TestInterruptModeCommitsAtStop();
+	TestThreadModeNeedsHold();
+	return VhalCheck::Finish("I2cRegisterView");
+}
