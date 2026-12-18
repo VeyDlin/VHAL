@@ -47,7 +47,9 @@ alignas(4) static std::array<uint8, 16> transmit{};
 slave.SetSlaveBuffers(receive, transmit);
 ```
 
-`receive` takes the bytes the master writes, and `transmit` holds the bytes a master reads. Both must be in RAM, because EasyDMA reads and writes them, and at most 0xFFFF bytes (`nrf52840_bitfields.h` lines 16422 and 16452). `SetSlaveBuffers()` refuses a buffer outside RAM with `invalidParameter`, and it is `busy` while the listen is on. `SetSlaveListen(true)` returns `invalidParameter` while either buffer is empty.
+`receive` takes the bytes the master writes, and `transmit` holds the bytes a master reads. Both must be in RAM, because EasyDMA reads and writes them, and at most 0xFFFF bytes (`nrf52840_bitfields.h` lines 16422 and 16452). `SetSlaveBuffers()` refuses a buffer outside RAM with `invalidParameter`. `SetSlaveListen(true)` returns `invalidParameter` while either buffer is empty.
+
+**Lifetime.** EasyDMA reads and writes the two spans during a transfer, at any time after the listen starts. The caller keeps them alive and does not touch them from `SetSlaveListen(true)` until `SetSlaveListen(false)` or `Deinitialization()`. `SetSlaveBuffers()` while the listen is on returns `busy` and keeps the old spans.
 
 ## What works
 

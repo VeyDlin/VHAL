@@ -244,6 +244,7 @@ void CheckOverReadIsNotAnError() {
 
 
 void CheckWriteHoldPreparesNothingUntilRelease() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -263,13 +264,14 @@ void CheckWriteHoldPreparesNothingUntilRelease() {
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch });
 
 	// ReleaseSlave takes the pending hold, and the replay calls the match a second time, which now prepares.
-	SC_TRUE(sequence.TakePendingHold());
-	SC_EQ(sequence.Replay(sink) == Sequence::Action::prepareReceive, true);
+	SC_TRUE(sequence.TakeHold(wasRead));
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::prepareReceive, true);
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, writeMatch });
 }
 
 
 void CheckReadHoldFillsNothingUntilRelease() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -289,14 +291,15 @@ void CheckReadHoldFillsNothingUntilRelease() {
 	SC_EVENTS(sink.events, std::vector<Event>{ readMatch });
 	SC_EQ(buffers.transmit[0], 0x00);
 
-	SC_TRUE(sequence.TakePendingHold());
-	SC_EQ(sequence.Replay(sink) == Sequence::Action::prepareTransmit, true);
+	SC_TRUE(sequence.TakeHold(wasRead));
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::prepareTransmit, true);
 	SC_EVENTS(sink.events, std::vector<Event>{
 		readMatch, readMatch, WriteByte(0x40), WriteByte(0x41), WriteByte(0x42), WriteByte(0x43) });
 }
 
 
 void CheckStopInCallbackArmsNothing() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -313,13 +316,14 @@ void CheckStopInCallbackArmsNothing() {
 	SC_EVENTS(sink.events, std::vector<Event>{ readMatch });
 	SC_TRUE(!sequence.Listening());
 	SC_EQ(buffers.transmit[0], 0x00);
-	SC_TRUE(!sequence.TakePendingHold());
-	SC_EQ(sequence.Replay(sink) == Sequence::Action::none, true);
+	SC_TRUE(!sequence.TakeHold(wasRead));
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::none, true);
 	SC_EVENTS(sink.events, std::vector<Event>{ readMatch });
 }
 
 
 void CheckStopDuringHoldReleasesNothing() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -334,13 +338,14 @@ void CheckStopDuringHoldReleasesNothing() {
 	sequence.StopListen();
 
 	// The stop clears the hold: the release finds nothing, and no replay runs.
-	SC_TRUE(!sequence.TakePendingHold());
-	SC_EQ(sequence.Replay(sink) == Sequence::Action::none, true);
+	SC_TRUE(!sequence.TakeHold(wasRead));
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::none, true);
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch });
 }
 
 
 void CheckErrorDuringHoldEndsHoldWithoutReplay() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -355,8 +360,7 @@ void CheckErrorDuringHoldEndsHoldWithoutReplay() {
 
 	// The error ends the hold and asks the adapter to stop the transfer. The error is reported once.
 	SC_EQ(sequence.OnErrorEvent(true, sink) == Sequence::Action::stop, true);
-	SC_TRUE(!sequence.TakePendingHold());
-	SC_EQ(sequence.Replay(sink) == Sequence::Action::none, true);
+	SC_TRUE(!sequence.TakeHold(wasRead));
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, overflowError });
 
 	// The stop of the stopped transfer still closes it: a Stop and an EndTransfer, and no second match.
@@ -366,6 +370,7 @@ void CheckErrorDuringHoldEndsHoldWithoutReplay() {
 
 
 void CheckStopWithoutHoldIsQuiet() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
@@ -375,33 +380,34 @@ void CheckStopWithoutHoldIsQuiet() {
 	RecordingSink sink;
 	sequence.StopListen();
 	SC_TRUE(!sequence.Listening());
-	SC_TRUE(!sequence.TakePendingHold());
-	SC_EQ(sequence.Replay(sink) == Sequence::Action::none, true);
+	SC_TRUE(!sequence.TakeHold(wasRead));
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::none, true);
 	SC_EVENTS(sink.events, std::vector<Event>{});
 }
 
 
 void CheckReleaseWithoutHoldIsNoOp() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
 	SC_EQ(sequence.StartListen(), ResultStatus::ok);
 
 	RecordingSink sink;
-	SC_TRUE(!sequence.TakePendingHold());
-	SC_EQ(sequence.Replay(sink) == Sequence::Action::none, true);
+	SC_TRUE(!sequence.TakeHold(wasRead));
 	SC_EVENTS(sink.events, std::vector<Event>{});
 }
 
 
 void CheckHoldOutsideCallbackIsBusy() {
+	bool wasRead = false;
 	Buffers buffers;
 	Sequence sequence;
 	sequence.SetBuffers(buffers.receive, buffers.transmit);
 	SC_EQ(sequence.StartListen(), ResultStatus::ok);
 
 	SC_EQ(sequence.RequestHold(), ResultStatus::busy);
-	SC_TRUE(!sequence.TakePendingHold());
+	SC_TRUE(!sequence.TakeHold(wasRead));
 }
 
 
@@ -420,6 +426,55 @@ void CheckStartNeedsBothBuffers() {
 	SC_TRUE(sequence.Listening());
 }
 
+
+
+
+// A second hold in the replayed callback is allowed (the STM32 ports test it too): the replay holds again, nothing is prepared, and
+// the next release replays the match once more and serves it.
+void TestSecondHoldInReplay() {
+	Buffers buffers;
+	Sequence sequence;
+	sequence.SetBuffers(buffers.receive, buffers.transmit);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	RecordingSink sink;
+	int matchCount = 0;
+	sink.onMatch = [&sequence, &matchCount](bool) {
+		// The first and the second match hold; the third serves.
+		if (matchCount < 2) {
+			SC_EQ(sequence.RequestHold(), ResultStatus::ok);
+		}
+		matchCount++;
+	};
+
+	bool wasRead = false;
+	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::none, true);
+	SC_TRUE(sequence.TakeHold(wasRead));
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::none, true);
+	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, writeMatch });
+
+	SC_TRUE(sequence.TakeHold(wasRead));
+	SC_EQ(sequence.Replay(wasRead, sink) == Sequence::Action::prepareReceive, true);
+	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, writeMatch, writeMatch });
+	SC_TRUE(!sequence.TakeHold(wasRead));
+}
+
+
+// The buffers cannot change while the listen is on: the transfers read and write them. A change after the stop takes effect.
+void TestBuffersCannotChangeWhileListening() {
+	Buffers buffers;
+	Sequence sequence;
+	SC_EQ(sequence.SetBuffers(buffers.receive, buffers.transmit), ResultStatus::ok);
+	SC_EQ(sequence.StartListen(), ResultStatus::ok);
+
+	std::array<uint8, 3> otherReceive{};
+	SC_EQ(sequence.SetBuffers(otherReceive, buffers.transmit), ResultStatus::busy);
+	SC_TRUE(sequence.ReceiveBuffer().data() == buffers.receive.data());
+
+	sequence.StopListen();
+	SC_EQ(sequence.SetBuffers(otherReceive, buffers.transmit), ResultStatus::ok);
+	SC_TRUE(sequence.ReceiveBuffer().data() == otherReceive.data());
+}
 
 }
 
@@ -440,6 +495,8 @@ int main() {
 	CheckReleaseWithoutHoldIsNoOp();
 	CheckHoldOutsideCallbackIsBusy();
 	CheckStartNeedsBothBuffers();
+	TestSecondHoldInReplay();
+	TestBuffersCannotChangeWhileListening();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestTwisSlaveSequence: %d failure(s)\n", failureCount);

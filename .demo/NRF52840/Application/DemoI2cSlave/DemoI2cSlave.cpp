@@ -71,18 +71,18 @@ void Run() {
 	parameters.mode = I2cSlaveAdapterNRF52::Mode::Slave;
 	parameters.slaveAddress = slaveAddress;
 
-	if (slave.SetParameters(parameters) != ResultStatus::ok) {
+	if(slave.SetParameters(parameters) != ResultStatus::ok) {
 		while (true) {}
 	}
 
-	if (slave.SetSlaveBuffers(receiveBuffer, transmitBuffer) != ResultStatus::ok) {
+	if(slave.SetSlaveBuffers(receiveBuffer, transmitBuffer) != ResultStatus::ok) {
 		while (true) {}
 	}
 
 	// The line is enabled before the slave listens, so an event of the first transfer is served.
 	NVIC_EnableIRQ(SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQn);
 
-	if (view.Start() != ResultStatus::ok) {
+	if(view.Start() != ResultStatus::ok) {
 		while (true) {}
 	}
 
@@ -97,9 +97,13 @@ void Run() {
 }
 
 
-// The vector of the TWIS1 instance, which the startup names SPIM1_SPIS1_TWIM1_TWIS1_SPI1_TWI1_IRQHandler (startup file line 97). The
-// error handler runs first, so an overflow is reported before the STOPPED that ends its transfer. Each handler reads only its own events.
-extern "C" void SPIM1_SPIS1_TWIM1_TWIS1_SPI1_TWI1_IRQHandler(void) {
+#if defined(VHAL_I2C_SLAVE)
+// The vector of the TWIS1 instance, which the startup names SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQHandler (gcc_startup_nrf52840.S line 97,
+// and the IRQ list at line 420). The error handler runs first, so an overflow is reported before the STOPPED that ends its transfer.
+// Each handler reads only its own events. The handler is defined only in this image: the UART and I2C self-test defines the same vector
+// for its own slave, and the two must not both be in one image.
+extern "C" void SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQHandler(void) {
 	DemoI2cSlave::slave.IrqErrorHandler();
 	DemoI2cSlave::slave.IrqEventHandler();
 }
+#endif

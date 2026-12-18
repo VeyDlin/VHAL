@@ -49,13 +49,12 @@ private:
 	// True only while the AddressMatch callback runs: the one place where RequestHold is valid. Set and cleared by ServeMatch.
 	bool inAddressMatch = false;
 
-	// The hold request of the callback, and the hold that the adapter takes in ReleaseSlave. The interrupt sets and clears them, and
-	// ReleaseSlave runs from a thread, so they are volatile and the adapter reads and clears them in one critical section.
+	// The hold state. The interrupt sets and clears it, and ReleaseSlave reads and clears it from a thread, so all three are volatile:
+	// holdPending is the request of the callback; replayPending is true from a held match until its replay is taken, and heldIsRead is
+	// the direction of that match. ReleaseSlave takes all of them in one critical section (TakeHold), and the replay runs after it.
 	volatile bool holdPending = false;
-
-	// True from a held match until its replay runs; the direction of that match is in heldIsRead.
-	bool replayPending = false;
-	bool heldIsRead = false;
+	volatile bool replayPending = false;
+	volatile bool heldIsRead = false;
 
 	// The transfer that is open: a write waits for its STOPPED (or a READ, which is a repeated START), and a read waits for its STOPPED.
 	bool writeOpen = false;
@@ -63,10 +62,16 @@ private:
 
 
 public:
-	// Sets the buffers of the transfers. The adapter refuses this while the listen is on.
-	void SetBuffers(std::span<uint8> receive, std::span<uint8> transmit) {
+	// Sets the buffers of the transfers. EasyDMA reads and writes them during a transfer, so they cannot change while the listen is on:
+	// the call returns busy then, and the buffers stay as they were.
+	ResultStatus SetBuffers(std::span<uint8> receive, std::span<uint8> transmit) {
+		if (listening) {
+			return ResultStatus::busy;
+		}
+
 		receiveBuffer = receive;
 		transmitBuffer = transmit;
+		return ResultStatus::ok;
 	}
 
 
@@ -125,12 +130,14 @@ public:
 	}
 
 
-	// Reads and clears the hold request. The adapter calls it inside a critical section; true means a hold was pending and the release
-	// replays the match.
-	bool TakePendingHold() {
-		const bool wasPending = holdPending;
+	// Takes the whole hold: reads and clears the request and the pending replay, and returns the direction of the held match in wasRead.
+	// True means the release replays that match. The adapter calls it inside one critical section, so the read and the clear are one step.
+	bool TakeHold(bool& wasRead) {
+		const bool replay = replayPending && listening;
+		wasRead = heldIsRead;
 		holdPending = false;
-		return wasPending;
+		replayPending = false;
+		return replay;
 	}
 
 
@@ -189,15 +196,15 @@ public:
 	}
 
 
-	// The replay of a held match, called by ReleaseSlave after TakePendingHold. Without a pending replay it does nothing.
+	// The replay of a held match, called by ReleaseSlave after TakeHold returned true, with the direction TakeHold gave. It runs the
+	// callback and the prepare outside the critical section, so it may take a long time.
 	template<typename Sink>
-	Action Replay(Sink& sink) {
-		if (!replayPending || !listening) {
+	Action Replay(bool wasRead, Sink& sink) {
+		if (!listening) {
 			return Action::none;
 		}
 
-		replayPending = false;
-		return ServeMatch(heldIsRead, sink);
+		return ServeMatch(wasRead, sink);
 	}
 
 

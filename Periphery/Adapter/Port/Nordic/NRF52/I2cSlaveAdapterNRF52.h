@@ -40,6 +40,10 @@
 // The buffers must be in RAM, because EasyDMA reads and writes them, and a buffer is at most 0xFFFF bytes (the 16-bit MAXCNT,
 // nrf52840_bitfields.h lines 16422 and 16452). The TWIS has no bounce buffer here, so SetSlaveBuffers refuses a buffer outside RAM.
 //
+// Buffer lifetime: EasyDMA reads and writes the two spans while a transfer runs, at any time after the listen starts. The caller keeps
+// them alive, and does not touch them, from StartSlaveListen until StopSlaveListen or Deinitialization. SetSlaveBuffers while the listen
+// is on returns busy and keeps the old spans.
+//
 // The interrupt of the instance: the board's handler calls IrqErrorHandler first and then IrqEventHandler. An overflow then reaches onError
 // before the STOPPED that ends its transfer. The NVIC line is enabled by the board (as for the TWIM).
 //
@@ -64,34 +68,6 @@ public:
 
 	// The pin numbers from this value up are not pins of the nRF52840 (P0 has 32 pins and P1 has 16).
 	static constexpr uint32 pinCount = 48U;
-
-
-private:
-	// The largest 7-bit address (the ADDRESS register holds seven bits, MDK nrf52840_bitfields.h line 16476) and the largest count of one
-	// EasyDMA transfer (the 16-bit MAXCNT, line 16423).
-	static constexpr uint8 maxDeviceAddress = 0x7FU;
-	static constexpr uint32 easyDmaMaxBytes = 0xFFFFU;
-
-	// The over-read character: sent for each byte a master reads past the transmit buffer. The value is the one the TWIS sends when the
-	// ORC register is 0xFF (the register is written in Initialization).
-	static constexpr uint32 orcValue = 0xFFU;
-
-	// The RAM of the nRF52840 that EasyDMA reads and writes.
-	static constexpr uint32 ramFirstAddress = 0x20000000U;
-	static constexpr uint32 ramLastAddress = 0x3FFFFFFFU;
-
-	// The pin numbers per port.
-	static constexpr uint32 pinsPerPort = 32U;
-
-	// The interrupt bits of the events the adapter serves (MDK nrf52840_bitfields.h lines 16254 to 16293).
-	static constexpr uint32 interruptMask = TWIS_INTENSET_WRITE_Msk | TWIS_INTENSET_READ_Msk | TWIS_INTENSET_STOPPED_Msk |
-		TWIS_INTENSET_ERROR_Msk;
-
-	// The error bits of ERRORSRC: the overflow, the data NACK and the overread (MDK nrf52840_bitfields.h lines 16344 to 16357).
-	static constexpr uint32 errorSourceMask = TWIS_ERRORSRC_OVERFLOW_Msk | TWIS_ERRORSRC_DNACK_Msk | TWIS_ERRORSRC_OVERREAD_Msk;
-
-	Pins pins{};
-	TwisSlaveSequence sequence;
 
 
 	// The callbacks of the sequence: each call goes to the user callback of the base (I2cAdapter.h), in the order the sequence gives.
@@ -122,6 +98,34 @@ private:
 			adapter.CallError(Error::OverUnderRun);
 		}
 	};
+
+
+private:
+	// The largest 7-bit address (the ADDRESS register holds seven bits, MDK nrf52840_bitfields.h line 16476) and the largest count of one
+	// EasyDMA transfer (the 16-bit MAXCNT, line 16423).
+	static constexpr uint8 maxDeviceAddress = 0x7FU;
+	static constexpr uint32 easyDmaMaxBytes = 0xFFFFU;
+
+	// The over-read character: sent for each byte a master reads past the transmit buffer. The value is the one the TWIS sends when the
+	// ORC register is 0xFF (the register is written in Initialization).
+	static constexpr uint32 orcValue = 0xFFU;
+
+	// The RAM of the nRF52840 that EasyDMA reads and writes.
+	static constexpr uint32 ramFirstAddress = 0x20000000U;
+	static constexpr uint32 ramLastAddress = 0x3FFFFFFFU;
+
+	// The pin numbers per port.
+	static constexpr uint32 pinsPerPort = 32U;
+
+	// The interrupt bits of the events the adapter serves (MDK nrf52840_bitfields.h lines 16254 to 16293).
+	static constexpr uint32 interruptMask = TWIS_INTENSET_WRITE_Msk | TWIS_INTENSET_READ_Msk | TWIS_INTENSET_STOPPED_Msk |
+		TWIS_INTENSET_ERROR_Msk;
+
+	// The error bits of ERRORSRC: the overflow, the data NACK and the overread (MDK nrf52840_bitfields.h lines 16344 to 16357).
+	static constexpr uint32 errorSourceMask = TWIS_ERRORSRC_OVERFLOW_Msk | TWIS_ERRORSRC_DNACK_Msk | TWIS_ERRORSRC_OVERREAD_Msk;
+
+	Pins pins{};
+	TwisSlaveSequence sequence;
 
 
 public:
@@ -162,16 +166,11 @@ public:
 	// so both must be in RAM and at most 0xFFFF bytes. An empty buffer is allowed here, and StartSlaveListen refuses it. Refused with busy
 	// while the listen is on.
 	ResultStatus SetSlaveBuffers(std::span<uint8> receive, std::span<uint8> transmit) {
-		if(sequence.Listening()) {
-			return ResultStatus::busy;
-		}
-
 		if(!BufferFits(receive) || !BufferFits(transmit)) {
 			return ResultStatus::invalidParameter;
 		}
 
-		sequence.SetBuffers(receive, transmit);
-		return ResultStatus::ok;
+		return sequence.SetBuffers(receive, transmit);
 	}
 
 
@@ -191,16 +190,19 @@ public:
 	// Called from a thread. Takes the hold inside a critical section and replays the match: onSlaveAddressMatch runs a second time for
 	// the same match, and then the transfer is prepared. Outside a hold it returns ok and does nothing.
 	virtual ResultStatus ReleaseSlave() override {
+		// The hold state is read and cleared, and the decision to replay is taken, in one critical section. The replay (the callback and
+		// the prepare) runs after it, so the section stays short.
 		System::CriticalSection(true);
-		bool wasHeld = sequence.TakePendingHold();
+		bool wasRead = false;
+		bool replay = sequence.TakeHold(wasRead);
 		System::CriticalSection(false);
 
-		if(!wasHeld) {
+		if(!replay) {
 			return ResultStatus::ok;
 		}
 
 		CallbackSink sink{ *this };
-		Arm(sequence.Replay(sink));
+		Arm(sequence.Replay(wasRead, sink));
 		return ResultStatus::ok;
 	}
 
@@ -301,7 +303,11 @@ protected:
 
 		i2cHandle->ENABLE = TWIS_ENABLE_ENABLE_Disabled;
 		i2cHandle->INTENCLR = interruptMask;
+
+		// The sequence is read by the interrupt, so its reset runs in a critical section, as in StopSlaveListen.
+		System::CriticalSection(true);
 		sequence.StopListen();
+		System::CriticalSection(false);
 
 		ConfigurePin(pins.scl);
 		ConfigurePin(pins.sda);

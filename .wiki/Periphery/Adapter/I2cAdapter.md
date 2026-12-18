@@ -98,7 +98,7 @@ Replace a callback while its interrupt may run with its setter: `SetOnSlaveRead(
 A slave can keep the bus stretched after an address match, so the application can prepare the reply before the master clocks a byte. Ports with clock stretching (`SupportsSlaveHold()` is `true`, today the G0 and G4 ports, and the nRF52 slave on TWIS, [I2cSlaveAdapterNRF52](Port/Nordic/NRF52/I2cSlaveAdapterNRF52.md)) support it.
 
 - `HoldSlave()` is called inside `onSlaveAddressMatch`. The port acknowledges the address, keeps SCL low after the callback returns, and does not go on with the transfer. Outside that callback it returns `busy`. A port that cannot stretch returns `notSupported`.
-- `ReleaseSlave()` is called from a thread. The port runs its address-match step again, so `onSlaveAddressMatch(isRead)` is called a second time for the same match. That call can serve it, and it must not hold again. Outside a held transfer it returns `ok` and does nothing.
+- `ReleaseSlave()` is called from a thread. The port runs its address-match step again, so `onSlaveAddressMatch(isRead)` is called a second time for the same match. That call can serve it, or hold again: a second hold is replayed the same way, by the next `ReleaseSlave()`. Outside a held transfer it returns `ok` and does nothing.
 - Stopping the listen while a transfer is held (`SetSlaveListen(false)`) ends the hold. On the STM32 ports the PE is reset in ST's software-reset sequence (clear, read back until 0, set), which releases the bus and resets the status bits. A later `ReleaseSlave()` returns `ok` and does nothing. A stop without a hold leaves a master transfer alone.
 
 ```cpp
