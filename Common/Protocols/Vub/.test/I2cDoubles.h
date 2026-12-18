@@ -11,11 +11,13 @@
 #include <vector>
 
 
-// Host stand-ins for the I2C ports and the bus that joins them, for the tests of the VUB I2C links. The bus runs one transfer at a time,
-// in the order of the adapter's slave contract (Periphery/Adapter/I2cAdapter.h:64-140): a raw write is an address match with false, the
-// bytes, and a stop with false; a register read is the register byte written, an address match with true with no stop before it, the
-// bytes the slave gives, and a stop with true. Every slave callback and every master end runs with simInterruptContext set, so
-// System::IsInterrupt answers as it does on a port.
+// Host stand-ins for the I2C ports and the bus that joins them, for the tests of the VUB I2C links. The slave port models five slave
+// callbacks: onSlaveAddressMatch, onSlaveRead, onSlaveWrite, onSlaveStop and onError. It does not model onSlaveEndTransfer, which a real
+// port calls after each stop (Periphery/Adapter/I2cAdapter.h:71); the VUB slave link uses none of it and must not rely on it. The order
+// of the five modelled callbacks follows .wiki/Periphery/Adapter/I2cAdapter.md:131-137: a write is an address match with false, the
+// bytes, and a stop with false; a read is an address match with true, the bytes the slave gives, and a stop with true; a repeated START
+// has no stop before its address match. The bus runs one transfer at a time. Every slave callback and every master end runs with
+// simInterruptContext set, so System::IsInterrupt answers as it does on a port.
 
 
 enum class FakeI2cError : uint8 { None, SlaveAddressMatch, Busy, ArbitrationLost, OverUnderRun, AcknowledgeFailure, MisplacedStartStop };
