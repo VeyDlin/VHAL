@@ -56,7 +56,10 @@ struct Parameters {
 | `SetParameters(Parameters val)` | `ResultStatus` | Apply configuration |
 | `SetTimeout(uint32 time)` | `void` | Set timeout for sync operations (ms) |
 | `Await()` | `ResultStatus` | Block until the async operation completes, or until the timeout from `SetTimeout` expires (returns `timeout`). The default timeout is 1000 ms. A timeout does not stop the transfer: the bus stays busy until the interrupt completes it |
-| `SetSlaveLiisten(bool mode)` | `ResultStatus` | Enable/disable slave listen mode |
+| `SetSlaveListen(bool mode)` | `ResultStatus` | Enable/disable slave listen mode. `SetSlaveLiisten` is deprecated and forwards to it |
+| `SupportsSlaveHold()` | `bool` | `true` when the port can hold the bus after an address match (see [Slave Hold](#slave-hold)) |
+| `HoldSlave()` | `ResultStatus` | Holds the bus after an address match. Valid only inside `onSlaveAddressMatch`; `busy` elsewhere, `notSupported` when the port cannot hold |
+| `ReleaseSlave()` | `ResultStatus` | Lets a held transfer go on, from a thread. `ok` and no effect when nothing is held |
 | `CheckDevice(uint8 addr, uint16 repeat = 1)` | `ResultStatus` | Ping a device address |
 | `CheckDeviceAsync(uint8 addr, uint16 repeat = 1)` | `ResultStatus` | Async device check |
 | `Scan(uint8* list, uint8 size)` | `Result<uint8>` | Scan bus, returns number of found devices |
@@ -89,6 +92,35 @@ struct Parameters {
 | `onComplete` | `Callback::Function<void()>` | Async operation completed |
 
 Replace a callback while its interrupt may run with its setter: `SetOnSlaveRead(handler)`, `SetOnSlaveWrite(handler)`, `SetOnSlaveEndTransfer(handler)`, `SetOnSlaveAddressMatch(handler)`, `SetOnSlaveStop(handler)`, `SetOnError(handler)` and `SetOnComplete(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
+
+## Slave Hold
+
+A slave can keep the bus stretched after an address match, so the application can prepare the reply before the master clocks a byte. Ports with clock stretching (`SupportsSlaveHold()` is `true`, today the G0 and G4 ports) support it.
+
+- `HoldSlave()` is called inside `onSlaveAddressMatch`. The port acknowledges the address, keeps SCL low after the callback returns, and does not go on with the transfer. Outside that callback it returns `busy`. A port that cannot stretch returns `notSupported`.
+- `ReleaseSlave()` is called from a thread. The port runs its address-match step again, so `onSlaveAddressMatch(isRead)` is called a second time for the same match. That call can serve it, and it must not hold again. Outside a held transfer it returns `ok` and does nothing.
+
+```cpp
+Bsp::i2c1.onSlaveAddressMatch = [](bool isRead) {
+    if (!replyIsReady) {
+        Bsp::i2c1.HoldSlave();
+        return;
+    }
+    // Serve the match: reset the TX index here
+};
+
+// From a thread, once the reply is ready:
+replyIsReady = true;
+Bsp::i2c1.ReleaseSlave();
+```
+
+## Callback Order
+
+The same order on every port, for one transaction:
+
+- Write: `onSlaveAddressMatch(false)`, `onSlaveRead(byte)` for each byte, then `onSlaveStop(false)` and `onSlaveEndTransfer()`.
+- Read: `onSlaveAddressMatch(true)`, `onSlaveWrite()` for each byte the master clocks, then `onSlaveStop(true)` and `onSlaveEndTransfer()`.
+- Repeated START: the next `onSlaveAddressMatch` comes with no `onSlaveStop` before it.
 
 ## Bus Recovery
 
@@ -132,7 +164,8 @@ The master, blocking and asynchronous, is the same on both ports:
 
 `AI2c` is `I2cAdapterG0` (`Periphery/Adapter/Port/STM32/G0/I2cAdapterG0.h`). The slave and the master are the same as the G4 port's, in its own copy of the code (`G0/I2cAdapterG0.h`). The slave listen, the callbacks, the error abort and the master above apply to it too.
 
-- Slave listen: `SetSlaveLiisten(true)` enables the own address (`Parameters::slaveAddress`, 7-bit), the address, NACK, error and STOP interrupts. Clock stretching follows `clockStretching` and is enabled by default.
+- Slave listen: `SetSlaveListen(true)` enables the own address (`Parameters::slaveAddress`, 7-bit), the address, NACK, error and STOP interrupts. Clock stretching follows `clockStretching` and is enabled by default.
+- Slave hold: `HoldSlave()` and `ReleaseSlave()` work as in [Slave Hold](#slave-hold). A held match leaves ADDR set and ADDRIE off, so the clock stays stretched until `ReleaseSlave()` turns ADDRIE back on.
 - Callbacks run from the interrupt, in this order for one transaction:
   - `onSlaveAddressMatch(isRead)` on every address match, before the first data byte. The application resets its TX index here, because the first TXIS follows.
   - `onSlaveRead(data)` for every byte the master writes.
@@ -151,7 +184,7 @@ Bsp::i2c1.SetParameters({
 Bsp::i2c1.onSlaveAddressMatch = [](bool isRead) {
     // Start a new transfer: reset the register pointer or TX index here
 };
-Bsp::i2c1.SetSlaveLiisten(true);
+Bsp::i2c1.SetSlaveListen(true);
 
 void I2C1_IRQHandler() {
     Bsp::i2c1.IrqHandler();

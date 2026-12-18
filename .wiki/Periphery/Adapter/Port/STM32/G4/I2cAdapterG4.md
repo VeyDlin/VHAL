@@ -24,6 +24,15 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 - `SetParameters()` returns `ResultStatus::notSupported` when no prescaler meets every condition. At 16 MHz Fast mode with DNF 15 this happens: the digital filter (about 1.19 us) leaves no SDADEL value inside tVD;DAT.
 - The host tests check the rule for every whole-MHz clock from 4 to 170 MHz, Standard and Fast, with the analog filter on and off, and DNF 0, 3 and 15.
 
+## Slave Hold
+
+`SupportsSlaveHold()` is `clockStretching`, so a G4 with stretching off returns `notSupported` from `HoldSlave()`.
+
+- `HoldSlave()` inside `onSlaveAddressMatch` leaves ADDR set and clears ADDRIE, so the peripheral holds SCL low after the callback. Nothing is acknowledged past the address until the transfer goes on.
+- `ReleaseSlave()` sets ADDRIE again. The pending ADDR fires the interrupt, and `onSlaveAddressMatch` runs a second time for the same match, with ADDR cleared after it returns, unless that call holds again.
+- `ReleaseSlave()` outside a held transfer returns `ok` and does nothing. `HoldSlave()` outside the callback returns `busy`.
+- The callback order is the one in [I2cAdapter](../../../I2cAdapter.md#callback-order). A repeated START gives the next `onSlaveAddressMatch` with no `onSlaveStop` before it.
+
 ## Deinitialization
 
 `Deinitialization()` ends the transfer, turns off the interrupts the adapter enabled, and resets the instance with `LL_I2C_DeInit()`. The instance has its own reset bit, which `LL_I2C_DeInit()` pulses alone (the vendor's `stm32g4xx_ll_i2c.c`), so no other peripheral is reset. The reset does not send a STOP: a transfer that was running leaves the bus as the device left it, and the BSP's bus recovery applies. The stored parameters and the callbacks are kept.
@@ -31,7 +40,7 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 - `beforePeripheryDeinitialization` runs first. A non-`ok` status is returned with nothing changed.
 - `afterPeripheryDeinitialization` runs last, after the state is `deinitialized`. Its status is returned, and the instance stays reset.
 - When `LL_I2C_DeInit()` returns error, the call returns `error` and the state stays initialized.
-- After a successful call, `CheckDevice()`, `Scan()`, the blocking and asynchronous transfers, `Await()` and `SetSlaveLiisten()` return `noInit` until the next successful `SetParameters()`. A `SetParameters()` that fails leaves the adapter refused.
+- After a successful call, `CheckDevice()`, `Scan()`, the blocking and asynchronous transfers, `Await()` and `SetSlaveListen()` return `noInit` until the next successful `SetParameters()`. A `SetParameters()` that fails leaves the adapter refused.
 - The destructor calls `Deinitialization()` when the adapter is initialized.
 
 ## Not Supported

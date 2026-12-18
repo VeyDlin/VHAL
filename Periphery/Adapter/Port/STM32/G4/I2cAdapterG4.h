@@ -27,9 +27,15 @@
 // Slave behaviour:
 //   - 7-bit own address (Parameters::slaveAddress), clock stretching enabled by default.
 //   - onSlaveAddressMatch(isRead) on every address match, before the first data byte.
+//   - Callback order: a write is AddressMatch(false), Read(byte) for each byte, then Stop(false) and EndTransfer(). A read is
+//     AddressMatch(true), Write() for each byte the master clocks, then Stop(true) and EndTransfer(). A repeated START gives
+//     the next AddressMatch with no Stop before it.
 //   - onSlaveRead(data) for every received byte (write transactions).
 //   - onSlaveWrite() for every byte the master reads (TX), called once per byte.
 //   - onSlaveStop(wasRead) and onSlaveEndTransfer() on every STOP condition.
+//   - HoldSlave() inside onSlaveAddressMatch keeps SCL stretched after the callback: ADDR stays set and ADDRIE is off, so the
+//     interrupt does not run again. ReleaseSlave() turns ADDRIE back on, and the match is served again through a second
+//     onSlaveAddressMatch. Holding needs clock stretching (SupportsSlaveHold() is clockStretching).
 //   - onError(...) on bus error, arbitration loss and overrun. The listen state stays armed,
 //     so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
 //
@@ -77,6 +83,10 @@ private:
 	static constexpr uint8 MaxDeviceAddress = 0x7F;
 
 	bool slaveTransferIsRead = false;
+	// HoldSlave was called in the address match callback, and the bus stays stretched until ReleaseSlave clears it.
+	bool slaveHoldRequested = false;
+	// True only while onSlaveAddressMatch runs: the one place where HoldSlave is valid.
+	bool slaveInAddressMatch = false;
 	MasterPhase masterPhase = MasterPhase::Write;
 	bool masterIsRead = false;
 	// A NACK was seen in an asynchronous transfer. The error is reported at the STOP that the controller sends after it.
@@ -187,6 +197,41 @@ public:
 		LL_I2C_DisableIT_STOP(i2cHandle);
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
+		return ResultStatus::ok;
+	}
+
+
+
+	// The hold needs clock stretching: without it the bus would run on while the callback decides.
+	virtual bool SupportsSlaveHold() const override {
+		return parameters.clockStretching;
+	}
+
+
+
+	virtual ResultStatus HoldSlave() override {
+		if(!slaveInAddressMatch) {
+			return ResultStatus::busy;
+		}
+
+		if(!SupportsSlaveHold()) {
+			return ResultStatus::notSupported;
+		}
+
+		slaveHoldRequested = true;
+		return ResultStatus::ok;
+	}
+
+
+
+	virtual ResultStatus ReleaseSlave() override {
+		if(!slaveHoldRequested) {
+			return ResultStatus::ok;
+		}
+
+		slaveHoldRequested = false;
+		// ADDR is still set, so the enabled interrupt fires at once and runs the address-match step again.
+		LL_I2C_EnableIT_ADDR(i2cHandle);
 		return ResultStatus::ok;
 	}
 
@@ -329,6 +374,8 @@ public:
 
 		state = ResultStatus::ready;
 		slaveTransferIsRead = false;
+		slaveHoldRequested = false;
+		slaveInAddressMatch = false;
 		masterPhase = MasterPhase::Write;
 		masterIsRead = false;
 		nackPending = false;
@@ -465,7 +512,17 @@ private:
 		}
 
 		// Called before ADDR is cleared, so the application resets its TX index before the first TXIS.
+		slaveInAddressMatch = true;
 		CallSlaveAddressMatch(slaveTransferIsRead);
+		slaveInAddressMatch = false;
+
+		// A held match keeps ADDR set and ADDRIE off, so the bus stays stretched and the interrupt does not run again until
+		// ReleaseSlave. Clearing ADDR here would let the transfer go on.
+		if(slaveHoldRequested) {
+			LL_I2C_DisableIT_ADDR(i2cHandle);
+			return;
+		}
+
 		LL_I2C_ClearFlag_ADDR(i2cHandle);
 	}
 

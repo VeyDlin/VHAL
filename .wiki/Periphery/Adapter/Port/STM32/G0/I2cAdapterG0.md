@@ -24,6 +24,15 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 - `SetParameters()` returns `ResultStatus::notSupported` when no prescaler meets every condition.
 - The G0 host tests check the rule with the timing spec of their own folder (`G0/.test/shim/I2cV2TimingSpec.h`).
 
+## Slave Hold
+
+`SupportsSlaveHold()` is `clockStretching`, so a G0 with stretching off returns `notSupported` from `HoldSlave()`.
+
+- `HoldSlave()` inside `onSlaveAddressMatch` leaves ADDR set and clears ADDRIE, so the peripheral holds SCL low after the callback. Nothing is acknowledged past the address until the transfer goes on.
+- `ReleaseSlave()` sets ADDRIE again. The pending ADDR fires the interrupt, and `onSlaveAddressMatch` runs a second time for the same match, with ADDR cleared after it returns, unless that call holds again.
+- `ReleaseSlave()` outside a held transfer returns `ok` and does nothing. `HoldSlave()` outside the callback returns `busy`.
+- The callback order is the one in [I2cAdapter](../../../I2cAdapter.md#callback-order). A repeated START gives the next `onSlaveAddressMatch` with no `onSlaveStop` before it.
+
 ## Deinitialization
 
 `Deinitialization()` ends every transfer and the slave listen first, with the transfer interrupts disabled. It then resets the peripheral through its own RCC reset bit (`LL_I2C_DeInit`), which returns the I2C registers to their reset values. The clock, the pins and the NVIC line are left to the BSP's `afterPeripheryDeinitialization`. No other I2C instance is touched.

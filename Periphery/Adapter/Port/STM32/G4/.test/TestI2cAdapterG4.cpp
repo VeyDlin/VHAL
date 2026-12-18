@@ -108,7 +108,133 @@ void ListenAt(I2cAdapterG4 &adapter, uint8 address) {
 	params.mode = I2cAdapterG4::Mode::Slave;
 	params.slaveAddress = address;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
-	EXPECT(adapter.SetSlaveLiisten(true) == ResultStatus::ok);
+	EXPECT(adapter.SetSlaveListen(true) == ResultStatus::ok);
+}
+
+
+// The result of HoldSlave as the first address match callback saw it.
+ResultStatus firstMatchHoldResult = ResultStatus::notSupported;
+
+
+// Holds the bus at the first address match only, so a second match in the same case is served without a hold.
+void HoldFirstMatch(I2cAdapterG4 &adapter) {
+	adapter.onSlaveAddressMatch = [&adapter](bool isRead) {
+		addressMatches.push_back(isRead);
+		if (addressMatches.size() == 1) {
+			firstMatchHoldResult = adapter.HoldSlave();
+		}
+	};
+}
+
+
+void TestSetSlaveListenArmsListen() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	I2cAdapterG4::Parameters params;
+	params.speed = I2cAdapterG4::Speed::Standard;
+	params.mode = I2cAdapterG4::Mode::Slave;
+	params.slaveAddress = 0x50;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+
+	EXPECT(adapter.SetSlaveListen(true) == ResultStatus::ok);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+}
+
+
+void TestHoldKeepsAddressUnacknowledged() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+	EXPECT(regs.ISR & I2C_ISR_ADDR);
+	EXPECT((regs.CR1 & I2C_CR1_ADDRIE) == 0);
+	EXPECT(adapter.SupportsSlaveHold());
+}
+
+
+void TestReleaseServesTheMatchAgain() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+	EXPECT_EQ(addressMatches.size(), 2);
+	EXPECT(addressMatches.size() == 2 && addressMatches[1] == false);
+	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+}
+
+
+void TestHoldOutsideCallbackIsBusy() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	ListenAt(adapter, 0x50);
+
+	EXPECT(adapter.HoldSlave() == ResultStatus::busy);
+}
+
+
+void TestRepeatedStartOrder() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+
+	simRxQueue = { 0x12 };
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+
+	// The repeated START: the read match comes with no STOP before it.
+	regs.ISR = AddressMatchIsr(0x50, true);
+	adapter.IrqHandler();
+
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+
+	EXPECT(addressMatches.size() == 2 && addressMatches[0] == false && addressMatches[1] == true);
+	EXPECT(received.size() == 1 && received[0] == 0x12);
+	EXPECT_EQ(simWritten.size(), 1);
+	EXPECT(stops.size() == 1 && stops[0] == true);
+	EXPECT_EQ(endTransferCount, 1);
+}
+
+
+void TestProbeGivesMatchAndStop() {
+	ResetCase();
+	I2cAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	regs.ISR = AddressMatchIsr(0x50, false);
+	adapter.IrqHandler();
+
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+
+	EXPECT(addressMatches.size() == 1 && addressMatches[0] == false);
+	EXPECT(stops.size() == 1 && stops[0] == false);
+	EXPECT(received.empty());
+	EXPECT_EQ(endTransferCount, 1);
 }
 
 
@@ -928,7 +1054,7 @@ void TestOperationsRefuseAfterDeinitialization() {
 	EXPECT(adapter.ReadByteArrayAsync(0x20, 0, 1, &data, 1) == ResultStatus::noInit);
 	EXPECT(adapter.Write(0x20, static_cast<uint8>(0), static_cast<uint8>(1)) == ResultStatus::noInit);
 	EXPECT(adapter.Await() == ResultStatus::noInit);
-	EXPECT(adapter.SetSlaveLiisten(true) == ResultStatus::noInit);
+	EXPECT(adapter.SetSlaveListen(true) == ResultStatus::noInit);
 	EXPECT(adapter.State() == IAdapter::PeripheryState::deinitialized);
 }
 
@@ -1048,6 +1174,12 @@ int main() {
 	TestAddressForAnotherDeviceIsRefused();
 	TestBusErrorAbortsTransferAndServesNext();
 	TestArbitrationLossAndOverrunAbort();
+	TestSetSlaveListenArmsListen();
+	TestHoldKeepsAddressUnacknowledged();
+	TestReleaseServesTheMatchAgain();
+	TestHoldOutsideCallbackIsBusy();
+	TestRepeatedStartOrder();
+	TestProbeGivesMatchAndStop();
 	TestBlockingWriteWithOneByteRegister();
 	TestBlockingReadWithTwoByteRegisterRepeatsStart();
 	TestWriteLongerThan255UsesReload();

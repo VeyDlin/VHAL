@@ -180,7 +180,8 @@ public:
 	}
 
 
-	ResultStatus SetSlaveLiisten(bool mode) {
+	// Turns the slave listen on or off. The misspelt SetSlaveLiisten is deprecated and forwards here.
+	ResultStatus SetSlaveListen(bool mode) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
@@ -191,6 +192,31 @@ public:
 		//	continuousAsyncRxMode = mode;
 		//}
 		return status;
+	}
+
+
+	[[deprecated("use SetSlaveListen")]] ResultStatus SetSlaveLiisten(bool mode) {
+		return SetSlaveListen(mode);
+	}
+
+
+	// True when the port can hold the bus after an address match (HoldSlave). A port that cannot stretch the clock returns false.
+	virtual bool SupportsSlaveHold() const {
+		return false;
+	}
+
+
+	// Valid only inside onSlaveAddressMatch. The port acknowledges the address, keeps SCL low after the callback returns, and does
+	// not go on with the transfer until ReleaseSlave. Outside the callback it returns busy.
+	virtual ResultStatus HoldSlave() {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Called from a thread. Lets a held transfer go on: the port runs its address-match step again, so onSlaveAddressMatch is called
+	// a second time for the same match, and that call can serve it. Outside a held transfer it returns ok and does nothing.
+	virtual ResultStatus ReleaseSlave() {
+		return ResultStatus::notSupported;
 	}
 
 
