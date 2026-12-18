@@ -27,21 +27,66 @@ struct CMSDK_SYSCON_TypeDef {
 };
 
 
-// I2C_STS and I2C_STS_CLR share one word, and a plain store does the write, so a write to I2C_STS_CLR replaces the status word with
-// the mask. Test assumption: the STOPF and AF clears of the slave leave TRA (bit 14) low, since the word then holds only the mask.
-// The hardware clears only the bits written as 1 (the datasheet marks them RC_W0, p.124-125, without defining it). A test sets
-// I2C_STS before each interrupt entry, as the part shows the status at that entry.
+// The status word, SR, at offset 0x10. The read and the write alias I2C_STS_CLR share one word, so both are classes with the behaviour
+// of the part. A read of SR that finds ADDR (bit 1) set clears it, as the datasheet says (p.116-117); each such clear is counted in
+// simAddressClearCount. The datasheet marks the error and STOPF bits RC_W0 (p.124-125) without defining it. Test assumption, which
+// hardware must confirm: a write to I2C_STS_CLR clears only the bits written as 1, and the other bits keep their value.
+// A test sets I2C_STS before each interrupt entry, as the part shows the status at that entry. The ADDR clear is modelled on reads
+// that take the value (the adapter's entry read); a discarded read, (void) SR, is not modelled.
+inline uint32 simAddressClearCount = 0;
+
+
+struct CMSDK_I2C_StatusRead {
+	volatile uint32 bits;
+
+	operator uint32() {
+		uint32 value = bits;
+		if (value & (1U << 1)) {
+			bits = value & ~(1U << 1);
+			simAddressClearCount++;
+		}
+		return value;
+	}
+
+	CMSDK_I2C_StatusRead& operator=(uint32 value) {
+		bits = value;
+		return *this;
+	}
+};
+
+
+struct CMSDK_I2C_StatusClear {
+	volatile uint32 bits;
+
+	CMSDK_I2C_StatusClear& operator=(uint32 mask) {
+		bits = bits & ~mask;
+		return *this;
+	}
+};
+
+
 struct CMSDK_I2C_TypeDef {
 	volatile uint32 I2C_DR;
 	volatile uint32 I2C_OAR;
 	volatile uint32 I2C_CR1;
 	volatile uint32 I2C_CR2;
 	union {
-		volatile uint32 I2C_STS;
-		volatile uint32 I2C_STS_CLR;
+		CMSDK_I2C_StatusRead I2C_STS;
+		CMSDK_I2C_StatusClear I2C_STS_CLR;
 	};
 	volatile uint32 I2C_DBG;
 };
+
+
+// Sets every register of an I2C block to zero. The block has no copy assignment, since its status word is a class.
+inline void SimResetI2cBlock(CMSDK_I2C_TypeDef& block) {
+	block.I2C_DR = 0;
+	block.I2C_OAR = 0;
+	block.I2C_CR1 = 0;
+	block.I2C_CR2 = 0;
+	block.I2C_STS = 0;
+	block.I2C_DBG = 0;
+}
 
 
 struct CMSDK_ADC_TypeDef {

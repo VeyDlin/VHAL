@@ -9,9 +9,10 @@ namespace {
 
 
 void ResetRegisters() {
-	simI2c0 = {};
-	simI2c1 = {};
+	SimResetI2cBlock(simI2c0);
+	SimResetI2cBlock(simI2c1);
 	simSyscon = {};
+	simAddressClearCount = 0;
 }
 
 
@@ -204,6 +205,7 @@ void TestWriteTransactionCallbacks() {
 	VHAL_CHECK(trail.events == "wddSE");
 	VHAL_CHECK_EQ(trail.received[0], 0x11);
 	VHAL_CHECK_EQ(trail.received[1], 0x22);
+	VHAL_CHECK_EQ(simAddressClearCount, 1U);
 }
 
 
@@ -244,6 +246,7 @@ void TestRepeatedStartOrder() {
 	RaiseEvent(i2c, flagAf);
 
 	VHAL_CHECK(trail.events == "wdroTE");
+	VHAL_CHECK_EQ(simAddressClearCount, 2U);
 }
 
 
@@ -276,7 +279,6 @@ void TestMasterNackEndsReadWithoutError() {
 	RaiseEvent(i2c, flagAddr | flagTra);
 	RaiseEvent(i2c, flagTxe);
 	RaiseEvent(i2c, flagAf);
-	VHAL_CHECK_EQ(simI2c0.I2C_STS & flagTra, 0U);
 	RaiseEvent(i2c, flagStopf);
 
 	VHAL_CHECK(trail.events == "roTE");
@@ -284,7 +286,7 @@ void TestMasterNackEndsReadWithoutError() {
 }
 
 
-// STOPF reports the direction stored at the match, not the TRA bit of the STOP entry. The simulator clears TRA with the STOPF clear.
+// STOPF reports the direction stored at the match. The STOP entry carries no TRA here, so a Stop taken from TRA would report a write.
 void TestStopReportsDirectionOfTheMatch() {
 	ResetRegisters();
 	I2cAdapter001 i2c(CMSDK_I2C0, 48000000);
@@ -296,9 +298,91 @@ void TestStopReportsDirectionOfTheMatch() {
 	RaiseEvent(i2c, flagAddr | flagTra);
 	RaiseEvent(i2c, flagTxe);
 	RaiseEvent(i2c, flagStopf);
-	VHAL_CHECK_EQ(simI2c0.I2C_STS & flagTra, 0U);
 
 	VHAL_CHECK(trail.events == "roTE");
+}
+
+
+// A probe whose ADDR and STOPF arrive in one entry: the match is served first, then the Stop. The buffer interrupt ends off.
+void TestAddressAndStopInOneEntry() {
+	ResetRegisters();
+	I2cAdapter001 i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetSlaveListen(true) == ResultStatus::ok);
+	SlaveTrail trail;
+	AttachSlaveTrail(i2c, trail);
+
+	RaiseEvent(i2c, flagAddr | flagStopf);
+
+	VHAL_CHECK(trail.events == "wSE");
+	VHAL_CHECK_EQ(simI2c0.I2C_CR2 & cr2BufferInterrupt, 0U);
+	VHAL_CHECK_EQ(simAddressClearCount, 1U);
+}
+
+
+// A last byte and a repeated START in one entry: the byte is delivered before the new match, and no Stop comes between them.
+void TestLastByteBeforeRepeatedStart() {
+	ResetRegisters();
+	I2cAdapter001 i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetSlaveListen(true) == ResultStatus::ok);
+	SlaveTrail trail;
+	AttachSlaveTrail(i2c, trail);
+
+	RaiseEvent(i2c, flagAddr);
+	simI2c0.I2C_DR = 0x33;
+	RaiseEvent(i2c, flagRxne | flagAddr | flagTra);
+
+	VHAL_CHECK(trail.events == "wdr");
+	VHAL_CHECK_EQ(trail.received[0], 0x33);
+	VHAL_CHECK_EQ(simAddressClearCount, 2U);
+}
+
+
+// A byte and a STOP in one entry: the byte is delivered, then the Stop of its transfer.
+void TestByteAndStopInOneEntry() {
+	ResetRegisters();
+	I2cAdapter001 i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetSlaveListen(true) == ResultStatus::ok);
+	SlaveTrail trail;
+	AttachSlaveTrail(i2c, trail);
+
+	RaiseEvent(i2c, flagAddr);
+	simI2c0.I2C_DR = 0x44;
+	RaiseEvent(i2c, flagRxne | flagStopf);
+
+	VHAL_CHECK(trail.events == "wdSE");
+	VHAL_CHECK_EQ(trail.received[0], 0x44);
+}
+
+
+// A bus error and a match in one entry: the error is reported and the transfer aborted, then the match is served.
+void TestErrorWithAddressServesMatch() {
+	ResetRegisters();
+	I2cAdapter001 i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters(SlaveParameters()) == ResultStatus::ok);
+	VHAL_CHECK(i2c.SetSlaveListen(true) == ResultStatus::ok);
+	SlaveTrail trail;
+	AttachSlaveTrail(i2c, trail);
+
+	RaiseEvent(i2c, flagBerr | flagAddr);
+
+	VHAL_CHECK(trail.events == "ew");
+	VHAL_CHECK(trail.lastError == I2cAdapter001::Error::MisplacedStartStop);
+	VHAL_CHECK(simI2c0.I2C_CR2 & cr2BufferInterrupt);
+	VHAL_CHECK_EQ(simAddressClearCount, 1U);
+}
+
+
+// The write-1-clear of I2C_STS_CLR: a clear of one bit leaves the other bits of the status word as they were (test assumption, see
+// Ens001Sim.h).
+void TestStatusClearWritesOnlyTheBitsWrittenAsOne() {
+	ResetRegisters();
+	simI2c0.I2C_STS = flagStopf | flagTra;
+	simI2c0.I2C_STS_CLR = flagStopf;
+
+	VHAL_CHECK_EQ(simI2c0.I2C_STS & (flagStopf | flagTra), flagTra);
 }
 
 
@@ -495,7 +579,9 @@ void TestMasterStartsRefusedInSlaveMode() {
 }
 
 
-// A slave session that was stopped, then the port set back to Master: a blocking write runs and sends the register and the data.
+// A slave session that was stopped, then the port set back to Master: an asynchronous write runs through its events and sends the
+// register and the data. The events are raised one at a time, since the status read clears ADDR (p.116-117), so a blocking poll that
+// reads SR for START would clear the ADDR that its later poll waits for.
 void TestMasterModeUnchanged() {
 	ResetRegisters();
 	I2cProbe i2c(CMSDK_I2C0, 48000000);
@@ -507,10 +593,20 @@ void TestMasterModeUnchanged() {
 	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
 	VHAL_CHECK(i2c.StoredMode() == I2cProbe::Mode::Master);
 
-	simI2c0.I2C_STS = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6);
+	bool completed = false;
 	uint8 data[1] = { 0x55 };
-	VHAL_CHECK(i2c.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	i2c.SetOnComplete([&completed]() -> void { completed = true; });
+	VHAL_CHECK(i2c.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+
+	RaiseEvent(i2c, 1U << 0);  // START: device address for write
+	RaiseEvent(i2c, flagAddr); // ADDR: register address phase
+	RaiseEvent(i2c, flagTxe);  // register address byte
+	RaiseEvent(i2c, flagTxe);  // register address sent: the data byte
+	RaiseEvent(i2c, 1U << 2);  // BTF: the data byte is out, so STOP
+
+	VHAL_CHECK(completed);
 	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0x55U);
+	VHAL_CHECK(i2c.State() == ResultStatus::ready);
 }
 
 
@@ -612,7 +708,14 @@ void TestDeinitializedRefusesAndRestores() {
 	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0);
 
 	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
-	VHAL_CHECK(i2c.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	// The write runs through its events, one status per entry. A blocking write polls START first, and that read clears the ADDR
+	// the static status above holds, so the blocking path would wait for an ADDR that no longer comes (p.116-117).
+	VHAL_CHECK(i2c.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	RaiseEvent(i2c, 1U << 0);
+	RaiseEvent(i2c, flagAddr);
+	RaiseEvent(i2c, flagTxe);
+	RaiseEvent(i2c, flagTxe);
+	RaiseEvent(i2c, 1U << 2);
 	VHAL_CHECK_EQ(simI2c0.I2C_DR, 0x55);
 }
 
@@ -706,6 +809,11 @@ int main() {
 	TestProbeGivesMatchAndStop();
 	TestMasterNackEndsReadWithoutError();
 	TestStopReportsDirectionOfTheMatch();
+	TestAddressAndStopInOneEntry();
+	TestLastByteBeforeRepeatedStart();
+	TestByteAndStopInOneEntry();
+	TestErrorWithAddressServesMatch();
+	TestStatusClearWritesOnlyTheBitsWrittenAsOne();
 	TestBusErrorAbortsTransferAndServesNext();
 	TestArbitrationLossAndOverrunAbortTransfer();
 	TestErrorHandlerSkipsMasterStop();
