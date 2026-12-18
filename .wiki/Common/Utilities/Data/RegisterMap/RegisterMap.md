@@ -96,8 +96,8 @@ static_assert(Sensor::Find<Value::setpoint>().i2c.address == 0x0010);
 static_assert(!Sensor::Find<Value::state>().i2c.hasI2c);
 ```
 
-An entry without `.I2c` has none: `i2c.hasI2c` is false, and the entry takes no bytes for it. As with `.Modbus`, a shared binding's
-source takes no I2C placement; the description gives it.
+An entry without `.I2c` has none: `i2c.hasI2c` is false, and the entry takes no bytes for it. A repeated `.I2c` replaces the earlier
+placement, as `.Modbus` does. As with `.Modbus`, a shared binding's source takes no I2C placement; the description gives it.
 
 ## Typed access
 
