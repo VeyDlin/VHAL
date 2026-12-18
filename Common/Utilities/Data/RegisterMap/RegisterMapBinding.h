@@ -98,7 +98,8 @@ struct RegisterMapMergedAt {
 	using RecordAtomic = typename Record::AtomicStep;
 	static constexpr bool recordAtomic = RecordAtomic::isAtomic;
 	using AtomicStep = std::conditional_t<recordAtomic, RecordAtomic, typename Desc::AtomicStep>;
-	using Merged = RegisterMapEntry<Desc::id, typename Desc::Value, typename Record::Source, typename Desc::RangeStep, typename Desc::ModbusStep, AtomicStep>;
+	using I2cStep = typename Desc::I2cStep;
+	using Merged = RegisterMapEntry<Desc::id, typename Desc::Value, typename Record::Source, typename Desc::RangeStep, typename Desc::ModbusStep, AtomicStep, I2cStep>;
 };
 
 
@@ -115,6 +116,7 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 	merged.access = desc.access;
 	merged.range = desc.range;
 	merged.modbus = desc.modbus;
+	merged.i2c = desc.i2c;
 	if constexpr (Info::recordAtomic) {
 		merged.atomic = FlatNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list).atomic;
 	} else {
@@ -135,6 +137,7 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 		if constexpr (Shared) {
 			Require<"RegisterMap: a source takes no placement; put the Modbus step on the description">(!Record::ModbusStep::hasModbus);
 			Require<"RegisterMap: a source takes no range; put the Range step on the description">(!Record::RangeStep::hasRange);
+			Require<"RegisterMap: a source takes no I2C placement; put the I2c step on the description">(!Record::I2cStep::hasI2c);
 			Require<"RegisterMap: a source takes no ReadOnly or WriteOnly step; the description gives the access">(
 				record.access == (Record::Source::kWritable ? RegisterAccess::ReadWrite : RegisterAccess::Read));
 		}

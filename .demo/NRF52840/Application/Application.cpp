@@ -11,6 +11,8 @@
 #include <DemoAnalogTest/DemoAnalogTest.h>
 #elif defined(VHAL_UART_I2C_TEST)
 #include <DemoUartI2cTest/DemoUartI2cTest.h>
+#elif defined(VHAL_I2C_SLAVE)
+#include <DemoI2cSlave/DemoI2cSlave.h>
 #else
 #include <DemoNor/DemoNor.h>
 #endif
@@ -41,6 +43,9 @@ void Application::Init() {
 #elif defined(VHAL_UART_I2C_TEST)
 	// The UART and I2C self-test runs once, and then the board idles.
 	DemoUartI2cTest::Run();
+#elif defined(VHAL_I2C_SLAVE)
+	// The I2C slave serves its register map until the board is reset.
+	DemoI2cSlave::Run();
 #else
 	DemoNor::Run();
 #endif

@@ -23,15 +23,26 @@
 //     through onError on the asynchronous path.
 //   - Every wait is bounded by the timeout of SetTimeout, measured with the system tick.
 //   - CheckDeviceAsync and ScanAsync are notSupported.
+//   - In slave mode every master call (the blocking and asynchronous calls, CheckDevice, Scan) returns busy and touches no
+//     register.
 //
 // Slave behaviour:
+//   - SetParameters returns busy while the listen is armed. StopSlaveListen on a port that is not listening touches nothing
+//     and returns ok.
 //   - 7-bit own address (Parameters::slaveAddress), clock stretching enabled by default.
 //   - onSlaveAddressMatch(isRead) on every address match, before the first data byte.
+//   - Callback order: a write is AddressMatch(false), Read(byte) for each byte, then Stop(false) and EndTransfer(). A read is
+//     AddressMatch(true), Write() for each byte the master clocks, then Stop(true) and EndTransfer(). A repeated START gives
+//     the next AddressMatch with no Stop before it.
 //   - onSlaveRead(data) for every received byte (write transactions).
 //   - onSlaveWrite() for every byte the master reads (TX), called once per byte.
 //   - onSlaveStop(wasRead) and onSlaveEndTransfer() on every STOP condition.
+//   - HoldSlave() inside onSlaveAddressMatch keeps SCL stretched after the callback: ADDR stays set and ADDRIE, TXIE and RXIE
+//     are off, so no interrupt runs until ReleaseSlave. ReleaseSlave() turns ADDRIE back on, and the match is served again
+//     through a second onSlaveAddressMatch. An error ends a hold. Holding needs clock stretching (SupportsSlaveHold() is
+//     clockStretching). Stopping the listen ends a hold: PE is cleared and set again (see StopSlaveListen).
 //   - onError(...) on bus error, arbitration loss and overrun. The listen state stays armed,
-//     so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
+//     so the next transaction is served normally. onError ends the transfer: no Stop or EndTransfer follows for it (ruling 35).
 //
 // Timing: TIMINGR is computed from the kernel clock, the speed, the analog filter and the digital filter (I2cTimingG4.h,
 // RM0444 section 32.4.5 and 32.4.9). SetParameters returns ResultStatus::notSupported for FastPlus, and when no TIMINGR value
@@ -75,8 +86,25 @@ private:
 
 	static constexpr uint32 MaxChunkBytes = 255;
 	static constexpr uint8 MaxDeviceAddress = 0x7F;
+	// The PE read-back of StopSlaveListen gives up after this many reads, when PE still reads set.
+	static constexpr uint8 MaxPeReadBacks = 8;
 
 	bool slaveTransferIsRead = false;
+	// HoldSlave was called in the address match callback, and the bus stays stretched until ReleaseSlave clears it. The flag is
+	// set in the interrupt and cleared from a thread (ReleaseSlave, StopSlaveListen), so it is volatile and each clear runs in a
+	// critical section.
+	volatile bool slaveHoldRequested = false;
+	// True only while onSlaveAddressMatch runs: the one place where HoldSlave is valid. The interrupt sets and clears it, and
+	// StopSlaveListen clears it too.
+	volatile bool slaveInAddressMatch = false;
+	// True from StartSlaveListen to StopSlaveListen. The interrupt reads it, and SetParameters and the master calls read it too. A
+	// hold and a replay exist only while the listen is armed, so this flag covers them.
+	volatile bool slaveListening = false;
+	// StopSlaveListen ran inside onSlaveAddressMatch. The match step then enables nothing.
+	volatile bool slaveListenStoppedInCallback = false;
+	// A slave transfer is open from its address match until its Stop or an error ends it (ruling 35). A STOPF with no open transfer
+	// reports nothing. The interrupt and StopSlaveListen both change it.
+	volatile bool slaveTransferOpen = false;
 	MasterPhase masterPhase = MasterPhase::Write;
 	bool masterIsRead = false;
 	// A NACK was seen in an asynchronous transfer. The error is reported at the STOP that the controller sends after it.
@@ -151,9 +179,14 @@ public:
 
 
 
-	// The clock and the pins are set up only while the bus is idle, so a transfer keeps the settings it started with.
+	// The clock and the pins are set up only while the bus is idle, so a transfer keeps the settings it started with. A slave listen
+	// (with any hold or replay in it) keeps the settings too: the port is refused with busy until the listen stops.
 	virtual ResultStatus SetParameters(Parameters val) override {
-		if(state == ResultStatus::busy) {
+		System::CriticalSection(true);
+		bool listening = slaveListening;
+		System::CriticalSection(false);
+
+		if(state == ResultStatus::busy || listening) {
 			return ResultStatus::busy;
 		}
 
@@ -168,7 +201,12 @@ public:
 
 
 
+	// The listen flag is set before the interrupt enables go on, so an interrupt that runs at once sees a listen.
 	virtual ResultStatus StartSlaveListen() override {
+		System::CriticalSection(true);
+		slaveListening = true;
+		System::CriticalSection(false);
+
 		LL_I2C_EnableOwnAddress1(i2cHandle);
 		LL_I2C_EnableIT_ADDR(i2cHandle);
 		LL_I2C_EnableIT_NACK(i2cHandle);
@@ -179,7 +217,15 @@ public:
 
 
 
+	// Turns the listen off. A port that is not listening has nothing to stop and is left alone. The interrupt enables go off in the
+	// same critical section as the flags, so the interrupt cannot run between them. A stop inside onSlaveAddressMatch is recorded for
+	// the match step, which then enables nothing.
 	virtual ResultStatus StopSlaveListen() override {
+		if(!slaveListening) {
+			return ResultStatus::ok;
+		}
+
+		System::CriticalSection(true);
 		LL_I2C_DisableOwnAddress1(i2cHandle);
 		LL_I2C_DisableIT_ADDR(i2cHandle);
 		LL_I2C_DisableIT_NACK(i2cHandle);
@@ -187,6 +233,75 @@ public:
 		LL_I2C_DisableIT_STOP(i2cHandle);
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
+
+		// The flags are read and cleared in this critical section, because the interrupt reads them. A transfer this cuts closes
+		// without a Stop or an EndTransfer.
+		slaveListenStoppedInCallback = slaveInAddressMatch;
+		slaveHoldRequested = false;
+		slaveInAddressMatch = false;
+		slaveListening = false;
+		slaveTransferOpen = false;
+		System::CriticalSection(false);
+
+		// In slave mode every stop resets PE, held or not. Master calls are refused in slave mode (ruling 37), so no master transfer
+		// runs here. PE = 0 releases SCL and SDA, clears the pending STOPF and RXNE, and resets the status bits (LL_I2C_Disable note,
+		// stm32g4xx_ll_i2c.h:438), so an RXDR not yet read cannot keep SCL stretched and the master cannot clock on into a slave that
+		// no longer services RXNE. The reset is this adapter's own sequence, not ST's: clear PE, read it back until it reads 0, then
+		// set PE. STM32Cube's LL_I2C_Init has no read-back; it is a Disable, a set and an Enable (stm32g4xx_ll_i2c.c:160, :177).
+		// A read of 0 shows that the bit has cleared; the 3-cycle minimum is not measured. On the chip one read is expected to be
+		// enough; the bound only stops a broken peripheral from hanging the call.
+		if(SlaveOwnsPort()) {
+			LL_I2C_Disable(i2cHandle);
+
+			bool peCleared = false;
+			uint8 readBacks = 0;
+			while(!peCleared && readBacks < MaxPeReadBacks) {
+				readBacks++;
+				peCleared = !LL_I2C_IsEnabled(i2cHandle);
+			}
+
+			if(!peCleared) {
+				return ResultStatus::error;
+			}
+			LL_I2C_Enable(i2cHandle);
+		}
+		return ResultStatus::ok;
+	}
+
+
+
+	// The hold needs clock stretching: without it the bus would run on while the callback decides.
+	virtual bool SupportsSlaveHold() const override {
+		return parameters.clockStretching;
+	}
+
+
+
+	// A port with no hold (clock stretching off) returns notSupported inside the callback and outside it.
+	virtual ResultStatus HoldSlave() override {
+		if(!SupportsSlaveHold()) {
+			return ResultStatus::notSupported;
+		}
+
+		if(!slaveInAddressMatch) {
+			return ResultStatus::busy;
+		}
+
+		slaveHoldRequested = true;
+		return ResultStatus::ok;
+	}
+
+
+
+	virtual ResultStatus ReleaseSlave() override {
+		// Runs from a thread while the interrupt may read the flag, so the read, the clear and the re-arm are one critical section.
+		// ADDR is still set, so the enabled interrupt fires at once and runs the address-match step again.
+		System::CriticalSection(true);
+		if(slaveHoldRequested) {
+			slaveHoldRequested = false;
+			LL_I2C_EnableIT_ADDR(i2cHandle);
+		}
+		System::CriticalSection(false);
 		return ResultStatus::ok;
 	}
 
@@ -219,6 +334,10 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		if(SlaveOwnsPort()) {
+			return ResultStatus::busy;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -229,6 +348,10 @@ public:
 	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if(SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		uint8 count = 0;
@@ -248,6 +371,10 @@ public:
 	virtual Result<uint8> ScanAsync(uint8 *, uint8) override {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if(SlaveOwnsPort()) {
+			return ResultStatus::busy;
 		}
 
 		return { ResultStatus::notSupported };
@@ -329,6 +456,9 @@ public:
 
 		state = ResultStatus::ready;
 		slaveTransferIsRead = false;
+		slaveHoldRequested = false;
+		slaveInAddressMatch = false;
+		slaveTransferOpen = false;
 		masterPhase = MasterPhase::Write;
 		masterIsRead = false;
 		nackPending = false;
@@ -414,6 +544,12 @@ private:
 
 
 	inline void SlaveIrqEvent() {
+		// A stopped listen runs nothing. A hold enables no event source, so an entry here during a hold is stray: ADDR stays set until
+		// ReleaseSlave, and nothing runs the address match a second time.
+		if(!slaveListening || slaveHoldRequested) {
+			return;
+		}
+
 		if(LL_I2C_IsActiveFlag_ADDR(i2cHandle)) {
 			SlaveAddressMatch();
 			return;
@@ -455,6 +591,27 @@ private:
 		}
 
 		slaveTransferIsRead = (LL_I2C_GetTransferDirection(i2cHandle) == LL_I2C_DIRECTION_READ);
+		slaveTransferOpen = true;
+
+		// The callback runs before the transfer's interrupts are enabled, so the application resets its TX index before the first TXIS.
+		slaveInAddressMatch = true;
+		CallSlaveAddressMatch(slaveTransferIsRead);
+		slaveInAddressMatch = false;
+
+		// A stop inside the callback already reset PE (StopSlaveListen), which clears ADDR. Nothing is enabled here.
+		if(slaveListenStoppedInCallback) {
+			slaveListenStoppedInCallback = false;
+			return;
+		}
+
+		// A held match keeps ADDR set and enables no event source: ADDRIE, TXIE and RXIE are off, so the bus stays stretched and no
+		// interrupt runs until ReleaseSlave. A pending TXIS with ADDR set would otherwise fire again and again.
+		if(slaveHoldRequested) {
+			LL_I2C_DisableIT_ADDR(i2cHandle);
+			LL_I2C_DisableIT_TX(i2cHandle);
+			LL_I2C_DisableIT_RX(i2cHandle);
+			return;
+		}
 
 		if(slaveTransferIsRead) {
 			LL_I2C_DisableIT_RX(i2cHandle);
@@ -464,8 +621,6 @@ private:
 			LL_I2C_EnableIT_RX(i2cHandle);
 		}
 
-		// Called before ADDR is cleared, so the application resets its TX index before the first TXIS.
-		CallSlaveAddressMatch(slaveTransferIsRead);
 		LL_I2C_ClearFlag_ADDR(i2cHandle);
 	}
 
@@ -478,6 +633,12 @@ private:
 		LL_I2C_ClearFlag_TXE(i2cHandle);
 		LL_I2C_ClearFlag_STOP(i2cHandle);
 
+		// A STOP with no open transfer is the STOP of a transfer an error already ended (ruling 35): it reports nothing.
+		if(!slaveTransferOpen) {
+			return;
+		}
+
+		slaveTransferOpen = false;
 		CallSlaveStop(slaveTransferIsRead);
 		CallSlaveEndTransfer();
 	}
@@ -488,7 +649,20 @@ private:
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
 		LL_I2C_ClearFlag_TXE(i2cHandle);
+		// The error ends the transfer: its Stop and EndTransfer are not reported (ruling 35).
+		slaveTransferOpen = false;
 		slaveTransferIsRead = false;
+
+		// An error ends a hold: the bus is no longer the held transfer's, so the match interrupt is armed for the next match. This
+		// runs in the interrupt, which excludes ReleaseSlave's critical section on one core, so it needs none.
+		if(slaveHoldRequested) {
+			slaveHoldRequested = false;
+			slaveInAddressMatch = false;
+			// The held match is dropped: ADDR is still set from it, and clearing it here keeps the re-armed ADDRIE from firing at once
+			// and running the address match again for the aborted transfer.
+			LL_I2C_ClearFlag_ADDR(i2cHandle);
+			LL_I2C_EnableIT_ADDR(i2cHandle);
+		}
 	}
 
 
@@ -609,9 +783,16 @@ private:
 
 
 
+	// A port in slave mode is not a master: its interrupts serve the slave, so every master start is refused with busy.
+	bool SlaveOwnsPort() const {
+		return parameters.mode == Mode::Slave;
+	}
+
+
+
 	// Waits for the bus to be free and turns the peripheral on. A transfer that is still running asynchronously is busy.
 	ResultStatus PrepareBlocking() {
-		if(state == ResultStatus::busy) {
+		if(state == ResultStatus::busy || SlaveOwnsPort()) {
 			return ResultStatus::busy;
 		}
 
@@ -781,7 +962,7 @@ private:
 
 
 	ResultStatus StartMasterAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *buffer, uint32 size, bool isRead) {
-		if(state == ResultStatus::busy) {
+		if(state == ResultStatus::busy || SlaveOwnsPort()) {
 			return ResultStatus::busy;
 		}
 

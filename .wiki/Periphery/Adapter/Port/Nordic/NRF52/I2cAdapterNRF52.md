@@ -17,7 +17,7 @@ I2cAdapterNRF52 i2c(NRF_TWIM0, I2cAdapterNRF52::Pins{ .scl = 17, .sda = 20 });
 | `NRF_TWIM0` | 0x40003000 | `NRF_SPIM0`, `NRF_SPIS0`, `NRF_TWIS0` | `SPI0_SPIM0_SPIS0_TWI0_TWIM0_TWIS0_IRQn`, IRQ 3 (`nrf52840.h` line 88) |
 | `NRF_TWIM1` | 0x40004000 | `NRF_SPIM1`, `NRF_SPIS1`, `NRF_TWIS1` | `SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQn`, IRQ 4 (line 89) |
 
-The base addresses are `nrf52840.h` lines 3000 to 3003 and 3008 to 3009. The startup file names the vectors `SPIM0_SPIS0_TWIM0_TWIS0_SPI0_TWI0_IRQHandler` (`gcc_startup_nrf52.S` line 96) and `SPIM1_SPIS1_TWIM1_TWIS1_SPI1_TWI1_IRQHandler` (line 97). The MDK enum and the startup name differ in their order, so the board must use the one the startup uses.
+The base addresses are `nrf52840.h` lines 3000 to 3003 and 3008 to 3009. The startup file names the vectors `SPI0_SPIM0_SPIS0_TWI0_TWIM0_TWIS0_IRQHandler` and `SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQHandler` (`gcc_startup_nrf52840.S` lines 96 and 97, and the IRQ list at lines 419 and 420), the MDK enum order. The board's handler must use the name the startup uses.
 
 **Conflict.** `SPIM0` and `TWIM0` share the register block and the interrupt line, and so do `SPIM1` and `TWIM1`. One instance runs one of its peripherals at a time, so a `SpiAdapterNRF52` on `NRF_SPIM0` and an `I2cAdapterNRF52` on `NRF_TWIM0` cannot both be used. A board's interrupt handler for the line calls the handlers of whichever adapter is in use.
 
@@ -63,7 +63,7 @@ ERRORSRC reports the address NACK (ANACK, bit 1), the data NACK (DNACK, bit 2), 
 
 ## Not supported
 
-- Slave mode: `SetParameters()` returns `notSupported`. `StartSlaveListen()` and `StopSlaveListen()` are the base's `notSupported`.
+- Slave mode: this is the master only. The slave is [I2cSlaveAdapterNRF52](I2cSlaveAdapterNRF52.md) on TWIS. `SetParameters()` returns `notSupported` for the slave mode, and `StartSlaveListen()` and `StopSlaveListen()` are the base's `notSupported`.
 - 10-bit addressing, the 16/9 duty cycle, the analog and digital input filters (the TWIM has no filter), and clock stretching off (the master always stretches).
 - The 10 kHz and 1 MHz clocks.
 - `CheckDeviceAsync()` and `ScanAsync()` return `notSupported`.

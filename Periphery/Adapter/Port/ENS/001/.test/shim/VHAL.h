@@ -45,3 +45,15 @@ inline void System::Abort(const char* message, const char* file, uint32 line) {
 inline void System::CriticalError(const char* message, const char* file, uint32 line) {
 	System::Abort(message, file, line);
 }
+
+
+// The host runs one thread, so a critical section only counts its entries. A test reads the count to see that an adapter call
+// ran in one section.
+inline uint32 simCriticalEnters = 0;
+
+
+inline void System::CriticalSection(bool isEnable) {
+	if (isEnable) {
+		simCriticalEnters++;
+	}
+}

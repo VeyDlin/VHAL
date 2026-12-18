@@ -25,6 +25,7 @@ builder, described on its page.
 | `RegisterMapBinding.h` | `RegisterMap`, `RegisterMapBinding`, `BindingBuilder`, the concepts | [RegisterMap](RegisterMap) |
 | `RegisterView.h` | `RegisterViewBuilder`, `Variable`, `Computed`, `RegisterView<Make>`, the Modbus shorthand | [RegisterView](RegisterView) |
 | `ModbusView.h` (in `Protocols/Modbus`) | `ModbusView<Map>`, the address API, `ModbusRemote` | [ModbusView](../../../Protocols/Modbus/ModbusView) |
+| `I2cRegisterView.h` (in `Protocols/I2cRegister`) | `I2cRegisterView<Map, Adapter>`, the registers of an I2C slave | [I2cRegisterView](../../../Protocols/I2cRegister/I2cRegisterView) |
 
 ## Headers
 

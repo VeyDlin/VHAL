@@ -108,8 +108,8 @@ struct RegisterMapNoValue {
 
 
 // The optional steps of an entry. A step that is absent is an empty type, so the entry stores nothing for it; a step that is present
-// holds its data. Each step type has the flag of the step as a constant (hasRange, hasModbus, isAtomic), so a constant expression reads
-// it. The entry keeps the step types as [[no_unique_address]] members, so an absent step takes no bytes.
+// holds its data. Each step type has the flag of the step as a constant (hasRange, hasModbus, hasI2c, isAtomic), so a constant expression
+// reads it. The entry keeps the step types as [[no_unique_address]] members, so an absent step takes no bytes.
 struct RegisterMapNoRange {
 	static constexpr bool hasRange = false;
 };
@@ -139,6 +139,22 @@ struct RegisterMapModbus {
 };
 
 
+// The I2C placement of an entry, when it has none: the empty step.
+struct RegisterMapNoI2c {
+	static constexpr bool hasI2c = false;
+	static constexpr uint16 address = 0;
+};
+
+
+// The I2C placement of an entry: the address of the value's first byte on an I2C slave. The address is a member, since the builder
+// gives it per entry.
+struct RegisterMapI2c {
+	static constexpr bool hasI2c = true;
+
+	uint16 address = 0;
+};
+
+
 struct RegisterMapNoAtomic {
 	static constexpr bool isAtomic = false;
 };
@@ -150,7 +166,8 @@ struct RegisterMapAtomic {
 
 
 // An entry: its id, its value type, its source, and its steps. The steps are values, so a constant expression reads them.
-template<auto IdValue, typename ValueType, typename SourceType = RegisterMapNoSource, typename RangeType = RegisterMapNoRange, typename ModbusType = RegisterMapNoModbus, typename AtomicType = RegisterMapNoAtomic>
+// The I2C step comes after the atomic step, so the entries that name the atomic step by position keep their meaning.
+template<auto IdValue, typename ValueType, typename SourceType = RegisterMapNoSource, typename RangeType = RegisterMapNoRange, typename ModbusType = RegisterMapNoModbus, typename AtomicType = RegisterMapNoAtomic, typename I2cType = RegisterMapNoI2c>
 struct RegisterMapEntry {
 	using IdType = decltype(IdValue);
 	using Value = ValueType;
@@ -159,6 +176,7 @@ struct RegisterMapEntry {
 	using RangeStep = RangeType;
 	using ModbusStep = ModbusType;
 	using AtomicStep = AtomicType;
+	using I2cStep = I2cType;
 
 	static constexpr bool isOpen = true;
 	static constexpr IdType id = IdValue;
@@ -167,18 +185,20 @@ struct RegisterMapEntry {
 	RegisterAccess access = RegisterAccess::ReadWrite;
 	[[no_unique_address]] RangeType range{};
 	[[no_unique_address]] ModbusType modbus{};
+	[[no_unique_address]] I2cType i2c{};
 	[[no_unique_address]] AtomicType atomic{};
 };
 
 
 // The entry with the id, value and source of entry, and the steps given. A step that is replaced changes the entry's type.
-template<typename Entry, typename RangeType, typename ModbusType, typename AtomicType>
-constexpr RegisterMapEntry<Entry::id, typename Entry::Value, typename Entry::Source, RangeType, ModbusType, AtomicType> RegisterMapRetype(const Entry& entry, RangeType range, ModbusType modbus, AtomicType atomic) {
-	RegisterMapEntry<Entry::id, typename Entry::Value, typename Entry::Source, RangeType, ModbusType, AtomicType> result{};
+template<typename Entry, typename RangeType, typename ModbusType, typename I2cType, typename AtomicType>
+constexpr RegisterMapEntry<Entry::id, typename Entry::Value, typename Entry::Source, RangeType, ModbusType, AtomicType, I2cType> RegisterMapRetype(const Entry& entry, RangeType range, ModbusType modbus, I2cType i2c, AtomicType atomic) {
+	RegisterMapEntry<Entry::id, typename Entry::Value, typename Entry::Source, RangeType, ModbusType, AtomicType, I2cType> result{};
 	result.source = entry.source;
 	result.access = entry.access;
 	result.range = range;
 	result.modbus = modbus;
+	result.i2c = i2c;
 	result.atomic = atomic;
 	return result;
 }
@@ -410,7 +430,7 @@ struct RegisterMapChain {
 		Require<"RegisterMap: a range's minimum is above its maximum">(static_cast<Element>(low) <= static_cast<Element>(high));
 		return Replace([low, high](const auto& entry) {
 			RegisterMapRange<Element> range{ static_cast<Element>(low), static_cast<Element>(high) };
-			return RegisterMapRetype(entry, range, entry.modbus, entry.atomic);
+			return RegisterMapRetype(entry, range, entry.modbus, entry.i2c, entry.atomic);
 		});
 	}
 
@@ -423,10 +443,22 @@ struct RegisterMapChain {
 		} else {
 			Require<"RegisterMap: a register value is an integer of 2, 4 or 8 bytes, or an array of 16-bit integers">(RegisterMapIsRegisterValue<Value>());
 		}
-		Require<"RegisterMap: a block runs past Modbus address 0xFFFF">(static_cast<std::size_t>(address) + RegisterMapAddressCount<Value>(table) - 1 <= 0xFFFF);
+		Require<"RegisterMap: a block runs past Modbus address 0xFFFF">(static_cast<std::size_t>(address) + RegisterMapAddressCount<Value>(table) - 1 <= 0xFFFFU);
 		return Replace([table, address](const auto& entry) {
 			RegisterMapModbus modbus{ table, address };
-			return RegisterMapRetype(entry, entry.range, modbus, entry.atomic);
+			return RegisterMapRetype(entry, entry.range, modbus, entry.i2c, entry.atomic);
+		});
+	}
+
+
+	// An I2C placement: the value's first byte is at the I2C slave address given, and the value's bytes take the addresses above it, one
+	// each. The last byte must stay within 0xFFFF, so a value that runs past it is a compile error.
+	constexpr auto I2c(uint16 address) const {
+		using Value = typename LastEntry::Value;
+		Require<"RegisterMap: a value runs past I2C address 0xFFFF">(static_cast<std::size_t>(address) + sizeof(Value) - 1 <= 0xFFFFU);
+		return Replace([address](const auto& entry) {
+			RegisterMapI2c i2c{ address };
+			return RegisterMapRetype(entry, entry.range, entry.modbus, i2c, entry.atomic);
 		});
 	}
 
@@ -436,7 +468,7 @@ struct RegisterMapChain {
 		return Replace([](const auto& entry) {
 			Require<"RegisterMap: an Atomic() value cannot have a fallible source: its read would run in a critical section">(
 				!RegisterMapReadCanFail<typename std::remove_cvref_t<decltype(entry)>::Source>());
-			return RegisterMapRetype(entry, entry.range, entry.modbus, RegisterMapAtomic{});
+			return RegisterMapRetype(entry, entry.range, entry.modbus, entry.i2c, RegisterMapAtomic{});
 		});
 	}
 };
@@ -451,11 +483,12 @@ constexpr RegisterMapChain<> RegisterMapBuilder() {
 // The entry with its source removed: the id, value, access and steps of entry. A description keeps no source, so a client that takes
 // one names no source type.
 template<typename Entry>
-constexpr RegisterMapEntry<Entry::id, typename Entry::Value, RegisterMapNoSource, typename Entry::RangeStep, typename Entry::ModbusStep, typename Entry::AtomicStep> RegisterMapDropSource(const Entry& entry) {
-	RegisterMapEntry<Entry::id, typename Entry::Value, RegisterMapNoSource, typename Entry::RangeStep, typename Entry::ModbusStep, typename Entry::AtomicStep> result{};
+constexpr RegisterMapEntry<Entry::id, typename Entry::Value, RegisterMapNoSource, typename Entry::RangeStep, typename Entry::ModbusStep, typename Entry::AtomicStep, typename Entry::I2cStep> RegisterMapDropSource(const Entry& entry) {
+	RegisterMapEntry<Entry::id, typename Entry::Value, RegisterMapNoSource, typename Entry::RangeStep, typename Entry::ModbusStep, typename Entry::AtomicStep, typename Entry::I2cStep> result{};
 	result.access = entry.access;
 	result.range = entry.range;
 	result.modbus = entry.modbus;
+	result.i2c = entry.i2c;
 	result.atomic = entry.atomic;
 	return result;
 }

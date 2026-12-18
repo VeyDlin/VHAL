@@ -98,6 +98,18 @@ using Gauge = RegisterMap<+[] {
 }>;
 
 
+// The I2C placement of a device entry is its own, so the merge keeps it with the source the entry gives.
+using I2cGauge = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Reading::level>(Variable(&gaugeLevel)).I2c(0x0042);
+}>;
+
+
+static_assert(I2cGauge::bound.Find<Reading::level>().i2c.hasI2c);
+static_assert(I2cGauge::bound.Find<Reading::level>().i2c.address == 0x0042);
+static_assert(!Gauge::bound.Find<Reading::level>().i2c.hasI2c);
+
+
 // A write-only key: a protocol master may write it and never read it. Firmware reads it with Get, which the access mode does not restrict.
 uint16 keyStored = 0;
 uint32 keyReads = 0;

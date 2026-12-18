@@ -96,6 +96,13 @@ inline std::vector<uint32> simWritten;
 inline std::vector<uint32> simCr2Writes;
 inline std::deque<uint8> simRxQueue;
 inline std::vector<uint32> simAckDevices;
+// The number of times PE was cleared. The LL_I2C_Disable note in stm32g0xx_ll_i2c.h says a clear of PE releases SCL and SDA and
+// resets the status bits, and the model clears the status bits the adapter uses.
+inline uint32 simPeDisableCount = 0;
+// The number of reads of PE through LL_I2C_IsEnabled. A stuck PE ignores LL_I2C_Disable, which a broken peripheral can do, so the
+// adapter's read-back loop has to end on its own.
+inline uint32 simPeReadBacks = 0;
+inline bool simPeStuck = false;
 inline bool simMasterAuto = false;
 inline uint32 simInitTiming = 0;
 inline uint32 simInitOwnAddress1 = 0;
@@ -124,6 +131,9 @@ inline void SimResetModel() {
 	simCr2Writes.clear();
 	simRxQueue.clear();
 	simAckDevices.clear();
+	simPeDisableCount = 0;
+	simPeReadBacks = 0;
+	simPeStuck = false;
 	simMasterAuto = false;
 	simInitTiming = 0;
 	simInitOwnAddress1 = 0;
@@ -394,6 +404,9 @@ inline ErrorStatus LL_I2C_Init(I2C_TypeDef *i2cx, const LL_I2C_InitTypeDef *init
 	i2cx->TIMINGR = init->Timing;
 	i2cx->OAR1 = (i2cx->OAR1 & ~(I2C_OAR1_OA1 | I2C_OAR1_OA1MODE)) | init->OwnAddress1 | init->OwnAddrSize;
 	i2cx->CR1 = (i2cx->CR1 & ~(I2C_CR1_ANFOFF | (0xFU << 8))) | init->AnalogFilter | (init->DigitalFilter << 8);
+
+	// LL_I2C_Init ends by enabling the peripheral: "Enable the selected I2Cx Peripheral" in stm32g0xx_ll_i2c.c, lines 166-167.
+	i2cx->CR1 |= I2C_CR1_PE;
 	return SUCCESS;
 }
 
@@ -445,9 +458,22 @@ inline void LL_I2C_DisableClockStretching(I2C_TypeDef *i2cx) { i2cx->CR1 |= I2C_
 inline void LL_I2C_EnableAutoEndMode(I2C_TypeDef *i2cx) { i2cx->CR2 = i2cx->CR2 | I2C_CR2_AUTOEND; }
 inline void LL_I2C_DisableAutoEndMode(I2C_TypeDef *i2cx) { i2cx->CR2 = i2cx->CR2 & ~I2C_CR2_AUTOEND; }
 
-inline void LL_I2C_Enable(I2C_TypeDef *i2cx) { i2cx->CR1 |= I2C_CR1_PE; }
-inline void LL_I2C_Disable(I2C_TypeDef *i2cx) { i2cx->CR1 &= ~I2C_CR1_PE; }
-inline uint32 LL_I2C_IsEnabled(I2C_TypeDef *i2cx) { return (i2cx->CR1 & I2C_CR1_PE) != 0; }
+inline void LL_I2C_Enable(I2C_TypeDef *i2cx) {
+	i2cx->CR1 |= I2C_CR1_PE;
+}
+
+
+inline void LL_I2C_Disable(I2C_TypeDef *i2cx) {
+	simPeDisableCount++;
+	if (!simPeStuck) {
+		i2cx->CR1 &= ~I2C_CR1_PE;
+	}
+	i2cx->ISR &= ~(I2C_ISR_TXIS | I2C_ISR_RXNE | I2C_ISR_ADDR | I2C_ISR_NACKF | I2C_ISR_STOPF | I2C_ISR_TC | I2C_ISR_TCR | I2C_ISR_BERR | I2C_ISR_ARLO | I2C_ISR_OVR);
+}
+inline uint32 LL_I2C_IsEnabled(I2C_TypeDef *i2cx) {
+	simPeReadBacks++;
+	return (i2cx->CR1 & I2C_CR1_PE) != 0;
+}
 
 
 inline void LL_I2C_EnableIT_ADDR(I2C_TypeDef *i2cx) { i2cx->CR1 |= I2C_CR1_ADDRIE; }

@@ -21,3 +21,12 @@
 // The ESP32-S3 has no DAC, so these values are the only ones that differ from that chip.
 #define SOC_DAC_SUPPORTED 1
 #define SOC_DAC_CHAN_NUM 2
+
+// The I2C limits of the ESP32-C6 (soc/esp32c6/include/soc/soc_caps.h, ESP-IDF v5.5.2): a 32-byte hardware FIFO (line 245), and a
+// stretch cause the driver can read (line 256). A test for a chip without the cause defines the option to 0 before this header.
+#ifndef SOC_I2C_FIFO_LEN
+#define SOC_I2C_FIFO_LEN 32
+#endif
+#ifndef SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE
+#define SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE 1
+#endif

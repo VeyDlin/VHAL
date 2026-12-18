@@ -14,6 +14,15 @@
 
 inline volatile uint32 System::tickLow = 0;
 
+
+// Set by a test around a call that runs as an interrupt would, so System::IsInterrupt() answers as the port does.
+inline bool simInterruptContext = false;
+
+
+inline bool System::IsInterrupt() {
+	return simInterruptContext;
+}
+
 inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 

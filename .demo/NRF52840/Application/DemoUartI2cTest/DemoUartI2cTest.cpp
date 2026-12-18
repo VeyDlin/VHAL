@@ -540,7 +540,8 @@ extern "C" void UARTE0_UART0_IRQHandler(void) {
 }
 
 
-// The vector of the TWIS1 instance, which the startup names SPIM1_SPIS1_TWIM1_TWIS1_SPI1_TWI1_IRQHandler (startup file line 97).
-extern "C" void SPIM1_SPIS1_TWIM1_TWIS1_SPI1_TWI1_IRQHandler(void) {
+// The vector of the TWIS1 instance, which the startup names SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQHandler (nrfx
+// bsp/stable/mdk/nrf52/nrf52840/gcc_startup_nrf52840.S line 97). Any other name is not linked to the vector and never runs.
+extern "C" void SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQHandler(void) {
 	DemoUartI2cTest::ServeSlave();
 }

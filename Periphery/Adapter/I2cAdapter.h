@@ -138,6 +138,8 @@ public:
 	}
 
 
+	// Contract: a port returns busy while a slave listen is armed, or a hold or a replay is pending. The listen owns the port until it
+	// stops (ruling 36).
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
 		ResultStatus status = Initialization();
@@ -180,7 +182,8 @@ public:
 	}
 
 
-	ResultStatus SetSlaveLiisten(bool mode) {
+	// Turns the slave listen on or off. The misspelt SetSlaveLiisten is deprecated and forwards here.
+	ResultStatus SetSlaveListen(bool mode) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
@@ -194,7 +197,37 @@ public:
 	}
 
 
+	[[deprecated("use SetSlaveListen")]] ResultStatus SetSlaveLiisten(bool mode) {
+		return SetSlaveListen(mode);
+	}
 
+
+	// True when the port can hold the bus after an address match (HoldSlave). A port that cannot stretch the clock returns false.
+	virtual bool SupportsSlaveHold() const {
+		return false;
+	}
+
+
+	// Valid only inside onSlaveAddressMatch. The port acknowledges the address, keeps SCL low after the callback returns, and does
+	// not go on with the transfer until ReleaseSlave. Outside the callback it returns busy. A port with no hold returns notSupported
+	// both inside the callback and outside it (ruling 40).
+	virtual ResultStatus HoldSlave() {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Called from a thread. Lets a held transfer go on: the port runs its address-match step again, so onSlaveAddressMatch is called
+	// a second time for the same match, and that call can serve it. Outside a held transfer it returns ok and does nothing, on every
+	// adapter that implements slave mode, whatever its current mode. This base version, used by an adapter with no slave mode at all,
+	// returns notSupported.
+	virtual ResultStatus ReleaseSlave() {
+		return ResultStatus::notSupported;
+	}
+
+
+
+	// Contract: every master call (blocking and asynchronous, probe and scan) returns busy while the port is in slave mode, and
+	// touches no register (ruling 37).
 	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat = 1) = 0;
 	virtual ResultStatus CheckDeviceAsync(uint8 deviceAddress, uint16 repeat = 1) = 0;
 
@@ -333,6 +366,12 @@ protected:
 		return ResultStatus::notSupported;
 	}
 
+	// Contract for a port that listens (rulings 34, 35, 39):
+	//   - After StopSlaveListen returns, no slave callback is called.
+	//   - A transfer it cuts (open, held or deferred) gets no Stop and no EndTransfer.
+	//   - StopSlaveListen on a port that is not listening touches nothing and returns ok.
+	//   - The one exception: a port with a late read end (ESP32) reports a read end that is already pending inside StopSlaveListen,
+	//     before it returns.
 	virtual ResultStatus StopSlaveListen() {
 		return ResultStatus::notSupported;
 	}
@@ -375,6 +414,7 @@ protected:
 
 
 
+	// Contract (ruling 35): onError ends the current transfer, and no Stop or EndTransfer follows for it.
 	virtual inline void CallError(Error errorType) {
 		if(onError != nullptr) {
 			onError(errorType);

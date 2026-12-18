@@ -24,6 +24,27 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 - `SetParameters()` returns `ResultStatus::notSupported` when no prescaler meets every condition. At 16 MHz Fast mode with DNF 15 this happens: the digital filter (about 1.19 us) leaves no SDADEL value inside tVD;DAT.
 - The host tests check the rule for every whole-MHz clock from 4 to 170 MHz, Standard and Fast, with the analog filter on and off, and DNF 0, 3 and 15.
 
+## Slave Hold
+
+`SupportsSlaveHold()` is `clockStretching`. With stretching off the port has no hold: `HoldSlave()` returns `notSupported`, inside the callback and outside it.
+
+- `HoldSlave()` inside `onSlaveAddressMatch` leaves ADDR set and clears ADDRIE, TXIE and RXIE, so the peripheral holds SCL low after the callback. During a hold ADDRIE, TXIE and RXIE are off, while NACK, ERR and STOP stay on (the listen enables them), and ERR is what ends a hold. No data interrupt runs until `ReleaseSlave()`; the address match is not run again. Nothing is acknowledged past the address until the transfer goes on.
+- A bus error, arbitration loss or overrun during a hold ends it: the flags are cleared, the held match's ADDR is cleared (so the re-armed ADDRIE does not replay the aborted match), and ADDRIE is set again, so the next match is served. `ReleaseSlave()` after that returns `ok` and does nothing.
+- `ReleaseSlave()` sets ADDRIE again. The pending ADDR fires the interrupt, and `onSlaveAddressMatch` runs a second time for the same match, with ADDR cleared after it returns, unless that call holds again.
+- `ReleaseSlave()` outside a held transfer returns `ok` and does nothing. `HoldSlave()` outside the callback returns `busy` on a port that stretches.
+- `SetSlaveListen(false)` in slave mode, held or not, resets PE. A held transfer ends with the listen. The reset is the adapter's own sequence, not ST's (STM32Cube's `LL_I2C_Init` has no read-back; it is a Disable, a set and an Enable, `stm32g4xx_ll_i2c.c:160`, `:177`). The sequence is `LL_I2C_Disable`, then `LL_I2C_IsEnabled` read back until it reads 0 (at most 8 reads, then `error`), then `LL_I2C_Enable`. The `LL_I2C_Disable` note in `stm32g4xx_ll_i2c.h:438` says PE = 0 releases SCL and SDA and resets the status bits, and that PE must stay low for at least 3 APB clock cycles. A read of 0 shows that the bit has cleared; the 3-cycle minimum is not measured. A `ReleaseSlave()` after that returns `ok` and does not re-arm ADDRIE.
+- If PE still reads set after the 8 reads, `SetSlaveListen(false)` returns `error` before `LL_I2C_Enable`. PE and ADDR stay set, and SCL stays low. The only recovery is `Deinitialization()`, which resets the peripheral through its APB1 reset bit (`LL_I2C_DeInit`).
+- The hold flags are volatile: the interrupt sets them and a thread clears them in `ReleaseSlave()` and `SetSlaveListen(false)`, each inside a critical section.
+- The callback order is the one in [I2cAdapter](../../../I2cAdapter.md#callback-order). A repeated START gives the next `onSlaveAddressMatch` with no `onSlaveStop` before it.
+
+## Stopping the Listen
+
+- `SetSlaveListen(false)` on a port that is not listening touches nothing and returns `ok`.
+- Every stop in slave mode resets PE, as in [Slave Hold](#slave-hold). PE = 0 clears the pending STOPF and RXNE and the ADDR, so an RXDR byte not yet read cannot keep SCL stretched, and a master cannot clock on into a slave that no longer services RXNE. A stop from a thread mid-write therefore cuts the transfer with no Stop and no EndTransfer.
+- A stop inside `onSlaveAddressMatch` leaves nothing armed: the PE reset runs inside the callback, and the match step enables nothing after it. No later interrupt calls a callback, so `onSlaveRead`, `onSlaveWrite`, `onSlaveStop` and `onSlaveEndTransfer` stay silent until the listen is started again.
+- A transfer is open from its address match until its Stop or an error ends it. An error ends it with no Stop and no EndTransfer. A STOPF that follows an error only clears its flag (ruling 35).
+- While the listen is armed, `SetParameters` returns `busy`, and every master call returns `busy` in slave mode. The rules are in the [contract](../../../I2cAdapter.md#contract).
+
 ## Deinitialization
 
 `Deinitialization()` ends the transfer, turns off the interrupts the adapter enabled, and resets the instance with `LL_I2C_DeInit()`. The instance has its own reset bit, which `LL_I2C_DeInit()` pulses alone (the vendor's `stm32g4xx_ll_i2c.c`), so no other peripheral is reset. The reset does not send a STOP: a transfer that was running leaves the bus as the device left it, and the BSP's bus recovery applies. The stored parameters and the callbacks are kept.
@@ -31,7 +52,7 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 - `beforePeripheryDeinitialization` runs first. A non-`ok` status is returned with nothing changed.
 - `afterPeripheryDeinitialization` runs last, after the state is `deinitialized`. Its status is returned, and the instance stays reset.
 - When `LL_I2C_DeInit()` returns error, the call returns `error` and the state stays initialized.
-- After a successful call, `CheckDevice()`, `Scan()`, the blocking and asynchronous transfers, `Await()` and `SetSlaveLiisten()` return `noInit` until the next successful `SetParameters()`. A `SetParameters()` that fails leaves the adapter refused.
+- After a successful call, `CheckDevice()`, `Scan()`, the blocking and asynchronous transfers, `Await()` and `SetSlaveListen()` return `noInit` until the next successful `SetParameters()`. A `SetParameters()` that fails leaves the adapter refused.
 - The destructor calls `Deinitialization()` when the adapter is initialized.
 
 ## Not Supported
