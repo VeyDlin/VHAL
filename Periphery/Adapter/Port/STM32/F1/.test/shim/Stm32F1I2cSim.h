@@ -340,8 +340,13 @@ inline uint32 LL_I2C_DeInit(I2C_TypeDef *i2cx) {
 }
 
 
+// The model's assumption, which the tests rely on: the software reset clears the listen enables (ACK and the interrupt enables), so an
+// adapter that keeps a listen must arm it again after the reset. The reference manual is not in the repo, so this is not checked
+// against it.
 inline void LL_I2C_EnableReset(I2C_TypeDef *i2cx) {
 	i2cx->CR1 |= I2C_CR1_SWRST;
+	i2cx->CR1 &= ~I2C_CR1_ACK;
+	i2cx->CR2 &= ~(I2C_CR2_ITERREN | I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN);
 	simResetCount++;
 }
 

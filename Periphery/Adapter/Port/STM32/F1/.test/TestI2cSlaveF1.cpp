@@ -868,6 +868,155 @@ void TestStopListenThenHoldInsideCallbackLeavesNoHold() {
 }
 
 
+
+// A GPIO for the bus recovery: SetState drives one line, and GetState reads it back, so every level follows at once.
+struct FakeGpio {
+	enum class Mode { Input, OpenDrain, AlternateOpenDrain };
+	enum class Pull { None, Up, Down };
+	enum class Speed { Low, Medium, High, VeryHigh };
+
+	struct Parameters {
+		Mode mode = Mode::Input;
+		Pull pull = Pull::None;
+		Speed speed = Speed::Medium;
+	};
+
+	Parameters parameters;
+	bool level = true;
+
+	ResultStatus SetParameters(Parameters value) {
+		parameters = value;
+		return ResultStatus::ok;
+	}
+
+	void SetState(bool state) {
+		level = state;
+	}
+
+	bool GetState() {
+		return level;
+	}
+};
+
+
+// A reset with the listen armed: the reset clears the listen enables, and the listen is armed again, so the next match is served.
+void TestResetKeepsListenArmed() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	uint32 resetsBefore = simResetCount;
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::ok);
+	EXPECT_EQ(simResetCount - resetsBefore, 1);
+
+	EXPECT(regs.CR1 & I2C_CR1_ACK);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+	EXPECT(regs.CR2 & I2C_CR2_ITERREN);
+	EXPECT((regs.CR2 & I2C_CR2_ITBUFEN) == 0);
+
+	Match(adapter, false);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT(regs.CR2 & I2C_CR2_ITBUFEN);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+}
+
+
+// A reset with the listen off: nothing is armed afterwards.
+void TestResetWithListenOffStaysOff() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	EXPECT(adapter.SetParameters(SlaveParameters(0x50)) == ResultStatus::ok);
+
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::ok);
+	EXPECT((regs.CR2 & (I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN | I2C_CR2_ITERREN)) == 0);
+	EXPECT((regs.CR1 & I2C_CR1_ACK) == 0);
+}
+
+
+// A reset during a hold: the held ADDR is cleared, no replay runs, the listen is armed again, and the next fresh match is served.
+void TestResetEndsHoldWithoutReplay() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	Match(adapter, false);
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	uint32 clearsBefore = simAddressClearCount;
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::ok);
+	EXPECT_EQ(simAddressClearCount - clearsBefore, 1);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+	EXPECT(regs.CR1 & I2C_CR1_ACK);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+	EXPECT((regs.CR2 & I2C_CR2_ITBUFEN) == 0);
+
+	// The held match is not replayed: an interrupt with nothing pending runs no callback.
+	Interrupt(adapter, 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+
+	Match(adapter, false);
+	EXPECT_EQ(addressMatches.size(), 2);
+	EXPECT(regs.CR2 & I2C_CR2_ITBUFEN);
+	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
+}
+
+
+// A bus recovery with the listen armed: the reset in the recovery clears the listen enables, and the listen is armed again afterwards.
+void TestRecoverBusKeepsListenArmed() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	WireCallbacks(adapter);
+	ListenAt(adapter, 0x50);
+
+	FakeGpio scl;
+	FakeGpio sda;
+	uint32 resetsBefore = simResetCount;
+	EXPECT(adapter.RecoverBus(scl, sda) == ResultStatus::ok);
+	EXPECT_EQ(simResetCount - resetsBefore, 1);
+	EXPECT(regs.CR1 & I2C_CR1_PE);
+
+	EXPECT(regs.CR1 & I2C_CR1_ACK);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+	EXPECT(regs.CR2 & I2C_CR2_ITERREN);
+	EXPECT((regs.CR2 & I2C_CR2_ITBUFEN) == 0);
+
+	Match(adapter, false);
+	EXPECT_EQ(addressMatches.size(), 1);
+	EXPECT(regs.CR2 & I2C_CR2_ITBUFEN);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+}
+
+
+// A bus recovery during a hold: the hold ends with no replay, the listen is armed again, and the next fresh match is served.
+void TestRecoverBusEndsHoldWithoutReplay() {
+	ResetCase();
+	I2cAdapterF1 adapter(&regs, 42000000);
+	HoldFirstMatch(adapter);
+	ListenAt(adapter, 0x50);
+
+	Match(adapter, false);
+	EXPECT(firstMatchHoldResult == ResultStatus::ok);
+
+	FakeGpio scl;
+	FakeGpio sda;
+	uint32 clearsBefore = simAddressClearCount;
+	EXPECT(adapter.RecoverBus(scl, sda) == ResultStatus::ok);
+	EXPECT_EQ(simAddressClearCount - clearsBefore, 1);
+	EXPECT((regs.SR1 & I2C_SR1_ADDR) == 0);
+	EXPECT(regs.CR2 & I2C_CR2_ITEVTEN);
+	EXPECT((regs.CR2 & I2C_CR2_ITBUFEN) == 0);
+
+	Interrupt(adapter, 0);
+	EXPECT_EQ(addressMatches.size(), 1);
+
+	Match(adapter, false);
+	EXPECT_EQ(addressMatches.size(), 2);
+	EXPECT(regs.CR2 & I2C_CR2_ITBUFEN);
+}
+
+
 }
 
 
@@ -903,6 +1052,11 @@ int main() {
 	TestMasterReadAfterSlaveSession();
 	TestStopListenInsideCallbackLeavesNothingArmed();
 	TestStopListenThenHoldInsideCallbackLeavesNoHold();
+	TestResetKeepsListenArmed();
+	TestResetWithListenOffStaysOff();
+	TestResetEndsHoldWithoutReplay();
+	TestRecoverBusKeepsListenArmed();
+	TestRecoverBusEndsHoldWithoutReplay();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
