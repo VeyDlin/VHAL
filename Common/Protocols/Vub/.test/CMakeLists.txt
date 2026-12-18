@@ -101,6 +101,7 @@ set(vubPlainTests
   TestVubHidLink.cpp
   TestVubHidReport.cpp
   TestVubI2cDoubles.cpp
+  TestVubI2cSlaveLink.cpp
   TestVubKeepAlive.cpp
   TestVubLengthPrefix.cpp
   TestVubLengthPrefixSpans.cpp
