@@ -126,6 +126,9 @@ template<
 class I2cRegisterView {
 public:
 	Callback::Function<void(std::span<const uint16> ids)> onCommitted;
+	// The adapter's error, called after the view has dropped the write that the error ended. The view sets the adapter's onError in Start,
+	// so a user's handler goes here and not on the adapter.
+	Callback::Function<void(typename Adapter::Error errorType)> onError;
 
 
 private:
@@ -198,6 +201,9 @@ public:
 		});
 		adapter.SetOnSlaveStop([this](bool) {
 			OnSlaveStop();
+		});
+		adapter.SetOnError([this](typename Adapter::Error errorType) {
+			OnSlaveError(errorType);
 		});
 		return adapter.SetSlaveListen(true);
 	}
@@ -349,6 +355,21 @@ private:
 	}
 
 
+	// An adapter error ends the transfer it is in, and no stop or end of transfer follows it (ruling 35, I2cAdapter.h). The write being
+	// received is dropped here, so the next address match does not finish it and commit its bytes. The user's hook runs last.
+	void OnSlaveError(typename Adapter::Error errorType) {
+		if (writeInProgress) {
+			writeInProgress = false;
+			receiveRefused = false;
+			CountDroppedWrite();
+		}
+
+		if (onError) {
+			onError(errorType);
+		}
+	}
+
+
 	// Ends the write that is being received. Its pointer bytes set the pointer, and its data is committed in the interrupt or left ready
 	// for Process. A write with a partial pointer is dropped and leaves the pointer alone.
 	void FinishWrite() {
@@ -393,8 +414,8 @@ private:
 
 	// Cuts the data of the write into one record per value, from the pointer upward, and writes the records in one batch. Every value the
 	// data reaches must be covered whole, and the data must not overflow; a drop writes nothing. The records and the ids are on the stack, so
-		// the commit uses recordCapacity ByteRecords and recordCapacity 16-bit ids; in interrupt mode that is the interrupt stack. A batch that
-		// WriteBatch refuses writes nothing and counts as rejected.
+	// the commit uses recordCapacity ByteRecords and recordCapacity 16-bit ids; in interrupt mode that is the interrupt stack. A batch that
+	// WriteBatch refuses writes nothing and counts as rejected.
 	void CommitWrite() {
 		if (receiveOverflowed) {
 			CountDroppedWrite();

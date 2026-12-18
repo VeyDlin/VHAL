@@ -499,6 +499,121 @@ void TestThreadModeNeedsHold() {
 }
 
 
+// An adapter error ends the write that is being received, and no stop follows it (ruling 35). The write's whole uint16 is in its bytes,
+// so only the drop keeps it from committing. The next address match is a probe, which must not finish the aborted write.
+void TestAdapterErrorDropsOpenWrite() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWriteThenError(std::array<uint8, 3>{ 0x01, 0x12, 0x34 });
+	view.Process();
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+
+	slave.Probe();
+	view.Process();
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+}
+
+
+// The error callback of the view: the user's hook gets the error after the view has dropped the write it ended.
+uint32 adapterErrorCalls = 0;
+FakeI2cSlave::Error lastAdapterError = FakeI2cSlave::Error::None;
+
+
+void RecordAdapterError(FakeI2cSlave::Error errorType) {
+	adapterErrorCalls++;
+	lastAdapterError = errorType;
+}
+
+
+void TestUserErrorHookGetsTheError() {
+	ResetRegisters();
+	adapterErrorCalls = 0;
+	lastAdapterError = FakeI2cSlave::Error::None;
+	FakeI2cSlave slave;
+	View view(slave);
+	view.onError = &RecordAdapterError;
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWriteThenError(std::array<uint8, 2>{ 0x00, 0x66 });
+	VHAL_CHECK(adapterErrorCalls == 1);
+	VHAL_CHECK(lastAdapterError == FakeI2cSlave::Error::OverUnderRun);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK(flagValue == 0x11);
+}
+
+
+// A write waits for its commit and a read comes for the same value. The read is held. Process commits the write, then releases the read,
+// and the read returns the new value.
+void TestHeldReadAfterPendingWrite() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 3>{ 0x01, 0x12, 0x34 });
+	VHAL_CHECK(levelValue == 0x2233);
+
+	VHAL_CHECK(slave.MasterRead(2).empty());
+	VHAL_CHECK(slave.HoldCount() == 1);
+	VHAL_CHECK(levelValue == 0x2233);
+
+	view.Process();
+	VHAL_CHECK(levelValue == 0x1234);
+	VHAL_CHECK(slave.ReceivedBytes() == (std::vector<uint8>{ 0x12, 0x34 }));
+	VHAL_CHECK(view.DroppedWrites() == 0);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+}
+
+
+// The committed hook of the first write sends a second write. The second match is held while the first write still waits, so it is not
+// served inside the commit. Process releases it after the commit, and the second write commits at the next Process.
+FakeI2cSlave* hookSlave = nullptr;
+bool hookSentWrite = false;
+uint32 holdCountInHook = 0;
+
+
+void SendWriteFromHook(std::span<const uint16> ids) {
+	committedCalls++;
+	committedIds.assign(ids.begin(), ids.end());
+	if (!hookSentWrite) {
+		hookSentWrite = true;
+		hookSlave->MasterWrite(std::array<uint8, 2>{ 0x00, 0x77 });
+		holdCountInHook = hookSlave->HoldCount();
+	}
+}
+
+
+void TestWriteFromCommittedHookIsHeld() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	view.SetOnCommitted(&SendWriteFromHook);
+	hookSlave = &slave;
+	hookSentWrite = false;
+	holdCountInHook = 0;
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 2>{ 0x00, 0x66 });
+	view.Process();
+	VHAL_CHECK(holdCountInHook == 1);
+	VHAL_CHECK(flagValue == 0x66);
+	VHAL_CHECK(committedCalls == 1);
+
+	view.Process();
+	VHAL_CHECK(flagValue == 0x77);
+	VHAL_CHECK(committedCalls == 2);
+	VHAL_CHECK(view.DroppedWrites() == 0);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+	hookSlave = nullptr;
+}
+
+
 int main() {
 	TestWriteThenReadEachSize();
 	TestLittleEndianOrder();
@@ -519,5 +634,9 @@ int main() {
 	TestCommittedHookGetsIds();
 	TestInterruptModeCommitsAtStop();
 	TestThreadModeNeedsHold();
+	TestAdapterErrorDropsOpenWrite();
+	TestUserErrorHookGetsTheError();
+	TestHeldReadAfterPendingWrite();
+	TestWriteFromCommittedHookIsHeld();
 	return VhalCheck::Finish("I2cRegisterView");
 }
