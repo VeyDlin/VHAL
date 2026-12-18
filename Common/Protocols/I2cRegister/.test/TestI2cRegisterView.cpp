@@ -58,6 +58,7 @@ using Registers = RegisterMap<+[] {
 using View = I2cRegisterView<Registers, FakeI2cSlave>;
 using LittleView = I2cRegisterView<Registers, FakeI2cSlave, ByteOrder::little>;
 using InterruptView = I2cRegisterView<Registers, FakeI2cSlave, ByteOrder::big, 1, 32, true>;
+using SmallView = I2cRegisterView<Registers, FakeI2cSlave, ByteOrder::big, 1, 4>;
 
 
 void ResetRegisters() {
@@ -193,6 +194,67 @@ void TestOverflowIsDropped() {
 	VHAL_CHECK(flagValue == 0x11);
 	VHAL_CHECK(levelValue == 0x2233);
 	VHAL_CHECK(view.DroppedWrites() == 1);
+}
+
+
+// The pointer 0x01 and six data bytes cover the uint16 and the int32, all mapped. Six data bytes are past a MaxTransaction of four, so the
+// write overflows and is dropped whole; the same bytes with the default MaxTransaction would commit.
+void TestOverflowIsDroppedAllMapped() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	SmallView view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 7>{ 0x01, 0x12, 0x34, 0x00, 0x00, 0x00, 0x05 });
+	view.Process();
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(offsetValue == 0);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK(view.RejectedBatches() == 0);
+}
+
+
+// The hold is refused while a write waits. A read is served from the map as it stands; the waiting write still commits at Process.
+void TestRefusedHoldServesReadFromMap() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 2>{ 0x00, 0x66 });
+	slave.SetHoldRefused(true);
+	VHAL_CHECK(slave.MasterRead(1) == std::vector<uint8>{ 0x11 });
+	VHAL_CHECK(view.LastStatus() == ResultStatus::busy);
+	VHAL_CHECK(flagValue == 0x11);
+	VHAL_CHECK(slave.HoldCount() == 0);
+
+	view.Process();
+	VHAL_CHECK(flagValue == 0x66);
+	VHAL_CHECK(view.DroppedWrites() == 0);
+}
+
+
+// The hold is refused for a second write while the first waits. The second write's bytes are not stored and it is dropped at its STOP;
+// the first still commits at Process, unchanged by the second.
+void TestRefusedHoldDropsSecondWrite() {
+	ResetRegisters();
+	FakeI2cSlave slave;
+	View view(slave);
+	VHAL_CHECK(view.Start() == ResultStatus::ok);
+
+	slave.MasterWrite(std::array<uint8, 2>{ 0x00, 0x66 });
+	slave.SetHoldRefused(true);
+	slave.MasterWrite(std::array<uint8, 4>{ 0x00, 0x77, 0x88, 0x99 });
+	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK(view.LastStatus() == ResultStatus::busy);
+	VHAL_CHECK(flagValue == 0x11);
+	VHAL_CHECK(slave.HoldCount() == 0);
+
+	view.Process();
+	VHAL_CHECK(flagValue == 0x66);
+	VHAL_CHECK(levelValue == 0x2233);
+	VHAL_CHECK(view.DroppedWrites() == 1);
+	VHAL_CHECK(view.RejectedBatches() == 0);
 }
 
 
@@ -356,6 +418,9 @@ int main() {
 	TestWriteIntoAValueIsDropped();
 	TestWriteToUnmappedAddressIsDropped();
 	TestOverflowIsDropped();
+	TestOverflowIsDroppedAllMapped();
+	TestRefusedHoldServesReadFromMap();
+	TestRefusedHoldDropsSecondWrite();
 	TestPointerOnlyWriteThenRead();
 	TestSecondWriteWaitsForCommit();
 	TestReadFromInsideAValue();

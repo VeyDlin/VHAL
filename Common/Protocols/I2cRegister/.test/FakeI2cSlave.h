@@ -29,6 +29,7 @@ private:
 	Callback::Function<uint8()> onWrite;
 	Callback::Function<void(bool wasRead)> onStop;
 	bool supportsHold = true;
+	bool holdRefused = false;
 	bool listening = false;
 	bool inAddressMatch = false;
 	bool holdRequested = false;
@@ -70,6 +71,12 @@ public:
 	}
 
 
+	// Makes HoldSlave return busy, as a port does when it cannot stretch the clock for this match. The transfer then goes on unheld.
+	void SetHoldRefused(bool refused) {
+		holdRefused = refused;
+	}
+
+
 	ResultStatus SetSlaveListen(bool mode) {
 		listening = mode;
 		return ResultStatus::ok;
@@ -83,7 +90,7 @@ public:
 
 	// Valid only inside the address-match callback. Outside it the port is busy, as the contract says.
 	ResultStatus HoldSlave() {
-		if (!inAddressMatch) {
+		if (!inAddressMatch || holdRefused) {
 			return ResultStatus::busy;
 		}
 

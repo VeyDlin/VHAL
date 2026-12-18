@@ -126,6 +126,9 @@ private:
 	std::array<uint8, MaxTransaction> sendBuffer{};
 	std::size_t receivedBytes = 0;
 	bool receiveOverflowed = false;
+	// Set for a write whose address match was not held: the adapter refused the hold while a write waited. Its bytes are not stored, and it
+	// is dropped at its STOP, so the waiting write's buffer stays intact.
+	bool receiveRefused = false;
 	std::size_t sendIndex = 0;
 	// The register address the master's next transaction starts at.
 	std::size_t pointer = 0;
@@ -236,15 +239,28 @@ private:
 
 
 	// A repeated START ends the write before it. In thread mode a match that comes while a write waits is held, and Process serves it
-	// after the commit. Otherwise the match starts a read, which is served from the buffer filled here, or a write.
+	// after the commit. If the adapter refuses the hold, the match is not held and the waiting write stays for Process: a read is served
+	// from the map as it stands, and a write is dropped at its STOP. Otherwise the match starts a read, or a write.
 	void OnSlaveAddressMatch(bool isRead) {
 		if (writeInProgress) {
 			FinishWrite();
 		}
 
 		if (!CommitInInterrupt && writeReady) {
-			adapter.HoldSlave();
-			holdPending = true;
+			ResultStatus holdStatus = adapter.HoldSlave();
+			if (holdStatus == ResultStatus::ok) {
+				holdPending = true;
+				return;
+			}
+
+			lastStatus = holdStatus;
+			if (isRead) {
+				PrepareRead();
+			} else {
+				// The waiting write's receive state stays as it is: only the refusal is recorded, so BeginWrite does not run.
+				writeInProgress = true;
+				receiveRefused = true;
+			}
 			return;
 		}
 
@@ -259,13 +275,15 @@ private:
 	void BeginWrite() {
 		receivedBytes = 0;
 		receiveOverflowed = false;
+		receiveRefused = false;
 		writeInProgress = true;
 	}
 
 
-	// Stores a received byte. A byte past the buffer marks the write overflowed. The buffer is not touched while a write waits for Process.
+	// Stores a received byte. A byte past the buffer marks the write overflowed. The buffer is not touched while a write waits for Process,
+	// nor by a refused write.
 	void OnSlaveRead(uint8 data) {
-		if (writeReady) {
+		if (writeReady || receiveRefused) {
 			return;
 		}
 
@@ -301,6 +319,12 @@ private:
 	// for Process. A write with a partial pointer is dropped and leaves the pointer alone.
 	void FinishWrite() {
 		writeInProgress = false;
+		if (receiveRefused) {
+			receiveRefused = false;
+			CountDroppedWrite();
+			return;
+		}
+
 		if (receivedBytes == 0) {
 			return;
 		}

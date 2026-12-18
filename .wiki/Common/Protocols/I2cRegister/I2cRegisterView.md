@@ -54,6 +54,10 @@ for its commit, an address match is held, so the master waits on the bus until t
 waits, so a write followed by a read of the pointer needs no hold. `Start()` needs an adapter that can hold the bus: `SupportsSlaveHold()`
 must be true, or `Start()` returns `notSupported`.
 
+If the adapter refuses a hold while a write waits (`HoldSlave()` is not ok), `LastStatus` records the refusal and the waiting write is
+kept for `Process()`. A read in that match is served from the map as it stands. A write in that match is dropped at its STOP, and
+counts in `DroppedWrites`; its bytes are not stored.
+
 In interrupt mode the write is committed at the STOP, or at the repeated START, inside the interrupt. No hold is used, and `Process()`
 does nothing. Use it on an adapter that cannot hold the bus, and keep the commit short: a write runs the map's checks and its set functions
 in the interrupt.
