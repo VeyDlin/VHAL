@@ -17,6 +17,7 @@
 #define I2C_CR1_STOP     (1U << 9)
 #define I2C_CR1_ACK      (1U << 10)
 #define I2C_CR1_POS      (1U << 11)
+#define I2C_CR1_NOSTRETCH (1U << 7)
 #define I2C_CR1_SWRST    (1U << 15)
 
 // CR2 interrupt enables.
@@ -44,9 +45,10 @@
 #define I2C_SR1_TXE_Pos   7U
 #define I2C_SR1_AF_Pos    10U
 
-// SR2 status bits.
+// SR2 status bits. TRA is set when the slave transmits, that is when the master reads (I2C_Slave_ADDR in ST's HAL).
 #define I2C_SR2_BUSY     (1U << 1)
 #define I2C_SR2_BUSY_Pos 1U
+#define I2C_SR2_TRA      (1U << 2)
 
 
 // Flag status, as in the HAL definitions.
@@ -63,6 +65,9 @@ typedef enum {
 #define LL_I2C_ACK               0x00000000U
 #define LL_I2C_NACK              0x00000001U
 #define LL_I2C_OWNADDRESS1_7BIT  0x00000000U
+// The values of LL_I2C_GetTransferDirection, as stm32f1xx_ll_i2c.h defines them: WRITE is the TRA bit.
+#define LL_I2C_DIRECTION_WRITE   I2C_SR2_TRA
+#define LL_I2C_DIRECTION_READ    0x00000000U
 
 
 struct I2C_TypeDef;
@@ -79,6 +84,13 @@ inline uint32 simStopCount = 0;
 inline uint32 simInitClockSpeed = 0;
 // A test turns this on to leave BUSY set after each STOP, as a bus that has not gone idle does.
 inline bool simStopLeavesBusy = false;
+// Set by an SR1 read that finds ADDR set, and cleared by the next SR2 read. The reference manual clears ADDR by reading SR1 and then
+// SR2 (LL_I2C_ClearFlag_ADDR in stm32f1xx_ll_i2c.h), so an SR2 read that follows such an SR1 read clears ADDR.
+inline bool simSr1AddrSeen = false;
+// The number of ADDR clears made by an SR2 read after an SR1 read with ADDR set.
+inline uint32 simAddressClearCount = 0;
+// The critical-section depth (simCriticalDepth, the USB shim) at the last EVT enable. The hold release enables ITEVTEN inside its section.
+inline int simLastEvtEnableDepth = -1;
 
 
 inline void SimResetModel() {
@@ -91,6 +103,9 @@ inline void SimResetModel() {
 	simStopCount = 0;
 	simInitClockSpeed = 0;
 	simStopLeavesBusy = false;
+	simSr1AddrSeen = false;
+	simAddressClearCount = 0;
+	simLastEvtEnableDepth = -1;
 }
 
 
@@ -325,8 +340,13 @@ inline uint32 LL_I2C_DeInit(I2C_TypeDef *i2cx) {
 }
 
 
+// The model's assumption, which the tests rely on: the software reset clears the listen enables (ACK and the interrupt enables), so an
+// adapter that keeps a listen must arm it again after the reset. The reference manual is not in the repo, so this is not checked
+// against it.
 inline void LL_I2C_EnableReset(I2C_TypeDef *i2cx) {
 	i2cx->CR1 |= I2C_CR1_SWRST;
+	i2cx->CR1 &= ~I2C_CR1_ACK;
+	i2cx->CR2 &= ~(I2C_CR2_ITERREN | I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN);
 	simResetCount++;
 }
 
@@ -336,16 +356,27 @@ inline void LL_I2C_DisableReset(I2C_TypeDef *i2cx) {
 }
 
 
-inline void LL_I2C_Init(I2C_TypeDef *, LL_I2C_InitTypeDef *init) {
+// The own address goes to OAR1 as the value LL_I2C_SetOwnAddress1 writes, the address in bits 7:1 (stm32f1xx_ll_i2c.c, LL_I2C_Init).
+inline void LL_I2C_Init(I2C_TypeDef *i2cx, LL_I2C_InitTypeDef *init) {
 	simInitClockSpeed = init->ClockSpeed;
+	i2cx->OAR1 = init->OwnAddress1 | init->OwnAddrSize;
 }
 
 
 inline void LL_I2C_SetOwnAddress2(I2C_TypeDef *, uint32) { }
 inline void LL_I2C_DisableOwnAddress2(I2C_TypeDef *) { }
 inline void LL_I2C_DisableGeneralCall(I2C_TypeDef *) { }
-inline void LL_I2C_EnableClockStretching(I2C_TypeDef *) { }
-inline void LL_I2C_DisableClockStretching(I2C_TypeDef *) { }
+
+
+// NOSTRETCH is set by LL_I2C_DisableClockStretching and cleared by the enable (stm32f1xx_ll_i2c.h).
+inline void LL_I2C_EnableClockStretching(I2C_TypeDef *i2cx) {
+	i2cx->CR1 &= ~I2C_CR1_NOSTRETCH;
+}
+
+
+inline void LL_I2C_DisableClockStretching(I2C_TypeDef *i2cx) {
+	i2cx->CR1 |= I2C_CR1_NOSTRETCH;
+}
 
 
 inline void LL_I2C_AcknowledgeNextData(I2C_TypeDef *i2cx, uint32 ack) {
@@ -377,7 +408,10 @@ inline void LL_I2C_GenerateStopCondition(I2C_TypeDef *i2cx) {
 }
 
 
-inline void LL_I2C_EnableIT_EVT(I2C_TypeDef *i2cx) { i2cx->CR2 |= I2C_CR2_ITEVTEN; }
+inline void LL_I2C_EnableIT_EVT(I2C_TypeDef *i2cx) {
+	i2cx->CR2 |= I2C_CR2_ITEVTEN;
+	simLastEvtEnableDepth = simCriticalDepth;
+}
 inline void LL_I2C_DisableIT_EVT(I2C_TypeDef *i2cx) { i2cx->CR2 &= ~I2C_CR2_ITEVTEN; }
 inline uint32 LL_I2C_IsEnabledIT_EVT(I2C_TypeDef *i2cx) { return (i2cx->CR2 & I2C_CR2_ITEVTEN) != 0; }
 
@@ -391,7 +425,14 @@ inline uint32 LL_I2C_IsEnabledIT_ERR(I2C_TypeDef *i2cx) { return (i2cx->CR2 & I2
 
 
 inline uint32 LL_I2C_IsActiveFlag_SB(I2C_TypeDef *i2cx) { return (i2cx->SR1 & I2C_SR1_SB) != 0; }
-inline uint32 LL_I2C_IsActiveFlag_ADDR(I2C_TypeDef *i2cx) { return (i2cx->SR1 & I2C_SR1_ADDR) != 0; }
+// An SR1 read that finds ADDR set starts the ADDR clear sequence. The SR2 read that follows it clears ADDR.
+inline uint32 LL_I2C_IsActiveFlag_ADDR(I2C_TypeDef *i2cx) {
+	bool addressSet = (i2cx->SR1 & I2C_SR1_ADDR) != 0;
+	if (addressSet) {
+		simSr1AddrSeen = true;
+	}
+	return addressSet;
+}
 inline uint32 LL_I2C_IsActiveFlag_BTF(I2C_TypeDef *i2cx) { return (i2cx->SR1 & I2C_SR1_BTF) != 0; }
 inline uint32 LL_I2C_IsActiveFlag_TXE(I2C_TypeDef *i2cx) { return (i2cx->SR1 & I2C_SR1_TXE) != 0; }
 inline uint32 LL_I2C_IsActiveFlag_RXNE(I2C_TypeDef *i2cx) { return (i2cx->SR1 & I2C_SR1_RXNE) != 0; }
@@ -402,9 +443,43 @@ inline uint32 LL_I2C_IsActiveFlag_OVR(I2C_TypeDef *i2cx) { return (i2cx->SR1 & I
 inline uint32 LL_I2C_IsActiveFlag_STOP(I2C_TypeDef *i2cx) { return (i2cx->SR1 & I2C_SR1_STOPF) != 0; }
 
 
-inline void LL_I2C_ClearFlag_ADDR(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_ADDR; }
-inline void LL_I2C_ClearFlag_AF(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_AF; }
-inline void LL_I2C_ClearFlag_STOP(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_STOPF; }
+// The SR2 read the adapter makes. It clears ADDR when the SR1 read before it found ADDR set, and it ends that SR1 read.
+inline uint32 SimReadSr2(I2C_TypeDef *i2cx) {
+	uint32 sr2 = i2cx->SR2;
+	if (simSr1AddrSeen && (i2cx->SR1.value & I2C_SR1_ADDR) != 0) {
+		i2cx->SR1.value &= ~I2C_SR1_ADDR;
+		simAddressClearCount++;
+	}
+	simSr1AddrSeen = false;
+	return sr2;
+}
+
+
+// Reads SR1 and then SR2, as the LL function does (stm32f1xx_ll_i2c.h, LL_I2C_ClearFlag_ADDR). The SR2 read clears ADDR.
+inline void LL_I2C_ClearFlag_ADDR(I2C_TypeDef *i2cx) {
+	simSr1AddrSeen = (i2cx->SR1 & I2C_SR1_ADDR) != 0;
+	SimReadSr2(i2cx);
+}
+
+
+// Reads SR2 TRA (stm32f1xx_ll_i2c.h, LL_I2C_GetTransferDirection). Reading SR2 here ends any SR1 read that found ADDR set.
+inline uint32 LL_I2C_GetTransferDirection(I2C_TypeDef *i2cx) {
+	return SimReadSr2(i2cx) & I2C_SR2_TRA;
+}
+
+
+// TRA is cleared when the STOP or the acknowledge failure is cleared. This is a test assumption, a conservative model of the bus
+// between transfers, not a claim of the reference manual: it makes a stale direction read visible to the tests.
+inline void LL_I2C_ClearFlag_AF(I2C_TypeDef *i2cx) {
+	i2cx->SR1 &= ~I2C_SR1_AF;
+	i2cx->SR2 &= ~I2C_SR2_TRA;
+}
+
+
+inline void LL_I2C_ClearFlag_STOP(I2C_TypeDef *i2cx) {
+	i2cx->SR1 &= ~I2C_SR1_STOPF;
+	i2cx->SR2 &= ~I2C_SR2_TRA;
+}
 inline void LL_I2C_ClearFlag_BERR(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_BERR; }
 inline void LL_I2C_ClearFlag_ARLO(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_ARLO; }
 inline void LL_I2C_ClearFlag_OVR(I2C_TypeDef *i2cx) { i2cx->SR1 &= ~I2C_SR1_OVR; }
