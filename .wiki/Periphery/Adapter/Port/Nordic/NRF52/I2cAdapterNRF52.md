@@ -63,7 +63,7 @@ ERRORSRC reports the address NACK (ANACK, bit 1), the data NACK (DNACK, bit 2), 
 
 ## Not supported
 
-- Slave mode: `SetParameters()` returns `notSupported`. `StartSlaveListen()` and `StopSlaveListen()` are the base's `notSupported`.
+- Slave mode: this is the master only. The slave is [I2cSlaveAdapterNRF52](I2cSlaveAdapterNRF52.md) on TWIS. `SetParameters()` returns `notSupported` for the slave mode, and `StartSlaveListen()` and `StopSlaveListen()` are the base's `notSupported`.
 - 10-bit addressing, the 16/9 duty cycle, the analog and digital input filters (the TWIM has no filter), and clock stretching off (the master always stretches).
 - The 10 kHz and 1 MHz clocks.
 - `CheckDeviceAsync()` and `ScanAsync()` return `notSupported`.

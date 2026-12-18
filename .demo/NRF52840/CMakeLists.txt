@@ -42,12 +42,15 @@ add_compile_options(-Wextra)
 
 # --- Target ---
 # The NOR test over RTT: the flash is the W25Q128JV of the module, on SPIM3.
+# The I2C slave demo (Application/DemoI2cSlave) is compiled into this image too, but it is not selected here: VHAL_I2C_SLAVE selects it
+# (the NRF52840I2cSlave target below).
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
         Bsp
         Application/Application.cpp
         Application/DemoNor
+        Application/DemoI2cSlave
     INCLUDES
         Bsp
         Application
@@ -255,3 +258,26 @@ target_compile_definitions(NRF52840UartI2cTest PRIVATE
 target_link_options(NRF52840UartI2cTest PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840UartI2cTest PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- I2C slave ---
+# The I2C slave of I2cSlaveAdapterNRF52 on TWIS1, with the register map of DemoI2cSlave. Its pins and address are in DemoI2cSlave.cpp.
+# The image is NRF52840I2cSlave.elf, .hex and .bin in the build folder.
+vhal_target(NRF52840I2cSlave
+    SOURCES
+        main.cpp
+        Bsp
+        Application/Application.cpp
+        Application/DemoI2cSlave
+    INCLUDES
+        Bsp
+        Application
+)
+
+# VHAL_I2C_SLAVE selects the I2C slave in Application.cpp.
+target_compile_definitions(NRF52840I2cSlave PRIVATE
+    VHAL_I2C_SLAVE
+)
+
+target_link_options(NRF52840I2cSlave PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840I2cSlave PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
