@@ -285,7 +285,23 @@ public:
 	uint32 transfers = 0;
 
 
+	// The number of times a fault of this kind changed a transfer. A fault whose phase the transfer does not have, or that the transfer
+	// does not reach, is not counted: it runs clean.
+	uint32 AppliedFaults(FakeI2cFault fault) const {
+		return appliedFaults[static_cast<std::size_t>(fault)];
+	}
+
+
 private:
+	static constexpr std::size_t faultKinds = 7;
+	std::array<uint32, faultKinds> appliedFaults{};
+
+
+	void CountApplied(FakeI2cFault fault) {
+		appliedFaults[static_cast<std::size_t>(fault)]++;
+	}
+
+
 	struct Attachment {
 		uint8 address = 0;
 		FakeI2cSlavePort* slave = nullptr;
@@ -358,6 +374,10 @@ public:
 
 		FakeI2cSlavePort* slave = FindListening(current.device);
 		if (slave == nullptr || fault == FakeI2cFault::AddressNack) {
+			if (fault == FakeI2cFault::AddressNack) {
+				CountApplied(fault);
+			}
+
 			SetEnd(FakeI2cError::AcknowledgeFailure);
 			return;
 		}
@@ -480,6 +500,7 @@ private:
 		}
 
 		if (writeFault) {
+			CountApplied(fault);
 			if (fault == FakeI2cFault::WriteNack) {
 				slave.DeliverStop(false);
 				SetEnd(FakeI2cError::AcknowledgeFailure);
@@ -517,18 +538,21 @@ private:
 		}
 
 		if (fault == FakeI2cFault::ReadError) {
+			CountApplied(fault);
 			slave.DeliverError(FakeI2cError::MisplacedStartStop);
 			SetEnd(FakeI2cError::MisplacedStartStop);
 			return;
 		}
 
 		if (fault == FakeI2cFault::ReadCutShort) {
+			CountApplied(fault);
 			slave.DeliverStop(true);
 			SetEnd(FakeI2cError::OverUnderRun);
 			return;
 		}
 
 		if (fault == FakeI2cFault::CorruptRead && afterBytes < readCount && current.data != nullptr) {
+			CountApplied(fault);
 			current.data[afterBytes] = static_cast<uint8>(current.data[afterBytes] ^ 0xFFU);
 		}
 

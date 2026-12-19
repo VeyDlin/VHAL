@@ -254,6 +254,7 @@ void RunFaultRow(const FaultRow& row) {
 
 	SIM_EXPECT(status == ResultStatus::ok);
 	rig.bus.Step();
+	SIM_EXPECT(rig.bus.AppliedFaults(row.fault) == (row.fault == FakeI2cFault::None ? 0U : 1U));
 	SIM_EXPECT(rig.log.events == row.expected);
 	if (row.expectedEnd == FakeI2cError::None) {
 		SIM_EXPECT(rig.ends.completes == 1);
@@ -352,6 +353,19 @@ void TestFillAheadCallsWriteBeforeTheMaster() {
 	SIM_EXPECT(buffer[1] == 0x11);
 	SIM_EXPECT(buffer[2] == 0x12);
 	SIM_EXPECT(rig.ends.completes == 1);
+}
+
+
+// A read fault under a write-only transfer has no read phase to hit: the transfer runs clean and the fault is not counted.
+void TestFaultOfTheOtherPhaseIsNotCounted() {
+	Rig rig;
+	rig.bus.InjectFault(FakeI2cFault::ReadError, 1);
+	std::array<uint8, 1> clean = {7};
+	SIM_EXPECT(rig.master.WriteByteArrayAsync(0x42, 0, 0, clean.data(), 1) == ResultStatus::ok);
+	rig.bus.Step();
+	SIM_EXPECT(rig.bus.AppliedFaults(FakeI2cFault::ReadError) == 0);
+	SIM_EXPECT(rig.ends.completes == 1);
+	SIM_EXPECT(rig.ends.errors == 0);
 }
 
 
@@ -485,6 +499,7 @@ int main() {
 	TestEndIsHeldUntilReported();
 	TestAbsentAddressNacks();
 	TestEachFaultAsTabled();
+	TestFaultOfTheOtherPhaseIsNotCounted();
 	TestFillAheadCallsWriteBeforeTheMaster();
 	TestEndInsideCall();
 	TestCallbacksRunAsInterrupt();

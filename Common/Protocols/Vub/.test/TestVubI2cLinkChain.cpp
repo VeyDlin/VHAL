@@ -28,15 +28,16 @@
 // The MaxPacketBytes of the links of the chain: 61, the smallest value the builder's static check accepts (60 is refused with eight errors;
 // the message names the condition, not the number, so it was found by building). The bound counts the Reliable header at its session
 // size, 11 bytes, though the layer is sessionless: a builder defect, filed as issue #187. The largest data packet on the wire is 54 bytes
-// (48 payload, 4 header, 2 CRC), and an acknowledgement packet is 56 at most.
+// (48 payload, 4 header, 2 CRC). A data packet that also acknowledges is 56 bytes: the sessionless header is 6 bytes (Reliable.h:161), and
+// the acknowledgement adds its number to the sequenced fields (Reliable.h, TakeSessionless).
 constexpr std::size_t i2cChainMaxPacketBytes = 61;
 constexpr std::size_t chainDataPacketBytes = 54;
 constexpr uint8 chainSlaveAddress = 0x42;
 constexpr uint8 chainOtherSlaveAddress = 0x43;
 constexpr std::size_t chainPumpBound = 2000;
 constexpr std::size_t chainSettlePumps = 200;
-constexpr uint32 chainPumpMs = 1;
-constexpr uint32 chainPumpUs = 1000;
+constexpr uint32 chainPumpMs = 1U;
+constexpr uint32 chainPumpUs = 1000U;
 constexpr uint8 chainPacketCommand = 0x03;
 constexpr uint8 chainFrameCommand = 0x02;
 
@@ -205,7 +206,6 @@ using AddressedSlaveBStack = Vub::Stack<+[] {
 
 // The faults of TestReliableOverFaults, in turn, one before each fourth transfer from the third on.
 inline bool chainFaultsOn = false;
-inline uint32 chainFaultsInjected = 0;
 
 
 void InjectScheduledFault(FakeI2cBus& bus) {
@@ -226,7 +226,6 @@ void InjectScheduledFault(FakeI2cBus& bus) {
 		FakeI2cFault::CorruptRead
 	};
 	bus.InjectFault(schedule[((transfer - 3) / 4) % schedule.size()], 1);
-	chainFaultsInjected++;
 }
 
 
@@ -242,46 +241,66 @@ void PumpChain(FakeI2cBus& bus, Stacks&... stacks) {
 }
 
 
-// The pump count and the packet sizes on the master's port. A status read is 3 bytes and is not a packet; a packet is a write whose
-// command is 0x03, and its size is the bytes after the command; a frame read's size is the packet.
-struct ChainWire {
-	uint32 starts = 0;
-	std::size_t smallestPacket = 0;
-	std::size_t largestPacket = 0;
-	std::size_t packets = 0;
+// The count, and the smallest and largest, of one kind of packet.
+struct ChainSizes {
+	std::size_t count = 0;
+	std::size_t smallest = 0;
+	std::size_t largest = 0;
+	std::size_t atDataBytes = 0;
+
+
+	void Add(std::size_t size) {
+		if (count == 0 || size < smallest) {
+			smallest = size;
+		}
+
+		if (size > largest) {
+			largest = size;
+		}
+
+		if (size == chainDataPacketBytes) {
+			atDataBytes++;
+		}
+
+		count++;
+	}
 };
 
 
+// The packets the master's port carries, by how they cross. A master-to-slave packet is a write whose command is 0x03, and its size is the
+// bytes after the command. A slave-to-master packet is a frame read (command 0x02), and its size is the packet. A status read (command
+// 0x01, 3 bytes) is not a packet.
+struct ChainWire {
+	uint32 starts = 0;
+	ChainSizes writes;
+	ChainSizes frameReads;
+};
+
+
+// Records the transfer the master's port last started, once. A pump starts at most one transfer, so each start is seen after its pump.
 void RecordWire(const FakeI2cMasterPort& port, ChainWire& wire) {
 	if (port.starts == wire.starts) {
 		return;
 	}
 
 	wire.starts = port.starts;
-	std::size_t packet = 0;
 	if (port.lastWasRead) {
-		if (port.lastAddress != chainFrameCommand) {
-			return;
+		if (port.lastAddress == chainFrameCommand) {
+			wire.frameReads.Add(port.lastSize);
 		}
 
-		packet = port.lastSize;
-	} else {
-		if (port.lastWritten.empty() || port.lastWritten[0] != chainPacketCommand) {
-			return;
-		}
-
-		packet = port.lastWritten.size() - 1;
+		return;
 	}
 
-	if (wire.packets == 0 || packet < wire.smallestPacket) {
-		wire.smallestPacket = packet;
+	if (!port.lastWritten.empty() && port.lastWritten[0] == chainPacketCommand) {
+		wire.writes.Add(port.lastWritten.size() - 1);
 	}
+}
 
-	if (packet > wire.largestPacket) {
-		wire.largestPacket = packet;
-	}
 
-	wire.packets++;
+// Whether a delivered payload is exactly one byte of the given value. The size is checked before the byte is read.
+bool PayloadIs(const std::vector<uint8>& payload, uint8 value) {
+	return payload.size() == 1 && payload[0] == value;
 }
 
 
@@ -346,7 +365,6 @@ void ResetChain() {
 	chainNowUs = 0;
 	chainPumps = 0;
 	chainFaultsOn = false;
-	chainFaultsInjected = 0;
 	logAtMaster = ChainLog{};
 	logAtSlave = ChainLog{};
 	logAtRouter = ChainLog{};
@@ -393,8 +411,9 @@ void TestPacketsBothWaysAtOnce() {
 }
 
 
-// Review Focus 3: the links take the smallest MaxPacketBytes the builder accepts, and the payload is 48 bytes, the most PayloadBytes(48)
-// takes. The packets on the master's port are exactly that size, and the payload goes both ways and arrives intact.
+// The links take MaxPacketBytes, the smallest the builder accepts (61, issue #187), and the payload is 48 bytes, the most PayloadBytes(48)
+// takes. The data packets cross at 54 bytes in both directions, master to slave as writes and slave to master as frame reads, each at
+// most MaxPacketBytes, and the payload goes both ways and arrives intact.
 void TestLargestPacketBothWays() {
 	ResetChain();
 	ReliableRig rig;
@@ -409,17 +428,26 @@ void TestLargestPacketBothWays() {
 	}
 
 	SIM_EXPECT(chainPumps < chainPumpBound);
-	SIM_EXPECT(wire.packets > 0);
-	SIM_EXPECT(wire.smallestPacket == chainDataPacketBytes);
-	SIM_EXPECT(wire.largestPacket == chainDataPacketBytes);
-	SIM_EXPECT(wire.largestPacket <= i2cChainMaxPacketBytes);
+	for (std::size_t index = 0; index < chainSettlePumps; index++) {
+		PumpChain(rig.bus, rig.master, rig.slave);
+		RecordWire(rig.masterPort, wire);
+	}
+
+	// Checked after the settle window, so a late duplicate or a late packet is seen. Shorter packets (the acknowledgements, 5 bytes on this
+	// run) cross too, so the smallest packet is not checked; the 54-byte data packets are.
 	SIM_EXPECT(LogHoldsInOrder(logAtSlave, masterPayloads));
 	SIM_EXPECT(LogHoldsInOrder(logAtMaster, slavePayloads));
+	SIM_EXPECT(wire.writes.atDataBytes > 0);
+	SIM_EXPECT(wire.frameReads.atDataBytes > 0);
+	SIM_EXPECT(wire.writes.largest == chainDataPacketBytes);
+	SIM_EXPECT(wire.frameReads.largest == chainDataPacketBytes);
+	SIM_EXPECT(wire.writes.largest <= i2cChainMaxPacketBytes);
+	SIM_EXPECT(wire.frameReads.largest <= i2cChainMaxPacketBytes);
 }
 
 
-// The faults of the I2C wire, one before each fourth transfer from the third on, in turn. Ten payloads each way arrive
-// once and in order, and the CRC layer of a side counts a drop of the frame a fault corrupted.
+// The faults of the I2C wire, one before each fourth transfer from the third on, in turn. Ten payloads each way arrive once and in order,
+// every fault kind applies at least once, and at least one CRC drop is counted over both sides.
 void TestReliableOverFaults() {
 	ResetChain();
 	InOrderRig rig;
@@ -448,12 +476,18 @@ void TestReliableOverFaults() {
 	SIM_EXPECT(masterSent == 10);
 	SIM_EXPECT(slaveSent == 10);
 	SIM_EXPECT(chainPumps < chainPumpBound);
+
+	// Each kind changed a transfer by the time the payloads finished: the bus counts the faults that applied, not the ones scheduled.
+	SIM_EXPECT(rig.bus.AppliedFaults(FakeI2cFault::AddressNack) >= 1);
+	SIM_EXPECT(rig.bus.AppliedFaults(FakeI2cFault::WriteNack) >= 1);
+	SIM_EXPECT(rig.bus.AppliedFaults(FakeI2cFault::ReadError) >= 1);
+	SIM_EXPECT(rig.bus.AppliedFaults(FakeI2cFault::ReadCutShort) >= 1);
+	SIM_EXPECT(rig.bus.AppliedFaults(FakeI2cFault::CorruptRead) >= 1);
 	chainFaultsOn = false;
 	for (std::size_t index = 0; index < chainSettlePumps; index++) {
 		PumpChain(rig.bus, rig.master, rig.slave);
 	}
 
-	SIM_EXPECT(chainFaultsInjected > 0);
 	SIM_EXPECT(LogHoldsInOrder(logAtSlave, masterPayloads));
 	SIM_EXPECT(LogHoldsInOrder(logAtMaster, slavePayloads));
 	uint32 crcDrops = rig.master.Drops().transformError + rig.slave.Drops().transformError;
@@ -506,11 +540,11 @@ void TestRouterReachesTwoSlaves() {
 	uint8 peerOfA = Vub::NoPeerIndex;
 	uint8 peerOfB = Vub::NoPeerIndex;
 	for (std::size_t index = 0; index < logAtRouter.payloads.size(); index++) {
-		if (logAtRouter.payloads[index][0] == 0xA1) {
+		if (PayloadIs(logAtRouter.payloads[index], 0xA1)) {
 			peerOfA = logAtRouter.peers[index];
 		}
 
-		if (logAtRouter.payloads[index][0] == 0xB1) {
+		if (PayloadIs(logAtRouter.payloads[index], 0xB1)) {
 			peerOfB = logAtRouter.peers[index];
 		}
 	}
@@ -533,9 +567,7 @@ void TestRouterReachesTwoSlaves() {
 		PumpChain(bus, router, slaveA, slaveB);
 	}
 
-	SIM_EXPECT(logAtSlaveA.payloads.size() == 1);
-	SIM_EXPECT(logAtSlaveA.payloads[0].size() == 1);
-	SIM_EXPECT(logAtSlaveA.payloads[0][0] == 0x5A);
+	SIM_EXPECT(logAtSlaveA.payloads.size() == 1 && PayloadIs(logAtSlaveA.payloads[0], 0x5A));
 	SIM_EXPECT(logAtSlaveB.payloads.size() == 0);
 
 	// The router sends to 0x03: only slave B takes it.
@@ -552,9 +584,7 @@ void TestRouterReachesTwoSlaves() {
 		PumpChain(bus, router, slaveA, slaveB);
 	}
 
-	SIM_EXPECT(logAtSlaveB.payloads.size() == 1);
-	SIM_EXPECT(logAtSlaveB.payloads[0].size() == 1);
-	SIM_EXPECT(logAtSlaveB.payloads[0][0] == 0x5B);
+	SIM_EXPECT(logAtSlaveB.payloads.size() == 1 && PayloadIs(logAtSlaveB.payloads[0], 0x5B));
 	SIM_EXPECT(logAtSlaveA.payloads.size() == 1);
 
 	// Each slave replies to the router, with its own peer index of the router.
@@ -579,11 +609,11 @@ void TestRouterReachesTwoSlaves() {
 	bool replyOfAArrived = false;
 	bool replyOfBArrived = false;
 	for (std::size_t index = 0; index < logAtRouter.payloads.size(); index++) {
-		if (logAtRouter.payloads[index][0] == 0x6A) {
+		if (PayloadIs(logAtRouter.payloads[index], 0x6A)) {
 			replyOfAArrived = logAtRouter.peers[index] == peerOfA;
 		}
 
-		if (logAtRouter.payloads[index][0] == 0x6B) {
+		if (PayloadIs(logAtRouter.payloads[index], 0x6B)) {
 			replyOfBArrived = logAtRouter.peers[index] == peerOfB;
 		}
 	}
@@ -607,6 +637,22 @@ struct LinkPairRig {
 		bus.AttachSlave(chainSlaveAddress, slavePort);
 	}
 };
+
+
+// Whether a received packet is exactly the bytes sent: the same length, and each byte equal.
+bool ExactPacket(const std::vector<uint8>& packet, const std::array<uint8, i2cChainMaxPacketBytes>& sent) {
+	if (packet.size() != sent.size()) {
+		return false;
+	}
+
+	for (std::size_t index = 0; index < sent.size(); index++) {
+		if (packet[index] != sent[index]) {
+			return false;
+		}
+	}
+
+	return true;
+}
 
 
 // One step of the pair: the master's Poll runs its status and frame reads, the bus runs its one transfer, and the time advances by 1 ms.
@@ -647,14 +693,9 @@ void TestLinkPairCarriesMaxPacketBothWays() {
 
 	SIM_EXPECT(sentToSlave);
 	SIM_EXPECT(chainPumps < chainPumpBound);
-	SIM_EXPECT(atSlave.packets.size() == 1);
-	SIM_EXPECT(atSlave.packets[0].size() == i2cChainMaxPacketBytes);
-	bool slaveIntact = atSlave.packets.size() == 1 && atSlave.packets[0].size() == toSlave.size();
-	for (std::size_t index = 0; slaveIntact && index < toSlave.size(); index++) {
-		slaveIntact = atSlave.packets[0][index] == toSlave[index];
+	for (std::size_t index = 0; index < chainSettlePumps; index++) {
+		PumpLinkPair(rig, masterReceiver);
 	}
-
-	SIM_EXPECT(slaveIntact);
 
 	// The slave's packet waits for the master's next status read, then the master's frame read takes it.
 	SIM_EXPECT(rig.slaveLink.Send(toMaster) == ResultStatus::ok);
@@ -663,14 +704,15 @@ void TestLinkPairCarriesMaxPacketBothWays() {
 	}
 
 	SIM_EXPECT(chainPumps < chainPumpBound);
-	SIM_EXPECT(atMaster.packets.size() == 1);
-	SIM_EXPECT(atMaster.packets.size() == 1 && atMaster.packets[0].size() == toMaster.size());
-	bool masterIntact = atMaster.packets.size() == 1 && atMaster.packets[0].size() == toMaster.size();
-	for (std::size_t index = 0; masterIntact && index < toMaster.size(); index++) {
-		masterIntact = atMaster.packets[0][index] == toMaster[index];
+	for (std::size_t index = 0; index < chainSettlePumps; index++) {
+		PumpLinkPair(rig, masterReceiver);
 	}
 
-	SIM_EXPECT(masterIntact);
+	// Checked after each settle, so a late duplicate shows: exactly one packet each way, and each intact.
+	SIM_EXPECT(atSlave.packets.size() == 1);
+	SIM_EXPECT(atMaster.packets.size() == 1);
+	SIM_EXPECT(atSlave.packets.size() == 1 && ExactPacket(atSlave.packets[0], toSlave));
+	SIM_EXPECT(atMaster.packets.size() == 1 && ExactPacket(atMaster.packets[0], toMaster));
 	SIM_EXPECT(rig.masterLink.DroppedTooLong() == 0);
 	SIM_EXPECT(rig.slaveLink.DroppedTooLong() == 0);
 }
