@@ -825,6 +825,46 @@ void TestEndArrivingAtTheDeadlineIsNotATimeout() {
 }
 
 
+// The bus no longer holds the link's claim at its deadline, and no end is stored: the link waits for the end and starts nothing. Here the
+// test takes the claim away with Abandon, so the claim has no owner, and the end never comes. The link gives the transfer up only after
+// another transferTimeoutMs, and counts it as failed, not as a timeout. Note: the bus is stuck throughout, so a start would return busy at
+// the bus before it reaches the port; port.starts only shows that the link did not call the bus.
+void TestMarkStuckFalseWaitsForAnotherDeadline() {
+	System::tickLow = 0;
+	LinkRig rig;
+	StateRecord state;
+	PacketRecord packets;
+	Link link(rig.masterBus, slaveAddress);
+	link.SetStateSink(Vub::StateSink(&state, &RecordState));
+	Vub::Receiver receiver = PacketRecordReceiver(packets);
+	BringUp(rig.bus, rig.slave, link, receiver);
+
+	std::array<uint8, 3> packet{1, 2, 3};
+	SIM_EXPECT(link.Send(packet) == ResultStatus::ok);
+	rig.masterBus.Abandon(&link);
+	uint32 starts = rig.port.starts;
+
+	System::tickLow = 100;
+	link.Poll(receiver);
+	SIM_EXPECT(link.TransfersPastDeadline() == 0U);
+	SIM_EXPECT(link.FailedTransfers() == 0U);
+	SIM_EXPECT(!link.Up());
+
+	System::tickLow = 150;
+	link.Poll(receiver);
+	System::tickLow = 199;
+	link.Poll(receiver);
+	SIM_EXPECT(link.FailedTransfers() == 0U);
+	SIM_EXPECT(rig.port.starts == starts);
+
+	System::tickLow = 200;
+	link.Poll(receiver);
+	SIM_EXPECT(link.FailedTransfers() == 1U);
+	SIM_EXPECT(link.TransfersPastDeadline() == 0U);
+	SIM_EXPECT(rig.port.starts == starts);
+}
+
+
 int main() {
 	TestDownUntilTheFirstStatus();
 	TestComesUpWhenTheSlaveAppears();
@@ -847,5 +887,6 @@ int main() {
 	TestBothDirectionsAtOnce();
 	TestDestroyedLinkAbandonsItsTransfer();
 	TestEndArrivingAtTheDeadlineIsNotATimeout();
+	TestMarkStuckFalseWaitsForAnotherDeadline();
 	return SimFinish("TestVubI2cMasterLink");
 }

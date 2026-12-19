@@ -47,6 +47,12 @@ namespace Vub {
 // link does not reset the port: the application does, and then calls Recovered() on the bus. A late end of a given-up transfer is dropped
 // by the bus and frees it.
 //
+// The deadline and an end on its way. When the deadline passes and the bus no longer holds the link's claim, the bus has released it in
+// its end path and the completion is about to store the end. The link then waits, and starts nothing in Poll or Send, while it keeps the
+// transfer running. The stored end finishes the transfer, with no timeout counted. Only if no end arrives within another
+// transferTimeoutMs (the Recovered() precondition was broken) does the link count the transfer as failed. A stale end that comes after
+// that count can reach the next transfer: the precondition excludes it.
+//
 // Lifetime (ruling 5). The destructor abandons the link's transfer at the bus. The bus then reads as stuck, and its end frees it when the
 // end comes. The port still holds the link's buffers until then, so the buffers stay in the link until the end.
 //
@@ -104,8 +110,9 @@ private:
 	volatile bool endStored = false;
 	volatile Error endError = Error::None;
 
-	// Set when a deadline found the claim gone and no end stored yet: the next step decides (see TakeEnd).
+	// Set when a deadline found the claim gone and no end stored yet: the link waits for the end, and starts nothing (see TakeEnd).
 	bool endAwaited = false;
+	uint32 endAwaitStart = 0;
 
 	// What the last status showed, and when the last status ended.
 	bool statusHasEnded = false;
@@ -278,14 +285,29 @@ private:
 	}
 
 
-	// The end check of the step. A stored end is taken first, so an end that came before the deadline is never a timeout. Past the
-	// deadline, the transfer is given up only when the bus still holds the claim (MarkStuck). When the claim is gone, the end has come:
-	// its completion stores it a moment after the bus clears the claim, so a stored end is taken now, and otherwise the next step takes
-	// it. A claim that is gone with no end (the bus was recovered while the transfer ran) is counted as failed on the second step.
+	// The end check of the step. A stored end is taken first, so an end that came before the deadline is never a timeout.
+	// While endAwaited is set (the bus released the claim at the deadline and its end is on its way), the transfer is still running, so
+	// Poll and Send start nothing: StartNextTransfer returns while runningKind is set. The stored end finishes the transfer. If no end
+	// arrives within another transferTimeoutMs, the Recovered() precondition was broken: the transfer is counted as failed, not as a
+	// timeout, and endAwaited is cleared.
+	// Past the deadline, the transfer is given up only when the bus still holds the claim (MarkStuck). When it does not, the end is on
+	// its way: the completion stores it a moment after the bus clears the claim, so a stored end is taken now, and otherwise the wait starts.
 	void TakeEnd(uint32 now) {
 		Error error = Error::None;
 		if (TakeStoredEnd(error)) {
 			FinishStoredEnd(error, now);
+			return;
+		}
+
+		if (endAwaited) {
+			if (static_cast<uint32>(now - endAwaitStart) < settings.transferTimeoutMs) {
+				return;
+			}
+
+			endAwaited = false;
+			TransferKind kind = runningKind;
+			runningKind = TransferKind::None;
+			EndFailed(kind, now);
 			return;
 		}
 
@@ -303,15 +325,8 @@ private:
 			return;
 		}
 
-		if (!endAwaited) {
-			endAwaited = true;
-			return;
-		}
-
-		endAwaited = false;
-		TransferKind kind = runningKind;
-		runningKind = TransferKind::None;
-		EndFailed(kind, now);
+		endAwaited = true;
+		endAwaitStart = now;
 	}
 
 
