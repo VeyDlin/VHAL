@@ -701,6 +701,58 @@ void TestMasterAsyncReadAfterSlaveSession() {
 }
 
 
+// An acknowledge failure ends an asynchronous write: onError reports it, Await returns error, and the next write starts.
+void TestAsyncWriteStartsAfterAnError() {
+	ResetRegisters();
+	I2cProbe i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
+
+	uint32 errorCount = 0;
+	I2cAdapter001::Error lastError = I2cAdapter001::Error::None;
+	i2c.SetOnError([&errorCount, &lastError](I2cAdapter001::Error errorType) -> void {
+		lastError = errorType;
+		errorCount++;
+	});
+	uint8 data[1] = { 0x55 };
+	VHAL_CHECK(i2c.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+
+	RaiseEvent(i2c, 1U << 0);  // START: device address for write
+	simI2c0.I2C_STS = flagAf;  // AF: the device does not acknowledge its address, on the error interrupt
+	i2c.IrqErrorHandler();
+
+	VHAL_CHECK_EQ(errorCount, 1U);
+	VHAL_CHECK(lastError == I2cAdapter001::Error::AcknowledgeFailure);
+	VHAL_CHECK(i2c.Await() == ResultStatus::error);
+	VHAL_CHECK(i2c.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+}
+
+
+// An acknowledge failure ends an asynchronous read: onError reports it, Await returns error, and the next read starts.
+void TestAsyncReadStartsAfterAnError() {
+	ResetRegisters();
+	I2cProbe i2c(CMSDK_I2C0, 48000000);
+	VHAL_CHECK(i2c.SetParameters({}) == ResultStatus::ok);
+
+	uint32 errorCount = 0;
+	I2cAdapter001::Error lastError = I2cAdapter001::Error::None;
+	i2c.SetOnError([&errorCount, &lastError](I2cAdapter001::Error errorType) -> void {
+		lastError = errorType;
+		errorCount++;
+	});
+	uint8 readData[1] = { 0 };
+	VHAL_CHECK(i2c.ReadByteArrayAsync(0x50, 0x10, 1, readData, 1) == ResultStatus::ok);
+
+	RaiseEvent(i2c, 1U << 0);  // START: device address for write
+	simI2c0.I2C_STS = flagAf;  // AF: the device does not acknowledge its address, on the error interrupt
+	i2c.IrqErrorHandler();
+
+	VHAL_CHECK_EQ(errorCount, 1U);
+	VHAL_CHECK(lastError == I2cAdapter001::Error::AcknowledgeFailure);
+	VHAL_CHECK(i2c.Await() == ResultStatus::error);
+	VHAL_CHECK(i2c.ReadByteArrayAsync(0x50, 0x10, 1, readData, 1) == ResultStatus::ok);
+}
+
+
 // Deinitialization turns the peripheral and its event, error and buffer interrupts off. The clock gate stays on, because the BSP
 // owns the clock. The speed field and the other instance are left as they were, and no STOP is generated without a transfer.
 void TestDeinitializationTurnsPeripheralOff() {
@@ -900,6 +952,8 @@ int main() {
 	TestMasterModeUnchanged();
 	TestMasterAsyncWriteAfterSlaveSession();
 	TestMasterAsyncReadAfterSlaveSession();
+	TestAsyncWriteStartsAfterAnError();
+	TestAsyncReadStartsAfterAnError();
 	TestDeinitializationTurnsPeripheralOff();
 	TestDeinitializationEndsAsyncTransfer();
 	TestDeinitializedRefusesAndRestores();

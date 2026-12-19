@@ -1017,7 +1017,8 @@ public:
 			return ResultStatus::busy;
 		}
 
-		if (state != ResultStatus::ready) {
+		// An error ends the transfer, so a new one may start, as on the other ports (F1, F4, G0, G4, nRF52).
+		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
 
@@ -1054,7 +1055,8 @@ public:
 			return ResultStatus::busy;
 		}
 
-		if (state != ResultStatus::ready) {
+		// An error ends the transfer, so a new one may start, as on the other ports (F1, F4, G0, G4, nRF52).
+		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
 
