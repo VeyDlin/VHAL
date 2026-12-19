@@ -42,8 +42,8 @@ So the packet goes at a command byte, never at the end of a read:
 
 - A frame read that fails is retried with frame, and it gets the same bytes.
 - The master sends its next command only after it has taken the frame.
-- `drop` lets go of a packet the master cannot take, which is one longer than its MaxPacket. Without it, the slave's send side would wait
-  for ever.
+- `drop` lets go of a packet the master cannot take: the master sends it when the status shows a length above the master's MaxPacket.
+  Without it, the slave's send side would wait for ever.
 
 The rule counts no bytes. That matters on a port that fills its transmit buffer ahead of the master's clock, such as the ESP32 and the
 nRF52 TWIS: there the bytes a read takes are not the bytes the port served.

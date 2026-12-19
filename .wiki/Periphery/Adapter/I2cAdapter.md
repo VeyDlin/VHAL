@@ -162,8 +162,8 @@ AI2c(i2c_port_num_t port, int sda, int scl);
 
 The asynchronous master runs each transfer on a worker task, which the adapter creates on the first asynchronous call. The task has a
 stack of 4096 bytes and priority 10, as the UART port's receive task has. A program that never calls an asynchronous method gets no task
-and no stack. The adapter object still holds the asynchronous state of 24 bytes (the request, its flags and the task handle), in every
-build.
+and no stack. The adapter object still holds the asynchronous state, 24 bytes (the request, its flags and the task handle; measured on the
+host build with a 32-bit RISC-V compiler), in every build.
 
 - A start checks what the blocking call checks, and returns `busy` in slave mode. It then stores the request, sets the state to busy,
   wakes the task and returns `ok`. The buffers stay the caller's until the end, as on every port.

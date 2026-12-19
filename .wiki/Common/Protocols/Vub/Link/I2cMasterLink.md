@@ -50,7 +50,7 @@ The names of the bus's start calls and of its stuck state are in the header.
 | `failuresBeforeDown` | 3 | failed transfers in a row before the link reports down |
 | `transferTimeoutMs` | 100 | the link's deadline for one transfer (see [The deadline](#the-deadline)) |
 
-`transferTimeoutMs` is the one to raise. A 256-byte frame at 100 kHz takes about 26 ms on the bus, so a link that carries large packets,
+`transferTimeoutMs` is the one to raise. A 256-byte frame at 100 kHz takes about 23 ms on the bus (9 clocks per byte), so a link that carries large packets,
 or runs on a slow bus, needs a deadline above that. A deadline too short for the transfer makes every large transfer fail and marks the
 bus stuck.
 
@@ -165,7 +165,8 @@ poll status.
 
 A link's `MaxPacket` must cover the builder's packet bound. Today the bound counts the 11-byte session header of `ReliableOf` even when the
 layer is `Sessionless()`, which is issue #187. For example, 48 payload bytes with a sessionless Reliable and CRC-16 need `MaxPacket` 61,
-though their packets are 54 bytes. The slave's `MaxPacket` must be the same.
+though their packets are at most 56 bytes: 54 for a data packet, which has a 4-byte header, and 56 when it also carries an
+acknowledgement and so the whole 6-byte header. The slave's `MaxPacket` must be the same.
 
 ## Contexts
 
