@@ -51,7 +51,8 @@ namespace Vub {
 // its end path and the completion is about to store the end. The link then waits, and starts nothing in Poll or Send, while it keeps the
 // transfer running. The stored end finishes the transfer, with no timeout counted. Only if no end arrives within another
 // transferTimeoutMs (the Recovered() precondition was broken) does the link count the transfer as failed. A stale end that comes after
-// that count can reach the next transfer: the precondition excludes it.
+// that count can reach the next transfer: the precondition excludes it. The wait belongs to its transfer: any finish of that transfer, by an
+// end or by the count, clears it, so a later transfer never inherits it, and the wait only runs while a transfer is running.
 //
 // Lifetime (ruling 5). The destructor abandons the link's transfer at the bus. The bus then reads as stuck, and its end frees it when the
 // end comes. The port still holds the link's buffers until then, so the buffers stay in the link until the end.
@@ -300,6 +301,11 @@ private:
 		}
 
 		if (endAwaited) {
+			if (runningKind == TransferKind::None) {
+				endAwaited = false;
+				return;
+			}
+
 			if (static_cast<uint32>(now - endAwaitStart) < settings.transferTimeoutMs) {
 				return;
 			}
@@ -330,9 +336,11 @@ private:
 	}
 
 
+	// Every finish of a transfer comes here, with its end or its failure. The wait for an end (endAwaited) ends with the transfer it waited for.
 	void FinishTransfer(Error error, uint32 now) {
 		TransferKind kind = runningKind;
 		runningKind = TransferKind::None;
+		endAwaited = false;
 		if (error != Error::None) {
 			EndFailed(kind, now);
 			return;
