@@ -11,6 +11,8 @@ the same members works, and each is its own header: a chain that does not includ
 | [Vub::BulkLink](BulkLink) | `Link/BulkLink.h` | `VendorBulkFunction`, buffered (a USB vendor bulk pair) | stream | yes | yes: configured | `Poll` reads the host's bytes |
 | [Vub::HidLink](HidLink) | `Link/HidLink.h` | `HidFunction` (a USB HID interface) | packet, framed by its report | no | no | the output delegate, in the interrupt |
 | [Vub::BleLink](BleLink) | `Link/BleLink.h` | `BleAdapter` characteristics: an RX written by the central and a TX notified (the nRF8001 included) | stream, 20-byte chunks | no | yes: one central subscribed to TX | `Poll` reads the RX ring |
+| [Vub::I2cSlaveLink](I2cSlaveLink) | `Link/I2cSlaveLink.h` | a slave port of `I2cAdapter`, at the device's address on another device's bus | packet, framed by the I2C wire | no | no | the port's callbacks, in the interrupt |
+| [Vub::I2cMasterLink](I2cMasterLink) | `Link/I2cMasterLink.h` | a master port of `I2cAdapter`, one link per slave address, shared through `Vub::I2cMasterBus` | packet, framed by the I2C wire | no | yes: up or down | `Poll` from `Process` |
 
 The report layout of the HID link is in [HidReport](HidReport).
 
