@@ -18,7 +18,7 @@ enum class I2cLinkCommand : uint8 {
 
 
 // The status is 3 bytes: the length of the pending packet as 2 bytes, little-endian, then the flags.
-inline constexpr std::size_t i2cLinkStatusBytes = 3;
+inline constexpr std::size_t i2cLinkStatusBytes = 3U;
 
 
 // Bit 0 of the status flags: the slave's stack has room for a packet now. The other bits are 0 and the master ignores them.

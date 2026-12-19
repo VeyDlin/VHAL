@@ -293,7 +293,7 @@ public:
 
 
 private:
-	static constexpr std::size_t faultKinds = 7;
+	static constexpr std::size_t faultKinds = 7U;
 	static_assert(static_cast<std::size_t>(FakeI2cFault::CorruptRead) + 1U == faultKinds, "faultKinds must cover every FakeI2cFault");
 	std::array<uint32, faultKinds> appliedFaults{};
 
@@ -320,7 +320,7 @@ private:
 	};
 
 
-	static constexpr std::size_t maxSlaves = 4;
+	static constexpr std::size_t maxSlaves = 4U;
 	std::array<Attachment, maxSlaves> slaves{};
 	std::size_t slaveCount = 0;
 	FakeI2cFault injectedFault = FakeI2cFault::None;

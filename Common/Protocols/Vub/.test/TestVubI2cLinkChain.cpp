@@ -30,12 +30,12 @@
 // size, 11 bytes, though the layer is sessionless: a builder defect, filed as issue #187. The largest data packet on the wire is 54 bytes
 // (48 payload, a 4-byte header, 2 CRC). A data packet that also acknowledges carries the full 6-byte sessionless header, the 4 bytes and the
 // acknowledgement number (Reliable.h:161), so it is 56 bytes.
-constexpr std::size_t i2cChainMaxPacketBytes = 61;
-constexpr std::size_t chainDataPacketBytes = 54;
+constexpr std::size_t i2cChainMaxPacketBytes = 61U;
+constexpr std::size_t chainDataPacketBytes = 54U;
 constexpr uint8 chainSlaveAddress = 0x42;
 constexpr uint8 chainOtherSlaveAddress = 0x43;
-constexpr std::size_t chainPumpBound = 2000;
-constexpr std::size_t chainSettlePumps = 200;
+constexpr std::size_t chainPumpBound = 2000U;
+constexpr std::size_t chainSettlePumps = 200U;
 constexpr uint32 chainPumpMs = 1U;
 constexpr uint32 chainPumpUs = 1000U;
 constexpr uint8 chainPacketCommand = 0x03;

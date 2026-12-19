@@ -30,6 +30,17 @@ constexpr uint8 deviceAddress = 0x42;
 int failureCount = 0;
 
 
+// The adapter's asynchronous state. The state is protected, and the public calls do not show it once the adapter is deinitialized.
+class I2cAdapterESPProbe : public I2cAdapterESP {
+public:
+	using I2cAdapterESP::I2cAdapterESP;
+
+	ResultStatus AsyncState() const {
+		return state;
+	}
+};
+
+
 // The callbacks run on the worker. Each writes its fields before it increments its count, so a test that sees the count reads them.
 std::atomic<int> completeCount{ 0 };
 std::atomic<int> errorCount{ 0 };
@@ -529,7 +540,7 @@ void TestStartFromTheCallback() {
 // Only the worker's own callback can make this order: a start from another task is refused once the stop is set.
 void TestPendingRequestAtStopFailsAsBusy() {
 	ResetStub();
-	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	I2cAdapterESPProbe adapter(I2C_NUM_0, 4, 5);
 	StartMaster(adapter);
 	callbackAdapter = &adapter;
 	adapter.SetOnComplete(OnCompleteStartsThenStops);
@@ -544,6 +555,7 @@ void TestPendingRequestAtStopFailsAsBusy() {
 	I2C_TRUE(i2cStubRegistry.transfersStarted == 1U);
 	I2C_TRUE(errorCount == 1);
 	I2C_TRUE(lastErrorKind == I2cAdapterESP::Error::Busy);
+	I2C_TRUE(adapter.AsyncState() == ResultStatus::error);
 	I2C_TRUE(CallLogHas("vTaskDelete"));
 }
 
