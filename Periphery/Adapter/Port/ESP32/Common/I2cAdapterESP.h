@@ -208,6 +208,8 @@ public:
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
 		}
+		// A fast refusal, outside a critical section. It is not the guard: the IDF bus lock (i2c_master.c:990) serialises a blocking transfer
+		// with a worker transfer, so the two never run at once, and a blocking call that has to wait for the bus times out there.
 		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
@@ -232,6 +234,8 @@ public:
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
 		}
+		// A fast refusal, outside a critical section. It is not the guard: the IDF bus lock (i2c_master.c:990) serialises a blocking transfer
+		// with a worker transfer, so the two never run at once, and a blocking call that has to wait for the bus times out there.
 		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
@@ -340,6 +344,7 @@ protected:
 		if (status != ResultStatus::ok) {
 			return status;
 		}
+		ResetAsyncState();
 
 		if (RecoverBus() != ResultStatus::ok) {
 			return ResultStatus::error;
@@ -569,6 +574,7 @@ private:
 		if (status != ResultStatus::ok) {
 			return status;
 		}
+		ResetAsyncState();
 
 		return AfterInitialization();
 #else
@@ -962,11 +968,15 @@ private:
 	}
 
 
-	// Maps the IDF result of a transfer to the closest Error (ruling 7). The IDF is ESP-IDF v5.5.2, esp_driver_i2c/i2c_master.c.
-	// A NACK sets the status to ACK_ERROR and the event to NACK (:780-782), and the transfer then returns ESP_ERR_INVALID_STATE, because
-	// its status is not DONE (:709-710). A slave that holds the bus past the hardware timeout sets the status to TIMEOUT (:784-785) and
-	// returns that same ESP_ERR_INVALID_STATE (:709-710), so the result does not tell it from a NACK, and it maps to AcknowledgeFailure.
-	// ESP_ERR_TIMEOUT comes only when the transfer does not get the bus lock within the timeout (:989-991), which means the bus is busy.
+	// Maps the IDF result of a transfer to the closest Error (ruling T6-a). The IDF is ESP-IDF v5.5.2, esp_driver_i2c/i2c_master.c. A NACK, a
+	// hardware timeout and a lost arbitration all end with one code, ESP_ERR_INVALID_STATE, so the result can not tell them apart:
+	// - a NACK sets the status to ACK_ERROR and the event to NACK (:780-782);
+	// - a hardware timeout, and a lost arbitration (:783), set the status to TIMEOUT (:784-785);
+	// - the transfer returns ESP_ERR_INVALID_STATE when its status is not DONE (:709-710). A software timeout of the wait also sets the
+	//   status to TIMEOUT (:543, :609), and reaches the same return.
+	// All of them map to AcknowledgeFailure, which is therefore not exact for a timeout or a lost arbitration. The links treat every Error
+	// as a failed transfer, so the difference does not change their behaviour.
+	// ESP_ERR_TIMEOUT is returned only when the transfer does not get the bus lock within the timeout (:990-991): the bus is held, so Busy.
 	// Any other result is MisplacedStartStop.
 	static Error ErrorOf(esp_err_t result) {
 		if (result == ESP_ERR_INVALID_STATE) {
@@ -1003,10 +1013,12 @@ private:
 			return status;
 		}
 
-		bool running = false;
+		// The check and the store are one step with the stop's check and set (TryRequestWorkerStop). A stop that is set first refuses this start,
+		// and a start that stores first makes the stop wait, since the stop sees busy. A start also refuses when the worker is gone.
+		bool refused = false;
 		System::CriticalSection(true);
-		if (state == ResultStatus::busy) {
-			running = true;
+		if (state == ResultStatus::busy || workerStopping || workerHandle == nullptr) {
+			refused = true;
 		} else {
 			pendingRequest.handle = handle;
 			pendingRequest.address = address;
@@ -1019,7 +1031,7 @@ private:
 		}
 		System::CriticalSection(false);
 
-		if (running) {
+		if (refused) {
 			return ResultStatus::busy;
 		}
 
@@ -1115,6 +1127,20 @@ private:
 	}
 
 
+	// Brings the asynchronous state to its start, after the release of the worker. A worker that is still leaving keeps its stop and its
+	// handle, and EnsureWorker waits for it, so the stop flags are cleared only when no worker is left.
+	void ResetAsyncState() {
+		System::CriticalSection(true);
+		requestPending = false;
+		state = ResultStatus::ready;
+		if (workerHandle == nullptr) {
+			workerStopping = false;
+			workerExited = false;
+		}
+		System::CriticalSection(false);
+	}
+
+
 	// Sets the stop only when no transfer is running. The check and the stop are one step, so a start can not slip in between them.
 	bool TryRequestWorkerStop() {
 		System::CriticalSection(true);
@@ -1163,6 +1189,15 @@ private:
 			System::CriticalSection(false);
 
 			if (stopping) {
+				// A stop can not come with a request pending from the start path, since that path refuses once the stop is set. If one is pending
+				// all the same, it is failed here, so state does not stay busy and a waiter is released (guard b).
+				if (pending) {
+					state = ResultStatus::error;
+					if (onError != nullptr) {
+						onError(Error::Busy);
+					}
+				}
+
 				System::CriticalSection(true);
 				workerExited = true;
 				System::CriticalSection(false);

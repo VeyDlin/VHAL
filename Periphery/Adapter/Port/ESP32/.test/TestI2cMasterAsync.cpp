@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -36,6 +37,8 @@ I2cAdapterESP::Error lastErrorKind = I2cAdapterESP::Error::None;
 std::thread::id completeThread;
 I2cAdapterESP *callbackAdapter = nullptr;
 ResultStatus callbackDeinitStatus = ResultStatus::notSupported;
+ResultStatus callbackStartStatus = ResultStatus::notSupported;
+std::vector<uint8> callbackBytes = { 0xA1, 0xB2, 0xC3 };
 
 
 void ExpectTrue(bool condition, const char *expression, int line) {
@@ -72,7 +75,7 @@ TestThread StartThread(Body body) {
 // Joins a thread within joinGuardMs of real time. A thread that does not end is reported, and the binary ends with a failure: a detached
 // thread would keep using this test's objects after they are gone.
 void JoinThread(TestThread &test, int line) {
-	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(joinGuardMs);
+	std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(joinGuardMs);
 	while (!*test.finished) {
 		if (std::chrono::steady_clock::now() >= deadline) {
 			failureCount++;
@@ -89,7 +92,7 @@ void JoinThread(TestThread &test, int line) {
 // Waits, within waitGuardMs of real time, until pred holds. A wait that does not end fails the test and ends the binary.
 template<typename Pred>
 void WaitWithin(Pred pred, const char *expression, int line) {
-	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitGuardMs);
+	std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitGuardMs);
 	while (!pred()) {
 		if (std::chrono::steady_clock::now() >= deadline) {
 			failureCount++;
@@ -148,6 +151,7 @@ void ResetCallbacks() {
 	completeThread = std::thread::id();
 	callbackAdapter = nullptr;
 	callbackDeinitStatus = ResultStatus::notSupported;
+	callbackStartStatus = ResultStatus::notSupported;
 }
 
 
@@ -168,9 +172,14 @@ void ResetStub() {
 	i2cStubRegistry.transmittedBytes.clear();
 	freertosCallLog.clear();
 	freertosLiveTasks.clear();
+	{
+		std::lock_guard<std::mutex> guard(freertosNotifyLock);
+		freertosNotifyCounts.clear();
+	}
 	freertosTaskCount = 0;
 	freertosCurrentTask = nullptr;
 	System::tickLow = 0;
+	System::rtosDelayMsHandle = nullptr;
 	ResetCallbacks();
 }
 
@@ -384,14 +393,14 @@ void TestDeinitializationWaitsForTheTransfer() {
 		ResultStatus status = ResultStatus::notSupported;
 		int completesAtReturn = -1;
 	};
-	auto state = std::make_shared<DeinitState>();
+	std::shared_ptr<DeinitState> state = std::make_shared<DeinitState>();
 	TestThread deinit = StartThread([state, &adapter]() {
 		state->status = adapter.Deinitialization();
 		state->completesAtReturn = completeCount.load();
 		state->returned = true;
 	});
 
-	System::tickLow = System::tickLow + 20;
+	// The clock is not moved: the wait has no limit to pass, and it ends only when the transfer does.
 	std::this_thread::sleep_for(std::chrono::milliseconds(20));
 	I2C_TRUE(!state->returned);
 
@@ -405,6 +414,7 @@ void TestDeinitializationWaitsForTheTransfer() {
 
 
 // A Deinitialization that waits longer than the adapter's timeout plus 100 ms gives up, changes nothing, and a later call finishes the work.
+// The clock moves only inside that wait, from the delay hook the wait calls on this thread, so no other thread writes System::tickLow.
 void TestDeinitializationGivesUpAfterTheLimit() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
@@ -417,24 +427,13 @@ void TestDeinitializationGivesUpAfterTheLimit() {
 	TestThread worker = StartWorker();
 	I2C_WAIT(i2cStubRegistry.transfersStarted == 1U);
 
-	struct DeinitState {
-		std::atomic<bool> returned{ false };
-		ResultStatus status = ResultStatus::notSupported;
+	System::rtosDelayMsHandle = [](uint32 delay) -> bool {
+		System::tickLow = System::tickLow + delay;
+		return true;
 	};
-	auto state = std::make_shared<DeinitState>();
-	TestThread deinit = StartThread([state, &adapter]() {
-		state->status = adapter.Deinitialization();
-		state->returned = true;
-	});
-
-	// The clock moves while the wait runs, so the limit passes. The transfer is still held, so the call can only end by the limit.
-	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(joinGuardMs);
-	while (!state->returned && std::chrono::steady_clock::now() < deadline) {
-		System::tickLow = System::tickLow + 50;
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
-	JoinThread(deinit, __LINE__);
-	I2C_TRUE(state->status == ResultStatus::timeout);
+	ResultStatus limited = adapter.Deinitialization();
+	System::rtosDelayMsHandle = nullptr;
+	I2C_TRUE(limited == ResultStatus::timeout);
 	I2C_TRUE(!CallLogHas("vTaskDelete"));
 
 	I2cStubHoldTransfers(false);
@@ -484,6 +483,71 @@ void TestAsyncOnlyCallsStayNotSupported() {
 }
 
 
+// The first completion starts the next transfer. The second completion ends the test, so the callback starts nothing more.
+void OnCompleteStartsNext() {
+	completeThread = std::this_thread::get_id();
+	completeCount++;
+	if (completeCount == 1) {
+		callbackStartStatus = callbackAdapter->WriteByteArrayAsync(deviceAddress, 0, 0, callbackBytes.data(), static_cast<uint32>(callbackBytes.size()));
+	}
+}
+
+
+// The first completion starts a transfer, and then stops the worker while that transfer is pending.
+void OnCompleteStartsThenStops() {
+	completeThread = std::this_thread::get_id();
+	completeCount++;
+	callbackStartStatus = callbackAdapter->WriteByteArrayAsync(deviceAddress, 0, 0, callbackBytes.data(), static_cast<uint32>(callbackBytes.size()));
+	callbackDeinitStatus = callbackAdapter->Deinitialization();
+}
+
+
+// onComplete starts the next asynchronous transfer, as a VUB link does. The second transfer runs and completes on the same worker.
+void TestStartFromTheCallback() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartMaster(adapter);
+	callbackAdapter = &adapter;
+	adapter.SetOnComplete(OnCompleteStartsNext);
+
+	I2C_TRUE(adapter.WriteByteArrayAsync(deviceAddress, 0, 0, callbackBytes.data(), static_cast<uint32>(callbackBytes.size())) == ResultStatus::ok);
+	TestThread worker = StartWorker();
+
+	I2C_WAIT(completeCount == 2);
+	I2C_TRUE(callbackStartStatus == ResultStatus::ok);
+	I2C_TRUE(completeThread == worker.thread.get_id());
+	I2C_TRUE(errorCount == 0);
+	I2C_TRUE(i2cStubRegistry.transfersStarted == 2U);
+	I2C_TRUE(adapter.Await() == ResultStatus::ok);
+
+	I2C_TRUE(adapter.Deinitialization() == ResultStatus::ok);
+	JoinThread(worker, __LINE__);
+}
+
+
+// A stop while a request is pending: the worker does not run the request, and it fails it with busy, so state is not left busy (guard b).
+// Only the worker's own callback can make this order: a start from another task is refused once the stop is set.
+void TestPendingRequestAtStopFailsAsBusy() {
+	ResetStub();
+	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
+	StartMaster(adapter);
+	callbackAdapter = &adapter;
+	adapter.SetOnComplete(OnCompleteStartsThenStops);
+
+	I2C_TRUE(adapter.WriteByteArrayAsync(deviceAddress, 0, 0, callbackBytes.data(), static_cast<uint32>(callbackBytes.size())) == ResultStatus::ok);
+	TestThread worker = StartWorker();
+	JoinThread(worker, __LINE__);
+
+	I2C_TRUE(completeCount == 1);
+	I2C_TRUE(callbackStartStatus == ResultStatus::ok);
+	I2C_TRUE(callbackDeinitStatus == ResultStatus::ok);
+	I2C_TRUE(i2cStubRegistry.transfersStarted == 1U);
+	I2C_TRUE(errorCount == 1);
+	I2C_TRUE(lastErrorKind == I2cAdapterESP::Error::Busy);
+	I2C_TRUE(CallLogHas("vTaskDelete"));
+}
+
+
 void RunTest(void (*test)()) {
 	test();
 }
@@ -503,6 +567,8 @@ int main() {
 	RunTest(TestDeinitializationWaitsForTheTransfer);
 	RunTest(TestDeinitializationGivesUpAfterTheLimit);
 	RunTest(TestDeinitializationFromTheCallback);
+	RunTest(TestStartFromTheCallback);
+	RunTest(TestPendingRequestAtStopFailsAsBusy);
 	RunTest(TestAsyncOnlyCallsStayNotSupported);
 
 	if (failureCount != 0) {
