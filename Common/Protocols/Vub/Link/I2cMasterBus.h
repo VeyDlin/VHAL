@@ -97,16 +97,19 @@ public:
 	}
 
 
-	// Called by the owner whose transfer ran past its deadline. It has effect only when the owner holds the claim.
-	void MarkStuck(void* owner) {
-		DropOwner(owner);
+	// Called by the owner whose transfer ran past its deadline. Returns true when the owner held the claim: the claim is then dropped and the
+	// bus is stuck. Returns false when the owner did not hold it, because its end has already come (or the bus was recovered); the bus is
+	// then unchanged, and the end is the owner's to take. The link uses the result to tell a real timeout from an end that arrived at the
+	// deadline.
+	bool MarkStuck(void* owner) {
+		return DropOwner(owner);
 	}
 
 
-	// Called by an owner that leaves while its transfer runs. It has effect only when the owner holds the claim. The bus is stuck after it,
-	// as after MarkStuck (see the header comment).
-	void Abandon(void* owner) {
-		DropOwner(owner);
+	// Called by an owner that leaves while its transfer runs. Returns true when the owner held the claim, which is then dropped, and the bus
+	// is stuck after it, as after MarkStuck (see the header comment). Returns false when the owner did not hold it: nothing changes.
+	bool Abandon(void* owner) {
+		return DropOwner(owner);
 	}
 
 
@@ -183,15 +186,18 @@ private:
 
 
 	// Takes the owner off the claim and marks the bus stuck, when owner holds it. Shared by MarkStuck and Abandon.
-	void DropOwner(void* owner) {
+	bool DropOwner(void* owner) {
+		bool held = false;
 		System::CriticalSection(true);
 		if (HoldsClaim(owner)) {
 			claimOwner = nullptr;
 			claimCompletion = nullptr;
 			stuck = true;
+			held = true;
 		}
 
 		System::CriticalSection(false);
+		return held;
 	}
 
 

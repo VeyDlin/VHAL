@@ -798,6 +798,33 @@ void TestDestroyedLinkAbandonsItsTransfer() {
 }
 
 
+// An end that is stored when the deadline passes is the transfer's end, not a timeout. The status ends at tick 0 and its end is stored before
+// the link's step, so at tick 100 the link finishes the status with it: no past-deadline transfer, no failure, and the bus is not stuck.
+void TestEndArrivingAtTheDeadlineIsNotATimeout() {
+	System::tickLow = 0;
+	LinkRig rig;
+	StateRecord state;
+	PacketRecord packets;
+	Link link(rig.masterBus, slaveAddress);
+	link.SetStateSink(Vub::StateSink(&state, &RecordState));
+	Vub::Receiver receiver = PacketRecordReceiver(packets);
+	BringUp(rig.bus, rig.slave, link, receiver);
+
+	std::array<uint8, 3> packet{1, 2, 3};
+	SIM_EXPECT(link.Send(packet) == ResultStatus::ok);
+	rig.bus.Step();
+
+	System::tickLow = 100;
+	link.Poll(receiver);
+	SIM_EXPECT(link.TransfersPastDeadline() == 0U);
+	SIM_EXPECT(link.FailedTransfers() == 0U);
+	SIM_EXPECT(!rig.masterBus.IsStuck());
+	SIM_EXPECT(!rig.masterBus.Busy());
+	SIM_EXPECT(link.Up());
+	SIM_EXPECT(state.lastUp);
+}
+
+
 int main() {
 	TestDownUntilTheFirstStatus();
 	TestComesUpWhenTheSlaveAppears();
@@ -819,5 +846,6 @@ int main() {
 	TestStuckBusPutsEveryLinkDown();
 	TestBothDirectionsAtOnce();
 	TestDestroyedLinkAbandonsItsTransfer();
+	TestEndArrivingAtTheDeadlineIsNotATimeout();
 	return SimFinish("TestVubI2cMasterLink");
 }

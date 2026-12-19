@@ -245,6 +245,36 @@ void TestAbandonedTransferEndIsDropped() {
 }
 
 
+// MarkStuck and Abandon return true only when the owner holds the claim. Another owner gets false and changes nothing; the owner gets true
+// once, and false after its end has come (the claim is gone).
+void TestMarkStuckAndAbandonReportTheClaim() {
+	BusRig rig;
+	Owner owner;
+	Owner other;
+	std::array<uint8, 3> data{};
+
+	SIM_EXPECT(rig.masterBus.StartRead(&owner, &OnCompleted, slaveAddress, 0x01, data.data(), 3U) == ResultStatus::ok);
+	SIM_EXPECT(!rig.masterBus.MarkStuck(&other));
+	SIM_EXPECT(!rig.masterBus.IsStuck());
+	SIM_EXPECT(rig.masterBus.MarkStuck(&owner));
+	SIM_EXPECT(!rig.masterBus.MarkStuck(&owner));
+	SIM_EXPECT(rig.masterBus.IsStuck());
+
+	rig.bus.Step();
+	SIM_EXPECT(!rig.masterBus.Busy());
+	SIM_EXPECT(!rig.masterBus.MarkStuck(&owner));
+
+	SIM_EXPECT(rig.masterBus.StartRead(&owner, &OnCompleted, slaveAddress, 0x01, data.data(), 3U) == ResultStatus::ok);
+	SIM_EXPECT(!rig.masterBus.Abandon(&other));
+	SIM_EXPECT(!rig.masterBus.IsStuck());
+	SIM_EXPECT(rig.masterBus.Abandon(&owner));
+	SIM_EXPECT(rig.masterBus.IsStuck());
+	rig.bus.Step();
+	SIM_EXPECT(!rig.masterBus.Busy());
+	SIM_EXPECT(!rig.masterBus.Abandon(&owner));
+}
+
+
 int main() {
 	TestInstallsAndClearsCallbacks();
 	TestOneTransferAtATime();
@@ -257,5 +287,6 @@ int main() {
 	TestRecovered();
 	TestMarkStuckByAnotherOwnerIsIgnored();
 	TestAbandonedTransferEndIsDropped();
+	TestMarkStuckAndAbandonReportTheClaim();
 	return SimFinish("TestVubI2cMasterBus");
 }

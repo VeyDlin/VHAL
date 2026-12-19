@@ -28,7 +28,10 @@ namespace Vub {
 //      A status read stamps the last status time at its end, either way.
 //      A transfer past transferTimeoutMs counts as failed too, and the link gives it up: bus.MarkStuck(this).
 //   2. Down. The link goes down at failuresBeforeDown failures in a row, or while the bus is stuck (ruling 2). Going down reports the change,
-//      drops the outgoing packet and counts it, and clears the length and receiveFree. A held frame stays.
+//      drops the outgoing packet and counts it, and clears the length and receiveFree. A held frame stays. Ruling T4-a: a frame the slave
+//      served is lost when the link goes down. While down only a status runs, and a status command lets the slave release a frame it
+//      served (the let-go rule of I2cSlaveLink.h), so the frame is not read again. This is the accepted down case: Reliable above recovers
+//      the packet.
 //   3. Feed. In Poll only: a held frame goes to the receiver when it has room.
 //   4. Start. When no transfer of this link runs, the first of these that applies starts: a drop (length above MaxPacket), a frame (length
 //      above 0, no frame held), a packet (a packet waits and receiveFree is set), a status when due. While down, only a status, and only
@@ -100,6 +103,9 @@ private:
 	// Shared with the completion: the end the port reported. The step takes it in a critical section.
 	volatile bool endStored = false;
 	volatile Error endError = Error::None;
+
+	// Set when a deadline found the claim gone and no end stored yet: the next step decides (see TakeEnd).
+	bool endAwaited = false;
 
 	// What the last status showed, and when the last status ended.
 	bool statusHasEnded = false;
@@ -236,18 +242,20 @@ private:
 	}
 
 
-	// Runs in the port's interrupt, or on the ESP32 from its worker task. It stores the end only.
+	// Runs in the port's interrupt, or on the ESP32 from its worker task. It stores the end only, in a critical section, so the step
+	// never reads an error that is not yet with its flag.
 	static void OnTransferEnd(void* owner, Error error) {
 		I2cMasterLink* link = static_cast<I2cMasterLink*>(owner);
+		System::CriticalSection(true);
 		link->endError = error;
 		link->endStored = true;
+		System::CriticalSection(false);
 	}
 
 
-	// Takes the stored end in a critical section. Without an end, a running transfer past its deadline is given up.
-	void TakeEnd(uint32 now) {
+	// Takes the stored end and its error in a critical section. Returns false when no end is stored.
+	bool TakeStoredEnd(Error& error) {
 		bool ended = false;
-		Error error = Error::None;
 		System::CriticalSection(true);
 		if (endStored) {
 			ended = true;
@@ -256,14 +264,54 @@ private:
 		}
 
 		System::CriticalSection(false);
-		if (ended) {
-			FinishTransfer(error, now);
+		return ended;
+	}
+
+
+	// A stored end finishes the running transfer. An end with no transfer running is cleared and ignored.
+	void FinishStoredEnd(Error error, uint32 now) {
+		if (runningKind == TransferKind::None) {
 			return;
 		}
 
-		if (runningKind != TransferKind::None && static_cast<uint32>(now - transferStart) >= settings.transferTimeoutMs) {
-			TimeOutTransfer(now);
+		FinishTransfer(error, now);
+	}
+
+
+	// The end check of the step. A stored end is taken first, so an end that came before the deadline is never a timeout. Past the
+	// deadline, the transfer is given up only when the bus still holds the claim (MarkStuck). When the claim is gone, the end has come:
+	// its completion stores it a moment after the bus clears the claim, so a stored end is taken now, and otherwise the next step takes
+	// it. A claim that is gone with no end (the bus was recovered while the transfer ran) is counted as failed on the second step.
+	void TakeEnd(uint32 now) {
+		Error error = Error::None;
+		if (TakeStoredEnd(error)) {
+			FinishStoredEnd(error, now);
+			return;
 		}
+
+		if (runningKind == TransferKind::None || static_cast<uint32>(now - transferStart) < settings.transferTimeoutMs) {
+			return;
+		}
+
+		if (bus->MarkStuck(this)) {
+			TimeOutTransfer(now);
+			return;
+		}
+
+		if (TakeStoredEnd(error)) {
+			FinishStoredEnd(error, now);
+			return;
+		}
+
+		if (!endAwaited) {
+			endAwaited = true;
+			return;
+		}
+
+		endAwaited = false;
+		TransferKind kind = runningKind;
+		runningKind = TransferKind::None;
+		EndFailed(kind, now);
 	}
 
 
@@ -306,13 +354,12 @@ private:
 	}
 
 
-	// The deadline: the transfer is counted as failed and given up. The bus is stuck from here, and the late end frees it.
+	// The deadline, after MarkStuck returned true: the transfer is counted as failed and given up. The bus is stuck, and the late end frees it.
 	void TimeOutTransfer(uint32 now) {
 		TransferKind kind = runningKind;
 		runningKind = TransferKind::None;
 		transfersPastDeadline++;
 		EndFailed(kind, now);
-		bus->MarkStuck(this);
 	}
 
 
@@ -400,6 +447,7 @@ private:
 		if (status == ResultStatus::ok) {
 			runningKind = kind;
 			transferStart = now;
+			endAwaited = false;
 			return;
 		}
 
