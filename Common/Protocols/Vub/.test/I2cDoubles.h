@@ -294,6 +294,7 @@ public:
 
 private:
 	static constexpr std::size_t faultKinds = 7;
+	static_assert(static_cast<std::size_t>(FakeI2cFault::CorruptRead) + 1U == faultKinds, "faultKinds must cover every FakeI2cFault");
 	std::array<uint32, faultKinds> appliedFaults{};
 
 

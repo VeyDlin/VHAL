@@ -28,8 +28,8 @@
 // The MaxPacketBytes of the links of the chain: 61, the smallest value the builder's static check accepts (60 is refused with eight errors;
 // the message names the condition, not the number, so it was found by building). The bound counts the Reliable header at its session
 // size, 11 bytes, though the layer is sessionless: a builder defect, filed as issue #187. The largest data packet on the wire is 54 bytes
-// (48 payload, 4 header, 2 CRC). A data packet that also acknowledges is 56 bytes: the sessionless header is 6 bytes (Reliable.h:161), and
-// the acknowledgement adds its number to the sequenced fields (Reliable.h, TakeSessionless).
+// (48 payload, a 4-byte header, 2 CRC). A data packet that also acknowledges carries the full 6-byte sessionless header, the 4 bytes and the
+// acknowledgement number (Reliable.h:161), so it is 56 bytes.
 constexpr std::size_t i2cChainMaxPacketBytes = 61;
 constexpr std::size_t chainDataPacketBytes = 54;
 constexpr uint8 chainSlaveAddress = 0x42;
