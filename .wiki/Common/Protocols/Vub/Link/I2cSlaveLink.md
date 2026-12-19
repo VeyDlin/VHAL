@@ -111,7 +111,7 @@ lets go. The master reads the line as a hint that a packet is waiting. The wire 
 ## Contexts
 
 - `SetReceiver`, `Send`, `Ready`, `ReceiveStatus` and the counters: main context (the stack's constructor and `Process`).
-- The port's callbacks: the port's interrupt. On the ESP32 the driver calls them from its ISR (`Periphery/Adapter/Port/ESP32/Common/I2cAdapterESP.h:587`,
+- The port's callbacks: the port's interrupt. On the ESP32 the driver calls them from its ISR (`Periphery/Adapter/Port/ESP32/Common/I2cAdapterESP.h:589`,
   citing `i2c_slave.h:163`). The state that `Send` shares with them is changed in a critical section.
 
 ## Size

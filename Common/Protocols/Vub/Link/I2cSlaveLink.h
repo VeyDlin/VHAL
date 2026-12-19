@@ -40,7 +40,7 @@ namespace Vub {
 // keeps it.
 //
 // Callbacks. The port's callbacks run in its interrupt. On the ESP32 the driver calls them from its ISR (Periphery/Adapter/Port/ESP32/Common/
-// I2cAdapterESP.h:587, citing i2c_slave.h:163). The state that Send shares with them is changed in System::CriticalSection, and the link does not use the
+// I2cAdapterESP.h:589, citing i2c_slave.h:163). The state that Send shares with them is changed in System::CriticalSection, and the link does not use the
 // port's slave end-of-transfer callback. The port's callbacks are installed while the receiver is attached, and an empty receiver stops
 // the listen first, then removes them, as StopSlaveListen requires (Periphery/Adapter/I2cAdapter.h:370).
 //
