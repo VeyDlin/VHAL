@@ -21,6 +21,8 @@ an STM32G431 and a PC.
 | `Vub::BulkLink` | `Link/BulkLink.h` | stream | yes: the USB stack keeps the bytes in order | yes: configured | `Poll` from `Process` |
 | `Vub::HidLink` | `Link/HidLink.h` | packet, framed by its report | no | no | the output delegate, in the interrupt |
 | `Vub::BleLink` | `Link/BleLink.h` | stream, 20-byte chunks over the GATT of a BLE peripheral | no: a lost chunk is sent again by Reliable above | yes: one central subscribed to TX | `Poll` from `Process` |
+| `Vub::I2cSlaveLink` | `Link/I2cSlaveLink.h` | packet, framed by the I2C wire | no: a lost packet is sent again by Reliable above | no | the port's callbacks, in the interrupt |
+| `Vub::I2cMasterLink` | `Link/I2cMasterLink.h` | packet, framed by the I2C wire | no: a lost packet is sent again by Reliable above | yes: up or down | `Poll` from `Process` |
 
 The link pages give the traits, the buffers and the receive path of each link; the table is the short choice. A stream link needs a
 framing above it (COBS, length prefix or gap framing); a packet link has none.

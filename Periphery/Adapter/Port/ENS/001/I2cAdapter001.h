@@ -1017,7 +1017,8 @@ public:
 			return ResultStatus::busy;
 		}
 
-		if (state != ResultStatus::ready) {
+		// An error ends the transfer, so a new one may start. The F4 port does the same (STM32/F4/I2cAdapterF4.h:996), as do F1, G0, G4 and nRF52.
+		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
 
@@ -1054,7 +1055,8 @@ public:
 			return ResultStatus::busy;
 		}
 
-		if (state != ResultStatus::ready) {
+		// An error ends the transfer, so a new one may start. The F4 port does the same (STM32/F4/I2cAdapterF4.h:996), as do F1, G0, G4 and nRF52.
+		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
 

@@ -3,6 +3,9 @@
 #include <Utilities/Data/ByteConverter.h>
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
+// task.h refuses to compile unless FreeRTOS.h comes first (freertos/task.h:38). The asynchronous master needs the task API in every build.
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 
 // Slave mode needs the version 2 driver and a chip that reads the stretch cause. The driver then stretches SCL until the adapter clears
@@ -10,9 +13,6 @@
 #if CONFIG_I2C_ENABLE_SLAVE_DRIVER_VERSION_2 && SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE
 #define VHAL_ESP_I2C_SLAVE_ENABLED 1
 #include "driver/i2c_slave.h"
-// task.h refuses to compile unless FreeRTOS.h comes first (freertos/task.h:38).
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "hal/i2c_ll.h"
 #else
 #define VHAL_ESP_I2C_SLAVE_ENABLED 0
@@ -35,6 +35,29 @@ protected:
 
 
 private:
+	// The request of the asynchronous transfer that the worker runs. The buffer stays the caller's until the completion.
+	struct AsyncRequest {
+		i2c_master_dev_handle_t handle = nullptr;
+		uint16 address = 0;
+		uint8 addressSize = 0;
+		bool isRead = false;
+		uint8 *data = nullptr;
+		uint32 size = 0;
+	};
+
+	// The worker task of the asynchronous master. It is created by the first asynchronous call, so a user of the blocking master gets no task
+	// and no RAM for it, and it ends when the stop is set and it is woken. The request and the stop are read and written under
+	// System::CriticalSection, since a start and the worker run on two tasks.
+	static constexpr uint32 asyncTaskStackSize = 4096U;
+	static constexpr UBaseType_t asyncTaskPriority = 10U;
+	static constexpr uint32 workerExitMarginMs = 100U;
+
+	TaskHandle_t workerHandle = nullptr;
+	AsyncRequest pendingRequest;
+	volatile bool requestPending = false;
+	volatile bool workerStopping = false;
+	volatile bool workerExited = false;
+
 #if VHAL_ESP_I2C_SLAVE_ENABLED
 	// The FIFO length the adapter fills on a read, and the largest write a hold keeps (deferredCapacity).
 	static constexpr uint8 fifoLength = SOC_I2C_FIFO_LEN;
@@ -89,7 +112,7 @@ public:
 	}
 
 
-	// Refused with busy while the slave listens, or while a held read or write or a replay is pending (ruling 36). The caller stops the listen
+	// Refused with busy while the slave listens, or while a held read or write or a replay is pending. The caller stops the listen
 	// first, since a change of the parameters would otherwise stop a listen it did not stop.
 	ResultStatus SetParameters(Parameters val) override {
 #if VHAL_ESP_I2C_SLAVE_ENABLED
@@ -178,12 +201,18 @@ public:
 	}
 
 
+	// The blocking master calls. They return busy while an asynchronous transfer runs (state is busy), so the bus is never used by two transfers.
 	ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8* writeData, uint32 dataSize) override {
 		if (peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
+		}
+		// A fast refusal, outside a critical section. It is not the guard: the IDF bus lock (i2c_master.c:990) serialises a blocking transfer
+		// with a worker transfer, so the two never run at once, and a blocking call that has to wait for the bus times out there.
+		if (state == ResultStatus::busy) {
+			return ResultStatus::busy;
 		}
 
 		i2c_master_dev_handle_t handle;
@@ -192,38 +221,9 @@ public:
 			return status;
 		}
 
-		if (addressSize == 0) {
-			if (i2c_master_transmit(handle, writeData, dataSize, timeout) != ESP_OK) {
-				return ResultStatus::error;
-			}
-			return ResultStatus::ok;
-		}
-
-		uint8 addrBuf[2];
-		uint32 addrLen = 0;
-
-		if (addressSize == 2) {
-			addrBuf[addrLen++] = ByteConverter::GetHigh(address);
-		}
-		addrBuf[addrLen++] = ByteConverter::GetLow(address);
-
-		if (dataSize == 0) {
-			if (i2c_master_transmit(handle, addrBuf, addrLen, timeout) != ESP_OK) {
-				return ResultStatus::error;
-			}
-			return ResultStatus::ok;
-		}
-
-		i2c_master_transmit_multi_buffer_info_t bufferInfo[2];
-		bufferInfo[0].write_buffer = addrBuf;
-		bufferInfo[0].buffer_size = addrLen;
-		bufferInfo[1].write_buffer = writeData;
-		bufferInfo[1].buffer_size = dataSize;
-
-		if (i2c_master_multi_buffer_transmit(handle, bufferInfo, 2, timeout) != ESP_OK) {
+		if (Transmit(handle, address, addressSize, writeData, dataSize) != ESP_OK) {
 			return ResultStatus::error;
 		}
-
 		return ResultStatus::ok;
 	}
 
@@ -235,6 +235,11 @@ public:
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
 		}
+		// A fast refusal, outside a critical section. It is not the guard: the IDF bus lock (i2c_master.c:990) serialises a blocking transfer
+		// with a worker transfer, so the two never run at once, and a blocking call that has to wait for the bus times out there.
+		if (state == ResultStatus::busy) {
+			return ResultStatus::busy;
+		}
 
 		i2c_master_dev_handle_t handle;
 		auto status = EnsureDeviceHandle(device, handle);
@@ -242,42 +247,24 @@ public:
 			return status;
 		}
 
-		if (addressSize == 0) {
-			if (i2c_master_receive(handle, readData, dataSize, timeout) != ESP_OK) {
-				return ResultStatus::error;
-			}
-			return ResultStatus::ok;
-		}
-
-		uint8 addrBuf[2];
-		uint32 addrLen = 0;
-
-		if (addressSize == 2) {
-			addrBuf[addrLen++] = ByteConverter::GetHigh(address);
-		}
-		addrBuf[addrLen++] = ByteConverter::GetLow(address);
-
-		if (i2c_master_transmit_receive(handle, addrBuf, addrLen, readData, dataSize, timeout) != ESP_OK) {
+		if (Receive(handle, address, addressSize, readData, dataSize) != ESP_OK) {
 			return ResultStatus::error;
 		}
-
 		return ResultStatus::ok;
 	}
 
 
-	ResultStatus WriteByteArrayAsync(uint8, uint16, uint8, uint8 *, uint32) override {
-		if (peripheryState == PeripheryState::deinitialized) {
-			return ResultStatus::noInit;
-		}
-		return ResultStatus::notSupported;
+	// The asynchronous master runs the blocking transfer on a worker task, since a blocking transfer waits for the bus and cannot run in an
+	// interrupt. The task is created by the first call, and the completion (onComplete, or onError with the Error of the result) runs on it,
+	// not in an interrupt, as the UART port's callbacks do. The buffers stay
+	// the caller's until the completion.
+	ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		return StartAsync(device, address, addressSize, writeData, dataSize, false);
 	}
 
 
-	ResultStatus ReadByteArrayAsync(uint8, uint16, uint8, uint8 *, uint32) override {
-		if (peripheryState == PeripheryState::deinitialized) {
-			return ResultStatus::noInit;
-		}
-		return ResultStatus::notSupported;
+	ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		return StartAsync(device, address, addressSize, readData, dataSize, true);
 	}
 
 
@@ -359,6 +346,7 @@ protected:
 		if (status != ResultStatus::ok) {
 			return status;
 		}
+		ResetAsyncState();
 
 		if (RecoverBus() != ResultStatus::ok) {
 			return ResultStatus::error;
@@ -435,7 +423,7 @@ protected:
 
 	// Ends the listen. From a thread, it first waits for an event the interrupt is serving, and for a replay another task runs, so the release
 	// below does not race them. A pending read end is reported before it returns, once. A held write is discarded with no Stop and no
-	// EndTransfer, since a stop is not an error and the transfer's end is not reported after it (ruling 34). A read held by the stretch is
+	// EndTransfer, since a stop is not an error and the transfer's end is not reported after it. A read held by the stretch is
 	// released: the TX FIFO is reset and the stretch cleared, so the master reads filler. Inside an event or a replay of this task the device
 	// is kept (see StartSlaveListen).
 	ResultStatus StopSlaveListen() override {
@@ -446,7 +434,7 @@ protected:
 
 		// The wait and the decision are one step. Under the lock, the stop checks for an interrupt event in flight, and for a replay that another
 		// task owns. If there is one, it releases the lock, sleeps and checks again. If there is none, it clears the listen and takes the
-		// decision in the same critical section, so no event and no replay can start between the check and the decision (ruling 34). An
+		// decision in the same critical section, so no event and no replay can start between the check and the decision. An
 		// interrupt never waits. The caller of a replay is its own task, so the replay's own callbacks stop without waiting.
 		const bool fromInterrupt = System::IsInterrupt();
 		const TaskHandle_t caller = xTaskGetCurrentTaskHandle();
@@ -544,8 +532,14 @@ protected:
 
 
 private:
-	// The release that Deinitialization() and Initialization() share: the attached devices, then the bus this adapter created.
+	// The release that Deinitialization() and Initialization() share: the worker, the attached devices, then the bus this adapter created. The
+	// worker goes first, so no transfer runs on a device that is removed (StopWorker).
 	ResultStatus ReleaseHandles() {
+		ResultStatus workerStatus = StopWorker();
+		if (workerStatus != ResultStatus::ok) {
+			return workerStatus;
+		}
+
 #if VHAL_ESP_I2C_SLAVE_ENABLED
 		if (slaveHandle != nullptr) {
 			ResultStatus stopStatus = StopSlaveListen();
@@ -582,6 +576,7 @@ private:
 		if (status != ResultStatus::ok) {
 			return status;
 		}
+		ResetAsyncState();
 
 		return AfterInitialization();
 #else
@@ -699,7 +694,7 @@ private:
 
 	// Handles a write whose claim is taken. A write that its match holds is kept for ReleaseSlave. A delivered write ends with Stop(false) and
 	// EndTransfer, unless a repeated START follows it. A write that a stop ends, or that is oversize, ends with no Stop and no EndTransfer:
-	// the error (for the oversize one) is its end (rulings 34 and 35).
+	// the error (for the oversize one) is its end.
 	void ReceiveClaimed(const uint8 *bytes, uint32 length) {
 		EndPendingRead();
 		bool stop = i2c_ll_slave_get_read_write_status(I2C_LL_GET_HW(port)) != I2C_SLAVE_READ_BY_MASTER;
@@ -732,7 +727,7 @@ private:
 		}
 
 		// A write longer than the deferred buffer can not be kept. It ends with the error and no Stop or EndTransfer, whether or not a STOP or a
-		// repeated START follows it (ruling 35).
+		// repeated START follows it.
 		if (length > deferredCapacity) {
 			CallError(Error::OverUnderRun);
 			return;
@@ -836,7 +831,7 @@ private:
 	}
 
 
-	// True while the listen is on, or a held read or write or a replay is pending. SetParameters is refused then (ruling 36).
+	// True while the listen is on, or a held read or write or a replay is pending. SetParameters is refused then.
 	bool SlaveBusy() {
 		System::CriticalSection(true);
 		bool busy = slaveListening || writeDeferred || readStretched || threadReplaying;
@@ -868,7 +863,7 @@ private:
 
 	// Replays the deferred write: its address match a second time, then the bytes and the end. Returns true when the match holds it again, and the
 	// write stays deferred. A stop inside the match has already dropped the write with no Stop, since StopSlaveListen discards a deferred write
-	// without an end (ruling 34).
+	// without an end.
 	bool ReplayWrite() {
 		System::CriticalSection(true);
 		holdRequested = false;
@@ -925,6 +920,316 @@ private:
 		System::CriticalSection(false);
 	}
 #endif
+
+
+	// One blocking write, shared by the blocking call and the worker. addressSize 0 sends the data bytes alone, as a raw write does. A register
+	// address is sent first, the high byte before the low byte when addressSize is 2.
+	esp_err_t Transmit(i2c_master_dev_handle_t handle, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) {
+		if (addressSize == 0) {
+			return i2c_master_transmit(handle, writeData, dataSize, timeout);
+		}
+
+		uint8 addrBuf[2];
+		uint32 addrLen = 0;
+
+		if (addressSize == 2) {
+			addrBuf[addrLen++] = ByteConverter::GetHigh(address);
+		}
+		addrBuf[addrLen++] = ByteConverter::GetLow(address);
+
+		if (dataSize == 0) {
+			return i2c_master_transmit(handle, addrBuf, addrLen, timeout);
+		}
+
+		i2c_master_transmit_multi_buffer_info_t bufferInfo[2];
+		bufferInfo[0].write_buffer = addrBuf;
+		bufferInfo[0].buffer_size = addrLen;
+		bufferInfo[1].write_buffer = writeData;
+		bufferInfo[1].buffer_size = dataSize;
+
+		return i2c_master_multi_buffer_transmit(handle, bufferInfo, 2, timeout);
+	}
+
+
+	// One blocking read, shared by the blocking call and the worker. addressSize 0 reads the data alone. A register address is written
+	// first, then the data is read after a repeated START.
+	esp_err_t Receive(i2c_master_dev_handle_t handle, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) {
+		if (addressSize == 0) {
+			return i2c_master_receive(handle, readData, dataSize, timeout);
+		}
+
+		uint8 addrBuf[2];
+		uint32 addrLen = 0;
+
+		if (addressSize == 2) {
+			addrBuf[addrLen++] = ByteConverter::GetHigh(address);
+		}
+		addrBuf[addrLen++] = ByteConverter::GetLow(address);
+
+		return i2c_master_transmit_receive(handle, addrBuf, addrLen, readData, dataSize, timeout);
+	}
+
+
+	// Maps the IDF result of a transfer to the closest Error. The IDF is ESP-IDF v5.5.2, esp_driver_i2c/i2c_master.c. A NACK, a
+	// hardware timeout and a lost arbitration all end with one code, ESP_ERR_INVALID_STATE, so the result can not tell them apart:
+	// - a NACK sets the status to ACK_ERROR and the event to NACK (:780-782);
+	// - a hardware timeout, and a lost arbitration (:783), set the status to TIMEOUT (:784-785);
+	// - the transfer returns ESP_ERR_INVALID_STATE when its status is not DONE (:709-710). A software timeout of the wait also sets the
+	//   status to TIMEOUT (:543, :609), and reaches the same return.
+	// All of them map to AcknowledgeFailure, which is therefore not exact for a timeout or a lost arbitration. The links treat every Error
+	// as a failed transfer, so the difference does not change their behaviour.
+	// ESP_ERR_TIMEOUT is returned only when the transfer does not get the bus lock within the timeout (:990-991): the bus is held, so Busy.
+	// Any other result is MisplacedStartStop.
+	static Error ErrorOf(esp_err_t result) {
+		if (result == ESP_ERR_INVALID_STATE) {
+			return Error::AcknowledgeFailure;
+		}
+		if (result == ESP_ERR_TIMEOUT) {
+			return Error::Busy;
+		}
+		return Error::MisplacedStartStop;
+	}
+
+
+	// Starts one asynchronous transfer. The checks are those of the blocking call, with busy in slave mode. A start while a transfer runs
+	// returns busy, and the request is stored and the state set to busy in one critical section, so two starts can not both take the bus.
+	ResultStatus StartAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *data, uint32 dataSize, bool isRead) {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+		if (parameters.mode == Mode::Slave) {
+			return ResultStatus::busy;
+		}
+		if (busHandle == nullptr) {
+			return ResultStatus::noInit;
+		}
+
+		i2c_master_dev_handle_t handle;
+		ResultStatus status = EnsureDeviceHandle(device, handle);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = EnsureWorker();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// The check and the store are one step with the stop's check and set (TryRequestWorkerStop). A stop that is set first refuses this start,
+		// and a start that stores first makes the stop wait, since the stop sees busy. A start also refuses when the worker is gone.
+		bool refused = false;
+		System::CriticalSection(true);
+		if (state == ResultStatus::busy || workerStopping || workerHandle == nullptr) {
+			refused = true;
+		} else {
+			pendingRequest.handle = handle;
+			pendingRequest.address = address;
+			pendingRequest.addressSize = addressSize;
+			pendingRequest.isRead = isRead;
+			pendingRequest.data = data;
+			pendingRequest.size = dataSize;
+			requestPending = true;
+			state = ResultStatus::busy;
+		}
+		System::CriticalSection(false);
+
+		if (refused) {
+			return ResultStatus::busy;
+		}
+
+		xTaskNotifyGive(workerHandle);
+		return ResultStatus::ok;
+	}
+
+
+	// Creates the worker on the first asynchronous call. A worker that a Deinitialization is stopping keeps its handle until it has left:
+	// a start then gets busy while it is still leaving, and takes a new worker once the old one has exited.
+	ResultStatus EnsureWorker() {
+		if (workerHandle != nullptr) {
+			if (!IsWorkerStopping()) {
+				return ResultStatus::ok;
+			}
+			if (!IsWorkerExited()) {
+				return ResultStatus::busy;
+			}
+
+			workerHandle = nullptr;
+			System::CriticalSection(true);
+			workerStopping = false;
+			workerExited = false;
+			System::CriticalSection(false);
+		}
+
+		BaseType_t created = xTaskCreate(
+			RunWorker,
+			"i2c_async",
+			asyncTaskStackSize,
+			this,
+			asyncTaskPriority,
+			&workerHandle
+		);
+
+		return (created == pdTRUE) ? ResultStatus::ok : ResultStatus::error;
+	}
+
+
+	// Ends the worker before the bus or the devices are released (ReleaseHandles). Called from the worker itself, it only sets the stop and
+	// wakes the worker, which leaves once the callback returns, so it never waits for itself. From another task it first waits,
+	// within the timeout plus workerExitMarginMs, until no transfer runs, and sets the stop in the same critical section that sees that. If
+	// the transfer does not end in time, it returns timeout and changes nothing. Then it waits for the worker to exit and clears the handle.
+	ResultStatus StopWorker() {
+		if (workerHandle == nullptr) {
+			return ResultStatus::ok;
+		}
+
+		if (xTaskGetCurrentTaskHandle() == workerHandle) {
+			RequestWorkerStop();
+			return ResultStatus::ok;
+		}
+
+		const uint32 limitMs = timeout + workerExitMarginMs;
+		if (!IsWorkerStopping()) {
+			bool done = WaitForYield(
+				[this]() -> bool {
+					return TryRequestWorkerStop();
+				},
+				limitMs
+			);
+			if (!done) {
+				return ResultStatus::timeout;
+			}
+			xTaskNotifyGive(workerHandle);
+		}
+
+		bool exited = WaitForYield(
+			[this]() -> bool {
+				return IsWorkerExited();
+			},
+			limitMs
+		);
+		if (!exited) {
+			return ResultStatus::timeout;
+		}
+
+		workerHandle = nullptr;
+		System::CriticalSection(true);
+		workerStopping = false;
+		workerExited = false;
+		System::CriticalSection(false);
+		return ResultStatus::ok;
+	}
+
+
+	// Sets the stop and leaves the worker to exit when it wakes.
+	void RequestWorkerStop() {
+		System::CriticalSection(true);
+		workerStopping = true;
+		System::CriticalSection(false);
+		xTaskNotifyGive(workerHandle);
+	}
+
+
+	// Brings the asynchronous state to its start, after the release of the worker. A worker that is still leaving keeps its stop and its
+	// handle, and EnsureWorker waits for it, so the stop flags are cleared only when no worker is left.
+	void ResetAsyncState() {
+		System::CriticalSection(true);
+		requestPending = false;
+		state = ResultStatus::ready;
+		if (workerHandle == nullptr) {
+			workerStopping = false;
+			workerExited = false;
+		}
+		System::CriticalSection(false);
+	}
+
+
+	// Sets the stop only when no transfer is running. The check and the stop are one step, so a start can not slip in between them.
+	bool TryRequestWorkerStop() {
+		System::CriticalSection(true);
+		bool idle = state != ResultStatus::busy;
+		if (idle) {
+			workerStopping = true;
+		}
+		System::CriticalSection(false);
+		return idle;
+	}
+
+
+	bool IsWorkerStopping() {
+		System::CriticalSection(true);
+		bool stopping = workerStopping;
+		System::CriticalSection(false);
+		return stopping;
+	}
+
+
+	bool IsWorkerExited() {
+		System::CriticalSection(true);
+		bool exited = workerExited;
+		System::CriticalSection(false);
+		return exited;
+	}
+
+
+	static void RunWorker(void *argument) {
+		I2cAdapterESP *self = static_cast<I2cAdapterESP *>(argument);
+		self->WorkerLoop();
+	}
+
+
+	// Waits for a start or a stop. A wake with no request is ignored. A stop ends the loop: the worker sets the exited flag and deletes itself.
+	// A transfer runs the blocking call, then sets the state to ready or error, and calls the callback for the result.
+	void WorkerLoop() {
+		while (true) {
+			ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+			System::CriticalSection(true);
+			bool stopping = workerStopping;
+			bool pending = requestPending;
+			AsyncRequest request = pendingRequest;
+			requestPending = false;
+			System::CriticalSection(false);
+
+			if (stopping) {
+				// A stop can not come with a request pending from the start path, since that path refuses once the stop is set. If one is pending
+				// all the same, it is failed here, so state does not stay busy and a waiter is released.
+				if (pending) {
+					state = ResultStatus::error;
+					if (onError != nullptr) {
+						onError(Error::Busy);
+					}
+				}
+
+				System::CriticalSection(true);
+				workerExited = true;
+				System::CriticalSection(false);
+				vTaskDelete(nullptr);
+				return;
+			}
+			if (!pending) {
+				continue;
+			}
+
+			esp_err_t result = ESP_FAIL;
+			if (request.isRead) {
+				result = Receive(request.handle, request.address, request.addressSize, request.data, request.size);
+			} else {
+				result = Transmit(request.handle, request.address, request.addressSize, request.data, request.size);
+			}
+
+			if (result == ESP_OK) {
+				state = ResultStatus::ready;
+				if (onComplete != nullptr) {
+					onComplete();
+				}
+			} else {
+				state = ResultStatus::error;
+				if (onError != nullptr) {
+					onError(ErrorOf(result));
+				}
+			}
+		}
+	}
 
 
 	ResultStatus EnsureDeviceHandle(uint8 address, i2c_master_dev_handle_t &handle) {

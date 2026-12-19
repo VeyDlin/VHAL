@@ -152,11 +152,43 @@ AI2c(i2c_port_num_t port, int sda, int scl);
 - Operations return `noInit` until `SetParameters()` has created the bus.
 - Read and write calls with a device address of 128 or more return `ResultStatus::badAddress`. The address is compared against 128 only in these calls; `CheckDevice` and `Scan` do not check it.
 - `digitalFilter`: when non-zero it is used as the glitch filter width. When zero, the driver uses 7.
-- Asynchronous methods (`CheckDeviceAsync`, `ScanAsync`, `WriteByteArrayAsync`, `ReadByteArrayAsync`) return `ResultStatus::notSupported`.
+- Asynchronous methods: `WriteByteArrayAsync` and `ReadByteArrayAsync` run the transfer on a worker task (see [Asynchronous master](#asynchronous-master)). `CheckDeviceAsync` and `ScanAsync` return `ResultStatus::notSupported`.
 - Internal pull-ups: the bus is created with the internal pull-ups enabled when `analogFilter` is `false`, and with them disabled when `analogFilter` is `true`.
 - Bus recovery: `SetParameters()` releases a held bus before it creates the driver bus. It sends nine SCL pulses with SDA released, then a STOP, on the same pins (bit-banged through GPIO). The nine pulses are sent even when SDA is already high, because a slave reset in the middle of a byte can release SDA between two bits and still expect the clocks. If SDA or SCL is still low after the pulses, `SetParameters()` returns `ResultStatus::error` and no bus is created.
 - Recovery runs only when `SetParameters()` is called, so a sensor that hangs later in the session is not released until the next `SetParameters()`.
 - `Deinitialization()` removes the devices this adapter attached (`i2c_master_bus_rm_device()`), then deletes the bus with `i2c_del_master_bus()`. The bus is deleted only when this adapter created it. A bus that another owner created on the port makes `SetParameters()` fail, and the adapter leaves that bus alone. A failed call returns `error` and keeps the handles it has not released. Until the next successful `SetParameters()`, every operation returns `noInit`. The pins stay as the BSP left them, to the BSP's `afterPeripheryDeinitialization`.
+
+### Asynchronous master
+
+The asynchronous master runs each transfer on a worker task, which the adapter creates on the first asynchronous call. The task has a
+stack of 4096 bytes and priority 10, as the UART port's receive task has. A program that never calls an asynchronous method gets no task
+and no stack. The adapter object still holds the asynchronous state, 24 bytes (the request, its flags and the task handle; measured on the
+host build with a 32-bit RISC-V compiler), in every build.
+
+- A start checks what the blocking call checks, and returns `busy` in slave mode. It then stores the request, sets the state to busy,
+  wakes the task and returns `ok`. The buffers stay the caller's until the end, as on every port.
+- The task runs the same transfer as the blocking call, with the adapter's timeout. It then sets the state to ready or error, and calls
+  `onComplete`, or `onError` with the error kind of the table below.
+- The callbacks run in the worker task, not in an interrupt, as the UART port's callbacks do.
+- The blocking calls return `busy` while an asynchronous transfer runs. `Await()` works as on the other ports.
+- `Deinitialization()` may be called from a callback. Inside the worker, it only sets the stop and wakes the task, which leaves once the
+  callback returns. From another task, it waits for a running transfer to end (within the adapter's timeout plus 100 ms), then stops the
+  task and deletes it. A request still pending when the task stops ends with `onError(Error::Busy)`.
+- The IDF bus stays synchronous, so the blocking calls and the worker share one bus, under the IDF's bus lock.
+
+The error kind of a failed asynchronous transfer comes from the IDF result of the transfer:
+
+| IDF result | Error | Why |
+|---|---|---|
+| `ESP_ERR_INVALID_STATE` | `AcknowledgeFailure` | IDF v5.5.2 returns this one code for a NACK, a hardware (clock-stretch) timeout and a lost arbitration (`components/esp_driver_i2c/i2c_master.c:709-710`, `:780-785`), so they cannot be told apart |
+| `ESP_ERR_TIMEOUT` | `Busy` | the transfer did not get the bus lock, which another user of the bus held (`i2c_master.c:990-991`) |
+| anything else | `MisplacedStartStop` | |
+
+So `AcknowledgeFailure` is not exact for a timeout or a lost arbitration. The VUB I2C links treat every error as a failed transfer, so the
+difference does not change their behaviour.
+
+`CheckDeviceAsync` and `ScanAsync` stay `notSupported`. The IDF's asynchronous bus mode is not used: it never calls back on a NACK or a
+timeout, so a transfer to an absent device would never end.
 
 ## STM32 G4 Port
 

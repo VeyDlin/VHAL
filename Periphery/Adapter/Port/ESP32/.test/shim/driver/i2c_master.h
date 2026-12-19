@@ -3,11 +3,15 @@
 // and the master calls the I2C adapter makes. The model keeps one bus per port and the devices attached to it. A port with a bus
 // refuses a second bus, as the driver does, so a bus created by another owner is seen by the adapter as a failed create. Like
 // i2c_del_master_bus(), the model refuses to delete a bus that still has devices, and i2c_master_bus_rm_device() frees the device.
-// failCall names one call that fails once.
+// failCall names one call that fails once. transferResult is what a transfer call returns for a valid handle. A transfer counts itself in
+// transfersStarted, and while transfersHeld is set it waits until the hold is released (I2cStubHoldTransfers).
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "driver/gpio.h"
@@ -80,10 +84,42 @@ struct I2cStubRegistry {
 	std::array<i2c_master_dev_t, 8> devices = {};
 	std::vector<std::string> calls;
 	const char *failCall = nullptr;
+	esp_err_t transferResult = ESP_OK;
+	std::atomic<uint32_t> transfersStarted{ 0 };
+	std::atomic<bool> transfersHeld{ false };
+	// The bytes the transfers sent, in order: the write part of each transfer, and each buffer of a multi-buffer transmit.
+	std::vector<uint8_t> transmittedBytes;
 };
 
 
 inline I2cStubRegistry i2cStubRegistry;
+
+
+// Holds every transfer call until the hold is released. The test releases it, so a call that waits never outlives the test.
+inline void I2cStubHoldTransfers(bool hold) {
+	i2cStubRegistry.transfersHeld = hold;
+}
+
+
+// The part every transfer call shares: the handle check, the count, and the hold. The result is transferResult. A call with a write part
+// records its bytes first, through I2cStubRecordWrite, so a transfer is counted and held once however many buffers it has.
+inline esp_err_t I2cStubTransfer(i2c_master_dev_handle_t handle) {
+	if (handle == nullptr || !handle->inUse) {
+		return ESP_ERR_INVALID_STATE;
+	}
+	i2cStubRegistry.transfersStarted++;
+	while (i2cStubRegistry.transfersHeld) {
+		std::this_thread::sleep_for(std::chrono::microseconds(100));
+	}
+	return i2cStubRegistry.transferResult;
+}
+
+
+inline void I2cStubRecordWrite(const uint8_t *writeBuffer, size_t writeSize) {
+	if (writeBuffer != nullptr) {
+		i2cStubRegistry.transmittedBytes.insert(i2cStubRegistry.transmittedBytes.end(), writeBuffer, writeBuffer + writeSize);
+	}
+}
 
 
 inline bool I2cStubFails(const char *name) {
@@ -173,10 +209,12 @@ inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus_handle, uint16_t a
 
 
 inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t handle, const uint8_t *write_buffer, size_t write_size, int xfer_timeout_ms) {
-	(void)write_buffer;
-	(void)write_size;
 	(void)xfer_timeout_ms;
-	return (handle != nullptr && handle->inUse) ? ESP_OK : ESP_ERR_INVALID_STATE;
+	if (handle == nullptr || !handle->inUse) {
+		return ESP_ERR_INVALID_STATE;
+	}
+	I2cStubRecordWrite(write_buffer, write_size);
+	return I2cStubTransfer(handle);
 }
 
 
@@ -184,23 +222,29 @@ inline esp_err_t i2c_master_receive(i2c_master_dev_handle_t handle, uint8_t *rea
 	(void)read_buffer;
 	(void)read_size;
 	(void)xfer_timeout_ms;
-	return (handle != nullptr && handle->inUse) ? ESP_OK : ESP_ERR_INVALID_STATE;
+	return I2cStubTransfer(handle);
 }
 
 
 inline esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t handle, const uint8_t *write_buffer, size_t write_size, uint8_t *read_buffer, size_t read_size, int xfer_timeout_ms) {
-	(void)write_buffer;
-	(void)write_size;
 	(void)read_buffer;
 	(void)read_size;
 	(void)xfer_timeout_ms;
-	return (handle != nullptr && handle->inUse) ? ESP_OK : ESP_ERR_INVALID_STATE;
+	if (handle == nullptr || !handle->inUse) {
+		return ESP_ERR_INVALID_STATE;
+	}
+	I2cStubRecordWrite(write_buffer, write_size);
+	return I2cStubTransfer(handle);
 }
 
 
 inline esp_err_t i2c_master_multi_buffer_transmit(i2c_master_dev_handle_t handle, i2c_master_transmit_multi_buffer_info_t *buffers, size_t buffer_count, int xfer_timeout_ms) {
-	(void)buffers;
-	(void)buffer_count;
 	(void)xfer_timeout_ms;
-	return (handle != nullptr && handle->inUse) ? ESP_OK : ESP_ERR_INVALID_STATE;
+	if (handle == nullptr || !handle->inUse) {
+		return ESP_ERR_INVALID_STATE;
+	}
+	for (size_t index = 0; index < buffer_count; index++) {
+		I2cStubRecordWrite(buffers[index].write_buffer, buffers[index].buffer_size);
+	}
+	return I2cStubTransfer(handle);
 }
