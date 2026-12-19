@@ -41,6 +41,7 @@ constexpr uint32 flagArlo = 1U << 9;
 constexpr uint32 flagAf = 1U << 10;
 constexpr uint32 flagOvr = 1U << 11;
 constexpr uint32 flagTra = 1U << 14;
+constexpr uint32 cr1Start = 1U << 3;
 constexpr uint32 cr1Stop = 1U << 4;
 constexpr uint32 cr1Ack = 1U << 5;
 constexpr uint32 cr2ErrorInterrupt = 1U << 6;
@@ -701,7 +702,8 @@ void TestMasterAsyncReadAfterSlaveSession() {
 }
 
 
-// An acknowledge failure ends an asynchronous write: onError reports it, Await returns error, and the next write starts.
+// An acknowledge failure ends an asynchronous write: onError reports it, Await returns error. The next write starts, sets busy, the
+// START bit and the event and error interrupts, and then completes with its byte on the bus.
 void TestAsyncWriteStartsAfterAnError() {
 	ResetRegisters();
 	I2cProbe i2c(CMSDK_I2C0, 48000000);
@@ -713,6 +715,8 @@ void TestAsyncWriteStartsAfterAnError() {
 		lastError = errorType;
 		errorCount++;
 	});
+	bool completed = false;
+	i2c.SetOnComplete([&completed]() -> void { completed = true; });
 	uint8 data[1] = { 0x55 };
 	VHAL_CHECK(i2c.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
 
@@ -723,11 +727,30 @@ void TestAsyncWriteStartsAfterAnError() {
 	VHAL_CHECK_EQ(errorCount, 1U);
 	VHAL_CHECK(lastError == I2cAdapter001::Error::AcknowledgeFailure);
 	VHAL_CHECK(i2c.Await() == ResultStatus::error);
+
+	// The hardware clears START when the condition is sent; the simulator does not, so the bit is cleared before the restart.
+	simI2c0.I2C_CR1 &= ~cr1Start;
 	VHAL_CHECK(i2c.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	VHAL_CHECK(i2c.State() == ResultStatus::busy);
+	VHAL_CHECK(simI2c0.I2C_CR1 & cr1Start);
+	VHAL_CHECK(simI2c0.I2C_CR2 & cr2EventInterrupt);
+	VHAL_CHECK(simI2c0.I2C_CR2 & cr2ErrorInterrupt);
+
+	RaiseEvent(i2c, 1U << 0);  // START: device address for write
+	RaiseEvent(i2c, flagAddr); // ADDR: register address phase
+	RaiseEvent(i2c, flagTxe);  // register address byte
+	RaiseEvent(i2c, flagTxe);  // register address sent: the data byte
+	RaiseEvent(i2c, 1U << 2);  // BTF: the data byte is out, so STOP
+
+	VHAL_CHECK(completed);
+	VHAL_CHECK_EQ(static_cast<uint32>(simI2c0.I2C_DR), 0x55U);
+	VHAL_CHECK(i2c.Await() == ResultStatus::ok);
+	VHAL_CHECK(i2c.State() == ResultStatus::ready);
 }
 
 
-// An acknowledge failure ends an asynchronous read: onError reports it, Await returns error, and the next read starts.
+// An acknowledge failure ends an asynchronous read: onError reports it, Await returns error. The next read starts, sets busy, the
+// START bit and the event and error interrupts, and then completes with the byte it receives.
 void TestAsyncReadStartsAfterAnError() {
 	ResetRegisters();
 	I2cProbe i2c(CMSDK_I2C0, 48000000);
@@ -739,6 +762,8 @@ void TestAsyncReadStartsAfterAnError() {
 		lastError = errorType;
 		errorCount++;
 	});
+	bool completed = false;
+	i2c.SetOnComplete([&completed]() -> void { completed = true; });
 	uint8 readData[1] = { 0 };
 	VHAL_CHECK(i2c.ReadByteArrayAsync(0x50, 0x10, 1, readData, 1) == ResultStatus::ok);
 
@@ -749,7 +774,28 @@ void TestAsyncReadStartsAfterAnError() {
 	VHAL_CHECK_EQ(errorCount, 1U);
 	VHAL_CHECK(lastError == I2cAdapter001::Error::AcknowledgeFailure);
 	VHAL_CHECK(i2c.Await() == ResultStatus::error);
+
+	// The hardware clears START when the condition is sent; the simulator does not, so the bit is cleared before the restart.
+	simI2c0.I2C_CR1 &= ~cr1Start;
 	VHAL_CHECK(i2c.ReadByteArrayAsync(0x50, 0x10, 1, readData, 1) == ResultStatus::ok);
+	VHAL_CHECK(i2c.State() == ResultStatus::busy);
+	VHAL_CHECK(simI2c0.I2C_CR1 & cr1Start);
+	VHAL_CHECK(simI2c0.I2C_CR2 & cr2EventInterrupt);
+	VHAL_CHECK(simI2c0.I2C_CR2 & cr2ErrorInterrupt);
+
+	RaiseEvent(i2c, 1U << 0);   // START: device address for write
+	RaiseEvent(i2c, flagAddr);  // ADDR: register address phase
+	RaiseEvent(i2c, flagTxe);   // register address byte
+	RaiseEvent(i2c, flagTxe);   // register address sent: repeated START
+	RaiseEvent(i2c, 1U << 0);   // START: device address for read
+	RaiseEvent(i2c, flagAddr);  // ADDR: NACK and STOP for the single byte
+	simI2c0.I2C_DR = 0x7E;
+	RaiseEvent(i2c, flagRxne);  // the byte
+
+	VHAL_CHECK(completed);
+	VHAL_CHECK_EQ(readData[0], 0x7E);
+	VHAL_CHECK(i2c.Await() == ResultStatus::ok);
+	VHAL_CHECK(i2c.State() == ResultStatus::ready);
 }
 
 
