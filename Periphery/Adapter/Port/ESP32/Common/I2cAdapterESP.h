@@ -45,8 +45,9 @@ private:
 		uint32 size = 0;
 	};
 
-	// The worker task of the asynchronous master (ruling 6). It is created by the first asynchronous call, and it ends when the stop is set and
-	// it is woken. The request and the stop are read and written under System::CriticalSection, since a start and the worker run on two tasks.
+	// The worker task of the asynchronous master. It is created by the first asynchronous call, so a user of the blocking master gets no task
+	// and no RAM for it, and it ends when the stop is set and it is woken. The request and the stop are read and written under
+	// System::CriticalSection, since a start and the worker run on two tasks.
 	static constexpr uint32 asyncTaskStackSize = 4096U;
 	static constexpr UBaseType_t asyncTaskPriority = 10U;
 	static constexpr uint32 workerExitMarginMs = 100U;
@@ -111,7 +112,7 @@ public:
 	}
 
 
-	// Refused with busy while the slave listens, or while a held read or write or a replay is pending (ruling 36). The caller stops the listen
+	// Refused with busy while the slave listens, or while a held read or write or a replay is pending. The caller stops the listen
 	// first, since a change of the parameters would otherwise stop a listen it did not stop.
 	ResultStatus SetParameters(Parameters val) override {
 #if VHAL_ESP_I2C_SLAVE_ENABLED
@@ -253,8 +254,9 @@ public:
 	}
 
 
-	// The asynchronous master runs the blocking transfer on a worker task (ruling 6). The task is created by the first call, and the completion
-	// (onComplete, or onError with the Error of the result) runs on it, not in an interrupt, as the UART port's callbacks do. The buffers stay
+	// The asynchronous master runs the blocking transfer on a worker task, since a blocking transfer waits for the bus and cannot run in an
+	// interrupt. The task is created by the first call, and the completion (onComplete, or onError with the Error of the result) runs on it,
+	// not in an interrupt, as the UART port's callbacks do. The buffers stay
 	// the caller's until the completion.
 	ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
 		return StartAsync(device, address, addressSize, writeData, dataSize, false);
@@ -421,7 +423,7 @@ protected:
 
 	// Ends the listen. From a thread, it first waits for an event the interrupt is serving, and for a replay another task runs, so the release
 	// below does not race them. A pending read end is reported before it returns, once. A held write is discarded with no Stop and no
-	// EndTransfer, since a stop is not an error and the transfer's end is not reported after it (ruling 34). A read held by the stretch is
+	// EndTransfer, since a stop is not an error and the transfer's end is not reported after it. A read held by the stretch is
 	// released: the TX FIFO is reset and the stretch cleared, so the master reads filler. Inside an event or a replay of this task the device
 	// is kept (see StartSlaveListen).
 	ResultStatus StopSlaveListen() override {
@@ -432,7 +434,7 @@ protected:
 
 		// The wait and the decision are one step. Under the lock, the stop checks for an interrupt event in flight, and for a replay that another
 		// task owns. If there is one, it releases the lock, sleeps and checks again. If there is none, it clears the listen and takes the
-		// decision in the same critical section, so no event and no replay can start between the check and the decision (ruling 34). An
+		// decision in the same critical section, so no event and no replay can start between the check and the decision. An
 		// interrupt never waits. The caller of a replay is its own task, so the replay's own callbacks stop without waiting.
 		const bool fromInterrupt = System::IsInterrupt();
 		const TaskHandle_t caller = xTaskGetCurrentTaskHandle();
@@ -692,7 +694,7 @@ private:
 
 	// Handles a write whose claim is taken. A write that its match holds is kept for ReleaseSlave. A delivered write ends with Stop(false) and
 	// EndTransfer, unless a repeated START follows it. A write that a stop ends, or that is oversize, ends with no Stop and no EndTransfer:
-	// the error (for the oversize one) is its end (rulings 34 and 35).
+	// the error (for the oversize one) is its end.
 	void ReceiveClaimed(const uint8 *bytes, uint32 length) {
 		EndPendingRead();
 		bool stop = i2c_ll_slave_get_read_write_status(I2C_LL_GET_HW(port)) != I2C_SLAVE_READ_BY_MASTER;
@@ -725,7 +727,7 @@ private:
 		}
 
 		// A write longer than the deferred buffer can not be kept. It ends with the error and no Stop or EndTransfer, whether or not a STOP or a
-		// repeated START follows it (ruling 35).
+		// repeated START follows it.
 		if (length > deferredCapacity) {
 			CallError(Error::OverUnderRun);
 			return;
@@ -829,7 +831,7 @@ private:
 	}
 
 
-	// True while the listen is on, or a held read or write or a replay is pending. SetParameters is refused then (ruling 36).
+	// True while the listen is on, or a held read or write or a replay is pending. SetParameters is refused then.
 	bool SlaveBusy() {
 		System::CriticalSection(true);
 		bool busy = slaveListening || writeDeferred || readStretched || threadReplaying;
@@ -861,7 +863,7 @@ private:
 
 	// Replays the deferred write: its address match a second time, then the bytes and the end. Returns true when the match holds it again, and the
 	// write stays deferred. A stop inside the match has already dropped the write with no Stop, since StopSlaveListen discards a deferred write
-	// without an end (ruling 34).
+	// without an end.
 	bool ReplayWrite() {
 		System::CriticalSection(true);
 		holdRequested = false;
@@ -968,7 +970,7 @@ private:
 	}
 
 
-	// Maps the IDF result of a transfer to the closest Error (ruling T6-a). The IDF is ESP-IDF v5.5.2, esp_driver_i2c/i2c_master.c. A NACK, a
+	// Maps the IDF result of a transfer to the closest Error. The IDF is ESP-IDF v5.5.2, esp_driver_i2c/i2c_master.c. A NACK, a
 	// hardware timeout and a lost arbitration all end with one code, ESP_ERR_INVALID_STATE, so the result can not tell them apart:
 	// - a NACK sets the status to ACK_ERROR and the event to NACK (:780-782);
 	// - a hardware timeout, and a lost arbitration (:783), set the status to TIMEOUT (:784-785);
@@ -1072,7 +1074,7 @@ private:
 
 
 	// Ends the worker before the bus or the devices are released (ReleaseHandles). Called from the worker itself, it only sets the stop and
-	// wakes the worker, which leaves once the callback returns, so it never waits for itself (ruling 6). From another task it first waits,
+	// wakes the worker, which leaves once the callback returns, so it never waits for itself. From another task it first waits,
 	// within the timeout plus workerExitMarginMs, until no transfer runs, and sets the stop in the same critical section that sees that. If
 	// the transfer does not end in time, it returns timeout and changes nothing. Then it waits for the worker to exit and clears the handle.
 	ResultStatus StopWorker() {
@@ -1190,7 +1192,7 @@ private:
 
 			if (stopping) {
 				// A stop can not come with a request pending from the start path, since that path refuses once the stop is set. If one is pending
-				// all the same, it is failed here, so state does not stay busy and a waiter is released (guard b).
+				// all the same, it is failed here, so state does not stay busy and a waiter is released.
 				if (pending) {
 					state = ResultStatus::error;
 					if (onError != nullptr) {

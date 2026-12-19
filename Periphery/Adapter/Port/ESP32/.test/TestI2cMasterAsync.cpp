@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-// Host tests for the asynchronous master of the ESP32 I2C adapter (ruling 6). The adapter creates a worker task on its first asynchronous
+// Host tests for the asynchronous master of the ESP32 I2C adapter. The adapter creates a worker task on its first asynchronous
 // call, and the shim's xTaskCreate keeps the task's code and argument. Each test runs that code on a thread of its own, with the thread's
 // freertosCurrentTask set to the task, and joins the thread. Every join has a real-time guard: a thread that does not end in time ends the
 // test binary with a failure, so a stuck worker can not hang the suite.
@@ -196,7 +196,7 @@ void StartMaster(I2cAdapterESP &adapter) {
 const std::vector<uint8> rawBytes = { 0xA1, 0xB2, 0xC3 };
 
 
-// The start of a raw write (addressSize 0) sends exactly the data bytes, and its completion runs on the worker task (ruling 6).
+// The start of a raw write (addressSize 0) sends exactly the data bytes, and its completion runs on the worker task.
 void TestAsyncWriteCompletes() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
@@ -247,7 +247,7 @@ void TestAsyncReadCompletes() {
 }
 
 
-// Each failure the IDF returns ends the transfer with its error kind: a NACK, a timeout of the bus lock, and any other failure (ruling 7).
+// Each failure the IDF returns ends the transfer with its error kind: a NACK, a timeout of the bus lock, and any other failure.
 // The next start is ok after each.
 void TestErrorMapping() {
 	ResetStub();
@@ -525,7 +525,7 @@ void TestStartFromTheCallback() {
 }
 
 
-// A stop while a request is pending: the worker does not run the request, and it fails it with busy, so state is not left busy (guard b).
+// A stop while a request is pending: the worker does not run the request, and it fails it with busy, so state is not left busy.
 // Only the worker's own callback can make this order: a start from another task is refused once the stop is set.
 void TestPendingRequestAtStopFailsAsBusy() {
 	ResetStub();

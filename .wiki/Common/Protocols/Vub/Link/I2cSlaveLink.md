@@ -58,6 +58,8 @@ nRF52 TWIS: there the bytes a read takes are not the bytes the port served.
 - No state report: the slave cannot tell whether a master is there, so the link is always up.
 
 The slave needs no hold and no clock stretching, so it runs on every slave port: STM32 F1, F4, G0 and G4, ESP32, nRF52 (TWIS) and ENS001.
+On the ESP32, slave mode needs the IDF slave driver v2 (`CONFIG_I2C_ENABLE_SLAVE_DRIVER_VERSION_2`) and a chip with `SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE`.
+Otherwise `Mode::Slave` returns `ResultStatus::notSupported`, and the link cannot listen.
 
 ## Setup
 
@@ -90,7 +92,8 @@ when `Room()` is above 0. Otherwise the link drops it.
 - A packet that finds no room is dropped and counted by `DroppedNoRoom()`.
 - A write of the command alone has no packet, and counts nothing.
 - A write that the port ends with an error is dropped, with no count, because no packet was received.
-- A read cut short by the master changes nothing.
+- A status read cut short by the master changes nothing. A frame read cut short still sets the let-go flag at its match, so the packet
+  goes at the next command byte other than frame, and a retried frame read keeps it.
 
 The status is a snapshot, taken at the match of a status read. `receiveFree` is set while the receiver has room at that moment.
 
@@ -108,8 +111,8 @@ lets go. The master reads the line as a hint that a packet is waiting. The wire 
 ## Contexts
 
 - `SetReceiver`, `Send`, `Ready`, `ReceiveStatus` and the counters: main context (the stack's constructor and `Process`).
-- The port's callbacks: the port's interrupt. On the ESP32 they run from a task on the other core, as the UART port's do (`UartLink.h`).
-  The state that `Send` shares with them is changed in a critical section.
+- The port's callbacks: the port's interrupt. On the ESP32 the driver calls them from its ISR (`Periphery/Adapter/Port/ESP32/Common/I2cAdapterESP.h:587`,
+  citing `i2c_slave.h:163`). The state that `Send` shares with them is changed in a critical section.
 
 ## Size
 

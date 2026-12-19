@@ -26,11 +26,15 @@ namespace Vub {
 //      length 0 and counts a too-long packet. A frame, a packet or a drop that succeeds also owes a status (statusOwed). On failure the
 //      failure is counted. A failed packet write clears receiveFree and owes a status. A failed frame keeps its length, so it is retried.
 //      A status read stamps the last status time at its end, either way.
+//      A failed packet write keeps the packet queued, and it is sent again when the slave has room. When the failure came after the slave had
+//      taken the whole packet, the slave gets a second copy. A stack without Reliable can see that duplicate, and Reliable discards it. The
+//      link resends rather than lose the packet, since a lost packet is the worse outcome.
 //      A transfer past transferTimeoutMs counts as failed too, and the link gives it up: bus.MarkStuck(this).
-//   2. Down. The link goes down at failuresBeforeDown failures in a row, or while the bus is stuck (ruling 2). Going down reports the change,
-//      drops the outgoing packet and counts it, and clears the length and receiveFree. A held frame stays. Ruling T4-a: a frame the slave
-//      served is lost when the link goes down. While down only a status runs, and a status command lets the slave release a frame it
-//      served (the let-go rule of I2cSlaveLink.h), so the frame is not read again. This is the accepted down case: Reliable above recovers
+//   2. Down. The link goes down at failuresBeforeDown failures in a row, or while the bus is stuck. A stuck bus takes the link down at once:
+//      counting the deadline toward failuresBeforeDown alone would leave the link up for ever behind a bus that never frees. Going down reports
+//      the change, drops the outgoing packet and counts it, and clears the length and receiveFree. A held frame stays. A frame the slave served
+//      and the link has not yet taken is lost when the link goes down: while down only a status runs, and that status lets the slave release
+//      the frame (the let-go rule of I2cSlaveLink.h), so the frame is not read again. This is the accepted down case: Reliable above recovers
 //      the packet.
 //   3. Feed. In Poll only: a held frame goes to the receiver when it has room.
 //   4. Start. When no transfer of this link runs, the first of these that applies starts: a drop (length above MaxPacket), a frame (length
@@ -38,9 +42,10 @@ namespace Vub {
 //      when it is due by time. A start the bus refuses as busy is tried again at the next step and counts nothing. Any other refusal counts
 //      as a failed transfer, and the down part of the next step acts on it.
 //
-// Status when due (ruling P2): before any status has ended, always. While up: statusOwed (set by Send, by a transfer that moved a packet,
-// and by a failed packet write; cleared by a status that succeeds), or the ready line asserted while the last status showed no packet. In
-// any state: idlePollMs since the last status ended, compared wrap-safe.
+// Status when due: before any status has ended, always. While up: statusOwed (set by Send, by a transfer that moved a packet, and by a failed
+// packet write; cleared by a status that succeeds), or the ready line asserted while the last status showed no packet. In any state:
+// idlePollMs since the last status ended, compared wrap-safe. The owed status learns receiveFree and a new packet promptly; the idle gap
+// keeps the statuses from hammering the bus while nothing changes.
 //
 // The deadline. The asynchronous master of the ports has no timeout and the I2cAdapter API has no abort, so a slave that holds SCL low
 // leaves a transfer running for good. The link gives a transfer up after transferTimeoutMs and marks the bus stuck (I2cMasterBus.h). The
@@ -54,7 +59,7 @@ namespace Vub {
 // that count can reach the next transfer: the precondition excludes it. The wait belongs to its transfer: any finish of that transfer, by an
 // end or by the count, clears it, so a later transfer never inherits it, and the wait only runs while a transfer is running.
 //
-// Lifetime (ruling 5). The destructor abandons the link's transfer at the bus. The bus then reads as stuck, and its end frees it when the
+// Lifetime. The destructor abandons the link's transfer at the bus. The bus then reads as stuck, and its end frees it when the
 // end comes. The port still holds the link's buffers until then, so the buffers stay in the link until the end.
 //
 // Callbacks. The port's end comes in its interrupt, or from the ESP32 worker task. The completion stores the end only, and the step reads
@@ -154,13 +159,14 @@ public:
 	}
 
 
-	// The port's completion captures this link, so the link abandons its transfer at the bus when it goes (ruling 5).
+	// The port's callbacks capture the bus, and the bus calls this link through its owner pointer. The link abandons its transfer at the bus
+	// when it goes, so the bus never calls a link that no longer exists.
 	~I2cMasterLink() {
 		bus->Abandon(this);
 	}
 
 
-	// The port's completion captures this link, so it stays where it is.
+	// The port's callbacks capture the bus, which holds this link as its owner pointer, so the link stays where it is.
 	I2cMasterLink(const I2cMasterLink&) = delete;
 
 
@@ -365,7 +371,8 @@ private:
 	}
 
 
-	// A failed transfer: counted. A status read still stamps the time. A failed packet write clears receiveFree and owes a status.
+	// A failed transfer: counted. A status read still stamps the time. A failed packet write clears receiveFree and owes a status. The packet
+	// stays queued (outgoingWaiting is not cleared), so it is sent again when the slave has room; see the step above.
 	void EndFailed(TransferKind kind, uint32 now) {
 		CountFailure();
 		if (kind == TransferKind::Status) {
@@ -504,8 +511,8 @@ private:
 	}
 
 
-	// Ruling P2. Before any status has ended, a status is due. Otherwise the idle gap decides, and while up, a status owed or the ready line
-	// over an empty status is due as well.
+	// Before any status has ended, a status is due. Otherwise the idle gap decides, and while up, a status owed or the ready line over an
+	// empty status is due as well.
 	bool StatusIsDue(uint32 now) {
 		if (!statusHasEnded) {
 			return true;

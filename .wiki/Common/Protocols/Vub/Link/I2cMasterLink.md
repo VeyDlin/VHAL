@@ -61,7 +61,9 @@ The link runs one step in `Poll`, and a shorter one in `Send`. The step is in th
 1. **The end.** The stored result of the running transfer is taken. On success the failure count resets, and the link is up. A status
    stores the length and `receiveFree`. A frame is held, and the length becomes 0. A packet is sent, and `receiveFree` is cleared. A drop
    makes the length 0 and counts a too-long packet. A failed transfer is counted. A failed packet write clears `receiveFree`, and a failed
-   frame keeps its length, so it is retried.
+   frame keeps its length, so it is retried. A failed packet also stays queued, and it is sent again when the slave has room. When the
+   failure came after the slave had taken the whole packet, the slave gets a second copy. A stack without Reliable can see that duplicate,
+   and Reliable discards it. The link resends rather than lose the packet, since a lost packet is the worse outcome.
 2. **Down.** The link goes down at `failuresBeforeDown` failures in a row, or while the bus is stuck. Going down reports the change, drops
    the outgoing packet and counts it, and clears the length and `receiveFree`. A held frame stays.
 3. **Feed.** In `Poll` only: a held frame goes to the receiver when it has room.
@@ -116,7 +118,8 @@ The counters are plain fields the step owns, and each counts one kind of event:
 
 - `DroppedOnDown`: outgoing packets dropped when the link went down.
 - `DroppedTooLong`: received packets longer than MaxPacket, which a drop let go of.
-- `FailedTransfers`: transfers that failed, by an error, a refused start or a deadline.
+- `FailedTransfers`: transfers that failed, by an error, a refused start or a deadline. A failed packet write counts here too, and its
+  packet is sent again, so one packet can reach the slave twice.
 - `TransfersPastDeadline`: transfers given up at `transferTimeoutMs`.
 
 ## The deadline

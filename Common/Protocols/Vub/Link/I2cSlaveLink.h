@@ -35,10 +35,12 @@ namespace Vub {
 // Receiving. A packet write ends at its stop, or at a repeated START, which is the next address match of the port. Its packet goes to the
 // receiver when the receiver has room (Room() above 0). A packet longer than MaxPacketBytes is dropped and counted as too long; a packet
 // with no room is dropped and counted as no room. A write of the command alone has no packet and counts nothing. A write that the port ends
-// with an error is dropped, and no count is kept, since no packet was received. A read cut short changes nothing.
+// with an error is dropped, and no count is kept, since no packet was received. A status read cut short changes nothing. A frame
+// read cut short still sets the let-go flag at its match, so the packet goes at the next command byte other than frame; a retried frame read
+// keeps it.
 //
-// Callbacks. The port's callbacks run in its interrupt, and on the ESP32 they run from a task, on the other core (UartLink.h:40-42 says so
-// for the UART port's callbacks). The state that Send shares with them is changed in System::CriticalSection, and the link does not use the
+// Callbacks. The port's callbacks run in its interrupt. On the ESP32 the driver calls them from its ISR (Periphery/Adapter/Port/ESP32/Common/
+// I2cAdapterESP.h:587, citing i2c_slave.h:163). The state that Send shares with them is changed in System::CriticalSection, and the link does not use the
 // port's slave end-of-transfer callback. The port's callbacks are installed while the receiver is attached, and an empty receiver stops
 // the listen first, then removes them, as StopSlaveListen requires (Periphery/Adapter/I2cAdapter.h:370).
 //
