@@ -14,10 +14,10 @@
 class SipHash {
 private:
 	struct State {
-		uint64 v0;
-		uint64 v1;
-		uint64 v2;
-		uint64 v3;
+		uint64 firstLane;
+		uint64 secondLane;
+		uint64 thirdLane;
+		uint64 fourthLane;
 	};
 
 
@@ -25,21 +25,21 @@ public:
 	// The hash of data under key. The same key and data always give the same result, and the result depends on every byte of the data
 	// and on every bit of the key.
 	static uint64 Hash(std::span<const uint8, 16> key, std::span<const uint8> data) {
-		uint64 key0 = ReadWord(key.data());
-		uint64 key1 = ReadWord(key.data() + 8);
+		uint64 keyFirstWord = ReadWord(key.data());
+		uint64 keySecondWord = ReadWord(key.data() + 8);
 		State state{
-			key0 ^ 0x736F6D6570736575ULL,
-			key1 ^ 0x646F72616E646F6DULL,
-			key0 ^ 0x6C7967656E657261ULL,
-			key1 ^ 0x7465646279746573ULL
+			keyFirstWord ^ 0x736F6D6570736575ULL,
+			keySecondWord ^ 0x646F72616E646F6DULL,
+			keyFirstWord ^ 0x6C7967656E657261ULL,
+			keySecondWord ^ 0x7465646279746573ULL
 		};
 
 		std::size_t wordCount = data.size() / 8;
 		for (std::size_t index = 0; index < wordCount; index++) {
 			uint64 message = ReadWord(data.data() + index * 8);
-			state.v3 ^= message;
+			state.fourthLane ^= message;
 			Compress(state, 2);
-			state.v0 ^= message;
+			state.firstLane ^= message;
 		}
 
 		uint64 last = static_cast<uint64>(data.size()) << 56U;
@@ -48,14 +48,14 @@ public:
 			last |= static_cast<uint64>(data[tailStart + index]) << (8U * index);
 		}
 
-		state.v3 ^= last;
+		state.fourthLane ^= last;
 		Compress(state, 2);
-		state.v0 ^= last;
+		state.firstLane ^= last;
 
-		state.v2 ^= 0xFFULL;
+		state.thirdLane ^= 0xFFULL;
 		Compress(state, 4);
 
-		return state.v0 ^ state.v1 ^ state.v2 ^ state.v3;
+		return state.firstLane ^ state.secondLane ^ state.thirdLane ^ state.fourthLane;
 	}
 
 
@@ -79,20 +79,20 @@ private:
 	// The SipRound of siphash.c, repeated rounds times.
 	static void Compress(State& state, uint32 rounds) {
 		for (uint32 round = 0; round < rounds; round++) {
-			state.v0 += state.v1;
-			state.v1 = Rotate(state.v1, 13);
-			state.v1 ^= state.v0;
-			state.v0 = Rotate(state.v0, 32);
-			state.v2 += state.v3;
-			state.v3 = Rotate(state.v3, 16);
-			state.v3 ^= state.v2;
-			state.v0 += state.v3;
-			state.v3 = Rotate(state.v3, 21);
-			state.v3 ^= state.v0;
-			state.v2 += state.v1;
-			state.v1 = Rotate(state.v1, 17);
-			state.v1 ^= state.v2;
-			state.v2 = Rotate(state.v2, 32);
+			state.firstLane += state.secondLane;
+			state.secondLane = Rotate(state.secondLane, 13);
+			state.secondLane ^= state.firstLane;
+			state.firstLane = Rotate(state.firstLane, 32);
+			state.thirdLane += state.fourthLane;
+			state.fourthLane = Rotate(state.fourthLane, 16);
+			state.fourthLane ^= state.thirdLane;
+			state.firstLane += state.fourthLane;
+			state.fourthLane = Rotate(state.fourthLane, 21);
+			state.fourthLane ^= state.firstLane;
+			state.thirdLane += state.secondLane;
+			state.secondLane = Rotate(state.secondLane, 17);
+			state.secondLane ^= state.thirdLane;
+			state.thirdLane = Rotate(state.thirdLane, 32);
 		}
 	}
 };
