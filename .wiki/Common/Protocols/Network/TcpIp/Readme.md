@@ -55,8 +55,7 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 | `IcmpPacket.h` | The ICMP messages of RFC 792, with the codes of RFC 1122 section 3.2.2.1 |
 | `UdpPacket.h` | The UDP datagram of RFC 768, with the pseudo-header checksum |
 | `UdpSocket.h` | The socket handle, the datagram that `ReceiveFrom` returns, and the UDP counters |
-| `UdpReceiveQueue.h` | The byte-budget receive queue of one UDP socket |
-| `UdpSocketTable.h` | The UDP sockets, the ephemeral ports, the multicast memberships, and the port the Port Unreachable rate limit reads |
+| `UdpSocketTable.h` | The UDP sockets, each with its receive queue (a `VariableRecordQueue` of the sender's `Endpoint`), the ephemeral ports, the multicast memberships, and the port the Port Unreachable rate limit reads |
 | `DatagramPort.h` | `DatagramPort`, the `DatagramAdapter` of one UDP socket of an interface |
 | `DnsMessage.h` | The DNS header, names, questions, resource records and query of RFC 1035, with the compression defences |
 | `DnsClient.h` | `DnsClient`, the DNS resolver over the UDP sockets: the acceptance rules, the timers, the cache and the statistics |

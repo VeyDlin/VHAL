@@ -8,7 +8,7 @@
 // type of the builder. Statistics() changes it too: the counters are a member only when it is chosen, so an interface without them costs
 // nothing. The numbers are kept in InterfaceSettings.
 #include <Protocols/Network/EthernetLink.h>
-#include <Protocols/Network/TcpIp/UdpReceiveQueue.h>
+#include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>

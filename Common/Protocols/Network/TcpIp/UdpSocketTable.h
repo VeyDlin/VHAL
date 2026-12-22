@@ -9,8 +9,8 @@
 //
 // A multicast membership maps a group to the MAC address of RFC 1112 section 6.4: 01:00:5E, then the low 23 bits of the group address.
 #include <Adapter/Utilities/NetworkTypes.h>
-#include <Protocols/Network/TcpIp/UdpReceiveQueue.h>
 #include <Protocols/Network/TcpIp/UdpSocket.h>
+#include <Utilities/Buffer/VariableRecordQueue.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
@@ -43,7 +43,7 @@ public:
 		uint16 generation = 0U;
 		uint16 localPort = 0U;
 		[[no_unique_address]] std::conditional_t<DhcpEnabled, DhcpSocketMark, NoDhcpSocketMark> dhcp{};
-		UdpReceiveQueue<ReceiveBytes> queue{};
+		VariableRecordQueue<Endpoint, ReceiveBytes> queue{};
 	};
 
 
