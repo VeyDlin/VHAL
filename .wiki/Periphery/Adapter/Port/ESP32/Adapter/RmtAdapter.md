@@ -36,7 +36,7 @@ The limits come from `components/soc/<chip>/include/soc/soc_caps.h` of ESP-IDF v
 
 The DMA check is the one the driver makes: `rmt_new_tx_channel()` returns `ESP_ERR_NOT_SUPPORTED` when `with_dma` is set on a chip without `SOC_RMT_SUPPORT_DMA` (`components/esp_driver_rmt/src/rmt_tx.c:246-253`). The adapter returns `notSupported` before any driver call.
 
-The host tests compile the DMA branch against the classic ESP32 headers only. The branch for the ESP32-S3 and ESP32-P4 is not verified against their headers.
+The adapter was run on a classic ESP32, and on an ESP32-P4 with and without DMA: an RMT receiver on the same pin read the frames back. For the ESP32-S3 and the ESP32-C3 it is only built with ESP-IDF v5.5.2, not run. The host tests compile the DMA branch against the classic ESP32 headers only.
 
 ## Constructor
 
