@@ -15,7 +15,10 @@
 // The replies follow RFC 2131 section 4.1 for their destination, Table 3 of section 4.3 for their options, and RFC 6842 section 3 for the client
 // identifier, which is sent back unaltered. A reply is padded to 300 octets, the BOOTP minimum (RFC 1542 section 2.1); the padding is a practical
 // choice made for clients and relays, not a rule of the server. A message with a relay address (giaddr) is ignored, since this server serves its
-// own link only. A message whose hardware type is not Ethernet or whose hardware length is not 6 is ignored. The server does not use option
+// own link only. A message whose hardware type is not Ethernet or whose hardware length is not 6 is ignored. A message is served only when it passes
+// the checks of who sent it (MayBeServed): its source address is 0.0.0.0 or on the interface's subnet, its hardware address is unicast, and its
+// ciaddr is the one its type allows. A message that fails a check is not answered, changes nothing, and is counted as ignored. A reply to a client
+// with ciaddr goes to the client's hardware address, sent with no ARP request. The server does not use option
 // overload (RFC 2132 section 9.3), and it does not probe an address before it offers it (RFC 2131 section 3.1, step 2: the stack has no ICMP echo
 // client).
 //
@@ -429,7 +432,7 @@ private:
 			}
 
 			const UdpDatagram& datagram = received.Value();
-			HandleMessage(std::span<const uint8>(receiveBuffer.data(), datagram.size), datagram.truncated);
+			HandleMessage(datagram, std::span<const uint8>(receiveBuffer.data(), datagram.size));
 		}
 	}
 
@@ -437,13 +440,13 @@ private:
 	// A message is used when it is a BOOTREQUEST on Ethernet with a hardware length of 6, with no relay address and option 53. A truncated or malformed
 	// one is counted as malformed; the rest that are not used are counted as ignored (RFC 2131 section 4.3). While the pool is not valid, nothing is
 	// used.
-	void HandleMessage(std::span<const uint8> bytes, bool truncated) {
+	void HandleMessage(const UdpDatagram& datagram, std::span<const uint8> bytes) {
 		if (!poolCurrent) {
 			CountStatistic(&DhcpServerStatistics::messagesIgnored);
 			return;
 		}
 
-		if (truncated) {
+		if (datagram.truncated) {
 			CountStatistic(&DhcpServerStatistics::messagesMalformed);
 			return;
 		}
@@ -467,11 +470,25 @@ private:
 			return;
 		}
 
-		DispatchMessage(request, typeValue[0]);
+		uint8 type = typeValue[0];
+		if (type == DhcpMessageType::request && HasMalformedServerIdentifier(request)) {
+			CountStatistic(&DhcpServerStatistics::messagesMalformed);
+			return;
+		}
+
+		DispatchMessage(datagram, request, type);
 	}
 
 
-	void DispatchMessage(const DhcpMessage& request, uint8 type) {
+	// Counts the message under its type, then serves it when MayBeServed allows it. A message that is not served is also counted as ignored. A type
+	// that the server does not handle is counted as ignored.
+	void DispatchMessage(const UdpDatagram& datagram, const DhcpMessage& request, uint8 type) {
+		CountReceived(type);
+		if (!MayBeServed(datagram, request, type)) {
+			CountStatistic(&DhcpServerStatistics::messagesIgnored);
+			return;
+		}
+
 		if (type == DhcpMessageType::discover) {
 			HandleDiscover(request);
 		} else if (type == DhcpMessageType::request) {
@@ -488,9 +505,85 @@ private:
 	}
 
 
+	// The counter of a message's type. A type that the server does not handle has none.
+	void CountReceived(uint8 type) {
+		if (type == DhcpMessageType::discover) {
+			CountStatistic(&DhcpServerStatistics::discoversReceived);
+		} else if (type == DhcpMessageType::request) {
+			CountStatistic(&DhcpServerStatistics::requestsReceived);
+		} else if (type == DhcpMessageType::decline) {
+			CountStatistic(&DhcpServerStatistics::declinesReceived);
+		} else if (type == DhcpMessageType::release) {
+			CountStatistic(&DhcpServerStatistics::releasesReceived);
+		} else if (type == DhcpMessageType::inform) {
+			CountStatistic(&DhcpServerStatistics::informsReceived);
+		}
+	}
+
+
+	// The one check of who sent a message and what its addresses say. The source of the datagram is 0.0.0.0 or on the subnet, and the hardware address
+	// is a unicast address. ciaddr is zero in a DISCOVER, in a DECLINE, and in a REQUEST that has a server identifier (SELECTING) or option 50
+	// (INIT-REBOOT) (RFC 2131 section 4.3.2 and Table 5). In a REQUEST that carries ciaddr (RENEWING, REBINDING) the source is 0.0.0.0 or ciaddr. In a
+	// RELEASE the source is ciaddr (RFC 2131 section 4.3.4). In an INFORM the source is 0.0.0.0 or ciaddr, and ciaddr is a host address of the subnet
+	// (RFC 2131 section 4.3.5). A message that fails a check is not served.
+	bool MayBeServed(const UdpDatagram& datagram, const DhcpMessage& request, uint8 type) const {
+		Ipv4Address source = datagram.from.address;
+		Ipv4Address clientAddress = request.clientAddress;
+		if (!source.IsZero() && !IsOnSubnet(source)) {
+			return false;
+		}
+
+		if (!IsUnicastHardwareAddress(request.clientHardwareAddress)) {
+			return false;
+		}
+
+		bool sourceIsClient = source.IsZero() || source == clientAddress;
+		if (type == DhcpMessageType::discover || type == DhcpMessageType::decline) {
+			return clientAddress.IsZero();
+		}
+
+		if (type == DhcpMessageType::request) {
+			if (HasOption(request, DhcpOptionCode::serverIdentifier) || HasOption(request, DhcpOptionCode::requestedAddress)) {
+				return clientAddress.IsZero();
+			}
+
+			return clientAddress.IsZero() || sourceIsClient;
+		}
+
+		if (type == DhcpMessageType::release) {
+			return source == clientAddress;
+		}
+
+		if (type == DhcpMessageType::inform) {
+			return IsHostAddressOfSubnet(clientAddress) && sourceIsClient;
+		}
+
+		return true;
+	}
+
+
+	// True for the hardware address of one station: not zero, and without the group bit, the lowest bit of the first octet. The broadcast address has it.
+	static bool IsUnicastHardwareAddress(const MacAddress& address) {
+		return !address.IsZero() && (address.bytes[0] & 0x01U) == 0U;
+	}
+
+
+	// True when the message has the option code, whatever its value.
+	static bool HasOption(const DhcpMessage& message, uint8 code) {
+		std::span<const uint8> value;
+		return message.options.Find(code, value);
+	}
+
+
+	// True when option 54 is present and is not four bytes. Such a REQUEST is malformed, whatever its other options.
+	static bool HasMalformedServerIdentifier(const DhcpMessage& request) {
+		std::span<const uint8> identifierBytes;
+		return request.options.Find(DhcpOptionCode::serverIdentifier, identifierBytes) && identifierBytes.size() != Ipv4Address::size;
+	}
+
+
 	// DISCOVER (RFC 2131 section 4.3.1): the address is chosen, and an OFFER holds it for 30 seconds. With no address to offer, there is no answer.
 	void HandleDiscover(const DhcpMessage& request) {
-		CountStatistic(&DhcpServerStatistics::discoversReceived);
 		ClientKey key = KeyOf(request);
 		Ipv4Address requested;
 		bool hasRequested = ReadAddressOption(request, DhcpOptionCode::requestedAddress, requested);
@@ -600,14 +693,7 @@ private:
 	// address (option 50, INIT-REBOOT) or the client's ciaddr (RENEWING, REBINDING), and is a request to verify the binding.
 	void HandleRequest(const DhcpMessage& request) {
 		std::span<const uint8> identifierBytes;
-		bool hasIdentifier = request.options.Find(DhcpOptionCode::serverIdentifier, identifierBytes);
-		if (hasIdentifier && identifierBytes.size() != Ipv4Address::size) {
-			CountStatistic(&DhcpServerStatistics::messagesMalformed);
-			return;
-		}
-
-		CountStatistic(&DhcpServerStatistics::requestsReceived);
-		if (hasIdentifier) {
+		if (request.options.Find(DhcpOptionCode::serverIdentifier, identifierBytes)) {
 			HandleSelecting(request, AddressCodec::GetIpv4Address(identifierBytes, 0U));
 			return;
 		}
@@ -693,7 +779,6 @@ private:
 	// DECLINE (RFC 2131 section 4.3.3), with this server's identifier, from the client that holds the declined address as an offer or a lease. The
 	// address is held for 600 seconds, a lease on it ends, and the slot forgets its client. Any other DECLINE is ignored.
 	void HandleDecline(const DhcpMessage& request) {
-		CountStatistic(&DhcpServerStatistics::declinesReceived);
 		Ipv4Address declined;
 		if (!IsOurIdentifier(request) || !ReadAddressOption(request, DhcpOptionCode::requestedAddress, declined)) {
 			CountStatistic(&DhcpServerStatistics::messagesIgnored);
@@ -715,7 +800,6 @@ private:
 
 	// RELEASE (RFC 2131 section 4.3.4), with this server's identifier and the bound address in ciaddr: the lease ends, and the binding stays.
 	void HandleRelease(const DhcpMessage& request) {
-		CountStatistic(&DhcpServerStatistics::releasesReceived);
 		if (!IsOurIdentifier(request)) {
 			CountStatistic(&DhcpServerStatistics::messagesIgnored);
 			return;
@@ -732,15 +816,9 @@ private:
 	}
 
 
-	// INFORM (RFC 2131 section 4.3.5): an ACK to ciaddr with the parameters and no lease. A message with no ciaddr, or with a ciaddr off the subnet,
-	// has no address on this link to answer.
+	// INFORM (RFC 2131 section 4.3.5): an ACK to ciaddr with the parameters and no lease. MayBeServed has checked that ciaddr is a host address of the
+	// subnet.
 	void HandleInform(const DhcpMessage& request) {
-		CountStatistic(&DhcpServerStatistics::informsReceived);
-		if (request.clientAddress.IsZero() || !IsOnSubnet(request.clientAddress)) {
-			CountStatistic(&DhcpServerStatistics::messagesIgnored);
-			return;
-		}
-
 		Reply reply;
 		reply.messageType = DhcpMessageType::acknowledge;
 		reply.clientAddress = request.clientAddress;
@@ -882,12 +960,13 @@ private:
 	}
 
 
-	// The destination of a reply (RFC 2131 section 4.1). A NAK goes to the broadcast address. A reply with ciaddr set goes to ciaddr. A client that set
-	// the broadcast flag gets the broadcast. Otherwise the reply goes to the client's hardware address and to yiaddr.
+	// The destination of a reply (RFC 2131 section 4.1). A NAK goes to the broadcast address. A reply with ciaddr set goes to ciaddr, sent to the client's
+	// hardware address with no ARP request, so that it takes no pending slot. A client that set the broadcast flag gets the broadcast. Otherwise the
+	// reply goes to the client's hardware address and to yiaddr.
 	ResultStatus Deliver(const DhcpMessage& request, const Reply& reply, std::span<const uint8> message) {
 		bool negative = reply.messageType == DhcpMessageType::negativeAcknowledge;
 		if (!negative && !request.clientAddress.IsZero()) {
-			return networkInterface.SendTo(socket, Endpoint{ request.clientAddress, clientPort }, message);
+			return networkInterface.SendToMac(socket, request.clientHardwareAddress, Endpoint{ request.clientAddress, clientPort }, message);
 		}
 
 		if (negative || request.broadcast) {

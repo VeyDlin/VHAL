@@ -1134,6 +1134,328 @@ static void TestShortIdentifiersFallBackToHardwareAddress() {
 }
 
 
+// The source of a message is 0.0.0.0 or an address of the subnet. A DISCOVER from a host behind the gateway is not served: no OFFER goes out, and the
+// message is counted as ignored. The same DISCOVER from an address of the subnet is served.
+static void TestSourceMustBeUnspecifiedOrOnSubnet() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	ClientMessage routed;
+	routed.type = typeDiscover;
+	routed.hardware = macA;
+	routed.hasSource = true;
+	routed.source = Ipv4Address(10U, 0U, 0U, 5U);
+	routed.hasFrameMac = true;
+	routed.frameMac = gatewayMac;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, routed));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 1U);
+
+	// The control: the same message from an address of the subnet is served.
+	routed.source = Ipv4Address(192U, 168U, 1U, 50U);
+	routed.hasFrameMac = false;
+	VHAL_CHECK(InjectClientMessage(link, routed));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeOffer);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 1U);
+}
+
+
+// The hardware address of a message is one station's unicast address: not zero, and without the group bit. A DISCOVER whose hardware address is the
+// broadcast, a multicast or the zero address is not served, and each is counted as ignored. The same DISCOVER with a unicast hardware address is served.
+static void TestChaddrMustBeUnicast() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	const MacAddress multicast{ { 0x01, 0x00, 0x5E, 0x00, 0x00, 0x01 } };
+	const MacAddress zero{};
+	const MacAddress hardwareAddresses[3] = { broadcastMac, multicast, zero };
+	std::size_t before = link.SentCount();
+	for (const MacAddress& hardware : hardwareAddresses) {
+		ClientMessage discover;
+		discover.type = typeDiscover;
+		discover.hardware = hardware;
+		discover.hasFrameMac = true;
+		discover.frameMac = macA;
+		VHAL_CHECK(InjectClientMessage(link, discover));
+		ServeStep(host, server);
+	}
+
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 3U);
+
+	// The control: the same DISCOVER with a unicast hardware address is served.
+	VHAL_CHECK(OfferedAddress(link, host, server, macA) == Ipv4Address(192U, 168U, 1U, 100U));
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 3U);
+}
+
+
+// ciaddr is zero in a DISCOVER, a DECLINE, a REQUEST with a server identifier (SELECTING) and a REQUEST with option 50 (INIT-REBOOT) (RFC 2131 section
+// 4.3.2 and Table 5). Each of these with a ciaddr is not served, and counted as ignored; the same message with ciaddr zero is served. The source of
+// each is its ciaddr, so only this rule is broken.
+static void TestCiaddrIsZeroInDiscoverDeclineAndRequests() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+	const Ipv4Address first(192U, 168U, 1U, 100U);
+
+	ClientMessage discover;
+	discover.type = typeDiscover;
+	discover.hardware = macA;
+	discover.clientAddress = first;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, discover));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	discover.clientAddress = Ipv4Address();
+	VHAL_CHECK(InjectClientMessage(link, discover));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeOffer);
+	VHAL_CHECK(ReplyMessageOf(LastSent(link)).yourAddress == first);
+
+	ClientMessage selecting;
+	selecting.type = typeRequest;
+	selecting.hardware = macA;
+	selecting.clientAddress = first;
+	selecting.hasRequested = true;
+	selecting.requested = first;
+	selecting.hasServer = true;
+	selecting.server = serverAddress;
+	before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, selecting));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	selecting.clientAddress = Ipv4Address();
+	VHAL_CHECK(InjectClientMessage(link, selecting));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+
+	// The DECLINE with a ciaddr is not served, so the lease stays; the same DECLINE with ciaddr zero ends it, as the decline rule says.
+	ClientMessage decline;
+	decline.type = typeDecline;
+	decline.hardware = macA;
+	decline.clientAddress = first;
+	decline.hasRequested = true;
+	decline.requested = first;
+	decline.hasServer = true;
+	decline.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, decline));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+	decline.clientAddress = Ipv4Address();
+	VHAL_CHECK(InjectClientMessage(link, decline));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 0U);
+
+	// INIT-REBOOT: a client with a binding asks for its address with option 50, with ciaddr zero (RFC 2131 section 4.4.2).
+	const Ipv4Address second = Bind(link, host, server, macC);
+	ClientMessage reboot;
+	reboot.type = typeRequest;
+	reboot.hardware = macC;
+	reboot.clientAddress = second;
+	reboot.hasRequested = true;
+	reboot.requested = second;
+	before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, reboot));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	reboot.clientAddress = Ipv4Address();
+	VHAL_CHECK(InjectClientMessage(link, reboot));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 4U);
+}
+
+
+// The source of a RENEWING or REBINDING REQUEST is 0.0.0.0 or its ciaddr, and the source of a RELEASE and of an INFORM is its ciaddr (RFC 2131 section
+// 4.3.4 and 4.3.5, and the rule of section 4.3.2 that the server trusts ciaddr). A message from another address of the subnet is not served, and is
+// counted as ignored. The same messages from their ciaddr, or a renewal from 0.0.0.0, are served.
+static void TestSourceOfCiaddrMessagesIsTheirAddress() {
+	simulatedNowMs = 0U;
+	ResetLeases();
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	server.SetLeaseHandler(&RecordLease);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+	const Ipv4Address bound(192U, 168U, 1U, 100U);
+	VHAL_CHECK(Bind(link, host, server, macA) == bound);
+
+	ClientMessage renew;
+	renew.type = typeRequest;
+	renew.hardware = macA;
+	renew.clientAddress = bound;
+	renew.broadcast = false;
+	renew.hasSource = true;
+	renew.source = Ipv4Address(192U, 168U, 1U, 50U);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, renew));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before);
+
+	// The controls: the renewal from its ciaddr, and from 0.0.0.0 (RFC 2131 section 4.3.2, RENEWING and REBINDING).
+	renew.source = bound;
+	VHAL_CHECK(InjectClientMessage(link, renew));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	renew.source = Ipv4Address();
+	renew.broadcast = true;
+	VHAL_CHECK(InjectClientMessage(link, renew));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 1U);
+
+	// A RELEASE from 0.0.0.0, and from another address of the subnet, does not end the lease.
+	ClientMessage release;
+	release.type = typeRelease;
+	release.hardware = macA;
+	release.clientAddress = bound;
+	release.hasServer = true;
+	release.server = serverAddress;
+	release.broadcast = false;
+	release.hasSource = true;
+	release.source = Ipv4Address(192U, 168U, 1U, 50U);
+	std::size_t events = leaseEvents;
+	VHAL_CHECK(InjectClientMessage(link, release));
+	ServeStep(host, server);
+	release.source = Ipv4Address();
+	VHAL_CHECK(InjectClientMessage(link, release));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+	VHAL_CHECK_EQ(leaseEvents, events);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 3U);
+
+	// The control: the RELEASE from its ciaddr ends the lease, with an event that is not active.
+	release.source = bound;
+	VHAL_CHECK(InjectClientMessage(link, release));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 0U);
+	VHAL_CHECK_EQ(leaseEvents, events + 1U);
+	VHAL_CHECK(!leaseActive[events]);
+	VHAL_CHECK(leaseAddress[events] == bound);
+
+	// An INFORM from another address of the subnet is not answered. The control: from its ciaddr it is acknowledged.
+	const Ipv4Address client(192U, 168U, 1U, 77U);
+	ClientMessage inform;
+	inform.type = typeInform;
+	inform.hardware = macX;
+	inform.clientAddress = client;
+	inform.broadcast = false;
+	inform.hasSource = true;
+	inform.source = Ipv4Address(192U, 168U, 1U, 50U);
+	before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, inform));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	inform.source = client;
+	before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, inform));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	VHAL_CHECK(IpDestinationOf(LastSent(link)) == client);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 4U);
+}
+
+
+// An INFORM is answered only when its ciaddr is a host address of the subnet: the network address of the subnet is not one, so that message is not
+// served and is counted as ignored. The control: an INFORM from a host address of the subnet is served.
+static void TestInformAddressMustBeAHostAddress() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	ClientMessage inform;
+	inform.type = typeInform;
+	inform.hardware = macX;
+	inform.clientAddress = Ipv4Address(192U, 168U, 1U, 0U);
+	inform.broadcast = false;
+	inform.hasSource = true;
+	inform.source = Ipv4Address(192U, 168U, 1U, 0U);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, inform));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 1U);
+
+	inform.clientAddress = Ipv4Address(192U, 168U, 1U, 77U);
+	inform.source = inform.clientAddress;
+	VHAL_CHECK(InjectClientMessage(link, inform));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 1U);
+}
+
+
+// A reply to a client with ciaddr goes to the client's hardware address, with SendToMac: at once, with no ARP request and no pending slot, and the IP
+// destination is ciaddr. Here the client's address is not in the ARP cache, since no ARP reply was ever received for it, and a renewal is acknowledged
+// in the same step, as the only frame sent, to the client's MAC address.
+static void TestRenewalOfUnknownAddressIsRepliedAtOnceWithoutArp() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+	const Ipv4Address bound(192U, 168U, 1U, 100U);
+
+	ClientMessage discover;
+	discover.type = typeDiscover;
+	discover.hardware = macA;
+	discover.broadcast = false;
+	VHAL_CHECK(InjectClientMessage(link, discover));
+	ServeStep(host, server);
+	VHAL_CHECK(IpDestinationOf(LastSent(link)) == bound);
+	VHAL_CHECK(DestinationOf(LastSent(link)) == macA);
+
+	ClientMessage request = discover;
+	request.type = typeRequest;
+	request.hasRequested = true;
+	request.requested = bound;
+	request.hasServer = true;
+	request.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, request));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+
+	ClientMessage renew;
+	renew.type = typeRequest;
+	renew.hardware = macA;
+	renew.clientAddress = bound;
+	renew.broadcast = false;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(InjectClientMessage(link, renew));
+	ServeStep(host, server);
+
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::span<const uint8> frame = LastSent(link);
+	VHAL_CHECK(frame[12] == 0x08U && frame[13] == 0x00U);
+	VHAL_CHECK_EQ(ReplyTypeOf(frame), typeAcknowledge);
+	VHAL_CHECK(DestinationOf(frame) == macA);
+	VHAL_CHECK(IpDestinationOf(frame) == bound);
+	VHAL_CHECK_EQ(UdpDestinationPortOf(frame), clientPort);
+	VHAL_CHECK(ReplyMessageOf(frame).clientAddress == bound);
+}
+
+
 int main() {
 	TestPoolMustBeHostAddresses();
 	TestStartRefusals();
@@ -1168,5 +1490,11 @@ int main() {
 	TestLongIdentifiersFallBackToHardwareAddress();
 	TestIdentifierOfTwentyFourBytesIsTheKey();
 	TestShortIdentifiersFallBackToHardwareAddress();
+	TestSourceMustBeUnspecifiedOrOnSubnet();
+	TestChaddrMustBeUnicast();
+	TestCiaddrIsZeroInDiscoverDeclineAndRequests();
+	TestSourceOfCiaddrMessagesIsTheirAddress();
+	TestInformAddressMustBeAHostAddress();
+	TestRenewalOfUnknownAddressIsRepliedAtOnceWithoutArp();
 	return VhalCheck::Finish("TestDhcpServer");
 }

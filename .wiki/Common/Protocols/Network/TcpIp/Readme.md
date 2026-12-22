@@ -773,13 +773,23 @@ inline void AddressingStep(ApplicationInterface& networkInterface, ApplicationCl
 | REQUEST with option 50 or with ciaddr (INIT-REBOOT, RENEWING, REBINDING) | ACK when the client's binding has that address, else NAK. An address off the server's subnet gets a NAK. A client with no binding gets no answer, unless the server is authoritative: then ACK for a free address and NAK for a taken one |
 | DECLINE with this server's identifier, from the client that holds the address as an offer or a lease | The address is held for 600 seconds, its lease, if any, ends, and the slot forgets its client, so the client gets another address at once. Any other DECLINE is ignored |
 | RELEASE with this server's identifier and the bound address in ciaddr | The lease ends. The binding stays, so the client gets the same address back |
-| INFORM | ACK to ciaddr with the parameters and no lease time, no renewal time, no rebinding time and no yiaddr. A ciaddr off the server's subnet gets no answer |
+| INFORM | ACK to ciaddr with the parameters and no lease time, no renewal time, no rebinding time and no yiaddr. A ciaddr that is not a host address of the server's subnet (the network address, the broadcast address, or an address off the subnet) gets no answer |
 
 A message is ignored when it has a relay address (giaddr), is not a BOOTREQUEST, has a hardware type other than Ethernet or a hardware length other than 6, or has no option 53. A message that is truncated, or that does not decode, is counted as malformed.
 
+**Who may send.** A message is served only when it passes the checks of its sender and addresses. A message that fails one is not answered, changes nothing, and is counted as ignored (`messagesIgnored`), and as received under its type:
+
+- The source address of the datagram is 0.0.0.0 or an address of the interface's subnet.
+- The hardware address (chaddr) is a unicast address: not zero, and without the group bit.
+- ciaddr is zero in a DISCOVER, in a DECLINE, in a REQUEST with a server identifier (SELECTING) and in a REQUEST with option 50 (INIT-REBOOT): RFC 2131 section 4.3.2 and Table 5.
+- In a REQUEST that carries ciaddr (RENEWING, REBINDING) and in an INFORM, the source is 0.0.0.0 or ciaddr. In a RELEASE the source is ciaddr: RFC 2131 Table 5 gives ciaddr as the client's address for these messages.
+- An INFORM is answered only when ciaddr is a host address of the subnet.
+
+The source checks are rules of this server, which RFC 2131 does not state: they keep a host of another network from making the server send to an address of its choice, or fill the ARP table of the interface.
+
 **Bindings.** A slot is one address of the pool. Its client is the client identifier (option 61) when it is 2 to 24 bytes, and otherwise the hardware address (RFC 2131 section 4.2). An identifier never equals a hardware address, even when the bytes match. A slot holds one of an offer, a lease or a decline, or nothing. A binding stays with its slot after its hold ends. A declined slot is unbound, so a client holds at most one slot at a time. The bindings are in RAM: after a restart the server has none. A server that is not authoritative must stay silent for an unknown client (RFC 2131 section 4.3.2), so another server on the wire can answer. With `DhcpServerSettings::authoritative` (off by default) the server answers such a request with ACK for a free address and NAK for a taken one. That departs from the MUST of RFC 2131 section 4.3.2 on purpose: it is for a link where this server is the only server, so that a PC gets its old address back after a restart of the device.
 
-**Destination of an answer.** As RFC 2131 section 4.1 gives it: a NAK goes to the broadcast address; a reply with ciaddr set goes to ciaddr; a client that set the broadcast flag gets the broadcast; otherwise the reply goes to the client's hardware address and to yiaddr, with no ARP. A message with a relay address (giaddr) is ignored, since the server serves its own link.
+**Destination of an answer.** As RFC 2131 section 4.1 gives it: a NAK goes to the broadcast address; a reply with ciaddr set goes to ciaddr; a client that set the broadcast flag gets the broadcast; otherwise the reply goes to the client's hardware address and to yiaddr. A reply to a client's hardware address is sent at once with `SendToMac`: no ARP request is sent and no pending slot is taken. This holds for a reply to ciaddr too, whose IP destination stays ciaddr, so a client whose address is not in the ARP cache is answered in the same step. A message with a relay address (giaddr) is ignored, since the server serves its own link.
 
 **Options.** An OFFER and an ACK of a lease carry 53, 54, 51 (the lease), 58 (T1, half the lease), 59 (T2, seven eighths of it), 1 (the subnet mask), 3 and 6 when they are set, and 61 as the client sent it (RFC 6842 section 3). An INFORM carries the same without the lease options. A NAK carries 53, 54 and 61 only (Table 3 of RFC 2131 section 4.3). Every reply is padded to 300 octets, the BOOTP minimum of RFC 1542 section 2.1. The padding is a practical choice of this server, not a rule of RFC 2131.
 
@@ -801,7 +811,7 @@ A message is ignored when it has a relay address (giaddr), is not a BOOTREQUEST,
 - Relay agents: a message with a giaddr is ignored, not answered.
 - The server is for one link and one subnet, and one pool. A second pool needs a second server on a second interface.
 
-The size of the server on `Udp(1)`, with `DhcpServer()` and without `Statistics()`, is in the `ConfigInterfaceDhcpServer` row of `size/`: 9516 bytes of text and 6148 of RAM on a Cortex-M4, and 10572 of text on a Cortex-M0+.
+The size of the server on `Udp(1)`, with `DhcpServer()` and without `Statistics()`, is in the `ConfigInterfaceDhcpServer` row of `size/`: 9648 bytes of text and 6148 of RAM on a Cortex-M4, and 10752 of text on a Cortex-M0+.
 
 ```cpp
 #include <Adapter/Utilities/NetworkTypes.h>
