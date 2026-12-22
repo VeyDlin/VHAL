@@ -26,7 +26,10 @@ vhal_declared(Test*.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
   TestDhcpClient.cpp
-  TestDhcpLease.cpp)
+  TestDhcpLease.cpp
+  TestDhcpServer.cpp
+  TestDhcpServerLeases.cpp
+  TestDhcpClientWithServer.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -43,6 +46,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DnsClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpMessage.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpServer.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -257,6 +261,34 @@ vhal_test(TestDhcpClient.cpp
 # expiry drops the address and restarts, a 30-second lease is raised to 60, an infinite lease never times out, Release sends DHCPRELEASE, and
 # the first exchange backs off with its jitter.
 vhal_test(TestDhcpLease.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DHCP server's message rules on a simulated wire: the pool's host-address checks and the start refusals, the OFFER padded to 300 bytes with its
+# options, the destination of each answer (broadcast, ciaddr, or the client's MAC address), the NAK with its own options, the echo of the client
+# identifier, the keys of the bindings, and the relayed, BOOTREPLY and truncated messages that are ignored.
+vhal_test(TestDhcpServer.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DHCP server's leases: the choice of an address, the 30-second offer hold, the renewal and its expiry, the infinite lease, a lease across the
+# wrap of the clock, sixty days of renewals, a restart with and without authority, the counters, and the server without Statistics().
+vhal_test(TestDhcpServerLeases.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DHCP client and server on the two ends of a simulated wire: the lease, the renewal at T1 and the release; a restart without authority that
+# loses the lease at expiry; and a restart with authority that renews it.
+vhal_test(TestDhcpClientWithServer.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
