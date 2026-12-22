@@ -33,8 +33,8 @@ public:
 
 
 public:
-	// Runs in the interrupt when the last transmission of a frame ends. The caller must not block in it. See "Changing a callback while
-	// its interrupt may run" in the wiki.
+	// Runs in the interrupt when the last transmission of a frame ends. When the reset cannot be queued after the bytes have already ended,
+	// it runs inside Transmit() instead. The caller must not block in it. See "Changing a callback while its interrupt may run" in the wiki.
 	Callback::Function<void()> onComplete;
 
 

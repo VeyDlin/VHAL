@@ -92,7 +92,7 @@ The driver reads the bytes while the frame runs, so the caller keeps the buffer 
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onComplete` | `Callback::Function<void()>` | Runs in the driver's interrupt after the last transmission of a frame ends (`components/esp_driver_rmt/include/driver/rmt_tx.h:20-27`). It must not block |
+| `onComplete` | `Callback::Function<void()>` | Runs in the driver's interrupt after the last transmission of a frame ends (`components/esp_driver_rmt/include/driver/rmt_tx.h:20-27`). When the reset cannot be queued after the bytes have already ended, it runs inside `Transmit()`. It must not block |
 
 `onComplete` is not called after `Deinitialization()`. The driver's callback is cleared before the channel is disabled.
 
