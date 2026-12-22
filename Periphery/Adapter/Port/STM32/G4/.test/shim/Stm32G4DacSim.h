@@ -39,9 +39,12 @@ struct DAC_TypeDef {
 };
 
 
-// The instance the port compares with in DmaRequestLine(). The tests use their own DAC_TypeDef objects for the channels.
+// The instances the port compares with in DmaRequestLine() and in the pair's channel check. The tests use their own DAC_TypeDef
+// objects for the channels. DAC2 is the single-channel instance: the pair must refuse it.
 inline DAC_TypeDef simDac1;
+inline DAC_TypeDef simDac2;
 #define DAC1 (&simDac1)
+#define DAC2 (&simDac2)
 
 #define DAC_CR_EN1                  (0x1U << 0)
 #define DAC_CR_TEN1                 (0x1U << 1)
@@ -49,6 +52,8 @@ inline DAC_TypeDef simDac1;
 #define DAC_CR_TSEL1_1              (0x2U << 2)
 #define DAC_CR_TSEL1_2              (0x4U << 2)
 #define DAC_CR_TSEL1_3              (0x8U << 2)
+#define DAC_CR_TSEL1                (0xFU << 2)
+#define DAC_CR_TSEL2                (0xFU << 18)
 #define DAC_CR_DMAEN1               (0x1U << 12)
 #define DAC_CR_DMAUDRIE1            (0x1U << 13)
 #define DAC_CR_EN2                  (0x1U << 16)
@@ -105,7 +110,14 @@ inline ErrorStatus LL_DAC_DeInit(const DAC_TypeDef *DACx) {
 	return SUCCESS;
 }
 
-inline ErrorStatus LL_DAC_Init(DAC_TypeDef *, uint32, const LL_DAC_InitTypeDef *) { return SUCCESS; }
+// The vendor LL_DAC_Init() writes the trigger selection of the channel it is given, and no other channel's field. The shim
+// keeps that: the trigger constants are the channel 1 codes, and channel 2 shifts them to its own TSEL2 field.
+inline ErrorStatus LL_DAC_Init(DAC_TypeDef *DACx, uint32 DAC_Channel, const LL_DAC_InitTypeDef *init) {
+	uint32 shift = DAC_Channel == LL_DAC_CHANNEL_2 ? 16U : 0U;
+	uint32 mask = DAC_CR_TSEL1 << shift;
+	DACx->CR = (DACx->CR & ~mask) | ((init->TriggerSource << shift) & mask);
+	return SUCCESS;
+}
 inline void LL_DAC_SetSignedFormat(DAC_TypeDef *, uint32, uint32) { }
 inline void LL_DAC_DisableDMADoubleDataMode(DAC_TypeDef *, uint32) { }
 

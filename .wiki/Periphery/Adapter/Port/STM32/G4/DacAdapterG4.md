@@ -2,6 +2,8 @@
 
 The [DAC adapter](../../../DacAdapter.md) on the STM32G4 DAC channels. The adapter is `DacAdapter<DAC_TypeDef, ADma>`, so the DMA is the `DmaAdapterG4` attached with `SetDma()`.
 
+Both channels of one DAC instance, written as one unit with one DMA, are the [DacPairAdapter](../../../DacPairAdapter.md) (`DacPairAdapterG4`). A `DacAdapterG4` on the same instance must not run while a pair is initialized; the reasons are on that page.
+
 Header: `#include <Adapter/Port/STM32/G4/DacAdapterG4.h>`
 
 Alias: `ADac`. The constructor takes the DAC instance and the channel: `ADac dac1ch1 = { DAC1, 1 };`.
