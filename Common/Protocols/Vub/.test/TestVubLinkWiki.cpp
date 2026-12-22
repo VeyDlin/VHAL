@@ -230,6 +230,35 @@ void RouterI2cLoop() {
 }
 
 
+// --- Link/I2cMasterLink: a driver's calls inside a hold on the bus ---
+
+// A driver's blocking calls run inside a hold on the bus. The links start nothing on the port while the hold is kept.
+template<typename Calls>
+bool RunWithHold(Vub::I2cMasterBus<FakeI2cMasterPort>& bus, Calls&& calls) {
+	if (Vub::I2cMasterBus<FakeI2cMasterPort>::HoldGuard hold = bus.Hold(20U); hold) {
+		calls();
+		return true;
+	}
+
+	return false;
+}
+
+
+// The hold example runs on a bus of its own, which is free, so the hold is taken at once and the calls run.
+void TestWikiI2cHoldSnippet() {
+	FakeI2cBus holdBus;
+	FakeI2cMasterPort holdPort(holdBus);
+	Vub::I2cMasterBus<FakeI2cMasterPort> holdMasterBus(holdPort);
+	bool ran = false;
+	bool held = RunWithHold(holdMasterBus, [&ran]() {
+		ran = true;
+	});
+	SIM_EXPECT(held);
+	SIM_EXPECT(ran);
+	SIM_EXPECT(!holdMasterBus.Busy());
+}
+
+
 // The snippets are built and linked. Before the device is configured, each link is down or busy, and the UART port has its
 // continuous receive running, which the console's receiver started.
 void TestWikiSnippetsCompileAndStartDown() {
@@ -254,5 +283,6 @@ void TestWikiI2cSnippetsStartDown() {
 int main() {
 	TestWikiSnippetsCompileAndStartDown();
 	TestWikiI2cSnippetsStartDown();
+	TestWikiI2cHoldSnippet();
 	return SimTest::Finish("TestVubLinkWiki");
 }

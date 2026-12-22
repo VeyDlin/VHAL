@@ -32,13 +32,60 @@ A master port has one `onComplete` and one `onError` callback, so one `I2cMaster
 time for all the links on it. Each slave address gets its own link, and the links share the bus:
 
 - The bus is made once, on the port. Its constructor installs the port's callbacks, and its destructor clears them.
-- While the bus lives, no other code uses the port's asynchronous calls. The blocking calls of other users return busy while a link's
-  transfer runs.
+- While the bus lives, no other code uses the port's asynchronous calls. A blocking call of another user returns busy at once while a
+  link's transfer runs on the ESP32 (`Periphery/Adapter/Port/ESP32/Common/I2cAdapterESP.h:214`) and on the STM32 G4
+  (`Periphery/Adapter/Port/STM32/G4/I2cAdapterG4.h:795-797`). On the STM32 F4 it first waits while the port's BUSY flag is set, up to the
+  adapter's timeout (1000 ms by default, `Periphery/Adapter/I2cAdapter.h:46`), and then returns busy
+  (`Periphery/Adapter/Port/STM32/F4/I2cAdapterF4.h:510`, `:1269-1277`). A driver that makes blocking calls takes a hold first, see
+  [Other chips on the bus](#other-chips-on-the-bus).
 - A start claims the bus for its owner before the port's call. While the claim is held, every other start returns busy, and the link
   tries again at its next step. This counts nothing as a failure.
 - A link is destroyed before its bus. The bus must outlive the transfers it started, since its destructor clears the port's callbacks.
 
 The names of the bus's start calls and of its stuck state are in the header.
+
+## Other chips on the bus
+
+A driver for another chip on the same port takes a hold on the bus, and makes its blocking calls while the hold is kept:
+
+```cpp
+// A driver's blocking calls run inside a hold on the bus. The links start nothing on the port while the hold is kept.
+template<typename Calls>
+bool RunWithHold(Vub::I2cMasterBus<FakeI2cMasterPort>& bus, Calls&& calls) {
+	if (Vub::I2cMasterBus<FakeI2cMasterPort>::HoldGuard hold = bus.Hold(20U); hold) {
+		calls();
+		return true;
+	}
+
+	return false;
+}
+```
+
+`Hold(timeoutMs)` returns a `HoldGuard`. It is empty when the bus stays busy for `timeoutMs`, when the bus is stuck, and when it is called
+in an interrupt. Keep the guard in a named variable, as the example does: a temporary in an `if` condition ends before the body, and the
+conversion of an unnamed guard does not compile.
+
+The rules of a hold:
+
+- While a hold is kept, every start of a link returns busy, and a refused start counts nothing. The end of a transfer that ran before the
+  hold does not end the hold; only the guard does.
+- A waiting hold blocks new starts, so a link that starts again at once after an end does not keep the hold waiting.
+- The wait yields to other tasks, so the running transfer can end while the hold waits. The wait is never run in an interrupt.
+- Holds do not nest. A second hold from the same task finds the bus held, and returns empty after its own timeout.
+- The guard must not outlive the bus. Do not reset the port (`Deinitialization()` or `SetParameters()`) while a hold is kept.
+- A hold taken from the task that polls the links stops their deadlines for its wait, since the deadlines run only in `Poll` and `Send`.
+- A hold does not prove that the port is idle. On the STM32 G4, a bus error, an overrun or an arbitration loss ends a transfer with no STOP
+  (`Periphery/Adapter/Port/STM32/G4/I2cAdapterG4.h:1126-1135`), so the port can still report busy after the hold. A blocking call then
+  waits the adapter's timeout and returns busy (`I2cAdapterG4.h:800-803`). Check the result of each blocking call. This is not verified
+  on hardware.
+
+How long a hold may be: the links wait while a hold is kept, and a start refused as busy counts nothing
+(`Common/Protocols/Vub/Link/I2cMasterLink.h:466-487`). The timers of the layers above keep running while the connection is up, and
+nothing is sent or timed while it is down ([Vub::Reliable](../Layer/Reliable) resends a packet when its `TimeoutMs` passes, 200 ms by
+default, `.wiki/Common/Protocols/Vub/Layer/Reliable.md:256-258`, `:351`). A hold therefore counts toward that wait. Keep a hold to a few
+I2C transactions. A driver that polls a flag with delays can wait long inside one call: the BQ27441 `WaitForFlag` makes up to 119 delays
+of 10 ms (`Common/Drivers/Battery/BQ27441G1/BQ27441.h:13-16`, `:227-241`), so such a driver takes a hold for each transaction, not for its
+whole poll loop. The effect of a hold on the session timeouts of the layers above is not verified.
 
 ## Settings
 
@@ -243,4 +290,7 @@ that slave's address.
 ## Tests
 
 `TestVubI2cMasterLink.cpp` runs the link over `FakeI2cMasterPort`, and `TestVubI2cMasterBus.cpp` runs the bus with two links on one port.
+The hold tests are the `TestHold*` functions in `TestVubI2cMasterBus.cpp`, with `TestWaitingHoldBlocksNewStarts`, `TestTimedOutHoldUnblocksStarts`,
+`TestLateEndKeepsTheHold`, `TestBusBecomesStuckWhileAHoldWaits`, `TestSecondHold` and `TestGuardMoves`. `TestVubLinkWiki.cpp` compiles the
+hold example of [Other chips on the bus](#other-chips-on-the-bus).
 `TestVubI2cLinkChain.cpp` runs a master stack and a slave stack over the fake bus, and a router with two slaves on one bus.

@@ -109,6 +109,10 @@ inline bool System::IsInterrupt() {
 }
 
 
+// The RTOS delay hook. DelayMs above does not call it, so a wait in these tests polls, as it does with no hook.
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+
+
 inline void System::Abort(const char* message, const char* file, uint32 line) {
 	std::fprintf(stderr, "sim abort: %s (%s:%" PRIu32 ")\n", message != nullptr ? message : "no message", file != nullptr ? file : "?", line);
 	std::abort();
