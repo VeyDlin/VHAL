@@ -163,7 +163,7 @@ A firmware upload streams its body into a writer, and answers after the last byt
 #include <span>
 #include <string_view>
 
-// The writer of the image. Its bytes go in order. The object is static, so the callbacks reach it through pointers.
+// The writer of the image. Its bytes go in order. The object has static storage, and the callbacks use it by name.
 class ImageWriter {
 public:
     void Write(std::span<const uint8> piece) {
@@ -261,6 +261,8 @@ void SelfTestHandler(HttpExchange& exchange) {
 
 Reads never wait: each connection is polled with I/O timeout 0. Timeouts are checked once per `Process()` call, so they are as exact as the call rate of the loop. `SetTimeouts()` affects later checks. The listener's accept timeout is set to 0 by the constructor.
 
+A 408 for a request body needs `RespondLater`. A handler without it writes its response before the body arrives, so when the request timeout passes during the body, the server closes the connection and writes nothing more.
+
 The response deadline bounds the writes of a handler's response. The deadline is set when the handler starts. A write with no time left fails with timeout, and the connection closes. So one client that does not read holds `Process()` for at most the response deadline, plus one send. Then the connection closes, and its slot is free for the next client. The server never waits longer than that for one client's handler response.
 
 Other fixed sizes: a read takes at most 128 bytes per step, and a connection's request line and header line each hold `LineBytes` bytes.
@@ -313,7 +315,7 @@ A WebSocket endpoint is one route of this server: `WebSocketUpgrade<Server>` wit
 
 Each `Process()` call also uses a 128-byte read buffer on the stack.
 
-Each slot's `HttpExchange` also holds the deferred answer: the step, the abandoned callback and the wait limit. They cost the same whether or not a handler uses `RespondLater`. On Cortex-M4 the probe below shows 24 bytes of `bss` per slot.
+With `RespondLater` support, a slot grows by 24 bytes of `bss` in total on Cortex-M4, measured by the probe below. The growth is the deferred answer in the slot's `HttpExchange` (the step, the abandoned callback and the wait limit) and the wait state of the connection. The growth is paid whether or not a handler uses `RespondLater`.
 
 ### Measured size
 

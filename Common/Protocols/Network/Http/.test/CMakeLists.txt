@@ -2,7 +2,7 @@
 # TestHttpIntegration runs the client over TCP against http_server.py, which the test starts itself; it prints VHAL_SKIP: when
 # Python 3 is missing. Its socket is the host port, which needs ws2_32 on Windows.
 
-vhal_declared(Test*.cpp TestHttpUnit.cpp TestSse.cpp TestHttpIntegration.cpp TestHttpParser.cpp TestHttpRoutes.cpp TestHttpExchange.cpp TestHttpServer.cpp TestWebSocketRoute.cpp)
+vhal_declared(Test*.cpp TestHttpUnit.cpp TestSse.cpp TestHttpIntegration.cpp TestHttpParser.cpp TestHttpRoutes.cpp TestHttpExchange.cpp TestHttpServer.cpp TestHttpWikiExamples.cpp TestWebSocketRoute.cpp)
 
 vhal_test(TestHttpUnit.cpp
   INCLUDES
@@ -47,6 +47,12 @@ vhal_test(TestHttpServer.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
   LIBS "$<$<PLATFORM_ID:Windows>:ws2_32>")
+
+vhal_test(TestHttpWikiExamples.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
 
 set_tests_properties("${VHAL_MODULE_LABEL}.TestHttpIntegration" PROPERTIES SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
 

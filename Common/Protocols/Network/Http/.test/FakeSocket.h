@@ -1,10 +1,12 @@
 #pragma once
 #include <Adapter/SocketAdapter.h>
+#include <Adapter/SocketListenerAdapter.h>
 #include <Utilities/Result/Result.h>
 #include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
+
 
 
 // Scripted SocketAdapter. Reads return the bytes of one slice at a time, so each slice behaves like one packet.
@@ -28,6 +30,8 @@ public:
 	std::vector<uint32> readTimeouts;
 	// The I/O timeout that each write ran with, in order. A write that is refused before it reaches the socket adds nothing.
 	std::vector<uint32> writeTimeouts;
+	// What every write returns. A value other than ok refuses the write, and the write adds nothing.
+	ResultStatus writeStatus = ResultStatus::ok;
 
 private:
 	uint32 ioTimeoutMs = 10000;
@@ -64,6 +68,10 @@ public:
 
 
 	ResultStatus WriteByteArray(const uint8 *buffer, uint32 size) override {
+		if (writeStatus != ResultStatus::ok) {
+			return writeStatus;
+		}
+
 		writeTimeouts.push_back(ioTimeoutMs);
 		written.append(reinterpret_cast<const char *>(buffer), size);
 		return ResultStatus::ok;
@@ -103,6 +111,41 @@ public:
 		std::memcpy(buffer, slice.data() + offsetInSlice, count);
 		offsetInSlice += count;
 		return count;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		return ResultStatus::ok;
+	}
+};
+
+
+// A listener that hands out one scripted connection. The test fills the slices of its socket and sets pending.
+class FakeListener : public SocketListenerAdapter {
+public:
+	FakeSocket socket;
+	bool pending = false;
+
+
+	Result<SocketAdapter *> Accept() override {
+		if (!pending) {
+			return ResultStatus::timeout;
+		}
+
+		pending = false;
+		socket.Open("fake", 0U);
+		return static_cast<SocketAdapter *>(&socket);
+	}
+
+
+	Result<uint16> GetLocalPort() override {
+		return static_cast<uint16>(0U);
+	}
+
+
+	ResultStatus Close() override {
+		return ResultStatus::ok;
 	}
 
 

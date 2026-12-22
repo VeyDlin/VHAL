@@ -764,7 +764,7 @@ void NoopLaterStep(HttpExchange& exchange) {
 
 // RespondLater is refused after Begin, after a header block, after TakeOver, when it is called twice, and for an empty step. A refused
 // call writes nothing and leaves the exchange without a deferred answer. Once it is accepted, a write of the handler is refused too.
-void TestLaterRefusals() {
+void ExchangeLaterRefusals() {
 	FakeSocket afterBegin;
 	HttpExchange beginExchange = MakeGet(afterBegin);
 	VHAL_CHECK(beginExchange.Begin(200U) == ResultStatus::ok);
@@ -854,7 +854,7 @@ int main() {
 		{ "http-exchange-response-complete-refused-take-over", ExchangeResponseCompleteRefusedTakeOver },
 		{ "http-exchange-response-complete-head-has-no-body", ExchangeResponseCompleteHeadHasNoBody },
 		{ "http-exchange-response-complete-respond", ExchangeResponseCompleteRespond },
-		{ "http-exchange-later-refusals", TestLaterRefusals },
+		{ "http-exchange-later-refusals", ExchangeLaterRefusals },
 	};
 
 	for (const TestCase &testCase : cases) {
