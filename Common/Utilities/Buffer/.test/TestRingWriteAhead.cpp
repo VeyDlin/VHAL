@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <vector>
 
 // Host tests of writing ahead: WriteAhead copies elements beyond the held ones and counts nothing, and PublishAhead counts them. The
 // checks run on a fixed locked ring, a fixed callerLocked ring and a run-time ring of the same capacity, which must agree.
@@ -99,7 +100,8 @@ void CheckPublishInTwoParts(RingType& ring) {
 }
 
 
-// The write is at the held end; popping an older element moves the held end's slot, but the place written ahead stays where it is.
+// The write is at the held end. Popping an older element moves the oldest slot, not the held end, so the places written ahead stay where
+// they are and PublishAhead counts them after the pop.
 template <typename RingType>
 void CheckPopBetweenWriteAndPublish(RingType& ring) {
 	for (uint8 index = 1; index <= 3; index++) {
@@ -175,6 +177,61 @@ void TestPopBetweenWriteAndPublish() {
 }
 
 
+// The memory of the largest run-time ring: 65535 elements.
+std::array<uint8, 65535> maximumMemory = {};
+
+
+// A run-time ring of 65535 elements. The held end is at slot 60000 and the read slot at 59990, so the written places run up to the end of
+// the storage and wrap to slot 0; the 16-bit places of WriteAhead and PublishAhead must not overflow at that size.
+void TestWriteAheadAtMaximumCapacity() {
+	constexpr uint32 maximum = 65535U;
+	constexpr uint32 held = 60000U;
+	constexpr uint32 dropped = 59990U;
+	constexpr uint32 written = 10000U;
+
+	RuntimeRing ring{std::span<uint8>(maximumMemory)};
+	VHAL_CHECK(ring.Ready());
+	VHAL_CHECK_EQ(ring.MaxSize(), maximum);
+
+	std::vector<uint8> input(held);
+	for (std::size_t index = 0; index < input.size(); index++) {
+		input[index] = static_cast<uint8>(index % 251U);
+	}
+	VHAL_CHECK_EQ(ring.Push(std::span<const uint8>(input)), held);
+	VHAL_CHECK_EQ(ring.Drop(dropped), dropped);
+	VHAL_CHECK_EQ(ring.Size(), 10);
+
+	std::vector<uint8> later(written);
+	for (std::size_t index = 0; index < later.size(); index++) {
+		later[index] = static_cast<uint8>(index % 239U);
+	}
+	VHAL_CHECK_EQ(ring.WriteAhead(0, std::span<const uint8>(later)), written);
+	VHAL_CHECK_EQ(ring.Size(), 10);
+	VHAL_CHECK_EQ(ring.PublishAhead(written), written);
+	VHAL_CHECK_EQ(ring.Size(), 10U + written);
+
+	uint8 value = 0;
+	for (std::size_t index = dropped; index < held; index++) {
+		VHAL_CHECK(ring.TryPop(value));
+		VHAL_CHECK_EQ(value, input[index]);
+	}
+	for (std::size_t index = 0; index < later.size(); index++) {
+		VHAL_CHECK(ring.TryPop(value));
+		VHAL_CHECK_EQ(value, later[index]);
+	}
+	VHAL_CHECK(!ring.TryPop(value));
+	VHAL_CHECK(ring.IsEmpty());
+
+	// Empty again: a write of the whole capacity fills the ring, and a write into the full ring places nothing.
+	std::vector<uint8> full(maximum, 0x5AU);
+	VHAL_CHECK_EQ(ring.WriteAhead(0, std::span<const uint8>(full)), maximum);
+	VHAL_CHECK_EQ(ring.PublishAhead(maximum), maximum);
+	VHAL_CHECK(ring.IsFull());
+	VHAL_CHECK_EQ(ring.WriteAhead(0, std::span<const uint8>(full)), 0);
+	VHAL_CHECK_EQ(ring.PublishAhead(1), 0);
+}
+
+
 }
 
 
@@ -183,6 +240,7 @@ int main() {
 	TestWriteAheadPastTheFreeSpace();
 	TestPublishInTwoParts();
 	TestPopBetweenWriteAndPublish();
+	TestWriteAheadAtMaximumCapacity();
 
 	return VhalCheck::Finish("TestRingWriteAhead");
 }

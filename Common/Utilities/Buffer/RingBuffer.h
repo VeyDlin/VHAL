@@ -57,9 +57,10 @@ template <
 	RingAccess Access = RingAccess::locked,
 	RingMarks Marks = RingMarks::none>
 class RingBuffer {
+	// 0 is CapacityFromSpan, so a ring of size 0 with another policy than Memory::External is the run-time form, which is refused here.
 	static_assert(
 		BufferSize != CapacityFromSpan || std::is_same_v<Policy, Memory::External>,
-		"the run-time capacity form takes Memory::External");
+		"RingBuffer with size 0 is forbidden: 0 is CapacityFromSpan, the run-time capacity form, which takes Memory::External");
 	static_assert(
 		BufferSize != CapacityFromSpan || Access == RingAccess::locked || Access == RingAccess::callerLocked,
 		"the run-time capacity form is offered in the locked and callerLocked modes only");
@@ -407,6 +408,10 @@ public:
 	// free space, and fewer than elements.size() when the free space ends first. The places are not defined until PublishAhead counts them,
 	// so a caller writes the places it needs and publishes them in order. A copy may wrap the end of the storage. Popping held elements does
 	// not move the written places: they are counted from the held end, which stays where the publish starts.
+	//
+	// The caller is the only producer from the first WriteAhead until its PublishAhead, and does not call Clear or Rebind in between. The
+	// locked modes take a critical section per call, not across the two, so a Push or a Clear in between moves the held end, and the
+	// places written ahead then lie at another offset. Pops in between are allowed.
 	uint16 WriteAhead(uint16 offset, std::span<const ElementType> elements)
 		requires(Access != RingAccess::singleWriter && !isOverwrite && std::is_trivially_copyable_v<ElementType>) {
 		if (!Ready()) {
@@ -549,8 +554,10 @@ public:
 	}
 
 
+	// A run-time ring that is not ready holds nothing and has no capacity: it is empty and not full, and it refuses every write. A caller
+	// that pushes until IsFull() checks Ready() first.
 	bool IsFull() const requires(!isOverwrite) {
-		return Size() == Capacity();
+		return Capacity() > 0 && Size() == Capacity();
 	}
 
 

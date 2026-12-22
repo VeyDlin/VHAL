@@ -199,7 +199,7 @@ ring.Rebind(std::span<uint8>(larger)); // ok while the ring holds no elements an
 // ring.MaxSize() is 200
 ```
 
-- The ring is ready when its span holds 1 to 65535 elements. A ring that is not ready refuses its writes and holds no elements.
+- The ring is ready when its span holds 1 to 65535 elements. A ring that is not ready refuses its writes, holds no elements, and reports `IsEmpty()` true and `IsFull()` false.
 - `Rebind` gives the ring a new span. It returns `ResultStatus::busy` while the ring holds elements or marked reads, and `ResultStatus::invalidParameter` for a span above 65535 elements; a refused call leaves the ring as it was. An empty span is allowed and leaves the ring not ready. On `ok` the read index starts at 0.
 - The form is refused at compile time with any other policy than `Memory::External`, and in the `singleWriter` and `singleWriterOverwrite` modes.
 - Every other member behaves as for a fixed ring of the same capacity. A copy or a move of the ring behaves as for `Memory::External`.
@@ -220,7 +220,8 @@ ring.PublishAhead(5);                                 // returns 5: the ring hol
 
 - `WriteAhead` returns 0 when `offset` is at or past the free space, and fewer than `elements.size()` when the free space ends first.
 - `PublishAhead` counts at most the free space and returns the count. The places that were not written are undefined, so the caller publishes only the places it wrote, in order from the held end.
-- A pop between a write and its publish does not move the written places: they are counted from the held end, which the pop moves with the elements.
+- A pop between a write and its publish does not move the written places: a pop moves the oldest element, so the held end stays where it is and the places are counted from there.
+- The caller is the only producer from its first `WriteAhead` until its `PublishAhead`, and it does not call `Clear` or `Rebind` in between. A locked ring takes a critical section per call, not across the two, so a `Push` in between moves the held end, and the places written ahead then lie at another offset.
 - Offered in the `locked` and `callerLocked` modes, for trivially copyable elements. The form is refused in the `singleWriter` and `singleWriterOverwrite` modes.
 
 ### Access Modes
@@ -323,6 +324,8 @@ The multi-core form adds two barrier instructions of 4 bytes each to each operat
 | `Newest(index)` | not offered | not offered | consumer only | not offered |
 | `Front()` and `Peek(index)`, returning mutable pointers | the caller holds the section | not offered | not offered | caller serializes |
 | `Emplace(fill)` | any context | not offered | not offered | caller serializes |
+| `Rebind(span)` | run-time form only, while it holds no elements | not offered | not offered | run-time form only, while it holds no elements |
+| `WriteAhead(offset, elements)`, `PublishAhead(count)` | producer; the caller makes no `Push`, `Clear` or `Rebind` between the two | not offered | not offered | caller serializes |
 | `Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`, `MaxSize` | any context | a snapshot of both indexes | `MaxSize` only: the mode keeps no count, and its capacity may pass 65535 | caller serializes |
 | `Clear` | any context | not offered: a compile error that names `Drop` | not offered: a compile error that names the mode | caller serializes |
 

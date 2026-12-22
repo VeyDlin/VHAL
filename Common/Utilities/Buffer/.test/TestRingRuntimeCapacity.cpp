@@ -144,6 +144,8 @@ void TestNotReady() {
 	RuntimeRing empty{std::span<uint8>()};
 	VHAL_CHECK(!empty.Ready());
 	VHAL_CHECK_EQ(empty.MaxSize(), 0);
+	VHAL_CHECK(!empty.IsFull());
+	VHAL_CHECK(empty.IsEmpty());
 
 	std::array<uint8, 3> input = {1, 2, 3};
 	std::array<uint8, 3> out = {};
@@ -162,6 +164,23 @@ void TestNotReady() {
 	VHAL_CHECK(!tooLarge.Ready());
 	VHAL_CHECK_EQ(tooLarge.Push(uint8{1}), ResultStatus::notReady);
 	VHAL_CHECK_EQ(tooLarge.Size(), 0);
+}
+
+
+// A copy of a run-time ring shares its memory with the source, as a copy of a Memory::External ring does, and keeps its own indexes: the
+// elements a copy pushes land in the memory the source reads, and the source's size does not change.
+void TestCopySharesTheMemory() {
+	std::array<uint8, 4> memory = {};
+	RuntimeRing source{std::span<uint8>(memory)};
+	VHAL_CHECK_EQ(source.Push(uint8{1}), ResultStatus::ok);
+
+	RuntimeRing copy = source;
+	VHAL_CHECK_EQ(copy.Size(), 1);
+	VHAL_CHECK_EQ(copy.Push(uint8{2}), ResultStatus::ok);
+	VHAL_CHECK_EQ(memory[1], 2);
+	VHAL_CHECK_EQ(copy.Size(), 2);
+	VHAL_CHECK_EQ(source.Size(), 1);
+	VHAL_CHECK_EQ(source.MaxSize(), 4);
 }
 
 
@@ -254,6 +273,7 @@ int main() {
 	TestCapacityOneAndMaximum();
 	TestRebind();
 	TestNotReady();
+	TestCopySharesTheMemory();
 	TestSameBehaviourAsFixed();
 
 	return VhalCheck::Finish("TestRingRuntimeCapacity");
