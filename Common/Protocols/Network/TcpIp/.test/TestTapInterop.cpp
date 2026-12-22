@@ -48,6 +48,7 @@ inline constexpr Ipv4Address ourAddress(10, 200, 0, 2);
 inline constexpr Ipv4Address kernelAddress(10, 200, 0, 1);
 inline constexpr Ipv4Address netmask24(255, 255, 255, 0);
 inline constexpr uint16 ourPort = 6001U;
+inline constexpr Endpoint ourEndpoint{ ourAddress, ourPort };
 inline constexpr uint16 kernelPort = 5001U;
 inline constexpr uint16 closedPort = 7001U;
 inline constexpr std::size_t maximumPayload = 1472U;
@@ -123,13 +124,26 @@ inline bool SameBytes(std::span<const uint8> first, std::span<const uint8> secon
 }
 
 
-// Receives one datagram on the kernel socket, polling the stack while it waits. The length, or -1 at the time-out.
-inline ssize_t ReceiveOnKernel(int kernel, std::span<uint8> buffer, TapInterface& stack) {
+// The endpoint of a socket address, with the address taken as the bytes of the network.
+inline Endpoint FromSockaddr(const sockaddr_in& address) {
+	Endpoint result{};
+	std::memcpy(result.address.bytes, &address.sin_addr, Ipv4Address::size);
+	result.port = ntohs(address.sin_port);
+	return result;
+}
+
+
+// Receives one datagram on the kernel socket, polling the stack while it waits. The length, or -1 at the time-out. The sender is written to
+// from, so the caller can check that the stack sent from its own endpoint.
+inline ssize_t ReceiveOnKernel(int kernel, std::span<uint8> buffer, TapInterface& stack, Endpoint& from) {
 	uint32 start = MonotonicMs();
 	while (!Expired(start, waitLimitMs)) {
 		stack.Poll();
-		ssize_t received = recv(kernel, buffer.data(), buffer.size(), 0);
+		sockaddr_in sender{};
+		socklen_t senderLength = sizeof(sender);
+		ssize_t received = recvfrom(kernel, buffer.data(), buffer.size(), 0, reinterpret_cast<sockaddr*>(&sender), &senderLength);
 		if (received >= 0) {
+			from = FromSockaddr(sender);
 			return received;
 		}
 
@@ -236,8 +250,10 @@ inline void UdpEchoBothWays(TapInterface& stack) {
 		VHAL_CHECK_EQ(stack.SendTo(ours, kernelEndpoint, outgoingBytes), ResultStatus::ok);
 
 		std::array<uint8, maximumPayload> inbound{};
-		ssize_t fromStack = ReceiveOnKernel(kernel, inbound, stack);
+		Endpoint stackSender{};
+		ssize_t fromStack = ReceiveOnKernel(kernel, inbound, stack, stackSender);
 		VHAL_CHECK_EQ(fromStack, static_cast<ssize_t>(size));
+		VHAL_CHECK(stackSender == ourEndpoint);
 		VHAL_CHECK(fromStack == static_cast<ssize_t>(size) && SameBytes(std::span<const uint8>(inbound.data(), size), outgoingBytes));
 		if (fromStack != static_cast<ssize_t>(size)) {
 			break;
@@ -273,7 +289,9 @@ inline void UdpEchoBothWays(TapInterface& stack) {
 
 		VHAL_CHECK_EQ(stack.SendTo(ours, kernelEndpoint, std::span<const uint8>(inbound.data(), size)), ResultStatus::ok);
 		std::array<uint8, maximumPayload> returned{};
-		ssize_t fromKernel = ReceiveOnKernel(kernel, returned, stack);
+		Endpoint returnedSender{};
+		ssize_t fromKernel = ReceiveOnKernel(kernel, returned, stack, returnedSender);
+		VHAL_CHECK(returnedSender == ourEndpoint);
 		VHAL_CHECK(fromKernel == static_cast<ssize_t>(size) && SameBytes(std::span<const uint8>(returned.data(), size), outgoingBytes));
 	}
 
