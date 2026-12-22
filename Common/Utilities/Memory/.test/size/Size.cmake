@@ -1,4 +1,4 @@
-# Measures what Vector and String cost on a Cortex-M0+ and a Cortex-M4, in bytes of text and of RAM, at -Os. Each cost is a program
+# Measures what Vector, String and the pool allocator cost on a Cortex-M0+ and a Cortex-M4, in bytes of text and of RAM, at -Os. Each cost is a program
 # minus the baseline of the same CPU, which makes the same call with no container. RAM is data plus bss.
 #
 # The script prints a markdown table, then the toolchain. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent or
@@ -68,7 +68,8 @@ foreach(cpu IN LISTS memorySizeCpus)
     "stringInside|String<8>, Inside|${vhalSizeDir}/SizeStringInside.cpp"
     "stringAdapter|String<8, FromHeap<>>|${vhalSizeDir}/SizeStringAdapter.cpp"
     "stringDirect|String<8, FromHeap<Heap<>>>|${vhalSizeDir}/SizeStringDirect.cpp"
-    "stringExternal|String<8, External>|${vhalSizeDir}/SizeStringExternal.cpp")
+    "stringExternal|String<8, External>|${vhalSizeDir}/SizeStringExternal.cpp"
+    "poolAdapter|PoolAllocator<32, 2>, IAllocator|${vhalSizeDir}/SizePoolAdapter.cpp")
 
   foreach(row IN LISTS rows)
     string(REPLACE "|" ";" rowParts "${row}")

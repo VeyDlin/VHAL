@@ -7,9 +7,10 @@ Heap, handles and the containers that keep their data in a heap block. Namespace
 | `Memory/Heap.h` | `Heap`, the defragmentation, lock and out-of-memory policies, pinned blocks |
 | `Memory/Handle.h` | `Handle` and the entry table slot `Entry` |
 | `Memory/IAllocator.h` | `IAllocator` and `AllocatorOf` (the virtual view of a heap) |
+| `Memory/IPinnedAllocator.h` | `IPinnedAllocator` and `PinnedAllocatorOf` (the virtual view of the pinned blocks of a heap) |
 | `Memory/Storage.h` | the storage policies `Inside`, `FromHeap`, `PinnedFromHeap` and `External` |
 | `Memory/Vector.h`, `String.h` | the containers, in the storage a policy names |
-| `Memory/PoolAllocator.h`, `SharedPtr.h` | a pool and a shared object, each with an explicit allocator |
+| `Memory/PoolAllocator.h`, `SharedPtr.h` | a pool and a shared object, each with an explicit allocator; a pool may have pinned blocks |
 
 ## Heap
 
@@ -100,6 +101,38 @@ Rules:
 Placement rule: a pinned block is placed by the same first fit as a movable block. A pinned block is not placed at an end of the arena (measurements below).
 
 A program that calls only `Allocate`, `Deallocate` and `Reallocate` carries none of the aligned and pinned code. The default path and the pinned path are separate instantiations, and the pinned one exists only in a program that calls `AllocatePinned` or `AllocatePinnedHandle`.
+
+## Pinned allocator
+
+`IPinnedAllocator` is the virtual view of pinned blocks, as `IAllocator` is the view of handle blocks. `IAllocator` does not change, so a program that uses only `IAllocator` has no pinned code. A caller that needs pinned blocks takes an `IPinnedAllocator&`, and an allocator without pinned blocks is a compile error when it is given one.
+
+```cpp
+#include <Utilities/Memory/Heap.h>
+#include <Utilities/Memory/IPinnedAllocator.h>
+#include <Utilities/Memory/PoolAllocator.h>
+#include <cstdint>
+
+uint8_t arena[512];
+Memory::Heap<> heap{arena, sizeof(arena)};
+Memory::PinnedAllocatorOf<Memory::Heap<>> heapPinned(heap);   // a heap as IPinnedAllocator
+
+Memory::PoolAllocator<32, 4, true> pool;                      // a pool with pinned blocks
+Memory::IPinnedAllocator& pinned = pool;
+
+void UsePinned() {
+	void* dma = pinned.AllocatePinned(32, 8);                 // nullptr when no block fits
+	pinned.ReleasePinned(dma);
+	void* fromHeap = heapPinned.AllocatePinned(64, 16);
+	heapPinned.ReleasePinned(fromHeap);
+}
+```
+
+Rules:
+- `PinnedAllocatorOf<HeapType>` forwards to `HeapType::AllocatePinned()` and `ReleasePinned()`, so the heap's rules above apply. The heap must outlive the adapter.
+- `PoolAllocator<BlockSize, BlockCount, true>` derives from `IPinnedAllocator`. A pinned block comes from the pool's free list, so the pool's blocks are shared between the handle path and the pinned path. A pinned block is not handed out by `Allocate` until it is released.
+- A pool block has the alignment of a pointer. `AllocatePinned()` takes the first free block whose address has the requested alignment, and returns `nullptr` when no free block has it. The alignment must be a power of two.
+- `ReleasePinned()` ignores `nullptr`, a pointer inside a block, a pointer outside the pool, a block of the handle path, and a block that is already free.
+- `PoolAllocator<BlockSize, BlockCount>` (the default `false`) has no pinned functions and no pinned flags. Its size is in the `PoolAllocator<32, 2>, IAllocator` row of `.test/size/Size.cmake`: 408 bytes of text and 120 bytes of RAM on a Cortex-M0+, and 404 and 120 on a Cortex-M4, at `-Os`.
 
 ## Interrupts
 
