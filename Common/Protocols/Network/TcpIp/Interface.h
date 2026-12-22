@@ -467,10 +467,11 @@ protected:
 	}
 
 
-	// The DHCP server's hooks, built with DhcpServer() and used by the server only (a friend). MarkDhcpServer lets the socket take a datagram from
-	// 0.0.0.0 to the limited broadcast on its port (IsServerClientDatagram). SendToMac sends one datagram from the socket's port to the MAC address
-	// that the server gives, at once, with no ARP and no pending slot, and it adds no cache entry (SendIpv4ToMac). Its source is the interface's
-	// address, which the server sends from (RFC 2131 section 4.1).
+private:
+	// The DHCP server's hooks, built with DhcpServer() and used by the server only (a friend, declared above). MarkDhcpServer lets the socket take a
+	// datagram from 0.0.0.0 to the limited broadcast on its port (IsServerClientDatagram). SendToMac sends one datagram from the socket's port to the
+	// MAC address that the server gives, at once, with no ARP and no pending slot, and it adds no cache entry (SendIpv4ToMac). Its source is the
+	// interface's address, which the server sends from (RFC 2131 section 4.1).
 	ResultStatus MarkDhcpServer(UdpSocket socket) requires (udpEnabled && dhcpServerEnabled) {
 		typename UdpTableType::Socket* open = udp.Resolve(socket);
 		if (open == nullptr) {
@@ -510,6 +511,7 @@ protected:
 	}
 
 
+protected:
 	// Sends one IPv4 datagram to destination, with protocol and payload, by the routing of the send path. The payload is copied into the frame
 	// first, so it may be any span that is not inside frameBuffer. Returns ok when the frame was sent or queued for its ARP reply, or the status
 	// that refused it.
@@ -873,6 +875,11 @@ private:
 	bool IsServerClientDatagram(const Ipv4Packet& datagram) const {
 		if constexpr (udpEnabled && dhcpServerEnabled) {
 			if (!datagram.source.IsZero() || datagram.destination != limitedBroadcast || datagram.protocol != Ipv4Packet::protocolUdp) {
+				return false;
+			}
+
+			// A fragment has no UDP header to read the port from, so it is refused here and counted as a bad source.
+			if (datagram.IsFragment()) {
 				return false;
 			}
 
