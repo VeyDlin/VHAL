@@ -223,6 +223,7 @@
 
 	#ifdef VHAL_STM32_G4_DAC
 		#include <Adapter/Port/STM32/G4/DacAdapterG4.h>
+		#include <Adapter/Port/STM32/G4/DacPairAdapterG4.h>
 	#endif
 
 	#ifdef VHAL_STM32_G4_COMP

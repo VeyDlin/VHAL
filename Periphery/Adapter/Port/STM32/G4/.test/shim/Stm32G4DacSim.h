@@ -8,12 +8,61 @@
 #include <System/System.h>
 #include <SimTick.h>
 #include <Stm32G4DmaSim.h>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 
+// One store to the control register: the value before it and the value after it.
+struct DacControlWrite {
+	uint32 before = 0;
+	uint32 after = 0;
+};
+
+
+// Every store to CR is recorded, so a test can see how many writes a call made and which bits each one changed.
+inline std::vector<DacControlWrite> simDacControlWrites;
+
+
+class DacControlRegister {
+private:
+	uint32 stored = 0;
+
+
+public:
+	DacControlRegister &operator=(uint32 value) {
+		Store(value);
+		return *this;
+	}
+
+
+	DacControlRegister &operator|=(uint32 value) {
+		Store(stored | value);
+		return *this;
+	}
+
+
+	DacControlRegister &operator&=(uint32 value) {
+		Store(stored & value);
+		return *this;
+	}
+
+
+	operator uint32() const {
+		return stored;
+	}
+
+
+private:
+	void Store(uint32 value) {
+		simDacControlWrites.push_back({ stored, value });
+		stored = value;
+	}
+};
+
+
 struct DAC_TypeDef {
-	uint32 CR = 0;
+	DacControlRegister CR;
 	uint32 SWTRIGR = 0;
 	uint32 DHR12R1 = 0;
 	uint32 DHR12L1 = 0;
@@ -39,9 +88,12 @@ struct DAC_TypeDef {
 };
 
 
-// The instance the port compares with in DmaRequestLine(). The tests use their own DAC_TypeDef objects for the channels.
+// The instances the port compares with in DmaRequestLine() and in the pair's channel check. The tests use their own DAC_TypeDef
+// objects for the channels. DAC2 is the single-channel instance: the pair must refuse it.
 inline DAC_TypeDef simDac1;
+inline DAC_TypeDef simDac2;
 #define DAC1 (&simDac1)
+#define DAC2 (&simDac2)
 
 #define DAC_CR_EN1                  (0x1U << 0)
 #define DAC_CR_TEN1                 (0x1U << 1)
@@ -49,6 +101,8 @@ inline DAC_TypeDef simDac1;
 #define DAC_CR_TSEL1_1              (0x2U << 2)
 #define DAC_CR_TSEL1_2              (0x4U << 2)
 #define DAC_CR_TSEL1_3              (0x8U << 2)
+#define DAC_CR_TSEL1                (0xFU << 2)
+#define DAC_CR_TSEL2                (0xFU << 18)
 #define DAC_CR_DMAEN1               (0x1U << 12)
 #define DAC_CR_DMAUDRIE1            (0x1U << 13)
 #define DAC_CR_EN2                  (0x1U << 16)
@@ -105,7 +159,20 @@ inline ErrorStatus LL_DAC_DeInit(const DAC_TypeDef *DACx) {
 	return SUCCESS;
 }
 
-inline ErrorStatus LL_DAC_Init(DAC_TypeDef *, uint32, const LL_DAC_InitTypeDef *) { return SUCCESS; }
+// The vendor LL_DAC_Init() writes the trigger selection of the channel it is given, and no other channel's field. The shim
+// keeps that: the trigger constants are the channel 1 codes, and channel 2 shifts them to its own TSEL2 field. As in the vendor
+// code (stm32g4xx_ll_dac.c line 313 and lines 386 to 387), a channel that is enabled is not written, and the call returns ERROR.
+inline ErrorStatus LL_DAC_Init(DAC_TypeDef *DACx, uint32 DAC_Channel, const LL_DAC_InitTypeDef *init) {
+	uint32 enableBit = DAC_Channel == LL_DAC_CHANNEL_2 ? DAC_CR_EN2 : DAC_CR_EN1;
+	if ((DACx->CR & enableBit) != 0) {
+		return ERROR;
+	}
+
+	uint32 shift = DAC_Channel == LL_DAC_CHANNEL_2 ? 16U : 0U;
+	uint32 mask = DAC_CR_TSEL1 << shift;
+	DACx->CR = (DACx->CR & ~mask) | ((init->TriggerSource << shift) & mask);
+	return SUCCESS;
+}
 inline void LL_DAC_SetSignedFormat(DAC_TypeDef *, uint32, uint32) { }
 inline void LL_DAC_DisableDMADoubleDataMode(DAC_TypeDef *, uint32) { }
 
