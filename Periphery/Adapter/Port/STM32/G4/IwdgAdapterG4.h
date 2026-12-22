@@ -21,9 +21,9 @@ using AIwdg = class IwdgAdapterG4;
 // https://github.com/STMicroelectronics/stm32g4xx-hal-driver/blob/master/Src/stm32g4xx_hal_iwdg.c). The HAL waits only after the
 // writes; the wait before them is added by this port. On a running watchdog SetParameters() writes the new timing in the same way and
 // then reloads the counter, so the new deadline runs from that call.
-// Each wait for the update flags is bounded by the HAL's own default timeout. A flag that stays set after the bound is reported as
-// timeout by SetParameters(). Start() has no result to report, so it does not show such a flag; it writes the timing and reloads the
-// counter in both cases.
+// Each wait for the update flags is bounded by 50 ms, which is longer than the flags take at the largest divider. A flag that stays
+// set after the bound is reported as timeout by SetParameters(). Start() has no result to report, so it does not show such a flag;
+// it writes the timing and reloads the counter in both cases.
 // Deinitialization() returns notSupported: the watchdog cannot be stopped once it runs.
 class IwdgAdapterG4: public IwdgAdapter<IWDG_TypeDef> {
 private:
@@ -32,11 +32,10 @@ private:
 	static constexpr uint32 maxReload = 4095U;
 	static constexpr uint32 baseDivider = 4U;
 
-	// The bound of each wait for the update flags: the HAL_IWDG_DEFAULT_TIMEOUT of the G4 HAL (Src/stm32g4xx_hal_iwdg.c lines 129 to 130).
-	// It is 6 x 256 x 1000 / (LSI_VALUE / 128) + (LSI_STARTUP_TIME / 1000 + 1) ms, which is 6144 + 1 = 6145 ms at LSI_VALUE 32000 Hz
-	// (stm32g4xx_ll_rcc.h line 124) and LSI_STARTUP_TIME 130 us (stm32g431xx.h line 1197). A wait ends as soon as the flags clear, so the
-	// bound costs time only when a flag never clears. A smaller bound would time out on a slow LSI where the HAL waits.
-	static constexpr uint32 updateTimeoutMs = 6145U;
+	// The bound of each wait for the update flags. The G4 HAL allows 5 LSI periods at the largest divider, 5 x 256 / 32000 s = 40 ms
+	// (the comment before HAL_IWDG_DEFAULT_TIMEOUT, stm32g4xx_hal_iwdg.c lines 120 to 128). 50 ms covers an LSI down to 25.6 kHz.
+	// A longer bound would let the watchdog reset the chip first, because the watchdog already runs during the wait.
+	static constexpr uint32 updateTimeoutMs = 50U;
 
 	uint32 prescaler = 0U;
 	uint32 reloadCounter = 4095U;

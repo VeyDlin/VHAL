@@ -163,16 +163,15 @@ void TestParametersOnARunningWatchdogApplyAndReload() {
 }
 
 
-// The flags clear 100 ms after the write, which is slower than a 50 ms bound would allow. The bound of this port is the HAL's
-// default timeout of 6145 ms, so the wait is accepted: the flags clear after 100 reads, and the timing is applied.
-void TestSlowFlagsClearWithinTheVendorBound() {
+// The flags clear 45 ms after the write, inside the 50 ms bound: the wait ends when they clear, and the timing is applied.
+void TestSlowFlagsClearWithinTheBound() {
 	IWDG_TypeDef regs{};
 	simKeyWrites.clear();
 	IwdgAdapterG4 iwdg(&regs, 32000);
 	iwdg.Start();
 
 	regs.SR = 1U;
-	simReadsUntilFlagsClear = 100;
+	simReadsUntilFlagsClear = 45;
 	EXPECT(iwdg.SetParameters({2000}) == ResultStatus::ok);
 	EXPECT_EQ(simReadsUntilFlagsClear, 0);
 	EXPECT_EQ(regs.PR, 2);
@@ -181,7 +180,7 @@ void TestSlowFlagsClearWithinTheVendorBound() {
 
 
 // The update flags never clear. Each flag read lets 1 ms of simulated time pass, so each wait ends after exactly its bound of
-// 6145 ms: Start() runs two waits, 12290 ms in all, and returns. SetParameters() on the running watchdog reports timeout, and the
+// 50 ms: Start() runs two waits, 100 ms in all, and returns. SetParameters() on the running watchdog reports timeout, and the
 // timing and the reload are written anyway. The reload is the last key written in both cases.
 void TestFlagsThatNeverClear() {
 	IWDG_TypeDef regs{};
@@ -191,7 +190,7 @@ void TestFlagsThatNeverClear() {
 
 	uint64 startMs = System::GetMs();
 	iwdg.Start();
-	EXPECT_EQ(System::GetMs() - startMs, 12290);
+	EXPECT_EQ(System::GetMs() - startMs, 100);
 	ExpectKeys({SimKeyStart, SimKeyEnableAccess, SimKeyReload}, __LINE__);
 
 	simKeyWrites.clear();
@@ -255,7 +254,7 @@ int main() {
 	TestZeroClockIsRefused();
 	TestParametersOnARunningWatchdogApplyAndReload();
 	TestDeinitializationIsNotSupportedAndChangesNothing();
-	TestSlowFlagsClearWithinTheVendorBound();
+	TestSlowFlagsClearWithinTheBound();
 	TestFlagsThatNeverClear();
 
 	if (failureCount != 0) {
