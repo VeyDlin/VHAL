@@ -26,7 +26,8 @@ vhal_declared(Test*.cpp
   TestDhcpMessage.cpp
   TestDhcpClient.cpp
   TestDhcpLease.cpp
-  TestTcpSequence.cpp)
+  TestTcpSequence.cpp
+  TestTcpRetransmitTimer.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -44,6 +45,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpMessage.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSequence.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpRetransmitTimer.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -257,6 +259,14 @@ vhal_test(TestDhcpLease.cpp
 # The comparisons of TCP sequence numbers modulo 2^32: Before, AtOrBefore and Later hold across the wrap from 0xFFFFFFFF to 0, and equal
 # numbers are not before each other.
 vhal_test(TestTcpSequence.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The retransmission timeout of RFC 6298: the first sample, a second one worked by hand, the floor and the ceiling, the doubling of the back-off,
+# a sample that ends the back-off, a sample of zero, the three-second rule after a handshake, and Reset.
+vhal_test(TestTcpRetransmitTimer.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
