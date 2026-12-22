@@ -37,7 +37,7 @@ set(tcpipSizeRows
   "ConfigDnsCore|Interface with Udp(2) and a DnsClient without a cache: the client's start, poll, literal and answer"
   "ConfigDnsCache|Interface with Udp(2) and a DnsClient with a 4-entry cache: the DnsCore row with the cache"
   "ConfigInterfaceDhcp|Interface with Udp(2) and the DHCP client: Start, a Poll, the state and Release"
-  "ConfigInterfaceDhcpServer|Interface with Udp(2) and the DHCP server: Start, a Poll, the lease count and Stop")
+  "ConfigInterfaceDhcpServer|Interface with Udp(1) and the DHCP server: Start, a Poll, the lease count and Stop")
 
 # The text and RAM limits in bytes of cost, for each row and CPU. A row over its limit fails the script.
 set(tcpipLimitText_ConfigInterfaceCore_cortex-m4 3746)
@@ -68,10 +68,10 @@ set(tcpipLimitText_ConfigInterfaceDhcp_cortex-m4 9964)
 set(tcpipLimitRam_ConfigInterfaceDhcp_cortex-m4 7272)
 set(tcpipLimitText_ConfigInterfaceDhcp_cortex-m0plus 10692)
 set(tcpipLimitRam_ConfigInterfaceDhcp_cortex-m0plus 7272)
-set(tcpipLimitText_ConfigInterfaceDhcpServer_cortex-m4 9296)
-set(tcpipLimitRam_ConfigInterfaceDhcpServer_cortex-m4 7696)
-set(tcpipLimitText_ConfigInterfaceDhcpServer_cortex-m0plus 10276)
-set(tcpipLimitRam_ConfigInterfaceDhcpServer_cortex-m0plus 7696)
+set(tcpipLimitText_ConfigInterfaceDhcpServer_cortex-m4 9528)
+set(tcpipLimitRam_ConfigInterfaceDhcpServer_cortex-m4 6148)
+set(tcpipLimitText_ConfigInterfaceDhcpServer_cortex-m0plus 10576)
+set(tcpipLimitRam_ConfigInterfaceDhcpServer_cortex-m0plus 6148)
 
 set(tcpipSizeFailures 0)
 

@@ -1,4 +1,4 @@
-// The interface with Udp(2) and the DHCP server, without Statistics(), as an application builds it: the interface gets its address, the server starts
+// The interface with Udp(1) and the DHCP server, without Statistics(), as an application builds it: the interface gets its address, the server starts
 // on a four-address pool, a Poll takes the waiting messages and runs the timers, the lease count is read, and the server stops. The row of this
 // program is its cost over BaselineInterface.cpp. The clock is the size program's.
 #include "SizeLink.h"
@@ -10,7 +10,7 @@
 
 
 inline constexpr auto BuildSizeDhcpServerInterface() {
-	return TcpIp::InterfaceBuilder().Clock<&SizeNowMs>().Udp(2).DhcpServer();
+	return TcpIp::InterfaceBuilder().Clock<&SizeNowMs>().Udp(1).DhcpServer();
 }
 
 

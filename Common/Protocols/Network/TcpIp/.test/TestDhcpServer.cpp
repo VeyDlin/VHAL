@@ -76,7 +76,8 @@ static void TestStartRefusals() {
 
 // A DISCOVER gets an OFFER to the limited broadcast, from port 67 to port 68, with the address in yiaddr, and the broadcast flag as the client sent it.
 // The options are those of Table 3: message type, server identifier, lease time, T1 and T2 (half and seven eighths), and the subnet mask. There is no
-// router and no DNS option, since none is set. The message is padded to 300 bytes (RFC 1542 section 2.1).
+// router and no DNS option, since none is set. The message is padded to 300 octets, the BOOTP minimum of RFC 1542 section 2.1; the padding is a
+// practical choice of the server, not a rule of RFC 2131.
 static void TestDiscoverGetsOffer() {
 	simulatedNowMs = 0U;
 	SimulatedLink link(macB);
@@ -580,6 +581,12 @@ static void TestRelayAndMalformedMessagesAreIgnored() {
 	std::size_t length = EncodeClientMessage(message, discover);
 	VHAL_CHECK(length > 0U);
 
+	// The control: the message as it is gets an OFFER, so the answers below are counted from here.
+	InjectRawBroadcast(link, std::span<const uint8>(message.data(), length));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(AnswersSent(link), 1U);
+	std::size_t answered = link.SentCount();
+
 	std::array<uint8, 300> relayed = message;
 	relayed[24] = 192U;
 	relayed[25] = 168U;
@@ -606,7 +613,7 @@ static void TestRelayAndMalformedMessagesAreIgnored() {
 	untyped[242] = 0U;
 	InjectRawBroadcast(link, std::span<const uint8>(untyped.data(), length));
 	ServeStep(host, server);
-	VHAL_CHECK_EQ(AnswersSent(link), 0U);
+	VHAL_CHECK_EQ(link.SentCount(), answered);
 
 	std::array<uint8, 255> longIdentifier{};
 	std::array<uint8, 255> longExtra{};
@@ -618,7 +625,8 @@ static void TestRelayAndMalformedMessagesAreIgnored() {
 	VHAL_CHECK(hugeLength > 576U);
 	VHAL_CHECK(InjectClientMessage(link, huge));
 	ServeStep(host, server);
-	VHAL_CHECK_EQ(AnswersSent(link), 0U);
+	VHAL_CHECK_EQ(link.SentCount(), answered);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesMalformed, 1U);
 	VHAL_CHECK_EQ(server.ActiveLeases(), 0U);
 }
 
@@ -658,6 +666,311 @@ static void TestIdentifierKeysAndFallback() {
 }
 
 
+// Sends a REQUEST in SELECTING for an address that was offered to mac, serves it, and returns the address of the reply, which the caller checks is an ACK.
+static Ipv4Address RequestOffered(SimulatedLink& link, ServerInterface& host, Server& server, MacAddress mac, Ipv4Address offered) {
+	ClientMessage request;
+	request.type = typeRequest;
+	request.hardware = mac;
+	request.hasRequested = true;
+	request.requested = offered;
+	request.hasServer = true;
+	request.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, request));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	return ReplyMessageOf(LastSent(link)).yourAddress;
+}
+
+
+// A client that declines its address and asks again gets another one at once: the decline unbinds its slot, so the declined address is not offered
+// to it, and its new binding is the next free address (RFC 2131 section 4.3.3). After the hold it still has one slot, and the declined address is free
+// for another client (RFC 2131 section 4.3.1).
+static void TestDeclinedClientGetsAnotherAddress() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	Ipv4Address declined = Bind(link, host, server, macA);
+	VHAL_CHECK(declined == Ipv4Address(192U, 168U, 1U, 100U));
+
+	ClientMessage decline;
+	decline.type = typeDecline;
+	decline.hardware = macA;
+	decline.hasRequested = true;
+	decline.requested = declined;
+	decline.hasServer = true;
+	decline.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, decline));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 0U);
+
+	Ipv4Address again = OfferedAddress(link, host, server, macA);
+	VHAL_CHECK(again == Ipv4Address(192U, 168U, 1U, 101U));
+	VHAL_CHECK(RequestOffered(link, host, server, macA, again) == again);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+
+	simulatedNowMs = 600000U;
+	VHAL_CHECK(OfferedAddress(link, host, server, macA) == again);
+	VHAL_CHECK(Bind(link, host, server, macC) == Ipv4Address(192U, 168U, 1U, 102U));
+	VHAL_CHECK(Bind(link, host, server, macD) == Ipv4Address(192U, 168U, 1U, 103U));
+	VHAL_CHECK(OfferedAddress(link, host, server, macE) == declined);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 3U);
+}
+
+
+// A DECLINE from a client that does not hold the address is ignored: the lease stays, and no lease event is given.
+static void TestDeclineOfAnotherClientIsIgnored() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+	server.SetLeaseHandler(&RecordLease);
+	ResetLeases();
+
+	Ipv4Address leased = Bind(link, host, server, macA);
+	VHAL_CHECK_EQ(leaseEvents, 1U);
+
+	ClientMessage decline;
+	decline.type = typeDecline;
+	decline.hardware = macE;
+	decline.hasRequested = true;
+	decline.requested = leased;
+	decline.hasServer = true;
+	decline.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, decline));
+	ServeStep(host, server);
+
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+	VHAL_CHECK_EQ(leaseEvents, 1U);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 1U);
+	VHAL_CHECK(RequestOffered(link, host, server, macA, leased) == leased);
+}
+
+
+// A REQUEST in SELECTING that repeats an acknowledged one, from the client that holds the lease, gets the same ACK (RFC 2131 section 4.3.2): a client
+// whose ACK was lost repeats its REQUEST.
+static void TestRepeatedRequestGetsAnAck() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	Ipv4Address leased = Bind(link, host, server, macA);
+	VHAL_CHECK(RequestOffered(link, host, server, macA, leased) == leased);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+}
+
+
+// The ACK that the server could not send leaves the offer in place: the lease is not bound, and the client's next REQUEST, once the link is up
+// again, is acknowledged. The link is down while the REQUEST is served, so the ACK's send fails.
+static void TestAckThatFailsToSendKeepsTheOffer() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	Ipv4Address offered = OfferedAddress(link, host, server, macA);
+	link.SetUp(false);
+	ClientMessage request;
+	request.type = typeRequest;
+	request.hardware = macA;
+	request.hasRequested = true;
+	request.requested = offered;
+	request.hasServer = true;
+	request.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, request));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 0U);
+	VHAL_CHECK_EQ(server.GetStatistics().acknowledgementsSent, 0U);
+
+	link.SetUp(true);
+	VHAL_CHECK(RequestOffered(link, host, server, macA, offered) == offered);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+}
+
+
+// A DISCOVER from a client that holds a lease gets an OFFER of the same address, and its REQUEST is acknowledged with it (RFC 2131 section 4.3.1).
+static void TestDiscoverDuringALease() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	Ipv4Address leased = Bind(link, host, server, macA);
+	VHAL_CHECK(OfferedAddress(link, host, server, macA) == leased);
+	VHAL_CHECK(RequestOffered(link, host, server, macA, leased) == leased);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+}
+
+
+// A REQUEST with no server identifier, for an address that was offered and whose offer has ended, is acknowledged: the binding stays after the hold
+// (RFC 2131 section 4.3.2).
+static void TestRequestAfterTheOfferEnded() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	Ipv4Address offered = OfferedAddress(link, host, server, macA);
+	simulatedNowMs = 30000U;
+	ServeStep(host, server);
+
+	ClientMessage request;
+	request.type = typeRequest;
+	request.hardware = macA;
+	request.hasRequested = true;
+	request.requested = offered;
+	VHAL_CHECK(InjectClientMessage(link, request));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	VHAL_CHECK(ReplyMessageOf(LastSent(link)).yourAddress == offered);
+}
+
+
+// A message whose hardware type is not Ethernet, or whose hardware length is not 6, is ignored: no answer, and it is counted as ignored. The same
+// message as it is gets an OFFER, as the control.
+static void TestNonEthernetMessagesAreIgnored() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	ClientMessage discover;
+	discover.type = typeDiscover;
+	std::array<uint8, 300> message{};
+	std::size_t length = EncodeClientMessage(message, discover);
+	VHAL_CHECK(length > 0U);
+
+	InjectRawBroadcast(link, std::span<const uint8>(message.data(), length));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(AnswersSent(link), 1U);
+	std::size_t answered = link.SentCount();
+
+	std::array<uint8, 300> hardwareType = message;
+	hardwareType[1] = 6U;
+	InjectRawBroadcast(link, std::span<const uint8>(hardwareType.data(), length));
+	ServeStep(host, server);
+
+	std::array<uint8, 300> noLength = message;
+	noLength[2] = 0U;
+	InjectRawBroadcast(link, std::span<const uint8>(noLength.data(), length));
+	ServeStep(host, server);
+
+	std::array<uint8, 300> longLength = message;
+	longLength[2] = 16U;
+	InjectRawBroadcast(link, std::span<const uint8>(longLength.data(), length));
+	ServeStep(host, server);
+
+	VHAL_CHECK_EQ(link.SentCount(), answered);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 3U);
+}
+
+
+// A REQUEST whose server identifier option is not four bytes is malformed, and it gets no answer, even though it names an address that the client
+// may hold. The identifier is an IP address (RFC 2132 section 9.7).
+static void TestRequestWithShortServerIdentifierIsMalformed() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	std::array<uint8, 300> message{};
+	TcpIp::DhcpMessage header;
+	header.operation = TcpIp::DhcpMessage::operationRequest;
+	header.broadcast = true;
+	header.clientHardwareAddress = macA;
+	VHAL_CHECK(header.EncodeHeader(message).IsOk());
+	TcpIp::DhcpOptionWriter writer(message, TcpIp::DhcpMessage::optionsOffset);
+	writer.AddByte(TcpIp::DhcpOptionCode::messageType, typeRequest);
+	writer.AddAddress(TcpIp::DhcpOptionCode::requestedAddress, Ipv4Address(192U, 168U, 1U, 100U));
+	const std::array<uint8, 3> shortIdentifier = { 192U, 168U, 1U };
+	writer.Add(TcpIp::DhcpOptionCode::serverIdentifier, shortIdentifier);
+	Result<std::size_t> length = writer.Finish();
+	VHAL_CHECK(length.IsOk());
+
+	InjectRawBroadcast(link, std::span<const uint8>(message.data(), length.Value()));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(AnswersSent(link), 0U);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesMalformed, 1U);
+	VHAL_CHECK_EQ(server.GetStatistics().requestsReceived, 0U);
+}
+
+
+// An INFORM whose ciaddr is off the server's subnet has no address to answer on this link, so it is ignored.
+static void TestInformOffSubnetIsIgnored() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	ClientMessage inform;
+	inform.type = typeInform;
+	inform.hardware = macA;
+	inform.clientAddress = Ipv4Address(10U, 0U, 0U, 5U);
+	VHAL_CHECK(InjectClientMessage(link, inform));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(AnswersSent(link), 0U);
+	VHAL_CHECK_EQ(server.GetStatistics().informsReceived, 1U);
+	VHAL_CHECK_EQ(server.GetStatistics().messagesIgnored, 1U);
+}
+
+
+// A change of the interface's address to another subnet makes the pool invalid: the lease ends with an inactive event, and nothing is offered. When the
+// address is set back, the pool is valid again and the server offers from it again.
+static void TestAddressChangeStopsServing() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+	server.SetLeaseHandler(&RecordLease);
+	ResetLeases();
+
+	Ipv4Address leased = Bind(link, host, server, macA);
+	VHAL_CHECK_EQ(leaseEvents, 1U);
+	VHAL_CHECK(leaseActive[0]);
+
+	VHAL_CHECK_EQ(host.SetAddress(Ipv4Address(192U, 168U, 2U, 1U), netmask24, noAddress), ResultStatus::ok);
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 0U);
+	VHAL_CHECK_EQ(leaseEvents, 2U);
+	VHAL_CHECK(!leaseActive[1]);
+	VHAL_CHECK(leaseAddress[1] == leased);
+
+	std::size_t sentBefore = link.SentCount();
+	ClientMessage discover;
+	discover.type = typeDiscover;
+	discover.hardware = macC;
+	VHAL_CHECK(InjectClientMessage(link, discover));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(link.SentCount(), sentBefore);
+
+	VHAL_CHECK_EQ(host.SetAddress(serverAddress, netmask24, noAddress), ResultStatus::ok);
+	ServeStep(host, server);
+	VHAL_CHECK(OfferedAddress(link, host, server, macC) == Ipv4Address(192U, 168U, 1U, 100U));
+}
+
+
 int main() {
 	TestPoolMustBeHostAddresses();
 	TestStartRefusals();
@@ -674,8 +987,18 @@ int main() {
 	TestRenewalIsAcknowledgedToClientAddress();
 	TestInformAcknowledgesWithoutLease();
 	TestDeclineHoldsAddressSixHundredSeconds();
+	TestDeclinedClientGetsAnotherAddress();
+	TestDeclineOfAnotherClientIsIgnored();
 	TestReleaseEndsLeaseAndKeepsBinding();
 	TestRelayAndMalformedMessagesAreIgnored();
+	TestNonEthernetMessagesAreIgnored();
+	TestRequestWithShortServerIdentifierIsMalformed();
+	TestInformOffSubnetIsIgnored();
+	TestRepeatedRequestGetsAnAck();
+	TestAckThatFailsToSendKeepsTheOffer();
+	TestDiscoverDuringALease();
+	TestRequestAfterTheOfferEnded();
+	TestAddressChangeStopsServing();
 	TestIdentifierKeysAndFallback();
 	return VhalCheck::Finish("TestDhcpServer");
 }

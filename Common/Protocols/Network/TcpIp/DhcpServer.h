@@ -7,18 +7,22 @@
 // One slot holds one address of the pool, so a slot is an address. A slot is keyed by its client: by the client identifier (option 61) when that is
 // 2 to 24 bytes, and otherwise by the hardware address (RFC 2131 section 4.2). A client identifier never equals a hardware address, even when the
 // bytes match. A slot holds one of: an offer (30 seconds), a lease, or a declined address (600 seconds). A free slot has no hold. A binding stays with
-// its slot after its hold ends, so a client that comes back gets the same address (RFC 2131 section 4.3.1). The bindings are kept in RAM only: after
-// a restart the server knows no client, so it is silent for a client that asks for its old address (RFC 2131 section 4.3.2), unless the server is
-// authoritative (DhcpServerSettings::authoritative), which then answers with ACK or NAK.
+// its slot after its hold ends, so a client that comes back gets the same address (RFC 2131 section 4.3.1). A declined slot is unbound, so its client
+// gets another address at once. The bindings are kept in RAM only: after a restart the server knows no client, so it is silent for a client that
+// asks for its old address (RFC 2131 section 4.3.2), unless the server is authoritative (DhcpServerSettings::authoritative), which then answers with
+// ACK or NAK. That answer departs from the MUST of section 4.3.2 on purpose: it is chosen for a link where this server is the only server.
 //
 // The replies follow RFC 2131 section 4.1 for their destination, Table 3 of section 4.3 for their options, and RFC 6842 section 3 for the client
-// identifier, which is sent back unaltered. A reply is at least 300 bytes long (RFC 1542 section 2.1). A message with a relay address (giaddr) is
-// ignored, since this server serves its own link only. The server does not use option overload (RFC 2132 section 9.3), and it does not probe an
-// address before it offers it (RFC 2131 section 2.2: the stack has no ICMP echo client).
+// identifier, which is sent back unaltered. A reply is padded to 300 octets, the BOOTP minimum (RFC 1542 section 2.1); the padding is a practical
+// choice made for clients and relays, not a rule of the server. A message with a relay address (giaddr) is ignored, since this server serves its
+// own link only. A message whose hardware type is not Ethernet or whose hardware length is not 6 is ignored. The server does not use option
+// overload (RFC 2132 section 9.3), and it does not probe an address before it offers it (RFC 2131 section 3.1, step 2: the stack has no ICMP echo
+// client).
 //
-// The times are the interface's clock, read as differences, as in DhcpClient, so a lease runs across the wrap of the clock. The lease handler is
-// called from Poll() when a lease is acknowledged (active) and when it ends (not active): by a RELEASE, a DECLINE, or its expiry. Start() calls it too,
-// with an inactive event for each lease in force, when it is given a pool with another first address. Offers call no handler.
+// The times are the interface's clock, read as differences, as in DhcpClient, so a lease runs across the wrap of the clock. The clock wraps every
+// 49.7 days, so Poll() must run at least once in each such span, or time is lost. The lease handler is called from Poll() when a lease is
+// acknowledged (active) and when it ends (not active): by a RELEASE, a DECLINE, its expiry, or a change of the pool. Start() calls it too, with an
+// inactive event for each lease in force, when it is given a pool with another first address. Offers call no handler.
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/AddressCodec.h>
 #include <Protocols/Network/TcpIp/DhcpMessage.h>
@@ -60,7 +64,9 @@ struct DhcpServerSettings {
 	std::array<Ipv4Address, dnsServerCount> dnsServers{};
 
 	// True: a REQUEST that names an address for a client with no binding is answered, with ACK when the address is free and with NAK when it is
-	// taken (RFC 2131 section 4.3.2). False: such a request gets no answer, so that another server on the wire can answer it.
+	// taken. This departs from RFC 2131 section 4.3.2, which says a server with no record of the client MUST remain silent; it is meant for a link
+	// where this server is the only server, so that a PC gets its old address back after a restart of the device. False (the RFC rule): such a
+	// request gets no answer, so that another server on the wire can answer it.
 	bool authoritative = false;
 };
 
@@ -118,6 +124,8 @@ private:
 
 	struct Slot {
 		ClientKey client;
+		// True while the slot is bound to client. A declined slot is unbound.
+		bool bound = false;
 		Hold hold = Hold::none;
 		bool used = false;
 		bool infinite = false;
@@ -152,6 +160,9 @@ private:
 	DhcpServerSettings settings{};
 	Callback::Function<void(Ipv4Address, const MacAddress&, bool)> leaseHandler;
 	bool running = false;
+	bool poolCurrent = false;
+	Ipv4Address checkedAddress;
+	Ipv4Address checkedNetmask;
 	UdpSocket socket{};
 	uint32 poolFirstWord = 0U;
 	uint64 nowMs = 0U;
@@ -168,8 +179,8 @@ public:
 	}
 
 
-	// Opens the server's socket on port 67 with broadcast allowed, and starts serving with the pool of given. The pool is checked first (RFC 2131
-	// section 2.2): invalidParameter for an address of the pool that is not a host address of the subnet, or is the interface's own address, and for a
+	// Opens the server's socket on port 67 with broadcast allowed, and starts serving with the pool of given. The pool is checked first (RFC 1122
+	// section 3.2.1.3): invalidParameter for an address of the pool that is not a host address of the subnet, or is the interface's own address, and for a
 	// lease below 60 seconds. notReady when the interface has no address, busy when the server runs, and addressAlreadyInUse when another socket holds
 	// port 67. Bindings are kept across a Stop() and a Start() with the same first address. A different first address drops them.
 	ResultStatus Start(const DhcpServerSettings& given) {
@@ -206,13 +217,16 @@ public:
 
 		settings = given;
 		running = true;
+		checkedAddress = networkInterface.GetAddress();
+		checkedNetmask = networkInterface.GetNetmask();
+		poolCurrent = true;
 		Advance();
 		return ResultStatus::ok;
 	}
 
 
-	// Takes the waiting messages, then runs the timers: a lease whose time has come ends, and its handler is called. Does nothing when the server does
-	// not run. Never blocks.
+	// Takes the waiting messages, then runs the timers: a lease whose time has come ends, and its handler is called. A change of the interface's
+	// address re-checks the pool first. Does nothing when the server does not run. Never blocks.
 	void Poll() {
 		if (!running) {
 			return;
@@ -220,6 +234,7 @@ public:
 
 		Advance();
 		ExpireHolds();
+		CheckPoolCurrent();
 		ReceiveMessages();
 	}
 
@@ -330,6 +345,24 @@ private:
 	}
 
 
+	// Re-checks the pool when the interface's address or netmask differs from the ones checked last. A pool that is no longer valid ends its leases,
+	// with inactive events, and nothing is served until it is valid again (RFC 1122 section 3.2.1.3).
+	void CheckPoolCurrent() {
+		Ipv4Address address = networkInterface.GetAddress();
+		Ipv4Address netmask = networkInterface.GetNetmask();
+		if (address == checkedAddress && netmask == checkedNetmask) {
+			return;
+		}
+
+		checkedAddress = address;
+		checkedNetmask = netmask;
+		poolCurrent = networkInterface.HasAddress() && CheckSettings(settings) == ResultStatus::ok;
+		if (!poolCurrent) {
+			ForgetBindings();
+		}
+	}
+
+
 	// Ends the holds that have run out: a lease whose end has come, and an offer or a declined address whose hold has ended. A lease that ends gives
 	// an inactive event. An infinite lease does not end.
 	void ExpireHolds() {
@@ -400,9 +433,15 @@ private:
 	}
 
 
-	// A message is used when it is a BOOTREQUEST with no relay address and option 53. A truncated or malformed one is counted as malformed; the rest
-	// that are not used are counted as ignored (RFC 2131 section 4.3).
+	// A message is used when it is a BOOTREQUEST on Ethernet with a hardware length of 6, with no relay address and option 53. A truncated or malformed
+	// one is counted as malformed; the rest that are not used are counted as ignored (RFC 2131 section 4.3). While the pool is not valid, nothing is
+	// used.
 	void HandleMessage(std::span<const uint8> bytes, bool truncated) {
+		if (!poolCurrent) {
+			CountStatistic(&DhcpServerStatistics::messagesIgnored);
+			return;
+		}
+
 		if (truncated) {
 			CountStatistic(&DhcpServerStatistics::messagesMalformed);
 			return;
@@ -415,7 +454,8 @@ private:
 		}
 
 		const DhcpMessage& request = decoded.Value();
-		if (request.operation != DhcpMessage::operationRequest || !request.gatewayAddress.IsZero()) {
+		bool ethernet = bytes[1] == DhcpMessage::hardwareTypeEthernet && bytes[2] == DhcpMessage::ethernetHardwareLength;
+		if (!ethernet || request.operation != DhcpMessage::operationRequest || !request.gatewayAddress.IsZero()) {
 			CountStatistic(&DhcpServerStatistics::messagesIgnored);
 			return;
 		}
@@ -459,7 +499,7 @@ private:
 			return;
 		}
 
-		slots[index].client = key;
+		Bind(index, key);
 		if (slots[index].hold != Hold::lease) {
 			SetHold(index, Hold::offer, nowMs + offerHoldMs, false);
 		}
@@ -473,7 +513,7 @@ private:
 	// else an address never used; else the free address whose hold ended first. noSlot when no address is free.
 	std::size_t ChooseSlot(const ClientKey& key, Ipv4Address requested, bool hasRequested) const {
 		std::size_t own = FindClientSlot(key);
-		if (own != noSlot && slots[own].hold != Hold::decline) {
+		if (own != noSlot) {
 			return own;
 		}
 
@@ -522,10 +562,10 @@ private:
 	}
 
 
-	// The slot bound to the client, or noSlot. A slot that was never used has no client.
+	// The slot bound to the client, or noSlot. A declined slot is unbound, so it is never found.
 	std::size_t FindClientSlot(const ClientKey& key) const {
 		for (std::size_t index = 0U; index < Leases; index++) {
-			if (slots[index].used && SameClient(slots[index].client, key)) {
+			if (slots[index].bound && SameClient(slots[index].client, key)) {
 				return index;
 			}
 		}
@@ -534,13 +574,34 @@ private:
 	}
 
 
+	// True when the slot is bound to the client and holds an offer or a lease for it.
+	bool IsHeldBy(std::size_t index, const ClientKey& key) const {
+		const Slot& slot = slots[index];
+		bool held = slot.hold == Hold::offer || slot.hold == Hold::lease;
+		return slot.bound && held && SameClient(slot.client, key);
+	}
+
+
+	// Binds the slot to the client. The binding stays until the client declines the address.
+	void Bind(std::size_t index, const ClientKey& key) {
+		slots[index].client = key;
+		slots[index].bound = true;
+	}
+
+
 	// REQUEST (RFC 2131 section 4.3.2). With a server identifier, the client is in SELECTING and answers an offer. Without one, the request names an
 	// address (option 50, INIT-REBOOT) or the client's ciaddr (RENEWING, REBINDING), and is a request to verify the binding.
 	void HandleRequest(const DhcpMessage& request) {
+		std::span<const uint8> identifierBytes;
+		bool hasIdentifier = request.options.Find(DhcpOptionCode::serverIdentifier, identifierBytes);
+		if (hasIdentifier && identifierBytes.size() != Ipv4Address::size) {
+			CountStatistic(&DhcpServerStatistics::messagesMalformed);
+			return;
+		}
+
 		CountStatistic(&DhcpServerStatistics::requestsReceived);
-		Ipv4Address server;
-		if (ReadAddressOption(request, DhcpOptionCode::serverIdentifier, server)) {
-			HandleSelecting(request, server);
+		if (hasIdentifier) {
+			HandleSelecting(request, AddressCodec::GetIpv4Address(identifierBytes, 0U));
 			return;
 		}
 
@@ -560,11 +621,11 @@ private:
 
 
 	// The REQUEST of SELECTING. For another server's identifier, the offer made by this server is freed and nothing is sent. For this server's, the
-	// offered address is acknowledged, and any other address is refused with a NAK.
+	// address that option 50 names is acknowledged when the client holds it, as an offer or as a lease, so a repeated REQUEST gets the same ACK. Any
+	// other request is refused with a NAK.
 	void HandleSelecting(const DhcpMessage& request, Ipv4Address server) {
-		ClientKey key = KeyOf(request);
 		if (server != networkInterface.GetAddress()) {
-			std::size_t offered = FindClientSlot(key);
+			std::size_t offered = FindClientSlot(KeyOf(request));
 			if (offered != noSlot && slots[offered].hold == Hold::offer) {
 				Vacate(offered);
 			}
@@ -574,11 +635,12 @@ private:
 		}
 
 		Ipv4Address requested;
-		std::size_t index = FindClientSlot(key);
-		bool offeredToClient = index != noSlot && slots[index].hold == Hold::offer;
-		if (offeredToClient && ReadAddressOption(request, DhcpOptionCode::requestedAddress, requested) && AddressOf(index) == requested) {
-			Acknowledge(request, index);
-			return;
+		if (ReadAddressOption(request, DhcpOptionCode::requestedAddress, requested)) {
+			std::size_t index = IndexOf(requested);
+			if (index != noSlot && IsHeldBy(index, KeyOf(request))) {
+				Acknowledge(request, index);
+				return;
+			}
 		}
 
 		Refuse(request);
@@ -596,8 +658,7 @@ private:
 
 		std::size_t known = FindClientSlot(KeyOf(request));
 		if (known != noSlot) {
-			bool agrees = AddressOf(known) == claimed && slots[known].hold != Hold::decline;
-			if (agrees) {
+			if (AddressOf(known) == claimed) {
 				Acknowledge(request, known);
 			} else {
 				Refuse(request);
@@ -621,7 +682,8 @@ private:
 	}
 
 
-	// DECLINE (RFC 2131 section 4.3.3), with this server's identifier: the declined address is held for 600 seconds, and a lease on it ends.
+	// DECLINE (RFC 2131 section 4.3.3), with this server's identifier, from the client that holds the declined address as an offer or a lease. The
+	// address is held for 600 seconds, a lease on it ends, and the slot forgets its client. Any other DECLINE is ignored.
 	void HandleDecline(const DhcpMessage& request) {
 		CountStatistic(&DhcpServerStatistics::declinesReceived);
 		Ipv4Address declined;
@@ -631,12 +693,14 @@ private:
 		}
 
 		std::size_t index = IndexOf(declined);
-		if (index == noSlot) {
+		if (index == noSlot || !IsHeldBy(index, KeyOf(request))) {
 			CountStatistic(&DhcpServerStatistics::messagesIgnored);
 			return;
 		}
 
 		Vacate(index);
+		slots[index].bound = false;
+		slots[index].client = ClientKey{};
 		SetHold(index, Hold::decline, nowMs + declineHoldMs, false);
 	}
 
@@ -660,10 +724,11 @@ private:
 	}
 
 
-	// INFORM (RFC 2131 section 4.3.5): an ACK to ciaddr with the parameters and no lease. A message with no ciaddr has no address to answer.
+	// INFORM (RFC 2131 section 4.3.5): an ACK to ciaddr with the parameters and no lease. A message with no ciaddr, or with a ciaddr off the subnet,
+	// has no address on this link to answer.
 	void HandleInform(const DhcpMessage& request) {
 		CountStatistic(&DhcpServerStatistics::informsReceived);
-		if (request.clientAddress.IsZero()) {
+		if (request.clientAddress.IsZero() || !IsOnSubnet(request.clientAddress)) {
 			CountStatistic(&DhcpServerStatistics::messagesIgnored);
 			return;
 		}
@@ -676,11 +741,17 @@ private:
 	}
 
 
-	// Binds the slot to the client and acknowledges the address with the lease (RFC 2131 section 4.3.2). A lease that is renewed gives an active event.
+	// Acknowledges the slot's address with a lease, and binds the slot to the client (RFC 2131 section 4.3.2). The ACK is sent first: when the send
+	// fails, the slot keeps its hold and its binding as they were, so the client's next REQUEST is acknowledged again. A lease that is renewed gives an
+	// active event.
 	void Acknowledge(const DhcpMessage& request, std::size_t index) {
-		slots[index].client = KeyOf(request);
+		ResultStatus sent = SendReply(request, LeasedReply(DhcpMessageType::acknowledge, index, request.clientAddress));
+		if (sent != ResultStatus::ok) {
+			return;
+		}
+
+		Bind(index, KeyOf(request));
 		SetHold(index, Hold::lease, LeaseEndMs(), settings.leaseSeconds == infiniteLeaseSeconds);
-		SendReply(request, LeasedReply(DhcpMessageType::acknowledge, index, request.clientAddress));
 		CountStatistic(&DhcpServerStatistics::acknowledgementsSent);
 		Emit(index, true);
 	}
@@ -735,7 +806,7 @@ private:
 	}
 
 
-	// The options of a reply, in the order of RFC 2132: message type (53), server identifier (54), the lease options (51, 58, 59) for an offer or an
+	// The options of a reply, in the order this server writes them (RFC 2132 gives no order): message type (53), server identifier (54), the lease options (51, 58, 59) for an offer or an
 	// acknowledgement of a lease, the subnet mask (1), router (3) and DNS servers (6) for every reply except a NAK, and the client identifier as the
 	// client sent it (61, RFC 6842 section 3). Returns the length of the used part of the buffer.
 	Result<std::size_t> WriteOptions(const DhcpMessage& request, const Reply& reply) {
@@ -756,11 +827,13 @@ private:
 	}
 
 
-	// The lease time, then T1 (half of it) and T2 (seven eighths of it), as RFC 2131 section 4.4.5 gives them by default.
+	// The lease time, then T1 (half of it) and T2 (seven eighths of it), as RFC 2131 section 4.4.5 gives them by default. The product for T2 is taken in
+	// 64 bits and divided at the end, so that T2 is exact for every lease time.
 	static void AddLeaseOptions(DhcpOptionWriter& writer, uint32 leaseSeconds) {
+		uint64 rebinding = static_cast<uint64>(leaseSeconds) * 7U / 8U;
 		writer.AddUint32(DhcpOptionCode::leaseTime, leaseSeconds);
 		writer.AddUint32(DhcpOptionCode::renewalTime, leaseSeconds / 2U);
-		writer.AddUint32(DhcpOptionCode::rebindingTime, leaseSeconds / 8U * 7U);
+		writer.AddUint32(DhcpOptionCode::rebindingTime, static_cast<uint32>(rebinding));
 	}
 
 
