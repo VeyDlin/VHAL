@@ -243,7 +243,7 @@ app (`CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE`) and lets static buffers live in 
         └── Storage/SdStorage.h / .cpp   ← the card, its power and its byte view
 ```
 
-The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then sleeps 1 ms with `OS::RTOS::Sleep()`.
+The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then sleeps 1 ms with `OS::Rtos::Sleep()`.
 The demo always runs under the RTOS (`VHAL_RTOS_FREERTOS` in `Bsp/VHALConfig.h`), so it uses the RTOS sleep, and the idle task
 runs and the task watchdog is fed.
 

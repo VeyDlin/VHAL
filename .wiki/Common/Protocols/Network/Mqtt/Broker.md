@@ -1106,7 +1106,7 @@ ResultStatus RunSensorBroker(SocketListenerAdapter& adapter) {
 }
 ```
 
-The handler does the reaction, and the application's `Publish` sends the reading. `Poll` waits up to 1000 ms per call, so the loop needs no sleep. Code that the library ships and that must run with or without an RTOS sleeps with `System::DelayMs`. RTOS-only code sleeps with `OS::RTOS::Sleep`, and never with `vTaskDelay`.
+The handler does the reaction, and the application's `Publish` sends the reading. `Poll` waits up to 1000 ms per call, so the loop needs no sleep. Code that the library ships and that must run with or without an RTOS sleeps with `System::DelayMs`. RTOS-only code sleeps with `OS::Rtos::Sleep`, and never with `vTaskDelay`.
 
 ## What Comes Next
 

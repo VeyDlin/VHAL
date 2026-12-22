@@ -1284,7 +1284,7 @@ ResultStatus RunSensorClient(SocketAdapter& adapter) {
 }
 ```
 
-Code that the library ships and that must run with or without an RTOS sleeps with `System::DelayMs`. RTOS-only code sleeps with `OS::RTOS::Sleep`, and never with `vTaskDelay`. The example needs no sleep, because `Poll` does the waiting.
+Code that the library ships and that must run with or without an RTOS sleeps with `System::DelayMs`. RTOS-only code sleeps with `OS::Rtos::Sleep`, and never with `vTaskDelay`. The example needs no sleep, because `Poll` does the waiting.
 
 ## What Comes Next
 

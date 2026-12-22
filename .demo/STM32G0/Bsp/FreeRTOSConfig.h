@@ -110,7 +110,7 @@ header file. */
    that calls it with bl overwrites r14 at -O0, which faults on the next
    context switch. The defines below map the kernel names onto the vector
    names, so the startup code calls the kernel handlers directly. SysTick
-   stays a normal C function that calls OS::RTOS::HandleSysTickInterrupt(). */
+   stays a normal C function that calls OS::Rtos::HandleSysTickInterrupt(). */
 #define vPortSVCHandler SVC_Handler
 #define xPortPendSVHandler PendSV_Handler
 

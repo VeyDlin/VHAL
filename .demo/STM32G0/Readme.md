@@ -227,7 +227,7 @@ void SysTick_Handler(void) {
 }
 ```
 
-If you use a timer instead of SysTick, add `System::TickHandler()` and `OS::RTOS::HandleSysTickInterrupt()` to the corresponding timer handler.
+If you use a timer instead of SysTick, add `System::TickHandler()` and `OS::Rtos::HandleSysTickInterrupt()` to the corresponding timer handler.
 
 **Peripheral interrupts** — handlers for your peripherals (UART, ADC, etc.) will be added later when configuring specific peripherals.
 
@@ -596,7 +596,7 @@ All repositories: [STMicroelectronics on GitHub](https://github.com/orgs/STMicro
 - [ ] System init transferred to `BSP::InitSystem()` (if present in donor)
 - [ ] Defines transferred from donor (`STM32XXXxx`, `USE_FULL_LL_DRIVER`, `HSE_VALUE`, ...)
 - [ ] `CMakeLists.txt` filled in (CPU flags, series, .ld name, startup name, defines)
-- [ ] `SysTick_Handler` contains `System::TickHandler()` and `OS::RTOS::HandleSysTickInterrupt()`
+- [ ] `SysTick_Handler` contains `System::TickHandler()` and `OS::Rtos::HandleSysTickInterrupt()`
 - [ ] `beforePeripheryInitialization` filled in for each peripheral (EnableClock, GPIO, NVIC)
 - [ ] Interrupt handlers added in `Bsp/Irq/`
 - [ ] Project builds without errors

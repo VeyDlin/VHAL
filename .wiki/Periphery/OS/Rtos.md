@@ -84,7 +84,7 @@ The FreeRTOS SVC and PendSV handlers are not written in C++. The kernel's `vPort
 #define xPortPendSVHandler PendSV_Handler
 ```
 
-Your BSP interrupt file only needs the SysTick handler. It is a normal C function, and it calls `RTOS::HandleSysTickInterrupt()` for FreeRTOS scheduling:
+Your BSP interrupt file only needs the SysTick handler. It is a normal C function, and it calls `Rtos::HandleSysTickInterrupt()` for FreeRTOS scheduling:
 
 ```cpp
 extern "C" void SysTick_Handler() {
@@ -93,7 +93,7 @@ extern "C" void SysTick_Handler() {
 }
 ```
 
-`SysTick_Handler` must call both — `System::TickHandler()` for VHAL's delay/tick infrastructure and `RTOS::HandleSysTickInterrupt()` for FreeRTOS scheduling.
+`SysTick_Handler` must call both — `System::TickHandler()` for VHAL's delay/tick infrastructure and `Rtos::HandleSysTickInterrupt()` for FreeRTOS scheduling.
 
 History: `RTOS::HandleSvcInterrupt()` and `RTOS::HandlePendSvInterrupt()` were removed in issue #112. A C++ handler that calls the kernel's PendSV handler corrupts the task context at -O0 on Cortex-M4F, because the call with `bl` overwrites the saved EXC_RETURN in r14.
 
