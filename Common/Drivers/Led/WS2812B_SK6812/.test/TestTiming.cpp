@@ -1,5 +1,4 @@
 #include "FakeLedTransports.h"
-#include <Adapter/Port/ESP32/Adapter/RmtAdapter.h>
 #include <Drivers/Led/WS2812B_SK6812/RmtLedTransport.h>
 #include <Drivers/Led/WS2812B_SK6812/SpiLedTransport.h>
 #include <VhalCheck.h>
@@ -82,7 +81,7 @@ void CheckAgainst(const PartLimits& part, double zeroHigh, double zeroLow, doubl
 
 
 void CheckRmtTiming() {
-	const RmtAdapter::BitTiming timing = RmtLedTransport<RmtAdapter>::Timing();
+	const FakeRmtAdapter::BitTiming timing = RmtLedTransport<FakeRmtAdapter>::Timing();
 
 	VHAL_CHECK_EQ(timing.zero.highNanoseconds, 350U);
 	VHAL_CHECK_EQ(timing.zero.lowNanoseconds, 950U);
@@ -102,14 +101,28 @@ void CheckRmtTiming() {
 }
 
 
-// One SPI bit lasts 1e9 / clock nanoseconds. The 3-bit code gives T0H = T, T0L = 2T, T1H = 2T, T1L = T; the 4-bit code gives
-// T0H = T, T0L = 3T, T1H = 2T, T1L = 2T, from its patterns 1000 and 1100.
+// The number of ones of a pattern, which is the number of SPI bits of its high part. The patterns of the two codes, 100, 110, 1000 and 1100,
+// each have one run of ones at the start, so the high part is the ones and the low part is the zeros.
+uint32 CountOnes(uint32 pattern, uint32 bitsPerBit) {
+	uint32 ones = 0U;
+	for (uint32 bitIndex = 0U; bitIndex < bitsPerBit; bitIndex++) {
+		ones += (pattern >> bitIndex) & 1U;
+	}
+
+	return ones;
+}
+
+
+// One SPI bit lasts 1e9 / clock nanoseconds. Each LED bit is its pattern: the high part is the ones of the pattern and the low part is
+// its zeros, so the four parts are counts of SPI bits times that duration.
 void CheckCodeAtClock(const PartLimits& part, const SpiLedCode& code, uint32 clockHz) {
 	const double bit = 1000000000.0 / static_cast<double>(clockHz);
-	const double zeroHigh = bit;
-	const double zeroLow = static_cast<double>(code.bitsPerBit - 1U) * bit;
-	const double oneHigh = 2.0 * bit;
-	const double oneLow = static_cast<double>(code.bitsPerBit - 2U) * bit;
+	const uint32 zeroOnes = CountOnes(code.zeroPattern, code.bitsPerBit);
+	const uint32 oneOnes = CountOnes(code.onePattern, code.bitsPerBit);
+	const double zeroHigh = static_cast<double>(zeroOnes) * bit;
+	const double zeroLow = static_cast<double>(code.bitsPerBit - zeroOnes) * bit;
+	const double oneHigh = static_cast<double>(oneOnes) * bit;
+	const double oneLow = static_cast<double>(code.bitsPerBit - oneOnes) * bit;
 	CheckAgainst(part, zeroHigh, zeroLow, oneHigh, oneLow, static_cast<double>(code.resetMicroseconds));
 }
 

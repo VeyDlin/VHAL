@@ -18,8 +18,7 @@ enum class LedOrder : uint8 {
 
 // A strip of PixelCount pixels of one colour order, with the frame kept in the bytes of that order: 3 bytes per pixel, or 4 for the
 // RGBW orders. The transport gets the frame of Show() and expands it for its own signal. The strip does not own the transport, which
-// must outlive it. Changing a pixel while IsBusy() is true changes the frame that is running, so the caller changes pixels only when
-// IsBusy() is false.
+// must outlive it. A transport may read the frame while it runs, so the caller changes pixels only when IsBusy() is false.
 //
 // RAM: the strip holds FrameBytes bytes. A transport keeps its own expansion of the frame: the RMT transport keeps none, and the SPI
 // transport keeps one buffer of the size given in its header.

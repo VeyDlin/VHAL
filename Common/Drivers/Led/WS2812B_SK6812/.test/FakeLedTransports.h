@@ -1,6 +1,5 @@
 #pragma once
 #include <VHAL.h>
-#include <Adapter/Port/ESP32/Adapter/RmtAdapter.h>
 #include <Adapter/SpiAdapter.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <span>
@@ -43,8 +42,22 @@ public:
 };
 
 
-// An RMT adapter that copies the bytes of each frame. It is busy from the start of a frame until the test calls Finish().
-class FakeRmtAdapter : public RmtAdapter {
+// An RMT adapter with the bit timing type of the RMT port, so the test needs no port header. It copies the bytes of each frame. It is busy
+// from the start of a frame until the test calls Finish().
+class FakeRmtAdapter {
+public:
+	struct BitShape {
+		uint32 highNanoseconds = 0U;
+		uint32 lowNanoseconds = 0U;
+	};
+
+	struct BitTiming {
+		BitShape zero;
+		BitShape one;
+		uint32 resetMicroseconds = 0U;
+	};
+
+
 public:
 	std::vector<uint8> received;
 	uint32 transmitCount = 0;
@@ -52,13 +65,7 @@ public:
 
 
 public:
-	ResultStatus SetParameters(Parameters val) override {
-		parameters = val;
-		return ResultStatus::ok;
-	}
-
-
-	ResultStatus Transmit(const uint8* bytes, uint32 size) override {
+	ResultStatus Transmit(const uint8* bytes, uint32 size) {
 		if (busy) {
 			return ResultStatus::busy;
 		}
@@ -70,25 +77,13 @@ public:
 	}
 
 
-	bool IsBusy() const override {
+	bool IsBusy() const {
 		return busy;
-	}
-
-
-	ResultStatus Wait(uint32 timeoutMs) override {
-		static_cast<void>(timeoutMs);
-		return busy ? ResultStatus::timeout : ResultStatus::ok;
 	}
 
 
 	void Finish() {
 		busy = false;
-	}
-
-
-protected:
-	ResultStatus Initialization() override {
-		return ResultStatus::ok;
 	}
 };
 

@@ -30,6 +30,12 @@ inline constexpr SpiLedCode Ws2812bSpiCode{ 3U, 0b100U, 0b110U, 2105264U, 285714
 inline constexpr SpiLedCode Ws2812bV5Sk6812SpiCode{ 4U, 0b1000U, 0b1100U, 3000000U, 3200000U, 300U };
 
 
+// The size of the SPI buffer of a frame of FrameBytes bytes with the code: one lead byte, bitsPerBit bytes for each frame byte, and the
+// reset bytes, which are the reset time at the maximum clock, rounded up to whole bytes.
+template<uint32 FrameBytes, SpiLedCode Code>
+inline constexpr uint64 SpiLedBufferBytes = 1U + static_cast<uint64>(FrameBytes) * Code.bitsPerBit + (static_cast<uint64>(Code.resetMicroseconds) * Code.maximumClockHz + 7999999U) / 8000000U;
+
+
 // Sends a LED frame through an SPI adapter, one MOSI bit per SPI bit. The buffer is the lead zero byte, the coded frame packed most
 // significant bit first, and zero bytes for the reset at maximumClockHz. It is kept in the transport, and each byte of the frame takes
 // bitsPerBit bytes of it: a GRB pixel takes 9 bytes with the 3-bit code and 12 with the 4-bit code, and an RGBW pixel 12 and 16. Each
@@ -39,11 +45,12 @@ inline constexpr SpiLedCode Ws2812bV5Sk6812SpiCode{ 4U, 0b1000U, 0b1100U, 300000
 // Init() sets the clock to the maximum of the window and refuses the transport with notSupported when the clock read back is outside
 // the window. Send() starts the frame with BeginWriteBytes. When the port returns notSupported, Send() calls the synchronous WriteArray
 // instead, and the frame has ended when Send() returns. A synchronous write blocks for the whole frame: its time is the coded bytes times
-// 8 divided by the clock, so 60 GRB pixels of the 3-bit code at 2.5 MHz take 540 x 8 / 2.5 MHz = 1.73 ms. The port writes byte by byte
-// from the CPU, so an interrupt that lasts longer than the port buffers leaves a gap in the frame. With the 4-bit code a byte ends at the
-// end of a code, so a gap only lengthens a low part. With the 3-bit code a byte can end inside a high part, so a gap can turn a 0 into a
-// 1. The base class returns notSupported for BeginWriteBytes (Periphery/Adapter/SpiAdapter.h:361-367); the ports that override it are
-// listed in the wiki page of this group.
+// 8 divided by the clock, so 60 GRB pixels of the 3-bit code at 2.5 MHz take 540 x 8 / 2.5 MHz = 1.73 ms. The STM32 F1, F4, G0 and G4
+// ports write the frame in a loop on the CPU that waits for each TXE flag (Periphery/Adapter/Port/STM32/F4/SpiAdapterF4.h:418-440), so an
+// interrupt that lasts longer than the port can buffer leaves a gap in the frame. With the 4-bit code a byte ends at the end of a code, so
+// a gap only lengthens a low part. With the 3-bit code a byte can end inside a high part, so a gap can turn a 0 into a 1. The base class
+// returns notSupported for BeginWriteBytes (Periphery/Adapter/SpiAdapter.h:361-367). Of the ports, only the ESP32 overrides it
+// (Periphery/Adapter/Port/ESP32/Common/SpiAdapterESP.h:99); the wiki page of this group lists the ports that take the fallback.
 //
 // Send() returns invalidParameter for a frame of another size, and noInit before a successful Init(). It returns busy while a frame
 // runs in the background, and IsBusy() polls WaitWriteBytes(0): only a timeout is busy.
@@ -58,16 +65,10 @@ class SpiLedTransport {
 	static_assert((Code.onePattern >> (Code.bitsPerBit - 1U)) == 1U, "SpiLedCode: onePattern must start with 1.");
 	static_assert(Code.minimumClockHz <= Code.maximumClockHz, "SpiLedCode: minimumClockHz must not exceed maximumClockHz.");
 
-	// The reset is zero bytes that last resetMicroseconds at the maximum clock, rounded up to whole bytes.
-	static constexpr uint64 ResetBytes = (static_cast<uint64>(Code.resetMicroseconds) * Code.maximumClockHz + 7999999U) / 8000000U;
-
-	// One lead byte, then bitsPerBit SPI bytes for each byte of the frame, then the reset.
-	static constexpr uint64 BufferBytesWide = 1U + static_cast<uint64>(FrameBytes) * Code.bitsPerBit + ResetBytes;
-	static_assert(BufferBytesWide <= 65535U, "SpiLedTransport: the SPI buffer must be at most 65535 bytes.");
-
 
 public:
-	static constexpr uint32 BufferBytes = static_cast<uint32>(BufferBytesWide);
+	static constexpr uint32 BufferBytes = static_cast<uint32>(SpiLedBufferBytes<FrameBytes, Code>);
+	static_assert(SpiLedBufferBytes<FrameBytes, Code> <= 65535U, "SpiLedTransport: the SPI buffer must be at most 65535 bytes.");
 
 
 private:
@@ -84,7 +85,7 @@ public:
 	// outside the window of the code, and the transport stays refused; returns the port's status when SetClock fails.
 	ResultStatus Init() {
 		initialized = false;
-		auto clockStatus = spiAdapter.SetClock(Code.maximumClockHz);
+		Result<uint32> clockStatus = spiAdapter.SetClock(Code.maximumClockHz);
 		if (!clockStatus.IsOk()) {
 			return clockStatus.Error();
 		}

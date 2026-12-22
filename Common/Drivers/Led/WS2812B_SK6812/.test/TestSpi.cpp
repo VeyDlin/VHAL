@@ -47,7 +47,8 @@ void TestSpiEncoding() {
 	CheckLeadAndCoding(spi3.written, coded3Bit, 3U);
 	CheckTailAtHighestClock(spi3.written, 4U, Ws2812bSpiCode.maximumClockHz, Ws2812bSpiCode.resetMicroseconds);
 
-	// The 84 MHz divider gives no clock in the 4-bit window, so the bus runs at its maximum.
+	// The 84 MHz divider gives 2625000 Hz for the 3.2 MHz request, which the 4-bit window refuses. The override stands in for a divider
+	// that reaches 3.2 MHz.
 	FakeSpiAdapter spi4;
 	spi4.clockOverrideHz = 3200000U;
 	SpiLedTransport<FakeSpiAdapter, frameOneByte, Ws2812bV5Sk6812SpiCode> transport4(spi4);
@@ -76,7 +77,7 @@ void TestSpiClockWindow() {
 	VHAL_CHECK_EQ(accepted.Init(), ResultStatus::ok);
 	VHAL_CHECK_EQ(inWindow.ClockHz(), 2625000U);
 
-	// A divider that gives 1312500 Hz, 2.4 MHz requested on the F4 divider, is below the window.
+	// The F4 divider does not produce 1312500 Hz for this request, so the override models a clock below the window. It tests the refusal.
 	FakeSpiAdapter below;
 	below.clockOverrideHz = 1312500U;
 	SpiLedTransport<FakeSpiAdapter, frameOneByte, Ws2812bSpiCode> refused(below);
@@ -84,6 +85,12 @@ void TestSpiClockWindow() {
 	const uint8 frame[] = { 0xA5 };
 	VHAL_CHECK_EQ(refused.Send(std::span<const uint8>(frame)), ResultStatus::noInit);
 	VHAL_CHECK_EQ(below.writeCount, 0U);
+
+	// A clock above the window is refused as well: 3000000 Hz is above the 3-bit window maximum of 2857142 Hz.
+	FakeSpiAdapter above;
+	above.clockOverrideHz = 3000000U;
+	SpiLedTransport<FakeSpiAdapter, frameOneByte, Ws2812bSpiCode> tooFast(above);
+	VHAL_CHECK_EQ(tooFast.Init(), ResultStatus::notSupported);
 
 	// The 4-bit code takes 3000000 to 3200000 Hz, so the 2625000 Hz of the 84 MHz divider is refused for it.
 	FakeSpiAdapter fourBitRefused;

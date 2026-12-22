@@ -12,7 +12,7 @@ Headers: `Drivers/Led/WS2812B_SK6812/WS2812B.h` (the strip, `LedOrder`), `LedStr
 | WS2812B-V5 | yes | no | yes |
 | SK6812 | yes | no | yes |
 
-The 3-bit code cannot meet the WS2812B-V5 or SK6812 windows at any clock: for those parts one bit time would have to be at most 380 ns for a 0 high part and at least 580 ns for a 1 low part. The RMT transport carries the one timing set that sits inside all three windows, so it is the one transport for mixed strips.
+The 3-bit code cannot meet the WS2812B-V5 or SK6812 windows at any clock. For WS2812B-V5 a 0 has a one-bit high part, which must be at most 380 ns, and a 1 has a one-bit low part, which must be at least 580 ns. For SK6812 a 1 has a one-bit low part, which must be at least 450 ns, and a two-bit high part, which must be at most 750 ns, so one bit is at most 375 ns. No bit time meets both limits in either part (the windows are in the table of the RMT timing above). The RMT transport carries the one timing set that sits inside all three windows, so it is the one transport for mixed strips.
 
 ## Usage with RMT
 
@@ -63,9 +63,11 @@ Both codes take a reset of 300 us, sent as zero bytes at the maximum clock. The 
 
 ### Clock table
 
-| Bus clock | One SPI bit | Code | Result of `Init()` |
-|-----------|-------------|------|--------------------|
-| 1.3125 MHz | 762 ns | 3-bit | refused: the 1 low part is 762 ns, above the 600 ns maximum |
+The table gives the result of `Init()` for a clock that the port could read back. `Init()` itself requests 2857142 Hz for the 3-bit code and 3200000 Hz for the 4-bit code, and accepts the transport only when the clock read back is inside the window.
+
+| Clock read back | One SPI bit | Code | Result of `Init()` |
+|-----------------|-------------|------|--------------------|
+| 1.3125 MHz | 762 ns | 3-bit | refused: below 2105264 Hz, the window minimum (the 1 low part would be 762 ns, above the 600 ns of the WS2812B window) |
 | 2.105264 MHz | 475 ns | 3-bit | accepted, the window minimum |
 | 2.4 MHz | 417 ns | 3-bit | accepted |
 | 2.5 MHz | 400 ns | 3-bit | accepted |
@@ -75,7 +77,7 @@ Both codes take a reset of 300 us, sent as zero bytes at the maximum clock. The 
 | 3.0 MHz | 333 ns | 4-bit | accepted, the window minimum |
 | 3.2 MHz | 312.5 ns | 4-bit | accepted, the window maximum |
 
-`Init()` requests the window maximum and reads the clock back with `ClockHz()`. The STM32 F4 port takes the first divider at or below the request (`Periphery/Adapter/Port/STM32/F4/SpiAdapterF4.h:352-362`). On an 84 MHz bus a request of 2.4 MHz gives 1.3125 MHz, which the transport refuses. A request of the window maximum gives 2.625 MHz, which it accepts.
+`Init()` requests the window maximum and reads the clock back with `ClockHz()`. The STM32 F4 port takes the first divider at or below the request (`Periphery/Adapter/Port/STM32/F4/SpiAdapterF4.h:352-362`). On an 84 MHz F4 bus the dividers are 42, 21, 10.5, 5.25, 2.625 and 1.3125 MHz. The request of 2857142 Hz gives 2.625 MHz, which the 3-bit code accepts. The request of 3200000 Hz also gives 2.625 MHz, which the 4-bit code refuses, so that bus runs the 3-bit code only.
 
 ### Which ports have a background write
 
@@ -85,7 +87,7 @@ Only the ESP32 port overrides `BeginWriteBytes` (`Periphery/Adapter/Port/ESP32/C
 
 A synchronous write blocks for the whole frame. Its time is the coded bytes times 8 divided by the clock. For 60 GRB pixels with the 3-bit code at 2.5 MHz the frame is 60 x 3 x 3 = 540 coded bytes, so `Send()` blocks for 540 x 8 / 2.5 MHz = 1.73 ms.
 
-The port writes byte by byte from the CPU. An interrupt that lasts longer than the port can buffer leaves a gap in the frame. With the 4-bit code a byte ends at the end of a code, so a gap only lengthens a low part. With the 3-bit code a byte can end inside a high part, so a gap can turn a 0 into a 1. Use the background write where the port has one, and keep interrupts short on the rest.
+The STM32 F1, F4, G0 and G4 ports write the frame from the CPU, in a loop that waits for each TXE flag (`Periphery/Adapter/Port/STM32/F4/SpiAdapterF4.h:418-440` for F4). An interrupt that lasts longer than the port can buffer leaves a gap in the frame. With the 4-bit code a byte ends at the end of a code, so a gap only lengthens a low part. With the 3-bit code a byte can end inside a high part, so a gap can turn a 0 into a 1. Use the background write where the port has one, and keep interrupts short on the rest.
 
 ## RAM
 

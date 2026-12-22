@@ -32,6 +32,7 @@ The limits come from `components/soc/<chip>/include/soc/soc_caps.h` of ESP-IDF v
 | ESP32-S3 | 4 | 48 | yes | `esp32s3/include/soc/soc_caps.h:282, 285, 296` |
 | ESP32-P4 | 4 | 48 | yes | `esp32p4/include/soc/soc_caps.h:436, 439, 449` |
 | ESP32-C6 | 2 | 48 | no | `esp32c6/include/soc/soc_caps.h:319, 322`; no `SOC_RMT_SUPPORT_DMA` |
+| ESP32-C3 | 2 | 48 | no | `esp32c3/include/soc/soc_caps.h:42, 246, 249`; no `SOC_RMT_SUPPORT_DMA` |
 
 The DMA check is the one the driver makes: `rmt_new_tx_channel()` returns `ESP_ERR_NOT_SUPPORTED` when `with_dma` is set on a chip without `SOC_RMT_SUPPORT_DMA` (`components/esp_driver_rmt/src/rmt_tx.c:246-253`). The adapter returns `notSupported` before any driver call.
 
