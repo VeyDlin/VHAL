@@ -82,6 +82,7 @@ struct ClientMessage {
 	Ipv4Address requested;
 	bool hasServer = false;
 	Ipv4Address server;
+	bool emptyIdentifier = false;
 	std::span<const uint8> identifier;
 	std::span<const uint8> extra;
 };
@@ -111,7 +112,7 @@ inline std::size_t EncodeClientMessage(std::span<uint8> message, const ClientMes
 		writer.AddAddress(TcpIp::DhcpOptionCode::serverIdentifier, given.server);
 	}
 
-	if (!given.identifier.empty()) {
+	if (given.emptyIdentifier || !given.identifier.empty()) {
 		writer.Add(TcpIp::DhcpOptionCode::clientIdentifier, given.identifier);
 	}
 

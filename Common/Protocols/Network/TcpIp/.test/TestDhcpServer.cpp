@@ -814,9 +814,38 @@ static void TestDiscoverDuringALease() {
 }
 
 
-// A REQUEST with no server identifier, for an address that was offered and whose offer has ended, is acknowledged: the binding stays after the hold
-// (RFC 2131 section 4.3.2).
+// A REQUEST in SELECTING, with this server's identifier, that comes after the offer has ended is acknowledged: the slot is still bound to the client and
+// nobody else has it, so the binding stays after the hold (RFC 2131 section 4.3.2). A slow client gets its address this way.
 static void TestRequestAfterTheOfferEnded() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	Ipv4Address offered = OfferedAddress(link, host, server, macA);
+	simulatedNowMs = 30000U;
+	ServeStep(host, server);
+
+	ClientMessage request;
+	request.type = typeRequest;
+	request.hardware = macA;
+	request.hasRequested = true;
+	request.requested = offered;
+	request.hasServer = true;
+	request.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, request));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
+	VHAL_CHECK(ReplyMessageOf(LastSent(link)).yourAddress == offered);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 1U);
+}
+
+
+// A REQUEST with no server identifier (INIT-REBOOT), for an address that was offered and whose offer has ended, is acknowledged: the binding stays after
+// the hold (RFC 2131 section 4.3.2).
+static void TestRequestWithoutServerIdentifierAfterTheOfferEnded() {
 	simulatedNowMs = 0U;
 	SimulatedLink link(macB);
 	ServerInterface host(link);
@@ -837,6 +866,36 @@ static void TestRequestAfterTheOfferEnded() {
 	ServeStep(host, server);
 	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeAcknowledge);
 	VHAL_CHECK(ReplyMessageOf(LastSent(link)).yourAddress == offered);
+}
+
+
+// A REQUEST in SELECTING, with this server's identifier, that comes after the offer has ended is refused when another client has taken the slot in the
+// meantime. The pool has one address, so the other client's DISCOVER gets the address that the ended offer held. The slot is bound to that client, so the
+// first client's REQUEST is refused with a NAK, and the first client has no lease.
+static void TestRequestAfterTheSlotWasTaken() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	SingleServer server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	Ipv4Address offered = OfferedAddress(link, host, server, macA);
+	simulatedNowMs = 30000U;
+	ServeStep(host, server);
+	VHAL_CHECK(OfferedAddress(link, host, server, macX) == offered);
+
+	ClientMessage request;
+	request.type = typeRequest;
+	request.hardware = macA;
+	request.hasRequested = true;
+	request.requested = offered;
+	request.hasServer = true;
+	request.server = serverAddress;
+	VHAL_CHECK(InjectClientMessage(link, request));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeNegativeAcknowledge);
+	VHAL_CHECK_EQ(server.ActiveLeases(), 0U);
 }
 
 
@@ -971,6 +1030,110 @@ static void TestAddressChangeStopsServing() {
 }
 
 
+// Sends a DISCOVER as the message is given, serves it, and returns the address of the OFFER that the server sent.
+template <typename ServerType>
+static Ipv4Address OfferTo(SimulatedLink& link, ServerInterface& host, ServerType& server, const ClientMessage& discover) {
+	VHAL_CHECK(InjectClientMessage(link, discover));
+	ServeStep(host, server);
+	VHAL_CHECK_EQ(ReplyTypeOf(LastSent(link)), typeOffer);
+	return ReplyMessageOf(LastSent(link)).yourAddress;
+}
+
+
+// Two clients with different hardware addresses and 25-byte identifiers that are equal in their first 24 bytes get two addresses: an identifier of more
+// than 24 bytes is not a key, so the hardware address is (RFC 2131 section 4.2). A client keeps its address when its identifier is sent again.
+static void TestLongIdentifiersFallBackToHardwareAddress() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	const std::array<uint8, 25> identifierOfA = { 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+		0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x01 };
+	const std::array<uint8, 25> identifierOfX = { 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+		0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x02 };
+
+	ClientMessage first;
+	first.type = typeDiscover;
+	first.hardware = macA;
+	first.identifier = identifierOfA;
+	VHAL_CHECK(OfferTo(link, host, server, first) == Ipv4Address(192U, 168U, 1U, 100U));
+
+	ClientMessage second;
+	second.type = typeDiscover;
+	second.hardware = macX;
+	second.identifier = identifierOfX;
+	VHAL_CHECK(OfferTo(link, host, server, second) == Ipv4Address(192U, 168U, 1U, 101U));
+
+	VHAL_CHECK(OfferTo(link, host, server, first) == Ipv4Address(192U, 168U, 1U, 100U));
+	VHAL_CHECK(OfferTo(link, host, server, second) == Ipv4Address(192U, 168U, 1U, 101U));
+}
+
+
+// An identifier of exactly 24 bytes is the key: the same identifier from a client with another hardware address gets the same address.
+static void TestIdentifierOfTwentyFourBytesIsTheKey() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	const std::array<uint8, 24> identifier = { 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+		0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42 };
+
+	ClientMessage first;
+	first.type = typeDiscover;
+	first.hardware = macA;
+	first.identifier = identifier;
+	VHAL_CHECK(OfferTo(link, host, server, first) == Ipv4Address(192U, 168U, 1U, 100U));
+
+	ClientMessage other;
+	other.type = typeDiscover;
+	other.hardware = macX;
+	other.identifier = identifier;
+	VHAL_CHECK(OfferTo(link, host, server, other) == Ipv4Address(192U, 168U, 1U, 100U));
+	VHAL_CHECK(OfferTo(link, host, server, first) == Ipv4Address(192U, 168U, 1U, 100U));
+}
+
+
+// Identifiers of 1 byte and of 0 bytes are not keys (RFC 2131 section 4.2): the clients are keyed by their hardware addresses, so two clients with the
+// same identifier of 1 byte get two addresses, and a client with an empty identifier gets the address of its hardware address.
+static void TestShortIdentifiersFallBackToHardwareAddress() {
+	simulatedNowMs = 0U;
+	SimulatedLink link(macB);
+	ServerInterface host(link);
+	AddressServer(host);
+	Server server(host);
+	VHAL_CHECK_EQ(server.Start(PoolSettings()), ResultStatus::ok);
+
+	const std::array<uint8, 1> identifier = { 0x01 };
+
+	ClientMessage first;
+	first.type = typeDiscover;
+	first.hardware = macA;
+	first.identifier = identifier;
+	VHAL_CHECK(OfferTo(link, host, server, first) == Ipv4Address(192U, 168U, 1U, 100U));
+
+	ClientMessage second = first;
+	second.hardware = macX;
+	VHAL_CHECK(OfferTo(link, host, server, second) == Ipv4Address(192U, 168U, 1U, 101U));
+	VHAL_CHECK(OfferTo(link, host, server, first) == Ipv4Address(192U, 168U, 1U, 100U));
+
+	ClientMessage empty;
+	empty.type = typeDiscover;
+	empty.hardware = macE;
+	empty.emptyIdentifier = true;
+	VHAL_CHECK(OfferTo(link, host, server, empty) == Ipv4Address(192U, 168U, 1U, 102U));
+
+	ClientMessage emptyAgain = empty;
+	emptyAgain.hardware = macA;
+	VHAL_CHECK(OfferTo(link, host, server, emptyAgain) == Ipv4Address(192U, 168U, 1U, 100U));
+}
+
+
 int main() {
 	TestPoolMustBeHostAddresses();
 	TestStartRefusals();
@@ -998,7 +1161,12 @@ int main() {
 	TestAckThatFailsToSendKeepsTheOffer();
 	TestDiscoverDuringALease();
 	TestRequestAfterTheOfferEnded();
+	TestRequestWithoutServerIdentifierAfterTheOfferEnded();
+	TestRequestAfterTheSlotWasTaken();
 	TestAddressChangeStopsServing();
 	TestIdentifierKeysAndFallback();
+	TestLongIdentifiersFallBackToHardwareAddress();
+	TestIdentifierOfTwentyFourBytesIsTheKey();
+	TestShortIdentifiersFallBackToHardwareAddress();
 	return VhalCheck::Finish("TestDhcpServer");
 }

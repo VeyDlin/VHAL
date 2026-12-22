@@ -769,7 +769,7 @@ inline void AddressingStep(ApplicationInterface& networkInterface, ApplicationCl
 | Message | Answer |
 |---------|--------|
 | DISCOVER | OFFER. The address is chosen as RFC 2131 section 4.3.1 gives: the client's own binding, the requested address when it is free, an address never used, then the free address whose hold ended first. An offer holds it for 30 seconds and sends no lease event. With no free address, no answer |
-| REQUEST with a server identifier (SELECTING) | ACK for the address that option 50 names, when the client holds that address as an offer or as a lease, so a repeated REQUEST gets the same ACK. Otherwise NAK. A server identifier that is another server's frees this server's offer and gets no answer. A server identifier that is not four bytes is malformed and gets no answer |
+| REQUEST with a server identifier (SELECTING) | ACK for the address that option 50 names, when the slot of that address is bound to the client: offered, leased or free again after its offer or lease ended, so a repeated REQUEST, and a REQUEST after the offer has ended, get the same ACK. A slot that another client has taken, or that was declined, is not bound to the client, and gets NAK. Otherwise NAK. A server identifier that is another server's frees this server's offer and gets no answer. A server identifier that is not four bytes is malformed and gets no answer |
 | REQUEST with option 50 or with ciaddr (INIT-REBOOT, RENEWING, REBINDING) | ACK when the client's binding has that address, else NAK. An address off the server's subnet gets a NAK. A client with no binding gets no answer, unless the server is authoritative: then ACK for a free address and NAK for a taken one |
 | DECLINE with this server's identifier, from the client that holds the address as an offer or a lease | The address is held for 600 seconds, its lease, if any, ends, and the slot forgets its client, so the client gets another address at once. Any other DECLINE is ignored |
 | RELEASE with this server's identifier and the bound address in ciaddr | The lease ends. The binding stays, so the client gets the same address back |
@@ -801,7 +801,7 @@ A message is ignored when it has a relay address (giaddr), is not a BOOTREQUEST,
 - Relay agents: a message with a giaddr is ignored, not answered.
 - The server is for one link and one subnet, and one pool. A second pool needs a second server on a second interface.
 
-The size of the server on `Udp(1)`, with `DhcpServer()` and without `Statistics()`, is in the `ConfigInterfaceDhcpServer` row of `size/`: 9528 bytes of text and 6148 of RAM on a Cortex-M4, and 10576 of text on a Cortex-M0+.
+The size of the server on `Udp(1)`, with `DhcpServer()` and without `Statistics()`, is in the `ConfigInterfaceDhcpServer` row of `size/`: 9516 bytes of text and 6148 of RAM on a Cortex-M4, and 10572 of text on a Cortex-M0+.
 
 ```cpp
 #include <Adapter/Utilities/NetworkTypes.h>

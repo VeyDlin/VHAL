@@ -574,11 +574,17 @@ private:
 	}
 
 
+	// True when the slot is bound to the client, whatever holds the slot now. A declined slot is unbound.
+	bool IsBoundTo(std::size_t index, const ClientKey& key) const {
+		return slots[index].bound && SameClient(slots[index].client, key);
+	}
+
+
 	// True when the slot is bound to the client and holds an offer or a lease for it.
 	bool IsHeldBy(std::size_t index, const ClientKey& key) const {
 		const Slot& slot = slots[index];
 		bool held = slot.hold == Hold::offer || slot.hold == Hold::lease;
-		return slot.bound && held && SameClient(slot.client, key);
+		return held && IsBoundTo(index, key);
 	}
 
 
@@ -621,8 +627,9 @@ private:
 
 
 	// The REQUEST of SELECTING. For another server's identifier, the offer made by this server is freed and nothing is sent. For this server's, the
-	// address that option 50 names is acknowledged when the client holds it, as an offer or as a lease, so a repeated REQUEST gets the same ACK. Any
-	// other request is refused with a NAK.
+	// address that option 50 names is acknowledged when its slot is bound to the client, whether the slot is offered, leased or free again: a repeated
+	// REQUEST gets the same ACK, and so does a REQUEST that comes after the offer has ended, while nobody else has taken the slot. A slot that another
+	// client has taken, or that was declined, is not bound to this client, and the request is refused with a NAK.
 	void HandleSelecting(const DhcpMessage& request, Ipv4Address server) {
 		if (server != networkInterface.GetAddress()) {
 			std::size_t offered = FindClientSlot(KeyOf(request));
@@ -637,7 +644,7 @@ private:
 		Ipv4Address requested;
 		if (ReadAddressOption(request, DhcpOptionCode::requestedAddress, requested)) {
 			std::size_t index = IndexOf(requested);
-			if (index != noSlot && IsHeldBy(index, KeyOf(request))) {
+			if (index != noSlot && IsBoundTo(index, KeyOf(request))) {
 				Acknowledge(request, index);
 				return;
 			}
@@ -806,9 +813,10 @@ private:
 	}
 
 
-	// The options of a reply, in the order this server writes them (RFC 2132 gives no order): message type (53), server identifier (54), the lease options (51, 58, 59) for an offer or an
-	// acknowledgement of a lease, the subnet mask (1), router (3) and DNS servers (6) for every reply except a NAK, and the client identifier as the
-	// client sent it (61, RFC 6842 section 3). Returns the length of the used part of the buffer.
+	// The options of a reply, in the order this server writes them (RFC 2132 gives no order): message type (53), server identifier (54),
+	// the lease options (51, 58, 59) for an offer or an acknowledgement of a lease, the subnet mask (1), router (3) and DNS servers (6)
+	// for every reply except a NAK, and the client identifier as the client sent it (61, RFC 6842 section 3).
+	// Returns the length of the used part of the buffer.
 	Result<std::size_t> WriteOptions(const DhcpMessage& request, const Reply& reply) {
 		DhcpOptionWriter writer(sendBuffer, DhcpMessage::optionsOffset);
 		bool negative = reply.messageType == DhcpMessageType::negativeAcknowledge;
