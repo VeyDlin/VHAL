@@ -265,7 +265,8 @@ public:
 
 
 	// The handler of the lease events: the address, the client's hardware address, and whether the lease is active. It is called when a lease is
-	// acknowledged or renewed (active), and when it ends (not active).
+	// acknowledged or renewed (active), and when it ends (not active). It runs inside Poll(), or inside a Start() that changes the pool. It may read
+	// the server and call Stop(), and it must not call Start().
 	void SetLeaseHandler(Callback::Function<void(Ipv4Address, const MacAddress&, bool)> handler) {
 		leaseHandler = handler;
 	}
