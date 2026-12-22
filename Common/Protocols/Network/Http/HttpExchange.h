@@ -265,9 +265,12 @@ public:
 	// Leaves the answer to step, which the server runs once the request body is complete, and again once per server step while it has
 	// not started a response. The handler writes nothing, and calls RespondLater as its last call. step writes the whole response in the
 	// run that starts it; a response that is not complete when step returns closes the connection. abandoned runs once when the request
-	// ends without an answer from step: a read error, a close by the client, a timeout, a parse failure, or the wait limit. waitMs is that
-	// wait limit, in milliseconds from the end of the body; 0 takes the response deadline of the server. A callable may capture only
-	// pointers to objects that outlive the request, such as static objects: the locals of the handler are gone when it returns.
+	// ends without an answer from step: a read error, a close by the client, a timeout, the upload limit, a parse failure, a failed write
+	// of 100 Continue, the wait limit, a bad-request flag that a run of step leaves set, or a slot that the server finds closed. waitMs is
+	// that wait limit, in milliseconds from the end of the body; 0 takes the response deadline of the server. A handler that can take only
+	// so much of the body checks ContentLength() before it calls this.
+	// A callable may capture only pointers to objects that outlive the request, such as static objects: the locals of the handler are
+	// gone when it returns.
 	// Returns invalidParameter after Begin, after TakeOver, when RespondLater was already accepted, and for an empty step.
 	ResultStatus RespondLater(
 		Callback::Function<void(HttpExchange&)> step,
@@ -318,8 +321,8 @@ public:
 	}
 
 
-	// For the server only: calls the abandoned callback once, when the request ends without an answer. Nothing is called after a response
-	// has started, or when RespondLater was not accepted.
+	// For the server only: calls the abandoned callback once, before the server answers a request that ends without an answer from step,
+	// or closes it. Nothing is called after a response has started, or when RespondLater was not accepted.
 	void Abandon() {
 		if (!laterRequested || abandonedCalled || ResponseStarted()) {
 			return;

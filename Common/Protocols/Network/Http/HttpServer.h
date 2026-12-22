@@ -29,10 +29,12 @@
 // wait. Every slot, parser and buffer is part of the object: the server uses no heap.
 //
 // A handler may leave its answer to a step (HttpExchange::RespondLater). The server then reads the request body, with its request timeout
-// restarted by each piece, and runs the step once the body is complete. While the step has not answered, the server reads nothing from
-// that connection, and the wait limit ends the request with the abandoned callback and 500. A request that ends without an answer from
-// the step calls the abandoned callback once. Bytes that follow the request in the same read are parsed when the step answers in its
-// first run. Otherwise they are dropped, and the connection closes after the response.
+// restarted by each piece, and runs the step once the body is complete. The upload limit (SetUploadTimeoutMs) runs from the first byte of
+// such a request to its last body byte, and no piece restarts it. While the step has not answered, the server reads nothing from that
+// connection. A run of the step that leaves the bad-request flag set gets 400 at once, and the wait limit gets 500. Every end of a request
+// without an answer from the step calls the abandoned callback once, before the server's answer or the close. Bytes that follow the
+// request in the same read are parsed when the step answers in its first run. Otherwise they are dropped, and the connection closes
+// after the response.
 template <typename Routes, uint8 MaxConnections, std::size_t LineBytes, std::size_t CaptureBytes>
 class HttpServer {
 	static_assert(MaxConnections > 0, "HttpServer needs at least one connection slot");
@@ -54,6 +56,9 @@ private:
 
 	// The idle and the request timeouts before SetTimeouts() is called.
 	static constexpr uint32 DefaultTimeoutMs = 5000U;
+
+	// The total limit of a request upload with a deferred answer, before SetUploadTimeoutMs() is called, in milliseconds.
+	static constexpr uint32 DefaultUploadTimeoutMs = 120000U;
 
 	// The method names in the order of the allow mask bits, and the room that the Allow header value needs.
 	static constexpr std::array<std::string_view, HttpRouteMethodCount> MethodNames = {
@@ -106,7 +111,10 @@ private:
 		// True when the request is complete and its step has not answered: no read is made, and the wait limit runs from waitStartMs.
 		bool awaitingStep = false;
 		uint32 idleStartMs = 0U;
+		// The tick of the last start of the request timeout: the first byte, and each piece of a deferred body.
 		uint32 requestStartMs = 0U;
+		// The tick of the first byte of the request. A piece does not move it, so the upload limit runs from it.
+		uint32 firstByteMs = 0U;
 		uint32 waitStartMs = 0U;
 	};
 
@@ -116,6 +124,7 @@ private:
 	uint32 idleTimeoutMs = DefaultTimeoutMs;
 	uint32 requestTimeoutMs = DefaultTimeoutMs;
 	uint32 responseDeadlineMs = DefaultResponseDeadlineMs;
+	uint32 uploadTimeoutMs = DefaultUploadTimeoutMs;
 
 
 public:
@@ -142,6 +151,15 @@ public:
 	// the time left to this deadline.
 	void SetResponseDeadlineMs(uint32 deadlineMs) {
 		responseDeadlineMs = deadlineMs;
+	}
+
+
+	// The time from the first byte of a request with a deferred answer to its last body byte, in milliseconds. No piece restarts it: past
+	// it the server answers 408, calls the abandoned callback and closes. A piece that arrives in the same Process() call in which the
+	// limit passes does not save the request. The limit does not apply to a request without a deferred answer, nor to the wait for
+	// the step.
+	void SetUploadTimeoutMs(uint32 uploadMs) {
+		uploadTimeoutMs = uploadMs;
 	}
 
 
@@ -263,6 +281,12 @@ private:
 			return;
 		}
 
+		// The upload limit is checked before the read: a piece read in the round in which the limit passes does not save the request.
+		if (UploadLimitPassed(connection, now)) {
+			TimeOut(connection);
+			return;
+		}
+
 		ReadAndFeed(connection, now);
 		if (connection.socket != nullptr && !connection.awaitingStep) {
 			CheckTimeouts(connection, now);
@@ -285,6 +309,7 @@ private:
 		if (!connection.requestActive) {
 			connection.requestActive = true;
 			connection.requestStartMs = now;
+			connection.firstByteMs = now;
 		}
 
 		std::span<const uint8> input(buffer.data(), static_cast<std::size_t>(read.Value()));
@@ -444,12 +469,18 @@ private:
 	}
 
 
-	// One run of the step under the response deadline. Returns true when the step has started a response, and that response has been
-	// finished by FinishResponse. Returns false when the step has not answered yet.
+	// One run of the step under the response deadline. A run that leaves the bad-request flag set and no response started answers 400 at
+	// once. Returns true when a response has been started and finished, by the step or by that 400. Returns false when the step has not
+	// answered yet.
 	bool StepOnce(Connection& connection) {
 		HttpExchange& exchange = *connection.exchange;
 		exchange.SetDeadline(System::GetTick32() + responseDeadlineMs);
 		exchange.RunLater();
+		if (!exchange.ResponseStarted() && exchange.BadRequest()) {
+			AnswerWithoutStep(connection, 400U);
+			return true;
+		}
+
 		if (!exchange.ResponseStarted()) {
 			return false;
 		}
@@ -459,9 +490,8 @@ private:
 	}
 
 
-	// A deferred request whose step has not answered: the step runs again. When the wait limit has passed, the abandoned callback runs, and
-	// the server answers 500 through the exchange. A request that ends this way goes on to the next request when the connection is kept
-	// alive.
+	// A deferred request whose step has not answered: the step runs again. When the wait limit has passed, the server answers 500 through
+	// AnswerWithoutStep. A request that ends this way goes on to the next request when the connection is kept alive.
 	void WaitForStep(Connection& connection, uint32 now) {
 		if (!StepOnce(connection)) {
 			uint32 limitMs = connection.exchange->LaterWaitMs();
@@ -473,15 +503,22 @@ private:
 				return;
 			}
 
-			connection.exchange->Abandon();
-			connection.exchange->SetDeadline(System::GetTick32() + responseDeadlineMs);
-			connection.exchange->Respond(500U, std::string_view());
-			FinishResponse(connection);
+			AnswerWithoutStep(connection, 500U);
 		}
 
 		if (connection.socket != nullptr) {
 			CompleteRequest(connection, now, false);
 		}
+	}
+
+
+	// The deferred step's answer that the server writes in place of the step: the abandoned callback runs first, then the status, and the
+	// response is finished as FinishResponse says.
+	void AnswerWithoutStep(Connection& connection, uint16 status) {
+		connection.exchange->Abandon();
+		connection.exchange->SetDeadline(System::GetTick32() + responseDeadlineMs);
+		connection.exchange->Respond(status, std::string_view());
+		FinishResponse(connection);
 	}
 
 
@@ -491,7 +528,29 @@ private:
 		connection.requestActive = morePending;
 		connection.awaitingStep = false;
 		connection.requestStartMs = now;
+		connection.firstByteMs = now;
 		connection.idleStartMs = now;
+	}
+
+
+	// True when a request with a deferred answer has run past the upload limit since its first byte. Other requests have no upload limit.
+	bool UploadLimitPassed(const Connection& connection, uint32 now) const {
+		if (!connection.requestActive || !connection.exchange || !connection.exchange->LaterRequested()) {
+			return false;
+		}
+
+		return now - connection.firstByteMs >= uploadTimeoutMs;
+	}
+
+
+	// A request that is over its limit gets 408, unless a response has started, and the connection closes. The close frees the slot, and
+	// the abandoned callback of a deferred request that has no answer runs first.
+	void TimeOut(Connection& connection) {
+		if (!connection.exchange || !connection.exchange->ResponseStarted()) {
+			WriteGenerated(connection, 408U, 0U);
+		}
+
+		Close(connection);
 	}
 
 
@@ -509,11 +568,7 @@ private:
 			return;
 		}
 
-		if (!connection.exchange || !connection.exchange->ResponseStarted()) {
-			WriteGenerated(connection, 408U, 0U);
-		}
-
-		Close(connection);
+		TimeOut(connection);
 	}
 
 

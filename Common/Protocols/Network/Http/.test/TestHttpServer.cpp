@@ -288,6 +288,32 @@ void LaterIncompleteHandler(HttpExchange& exchange) {
 }
 
 
+// Reads the id of the path as a number in the step, and answers with it. A value that is not a number leaves the step without an answer.
+void LaterDeviceStep(HttpExchange& exchange) {
+	laterRuns++;
+	uint32 identifier = 0U;
+	if (!exchange.ReadParameter<uint32>("id", identifier)) {
+		return;
+	}
+
+	std::string text = "device " + std::to_string(identifier);
+	exchange.Respond(200U, text);
+}
+
+
+void LaterDeviceHandler(HttpExchange& exchange) {
+	exchange.RespondLater(&LaterDeviceStep, &LaterAbandoned);
+}
+
+
+// Reads the id of the path in the handler, so a value that is not a number sets the bad-request flag before RespondLater.
+void LaterFlaggedHandler(HttpExchange& exchange) {
+	uint32 identifier = 0U;
+	exchange.ReadParameter<uint32>("id", identifier);
+	exchange.RespondLater(&LaterCountStep, &LaterAbandoned);
+}
+
+
 using Routes = HttpRouteSet<+[]() {
 	return HttpRouteBuilder()
 		.Get("/ok", &OkHandler)
@@ -298,6 +324,8 @@ using Routes = HttpRouteSet<+[]() {
 		.Post("/later-slow", &LaterSlowHandler)
 		.Post("/later-upload", &LaterUploadHandler)
 		.Get("/later-incomplete", &LaterIncompleteHandler)
+		.Get("/later-device/{id}", &LaterDeviceHandler)
+		.Get("/later-flagged/{id}", &LaterFlaggedHandler)
 		.Get("/hello", &HelloHandler)
 		.Post("/upload", &UploadHandler)
 		.Get("/devices/{id}", &DeviceHandler)
@@ -1330,12 +1358,14 @@ void TestAbsoluteTimeoutAfterAnswerCloses() {
 
 
 // The wait limit is 8000 ms and the step answers on its 6000th run, after the request timeout of 5000 ms has passed. While the step has
-// not answered, no read is made and no timeout closes the connection: the answer arrives whole, and nothing else follows it.
+// not answered, no read is made and no timeout closes the connection: the answer arrives whole, and nothing else follows it. The upload
+// limit of 2000 ms does not apply to the wait either: the body was complete at once.
 void TestLaterWaitKeepsTimeoutsOff() {
 	ResetState();
 	laterAnswerOnRun = 6000U;
 	ServerFixture fixture;
 	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	fixture.server.SetUploadTimeoutMs(2000U);
 	SocketAdapterHost client;
 	VHAL_CHECK(Connect(fixture, client));
 	VHAL_CHECK_EQ(Send(client, "POST /later-slow HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nabcde"), ResultStatus::ok);
@@ -1448,6 +1478,251 @@ void TestLaterMalformedNextRequestAfterAnswer() {
 	VHAL_CHECK(!fixture.listener.socket.IsOpen());
 }
 
+
+// Sends the head, then one byte of pieces every intervalMs. The clock is measured from the round that reads the head. The loop ends when
+// the abandoned callback has run, or when maxMs has passed. Returns the time from the head to the end of the loop, in milliseconds.
+uint32 TrickleUpload(
+	ServerFixture& fixture,
+	SocketAdapterHost& client,
+	std::string_view head,
+	std::string_view pieces,
+	uint32 intervalMs,
+	uint32 maxMs)
+{
+	VHAL_CHECK_EQ(Send(client, head), ResultStatus::ok);
+	Pump(fixture);
+	const uint32 startTick = System::GetTick32();
+	const uint32 pieceCount = static_cast<uint32>(pieces.size());
+	uint32 sent = 0U;
+	uint32 elapsedMs = 0U;
+	while (laterAbandonedCount == 0U && elapsedMs < maxMs) {
+		Pump(fixture);
+		elapsedMs = System::GetTick32() - startTick;
+		// A piece is not sent once the server has closed the request: the write would meet a reset.
+		if (laterAbandonedCount == 0U && sent < pieceCount && elapsedMs == (sent + 1U) * intervalMs) {
+			VHAL_CHECK_EQ(Send(client, pieces.substr(sent, 1U)), ResultStatus::ok);
+			sent++;
+		}
+	}
+
+	return elapsedMs;
+}
+
+
+// One byte every 4000 ms of a body of 5 bytes. The limit is 20000 ms from the first byte: the request is answered 408 at that tick and not
+// before, the abandoned callback runs once, the step never runs, and the connection closes.
+void TestLaterTrickledUpload() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	fixture.server.SetUploadTimeoutMs(20000U);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+
+	const uint32 elapsedMs = TrickleUpload(
+		fixture,
+		client,
+		"POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n",
+		"abcd",
+		4000U,
+		30000U
+	);
+	VHAL_CHECK_EQ(elapsedMs, 20000U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(laterRuns, 0U);
+	VHAL_CHECK_EQ(receivedBody, "abcd");
+
+	std::string received;
+	VHAL_CHECK(ReadUntilClosed(fixture, client, received, 10U));
+	VHAL_CHECK_EQ(received, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+
+	// The slot is free: a new client is served.
+	SocketAdapterHost second;
+	VHAL_CHECK(Connect(fixture, second));
+	VHAL_CHECK_EQ(Send(second, "GET /ok HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+	std::string answer;
+	VHAL_CHECK(ReadBytes(fixture, second, answer, OkResponse.size()));
+	VHAL_CHECK_EQ(answer, OkResponse);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+}
+
+
+// With the default limit of 120000 ms, a body that moves for 100 s is answered 200 on the same connection, and a body that moves past
+// 120 s ends with 408.
+void TestLaterUploadLimitDefault() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+
+	// 25 bytes, one every 4000 ms: the last byte comes at 100000 ms after the head.
+	const std::string_view slowPieces = "abcdefghijklmnopqrstuvwxy";
+	TrickleUpload(
+		fixture,
+		client,
+		"POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 25\r\n\r\n",
+		slowPieces,
+		4000U,
+		101000U
+	);
+	VHAL_CHECK_EQ(laterAbandonedCount, 0U);
+	VHAL_CHECK_EQ(receivedBody, slowPieces);
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, answer.size()));
+	VHAL_CHECK_EQ(received, answer);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+
+	// 40 bytes, one every 4000 ms on the same connection: the limit passes at 120000 ms after the head, before the 30th piece.
+	const std::string_view longPieces = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn";
+	const uint32 elapsedMs = TrickleUpload(
+		fixture,
+		client,
+		"POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 40\r\n\r\n",
+		longPieces,
+		4000U,
+		125000U
+	);
+	VHAL_CHECK_EQ(elapsedMs, 120000U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+
+	std::string timedOut;
+	VHAL_CHECK(ReadUntilClosed(fixture, client, timedOut, 10U));
+	VHAL_CHECK_EQ(timedOut, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+}
+
+
+// The same as TestLaterTrickledUpload, with the clock 2000 ms below the wrap of the 32-bit tick: the limit passes after the wrap.
+void TestLaterUploadLimitAcrossTheTickWrap() {
+	ResetState();
+	VhalSim::SetMs(0xFFFFFFFFULL - 2000ULL);
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	fixture.server.SetUploadTimeoutMs(20000U);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+
+	const uint32 elapsedMs = TrickleUpload(
+		fixture,
+		client,
+		"POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n",
+		"abcd",
+		4000U,
+		30000U
+	);
+	VHAL_CHECK_EQ(elapsedMs, 20000U);
+	VHAL_CHECK(VhalSim::clockMs > 0xFFFFFFFFULL);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(laterRuns, 0U);
+	VHAL_CHECK_EQ(receivedBody, "abcd");
+
+	std::string received;
+	VHAL_CHECK(ReadUntilClosed(fixture, client, received, 10U));
+	VHAL_CHECK_EQ(received, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+}
+
+
+// A piece that is read in the Process() in which the limit passes does not save the request: the 408 comes first, and the piece is not
+// delivered to the receiver. The piece is still unread when the server closes, so the client may see a reset instead of the 408. The test
+// checks the server side only.
+void TestLaterUploadLimitPieceDoesNotSave() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	// The request timeout of 5000 ms would end the request before the piece at 19999 ms, so it is longer here.
+	fixture.server.SetTimeouts(5000U, 30000U);
+	fixture.server.SetUploadTimeoutMs(20000U);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+
+	const uint32 elapsedMs = TrickleUpload(
+		fixture,
+		client,
+		"POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n",
+		"a",
+		19999U,
+		30000U
+	);
+	VHAL_CHECK_EQ(elapsedMs, 20000U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK(receivedBody.empty());
+	VHAL_CHECK_EQ(laterRuns, 0U);
+}
+
+
+// The step reads an id that is not a number: the server answers 400 at the first run of the step, the abandoned callback runs once before
+// it, the step does not run again, and a second request on the connection is answered.
+void TestLaterBadRequestInTheStep() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "GET /later-device/x HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+
+	const std::string_view badRequest = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, badRequest.size()));
+	VHAL_CHECK_EQ(received, badRequest);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+
+	Drain(fixture, client, received, 20U);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(received, badRequest);
+
+	VHAL_CHECK_EQ(Send(client, "GET /ok HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+	VHAL_CHECK(ReadBytes(fixture, client, received, badRequest.size() + OkResponse.size()));
+	VHAL_CHECK_EQ(received, std::string(badRequest) + std::string(OkResponse));
+	VHAL_CHECK_EQ(laterRuns, 1U);
+}
+
+
+// The handler sets the bad-request flag and then calls RespondLater, and the step answers in its first run: the answer wins, and the
+// abandoned callback does not run.
+void TestLaterStepAnswersDespiteTheFlag() {
+	ResetState();
+	laterAnswerOnRun = 1U;
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "GET /later-flagged/x HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, answer.size()));
+	Drain(fixture, client, received, 10U);
+	VHAL_CHECK_EQ(received, answer);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 0U);
+}
+
+
+// The handler sets the bad-request flag and then calls RespondLater, and the step does not answer in its first run: the first run decides,
+// so the server answers 400 at once, and the step does not run again.
+void TestLaterHandlerFlagDecidesAtFirstRun() {
+	ResetState();
+	laterAnswerOnRun = 3U;
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "GET /later-flagged/x HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+
+	const std::string_view badRequest = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, badRequest.size()));
+	Drain(fixture, client, received, 10U);
+	VHAL_CHECK_EQ(received, badRequest);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+}
+
 }
 
 
@@ -1502,6 +1777,13 @@ int main() {
 		{ "http-server-later-closed-slot-abandons", TestLaterClosedSlotAbandons },
 		{ "http-server-later-continue-write-fails", TestLaterContinueWriteFails },
 		{ "http-server-later-malformed-next-after-answer", TestLaterMalformedNextRequestAfterAnswer },
+		{ "http-server-later-bad-request-in-step", TestLaterBadRequestInTheStep },
+		{ "http-server-later-step-answers-despite-flag", TestLaterStepAnswersDespiteTheFlag },
+		{ "http-server-later-handler-flag-decides-at-first-run", TestLaterHandlerFlagDecidesAtFirstRun },
+		{ "http-server-later-trickled-upload", TestLaterTrickledUpload },
+		{ "http-server-later-upload-limit-default", TestLaterUploadLimitDefault },
+		{ "http-server-later-upload-limit-piece-does-not-save", TestLaterUploadLimitPieceDoesNotSave },
+		{ "http-server-later-upload-limit-across-tick-wrap", TestLaterUploadLimitAcrossTheTickWrap },
 	};
 
 	for (const TestCase &testCase : cases) {
