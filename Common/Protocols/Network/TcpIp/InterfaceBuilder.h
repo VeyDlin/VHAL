@@ -32,7 +32,7 @@ struct InterfaceSettings {
 	// The number of UDP sockets. Zero is no UDP module: Udp() sets it, and without it the interface holds no UDP storage.
 	std::size_t udpSockets = 0U;
 
-	// The bytes of the receive queue of each UDP socket, record headers included (UdpReceiveQueue.h). Udp() sets it; 1536 by default.
+	// The bytes of the receive queue of each UDP socket, record headers included (UdpSocket.h). Udp() sets it; 1536 by default.
 	std::size_t udpReceiveBytes = 1536U;
 
 	// The multicast memberships of the interface, of all its sockets together. Zero is no multicast: MulticastGroups() sets it.
