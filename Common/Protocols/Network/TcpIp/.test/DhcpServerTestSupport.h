@@ -85,6 +85,12 @@ struct ClientMessage {
 	bool emptyIdentifier = false;
 	std::span<const uint8> identifier;
 	std::span<const uint8> extra;
+	// The datagram's source address, when it is not ciaddr: a sender that is not the client, or 0.0.0.0 with a ciaddr.
+	bool hasSource = false;
+	Ipv4Address source;
+	// The frame's source MAC address, when it is not the hardware address: a gateway's, or a valid unicast one for a hardware address that is not.
+	bool hasFrameMac = false;
+	MacAddress frameMac;
 };
 
 
@@ -173,9 +179,10 @@ inline std::size_t BuildUdpFrame(
 }
 
 
-// Puts a client's message on the server's link, as a PC sends it. A client without an address sends from 0.0.0.0 to the limited broadcast, to the
-// broadcast MAC address. A client with an address sends unicast to the server, to its MAC address (RFC 2131 section 4.1). The message is one that
-// the server's interface takes: the caller polls the server after it.
+// Puts a client's message on the server's link, as a PC sends it. The source is the message's source when it has one, else ciaddr. A source of 0.0.0.0
+// goes from the frame to the limited broadcast, to the broadcast MAC address, as a PC without an address sends it. Any other source goes unicast to
+// the server, to its MAC address (RFC 2131 section 4.1). The frame's source MAC is the client's hardware address unless the message gives another. The
+// message is one that the server's interface takes: the caller polls the server after it.
 inline bool InjectClientMessage(SimulatedLink& link, const ClientMessage& given) {
 	std::array<uint8, 1200> message{};
 	std::size_t messageLength = EncodeClientMessage(message, given);
@@ -183,12 +190,14 @@ inline bool InjectClientMessage(SimulatedLink& link, const ClientMessage& given)
 		return false;
 	}
 
+	Ipv4Address source = given.hasSource ? given.source : given.clientAddress;
+	MacAddress frameSource = given.hasFrameMac ? given.frameMac : given.hardware;
 	std::array<uint8, 1500> frame{};
 	std::size_t frameLength = 0U;
-	if (given.clientAddress.IsZero()) {
+	if (source.IsZero()) {
 		frameLength = BuildUdpFrame(
 			frame,
-			given.hardware,
+			frameSource,
 			broadcastMac,
 			Ipv4Address(),
 			clientPort,
@@ -198,9 +207,9 @@ inline bool InjectClientMessage(SimulatedLink& link, const ClientMessage& given)
 	} else {
 		frameLength = BuildUdpFrame(
 			frame,
-			given.hardware,
+			frameSource,
 			InterfaceTest::macB,
-			given.clientAddress,
+			source,
 			clientPort,
 			serverAddress,
 			serverPort,
@@ -232,6 +241,8 @@ inline TcpIp::DhcpMessage ReplyMessageOf(std::span<const uint8> frame);
 inline constexpr MacAddress macC{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0C } };
 inline constexpr MacAddress macD{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0D } };
 inline constexpr MacAddress macE{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0E } };
+// The gateway's MAC address, the frame source of a message that a host behind the gateway sends to the server.
+inline constexpr MacAddress gatewayMac{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0F } };
 
 
 // The interface of a server: 192.168.1.1 on 255.255.255.0, on the link.
