@@ -19,6 +19,7 @@ vhal_declared(Test*.cpp
   TestInterfaceSource.cpp
   TestInterfaceReplies.cpp
   TestInterfaceArpSender.cpp
+  TestInterfaceDhcpServer.cpp
   TestUdpSocket.cpp
   TestDatagramPort.cpp
   TestDnsMessage.cpp
@@ -151,6 +152,16 @@ vhal_test(TestInterfaceStatistics.cpp
 # The source check of the IPv4 receive path: a datagram from a broadcast, 0.0.0.0, multicast, class E or loopback source is dropped and
 # counted, and a unicast source is still answered.
 vhal_test(TestInterfaceSource.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The DHCP server's hooks: a datagram from 0.0.0.0 to the limited broadcast is taken only on the marked socket of its port, a socket that is not
+# marked or a port with no socket counts it in framesBadSource, SendToMac sends the frame byte for byte with no ARP and no cache entry, and an
+# interface without DhcpServer() refuses such a datagram.
+vhal_test(TestInterfaceDhcpServer.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

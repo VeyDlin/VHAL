@@ -32,9 +32,22 @@ struct NoDhcpSocketMark {
 };
 
 
+// The DHCP server's mark of a socket (Interface::MarkDhcpServer): the socket takes a datagram from 0.0.0.0 to the limited broadcast on its port.
+// It exists only in an interface built with DhcpServer(). The other kind is empty and has its own type, so the two empty members of a socket
+// never share a type, and an interface without either mark keeps the size of its socket.
+struct DhcpServerSocketMark {
+	bool server = false;
+};
+
+
+struct NoDhcpServerSocketMark {
+};
+
+
 // The table of an interface built with Udp(sockets, receiveBytes) and MulticastGroups(groups). Sockets is at most 255, since a handle keeps the
-// index in a byte. Groups is zero when the interface has no multicast, and the table then holds no memberships. DhcpEnabled is Dhcp().
-template <std::size_t Sockets, std::size_t ReceiveBytes, std::size_t Groups, bool DhcpEnabled = false>
+// index in a byte. Groups is zero when the interface has no multicast, and the table then holds no memberships. DhcpEnabled is Dhcp(), and
+// DhcpServerEnabled is DhcpServer().
+template <std::size_t Sockets, std::size_t ReceiveBytes, std::size_t Groups, bool DhcpEnabled = false, bool DhcpServerEnabled = false>
 class UdpSocketTable {
 public:
 	struct Socket {
@@ -43,6 +56,7 @@ public:
 		uint16 generation = 0U;
 		uint16 localPort = 0U;
 		[[no_unique_address]] std::conditional_t<DhcpEnabled, DhcpSocketMark, NoDhcpSocketMark> dhcp{};
+		[[no_unique_address]] std::conditional_t<DhcpServerEnabled, DhcpServerSocketMark, NoDhcpServerSocketMark> dhcpServer{};
 		UdpReceiveQueue<ReceiveBytes> queue{};
 	};
 
@@ -137,6 +151,10 @@ public:
 				slot.allowBroadcast = allowBroadcast;
 				if constexpr (DhcpEnabled) {
 					slot.dhcp.unaddressed = false;
+				}
+
+				if constexpr (DhcpServerEnabled) {
+					slot.dhcpServer.server = false;
 				}
 				slot.localPort = port;
 				slot.generation = NextGeneration(slot.generation);

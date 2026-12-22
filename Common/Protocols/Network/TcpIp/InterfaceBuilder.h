@@ -43,6 +43,9 @@ struct InterfaceSettings {
 
 	// The DHCP client's hooks in the interface (DhcpClient.h). Dhcp() sets it; it needs Udp(). Off, the interface has none of that code.
 	bool dhcpEnabled = false;
+
+	// The DHCP server's hooks (DhcpServer.h). DhcpServer() sets it; it needs Udp(). Off, the interface has none of that code.
+	bool dhcpServerEnabled = false;
 };
 
 
@@ -148,6 +151,16 @@ public:
 	}
 
 
+	// The DHCP server's hooks (DhcpServer.h): a UDP socket that the server marks receives a datagram from 0.0.0.0 to the limited broadcast, and
+	// sends to a MAC address that the server gives. Off unless this is called, and then the interface has none of that code. It needs Udp(), which
+	// Check() enforces.
+	constexpr InterfaceBuilder DhcpServer() const {
+		InterfaceBuilder next = *this;
+		next.settings.dhcpServerEnabled = true;
+		return next;
+	}
+
+
 	// The least time between two Port Unreachable messages, in milliseconds. Default 100. Zero sends every one.
 	constexpr InterfaceBuilder IcmpErrorInterval(uint32 milliseconds) const {
 		InterfaceBuilder next = *this;
@@ -167,6 +180,7 @@ public:
 		Require<"TcpIp: MulticastGroups() needs Udp(): the groups are joined by UDP sockets">(
 			settings.multicastGroups == 0U || settings.udpSockets > 0U);
 		Require<"TcpIp: Dhcp() needs Udp(): the DHCP client's socket is a UDP socket">(!settings.dhcpEnabled || settings.udpSockets > 0U);
+		Require<"TcpIp: DhcpServer() needs Udp(): the server's socket is a UDP socket">(!settings.dhcpServerEnabled || settings.udpSockets > 0U);
 		return true;
 	}
 };
