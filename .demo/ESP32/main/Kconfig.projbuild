@@ -14,3 +14,14 @@ menu "VHAL demo: WebSocket server"
 		string "Access point password of the WebSocket server demo (WPA2, 8 to 63 characters)"
 		default "vhal-ws-test-1234"
 endmenu
+
+menu "VHAL demo: partition store"
+	config VHAL_DEMO_PARTITION_STORE
+		bool "Run the partition store demo instead of the blink demo"
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER
+		default n
+		help
+			The demo opens the data partition "storage" of partitions.csv, keeps a counter in a KeyValueStore on it, adds one at each start
+			and prints it on UART0. The counter is kept across a reset. The partition table is set by sdkconfig.defaults; an sdkconfig that
+			was generated before that keeps the old table, so delete it or run idf.py fullclean.
+endmenu

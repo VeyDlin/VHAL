@@ -5,3 +5,5 @@ CONFIG_COMPILER_CXX_RTTI=n
 # VHAL owns UART0; do not install an ESP-IDF console on the same port.
 CONFIG_ESP_CONSOLE_NONE=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+# The partition table is partitions.csv: a 1 MB factory app and a 64 KB data partition, in the 2 MB flash of the default chip (see Readme).
+CONFIG_PARTITION_TABLE_CUSTOM=y

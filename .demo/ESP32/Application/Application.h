@@ -12,6 +12,9 @@ public:
 #ifdef CONFIG_VHAL_DEMO_WEBSOCKET_SERVER
 	static class WebSocketServerTask webSocketServer;
 #endif
+#ifdef CONFIG_VHAL_DEMO_PARTITION_STORE
+	static class PartitionStoreTask partitionStore;
+#endif
 
 
 private:
