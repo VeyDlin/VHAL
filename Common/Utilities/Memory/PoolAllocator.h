@@ -8,6 +8,7 @@
 
 namespace Memory {
 
+
 // The pinned blocks of a pool. A pool built with PinnedBlocks false has the empty form: no pinned code, no pinned flags, and no
 // IPinnedAllocator base. The form with PinnedBlocks true takes the free list of the pool, so a pinned block comes from the same
 // blocks as a handle.
@@ -54,6 +55,7 @@ public:
 		return node;
 	}
 
+
 	// Gives back a block that AllocatePinned() returned. A pointer that is not the start of a pinned block is ignored, so a second
 	// release of the same block does nothing.
 	void ReleasePinned(void* data) override {
@@ -70,6 +72,7 @@ public:
 		pool.freeList_ = node;
 		pool.allocatedCount_--;
 	}
+
 
 private:
 	// The index of the block that starts at data. Returns false when data is not the start of a block of the pool. The addresses

@@ -130,9 +130,9 @@ void UsePinned() {
 Rules:
 - `PinnedAllocatorOf<HeapType>` forwards to `HeapType::AllocatePinned()` and `ReleasePinned()`, so the heap's rules above apply. The heap must outlive the adapter.
 - `PoolAllocator<BlockSize, BlockCount, true>` derives from `IPinnedAllocator`. A pinned block comes from the pool's free list, so the pool's blocks are shared between the handle path and the pinned path. A pinned block is not handed out by `Allocate` until it is released.
-- A pool block has the alignment of a pointer. `AllocatePinned()` takes the first free block whose address has the requested alignment, and returns `nullptr` when no free block has it. The alignment must be a power of two.
+- A pool block has the alignment of a pointer, and the blocks follow each other at a stride rounded up to that alignment. `AllocatePinned()` takes the first free block whose address has the requested alignment, and returns `nullptr` when no free block has it. The alignment must be a power of two. On a Cortex-M0+, where a pointer is 4 bytes, a pool may have no block aligned to 8, so `AllocatePinned(size, 8)` can return `nullptr` on every call. A heap places its pinned block at the requested alignment, so this limit is the pool's alone.
 - `ReleasePinned()` ignores `nullptr`, a pointer inside a block, a pointer outside the pool, a block of the handle path, and a block that is already free.
-- `PoolAllocator<BlockSize, BlockCount>` (the default `false`) has no pinned functions and no pinned flags. Its size is in the `PoolAllocator<32, 2>, IAllocator` row of `.test/size/Size.cmake`: 408 bytes of text and 120 bytes of RAM on a Cortex-M0+, and 404 and 120 on a Cortex-M4, at `-Os`.
+- `PoolAllocator<BlockSize, BlockCount>` (the default `false`) has no pinned functions and no pinned flags. Its size is in the `PoolAllocator<32, 2>, IAllocator` row of `.test/size/Size.cmake`: 408 bytes of text and 120 bytes of RAM on a Cortex-M0+, and 404 and 120 on a Cortex-M4, at `-Os`. The same program with `PoolAllocator<32, 2, true>` costs 564 and 128 on a Cortex-M0+, and 536 and 128 on a Cortex-M4, which is why the pinned part is off by default.
 
 ## Interrupts
 

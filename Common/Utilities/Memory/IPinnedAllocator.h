@@ -4,6 +4,7 @@
 
 namespace Memory {
 
+
 // Pinned blocks, for code that keeps a pointer to the data: a pinned block never moves until it is released. Only
 // ReleasePinned() frees it. An allocator without pinned blocks does not derive from this interface, so a call to it is a
 // compile error and not a refusal at run time. IAllocator does not change.
@@ -33,9 +34,11 @@ public:
 		: heap_(heap) {
 	}
 
+
 	void* AllocatePinned(std::size_t size, std::size_t alignment) override {
 		return heap_.AllocatePinned(size, alignment);
 	}
+
 
 	void ReleasePinned(void* data) override {
 		heap_.ReleasePinned(data);
