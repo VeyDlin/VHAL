@@ -39,6 +39,17 @@
 //
 // Marks is RingMarks::transactional for a ring whose reads are transactional: MarkRead, CommitReads, RollbackReads and
 // GetUncommittedCount exist only then. A ring with RingMarks::none has no mark count and no check of one.
+//
+// BufferSize may be CapacityFromSpan: the capacity is then the length of the span the caller gives, with Memory::External, in the locked
+// and callerLocked modes. Such a ring is ready when its span holds 1 to 65535 elements, and Rebind gives an empty ring a new span.
+// Every other member behaves as for a fixed ring of the same capacity.
+//
+// WriteAhead copies elements past the held ones without counting them, and PublishAhead counts elements that were written ahead. A
+// caller writes the ranges it needs, in any order, and then publishes them in one step, so a consumer that holds elements can read
+// them while the producer is still filling the ranges behind them.
+inline constexpr uint32 CapacityFromSpan = 0U;
+
+
 template <
 	typename ElementType,
 	uint32 BufferSize,
@@ -46,7 +57,12 @@ template <
 	RingAccess Access = RingAccess::locked,
 	RingMarks Marks = RingMarks::none>
 class RingBuffer {
-	static_assert(BufferSize > 0, "RingBuffer with size 0 are forbidden");
+	static_assert(
+		BufferSize != CapacityFromSpan || std::is_same_v<Policy, Memory::External>,
+		"the run-time capacity form takes Memory::External");
+	static_assert(
+		BufferSize != CapacityFromSpan || Access == RingAccess::locked || Access == RingAccess::callerLocked,
+		"the run-time capacity form is offered in the locked and callerLocked modes only");
 	static_assert(
 		Access != RingAccess::singleWriter || BufferSize < std::numeric_limits<uint16>::max(),
 		"A singleWriter RingBuffer keeps N + 1 indexes: N must be below 65535");
@@ -67,6 +83,8 @@ class RingBuffer {
 private:
 	static constexpr bool transactional = Marks == RingMarks::transactional;
 	static constexpr bool isOverwrite = Access == RingAccess::singleWriterOverwrite;
+	static constexpr bool isRuntimeCapacity = BufferSize == CapacityFromSpan;
+	static constexpr uint32 maxRuntimeCapacity = 65535U;
 
 	using Cursor = std::conditional_t<
 		isOverwrite,
@@ -139,16 +157,21 @@ public:
 
 
 	// Whether the storage has its memory: always for Memory::Inside, once the heap has given the block for Memory::PinnedFromHeap, and when the
-	// span holds Capacity elements for Memory::External. A ring that is not ready refuses its writes and holds no elements.
+	// span holds Capacity elements for Memory::External. A run-time ring is ready when its span holds 1 to 65535 elements. A ring that is not
+	// ready refuses its writes and holds no elements.
 	bool Ready() const {
-		return storage.Ready();
+		if constexpr (isRuntimeCapacity) {
+			return storage.Size() >= 1 && storage.Size() <= maxRuntimeCapacity;
+		} else {
+			return storage.Ready();
+		}
 	}
 
 
 	// Producer: pushes one element at the back. In the singleWriterOverwrite mode it overwrites the oldest element when the ring is
 	// full; every other mode refuses a full ring with filled.
 	ResultStatus Push(const ElementType& inElement) {
-		if (!storage.Ready()) {
+		if (!Ready()) {
 			return ResultStatus::notReady;
 		}
 
@@ -158,17 +181,39 @@ public:
 		} else {
 			EnterSection();
 			uint16 writeSlot = 0;
-			if (cursor.template Full<BufferSize>(writeSlot)) {
+			if (FullAt(writeSlot)) {
 				LeaveSection();
 				return ResultStatus::filled;
 			}
 
 			storage.Data()[writeSlot] = inElement;
-			cursor.template ProduceOne<BufferSize>(writeSlot);
+			ProduceOneAt(writeSlot);
 			LeaveSection();
 
 			return ResultStatus::ok;
 		}
+	}
+
+
+	// Run-time capacity form only, with Memory::External in the locked and callerLocked modes. Gives the ring a new span. It is refused with
+	// busy while the ring holds elements or marked reads, and with invalidParameter when the span holds more than 65535 elements; a refused
+	// call leaves the ring as it was. An empty span is allowed and leaves the ring not ready. On ok the read index starts at 0.
+	ResultStatus Rebind(std::span<ElementType> memory) requires(isRuntimeCapacity) {
+		if (memory.size() > maxRuntimeCapacity) {
+			return ResultStatus::invalidParameter;
+		}
+
+		EnterSection();
+		if (Size() > 0 || MarksPending()) {
+			LeaveSection();
+			return ResultStatus::busy;
+		}
+
+		storage = typename Policy::template Storage<ElementType, slotCount>(memory);
+		cursor.Reset();
+		LeaveSection();
+
+		return ResultStatus::ok;
 	}
 
 
@@ -177,19 +222,19 @@ public:
 	// critical section of a locked ring, so it must not call the ring. Offered in the locked and callerLocked modes only.
 	template <typename Fill>
 	ResultStatus Emplace(Fill&& fill) requires(Access != RingAccess::singleWriter && !isOverwrite) {
-		if (!storage.Ready()) {
+		if (!Ready()) {
 			return ResultStatus::notReady;
 		}
 
 		EnterSection();
 		uint16 writeSlot = 0;
-		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
+		if (RoomAt(writeSlot) == 0) {
 			LeaveSection();
 			return ResultStatus::filled;
 		}
 
 		fill(storage.Data()[writeSlot]);
-		cursor.template ProduceOne<BufferSize>(writeSlot);
+		ProduceOneAt(writeSlot);
 		LeaveSection();
 
 		return ResultStatus::ok;
@@ -210,7 +255,7 @@ public:
 	// Push() per element would take one each. The copy is at most two segments: up to the end of the buffer and from its start. Not
 	// offered in the singleWriterOverwrite mode, where a bulk push would overwrite more of the window than it holds.
 	uint16 Push(std::span<const ElementType> elements) requires(!isOverwrite) {
-		if (!storage.Ready()) {
+		if (!Ready()) {
 			return 0;
 		}
 
@@ -218,13 +263,13 @@ public:
 
 		uint16 writeSlot = 0;
 		uint32 count = static_cast<uint32>(elements.size());
-		uint32 freeSpace = cursor.template Room<BufferSize>(writeSlot);
+		uint32 freeSpace = RoomAt(writeSlot);
 		if (count > freeSpace) {
 			count = freeSpace;
 		}
 
 		uint32 writeIndex = writeSlot;
-		uint32 firstSegment = slotCount - writeIndex;
+		uint32 firstSegment = Slots() - writeIndex;
 		if (firstSegment > count) {
 			firstSegment = count;
 		}
@@ -234,7 +279,7 @@ public:
 		if (count > firstSegment) {
 			CopyElements(elements.data() + firstSegment, count - firstSegment, items);
 		}
-		cursor.template Produce<BufferSize>(writeSlot, static_cast<uint16>(count));
+		ProduceAt(writeSlot, static_cast<uint16>(count));
 		LeaveSection();
 
 		return static_cast<uint16>(count);
@@ -245,7 +290,7 @@ public:
 	// function is inline: it is the per-element form for a hot path, where the Result of Push and the bulk forms cost code. In the
 	// singleWriterOverwrite mode it returns false only when the storage is not ready.
 	_AInline bool TryPush(PushArgument inElement) {
-		if (!storage.Ready()) {
+		if (!Ready()) {
 			return false;
 		}
 
@@ -255,13 +300,13 @@ public:
 		} else {
 			EnterSection();
 			uint16 writeSlot = 0;
-			if (cursor.template Room<BufferSize>(writeSlot) == 0) {
+			if (RoomAt(writeSlot) == 0) {
 				LeaveSection();
 				return false;
 			}
 
 			storage.Data()[writeSlot] = inElement;
-			cursor.template ProduceOne<BufferSize>(writeSlot);
+			ProduceOneAt(writeSlot);
 			LeaveSection();
 			return true;
 		}
@@ -284,7 +329,7 @@ public:
 		}
 
 		outElement = storage.Data()[readSlot];
-		cursor.template ConsumeOne<BufferSize>(readSlot);
+		ConsumeOneAt(readSlot);
 		LeaveSection();
 		return true;
 	}
@@ -306,7 +351,7 @@ public:
 		}
 
 		ElementType data = storage.Data()[readSlot];
-		cursor.template ConsumeOne<BufferSize>(readSlot);
+		ConsumeOneAt(readSlot);
 		LeaveSection();
 
 		return data;
@@ -326,12 +371,12 @@ public:
 
 		uint16 readSlot = 0;
 		uint32 count = static_cast<uint32>(out.size());
-		uint32 held = cursor.Available(BufferSize, readSlot);
+		uint32 held = AvailableAt(readSlot);
 		if (count > held) {
 			count = held;
 		}
 
-		uint32 firstSegment = slotCount - readSlot;
+		uint32 firstSegment = Slots() - readSlot;
 		if (firstSegment > count) {
 			firstSegment = count;
 		}
@@ -339,7 +384,7 @@ public:
 		ElementType* items = storage.Data();
 		CopyElements(&items[readSlot], firstSegment, out.data());
 		CopyElements(items, count - firstSegment, out.data() + firstSegment);
-		cursor.template Consume<BufferSize>(readSlot, static_cast<uint16>(count));
+		ConsumeAt(readSlot, static_cast<uint16>(count));
 		LeaveSection();
 
 		return static_cast<uint16>(count);
@@ -350,10 +395,71 @@ public:
 	// removes nothing while marked reads are uncommitted. Not offered in the singleWriterOverwrite mode.
 	_AInline uint16 Drop(uint16 count) requires(!isOverwrite) {
 		EnterSection();
-		uint16 dropped = cursor.template Drop<BufferSize>(count);
+		uint16 dropped = DropAt(count);
 		LeaveSection();
 
 		return dropped;
+	}
+
+
+	// Producer, run-time capacity form or fixed locked and callerLocked rings: copies elements into the free places behind the held ones,
+	// starting at offset places past the held end, and counts none of them. Returns how many were copied: 0 when offset is at or past the
+	// free space, and fewer than elements.size() when the free space ends first. The places are not defined until PublishAhead counts them,
+	// so a caller writes the places it needs and publishes them in order. A copy may wrap the end of the storage. Popping held elements does
+	// not move the written places: they are counted from the held end, which stays where the publish starts.
+	uint16 WriteAhead(uint16 offset, std::span<const ElementType> elements)
+		requires(Access != RingAccess::singleWriter && !isOverwrite && std::is_trivially_copyable_v<ElementType>) {
+		if (!Ready()) {
+			return 0;
+		}
+
+		EnterSection();
+		uint16 readSlot = 0;
+		uint32 held = AvailableAt(readSlot);
+		uint32 freeSpace = Capacity() - held;
+		if (offset >= freeSpace) {
+			LeaveSection();
+			return 0;
+		}
+
+		uint32 count = static_cast<uint32>(elements.size());
+		uint32 room = freeSpace - offset;
+		if (count > room) {
+			count = room;
+		}
+
+		uint16 writeSlot = Cursor::Advance(readSlot, held + offset, Slots());
+		uint32 firstSegment = Slots() - writeSlot;
+		if (firstSegment > count) {
+			firstSegment = count;
+		}
+
+		ElementType* items = storage.Data();
+		CopyElements(elements.data(), firstSegment, &items[writeSlot]);
+		if (count > firstSegment) {
+			CopyElements(elements.data() + firstSegment, count - firstSegment, items);
+		}
+		LeaveSection();
+
+		return static_cast<uint16>(count);
+	}
+
+
+	// Producer, locked and callerLocked rings: counts up to count elements that were written ahead behind the held ones, and returns how
+	// many were counted. At most the free space is counted. The places are taken as they are: what was not written before is undefined.
+	uint16 PublishAhead(uint16 count) requires(Access != RingAccess::singleWriter && !isOverwrite) {
+		if (!Ready()) {
+			return 0;
+		}
+
+		EnterSection();
+		uint16 writeSlot = 0;
+		uint16 freeSpace = RoomAt(writeSlot);
+		uint16 published = count < freeSpace ? count : freeSpace;
+		ProduceAt(writeSlot, published);
+		LeaveSection();
+
+		return published;
 	}
 
 
@@ -396,12 +502,12 @@ public:
 	const ElementType* Peek(uint16 index) const requires(!isOverwrite) {
 		EnterSection();
 		uint16 readSlot = 0;
-		if (index >= cursor.Available(BufferSize, readSlot)) {
+		if (index >= AvailableAt(readSlot)) {
 			LeaveSection();
 			return nullptr;
 		}
 
-		const ElementType* item = &storage.Data()[Cursor::Advance(readSlot, index, slotCount)];
+		const ElementType* item = &storage.Data()[Cursor::Advance(readSlot, index, Slots())];
 		LeaveSection();
 
 		return item;
@@ -444,12 +550,12 @@ public:
 
 
 	bool IsFull() const requires(!isOverwrite) {
-		return cursor.Size(BufferSize) == BufferSize;
+		return Size() == Capacity();
 	}
 
 
 	bool IsEmpty() const requires(!isOverwrite) {
-		return cursor.Size(BufferSize) == 0;
+		return Size() == 0;
 	}
 
 
@@ -470,24 +576,29 @@ public:
 
 
 	uint16 Size() const requires(!isOverwrite) {
-		return cursor.Size(BufferSize);
+		return cursor.Size(Capacity());
 	}
 
 
+	// The capacity in elements: BufferSize, or the length of the span in the run-time form.
 	constexpr uint32 MaxSize() const {
-		return BufferSize;
+		if constexpr (isRuntimeCapacity) {
+			return static_cast<uint32>(storage.Size());
+		} else {
+			return BufferSize;
+		}
 	}
 
 
 	uint16 GetFreeSpace() const requires(!isOverwrite) {
-		return static_cast<uint16>(BufferSize - cursor.Size(BufferSize));
+		return static_cast<uint16>(Capacity() - cursor.Size(Capacity()));
 	}
 
 
 	Result<ElementType> Peek() const requires(!isOverwrite) {
 		EnterSection();
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (AvailableAt(readSlot) == 0) {
 			LeaveSection();
 			return ResultStatus::empty;
 		}
@@ -502,10 +613,10 @@ public:
 	ElementType operator[](uint16 inIndex) const requires(!isOverwrite) {
 		EnterSection();
 		uint16 readSlot = 0;
-		uint16 held = cursor.Available(BufferSize, readSlot);
+		uint16 held = AvailableAt(readSlot);
 		SystemAssert(inIndex < held);
 
-		ElementType data = storage.Data()[Cursor::Advance(readSlot, inIndex, slotCount)];
+		ElementType data = storage.Data()[Cursor::Advance(readSlot, inIndex, Slots())];
 		LeaveSection();
 
 		return data;
@@ -519,7 +630,7 @@ public:
 		EnterSection();
 
 		uint16 readSlot = 0;
-		uint16 size = cursor.Available(BufferSize, readSlot);
+		uint16 size = AvailableAt(readSlot);
 		// Can't peek more than we have
 		if (offset >= size) {
 			LeaveSection();
@@ -529,8 +640,8 @@ public:
 		uint16 available = size - offset;
 		uint16 toPeek = (count < available) ? count : available;
 
-		uint16 startSlot = Cursor::Advance(readSlot, offset, slotCount);
-		uint32 firstSegment = static_cast<uint32>(slotCount) - startSlot;
+		uint16 startSlot = Cursor::Advance(readSlot, offset, Slots());
+		uint32 firstSegment = static_cast<uint32>(Slots()) - startSlot;
 		if (firstSegment > toPeek) {
 			firstSegment = toPeek;
 		}
@@ -547,7 +658,7 @@ public:
 	// Mark elements as read but don't remove them yet
 	ResultStatus MarkRead(uint16 count) requires(transactional && !isOverwrite) {
 		EnterSection();
-		bool marked = cursor.MarkRead(BufferSize, count);
+		bool marked = cursor.MarkRead(Capacity(), count);
 		LeaveSection();
 
 		return marked ? ResultStatus::ok : ResultStatus::error;  // Can't mark more than available
@@ -558,7 +669,7 @@ public:
 	void CommitReads() requires(transactional && !isOverwrite) {
 		// One step, not one per element: a whole transfer can be committed at once, and the interrupts stay masked meanwhile.
 		EnterSection();
-		cursor.template CommitReads<BufferSize>();
+		CommitReadsAt();
 		LeaveSection();
 	}
 
@@ -578,6 +689,113 @@ public:
 
 
 private:
+	// The capacity in elements: BufferSize, or the span's length in the run-time form. Only the run-time form reads the storage for it.
+	uint16 Capacity() const {
+		if constexpr (isRuntimeCapacity) {
+			return static_cast<uint16>(storage.Size());
+		} else {
+			return static_cast<uint16>(BufferSize);
+		}
+	}
+
+
+	// The slots the cursor wraps over: the capacity, and one more in the singleWriter mode. A run-time ring has no singleWriter form.
+	uint16 Slots() const {
+		if constexpr (isRuntimeCapacity) {
+			return Capacity();
+		} else {
+			return static_cast<uint16>(slotCount);
+		}
+	}
+
+
+	// Producer: the free elements, and the slot of the next one. The run-time form takes the capacity as a value; a fixed ring takes it as a
+	// template argument, so a power-of-two ring wraps with one AND.
+	uint16 RoomAt(uint16& writeSlot) const {
+		if constexpr (isRuntimeCapacity) {
+			return cursor.Room(Capacity(), writeSlot);
+		} else {
+			return cursor.template Room<BufferSize>(writeSlot);
+		}
+	}
+
+
+	// Producer: whether no element can be added, and the slot of the next one. The singleWriter form takes no count, so it is its own check.
+	bool FullAt(uint16& writeSlot) const {
+		if constexpr (isRuntimeCapacity) {
+			return RoomAt(writeSlot) == 0;
+		} else {
+			return cursor.template Full<BufferSize>(writeSlot);
+		}
+	}
+
+
+	// Producer: publishes count elements written from writeSlot.
+	void ProduceAt(uint16 writeSlot, uint16 count) {
+		if constexpr (isRuntimeCapacity) {
+			cursor.Produce(Capacity(), writeSlot, count);
+		} else {
+			cursor.template Produce<BufferSize>(writeSlot, count);
+		}
+	}
+
+
+	// Producer: publishes one element written at writeSlot.
+	void ProduceOneAt(uint16 writeSlot) {
+		if constexpr (isRuntimeCapacity) {
+			cursor.Produce(Capacity(), writeSlot, 1);
+		} else {
+			cursor.template ProduceOne<BufferSize>(writeSlot);
+		}
+	}
+
+
+	// Consumer: the held elements, and the slot of the oldest one.
+	uint16 AvailableAt(uint16& readSlot) const {
+		return cursor.Available(Capacity(), readSlot);
+	}
+
+
+	// Consumer: releases count elements from readSlot.
+	void ConsumeAt(uint16 readSlot, uint16 count) {
+		if constexpr (isRuntimeCapacity) {
+			cursor.Consume(Capacity(), readSlot, count);
+		} else {
+			cursor.template Consume<BufferSize>(readSlot, count);
+		}
+	}
+
+
+	// Consumer: releases the element at readSlot.
+	void ConsumeOneAt(uint16 readSlot) {
+		if constexpr (isRuntimeCapacity) {
+			cursor.Consume(Capacity(), readSlot, 1);
+		} else {
+			cursor.template ConsumeOne<BufferSize>(readSlot);
+		}
+	}
+
+
+	// Consumer: removes up to count of the oldest elements, unless marked reads are uncommitted.
+	uint16 DropAt(uint16 count) {
+		if constexpr (isRuntimeCapacity) {
+			return cursor.Drop(Capacity(), count);
+		} else {
+			return cursor.template Drop<BufferSize>(count);
+		}
+	}
+
+
+	// Consumer: removes the marked elements.
+	void CommitReadsAt() {
+		if constexpr (isRuntimeCapacity) {
+			cursor.CommitReads(Capacity());
+		} else {
+			cursor.template CommitReads<BufferSize>();
+		}
+	}
+
+
 	// Producer: writes one element at the slot of the count and publishes the next count. That slot is the oldest place of the window,
 	// so the element it replaces is the one that leaves the window.
 	void WriteOverwrite(const ElementType& element) {

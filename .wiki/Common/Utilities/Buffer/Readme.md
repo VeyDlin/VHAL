@@ -12,6 +12,8 @@ Ring buffers and packet queues for embedded systems, built on the VHAL framework
   - [Peek and Indexed Access](#peek-and-indexed-access)
   - [Transactional Reads](#transactional-reads)
   - [Storage](#storage)
+  - [Run-Time Capacity](#run-time-capacity)
+  - [Writing Ahead](#writing-ahead)
   - [Access Modes](#access-modes)
   - [Overwrite Mode](#overwrite-mode)
   - [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring)
@@ -183,6 +185,44 @@ Memory costs of the locked mode, measured on Cortex-M0+ and M4 with a ring of 16
 - `PinnedFromHeap` takes 12 bytes in the object (a pointer and the indexes). Its block takes the heap's block header (12 bytes on Cortex-M0+) and the elements, with the block size rounded up to 8 bytes. A ring of 16 bytes therefore costs 40 bytes in all, 18 bytes more than `Inside`.
 - The flash cost of `PinnedFromHeap` is the heap's allocator, once per program (about 1 KB of text on Cortex-M0+), and about 96 bytes of text for each further ring that uses it (16 bytes for an `Inside` ring of the same type).
 
+### Run-Time Capacity
+
+The capacity of a ring can be given by a span at run time: `BufferSize` is `CapacityFromSpan`, with `Memory::External`, in the `locked` and `callerLocked` modes. The capacity is then the length of the span.
+
+```cpp
+std::array<uint8, 100> memory = {};
+RingBuffer<uint8, CapacityFromSpan, Memory::External> ring{std::span<uint8>(memory)};
+// ring.MaxSize() is 100
+
+std::array<uint8, 200> larger = {};
+ring.Rebind(std::span<uint8>(larger)); // ok while the ring holds no elements and no marked reads
+// ring.MaxSize() is 200
+```
+
+- The ring is ready when its span holds 1 to 65535 elements. A ring that is not ready refuses its writes and holds no elements.
+- `Rebind` gives the ring a new span. It returns `ResultStatus::busy` while the ring holds elements or marked reads, and `ResultStatus::invalidParameter` for a span above 65535 elements; a refused call leaves the ring as it was. An empty span is allowed and leaves the ring not ready. On `ok` the read index starts at 0.
+- The form is refused at compile time with any other policy than `Memory::External`, and in the `singleWriter` and `singleWriterOverwrite` modes.
+- Every other member behaves as for a fixed ring of the same capacity. A copy or a move of the ring behaves as for `Memory::External`.
+
+### Writing Ahead
+
+`WriteAhead(offset, elements)` copies `elements` into the free places that start `offset` places past the held elements, and counts none of them. `PublishAhead(count)` then counts up to `count` of the places behind the held elements. A receiver uses it for data that arrives out of order: it writes a segment at its place, and publishes the run of places once the gap before the run is written.
+
+```cpp
+RingBuffer<uint8, 8> ring;
+const std::array<uint8, 2> later = {0xD0, 0xD1};
+const std::array<uint8, 3> earlier = {0xA0, 0xA1, 0xA2};
+
+ring.WriteAhead(3, std::span<const uint8>(later));   // returns 2: the places 3 and 4
+ring.WriteAhead(0, std::span<const uint8>(earlier)); // returns 3: the places 0 to 2
+ring.PublishAhead(5);                                 // returns 5: the ring holds A0 A1 A2 D0 D1
+```
+
+- `WriteAhead` returns 0 when `offset` is at or past the free space, and fewer than `elements.size()` when the free space ends first.
+- `PublishAhead` counts at most the free space and returns the count. The places that were not written are undefined, so the caller publishes only the places it wrote, in order from the held end.
+- A pop between a write and its publish does not move the written places: they are counted from the held end, which the pop moves with the elements.
+- Offered in the `locked` and `callerLocked` modes, for trivially copyable elements. The form is refused in the `singleWriter` and `singleWriterOverwrite` modes.
+
 ### Access Modes
 
 `RingAccess` selects how the ring is shared between contexts:
@@ -345,12 +385,15 @@ The last four rows exist only in a ring with `RingMarks::transactional`. The mem
 | `Front()` on a non-const ring (locked and callerLocked only) | `ElementType*` | The oldest element in place, for update: the caller may write it. The index read takes the section of a locked ring, as the const form does. The caller keeps the element from being popped while it writes it. |
 | `Peek(index)` on a non-const ring (locked and callerLocked only) | `ElementType*` | The element at `index` in place, for update, under the same rules as `Front()`. |
 | `Drop(count)` | `uint16` | Remove up to `count` oldest elements and return how many. Returns 0 while elements are marked. |
+| `Rebind(std::span<ElementType>)` | `ResultStatus` | Run-time capacity form only: give an empty ring a new span. Returns `ResultStatus::busy` while it holds elements or marks, and `ResultStatus::invalidParameter` above 65535 elements. See [Run-Time Capacity](#run-time-capacity). |
+| `WriteAhead(offset, std::span<const ElementType>)` | `uint16` | Copy elements `offset` places past the held ones, without counting them. Returns the count copied. Locked and callerLocked only. See [Writing Ahead](#writing-ahead). |
+| `PublishAhead(count)` | `uint16` | Count up to `count` places written ahead, at most the free space. Returns the count. Locked and callerLocked only. |
 | `PeekMultiple(out, count, offset)` | `uint16` | Copy up to `count` elements starting at `offset` into `out`. Returns actual count. |
 | `operator[](uint16)` | `ElementType` | Access element by index (0 = oldest). Asserts if out of range. |
 | `IsFull()` | `bool` | True if buffer is at capacity. |
 | `IsEmpty()` | `bool` | True if buffer has no elements. |
 | `Size()` | `uint16` | Current number of elements. |
-| `MaxSize()` | `uint32` | Buffer capacity (template parameter). |
+| `MaxSize()` | `uint32` | Buffer capacity: the template parameter, or the length of the span in the [run-time capacity](#run-time-capacity) form. |
 | `GetFreeSpace()` | `uint16` | Number of elements that can still be pushed. |
 | `Ready()` | `bool` | Whether the storage has its memory: always for `Memory::Inside`, once the heap gave the block for `Memory::PinnedFromHeap`, and when the span holds the capacity for `Memory::External`. A ring that is not ready refuses its writes and holds no elements. |
 | `Clear()` | `void` | Remove all elements and marks. Not offered in singleWriter mode. |

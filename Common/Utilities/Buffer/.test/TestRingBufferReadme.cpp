@@ -1,6 +1,8 @@
 #include <VHAL.h>
 #include <VhalCheck.h>
 #include <Utilities/Buffer/RingBuffer.h>
+#include <array>
+#include <span>
 
 
 // The RingBuffer examples of the Buffer wiki page, run as the page writes them. The values the examples state in their comments
@@ -154,6 +156,35 @@ void TryPushPop() {
 }
 
 
+void RunTimeCapacity() {
+	std::array<uint8, 100> memory = {};
+	RingBuffer<uint8, CapacityFromSpan, Memory::External> ring{std::span<uint8>(memory)};
+	VHAL_CHECK_EQ(ring.MaxSize(), static_cast<uint32>(100));
+
+	std::array<uint8, 200> larger = {};
+	VHAL_CHECK_EQ(ring.Rebind(std::span<uint8>(larger)), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.MaxSize(), static_cast<uint32>(200));
+}
+
+
+void WriteAheadExample() {
+	RingBuffer<uint8, 8> ring;
+	const std::array<uint8, 2> later = {0xD0, 0xD1};
+	const std::array<uint8, 3> earlier = {0xA0, 0xA1, 0xA2};
+
+	VHAL_CHECK_EQ(ring.WriteAhead(3, std::span<const uint8>(later)), static_cast<uint16>(2));
+	VHAL_CHECK_EQ(ring.WriteAhead(0, std::span<const uint8>(earlier)), static_cast<uint16>(3));
+	VHAL_CHECK_EQ(ring.PublishAhead(5), static_cast<uint16>(5));
+
+	std::array<uint8, 5> out = {};
+	VHAL_CHECK_EQ(ring.Pop(std::span<uint8>(out)), static_cast<uint16>(5));
+	VHAL_CHECK_EQ(out[0], static_cast<uint8>(0xA0));
+	VHAL_CHECK_EQ(out[2], static_cast<uint8>(0xA2));
+	VHAL_CHECK_EQ(out[3], static_cast<uint8>(0xD0));
+	VHAL_CHECK_EQ(out[4], static_cast<uint8>(0xD1));
+}
+
+
 int main() {
 	QuickStart();
 	BasicPushPop();
@@ -163,6 +194,8 @@ int main() {
 	EmplaceInSlot();
 	TransactionalReads();
 	TryPushPop();
+	RunTimeCapacity();
+	WriteAheadExample();
 
 	return VhalCheck::Finish("TestRingBufferReadme");
 }
