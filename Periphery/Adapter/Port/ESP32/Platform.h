@@ -38,6 +38,14 @@
 	#include "driver/mcpwm_prelude.h"
 #endif
 
+#ifdef VHAL_ESP32_RMT
+	#if !SOC_RMT_SUPPORTED
+		#error "VHAL: RMT is not supported on this ESP32 chip"
+	#endif
+	#include "driver/rmt_tx.h"
+	#include "driver/rmt_encoder.h"
+#endif
+
 #ifdef VHAL_ESP32_I2S
 	#include "driver/i2s_std.h"
 	#include "driver/i2s_pdm.h"

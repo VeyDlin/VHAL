@@ -46,6 +46,10 @@
 	#include <Adapter/Port/ESP32/Common/McpwmAdapterESP.h>
 #endif
 
+#ifdef VHAL_ESP32_RMT
+	#include <Adapter/Port/ESP32/Common/RmtAdapterESP.h>
+#endif
+
 #ifdef VHAL_ESP32_DSI
 	#include <Adapter/Port/ESP32/Common/DsiAdapterESP.h>
 #endif
