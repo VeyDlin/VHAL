@@ -7,8 +7,9 @@
 // A checksum of zero is not an exception for TCP, unlike UDP: the segment is refused when its checksum does not verify. The urgent pointer
 // is read past and not used. The data of a decoded segment is a view into the segment, which must outlive the struct.
 //
-// Encode writes the header with the checksum over the pseudo-header and the segment. It writes the MSS option only when maximumSegmentSize
-// is not zero (RFC 9293 section 3.7.1), and it leaves the urgent pointer at zero.
+// Encode writes the header with the checksum over the pseudo-header and the segment. It writes the MSS option when maximumSegmentSize is not
+// zero, and it leaves the urgent pointer at zero. RFC 9293 section 3.7.1 (MUST-65) allows the MSS option only in a SYN segment, so the caller
+// sets maximumSegmentSize for a SYN only. The codec does not check this.
 //
 // ResetFor builds the reset that a closed port sends in answer to a segment (RFC 9293 section 3.10.7.1).
 #include <Adapter/Utilities/NetworkTypes.h>
@@ -153,11 +154,11 @@ public:
 	// 65535 bytes returns outOfRange, and a buffer too short for it returns bufferOverflow; neither writes anything.
 	Result<std::size_t> EncodeHeader(Ipv4Address sourceAddress, Ipv4Address destinationAddress, std::span<uint8> buffer, std::size_t dataLength) const {
 		std::size_t headerLength = HeaderSize();
-		std::size_t segmentLength = headerLength + dataLength;
-		if (segmentLength > maximumSegmentLength) {
+		if (dataLength > maximumSegmentLength - headerLength) {
 			return ResultStatus::outOfRange;
 		}
 
+		std::size_t segmentLength = headerLength + dataLength;
 		if (buffer.size() < segmentLength) {
 			return ResultStatus::bufferOverflow;
 		}
@@ -188,11 +189,11 @@ public:
 	// Writes the segment with its data copied in and its checksum, and returns the number of bytes written. A segment longer than 65535
 	// bytes returns outOfRange, and a buffer too short for it returns bufferOverflow; neither writes anything.
 	Result<std::size_t> Encode(Ipv4Address sourceAddress, Ipv4Address destinationAddress, std::span<uint8> buffer) const {
-		std::size_t segmentLength = HeaderSize() + data.size();
-		if (segmentLength > maximumSegmentLength) {
+		if (data.size() > maximumSegmentLength - HeaderSize()) {
 			return ResultStatus::outOfRange;
 		}
 
+		std::size_t segmentLength = HeaderSize() + data.size();
 		if (buffer.size() < segmentLength) {
 			return ResultStatus::bufferOverflow;
 		}

@@ -6,6 +6,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -435,6 +436,23 @@ static void EncodeRefusesAnOversizedSegment() {
 }
 
 
+// A data length so large that the header plus the data wraps size_t is refused with outOfRange, and nothing is written. Without the
+// check the sum is 0, which passes the buffer check.
+static void EncodeHeaderRefusesADataLengthThatWrapsTheSum() {
+	TcpSegment segment;
+	segment.flags = TcpSegment::flagAcknowledge;
+
+	std::array<uint8, 64> buffer{};
+	for (uint8& byte : buffer) {
+		byte = 0xEE;
+	}
+
+	std::size_t wrappingLength = std::numeric_limits<std::size_t>::max() - 19U;
+	VHAL_CHECK_EQ(StatusOf(segment.EncodeHeader(sourceAddress, destinationAddress, buffer, wrappingLength)), ResultStatus::outOfRange);
+	VHAL_CHECK(buffer[0] == 0xEE && buffer[63] == 0xEE);
+}
+
+
 int main() {
 	DecodesTheSynWithItsMssOption();
 	EncodesTheSynByteExact();
@@ -457,5 +475,6 @@ int main() {
 	CountsTheSequenceSpaceAndReadsTheFlags();
 	EncodeRefusesAShortBuffer();
 	EncodeRefusesAnOversizedSegment();
+	EncodeHeaderRefusesADataLengthThatWrapsTheSum();
 	return VhalCheck::Finish("TestTcpSegment");
 }
