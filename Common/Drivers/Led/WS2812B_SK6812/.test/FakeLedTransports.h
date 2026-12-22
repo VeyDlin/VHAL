@@ -3,27 +3,12 @@
 #include <Adapter/Port/ESP32/Adapter/RmtAdapter.h>
 #include <Adapter/SpiAdapter.h>
 #include <Utilities/Result/ResultStatus.h>
-#include <cstdio>
 #include <span>
 #include <vector>
 
 
 // Test doubles of the WS2812B_SK6812 tests: a transport that records the frame it is given, an RMT adapter that records the bytes it
 // is asked to send, and an SPI adapter with a divider of an 84 MHz bus, whose asynchronous write the test completes by hand.
-
-
-inline int fakeFailureCount = 0;
-
-
-inline void FakeExpectTrue(bool condition, const char* expression, int line) {
-	if (!condition) {
-		fakeFailureCount++;
-		std::fprintf(stderr, "Fake check failed at line %d: %s\n", line, expression);
-	}
-}
-
-
-#define LED_TRUE(condition) FakeExpectTrue(static_cast<bool>(condition), #condition, __LINE__)
 
 
 // A transport that copies each frame it is given. It is busy from the start of a frame until the test calls Finish().
