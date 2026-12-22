@@ -108,6 +108,20 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
+vhal_test(
+  TestRingRuntimeCapacity.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
+  TestRingWriteAhead.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
 # The three tests below built with VHAL_SINGLE_CORE, so the singleWriter rings take their compiler-fence form.
 vhal_test(
   TestSingleCoreRingModes.cpp
@@ -183,4 +197,6 @@ vhal_declared(
   TestSingleCoreOverwriteThreads.cpp
   TestWindowsGetFreeSpace.cpp
   TestRingRuns.cpp
-  TestCopyBytes.cpp)
+  TestCopyBytes.cpp
+  TestRingRuntimeCapacity.cpp
+  TestRingWriteAhead.cpp)

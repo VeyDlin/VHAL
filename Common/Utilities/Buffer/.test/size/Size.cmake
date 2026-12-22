@@ -79,7 +79,9 @@ foreach(opt IN LISTS bufferSizeOptimisations)
       "ringMarksCallerLocked|RingBuffer<uint8, 64>, callerLocked, transactional|${vhalSizeDir}/SizeMarks.cpp|-DSIZE_ACCESS=callerLocked"
       "packetLocked|PacketQueue<64, 8>, locked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=locked"
       "packetSingleWriter|PacketQueue<64, 8>, singleWriter|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=singleWriter"
-      "packetCallerLocked|PacketQueue<64, 8>, callerLocked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=callerLocked")
+      "packetCallerLocked|PacketQueue<64, 8>, callerLocked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=callerLocked"
+      "ringRuntimeLocked|RingBuffer<uint8, CapacityFromSpan>, locked, Push, PeekMultiple, Pop|${vhalSizeDir}/SizeRuntime.cpp|-DSIZE_ACCESS=locked"
+      "ringWriteAheadLocked|RingBuffer<uint8, CapacityFromSpan>, locked, WriteAhead, PublishAhead, Drop|${vhalSizeDir}/SizeWriteAhead.cpp|-DSIZE_ACCESS=locked")
 
     foreach(row IN LISTS rows)
       string(REPLACE "|" ";" rowParts "${row}")
