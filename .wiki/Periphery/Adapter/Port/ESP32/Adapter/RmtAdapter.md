@@ -71,6 +71,8 @@ A frame is two transactions on the channel. The first sends the bytes through a 
 
 The driver reads the bytes while the frame runs, so the caller keeps the buffer unchanged until `IsBusy()` is false (`components/esp_driver_rmt/include/driver/rmt_tx.h:96`). When the reset cannot be queued, the bytes still go out, the status of the failed call is returned, and `onComplete` runs when the bytes end.
 
+A flash write or erase during a frame is not safe. The transmit interrupt is allocated without `ESP_INTR_FLAG_IRAM` unless `CONFIG_RMT_TX_ISR_CACHE_SAFE` is set (`components/esp_driver_rmt/src/rmt_private.h:62-66`, used by `rmt_tx.c:309`), so the interrupt that refills the channel memory cannot run while the cache is off. A frame longer than the channel memory then goes out wrong. Do not write the flash while `IsBusy()` is true. The page of the WS2812B_SK6812 driver gives the same advice.
+
 ## Callbacks
 
 | Callback | Type | Description |
