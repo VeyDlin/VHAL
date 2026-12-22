@@ -22,6 +22,7 @@ Ring buffers and packet queues for embedded systems, built on the VHAL framework
   - [Cost of the Modes](#cost-of-the-modes)
   - [RingBuffer API Reference](#ringbuffer-api-reference)
 - [PacketQueue](#packetqueue)
+- [VariableRecordQueue](#variablerecordqueue)
 - [Thread Safety](#thread-safety)
 
 ---
@@ -468,6 +469,58 @@ PacketQueue<64, 8, Memory::External, RingAccess::callerLocked> queue{
     std::span<uint8>(bytes),
     std::span<uint8>(lengths),
     std::span<uint8>(flags)};
+```
+
+---
+
+## VariableRecordQueue
+
+```cpp
+template<typename Header, std::size_t Bytes, typename Policy = Memory::Inside>
+class VariableRecordQueue;
+```
+
+A queue of whole records in one budget of `Bytes` bytes. A record is a `Header`, which must be trivially copyable, then the 16-bit length of its data, then the data. A record takes `recordOverhead` bytes before its data, which is `sizeof(Header) + 2`, and its data is at most 65535 bytes. The header and the length are copied with `memcpy`, so a record may start at any address, and a header of any size is allowed. The queue takes the storage policies of a ring: `Memory::Inside` by default, or `Memory::External` with a span of `Bytes` bytes that the caller keeps.
+
+```cpp
+struct Sender {
+    uint8 address[4];
+    uint16 port;
+};
+
+VariableRecordQueue<Sender, 256> queue; // 256 bytes of records
+
+const Sender sender{{192, 168, 1, 7}, 5353};
+const uint8 command[] = {0x01, 0x02, 0x03};
+queue.Push(sender, std::span<const uint8>(command));
+
+Sender from;
+std::span<const uint8> data;
+if (queue.Front(from, data) == ResultStatus::ok) {
+    // from.port == 5353, data.size() == 3
+}
+
+queue.Pop();
+```
+
+| Method | Return | Description |
+|---|---|---|
+| `Push(const Header&, std::span<const uint8>)` | `ResultStatus` | Put a record at the back. `messageTooLong` when the data is longer than 65535 bytes, `notReady` when the storage has no memory, and `busy` when the record does not fit in the bytes that are left. A refused record leaves the others as they were. |
+| `Front(Header&, std::span<const uint8>&)` | `ResultStatus` | The oldest record: its header is copied out, and its data is a span of the storage that stays valid until `Pop()` or `Clear()`. `empty` when there is no record. |
+| `Pop()` | `void` | Remove the oldest record and move the others down. Does nothing when the queue is empty. |
+| `Empty()` | `bool` | Whether no record is held. |
+| `Clear()` | `void` | Remove every record. The bytes stay in the storage. |
+| `Ready()` | `bool` | Whether the storage has its memory. A queue that is not ready holds no records and refuses its pushes. |
+| `recordOverhead` | `std::size_t` | The bytes of a record before its data: `sizeof(Header) + 2`. |
+
+The queue is not thread-safe, and it takes no critical section: the caller serializes every access, and a call from an interrupt needs the caller to hold a section across it.
+
+The receive queue of a UDP socket in the TCP/IP stack is a `VariableRecordQueue` of the sender's `Endpoint`, so each datagram takes its 8-byte record header and its data.
+
+```cpp
+// A budget of 40 bytes holds one record of 32 bytes of data, after the 8-byte record header of a 6-byte header.
+uint8 memory[40];
+VariableRecordQueue<Sender, 40, Memory::External> queue{std::span<uint8>(memory)};
 ```
 
 ---

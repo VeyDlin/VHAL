@@ -1,4 +1,5 @@
-# Measures what the ring buffer and the packet queue cost on a Cortex-M0+ and a Cortex-M4, in bytes of text and of RAM, at -Os and -O2.
+# Measures what the ring buffer, the packet queue and the variable record queue cost on a Cortex-M0+ and a Cortex-M4, in bytes of text and
+# of RAM, at -Os and -O2.
 # Each cost is a program minus the baseline of the same optimisation and CPU, which makes the same call with no ring. RAM is data plus
 # bss: the storage of a ring is static, so it shows as RAM. The critical section of a port is stubbed in the programs, so the locked rows
 # show the calls to the section, not the port's code for it.
@@ -80,6 +81,7 @@ foreach(opt IN LISTS bufferSizeOptimisations)
       "packetLocked|PacketQueue<64, 8>, locked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=locked"
       "packetSingleWriter|PacketQueue<64, 8>, singleWriter|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=singleWriter"
       "packetCallerLocked|PacketQueue<64, 8>, callerLocked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=callerLocked"
+      "recordInside|VariableRecordQueue<6-byte header, 64>, Push, Front, Pop|${vhalSizeDir}/SizeRecord.cpp|"
       "ringRuntimeLocked|RingBuffer<uint8, CapacityFromSpan>, locked, Push, PeekMultiple, Pop|${vhalSizeDir}/SizeRuntime.cpp|-DSIZE_ACCESS=locked"
       "ringWriteAheadLocked|RingBuffer<uint8, CapacityFromSpan>, locked, WriteAhead, PublishAhead, Drop|${vhalSizeDir}/SizeWriteAhead.cpp|-DSIZE_ACCESS=locked")
 

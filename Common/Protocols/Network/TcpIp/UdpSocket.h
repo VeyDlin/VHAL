@@ -2,10 +2,22 @@
 // The types of the UDP module of the interface (stage 1b-2): the handle of an open socket, the datagram that ReceiveFrom returns, and the
 // counters of the module. The module exists only when the builder has Udp(), and its counters only with Statistics() too.
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Utilities/Buffer/VariableRecordQueue.h>
 #include <Utilities/DataTypes.h>
+#include <cstddef>
 
 
 namespace TcpIp {
+
+
+// The bytes of a record of the receive queue before its data: the sender's endpoint (4 bytes of address and 2 of port) and the 16-bit length of
+// the data. The queue is a VariableRecordQueue of Endpoint, and its recordOverhead is this size.
+inline constexpr std::size_t UdpRecordHeaderSize = VariableRecordQueue<Endpoint, 1U>::recordOverhead;
+
+// The smallest budget that the queue can hold: one record of one byte of data.
+inline constexpr std::size_t UdpMinimumReceiveBytes = UdpRecordHeaderSize + 1U;
+
+static_assert(UdpRecordHeaderSize == 8U, "a UDP record has an 8-byte header: the Udp() documentation and the wiki give that number");
 
 
 // A handle to an open UDP socket of the interface: the slot the socket is in, and the generation the slot had when the socket was opened. A slot
