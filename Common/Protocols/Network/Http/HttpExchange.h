@@ -265,7 +265,7 @@ public:
 	// Leaves the answer to step, which the server runs once the request body is complete, and again once per server step while it has
 	// not started a response. The handler writes nothing, and calls RespondLater as its last call. step writes the whole response in the
 	// run that starts it; a response that is not complete when step returns closes the connection. abandoned runs once when the request
-	// ends without an answer from step: a read error, a close by the client, a timeout, the upload limit, a parse failure, a failed write
+	// ends without an answer from step: a read error, a close by the client, a timeout, the upload limit, a failed write
 	// of 100 Continue, the wait limit, a bad-request flag that a run of step leaves set, or a slot that the server finds closed. waitMs is
 	// that wait limit, in milliseconds from the end of the body; 0 takes the response deadline of the server. A handler that can take only
 	// so much of the body checks ContentLength() before it calls this.

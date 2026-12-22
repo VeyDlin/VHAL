@@ -157,7 +157,8 @@ public:
 	// The time from the first byte of a request with a deferred answer to its last body byte, in milliseconds. No piece restarts it: past
 	// it the server answers 408, calls the abandoned callback and closes. A piece that arrives in the same Process() call in which the
 	// limit passes does not save the request. The limit does not apply to a request without a deferred answer, nor to the wait for
-	// the step.
+	// the step. A limit of 0 is not a way to switch the limit off: a deferred request whose body is not complete when its head is read
+	// gets 408 at the next Process() call.
 	void SetUploadTimeoutMs(uint32 uploadMs) {
 		uploadTimeoutMs = uploadMs;
 	}
@@ -174,12 +175,18 @@ public:
 
 
 private:
-	// Frees the slot. A deferred request that has not been answered calls its abandoned callback first, once.
-	static void Forget(Connection& connection) {
+	// Runs the abandoned callback of the request in the connection when it is deferred and has no answer. The callback runs once, so a
+	// later call does nothing.
+	static void AbandonRequest(Connection& connection) {
 		if (connection.exchange) {
 			connection.exchange->Abandon();
 		}
+	}
 
+
+	// Frees the slot. A deferred request that has not been answered calls its abandoned callback first, once.
+	static void Forget(Connection& connection) {
+		AbandonRequest(connection);
 		connection.socket = nullptr;
 		connection.exchange.reset();
 		connection.requestActive = false;
@@ -543,9 +550,10 @@ private:
 	}
 
 
-	// A request that is over its limit gets 408, unless a response has started, and the connection closes. The close frees the slot, and
-	// the abandoned callback of a deferred request that has no answer runs first.
+	// A request that is over its limit gets 408, unless a response has started, and the connection closes. The abandoned callback of a
+	// deferred request that has no answer runs before the 408 is written.
 	void TimeOut(Connection& connection) {
+		AbandonRequest(connection);
 		if (!connection.exchange || !connection.exchange->ResponseStarted()) {
 			WriteGenerated(connection, 408U, 0U);
 		}

@@ -77,6 +77,10 @@ std::size_t laterRuns = 0U;
 std::size_t laterAnswerOnRun = 1U;
 std::size_t laterAbandonedCount = 0U;
 
+// The scripted socket of the order tests, and the number of bytes it had written when their abandoned callback ran.
+FakeSocket *orderSocket = nullptr;
+std::size_t writtenAtAbandon = 0U;
+
 
 std::span<const uint8> Bytes(std::string_view text) {
 	return std::span<const uint8>(reinterpret_cast<const uint8 *>(text.data()), text.size());
@@ -94,6 +98,8 @@ void ResetState() {
 	laterRuns = 0U;
 	laterAnswerOnRun = 1U;
 	laterAbandonedCount = 0U;
+	orderSocket = nullptr;
+	writtenAtAbandon = 0U;
 }
 
 
@@ -226,6 +232,13 @@ void LaterAbandoned() {
 }
 
 
+// Records how many bytes the server had written to the order socket when the abandoned callback ran.
+void LaterRecordingAbandoned() {
+	laterAbandonedCount++;
+	writtenAtAbandon = orderSocket->written.size();
+}
+
+
 // Answers with the sum of the body bytes, on the first run of the step.
 void LaterSumStep(HttpExchange& exchange) {
 	laterRuns++;
@@ -271,6 +284,12 @@ void LaterSlowHandler(HttpExchange& exchange) {
 void LaterUploadHandler(HttpExchange& exchange) {
 	exchange.ReceiveBody(&UploadReceiver);
 	exchange.RespondLater(&LaterCountStep, &LaterAbandoned);
+}
+
+
+void LaterOrderHandler(HttpExchange& exchange) {
+	exchange.ReceiveBody(&UploadReceiver);
+	exchange.RespondLater(&LaterCountStep, &LaterRecordingAbandoned);
 }
 
 
@@ -323,6 +342,7 @@ using Routes = HttpRouteSet<+[]() {
 		.Get("/later-limit", &LaterLimitHandler)
 		.Post("/later-slow", &LaterSlowHandler)
 		.Post("/later-upload", &LaterUploadHandler)
+		.Post("/later-order", &LaterOrderHandler)
 		.Get("/later-incomplete", &LaterIncompleteHandler)
 		.Get("/later-device/{id}", &LaterDeviceHandler)
 		.Get("/later-flagged/{id}", &LaterFlaggedHandler)
@@ -1723,6 +1743,28 @@ void TestLaterHandlerFlagDecidesAtFirstRun() {
 	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
 }
 
+
+// The upload limit passes with a deferred request that has no answer: the abandoned callback runs before the 408 is written, so no byte
+// of the answer is out when it runs.
+void TestLaterAbandonedBeforeTimeoutAnswer() {
+	ResetState();
+	FakeServerFixture fixture;
+	orderSocket = &fixture.listener.socket;
+	fixture.listener.socket.slices.push_back("POST /later-order HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nab");
+	fixture.listener.socket.endStatus = ResultStatus::timeout;
+	fixture.listener.pending = true;
+	fixture.server.SetTimeouts(30000U, 30000U);
+	fixture.server.SetUploadTimeoutMs(20000U);
+	for (std::size_t roundIndex = 0U; roundIndex < 25U; roundIndex++) {
+		VhalSim::AdvanceMs(1000U);
+		fixture.server.Process();
+	}
+
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(writtenAtAbandon, 0U);
+	VHAL_CHECK_EQ(orderSocket->written, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+}
+
 }
 
 
@@ -1784,6 +1826,7 @@ int main() {
 		{ "http-server-later-upload-limit-default", TestLaterUploadLimitDefault },
 		{ "http-server-later-upload-limit-piece-does-not-save", TestLaterUploadLimitPieceDoesNotSave },
 		{ "http-server-later-upload-limit-across-tick-wrap", TestLaterUploadLimitAcrossTheTickWrap },
+		{ "http-server-later-abandoned-before-timeout-answer", TestLaterAbandonedBeforeTimeoutAnswer },
 	};
 
 	for (const TestCase &testCase : cases) {

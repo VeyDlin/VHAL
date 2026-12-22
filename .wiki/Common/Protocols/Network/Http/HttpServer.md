@@ -154,7 +154,7 @@ The step writes its whole response in the run that starts it. A response that is
 `step` and `abandoned` are `Callback::Function` objects, like the other callbacks. They may capture only pointers to objects that outlive the request, such as static objects. The locals of the handler are gone when it returns.
 
 - `RespondLater` returns `invalidParameter` after `Begin()`, after `TakeOver()`, when it has already been accepted, and for an empty `step`. Once it has been accepted, the handler's own writes return `invalidParameter` too.
-- `abandoned` runs exactly once when the request ends without an answer from the step: a read error, a close by the client, a 408 (the request timeout or the upload limit), a parse failure, a failed write of `100 Continue`, the wait limit (500), a bad-request flag left set by a run of the step (400), or a slot that the server finds closed. It never runs after the step has started a response. When the server answers in place of the step, `abandoned` runs before that answer; in every case it runs before the slot is reused.
+- `abandoned` runs exactly once when the request ends without an answer from the step: a read error, a close by the client, a 408 (the request timeout or the upload limit), a failed write of `100 Continue`, the wait limit (500), a bad-request flag left set by a run of the step (400), or a slot that the server finds closed. It never runs after the step has started a response. When the server answers in place of the step, `abandoned` runs before that answer; in every case it runs before the slot is reused.
 - Pipelining: bytes that follow the request in the same read are parsed only when the step's first run answers, either with its own response or with the 400 of the bad-request flag. Otherwise they are dropped, the response carries `Connection: close`, and the connection closes after the response.
 
 A firmware upload streams its body into a writer, and answers after the last byte:
@@ -257,7 +257,7 @@ void SelfTestHandler(HttpExchange& exchange) {
 |---------|---------|--------|---------|
 | Idle | 5000 ms | `SetTimeouts(idleMs, requestMs)` | A connection with no request in progress that gets no bytes for this long is closed without a response |
 | Request | 5000 ms | `SetTimeouts(idleMs, requestMs)` | A request not complete this long after the step that read its first byte is answered 408 and closed, unless a response has started. For a request with a deferred answer (`RespondLater`), each body piece restarts this count |
-| Upload | 120000 ms | `SetUploadTimeoutMs(uploadMs)` | For a request with a deferred answer: the time from its first byte to its last body byte. No piece restarts it. Past it the request is answered 408 and closed, as for the request timeout. It does not apply to the wait for the step |
+| Upload | 120000 ms | `SetUploadTimeoutMs(uploadMs)` | For a request with a deferred answer: the time from its first byte to its last body byte. No piece restarts it. Past it the request is answered 408 and closed, as for the request timeout. It does not apply to the wait for the step. A limit of 0 does not switch it off: a request with a deferred answer whose body is not complete after its head gets 408 at the next `Process()` call |
 | Wait limit | the response deadline | `RespondLater(step, abandoned, waitMs)` | From the end of the body to the answer of the step. When it passes, `abandoned` runs and the server answers 500. A `waitMs` of 0 takes the response deadline |
 | Response deadline | 2000 ms | `SetResponseDeadlineMs(deadlineMs)` | The time from the start of a handler or a step run to the end of its response. Each write of the response waits at most for the time left |
 | Generated response | the response deadline | `SetResponseDeadlineMs(deadlineMs)` | A response the server makes itself (404, 405, 408, and the others in the error table) has the same deadline as a handler's response |
@@ -298,6 +298,7 @@ Generated responses (404, 405, 408, 414, 431, 501, 505, and parser 400) have no 
 - No heap. Every slot, parser, buffer and exchange is part of the `HttpServer` object.
 - `Process()` never waits for input. A handler that blocks stalls every connection until it returns.
 - Writes can wait during a response, each for at most the time left before the response deadline (2000 ms by default), because a write has no non-blocking form.
+- A 408 closes the connection without reading the bytes still in the receive buffer. The client may then see a connection reset instead of the 408.
 - The listener's pool must not hold more connections than `MaxConnections`.
 - A pipelined request is handled only after the handler of the request before it has returned. With `RespondLater`, it is handled only when the step's first run answers; otherwise its bytes are dropped and the connection closes after the response (see Answer later).
 
