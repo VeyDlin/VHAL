@@ -18,7 +18,7 @@
 //
 // Push adds a record at the back and refuses it when it does not fit in the bytes that are left: busy, and the queue keeps the records it
 // holds. messageTooLong is the data of more than 65535 bytes, and notReady is a storage that has no memory. Front reads the oldest record in
-// place: its header is copied out, and its data is a span of the storage. That span stays valid until Pop, and Push does not move it. Pop
+// place: its header is copied out, and its data is a span of the storage. That span stays valid until Pop or Clear, and Push does not move it: a Push after Clear writes at the start of the storage and may overwrite the bytes of the span. Pop
 // removes the oldest record and moves the records behind it down, so the records always start at the beginning of the storage.
 //
 // The queue is not thread-safe. The caller serializes every access: no two calls may run at the same time, and a call from an interrupt
@@ -94,7 +94,7 @@ public:
 	}
 
 
-	// The oldest record: its header is copied into header, and data is its data in place. The span is valid until Pop. empty when the queue
+	// The oldest record: its header is copied into header, and data is its data in place. The span is valid until Pop or Clear. empty when the queue
 	// holds no record.
 	ResultStatus Front(Header& header, std::span<const uint8>& data) const {
 		if (used == 0U) {

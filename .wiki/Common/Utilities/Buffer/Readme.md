@@ -506,7 +506,7 @@ queue.Pop();
 | Method | Return | Description |
 |---|---|---|
 | `Push(const Header&, std::span<const uint8>)` | `ResultStatus` | Put a record at the back. `messageTooLong` when the data is longer than 65535 bytes, `notReady` when the storage has no memory, and `busy` when the record does not fit in the bytes that are left. A refused record leaves the others as they were. |
-| `Front(Header&, std::span<const uint8>&)` | `ResultStatus` | The oldest record: its header is copied out, and its data is a span of the storage that stays valid until `Pop()`. `empty` when there is no record. |
+| `Front(Header&, std::span<const uint8>&)` | `ResultStatus` | The oldest record: its header is copied out, and its data is a span of the storage that stays valid until `Pop()` or `Clear()`. `empty` when there is no record. |
 | `Pop()` | `void` | Remove the oldest record and move the others down. Does nothing when the queue is empty. |
 | `Empty()` | `bool` | Whether no record is held. |
 | `Clear()` | `void` | Remove every record. The bytes stay in the storage. |

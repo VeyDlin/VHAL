@@ -10,7 +10,7 @@
 #include <vector>
 
 // Host tests of VariableRecordQueue: the order of the records, the refusals (busy, messageTooLong, notReady, empty), a record of no data,
-// an exact fit, the longest data, headers of odd and of 6 bytes, a Front span that stays valid until Pop, Memory::External with its span
+// an exact fit, the longest data, headers of odd and of 6 bytes, a Front span that stays valid until Pop or Clear, Memory::External with its span
 // and with a span that is too short, Clear, a static queue, and a seeded model against a deque.
 
 
@@ -282,6 +282,31 @@ void TestFrontSpanStaysValidUntilPop() {
 }
 
 
+void TestClearEndsTheFrontSpan() {
+	VariableRecordQueue<ThreeByteHeader, 64> queue;
+	const ThreeByteHeader firstHeader{1, 2, 3};
+	const ThreeByteHeader secondHeader{4, 5, 6};
+	const std::vector<uint8> first = {1, 2, 3, 4};
+	const std::vector<uint8> second = {9, 9, 9, 9};
+	VHAL_CHECK_EQ(queue.Push(firstHeader, std::span<const uint8>(first)), ResultStatus::ok);
+
+	ThreeByteHeader header;
+	std::span<const uint8> data;
+	VHAL_CHECK_EQ(queue.Front(header, data), ResultStatus::ok);
+	VHAL_CHECK(SameBytes(data, first));
+
+	// Clear ends the span as Pop does: the next Push writes at offset 0, over the bytes the span names.
+	queue.Clear();
+	VHAL_CHECK_EQ(queue.Push(secondHeader, std::span<const uint8>(second)), ResultStatus::ok);
+	VHAL_CHECK_EQ(data[0], static_cast<uint8>(9));
+	VHAL_CHECK_EQ(data[3], static_cast<uint8>(9));
+
+	VHAL_CHECK_EQ(queue.Front(header, data), ResultStatus::ok);
+	VHAL_CHECK(header == secondHeader);
+	VHAL_CHECK(SameBytes(data, second));
+}
+
+
 void TestExternalMemory() {
 	std::vector<uint8> memory(40U, 0xEE);
 	VariableRecordQueue<SixByteHeader, 40U, Memory::External> queue{std::span<uint8>(memory)};
@@ -461,6 +486,7 @@ int main() {
 	TestLongestData();
 	TestOddHeaderAtAnyAddress();
 	TestFrontSpanStaysValidUntilPop();
+	TestClearEndsTheFrontSpan();
 	TestExternalMemory();
 	TestExternalSpanLongerThanTheBudget();
 	TestExternalSpanTooShortIsNotReady();
