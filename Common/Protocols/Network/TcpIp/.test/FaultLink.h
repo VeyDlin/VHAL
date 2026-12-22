@@ -4,8 +4,12 @@
 // a xorshift generator from a seed, so the same seed, rates and frames give the same faults. Each fault that fires is counted.
 //
 // Send. SendFrame() copies the frame, applies the faults and hands the result to the wrapped link. A lost frame returns ok, as a frame lost
-// on the wire does. A reordered frame is held and sent after the next frame. When no next frame comes, Poll() sends it: the first Poll()
-// only marks it as waited for, the next one sends it. A refusal of the wrapped link is returned as it is, and a held frame stays held.
+// on the wire does. A reordered frame is held and sent after the next frame. The hold accepts the frame, so SendFrame() returns ok for it
+// without asking the wrapped link: a refusal can only come when the held frame is sent, and it is not returned to the caller of that call.
+// A held frame that the wrapped link refuses stays held, and the next Poll() or SendFrame() that the link takes sends it. When no next
+// frame comes, Poll() sends it: the first Poll() only marks it as waited for, the next one sends it. A refusal of the wrapped link for any
+// other frame is returned as it is. A duplicate or a bit flip is counted when the wrapped link takes the frame that carries it, and a
+// reordered frame is counted when it is held, with its bit flip if it has one.
 //
 // Receive. PeekFrame() takes the frames of the wrapped link into copies of its own, applies the faults, and gives the copies out in order.
 // A reordered frame comes out after the next one. When no next frame has arrived, the first PeekFrame() that finds nothing marks the held
@@ -143,9 +147,9 @@ public:
 		}
 
 		Slot current = MakeSlot(frame);
-		if (current.length > FrameHeaderSize && Roll(sendRates.bitFlip)) {
+		bool flipped = current.length > FrameHeaderSize && Roll(sendRates.bitFlip);
+		if (flipped) {
 			FlipBit(current);
-			sendCounts.flipped++;
 		}
 
 		if (!sendHeldValid && Roll(sendRates.reorder)) {
@@ -153,6 +157,10 @@ public:
 			sendHeldValid = true;
 			sendHeldWaited = false;
 			sendCounts.reordered++;
+			if (flipped) {
+				sendCounts.flipped++;
+			}
+
 			return ResultStatus::ok;
 		}
 
@@ -161,9 +169,12 @@ public:
 			return status;
 		}
 
-		if (Roll(sendRates.duplicate)) {
+		if (flipped) {
+			sendCounts.flipped++;
+		}
+
+		if (Roll(sendRates.duplicate) && wrapped.SendFrame(ViewOf(current)) == ResultStatus::ok) {
 			sendCounts.duplicated++;
-			static_cast<void>(wrapped.SendFrame(ViewOf(current)));
 		}
 
 		SendHeldFrame();

@@ -127,6 +127,60 @@ struct ReceivePair {
 };
 
 
+// A link that refuses one send with busy, the send with the given number counted from 1, and passes every other call to the wrapped link.
+class RefusingLink : public EthernetLink {
+private:
+	EthernetLink& wrapped;
+	uint32 refusedCall;
+	uint32 sendCalls = 0U;
+
+
+public:
+	RefusingLink(EthernetLink& inner, uint32 refusedSend) : wrapped(inner), refusedCall(refusedSend) {
+	}
+
+
+	MacAddress GetMacAddress() const override {
+		return wrapped.GetMacAddress();
+	}
+
+
+	uint16 GetMtu() const override {
+		return wrapped.GetMtu();
+	}
+
+
+	bool IsLinkUp() const override {
+		return wrapped.IsLinkUp();
+	}
+
+
+	ResultStatus SetLinkStateHandler(LinkStateDelegate handler) override {
+		return wrapped.SetLinkStateHandler(handler);
+	}
+
+
+	ResultStatus SendFrame(std::span<const uint8> frame) override {
+		sendCalls++;
+		if (sendCalls == refusedCall) {
+			return ResultStatus::busy;
+		}
+
+		return wrapped.SendFrame(frame);
+	}
+
+
+	std::span<const uint8> PeekFrame() override {
+		return wrapped.PeekFrame();
+	}
+
+
+	ResultStatus ReleaseFrame(std::span<const uint8> frame) override {
+		return wrapped.ReleaseFrame(frame);
+	}
+};
+
+
 // A send with the loss rate of 1000 per thousand: every frame vanishes, and each send still returns ok, as a frame lost on the wire does.
 static void SendLossDropsEveryFrame() {
 	SendPair pair;
@@ -210,6 +264,67 @@ static void SendRefusedByTheLinkIsReturned() {
 	pair.linkA.SetUp(false);
 	FrameBytes frame = MakeFrame(1U);
 	VHAL_CHECK_EQ(pair.faulty.SendFrame(frame), ResultStatus::notReady);
+}
+
+
+// A reordered frame over a down link is accepted into the hold, so the call returns ok. It stays held while the link refuses it, and it goes
+// out on the first Poll() after the link is up again.
+static void ReorderedFrameOverADownLinkStaysHeld() {
+	SendPair pair;
+	pair.linkA.SetUp(false);
+	pair.faulty.SetSendRates(FaultRates{ .reorder = 1000U });
+	FrameBytes frame = MakeFrame(1U);
+	VHAL_CHECK_EQ(pair.faulty.SendFrame(frame), ResultStatus::ok);
+	pair.faulty.Poll();
+	pair.faulty.Poll();
+
+	IndexList received{};
+	VHAL_CHECK_EQ(Drain(pair.linkB, received), 0U);
+	pair.linkA.SetUp(true);
+	pair.faulty.Poll();
+	VHAL_CHECK_EQ(Drain(pair.linkB, received), 1U);
+	VHAL_CHECK_EQ(received[0], 1U);
+	VHAL_CHECK_EQ(pair.faulty.GetSendCounts().reordered, 1U);
+}
+
+
+// A duplicate that the wrapped link refuses is not on the wire, so it is not counted. The original frame is still sent and returns ok.
+static void RefusedDuplicateIsNotCounted() {
+	SimulatedLink linkA{ macA };
+	SimulatedLink linkB{ macB };
+	SimulatedLink::Connect(linkA, linkB);
+	linkA.SetUp(true);
+	linkB.SetUp(true);
+	RefusingLink refusing(linkA, 2U);
+	FaultLink faulty(refusing, 1U);
+	faulty.SetSendRates(FaultRates{ .duplicate = 1000U });
+
+	FrameBytes frame = MakeFrame(1U);
+	VHAL_CHECK_EQ(faulty.SendFrame(frame), ResultStatus::ok);
+	IndexList received{};
+	VHAL_CHECK_EQ(Drain(linkB, received), 1U);
+	VHAL_CHECK_EQ(received[0], 1U);
+	VHAL_CHECK_EQ(faulty.GetSendCounts().duplicated, 0U);
+}
+
+
+// A bit flip on a frame that the wrapped link refuses, then retried, is counted once: the count is of the flip that reached the wire.
+static void RefusedBitFlipIsCountedOnceWhenRetried() {
+	SimulatedLink linkA{ macA };
+	SimulatedLink linkB{ macB };
+	SimulatedLink::Connect(linkA, linkB);
+	linkA.SetUp(true);
+	linkB.SetUp(true);
+	RefusingLink refusing(linkA, 1U);
+	FaultLink faulty(refusing, 1U);
+	faulty.SetSendRates(FaultRates{ .bitFlip = 1000U });
+
+	FrameBytes frame = MakeFrame(5U);
+	VHAL_CHECK_EQ(faulty.SendFrame(frame), ResultStatus::busy);
+	VHAL_CHECK_EQ(faulty.SendFrame(frame), ResultStatus::ok);
+	IndexList received{};
+	VHAL_CHECK_EQ(Drain(linkB, received), 1U);
+	VHAL_CHECK_EQ(faulty.GetSendCounts().flipped, 1U);
 }
 
 
@@ -370,6 +485,9 @@ int main() {
 	FaultLinkTest::SendReorderSwapsEachFrameWithTheNext();
 	FaultLinkTest::SendHeldFrameGoesOutOnPoll();
 	FaultLinkTest::SendRefusedByTheLinkIsReturned();
+	FaultLinkTest::ReorderedFrameOverADownLinkStaysHeld();
+	FaultLinkTest::RefusedDuplicateIsNotCounted();
+	FaultLinkTest::RefusedBitFlipIsCountedOnceWhenRetried();
 	FaultLinkTest::ReceiveLossDropsEveryFrame();
 	FaultLinkTest::ReceiveDuplicateDeliversEachFrameTwice();
 	FaultLinkTest::ReceiveBitFlipChangesOneBitBehindTheHeader();
