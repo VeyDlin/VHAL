@@ -9,17 +9,17 @@ using ADacPair = class DacPairAdapterG4;
 // The two channels of one DAC instance of the STM32G4, written as one unit. The pair owns the DAC instance: a DacAdapterG4 on the same
 // instance writes the trigger of its own channel and checks only its own underrun flag, so the two must not run together.
 // Write() stores both values with one write of DHR12RD, and WriteContinuous() DMAs 32-bit words into that register. The DMA request is
-// the one of channel 1 only, as HAL_DACEx_DualStart_DMA does (Drivers/HAL/Src/stm32g4xx_hal_dac_ex.c, lines 232 to 320, the address of
+// the one of channel 1 only: in dual mode one request and one DMA channel can serve both channels (RM0440 section 22.4.8, "DMA
+// requests"), and HAL_DACEx_DualStart_DMA works the same way (Drivers/HAL/Src/stm32g4xx_hal_dac_ex.c, lines 232 to 320, the address of
 // DHR12RD at line 290; https://github.com/STMicroelectronics/stm32g4xx-hal-driver/blob/master/Src/stm32g4xx_hal_dac_ex.c). Only DMAUDR1
-// is checked, because only DMAEN1 is set. Whether DMAEN1 alone clocks both channels is not verified against RM0440, which is not in this
-// worktree.
+// is checked, because only DMAEN1 is set.
 // The output enables of both channels are written in one write of CR, and so are the triggers and the DMA request. The two triggers
 // are set together so that both channels are armed at the same moment.
 // LL_DAC_Init() refuses a channel that is enabled: it writes nothing and returns an error (Drivers/HAL/Src/stm32g4xx_ll_dac.c line 313 and
 // lines 386 to 387). SetParameters() therefore returns busy while either output is enabled, before any write: the caller calls Disable()
 // first.
-// DAC2 has one channel on the devices whose HAL IS_DAC_CHANNEL allows only channel 1 (Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511:
-// STM32G414, G473, G474 and G484). On those devices the pair refuses DAC2 with notSupported.
+// DAC2 has one channel on every device that has a DAC2 (RM0440 section 22.3, table "DAC features"), so the pair refuses it with
+// notSupported.
 // The DMA must be circular, memory to peripheral, with words on both sides and the request of channel 1. A count is in words, at most 65535
 // per start, because the DMA counts its own items.
 class DacPairAdapterG4: public DacPairAdapter<DAC_TypeDef, ADma> {
@@ -195,10 +195,10 @@ protected:
 
 
 private:
-	// The same devices as the HAL's IS_DAC_CHANNEL (Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511): on them DAC2 has one channel. A pair
-	// needs both channels, so the DAC2 instance is refused there. On the other devices DAC2 has both channels, and it is accepted.
+	// The LL driver lists every device that has a DAC2 and allows only channel 1 on it (IS_LL_DAC_CHANNEL, Drivers/HAL/Src/stm32g4xx_ll_dac.c
+	// lines 48 to 61). The HAL's IS_DAC_CHANNEL leaves the STM32G483 out of the same list, so it is not the rule here.
 	bool HasSecondChannel() const {
-#if defined(DAC2) && (defined(STM32G414xx) || defined(STM32G473xx) || defined(STM32G474xx) || defined(STM32G484xx))
+#if defined(DAC2)
 		if (dacHandle == DAC2) {
 			return false;
 		}

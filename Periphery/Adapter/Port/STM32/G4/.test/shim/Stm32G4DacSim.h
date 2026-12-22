@@ -13,10 +13,6 @@
 #include <vector>
 
 
-// The device the shim models. On it DAC2 has one channel (Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511), which the pair refuses.
-#define STM32G474xx
-
-
 // One store to the control register: the value before it and the value after it.
 struct DacControlWrite {
 	uint32 before = 0;

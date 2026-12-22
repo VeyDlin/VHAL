@@ -88,7 +88,7 @@ The order of the start is: the DMA starts, the underrun flag is cleared, the tri
 
 | Call | Result |
 |------|--------|
-| `SetParameters()` on a DAC instance with one channel (DAC2 on STM32G414, G473, G474 and G484, see the G4 port) | `notSupported`, nothing is written |
+| `SetParameters()` on a DAC instance with one channel (DAC2 on STM32G4, see the G4 port) | `notSupported`, nothing is written |
 | `SetParameters()` while an output is enabled | `busy`, nothing is written, the stored parameters stay |
 | `SetParameters()` whose `beforePeripheryInitialization` returns an error | that error, and both output enables stay clear |
 | `Write()`, `WriteContinuous()`, `StopDma()`, `Enable()`, `Disable()` before `SetParameters()` succeeded | `noInit`, nothing is written |
@@ -122,11 +122,11 @@ The rule is documented here and is not enforced by the adapter.
 
 The port is `DacPairAdapterG4`, with the alias `ADacPair`. It is enabled by `#define VHAL_STM32_G4_DAC`, as `DacAdapterG4` is. The port's constructor takes the DAC instance: `ADacPair pair { DAC1 };`.
 
-**DMA request.** The pair starts the DMA of channel 1 only, with the address of the dual register. This follows `HAL_DACEx_DualStart_DMA` in `Drivers/HAL/Src/stm32g4xx_hal_dac_ex.c`, lines 232 to 320: the address is `&hdac->Instance->DHR12RD` (line 290), and one DMA handle is started. Whether `DMAEN1` alone clocks both channels is not verified against RM0440, which is not in the worktree.
+**DMA request.** The pair starts the DMA of channel 1 only, with the address of the dual register. In dual mode one request and one DMA channel can serve both channels, with only that `DMAENx` bit set (RM0440 section 22.4.8, "DMA requests"). `HAL_DACEx_DualStart_DMA` in `Drivers/HAL/Src/stm32g4xx_hal_dac_ex.c`, lines 232 to 320, does the same: the address is `&hdac->Instance->DHR12RD` (line 290), and one DMA handle is started.
 
 **Dual register.** `DHR12RD` holds the channel 1 value in bits 11:0 and the channel 2 value in bits 27:16 (`Drivers/CMSIS/Device/Include/stm32g474xx.h` lines 2909 to 2915). `LL_DAC_ConvertDualData12RightAligned()` writes the same register by `MODIFY_REG` (`Drivers/HAL/Inc/stm32g4xx_ll_dac.h` lines 2335 to 2341). The port writes `Pack()` to it in one store.
 
-**DAC2.** On STM32G414, G473, G474 and G484, the HAL's `IS_DAC_CHANNEL` allows only channel 1 on DAC2 (`Drivers/HAL/Inc/stm32g4xx_hal_dac.h` lines 506 to 511). The pair refuses DAC2 with `notSupported` on those devices. On the other devices that list allows channel 2 on every DAC instance, so the pair accepts DAC2.
+**DAC2.** DAC2 has one channel on every STM32G4 that has it: G414, G473, G474, G483 and G484 (RM0440 section 22.3, and `IS_LL_DAC_CHANNEL` in `Drivers/HAL/Src/stm32g4xx_ll_dac.c`, lines 48 to 61). The pair refuses it with `notSupported`.
 
 **Registers.** The output enables of both channels are written in one write of `CR` (`EN1` and `EN2`), followed by the startup delay of `LL_DAC_DELAY_STARTUP_VOLTAGE_SETTLING_US`. The triggers `TEN1`, `TEN2` and the request `DMAEN1` are written in one write.
 
