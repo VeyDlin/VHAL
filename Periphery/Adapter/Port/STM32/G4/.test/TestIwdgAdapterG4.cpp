@@ -7,8 +7,8 @@
 
 // Host tests of the G4 IWDG adapter: the deadline of the default configuration, the key sequence and the register values of the
 // timing, the bounds of the parameters, and the waits on the update flags. The deadline is 4 x 2^PR x (RL + 1) / f, the formula
-// of RM0008 section 19.4 for the same v1 peripheral. The G4 reference manual (RM0440) is not in this worktree, so the G4 formula is
-// taken from that IP and is not yet checked against RM0440.
+// of RM0008 section 19.4 for the same v1 peripheral. RM0440 gives no formula: it refers to the datasheet. ST's G4 driver states the
+// range at 32 kHz, about 125 us to 32.7 s (stm32g4xx_hal_iwdg.c line 52), and the formula gives the same two ends.
 
 
 namespace {

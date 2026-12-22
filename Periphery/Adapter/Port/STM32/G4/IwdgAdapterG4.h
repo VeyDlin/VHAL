@@ -17,7 +17,7 @@ using AIwdg = class IwdgAdapterG4;
 // started by the option bytes is not known to the object until Start() is called.
 // Start() writes the start key first, then waits for the update flags, writes the write-access key, the prescaler and the reload value,
 // waits for the update flags again and reloads the counter. The writes follow ST's HAL_IWDG_Init: the start key, the write-access key,
-// PR and RLR, then the wait (Src/stm32g4xx_hal_iwdg.c, lines 188 to 225 of the local copy in the ST stm32g4xx-hal-driver repository,
+// PR and RLR, then the wait (Src/stm32g4xx_hal_iwdg.c, lines 188 to 225, in ST's stm32g4xx-hal-driver repository,
 // https://github.com/STMicroelectronics/stm32g4xx-hal-driver/blob/master/Src/stm32g4xx_hal_iwdg.c). The HAL waits only after the
 // writes; the wait before them is added by this port. On a running watchdog SetParameters() writes the new timing in the same way and
 // then reloads the counter, so the new deadline runs from that call.
