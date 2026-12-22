@@ -523,6 +523,13 @@ void TestBusBecomesStuckWhileAHoldWaits() {
 	SIM_EXPECT(!hold);
 	SIM_EXPECT(hookCalls == 1U);
 	SIM_EXPECT(rig.masterBus.IsStuck());
+
+	// The give-up must not leave the hold counted as waiting: once the stuck bus is recovered and its old end has come, a start is ok.
+	rig.masterBus.Recovered();
+	rig.bus.Step();
+	Owner second;
+	std::array<uint8, 4> bytes{1, 2, 3, 4};
+	SIM_EXPECT(rig.masterBus.StartWrite(&second, &OnCompleted, slaveAddress, bytes.data(), 4U) == ResultStatus::ok);
 }
 
 

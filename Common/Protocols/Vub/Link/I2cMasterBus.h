@@ -298,17 +298,17 @@ private:
 
 	// Takes the owner off the claim and marks the bus stuck, when owner holds it. Shared by MarkStuck and Abandon.
 	bool DropOwner(void* owner) {
-		bool held = false;
+		bool dropped = false;
 		System::CriticalSection(true);
 		if (HoldsClaim(owner)) {
 			claimOwner = nullptr;
 			claimCompletion = nullptr;
 			stuck = true;
-			held = true;
+			dropped = true;
 		}
 
 		System::CriticalSection(false);
-		return held;
+		return dropped;
 	}
 
 

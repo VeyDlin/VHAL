@@ -232,10 +232,6 @@ void RouterI2cLoop() {
 
 // --- Link/I2cMasterLink: a driver's calls inside a hold on the bus ---
 
-// The hold's wait reads the RTOS delay handle, which this test's shim does not define. The example never waits: its bus is free.
-inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
-
-
 // A driver's blocking calls run inside a hold on the bus. The links start nothing on the port while the hold is kept.
 template<typename Calls>
 bool RunWithHold(Vub::I2cMasterBus<FakeI2cMasterPort>& bus, Calls&& calls) {
