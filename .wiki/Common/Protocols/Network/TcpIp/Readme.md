@@ -437,8 +437,8 @@ With `Udp(4)`, the interface holds four receive queues of 1536 bytes each, which
 
 | Target | Interface with `Udp(4)` | `Udp(4)` with `Statistics()` |
 |--------|-------------------------|------------------------------|
-| Cortex-M4 (`size/Size.cmake`) | RAM 9364 bytes, text 5054 bytes | RAM 9452 bytes, text 5410 bytes |
-| Cortex-M0+ (`size/Size.cmake`) | RAM 9364 bytes, text 5426 bytes | RAM 9452 bytes, text 5742 bytes |
+| Cortex-M4 (`size/Size.cmake`) | RAM 9364 bytes, text 4914 bytes | RAM 9452 bytes, text 5270 bytes |
+| Cortex-M0+ (`size/Size.cmake`) | RAM 9364 bytes, text 5362 bytes | RAM 9452 bytes, text 5670 bytes |
 
 ## UDP Sockets
 
@@ -641,7 +641,7 @@ A name that the caller gives is checked too (RFC 1035 2.3.1 and 2.3.4): a label 
 
 With `CacheEntries` above 0, the client keeps each positive answer for its time to live, the least of the records in the chain, capped at one hour. A time to live of 0, or one with the top bit set (RFC 2181 section 8), is not kept. The full name is kept, not a hash, and a name longer than `MaxCachedNameLength` bytes on the wire is not kept. A hit inside the time to live sends no query, and it matches the name without its case. When the cache is full, the entry that expires first is replaced. With `CacheEntries` 0 the cache type is empty and costs no storage.
 
-The cost of the client over the baseline of the size table, on an interface with `Udp(2)` at -Os, is 7662 bytes of text and 7360 of RAM on a Cortex-M4, and 8306 and 7360 on a Cortex-M0+, without the cache. A four-entry cache adds 304 bytes of text and 320 of RAM on the M4, and 384 and 320 on the M0+.
+The cost of the client over the baseline of the size table, on an interface with `Udp(2)` at -Os, is 7490 bytes of text and 7360 of RAM on a Cortex-M4, and 8234 and 7360 on a Cortex-M0+, without the cache. A four-entry cache adds 304 bytes of text and 320 of RAM on the M4, and 384 and 320 on the M0+.
 
 ### Not Done in This Stage
 
