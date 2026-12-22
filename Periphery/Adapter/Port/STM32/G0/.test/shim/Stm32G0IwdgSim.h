@@ -3,6 +3,7 @@
 // F1 and F4 ones, with the same register layout and key values, so the model has the same LL names and behaviour. Each write to
 // the key register is recorded in simKeyWrites, so a test can check the order of the start and reload keys.
 #include <System/System.h>
+#include <SimTick.h>
 #include <vector>
 
 
@@ -52,6 +53,9 @@ inline void LL_IWDG_SetReloadCounter(IWDG_TypeDef *iwdg, uint32 reload) {
 }
 
 
+// The flags are PVU, RVU and WVU as the vendor reads them (stm32g0xx_ll_iwdg.h:311-313). Each read lets 1 ms of simulated time pass,
+// so a wait on a flag that stays set ends by its timeout.
 inline uint32 LL_IWDG_IsReady(IWDG_TypeDef *iwdg) {
-	return (iwdg->SR & 0x00000003U) == 0U ? 1U : 0U;
+	SimStepTick();
+	return (iwdg->SR & 0x00000007U) == 0U ? 1U : 0U;
 }
