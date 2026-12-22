@@ -757,6 +757,57 @@ void ExchangeResponseCompleteRespond() {
 }
 
 
+void NoopLaterStep(HttpExchange& exchange) {
+	(void)exchange;
+}
+
+
+// RespondLater is refused after Begin, after a header block, after TakeOver, when it is called twice, and for an empty step. A refused
+// call writes nothing and leaves the exchange without a deferred answer. Once it is accepted, a write of the handler is refused too.
+void TestLaterRefusals() {
+	FakeSocket afterBegin;
+	HttpExchange beginExchange = MakeGet(afterBegin);
+	VHAL_CHECK(beginExchange.Begin(200U) == ResultStatus::ok);
+	std::string writtenBegin = afterBegin.written;
+	VHAL_CHECK(beginExchange.RespondLater(&NoopLaterStep) == ResultStatus::invalidParameter);
+	VHAL_CHECK(afterBegin.written == writtenBegin);
+	VHAL_CHECK(!beginExchange.LaterRequested());
+
+	FakeSocket afterHeaders;
+	HttpExchange headersExchange = MakeGet(afterHeaders);
+	VHAL_CHECK(headersExchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(headersExchange.EndHeaders() == ResultStatus::ok);
+	VHAL_CHECK(headersExchange.RespondLater(&NoopLaterStep) == ResultStatus::invalidParameter);
+	VHAL_CHECK(!headersExchange.LaterRequested());
+
+	FakeSocket afterTakeOver;
+	HttpRequestHead upgradeHead = MakeHead(HttpRequestMethod::Get, HttpVersion::Http11, "/items/42", true);
+	HttpExchange takeOverExchange = MakeExchange(upgradeHead, "/items/42", afterTakeOver, false);
+	VHAL_CHECK(takeOverExchange.Begin(101U) == ResultStatus::ok);
+	VHAL_CHECK(takeOverExchange.EndHeaders() == ResultStatus::ok);
+	VHAL_CHECK(takeOverExchange.TakeOver() == ResultStatus::ok);
+	VHAL_CHECK(takeOverExchange.RespondLater(&NoopLaterStep) == ResultStatus::invalidParameter);
+	VHAL_CHECK(!takeOverExchange.LaterRequested());
+
+	FakeSocket emptyStep;
+	HttpExchange emptyExchange = MakeGet(emptyStep);
+	VHAL_CHECK(emptyExchange.RespondLater(Callback::Function<void(HttpExchange&)>()) == ResultStatus::invalidParameter);
+	VHAL_CHECK(!emptyExchange.LaterRequested());
+
+	FakeSocket twice;
+	HttpExchange twiceExchange = MakeGet(twice);
+	VHAL_CHECK(twiceExchange.RespondLater(&NoopLaterStep) == ResultStatus::ok);
+	VHAL_CHECK(twiceExchange.LaterRequested());
+	VHAL_CHECK(twiceExchange.RespondLater(&NoopLaterStep) == ResultStatus::invalidParameter);
+	VHAL_CHECK(twice.written.empty());
+
+	// The handler may not write once it has asked for a later answer: Begin is refused and nothing is written.
+	VHAL_CHECK(twiceExchange.Begin(200U) == ResultStatus::invalidParameter);
+	VHAL_CHECK(twiceExchange.ResponseStarted() == false);
+	VHAL_CHECK(twice.written.empty());
+}
+
+
 int main() {
 	const struct TestCase {
 		const char *name;
@@ -803,6 +854,7 @@ int main() {
 		{ "http-exchange-response-complete-refused-take-over", ExchangeResponseCompleteRefusedTakeOver },
 		{ "http-exchange-response-complete-head-has-no-body", ExchangeResponseCompleteHeadHasNoBody },
 		{ "http-exchange-response-complete-respond", ExchangeResponseCompleteRespond },
+		{ "http-exchange-later-refusals", TestLaterRefusals },
 	};
 
 	for (const TestCase &testCase : cases) {

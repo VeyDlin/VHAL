@@ -1,6 +1,7 @@
 // Tests of HttpServer over the host port. The server and a raw client run in one thread: the client reads after each Process() round,
 // and the clock of the test is advanced one millisecond per round, so the timeouts are deterministic. Every wait is bounded by
-// MaximumRounds; a test that cannot finish fails instead of hanging.
+// MaximumRounds; a test that cannot finish fails instead of hanging. The cases that need bytes in one read use a scripted listener.
+#include "FakeSocket.h"
 #include <VHAL.h>
 #include <Adapter/Port/Host/SocketAdapterHost.h>
 #include <Adapter/Port/Host/SocketListenerAdapterHost.h>
@@ -69,6 +70,13 @@ std::array<uint8, LargePieceBytes> largePiece{};
 ResultStatus largeWriteStatus = ResultStatus::ok;
 bool largeHandlerReturned = false;
 
+// The state of the handlers that answer later: the sum of the body of /later-sum, the runs of the step, the run that answers, and the
+// calls of the abandoned callback.
+uint64 laterSum = 0U;
+std::size_t laterRuns = 0U;
+std::size_t laterAnswerOnRun = 1U;
+std::size_t laterAbandonedCount = 0U;
+
 
 std::span<const uint8> Bytes(std::string_view text) {
 	return std::span<const uint8>(reinterpret_cast<const uint8 *>(text.data()), text.size());
@@ -82,6 +90,10 @@ void ResetState() {
 	upgradedSocket = nullptr;
 	largeWriteStatus = ResultStatus::ok;
 	largeHandlerReturned = false;
+	laterSum = 0U;
+	laterRuns = 0U;
+	laterAnswerOnRun = 1U;
+	laterAbandonedCount = 0U;
 }
 
 
@@ -202,10 +214,83 @@ void LargeBodyHandler(HttpExchange& exchange) {
 }
 
 
+void LaterSumReceiver(std::span<const uint8> piece) {
+	for (uint8 byte : piece) {
+		laterSum += byte;
+	}
+}
+
+
+void LaterAbandoned() {
+	laterAbandonedCount++;
+}
+
+
+// Answers with the sum of the body bytes, on the first run of the step.
+void LaterSumStep(HttpExchange& exchange) {
+	laterRuns++;
+	std::string text = std::to_string(laterSum);
+	exchange.Respond(200U, text);
+}
+
+
+void LaterSumHandler(HttpExchange& exchange) {
+	laterSum = 0U;
+	exchange.ReceiveBody(&LaterSumReceiver);
+	exchange.RespondLater(&LaterSumStep, &LaterAbandoned);
+}
+
+
+// Answers "ok" on the run whose number is laterAnswerOnRun, and returns on the runs before it.
+void LaterCountStep(HttpExchange& exchange) {
+	laterRuns++;
+	if (laterRuns < laterAnswerOnRun) {
+		return;
+	}
+
+	exchange.Respond(200U, "ok");
+}
+
+
+void LaterCountHandler(HttpExchange& exchange) {
+	exchange.RespondLater(&LaterCountStep, &LaterAbandoned);
+}
+
+
+void LaterLimitHandler(HttpExchange& exchange) {
+	exchange.RespondLater(&LaterCountStep, &LaterAbandoned, 50U);
+}
+
+
+void LaterUploadHandler(HttpExchange& exchange) {
+	exchange.ReceiveBody(&UploadReceiver);
+	exchange.RespondLater(&LaterCountStep, &LaterAbandoned);
+}
+
+
+// Starts a fixed body of 10 bytes, writes 4 of them and returns.
+void LaterIncompleteStep(HttpExchange& exchange) {
+	laterRuns++;
+	exchange.Begin(200U);
+	exchange.StartBody(10U);
+	exchange.WriteBody(Bytes("abcd"));
+}
+
+
+void LaterIncompleteHandler(HttpExchange& exchange) {
+	exchange.RespondLater(&LaterIncompleteStep);
+}
+
+
 using Routes = HttpRouteSet<+[]() {
 	return HttpRouteBuilder()
 		.Get("/ok", &OkHandler)
 		.Get("/large", &LargeBodyHandler)
+		.Post("/later-sum", &LaterSumHandler)
+		.Get("/later-count", &LaterCountHandler)
+		.Get("/later-limit", &LaterLimitHandler)
+		.Post("/later-upload", &LaterUploadHandler)
+		.Get("/later-incomplete", &LaterIncompleteHandler)
 		.Get("/hello", &HelloHandler)
 		.Post("/upload", &UploadHandler)
 		.Get("/devices/{id}", &DeviceHandler)
@@ -323,6 +408,58 @@ void Drain(ServerFixture& fixture, SocketAdapterHost& client, std::string& recei
 		ReadOnce(client, received);
 	}
 }
+
+
+// A listener that hands out one scripted connection. The test fills the slices of its socket and sets pending.
+class FakeListener : public SocketListenerAdapter {
+public:
+	FakeSocket socket;
+	bool pending = false;
+
+
+	Result<SocketAdapter *> Accept() override {
+		if (!pending) {
+			return ResultStatus::timeout;
+		}
+
+		pending = false;
+		socket.Open("fake", 0U);
+		return static_cast<SocketAdapter *>(&socket);
+	}
+
+
+	Result<uint16> GetLocalPort() override {
+		return static_cast<uint16>(0U);
+	}
+
+
+	ResultStatus Close() override {
+		return ResultStatus::ok;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		return ResultStatus::ok;
+	}
+};
+
+
+// A server over the scripted listener, for the tests that need bytes in one read.
+class FakeServerFixture {
+public:
+	FakeListener listener;
+	Server server;
+
+
+	FakeServerFixture()
+		: server(listener) {
+	}
+
+
+	FakeServerFixture(const FakeServerFixture&) = delete;
+	FakeServerFixture& operator=(const FakeServerFixture&) = delete;
+};
 
 
 constexpr std::string_view OkResponse = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
@@ -917,6 +1054,302 @@ void ServerHttp11StreamStaysChunkedAndKeepsAlive() {
 	VHAL_CHECK_EQ(answer, OkResponse);
 }
 
+
+// Drives the server until the upload receiver holds count bytes. False when the rounds run out first.
+bool PumpUntilBody(ServerFixture& fixture, std::size_t count) {
+	for (std::size_t roundIndex = 0U; roundIndex < MaximumRounds && receivedBody.size() < count; roundIndex++) {
+		Pump(fixture);
+	}
+
+	return receivedBody.size() >= count;
+}
+
+
+// The body of 300 bytes is answered after its last byte with the sum of the bytes, 300 times 97.
+void TestLaterAnswerAfterTheBody() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	const std::string body(300U, 'a');
+	VHAL_CHECK_EQ(Send(client, "POST /later-sum HTTP/1.1\r\nHost: test\r\nContent-Length: 300\r\n\r\n" + body), ResultStatus::ok);
+
+	const std::string_view sumResponse = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n29100";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, sumResponse.size()));
+	VHAL_CHECK_EQ(received, sumResponse);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 0U);
+
+	// The connection is kept after the answer: a second request on it is answered.
+	VHAL_CHECK_EQ(Send(client, "GET /ok HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+	std::string answer;
+	VHAL_CHECK(ReadBytes(fixture, client, answer, OkResponse.size()));
+	VHAL_CHECK_EQ(answer, OkResponse);
+}
+
+
+// The step answers on its fifth run. The client gets nothing before that, and no run happens after the answer.
+void TestLaterStepRunsUntilItAnswers() {
+	ResetState();
+	laterAnswerOnRun = 5U;
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "GET /later-count HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+
+	std::string received;
+	for (std::size_t roundIndex = 0U; roundIndex < 4U; roundIndex++) {
+		Pump(fixture);
+		ReadOnce(client, received);
+	}
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+	VHAL_CHECK(received.empty());
+	VHAL_CHECK(ReadBytes(fixture, client, received, answer.size()));
+	VHAL_CHECK_EQ(laterRuns, 5U);
+	Drain(fixture, client, received, 10U);
+	VHAL_CHECK_EQ(received, answer);
+	VHAL_CHECK_EQ(laterRuns, 5U);
+}
+
+
+// A GET has no body: the step runs in the same round as the head and answers at once.
+void TestLaterWithoutABody() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "GET /later-count HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, answer.size()));
+	VHAL_CHECK_EQ(received, answer);
+	VHAL_CHECK_EQ(laterRuns, 1U);
+}
+
+
+// The step never answers and the wait limit is 50 ms. The abandoned callback runs once, the server answers 500 and keeps the
+// connection, and the step does not run again.
+void TestLaterWaitLimit() {
+	ResetState();
+	laterAnswerOnRun = 1000000U;
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "GET /later-limit HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+
+	const std::string_view internalError = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, internalError.size()));
+	VHAL_CHECK_EQ(received, internalError);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK(laterRuns > 1U);
+
+	std::size_t runsAtAnswer = laterRuns;
+	Drain(fixture, client, received, 20U);
+	VHAL_CHECK_EQ(laterRuns, runsAtAnswer);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(received, internalError);
+}
+
+
+// Five one-byte pieces, each 3000 ms after the one before. The request timeout is 5000 ms, so only the progress of the body keeps the
+// request alive: the whole upload takes 15000 ms.
+void TestLaterSlowUpload() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n"), ResultStatus::ok);
+
+	const std::string_view pieces = "abcde";
+	for (std::size_t pieceIndex = 0U; pieceIndex < pieces.size(); pieceIndex++) {
+		VhalSim::AdvanceMs(3000U);
+		VHAL_CHECK_EQ(Send(client, pieces.substr(pieceIndex, 1U)), ResultStatus::ok);
+		VHAL_CHECK(PumpUntilBody(fixture, pieceIndex + 1U));
+	}
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, answer.size()));
+	VHAL_CHECK_EQ(received, answer);
+	VHAL_CHECK_EQ(receivedBody, "abcde");
+	VHAL_CHECK_EQ(laterAbandonedCount, 0U);
+}
+
+
+// No piece arrives for more than the request timeout: 408, the abandoned callback once, and the step never runs.
+void TestLaterStalledUpload() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n"), ResultStatus::ok);
+
+	for (std::size_t roundIndex = 0U; roundIndex < 5500U; roundIndex++) {
+		Pump(fixture);
+	}
+
+	std::string received;
+	VHAL_CHECK(ReadUntilClosed(fixture, client, received, 10U));
+	VHAL_CHECK_EQ(received, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(laterRuns, 0U);
+}
+
+
+// The client closes after half of the body. The server frees the slot, runs the abandoned callback once, and never runs the step.
+void TestLaterClientLeavesInTheBody() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 10\r\n\r\nabcde"), ResultStatus::ok);
+	VHAL_CHECK(PumpUntilBody(fixture, 5U));
+
+	VHAL_CHECK_EQ(client.Close(), ResultStatus::ok);
+	for (std::size_t roundIndex = 0U; roundIndex < 5U; roundIndex++) {
+		Pump(fixture);
+	}
+
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+	VHAL_CHECK_EQ(laterRuns, 0U);
+	VHAL_CHECK_EQ(receivedBody, "abcde");
+
+	SocketAdapterHost second;
+	VHAL_CHECK(Connect(fixture, second));
+	VHAL_CHECK_EQ(Send(second, "GET /ok HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+	std::string answer;
+	VHAL_CHECK(ReadBytes(fixture, second, answer, OkResponse.size()));
+	VHAL_CHECK_EQ(answer, OkResponse);
+	VHAL_CHECK_EQ(laterAbandonedCount, 1U);
+}
+
+
+// With Expect: 100-continue the interim response comes before the body is sent. The step runs after the body, and the answer follows.
+void TestLaterExpectContinue() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(
+		Send(client, "POST /later-sum HTTP/1.1\r\nHost: test\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n"),
+		ResultStatus::ok);
+
+	const std::string_view interim = "HTTP/1.1 100 Continue\r\n\r\n";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, interim.size()));
+	VHAL_CHECK_EQ(received, interim);
+	VHAL_CHECK_EQ(laterRuns, 0U);
+
+	VHAL_CHECK_EQ(Send(client, "abcd"), ResultStatus::ok);
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n394";
+	VHAL_CHECK(ReadBytes(fixture, client, received, interim.size() + answer.size()));
+	VHAL_CHECK_EQ(received, std::string(interim) + std::string(answer));
+}
+
+
+// Without a deferred answer, Expect: 100-continue gets no interim response: the handler's answer is the first bytes.
+void TestExpectContinueWithoutLater() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(
+		Send(client, "POST /upload HTTP/1.1\r\nHost: test\r\nExpect: 100-continue\r\nContent-Length: 11\r\n\r\nhello world"),
+		ResultStatus::ok);
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, answer.size()));
+	Drain(fixture, client, received, 20U);
+	VHAL_CHECK_EQ(received, answer);
+	VHAL_CHECK_EQ(receivedBody, "hello world");
+}
+
+
+// The body and the next request arrive in one read. The step answers on its third run, so the pipelined request is not parsed: the
+// answer says Connection: close, one response is written, and the connection closes.
+void TestLaterPipelinedNextRequest() {
+	ResetState();
+	laterAnswerOnRun = 3U;
+	FakeServerFixture fixture;
+	fixture.listener.socket.slices.push_back(
+		"POST /later-upload HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nabcdGET /ok HTTP/1.1\r\nHost: test\r\n\r\n");
+	fixture.listener.pending = true;
+
+	for (std::size_t roundIndex = 0U; roundIndex < 3U; roundIndex++) {
+		VhalSim::AdvanceMs(1U);
+		fixture.server.Process();
+	}
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+	VHAL_CHECK_EQ(fixture.listener.socket.written, answer);
+	VHAL_CHECK_EQ(laterRuns, 3U);
+	VHAL_CHECK_EQ(receivedBody, "abcd");
+	VHAL_CHECK(!fixture.listener.socket.IsOpen());
+	VHAL_CHECK_EQ(laterAbandonedCount, 0U);
+
+	for (std::size_t roundIndex = 0U; roundIndex < 5U; roundIndex++) {
+		VhalSim::AdvanceMs(1U);
+		fixture.server.Process();
+	}
+
+	VHAL_CHECK_EQ(fixture.listener.socket.written, answer);
+	VHAL_CHECK_EQ(laterRuns, 3U);
+}
+
+
+// The step starts a fixed body of 10 bytes, writes 4 and returns: the connection closes, and the abandoned callback does not run.
+void TestLaterIncompleteResponse() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "GET /later-incomplete HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
+
+	ExpectClosedWithoutAnswer(fixture, client, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcd");
+	VHAL_CHECK_EQ(laterRuns, 1U);
+	VHAL_CHECK_EQ(laterAbandonedCount, 0U);
+}
+
+
+// A response that has started is not cut by the request timeout: the connection closes at 5000 ms after its first byte, and no 408
+// follows the handler's own 200.
+void TestAbsoluteTimeoutWithoutLater() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	VHAL_CHECK_EQ(Send(client, "POST /upload HTTP/1.1\r\nHost: test\r\nContent-Length: 11\r\n\r\nhello"), ResultStatus::ok);
+
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+	std::string received;
+	VHAL_CHECK(ReadBytes(fixture, client, received, answer.size()));
+	VHAL_CHECK_EQ(received, answer);
+
+	for (std::size_t roundIndex = 0U; roundIndex < 5500U; roundIndex++) {
+		Pump(fixture);
+	}
+
+	VHAL_CHECK(ReadUntilClosed(fixture, client, received, 10U));
+	VHAL_CHECK_EQ(received, answer);
+	VHAL_CHECK_EQ(receivedBody, "hello");
+}
+
 }
 
 
@@ -954,6 +1387,18 @@ int main() {
 		{ "http-server-head-without-body-keeps-connection", ServerHeadWithoutBodyKeepsConnection },
 		{ "http-server-slow-reader-gives-up-at-deadline", ServerSlowReaderGivesUpAtResponseDeadline },
 		{ "http-server-fast-reader-gets-whole-body", ServerFastReaderGetsWholeLargeBody },
+		{ "http-server-later-answer-after-body", TestLaterAnswerAfterTheBody },
+		{ "http-server-later-step-runs-until-it-answers", TestLaterStepRunsUntilItAnswers },
+		{ "http-server-later-without-body", TestLaterWithoutABody },
+		{ "http-server-later-wait-limit", TestLaterWaitLimit },
+		{ "http-server-later-slow-upload", TestLaterSlowUpload },
+		{ "http-server-later-stalled-upload", TestLaterStalledUpload },
+		{ "http-server-later-client-leaves-in-body", TestLaterClientLeavesInTheBody },
+		{ "http-server-later-expect-continue", TestLaterExpectContinue },
+		{ "http-server-expect-continue-without-later", TestExpectContinueWithoutLater },
+		{ "http-server-later-pipelined-next-request", TestLaterPipelinedNextRequest },
+		{ "http-server-later-incomplete-response", TestLaterIncompleteResponse },
+		{ "http-server-absolute-timeout-without-later", TestAbsoluteTimeoutWithoutLater },
 	};
 
 	for (const TestCase &testCase : cases) {

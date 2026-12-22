@@ -33,6 +33,8 @@ struct HttpRequestHead {
 	uint64 contentLength = 0;
 	// HTTP/1.1 unless Connection: close. HTTP/1.0 only with Connection: keep-alive.
 	bool keepAlive = false;
+	// HTTP/1.1 with an Expect header whose value is 100-continue, compared without case. HTTP/1.0 ignores the expectation.
+	bool expectsContinue = false;
 };
 
 
@@ -362,6 +364,8 @@ private:
 			ReadConnectionTokens(value);
 		} else if (EqualsIgnoreCase(name, "Host")) {
 			hostSeen = true;
+		} else if (EqualsIgnoreCase(name, "Expect") && head.version == HttpVersion::Http11 && EqualsIgnoreCase(value, "100-continue")) {
+			head.expectsContinue = true;
 		}
 
 		return CaptureHeader(name, value);
