@@ -132,14 +132,17 @@ void TestLargestDeadline() {
 }
 
 
-// A clock of zero has no deadline: the parameters are refused with invalidParameter and no key is written.
+// A clock of zero has no deadline: the parameters are refused with invalidParameter and no key is written, and GetDeadlineMs()
+// returns 0 instead of dividing by the clock.
 void TestZeroClockIsRefused() {
 	IWDG_TypeDef regs{};
 	simKeyWrites.clear();
 	IwdgAdapterG4 iwdg(&regs, 0);
 
+	EXPECT_EQ(iwdg.GetDeadlineMs(), 0);
 	EXPECT(iwdg.SetParameters({}) == ResultStatus::invalidParameter);
 	EXPECT(simKeyWrites.empty());
+	EXPECT_EQ(iwdg.GetDeadlineMs(), 0);
 }
 
 
@@ -160,8 +163,26 @@ void TestParametersOnARunningWatchdogApplyAndReload() {
 }
 
 
-// The update flags never clear. Each flag read lets 1 ms of simulated time pass, so both waits end by their bound. Start() still
-// returns, and SetParameters() on the running watchdog reports timeout. The reload is the last key written in both cases.
+// The flags clear 100 ms after the write, which is slower than a 50 ms bound would allow. The bound of this port is the HAL's
+// default timeout of 6145 ms, so the wait is accepted: the flags clear after 100 reads, and the timing is applied.
+void TestSlowFlagsClearWithinTheVendorBound() {
+	IWDG_TypeDef regs{};
+	simKeyWrites.clear();
+	IwdgAdapterG4 iwdg(&regs, 32000);
+	iwdg.Start();
+
+	regs.SR = 1U;
+	simReadsUntilFlagsClear = 100;
+	EXPECT(iwdg.SetParameters({2000}) == ResultStatus::ok);
+	EXPECT_EQ(simReadsUntilFlagsClear, 0);
+	EXPECT_EQ(regs.PR, 2);
+	EXPECT_EQ(regs.RLR, 3999);
+}
+
+
+// The update flags never clear. Each flag read lets 1 ms of simulated time pass, so each wait ends after exactly its bound of
+// 6145 ms: Start() runs two waits, 12290 ms in all, and returns. SetParameters() on the running watchdog reports timeout, and the
+// timing and the reload are written anyway. The reload is the last key written in both cases.
 void TestFlagsThatNeverClear() {
 	IWDG_TypeDef regs{};
 	simKeyWrites.clear();
@@ -170,12 +191,14 @@ void TestFlagsThatNeverClear() {
 
 	uint64 startMs = System::GetMs();
 	iwdg.Start();
-	EXPECT(System::GetMs() - startMs >= 50);
+	EXPECT_EQ(System::GetMs() - startMs, 12290);
 	ExpectKeys({SimKeyStart, SimKeyEnableAccess, SimKeyReload}, __LINE__);
 
 	simKeyWrites.clear();
 	EXPECT(iwdg.SetParameters({2000}) == ResultStatus::timeout);
 	ExpectKeys({SimKeyEnableAccess, SimKeyReload}, __LINE__);
+	EXPECT_EQ(regs.PR, 2);
+	EXPECT_EQ(regs.RLR, 3999);
 }
 
 
@@ -232,6 +255,7 @@ int main() {
 	TestZeroClockIsRefused();
 	TestParametersOnARunningWatchdogApplyAndReload();
 	TestDeinitializationIsNotSupportedAndChangesNothing();
+	TestSlowFlagsClearWithinTheVendorBound();
 	TestFlagsThatNeverClear();
 
 	if (failureCount != 0) {

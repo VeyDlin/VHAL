@@ -53,9 +53,21 @@ inline void LL_IWDG_SetReloadCounter(IWDG_TypeDef *iwdg, uint32 reload) {
 }
 
 
+// The number of flag reads after which the update flags clear. Zero keeps the flags as the test set them. The read that counts it down
+// to zero clears SR, so a test can make a slow LSI visible: the flags clear after that many milliseconds of simulated time.
+inline uint32 simReadsUntilFlagsClear = 0;
+
+
 // The flags are PVU, RVU and WVU as the vendor reads them (stm32g4xx_ll_iwdg.h:311-313). Each read lets 1 ms of simulated time pass,
 // so a wait on a flag that stays set ends by its timeout.
 inline uint32 LL_IWDG_IsReady(IWDG_TypeDef *iwdg) {
 	SimStepTick();
+	if (simReadsUntilFlagsClear > 0) {
+		simReadsUntilFlagsClear--;
+		if (simReadsUntilFlagsClear == 0) {
+			iwdg->SR = 0U;
+		}
+	}
+
 	return (iwdg->SR & 0x00000007U) == 0U ? 1U : 0U;
 }

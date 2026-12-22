@@ -15,12 +15,14 @@ using AIwdg = class IwdgAdapterG0;
 // A refused call writes no register and no key.
 // Before Start() the object writes no register: SetParameters() only sets the deadline that Start() will apply. A watchdog that was
 // started by the option bytes is not known to the object until Start() is called.
-// Start() writes the start key first, then the write-access key, the prescaler and the reload value, waits for the update flags and
-// reloads the counter. The order is ST's HAL_IWDG_Init (Src/stm32g0xx_hal_iwdg.c of the STM32G0 HAL, lines 187-224, in the ST
-// stm32g0xx-hal-driver repository). On a running watchdog SetParameters() writes the new timing in the same way and then reloads the
-// counter, so the new deadline runs from that call.
-// Each wait for the update flags is bounded. A flag that stays set after the bound is reported as timeout by SetParameters(). Start()
-// has no result to report, so it does not show such a flag; it writes the timing and reloads the counter in both cases.
+// Start() writes the start key first, then waits for the update flags, writes the write-access key, the prescaler and the reload value,
+// waits for the update flags again and reloads the counter. The writes follow ST's HAL_IWDG_Init: the start key, the write-access key,
+// PR and RLR, then the wait (Src/stm32g0xx_hal_iwdg.c, lines 187 to 224 of the local copy in the ST stm32g0xx-hal-driver repository,
+// https://github.com/STMicroelectronics/stm32g0xx-hal-driver/blob/master/Src/stm32g0xx_hal_iwdg.c). The HAL waits only after the
+// writes; the wait before them is added by this port. On a running watchdog SetParameters() writes the new timing in the same way and
+// then reloads the counter, so the new deadline runs from that call.
+// Each wait for the update flags is bounded by 50 ms. A flag that stays set after the bound is reported as timeout by SetParameters().
+// Start() has no result to report, so it does not show such a flag; it writes the timing and reloads the counter in both cases.
 // Deinitialization() returns notSupported: the watchdog cannot be stopped once it runs.
 class IwdgAdapterG0: public IwdgAdapter<IWDG_TypeDef> {
 private:
@@ -62,7 +64,12 @@ public:
 
 
 	// The timeout is rounded up to whole milliseconds so that it is never below the minimum that SetParameters() was given.
+	// A clock of zero has no timeout, so the call returns 0.
 	virtual inline uint32 GetDeadlineMs() const override {
+		if(inputBusClockHz == 0) {
+			return 0U;
+		}
+
 		uint64 ticks = (static_cast<uint64>(baseDivider) << prescaler) * (reloadCounter + 1);
 		return static_cast<uint32>((ticks * 1000 + inputBusClockHz - 1) / inputBusClockHz);
 	}
@@ -136,13 +143,17 @@ private:
 	// updateTimeoutMs. The writes and the reload run in every case, so a flag that does not clear does not leave the counter unreloaded.
 	// Returns true when both waits saw the flags clear.
 	bool ApplyTiming() {
-		bool clearedBefore = WaitFor([this]() -> bool { return LL_IWDG_IsReady(iwdgHandle) == 1U; }, updateTimeoutMs);
+		bool clearedBefore = WaitFor([this]() -> bool {
+			return LL_IWDG_IsReady(iwdgHandle) == 1U;
+		}, updateTimeoutMs);
 
 		LL_IWDG_EnableWriteAccess(iwdgHandle);
 		LL_IWDG_SetPrescaler(iwdgHandle, prescaler);
 		LL_IWDG_SetReloadCounter(iwdgHandle, reloadCounter);
 
-		bool clearedAfter = WaitFor([this]() -> bool { return LL_IWDG_IsReady(iwdgHandle) == 1U; }, updateTimeoutMs);
+		bool clearedAfter = WaitFor([this]() -> bool {
+			return LL_IWDG_IsReady(iwdgHandle) == 1U;
+		}, updateTimeoutMs);
 
 		LL_IWDG_ReloadCounter(iwdgHandle);
 		return clearedBefore && clearedAfter;
