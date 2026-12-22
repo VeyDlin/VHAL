@@ -45,17 +45,17 @@ void CountComplete() {
 }
 
 
-// The timing of a WS2812B-like part at 20 MHz: zero 350 ns high and 950 ns low, one 700 ns high and 600 ns low, reset 300 us.
+// A timing at 20 MHz: zero 350 ns high and 950 ns low, one 700 ns high and 600 ns low, and a reset of 300 us.
 RmtAdapter::Parameters MakeParameters() {
-	RmtAdapter::Parameters params;
-	params.pin = 4;
-	params.resolutionHz = 20000000U;
-	params.timing.zero.highNanoseconds = 350U;
-	params.timing.zero.lowNanoseconds = 950U;
-	params.timing.one.highNanoseconds = 700U;
-	params.timing.one.lowNanoseconds = 600U;
-	params.timing.resetMicroseconds = 300U;
-	return params;
+	RmtAdapter::Parameters parameters;
+	parameters.pin = 4;
+	parameters.resolutionHz = 20000000U;
+	parameters.timing.zero.highNanoseconds = 350U;
+	parameters.timing.zero.lowNanoseconds = 950U;
+	parameters.timing.one.highNanoseconds = 700U;
+	parameters.timing.one.lowNanoseconds = 600U;
+	parameters.timing.resetMicroseconds = 300U;
+	return parameters;
 }
 
 
@@ -105,10 +105,10 @@ int IndexOfCall(const std::string& name) {
 
 
 // A parameter set the adapter must refuse before any call of the driver.
-void ExpectRefused(const RmtAdapter::Parameters& params, ResultStatus expected) {
+void ExpectRefused(const RmtAdapter::Parameters& parameters, ResultStatus expected) {
 	ResetDriver();
 	RmtAdapterESP adapter;
-	RMT_TRUE(adapter.SetParameters(params) == expected);
+	RMT_TRUE(adapter.SetParameters(parameters) == expected);
 	RMT_TRUE(rmtStubRegistry.calls.empty());
 }
 
@@ -152,13 +152,13 @@ void TestTicksOfTheTiming() {
 // A duration is rounded to the nearest tick, not cut: 374 ns is 7.48 ticks and gives 7, 376 ns is 7.52 ticks and gives 8.
 void TestDurationsRoundToNearest() {
 	ResetDriver();
-	RmtAdapter::Parameters params = MakeParameters();
-	params.timing.zero.highNanoseconds = 374U;
-	params.timing.zero.lowNanoseconds = 376U;
-	params.timing.one.highNanoseconds = 730U;
-	params.timing.one.lowNanoseconds = 600U;
+	RmtAdapter::Parameters parameters = MakeParameters();
+	parameters.timing.zero.highNanoseconds = 374U;
+	parameters.timing.zero.lowNanoseconds = 376U;
+	parameters.timing.one.highNanoseconds = 730U;
+	parameters.timing.one.lowNanoseconds = 600U;
 	RmtAdapterESP adapter;
-	RMT_TRUE(adapter.SetParameters(params) == ResultStatus::ok);
+	RMT_TRUE(adapter.SetParameters(parameters) == ResultStatus::ok);
 
 	RmtEncoderRecord bytes = LastEncoder(1);
 	RMT_TRUE(bytes.bit0.duration0 == 7);
@@ -168,62 +168,62 @@ void TestDurationsRoundToNearest() {
 
 
 void TestRefusedParameters() {
-	RmtAdapter::Parameters params = MakeParameters();
-	params.pin = -1;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	RmtAdapter::Parameters parameters = MakeParameters();
+	parameters.pin = -1;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
-	params = MakeParameters();
-	params.timing.zero.highNanoseconds = 0U;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	parameters = MakeParameters();
+	parameters.timing.zero.highNanoseconds = 0U;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
 	// 20 ns is 0.4 ticks at 20 MHz, which rounds to zero.
-	params = MakeParameters();
-	params.timing.zero.lowNanoseconds = 20U;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	parameters = MakeParameters();
+	parameters.timing.zero.lowNanoseconds = 20U;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
 	// 1638400 ns is 32768 ticks, one above the 15-bit limit.
-	params = MakeParameters();
-	params.timing.one.highNanoseconds = 1638400U;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	parameters = MakeParameters();
+	parameters.timing.one.highNanoseconds = 1638400U;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
 	// 3277 us is 65540 ticks, above two halves of 32767.
-	params = MakeParameters();
-	params.timing.resetMicroseconds = 3277U;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	parameters = MakeParameters();
+	parameters.timing.resetMicroseconds = 3277U;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
-	params = MakeParameters();
-	params.memorySymbols = 63U;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	parameters = MakeParameters();
+	parameters.memorySymbols = 63U;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
-	params = MakeParameters();
-	params.memorySymbols = 62U;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	parameters = MakeParameters();
+	parameters.memorySymbols = 62U;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
 	// At 100 kHz a 10 us bit half is one tick, but a 1 us reset is 0.1 ticks, which rounds to zero.
-	params = MakeParameters();
-	params.resolutionHz = 100000U;
-	params.timing.zero.highNanoseconds = 10000U;
-	params.timing.zero.lowNanoseconds = 10000U;
-	params.timing.one.highNanoseconds = 10000U;
-	params.timing.one.lowNanoseconds = 10000U;
-	params.timing.resetMicroseconds = 1U;
-	ExpectRefused(params, ResultStatus::invalidParameter);
+	parameters = MakeParameters();
+	parameters.resolutionHz = 100000U;
+	parameters.timing.zero.highNanoseconds = 10000U;
+	parameters.timing.zero.lowNanoseconds = 10000U;
+	parameters.timing.one.highNanoseconds = 10000U;
+	parameters.timing.one.lowNanoseconds = 10000U;
+	parameters.timing.resetMicroseconds = 1U;
+	ExpectRefused(parameters, ResultStatus::invalidParameter);
 
 	// The largest accepted values: 32767 ticks for a bit half and 65520 ticks for the reset, with 64 symbols.
 	ResetDriver();
-	params = MakeParameters();
-	params.timing.one.highNanoseconds = 1638350U;
-	params.timing.resetMicroseconds = 3276U;
+	parameters = MakeParameters();
+	parameters.timing.one.highNanoseconds = 1638350U;
+	parameters.timing.resetMicroseconds = 3276U;
 	RmtAdapterESP adapter;
-	RMT_TRUE(adapter.SetParameters(params) == ResultStatus::ok);
+	RMT_TRUE(adapter.SetParameters(parameters) == ResultStatus::ok);
 	RMT_TRUE(LastEncoder(1).bit1.duration0 == 32767);
 }
 
 
 void TestDmaOnAChipWithoutIt() {
-	RmtAdapter::Parameters params = MakeParameters();
-	params.useDma = true;
-	ExpectRefused(params, ResultStatus::notSupported);
+	RmtAdapter::Parameters parameters = MakeParameters();
+	parameters.useDma = true;
+	ExpectRefused(parameters, ResultStatus::notSupported);
 }
 
 
@@ -287,16 +287,24 @@ void TestTransmitWhileBusy() {
 	RMT_TRUE(adapter.Transmit(frame, 1) == ResultStatus::busy);
 	RMT_TRUE(rmtStubRegistry.transmits.size() == queued);
 	RMT_TRUE(rmtStubRegistry.inFlight.size() == 2U);
+
+	// A new parameter set is refused while the frame runs, and the old channel and its encoders are kept.
+	ClearCalls();
+	RMT_TRUE(adapter.SetParameters(MakeParameters()) == ResultStatus::busy);
+	RMT_TRUE(rmtStubRegistry.calls.empty());
+	RMT_TRUE(rmtStubRegistry.liveHandles == 3);
+	RMT_TRUE(rmtStubRegistry.inFlight.size() == 2U);
+	RMT_TRUE(adapter.IsBusy());
 }
 
 
 void TestWithoutAResetTime() {
 	ResetDriver();
-	RmtAdapter::Parameters params = MakeParameters();
-	params.timing.resetMicroseconds = 0U;
+	RmtAdapter::Parameters parameters = MakeParameters();
+	parameters.timing.resetMicroseconds = 0U;
 	RmtAdapterESP adapter;
 	adapter.SetOnComplete(CountComplete);
-	RMT_TRUE(adapter.SetParameters(params) == ResultStatus::ok);
+	RMT_TRUE(adapter.SetParameters(parameters) == ResultStatus::ok);
 	RMT_TRUE(CountEncoders(2) == 0);
 
 	const uint8 frame[1] = {0x80U};
@@ -354,6 +362,7 @@ void TestFailureFreesEverything() {
 }
 
 
+// An interrupt during the disable ends the frame. The done callback is already cleared, so the handler does not run.
 void TestDeinitializationDuringAFrame() {
 	ResetDriver();
 	RmtAdapterESP adapter;
@@ -364,11 +373,13 @@ void TestDeinitializationDuringAFrame() {
 	RMT_TRUE(adapter.Transmit(frame, 1) == ResultStatus::ok);
 	ClearCalls();
 
+	rmtStubRegistry.doneInterruptOnDisable = true;
 	RMT_TRUE(adapter.Deinitialization() == ResultStatus::ok);
 	RMT_TRUE(rmtStubRegistry.liveHandles == 0);
 	RMT_TRUE(!adapter.IsBusy());
 	RMT_TRUE(IndexOfCall("rmt_tx_register_event_callbacks") < IndexOfCall("rmt_disable"));
 	RMT_TRUE(IndexOfCall("rmt_disable") < IndexOfCall("rmt_del_channel"));
+	RMT_TRUE(IndexOfCall("rmt_del_channel") < IndexOfCall("rmt_del_encoder"));
 
 	RMT_TRUE(!RmtStubFinishTransaction());
 	RMT_TRUE(completeCount == 0);
@@ -435,6 +446,63 @@ void TestSecondQueueFailureEndsTheFrame() {
 }
 
 
+// The bytes end inside the failing call of the reset: onComplete runs inside Transmit(), once, and the frame is not busy when it returns.
+void TestSecondQueueFailureEndsInsideTransmit() {
+	ResetDriver();
+	RmtAdapterESP adapter;
+	adapter.SetOnComplete(CountComplete);
+	RMT_TRUE(adapter.SetParameters(MakeParameters()) == ResultStatus::ok);
+	rmtStubRegistry.failTransmitNumber = 2;
+	rmtStubRegistry.endQueuedOnFailure = true;
+
+	const uint8 frame[1] = {0x80U};
+	RMT_TRUE(adapter.Transmit(frame, 1) == ResultStatus::error);
+	RMT_TRUE(!adapter.IsBusy());
+	RMT_TRUE(completeCount == 1);
+	RMT_TRUE(rmtStubRegistry.inFlight.empty());
+}
+
+
+// The driver refuses a channel config that the adapter never sends. The stand-in refuses the same values, so the checks of CheckParameters
+// stay tested against a driver that refuses them.
+void TestChannelConfigRefusedByTheDriver() {
+	ResetDriver();
+	rmt_tx_channel_config_t config = {};
+	config.gpio_num = static_cast<gpio_num_t>(4);
+	config.resolution_hz = 20000000U;
+	config.mem_block_symbols = 64U;
+	config.trans_queue_depth = 2U;
+
+	rmt_channel_handle_t channel = nullptr;
+	config.mem_block_symbols = 0U;
+	RMT_TRUE(rmt_new_tx_channel(&config, &channel) == ESP_ERR_INVALID_ARG);
+	RMT_TRUE(channel == nullptr);
+	config.mem_block_symbols = 63U;
+	RMT_TRUE(rmt_new_tx_channel(&config, &channel) == ESP_ERR_INVALID_ARG);
+	config.mem_block_symbols = 62U;
+	RMT_TRUE(rmt_new_tx_channel(&config, &channel) == ESP_ERR_INVALID_ARG);
+	config.mem_block_symbols = 64U;
+
+	config.resolution_hz = 0U;
+	RMT_TRUE(rmt_new_tx_channel(&config, &channel) == ESP_ERR_INVALID_ARG);
+	config.resolution_hz = 20000000U;
+
+	config.trans_queue_depth = 0U;
+	RMT_TRUE(rmt_new_tx_channel(&config, &channel) == ESP_ERR_INVALID_ARG);
+	config.trans_queue_depth = 2U;
+
+	config.gpio_num = static_cast<gpio_num_t>(-1);
+	RMT_TRUE(rmt_new_tx_channel(&config, &channel) == ESP_ERR_INVALID_ARG);
+	RMT_TRUE(rmtStubRegistry.liveHandles == 0);
+
+	config.gpio_num = static_cast<gpio_num_t>(4);
+	RMT_TRUE(rmt_new_tx_channel(&config, &channel) == ESP_OK);
+	RMT_TRUE(rmtStubRegistry.liveHandles == 1);
+	RMT_TRUE(rmt_del_channel(channel) == ESP_OK);
+	RMT_TRUE(rmtStubRegistry.liveHandles == 0);
+}
+
+
 void TestDestructorFreesWhenInitialized() {
 	ResetDriver();
 	{
@@ -465,6 +533,8 @@ int main() {
 	TestCallsBeforeParameters();
 	TestTransmitRefusesEmptyData();
 	TestSecondQueueFailureEndsTheFrame();
+	TestSecondQueueFailureEndsInsideTransmit();
+	TestChannelConfigRefusedByTheDriver();
 	TestDestructorFreesWhenInitialized();
 
 	if (failureCount != 0) {

@@ -2,8 +2,11 @@
 // Desktop stand-in for the ESP-IDF RMT TX API (driver/rmt_tx.h, ESP-IDF v5.5.2) that RmtAdapterESP.h calls: the channel config
 // (rmt_tx.h:32-51), the transmit config (rmt_tx.h:56-62), the callback group (rmt_tx.h:20-27), and rmt_new_tx_channel(),
 // rmt_transmit() and rmt_tx_register_event_callbacks(). The channel is modelled the way the driver checks it: a transmit needs
-// the channel enabled, and a transmit into a full queue fails when queue_nonblocking is set. The stand-in does not start the
-// transmission: the test ends it with RmtStubFinishTransaction() (rmt_common.h).
+// the channel enabled, and a transmit into a full queue fails with ESP_ERR_INVALID_STATE. The stand-in does not block, so queue_nonblocking
+// is recorded and has no other effect. The stand-in does not start the transmission: the test ends it with RmtStubFinishTransaction()
+// (rmt_common.h). The channel config is refused as the driver refuses it (rmt_tx.c:242-244): a zero resolution or queue depth, a pin
+// below zero (the stand-in cannot check the pin against the chip's output pins), and mem_block_symbols that is odd or below
+// SOC_RMT_MEM_WORDS_PER_CHANNEL.
 #include "driver/rmt_common.h"
 #include "driver/rmt_encoder.h"
 
@@ -48,6 +51,12 @@ inline esp_err_t rmt_new_tx_channel(const rmt_tx_channel_config_t *config, rmt_c
 	if (config == nullptr || ret_chan == nullptr) {
 		return ESP_ERR_INVALID_ARG;
 	}
+	if (config->resolution_hz == 0U || config->trans_queue_depth == 0U || config->gpio_num < 0) {
+		return ESP_ERR_INVALID_ARG;
+	}
+	if (config->mem_block_symbols % 2U != 0U || config->mem_block_symbols < static_cast<size_t>(SOC_RMT_MEM_WORDS_PER_CHANNEL)) {
+		return ESP_ERR_INVALID_ARG;
+	}
 	if (rmtStubRegistry.channelsAvailable == 0) {
 		return ESP_ERR_NOT_FOUND;
 	}
@@ -90,6 +99,9 @@ inline esp_err_t rmt_transmit(rmt_channel_handle_t channel, rmt_encoder_handle_t
 	rmtStubRegistry.transmitCount++;
 	bool failsOnce = rmtStubRegistry.transmitCount == rmtStubRegistry.failTransmitNumber;
 	if (RmtStubTakeFailure("rmt_transmit") || failsOnce) {
+		if (failsOnce && rmtStubRegistry.endQueuedOnFailure) {
+			RmtStubFinishTransaction();
+		}
 		return ESP_FAIL;
 	}
 	if (channel == nullptr || encoder == nullptr || payload == nullptr || config == nullptr) {

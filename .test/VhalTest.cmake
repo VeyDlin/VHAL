@@ -240,7 +240,7 @@ endfunction()
 # Windows long paths enabled. A generated path must therefore stay under 260 characters, and a work folder must not carry the
 # arguments: a wiki page path among them would nest one folder per path part. The test name keeps the arguments.
 function(vhal_check script)
-  cmake_parse_arguments(PARSE_ARGV 1 vhalArg "" "" "ARGS")
+  cmake_parse_arguments(PARSE_ARGV 1 vhalArg "" "" "ARGS;INCLUDES")
 
   cmake_path(ABSOLUTE_PATH script BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE scriptPath)
   get_filename_component(stem "${scriptPath}" NAME_WE)
@@ -268,6 +268,7 @@ function(vhal_check script)
       "-DVHAL_ARM_NM=${VHAL_ARM_NM}"
       "-DVHAL_ROOT=${VHAL_ROOT}"
       "-DVHAL_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/check-${stem}-${checkCount}"
+      "-DVHAL_EXTRA_INCLUDES=${vhalArg_INCLUDES}"
       -P "${scriptPath}" --
       ${vhalArg_ARGS})
   set_tests_properties("${testName}" PROPERTIES LABELS "${VHAL_MODULE_LABEL};check" SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")

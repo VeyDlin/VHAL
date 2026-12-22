@@ -15,6 +15,10 @@ using ARmt = class RmtAdapterESP;
 // The done callback runs in the interrupt of the driver (rmt_tx.h:20-27). It does not allocate and calls the handler only when the frame has
 // ended. The callback is registered with the adapter as its context, so the adapter must outlive the channel: the destructor and
 // Deinitialization() unregister it before the channel is deleted.
+//
+// The port does not support CONFIG_RMT_TX_ISR_CACHE_SAFE. With that option the driver refuses a done callback that is not in IRAM and an
+// adapter context outside internal RAM (rmt_tx.c:513, 516), and a payload outside internal RAM (rmt_tx.c:534). The port returns
+// invalidParameter for these, because the driver reports them as ESP_ERR_INVALID_ARG.
 class RmtAdapterESP : public RmtAdapter {
 private:
 	static constexpr uint32 maxDurationTicks = 32767U;
@@ -35,8 +39,12 @@ private:
 public:
 	RmtAdapterESP() = default;
 
+	RmtAdapterESP(const RmtAdapterESP&) = delete;
+	RmtAdapterESP& operator=(const RmtAdapterESP&) = delete;
+
+	// Releases the handles still allocated, including the ones a failed Deinitialization() kept.
 	~RmtAdapterESP() {
-		if (peripheryState == PeripheryState::initialized) {
+		if (channel != nullptr || bytesEncoder != nullptr || resetEncoder != nullptr) {
 			Deinitialization();
 		}
 	}
@@ -136,21 +144,23 @@ public:
 	}
 
 
-	// Clears the done callback, so no interrupt of this channel runs the handler after this call. Then it disables the channel, deletes the
-	// encoders and deletes the channel. It does not wait for a frame that runs: the frame is cut. A failing step returns error with the
-	// handles it did not free, so a second call finishes the release.
+	// Clears the done callback, so an interrupt that starts after this clear does not run the handler. Then it disables the channel, deletes
+	// the channel and deletes the encoders. A frame that runs is cut, but on the classic ESP32 the driver's disable busy-waits until the
+	// running symbol ends (rmt_tx.c:828-840), so this call can last as long as the peripheral takes to report the end. An interrupt that was
+	// already running may call onComplete once after this call returns. A failing step returns error and leaves the adapter deinitialized:
+	// the handles it did not free are kept, and a second call or the destructor frees them.
 	ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
+		peripheryState = PeripheryState::deinitialized;
 		status = ReleaseChannel();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		peripheryState = PeripheryState::deinitialized;
 		return AfterDeinitialization();
 	}
 
@@ -170,7 +180,10 @@ protected:
 			status = EnableChannel();
 		}
 		if (status != ResultStatus::ok) {
-			ReleaseChannel();
+			ResultStatus releaseStatus = ReleaseChannel();
+			if (releaseStatus != ResultStatus::ok) {
+				return releaseStatus;
+			}
 			return status;
 		}
 
@@ -340,14 +353,24 @@ private:
 	}
 
 
-	// Frees the channel and its encoders, in the order the driver needs: the callback is cleared and the frame count is zeroed, then the
-	// channel is disabled, the encoders are deleted, and the channel is deleted. Each handle is cleared when it is freed, so a retry frees the rest.
+	// Frees the channel and then the encoders. Each handle is cleared when it is freed, so a retry frees the rest.
 	ResultStatus ReleaseChannel() {
+		ResultStatus status = ReleaseDriverChannel();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return ReleaseEncoders();
+	}
+
+
+	// The done callback is cleared, the channel is disabled, the frame count is zeroed and the channel is deleted. The count is zeroed after
+	// the disable, so IsBusy() reads true while the driver still reads the caller's bytes.
+	ResultStatus ReleaseDriverChannel() {
 		if (channel == nullptr) {
 			return ResultStatus::ok;
 		}
 
-		ClearPending();
 		rmt_tx_event_callbacks_t noCallbacks = {};
 		if (rmt_tx_register_event_callbacks(channel, &noCallbacks, nullptr) != ESP_OK) {
 			return ResultStatus::error;
@@ -360,6 +383,16 @@ private:
 			channelEnabled = false;
 		}
 
+		ClearPending();
+		if (rmt_del_channel(channel) != ESP_OK) {
+			return ResultStatus::error;
+		}
+		channel = nullptr;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus ReleaseEncoders() {
 		if (resetEncoder != nullptr) {
 			if (rmt_del_encoder(resetEncoder) != ESP_OK) {
 				return ResultStatus::error;
@@ -374,10 +407,6 @@ private:
 			bytesEncoder = nullptr;
 		}
 
-		if (rmt_del_channel(channel) != ESP_OK) {
-			return ResultStatus::error;
-		}
-		channel = nullptr;
 		return ResultStatus::ok;
 	}
 

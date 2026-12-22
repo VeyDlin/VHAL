@@ -116,6 +116,11 @@ struct RmtStubRegistry {
 	const char *failCall = "";
 	int transmitCount = 0;
 	int failTransmitNumber = 0;
+	// When set, rmt_transmit() that fails by failTransmitNumber first ends the oldest queued transaction, as an interrupt would.
+	bool endQueuedOnFailure = false;
+	// When set, the next rmt_disable() plays an interrupt that ends every queued transaction: the done callback runs once for each, before
+	// the channel is disabled. The entries stay in inFlight until rmt_del_channel() drops them.
+	bool doneInterruptOnDisable = false;
 };
 
 
@@ -181,6 +186,14 @@ inline esp_err_t rmt_disable(rmt_channel_handle_t channel) {
 	}
 
 	channel->enabled = false;
+	if (rmtStubRegistry.doneInterruptOnDisable) {
+		rmtStubRegistry.doneInterruptOnDisable = false;
+		while (channel->onTransDone != nullptr && channel->transactionsInFlight > 0) {
+			channel->transactionsInFlight--;
+			rmt_tx_done_event_data_t eventData = {};
+			channel->onTransDone(channel, &eventData, channel->userData);
+		}
+	}
 	return ESP_OK;
 }
 
@@ -199,7 +212,7 @@ inline esp_err_t rmt_del_channel(rmt_channel_handle_t channel) {
 
 	rmtStubRegistry.liveHandles--;
 	rmtStubRegistry.channelsAvailable++;
-	for (auto it = rmtStubRegistry.inFlight.begin(); it != rmtStubRegistry.inFlight.end();) {
+	for (std::vector<rmt_channel_handle_t>::iterator it = rmtStubRegistry.inFlight.begin(); it != rmtStubRegistry.inFlight.end();) {
 		if (*it == channel) {
 			it = rmtStubRegistry.inFlight.erase(it);
 		} else {
