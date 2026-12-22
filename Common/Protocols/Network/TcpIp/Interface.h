@@ -18,7 +18,8 @@
 //   address conflict (RFC 5227 section 2.4): it is counted in arpAddressConflicts and neither learned nor answered. The sender MAC is not
 //   required to equal the Ethernet source MAC, since proxy ARP and bridges may differ, and RFC 826 does not require it.
 // - IPv4 (RFC 791, RFC 1122 section 3.2.1.3): a datagram whose source is a broadcast, 0.0.0.0, multicast, class E or loopback is dropped and
-//   counted in framesBadSource, before any protocol sees it. A datagram is then accepted for our address, for the limited broadcast 255.255.255.255,
+//   counted in framesBadSource, before any protocol sees it. The one exception is the DHCP server's datagram from 0.0.0.0, with DhcpServer()
+//   (IsServerClientDatagram). A datagram is then accepted for our address, for the limited broadcast 255.255.255.255,
 //   and for the directed broadcast of our subnet. A fragment, a datagram with MF set or a non-zero offset (RFC 791 section 3.2), is dropped and counted.
 //   The datagram then goes to the one dispatch point, DispatchIpv4, by its protocol. ICMP is handled; UDP, TCP and every other protocol are
 //   counted as unsupported and not answered, unless the builder has Udp(). With Udp() a UDP datagram goes to the socket on its port, or is
@@ -87,6 +88,11 @@ template <typename ClientInterface>
 class DhcpClient;
 
 
+// The DHCP server (DhcpServer.h). It is a friend of the interface, for the hooks that DhcpServer() builds (MarkDhcpServer and SendToMac).
+template <typename ServerInterface, std::size_t Leases>
+class DhcpServer;
+
+
 // The counts of the interface, each of them an event counted once. A frame is counted in framesReceived when it is taken, and then in
 // exactly one of the drops, or in the counter of what it did.
 struct InterfaceStatistics {
@@ -125,11 +131,15 @@ public:
 	static constexpr bool multicastEnabled = build().GetSettings().multicastGroups > 0U;
 	static constexpr bool statisticsEnabled = BuilderType::statisticsEnabled;
 	static constexpr bool dhcpEnabled = build().GetSettings().dhcpEnabled;
+	static constexpr bool dhcpServerEnabled = build().GetSettings().dhcpServerEnabled;
 
 
 private:
 	template <typename ClientInterface>
 	friend class DhcpClient;
+
+	template <typename ServerInterface, std::size_t Leases>
+	friend class DhcpServer;
 
 	// The time between two ARP requests of one resolution, and the number of requests sent before the packets are dropped (RFC 826).
 	static constexpr uint32 arpRetryIntervalMs = 1000U;
@@ -155,7 +165,7 @@ private:
 	static constexpr std::size_t multicastGroupCount = settings.multicastGroups;
 	static constexpr uint32 icmpErrorIntervalMs = settings.icmpErrorIntervalMs;
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
-	using UdpTableType = std::conditional_t<udpEnabled, UdpSocketTable<udpSocketCount, udpReceiveBytes, multicastGroupCount, dhcpEnabled>, NoUdpSocketTable>;
+	using UdpTableType = std::conditional_t<udpEnabled, UdpSocketTable<udpSocketCount, udpReceiveBytes, multicastGroupCount, dhcpEnabled, dhcpServerEnabled>, NoUdpSocketTable>;
 	using UdpStatisticsType = std::conditional_t<udpStatisticsBuilt, UdpStatistics, NoUdpStatistics>;
 
 
@@ -457,6 +467,51 @@ protected:
 	}
 
 
+private:
+	// The DHCP server's hooks, built with DhcpServer() and used by the server only (a friend, declared above). MarkDhcpServer lets the socket take a
+	// datagram from 0.0.0.0 to the limited broadcast on its port (IsServerClientDatagram). SendToMac sends one datagram from the socket's port to the
+	// MAC address that the server gives, at once, with no ARP and no pending slot, and it adds no cache entry (SendIpv4ToMac). Its source is the
+	// interface's address, which the server sends from (RFC 2131 section 4.1).
+	ResultStatus MarkDhcpServer(UdpSocket socket) requires (udpEnabled && dhcpServerEnabled) {
+		typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		open->dhcpServer.server = true;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus SendToMac(UdpSocket socket, const MacAddress& destinationMac, Endpoint to, std::span<const uint8> data) requires (udpEnabled && dhcpServerEnabled) {
+		const typename UdpTableType::Socket* open = udp.Resolve(socket);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		ResultStatus checked = CheckIpv4Payload(UdpPacket::headerSize + data.size());
+		if (checked != ResultStatus::ok) {
+			return checked;
+		}
+
+		std::span<uint8> area = IpPayloadArea();
+		if (!data.empty()) {
+			CopyBytes(area.data() + UdpPacket::headerSize, data.data(), data.size());
+		}
+
+		UdpPacket packet;
+		packet.sourcePort = open->localPort;
+		packet.destinationPort = to.port;
+		Result<std::size_t> written = packet.EncodeHeader(address, to.address, area, data.size());
+		if (written.IsErr()) {
+			return written.Error();
+		}
+
+		return SendIpv4ToMac(destinationMac, to.address, Ipv4Packet::protocolUdp, written.Value());
+	}
+
+
+protected:
 	// Sends one IPv4 datagram to destination, with protocol and payload, by the routing of the send path. The payload is copied into the frame
 	// first, so it may be any span that is not inside frameBuffer. Returns ok when the frame was sent or queued for its ARP reply, or the status
 	// that refused it.
@@ -751,7 +806,7 @@ private:
 		}
 
 		const Ipv4Packet& datagram = decoded.Value();
-		if (IsBadSourceAddress(datagram.source)) {
+		if (IsBadSourceAddress(datagram.source) && !IsServerClientDatagram(datagram)) {
 			CountStatistic(&InterfaceStatistics::framesBadSource);
 			return;
 		}
@@ -801,8 +856,8 @@ private:
 	// True for a source address that no received datagram may carry (RFC 1122 section 3.2.1.3): the limited broadcast and the directed
 	// broadcast of our subnet, 0.0.0.0, multicast (224.0.0.0/4), class E (240.0.0.0/4) and loopback (127.0.0.0/8). A datagram that carries one
 	// is dropped before any protocol sees it, so a spoofed broadcast source cannot draw a reply from the whole subnet.
-	// 0.0.0.0 is refused on receive. RFC 1122 permits it only as a source during initialization (section 3.2.1.3 (a)), and a DHCP server sends
-	// from its own address (RFC 2131 section 4.1): the DHCP client's own sends carry 0.0.0.0, and no received datagram does.
+	// 0.0.0.0 is refused on receive, except for the one datagram of IsServerClientDatagram. RFC 1122 permits it only as a source during
+	// initialization (section 3.2.1.3 (a)), and a DHCP server sends from its own address (RFC 2131 section 4.1).
 	bool IsBadSourceAddress(Ipv4Address source) const {
 		if (source.IsZero() || IsBroadcastAddress(source)) {
 			return true;
@@ -810,6 +865,36 @@ private:
 
 		uint8 firstOctet = static_cast<uint8>(ToWord(source) >> 24U);
 		return firstOctet == 127U || (firstOctet & 0xF0U) == 0xE0U || (firstOctet & 0xF0U) == 0xF0U;
+	}
+
+
+	// True for a datagram from 0.0.0.0 to the limited broadcast, carried by UDP to the port of the socket that the DHCP server marked. A client
+	// that has no address sends its DHCPDISCOVER and DHCPREQUEST this way (RFC 2131 section 4.1), with the source 0.0.0.0, which RFC 1122 section
+	// 3.2.1.3 (a) allows during initialization. The port is read from the UDP header, before the UDP module sees the datagram, so a datagram that
+	// the marked socket does not take is counted in framesBadSource, as every other one. Built with DhcpServer() only.
+	bool IsServerClientDatagram(const Ipv4Packet& datagram) const {
+		if constexpr (udpEnabled && dhcpServerEnabled) {
+			if (!datagram.source.IsZero() || datagram.destination != limitedBroadcast || datagram.protocol != Ipv4Packet::protocolUdp) {
+				return false;
+			}
+
+			// A fragment has no UDP header to read the port from, so it is refused here and counted as a bad source.
+			if (datagram.IsFragment()) {
+				return false;
+			}
+
+			if (datagram.payload.size() < UdpPacket::headerSize) {
+				return false;
+			}
+
+			// The destination port is the UDP header's bytes 2 and 3 (RFC 768), in network order.
+			uint16 port = static_cast<uint16>((static_cast<uint16>(datagram.payload[2]) << 8U) | static_cast<uint16>(datagram.payload[3]));
+			std::size_t receiver = udp.FindReceiver(port, false, limitedBroadcast);
+			return receiver != UdpTableType::noSocket && udp.sockets[receiver].dhcpServer.server;
+		} else {
+			static_cast<void>(datagram);
+			return false;
+		}
 	}
 
 
