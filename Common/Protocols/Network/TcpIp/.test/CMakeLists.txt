@@ -29,7 +29,9 @@ vhal_declared(Test*.cpp
   TestDhcpLease.cpp
   TestDhcpServer.cpp
   TestDhcpServerLeases.cpp
-  TestDhcpClientWithServer.cpp)
+  TestDhcpClientWithServer.cpp
+  TestFaultLink.cpp
+  TestTapInterop.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -289,6 +291,24 @@ vhal_test(TestDhcpServerLeases.cpp
 # The DHCP client and server on the two ends of a simulated wire: the lease, the renewal at T1 and the release; a restart without authority that
 # loses the lease at expiry; and a restart with authority that renews it.
 vhal_test(TestDhcpClientWithServer.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The fault link around another EthernetLink: each fault fires alone at the rate of 1000 per thousand and is counted, the held frames follow the
+# next one or the next poll, and the same seed gives the same faults.
+vhal_test(TestFaultLink.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The kernel interop test: over the TAP device that VHAL_TAP names, the kernel's ping is answered, a UDP datagram goes each way up to 1472 bytes
+# and comes back byte for byte, and a closed UDP port gives ECONNREFUSED to the kernel. Without VHAL_TAP it prints VHAL_SKIP: and is skipped.
+vhal_test(TestTapInterop.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

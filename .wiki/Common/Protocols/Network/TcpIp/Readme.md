@@ -985,4 +985,6 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `TestInterfaceReplies` | An echo from a host outside the cache answered at once to its MAC, with no ARP and no pending slot, and the replies not displacing the queued sends |
 | `TestInterfaceArpSender` | Each ARP sender drop (group and broadcast MAC, the bad source classes, an address conflict, a probe) with no reply, no learning and one counter, and a valid request still answered and learned |
 | `TestHeaderEncoders` | The `EncodeHeader()` of Ethernet, IPv4, ICMP and UDP against the captured and hand-written vectors, byte-exact, and their refusals that write nothing |
+| `TestFaultLink` | Each fault of `FaultLink` fires alone at the rate of 1000 and is counted, in both directions: loss, duplicate, one flipped bit behind the header, the reorder that follows the next frame or the next poll, and the same seed giving the same faults |
+| `TestTapInterop` | Over a Linux TAP device named by `VHAL_TAP`: the kernel's ping answered three times, a UDP datagram each way up to 1472 bytes echoed byte for byte, and a closed UDP port refused with `ECONNREFUSED`. Without `VHAL_TAP` it is skipped |
 | `size` | The interface's text and RAM on a Cortex-M4 and a Cortex-M0+, without and with Statistics(), as its cost over a baseline with the same fake link |

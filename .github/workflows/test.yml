@@ -27,6 +27,17 @@ jobs:
         with:
           node-version: '24'
 
+      # The kernel interop test needs a TAP device that this user owns, with the kernel's address on it. The step fails when the runner has no
+      # /dev/net/tun, so a missing device is an error here and not a skipped test.
+      - name: Make the TAP device for the kernel interop test
+        shell: bash
+        run: |
+          test -c /dev/net/tun || { echo "::error::/dev/net/tun is missing on this runner"; exit 1; }
+          sudo ip tuntap add dev vhaltap0 mode tap user "$(id -un)"
+          sudo ip addr add 10.200.0.1/24 dev vhaltap0
+          sudo ip link set vhaltap0 up
+          echo "VHAL_TAP=vhaltap0" >> "$GITHUB_ENV"
+
       - name: Run the tests
         shell: bash
         env:
@@ -52,6 +63,16 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: '24'
+
+      # The same TAP device as the Linux job: see the comment there.
+      - name: Make the TAP device for the kernel interop test
+        shell: bash
+        run: |
+          test -c /dev/net/tun || { echo "::error::/dev/net/tun is missing on this runner"; exit 1; }
+          sudo ip tuntap add dev vhaltap0 mode tap user "$(id -un)"
+          sudo ip addr add 10.200.0.1/24 dev vhaltap0
+          sudo ip link set vhaltap0 up
+          echo "VHAL_TAP=vhaltap0" >> "$GITHUB_ENV"
 
       - name: Run the host tests with the sanitizers
         shell: bash
