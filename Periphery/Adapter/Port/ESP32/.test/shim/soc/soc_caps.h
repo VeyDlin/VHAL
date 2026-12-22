@@ -17,6 +17,13 @@
 #define SOC_ADC_RTC_MIN_BITWIDTH 12
 #define SOC_ADC_RTC_MAX_BITWIDTH 12
 
+// The RMT stand-in models the classic ESP32 (soc/esp32/include/soc/soc_caps.h, ESP-IDF v5.5.2): the RMT is supported (line 85), it has
+// eight TX candidates per group (line 280) and 64 words per channel (line 283). The classic chip has no DMA for the RMT, so
+// SOC_RMT_SUPPORT_DMA is not defined here, as it is not defined in that header.
+#define SOC_RMT_SUPPORTED 1
+#define SOC_RMT_TX_CANDIDATES_PER_GROUP 8
+#define SOC_RMT_MEM_WORDS_PER_CHANNEL 64
+
 // The DAC stand-in models the classic ESP32, which has a two-channel DAC (soc/esp32/include/soc/soc_caps.h, ESP-IDF v5.5.2).
 // The ESP32-S3 has no DAC, so these values are the only ones that differ from that chip.
 #define SOC_DAC_SUPPORTED 1

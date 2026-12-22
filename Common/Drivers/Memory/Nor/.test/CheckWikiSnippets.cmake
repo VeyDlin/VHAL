@@ -25,6 +25,12 @@ set(snippetCount 0)
 set(failures 0)
 set(pageNames "")
 
+# The include roots of a module that needs its own shim, given by INCLUDES of vhal_check(). Empty for the other modules.
+set(extraIncludeArgs "")
+foreach(extraRoot IN LISTS VHAL_EXTRA_INCLUDES)
+  list(APPEND extraIncludeArgs -I "${extraRoot}")
+endforeach()
+
 foreach(page IN LISTS pages)
   get_filename_component(pageName "${page}" NAME_WE)
   if(pageName IN_LIST pageNames)
@@ -79,6 +85,7 @@ foreach(page IN LISTS pages)
         -I "${VHAL_ROOT}/.test/shim"
         -I "${VHAL_ROOT}/Periphery"
         -I "${VHAL_ROOT}/Common"
+        ${extraIncludeArgs}
         "${snippet}"
       RESULT_VARIABLE compileResult
       ERROR_VARIABLE compileErr

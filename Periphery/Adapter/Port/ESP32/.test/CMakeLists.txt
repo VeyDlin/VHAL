@@ -11,3 +11,7 @@ vhal_test(GLOB Test*.cpp
     "${VHAL_ROOT}/Common"
   OPTIONS -O2 -pthread
   LIBS pthread)
+
+vhal_check(../../../../../Common/Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake
+  ARGS Periphery/Adapter/Port/ESP32/Adapter/RmtAdapter.md
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shim")

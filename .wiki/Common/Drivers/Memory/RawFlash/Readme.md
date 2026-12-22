@@ -30,11 +30,11 @@ An address is a `RawFlashAddress`: `unit` counts address units, and `offset` is 
 
 | Method | Does | Results |
 |--------|------|---------|
-| `Identify(identity)` | Reads the part's identity; this phase accepts named parts only and does not read SFDP | `notExist` when no part answers, `notRecognized` when it answers and is not the named part |
+| `Identify(identity)` | Reads the part's identity; this phase accepts named parts only and does not read SFDP. `PartitionFlashESP` returns the ID as read, with no named part | `notExist` when no part answers, `notRecognized` when it answers and is not the named part |
 | `Read(address, data)` | Reads `data.size()` bytes at a `RawFlashAddress` | `outOfRange` past the capacity |
 | `Read(address, data)` with a `uint32` byte address | The shared read of `IReadableMemory`. Checks the range against `GetCapacity()`, then reads at offset 0 | `noInit` before initialisation, `outOfRange` past the capacity |
 | `GetCapacity()` | The capacity as a 32-bit byte count | 0 before initialisation |
-| `Program(address, data)` | Starts a program inside one program unit | `invalidParameter` across a unit edge. Ends with `WaitReady` |
+| `Program(address, data)` | Starts a program inside one program unit | `invalidParameter` across a unit edge. Ends with `WaitReady`. `PartitionFlashESP` writes before it returns, and `WaitReady` is `ok` at once (see [PartitionFlash](../../../../Periphery/Adapter/Port/ESP32/Common/PartitionFlash.md)) |
 | `Erase(address)` | Starts the erase of one erase unit | `invalidParameter` unless the address starts the unit. Ends with `WaitReady` |
 | `EraseAll()` | Starts the erase of the whole part | `notSupported` where the part cannot do it |
 | `IsBusy()` | `true` while a program or erase this driver started runs | |
@@ -76,4 +76,5 @@ ResultStatus ReadFirstUnit(IRawFlash& flash, std::span<uint8> unit) {
 ## Who implements it
 
 - `SpiNor<AddressPolicy>` (see [SPI NOR Flash](../Nor/Readme.md)): the serial NOR driver.
+- `PartitionFlashESP` (see [PartitionFlash](../../../../Periphery/Adapter/Port/ESP32/Common/PartitionFlash.md)): a data partition of the ESP32 flash table, over ESP-IDF's `esp_partition`.
 - The block adapter (see [Raw Flash Block Device](../BlockDevice/RawFlash.md)) takes an `IRawFlash&` and is the consumer.

@@ -382,7 +382,7 @@ Category page: [Display](Display/Readme.md).
 | TLC5947 | planned |
 | TM1637 | planned |
 | TM1638 | planned |
-| WS2812B_SK6812 | planned |
+| [WS2812B_SK6812](Led/Readme.md) | done |
 
 ## Memory
 

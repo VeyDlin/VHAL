@@ -14,3 +14,11 @@
 	#define VHAL_ESP32_WIFI
 	#define VHAL_ESP32_SOCKET
 #endif
+
+#ifdef CONFIG_VHAL_DEMO_PARTITION_STORE
+	#define VHAL_ESP32_PARTITION
+#endif
+
+#ifdef CONFIG_VHAL_DEMO_LED_STRIP
+	#define VHAL_ESP32_RMT
+#endif

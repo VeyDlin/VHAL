@@ -46,6 +46,10 @@
 	#include <Adapter/Port/ESP32/Common/McpwmAdapterESP.h>
 #endif
 
+#ifdef VHAL_ESP32_RMT
+	#include <Adapter/Port/ESP32/Common/RmtAdapterESP.h>
+#endif
+
 #ifdef VHAL_ESP32_DSI
 	#include <Adapter/Port/ESP32/Common/DsiAdapterESP.h>
 #endif
@@ -78,4 +82,8 @@
 	#include <Adapter/Port/ESP32/Common/SocketAdapterESP.h>
 	#include <Adapter/Port/ESP32/Common/SocketListenerAdapterESP.h>
 	#include <Adapter/Port/ESP32/Common/DatagramAdapterESP.h>
+#endif
+
+#ifdef VHAL_ESP32_PARTITION
+	#include <Adapter/Port/ESP32/Common/PartitionFlashESP.h>
 #endif
