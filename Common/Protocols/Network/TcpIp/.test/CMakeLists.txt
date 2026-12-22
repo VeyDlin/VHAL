@@ -25,7 +25,8 @@ vhal_declared(Test*.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
   TestDhcpClient.cpp
-  TestDhcpLease.cpp)
+  TestDhcpLease.cpp
+  TestTcpSequence.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -42,6 +43,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DnsClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpMessage.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSequence.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -251,6 +253,14 @@ vhal_test(TestDhcpLease.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The comparisons of TCP sequence numbers modulo 2^32: Before, AtOrBefore and Later hold across the wrap from 0xFFFFFFFF to 0, and equal
+# numbers are not before each other.
+vhal_test(TestTcpSequence.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
 
 # The builder's compile-time checks: the clock is required, the cache and the pending table need one entry, and the transmit buffer lies
 # between the 60-byte minimum frame and the largest Ethernet frame.
