@@ -4,6 +4,7 @@
 #include <Utilities/Callback/Function.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/WaitFor.h>
 
 namespace Vub {
 
@@ -35,6 +36,15 @@ namespace Vub {
 // The port keeps the buffer it is given until the end, so the caller keeps it alive until then. While the bus lives, no other code uses the
 // port's asynchronous calls. The bus must outlive the transfers it started: its destructor clears the port's callbacks, so an end that comes
 // after it is lost.
+//
+// Hold. A driver that makes blocking calls on the port takes a hold first: Hold(timeoutMs) waits up to timeoutMs for the running transfer to
+// end, then keeps the bus until the returned guard ends. The wait yields to other tasks and runs outside any critical section, so the
+// transfer's end can come meanwhile. While a hold is kept, every start returns busy, and the end of a transfer that ran before it does not
+// end it: only the guard does. A waiting hold blocks new starts, so a link that starts again at once after an end cannot keep the hold
+// waiting. The hold is empty at once when the bus is stuck, and in an interrupt, where it does not wait. Holds do not
+// nest: a second hold from the same task finds the bus held, waits its whole timeout and returns empty. A hold taken from the task that
+// polls the links stops their deadlines for its wait, because the deadlines run only in Poll and Send (I2cMasterLink.h:184-190, :201-221).
+// The guard must not outlive the bus, and the port must not be reset (Deinitialization() or SetParameters()) while a hold is kept.
 template<typename Port>
 class I2cMasterBus {
 public:
@@ -42,10 +52,76 @@ public:
 	using Completion = void (*)(void* owner, Error error);
 
 
+	// The guard of a hold. It holds the bus while it lives, and an empty guard holds nothing. It is move-only. Its bool conversion is only for
+	// an lvalue, so a guard must have a name: if (auto hold = bus.Hold(timeoutMs); hold) keeps the hold through the body, and a temporary
+	// in an if condition ends before the body.
+	class HoldGuard {
+	private:
+		I2cMasterBus* bus = nullptr;
+
+
+	public:
+		HoldGuard() = default;
+
+
+		HoldGuard(HoldGuard&& other) noexcept : bus(other.bus) {
+			other.bus = nullptr;
+		}
+
+
+		// Releases the hold this guard holds, then takes the other's.
+		HoldGuard& operator=(HoldGuard&& other) noexcept {
+			if (this != &other) {
+				Release();
+				bus = other.bus;
+				other.bus = nullptr;
+			}
+
+			return *this;
+		}
+
+
+		HoldGuard(const HoldGuard&) = delete;
+		HoldGuard& operator=(const HoldGuard&) = delete;
+
+
+		~HoldGuard() {
+			Release();
+		}
+
+
+		explicit operator bool() const & {
+			return bus != nullptr;
+		}
+
+
+		explicit operator bool() const && = delete;
+
+
+		// Ends the hold early. A second call does nothing.
+		void Release() {
+			if (bus != nullptr) {
+				bus->ReleaseHold();
+				bus = nullptr;
+			}
+		}
+
+
+	private:
+		explicit HoldGuard(I2cMasterBus* holdBus) : bus(holdBus) {
+		}
+
+
+		friend I2cMasterBus;
+	};
+
+
 private:
 	Port* port;
 	volatile bool claimed = false;
 	volatile bool stuck = false;
+	volatile bool held = false;
+	volatile uint8 waitingHolds = 0;
 	void* claimOwner = nullptr;
 	Completion claimCompletion = nullptr;
 
@@ -118,9 +194,9 @@ public:
 	}
 
 
-	// True while a claim is held, whether the bus is stuck or not.
+	// True while a claim or a hold is kept, whether the bus is stuck or not.
 	bool Busy() const {
-		return claimed;
+		return claimed || held;
 	}
 
 
@@ -137,11 +213,46 @@ public:
 	}
 
 
+	// Keeps the bus for the caller until the returned guard ends. Waits up to timeoutMs for a running transfer to end, yielding to other tasks.
+	// Returns an empty guard when the bus is still busy after the wait. Returns an empty guard at once when the bus is stuck, and at once when
+	// the call is in an interrupt, where no wait runs.
+	[[nodiscard]] HoldGuard Hold(uint32 timeoutMs) {
+		if (System::IsInterrupt()) {
+			return HoldGuard();
+		}
+
+		System::CriticalSection(true);
+		waitingHolds = static_cast<uint8>(waitingHolds + 1U);
+		System::CriticalSection(false);
+		bool taken = false;
+		auto tryTake = [this, &taken]() -> bool {
+			System::CriticalSection(true);
+			if (!claimed && !held) {
+				held = true;
+				taken = true;
+			}
+
+			bool done = taken || stuck;
+			System::CriticalSection(false);
+			return done;
+		};
+		WaitForYield(tryTake, timeoutMs);
+		System::CriticalSection(true);
+		waitingHolds = static_cast<uint8>(waitingHolds - 1U);
+		System::CriticalSection(false);
+		if (!taken) {
+			return HoldGuard();
+		}
+
+		return HoldGuard(this);
+	}
+
+
 private:
-	// Claims the bus for owner. Returns false when a claim is held, stuck or not.
+	// Claims the bus for owner. Returns false while the bus is claimed or held, or while a hold is waiting.
 	bool Claim(void* owner, Completion completion) {
 		System::CriticalSection(true);
-		if (claimed) {
+		if (claimed || held || waitingHolds != 0U) {
 			System::CriticalSection(false);
 			return false;
 		}
@@ -213,6 +324,14 @@ private:
 		stuck = false;
 		claimOwner = nullptr;
 		claimCompletion = nullptr;
+	}
+
+
+	// Ends a hold. Only the guard calls it.
+	void ReleaseHold() {
+		System::CriticalSection(true);
+		held = false;
+		System::CriticalSection(false);
 	}
 };
 
