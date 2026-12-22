@@ -95,6 +95,13 @@ vhal_test(
     "${VHAL_ROOT}/Common")
 
 vhal_test(
+  TestVariableRecordQueueReadme.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
   TestRingAccessReadme.cpp
   INCLUDES
     shim
@@ -198,6 +205,7 @@ vhal_declared(
   TestRingOverwriteThreads.cpp
   TestPacketQueue.cpp
   TestVariableRecordQueue.cpp
+  TestVariableRecordQueueReadme.cpp
   TestRingAccessReadme.cpp
   TestSingleCoreRingModes.cpp
   TestSingleCorePacketQueue.cpp
