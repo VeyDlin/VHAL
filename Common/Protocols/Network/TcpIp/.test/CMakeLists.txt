@@ -27,7 +27,8 @@ vhal_declared(Test*.cpp
   TestDhcpClient.cpp
   TestDhcpLease.cpp
   TestTcpSequence.cpp
-  TestTcpRetransmitTimer.cpp)
+  TestTcpRetransmitTimer.cpp
+  TestTcpCongestion.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -46,6 +47,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSequence.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpRetransmitTimer.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpCongestion.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -267,6 +269,15 @@ vhal_test(TestTcpSequence.cpp
 # The retransmission timeout of RFC 6298: the first sample, a second one worked by hand, the floor and the ceiling, the doubling of the back-off,
 # a sample that ends the back-off, a sample of zero, the three-second rule after a handshake, and Reset.
 vhal_test(TestTcpRetransmitTimer.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The congestion window of RFC 5681 and the recovery of RFC 6582: the initial windows, slow start and avoidance by counted bytes, the time-out
+# and its ssthresh, the three duplicates that do not cover recover, a recovery with two partial acknowledgments and a full one, a time-out
+# inside a recovery, and the idle restart. The recovery scenarios run with an initial sequence number that makes the numbers wrap.
+vhal_test(TestTcpCongestion.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
