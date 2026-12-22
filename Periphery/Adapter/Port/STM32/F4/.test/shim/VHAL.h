@@ -1,10 +1,6 @@
 #pragma once
-// Desktop stand-in for the VHAL umbrella header, for the F4 host tests. The System functions the models share (the tick, the
-// critical sections, the abort paths) come from the shim the USB host tests use, so one definition serves both labels. This file
-// adds the F4-only piece: the RTOS delay hook. The delays come from the shared shim too. Each test includes the register model of its peripheral
-// (Stm32F4I2cSim.h, Stm32F4SpiSim.h) before the adapter.
+// Desktop stand-in for the VHAL umbrella header, for the F4 host tests. The System functions the models share (the tick, the delays,
+// the critical sections, the abort paths, the RTOS delay hook) come from the shim the USB host tests use, so one definition serves
+// both labels. Each test includes the register model of its peripheral (Stm32F4I2cSim.h, Stm32F4SpiSim.h) before the adapter.
 #include <SimTick.h>
 #include <functional>
-
-
-inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
