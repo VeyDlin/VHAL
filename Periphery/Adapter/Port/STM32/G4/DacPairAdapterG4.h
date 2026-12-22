@@ -10,12 +10,16 @@ using ADacPair = class DacPairAdapterG4;
 // instance writes the trigger of its own channel and checks only its own underrun flag, so the two must not run together.
 // Write() stores both values with one write of DHR12RD, and WriteContinuous() DMAs 32-bit words into that register. The DMA request is
 // the one of channel 1 only, as HAL_DACEx_DualStart_DMA does (Drivers/HAL/Src/stm32g4xx_hal_dac_ex.c, lines 232 to 320, the address of
-// DHR12RD at line 290). Only DMAUDR1 is checked, because only DMAEN1 is set. Whether DMAEN1 alone clocks both channels is not verified
-// against RM0440, which is not in this worktree.
-// The output enables of both channels are written in one write of CR, and so are the triggers and the DMA request.
-// LL_DAC_Init() writes a channel's settings only while that channel is disabled (Drivers/HAL/Src/stm32g4xx_ll_dac.c line 313), so
-// SetParameters() on an enabled pair changes no setting: the caller calls Disable() first.
-// A DAC with one channel, DAC2 on the devices of Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511, is refused with notSupported.
+// DHR12RD at line 290; https://github.com/STMicroelectronics/stm32g4xx-hal-driver/blob/master/Src/stm32g4xx_hal_dac_ex.c). Only DMAUDR1
+// is checked, because only DMAEN1 is set. Whether DMAEN1 alone clocks both channels is not verified against RM0440, which is not in this
+// worktree.
+// The output enables of both channels are written in one write of CR, and so are the triggers and the DMA request. The two triggers
+// are set together so that both channels are armed at the same moment.
+// LL_DAC_Init() refuses a channel that is enabled: it writes nothing and returns an error (Drivers/HAL/Src/stm32g4xx_ll_dac.c line 313 and
+// lines 386 to 387). SetParameters() therefore returns busy while either output is enabled, before any write: the caller calls Disable()
+// first.
+// DAC2 has one channel on the devices whose HAL IS_DAC_CHANNEL allows only channel 1 (Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511:
+// STM32G414, G473, G474 and G484). On those devices the pair refuses DAC2 with notSupported.
 // The DMA must be circular, memory to peripheral, with words on both sides and the request of channel 1. A count is in words, at most 65535
 // per start, because the DMA counts its own items.
 class DacPairAdapterG4: public DacPairAdapter<DAC_TypeDef, ADma> {
@@ -131,7 +135,8 @@ public:
 	}
 
 
-	// Clears the trigger of both channels and the DMA request of channel 1 in one write of CR, then stops the DMA. The outputs stay enabled.
+	// Clears the trigger of both channels, the DMA request of channel 1 and its underrun interrupt in one write of CR, then stops the DMA.
+	// The outputs stay enabled. The interrupt is cleared with the request, so an underrun after this call is not reported.
 	virtual ResultStatus StopDma() override {
 		if (peripheryState != PeripheryState::initialized) {
 			return ResultStatus::noInit;
@@ -141,7 +146,7 @@ public:
 			return ResultStatus::notAvailable;
 		}
 
-		dacHandle->CR &= ~(triggerBits | dmaRequestBits);
+		dacHandle->CR &= ~(triggerBits | dmaRequestBits | underrunInterruptBits);
 		return dma->Stop();
 	}
 
@@ -174,6 +179,10 @@ protected:
 			return ResultStatus::notSupported;
 		}
 
+		if (IsAnyOutputEnabled()) {
+			return ResultStatus::busy;
+		}
+
 		ResultStatus status = BeforeInitialization();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -186,15 +195,20 @@ protected:
 
 
 private:
-	// DAC2 has one channel on the devices that the HAL's IS_DAC_CHANNEL lists (Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511).
-	// A pair needs both channels, so the DAC2 instance is refused.
+	// The same devices as the HAL's IS_DAC_CHANNEL (Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511): on them DAC2 has one channel. A pair
+	// needs both channels, so the DAC2 instance is refused there. On the other devices DAC2 has both channels, and it is accepted.
 	bool HasSecondChannel() const {
-#if defined(DAC2)
+#if defined(DAC2) && (defined(STM32G414xx) || defined(STM32G473xx) || defined(STM32G474xx) || defined(STM32G484xx))
 		if (dacHandle == DAC2) {
 			return false;
 		}
 #endif
 		return true;
+	}
+
+
+	bool IsAnyOutputEnabled() const {
+		return (dacHandle->CR & outputEnableBits) != 0;
 	}
 
 
@@ -267,8 +281,10 @@ private:
 
 	static constexpr uint32 CastOutputBuffer(OutputBuffer value) {
 		switch (value) {
-			case OutputBuffer::Enable: return LL_DAC_OUTPUT_BUFFER_ENABLE;
-			case OutputBuffer::Disable: return LL_DAC_OUTPUT_BUFFER_DISABLE;
+			case OutputBuffer::Enable:
+				return LL_DAC_OUTPUT_BUFFER_ENABLE;
+			case OutputBuffer::Disable:
+				return LL_DAC_OUTPUT_BUFFER_DISABLE;
 		}
 		SystemAbort();
 		return 0;
@@ -277,8 +293,10 @@ private:
 
 	static constexpr uint32 CastOutputConnection(OutputConnection value) {
 		switch (value) {
-			case OutputConnection::External: return LL_DAC_OUTPUT_CONNECT_GPIO;
-			case OutputConnection::Internal: return LL_DAC_OUTPUT_CONNECT_INTERNAL;
+			case OutputConnection::External:
+				return LL_DAC_OUTPUT_CONNECT_GPIO;
+			case OutputConnection::Internal:
+				return LL_DAC_OUTPUT_CONNECT_INTERNAL;
 		}
 		SystemAbort();
 		return 0;
@@ -287,8 +305,10 @@ private:
 
 	static constexpr uint32 CastOutputMode(OutputMode value) {
 		switch (value) {
-			case OutputMode::Normal: return LL_DAC_OUTPUT_MODE_NORMAL;
-			case OutputMode::SampleHold: return LL_DAC_OUTPUT_MODE_SAMPLE_AND_HOLD;
+			case OutputMode::Normal:
+				return LL_DAC_OUTPUT_MODE_NORMAL;
+			case OutputMode::SampleHold:
+				return LL_DAC_OUTPUT_MODE_SAMPLE_AND_HOLD;
 		}
 		SystemAbort();
 		return 0;

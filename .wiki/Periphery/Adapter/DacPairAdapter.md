@@ -53,12 +53,12 @@ struct Parameters {
 
 | Method | Result |
 |--------|--------|
-| `SetParameters(Parameters)` | Initializes the pair. Enables both outputs only when the initialization returned `ok`. Returns the status of the initialization, or of the enable. |
+| `SetParameters(Parameters)` | Initializes the pair. Enables both outputs only when the initialization returned `ok`. Returns `busy` while an output is enabled, otherwise the status of the initialization. |
 | `SetDma(DmaHandleType*)` | Attaches the DMA of `WriteContinuous()`. |
 | `SetOnError(handler)` | Replaces `onError` while its interrupt may run. |
 | `Write(first, second)` | Writes both values with one write of the dual holding register. `noInit` before `SetParameters()` succeeded. |
 | `WriteContinuous(words, count)` | Starts the DMA over `count` words. |
-| `StopDma()` | Clears the triggers and the DMA request of both channels in one write, then stops the DMA. The outputs stay enabled. |
+| `StopDma()` | Clears the triggers, the DMA request and the underrun interrupt in one write of the control register, then stops the DMA. The outputs stay enabled. |
 | `Enable()` / `Disable()` | Sets or clears the output enables of both channels in one write. `Enable()` waits the startup time once, after the write. |
 | `GetDataRegisterAddress()` | The address of the dual holding register, which the DMA writes to. |
 | `IrqHandler()` | Called by the DAC interrupt. It reports a DMA underrun of channel 1 once, then clears the flag. |
@@ -88,7 +88,8 @@ The order of the start is: the DMA starts, the underrun flag is cleared, the tri
 
 | Call | Result |
 |------|--------|
-| `SetParameters()` on a DAC instance with one channel (DAC2, see the G4 port) | `notSupported`, nothing is written |
+| `SetParameters()` on a DAC instance with one channel (DAC2 on STM32G414, G473, G474 and G484, see the G4 port) | `notSupported`, nothing is written |
+| `SetParameters()` while an output is enabled | `busy`, nothing is written, the stored parameters stay |
 | `SetParameters()` whose `beforePeripheryInitialization` returns an error | that error, and both output enables stay clear |
 | `Write()`, `WriteContinuous()`, `StopDma()`, `Enable()`, `Disable()` before `SetParameters()` succeeded | `noInit`, nothing is written |
 | `WriteContinuous()` with no DMA attached | `notAvailable` |
@@ -112,7 +113,7 @@ A DMA underrun on channel 1 calls `onError` with `Error::DmaUnderrun` once. The 
 
 The pair owns its DAC instance. A [DacAdapter](DacAdapter.md) on the same instance must not be used while the pair is initialized, for two reasons:
 
-- A single-channel object on channel 2 runs `LL_DAC_Init()` for that channel, which writes the trigger field of channel 2 (`TSEL2`, `Drivers/HAL/Src/stm32g4xx_ll_dac.c` lines 313 to 360). The pair's trigger on channel 2 is replaced with software, with no error.
+- A single-channel object on channel 2 runs `LL_DAC_Init()` for that channel, which writes the trigger field of channel 2 (`TSEL2`) only while channel 2 is disabled (`Drivers/HAL/Src/stm32g4xx_ll_dac.c` line 313). After `Disable()` or before `SetParameters()` of the pair, that call replaces the pair's trigger on channel 2 with the trigger of the single-channel object, with no error. While channel 2 is enabled, `LL_DAC_Init()` writes nothing and returns an error, which `DacAdapterG4` checks with `SystemAssert` (`DacAdapterG4.h` line 245).
 - The underrun interrupt is one line for both channels. A single-channel object on channel 2 clears its own flag, DMAUDR2, after its callback, so the pair does not see it.
 
 The rule is documented here and is not enforced by the adapter.
@@ -125,13 +126,13 @@ The port is `DacPairAdapterG4`, with the alias `ADacPair`. It is enabled by `#de
 
 **Dual register.** `DHR12RD` holds the channel 1 value in bits 11:0 and the channel 2 value in bits 27:16 (`Drivers/CMSIS/Device/Include/stm32g474xx.h` lines 2909 to 2915). `LL_DAC_ConvertDualData12RightAligned()` writes the same register by `MODIFY_REG` (`Drivers/HAL/Inc/stm32g4xx_ll_dac.h` lines 2335 to 2341). The port writes `Pack()` to it in one store.
 
-**DAC2.** DAC2 has one channel on the devices that the HAL's `IS_DAC_CHANNEL` lists: STM32G414, G473, G474 and G484 (`Drivers/HAL/Inc/stm32g4xx_hal_dac.h` lines 506 to 511). The pair refuses it with `notSupported`.
+**DAC2.** On STM32G414, G473, G474 and G484, the HAL's `IS_DAC_CHANNEL` allows only channel 1 on DAC2 (`Drivers/HAL/Inc/stm32g4xx_hal_dac.h` lines 506 to 511). The pair refuses DAC2 with `notSupported` on those devices. On the other devices that list allows channel 2 on every DAC instance, so the pair accepts DAC2.
 
 **Registers.** The output enables of both channels are written in one write of `CR` (`EN1` and `EN2`), followed by the startup delay of `LL_DAC_DELAY_STARTUP_VOLTAGE_SETTLING_US`. The triggers `TEN1`, `TEN2` and the request `DMAEN1` are written in one write.
 
 **Trigger.** `Initialization()` calls `LL_DAC_Init()` for channel 1, then for channel 2, with the same trigger. The software trigger is used when `triggerSource` is 0. Continuous output needs a timer or an external line, as in `DacAdapter`.
 
-**Settings of an enabled pair.** `LL_DAC_Init()` writes a channel's settings only while that channel is disabled (`Drivers/HAL/Src/stm32g4xx_ll_dac.c` line 313). So a `SetParameters()` on a pair whose outputs are enabled does not change the trigger or the output settings. Call `Disable()` first.
+**Settings of an enabled pair.** `LL_DAC_Init()` writes a channel's settings only while that channel is disabled (`Drivers/HAL/Src/stm32g4xx_ll_dac.c` line 313). For an enabled channel it writes nothing and returns an error (lines 384 to 388). So `SetParameters()` returns `busy` while either output is enabled, before any write. Call `Disable()` first.
 
 ## Usage Example
 

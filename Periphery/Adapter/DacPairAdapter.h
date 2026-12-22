@@ -65,12 +65,15 @@ public:
 	}
 
 
-	// Initializes the pair with val. Both outputs are enabled only when the initialization returned ok. A failed initialization returns
-	// its status and leaves the outputs as they were.
+	// Initializes the pair with val. Both outputs are enabled only when the initialization returned ok. The outputs must be disabled
+	// before the call: a port returns busy and changes nothing while either output is enabled. A refused call returns its status and
+	// leaves the outputs and the stored parameters as they were.
 	virtual ResultStatus SetParameters(Parameters val) {
+		Parameters previous = parameters;
 		parameters = val;
 		ResultStatus status = Initialization();
 		if (status != ResultStatus::ok) {
+			parameters = previous;
 			return status;
 		}
 

@@ -8,12 +8,65 @@
 #include <System/System.h>
 #include <SimTick.h>
 #include <Stm32G4DmaSim.h>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 
+// The device the shim models. On it DAC2 has one channel (Drivers/HAL/Inc/stm32g4xx_hal_dac.h lines 506 to 511), which the pair refuses.
+#define STM32G474xx
+
+
+// One store to the control register: the value before it and the value after it.
+struct DacControlWrite {
+	uint32 before = 0;
+	uint32 after = 0;
+};
+
+
+// Every store to CR is recorded, so a test can see how many writes a call made and which bits each one changed.
+inline std::vector<DacControlWrite> simDacControlWrites;
+
+
+class DacControlRegister {
+private:
+	uint32 stored = 0;
+
+
+public:
+	DacControlRegister &operator=(uint32 value) {
+		Store(value);
+		return *this;
+	}
+
+
+	DacControlRegister &operator|=(uint32 value) {
+		Store(stored | value);
+		return *this;
+	}
+
+
+	DacControlRegister &operator&=(uint32 value) {
+		Store(stored & value);
+		return *this;
+	}
+
+
+	operator uint32() const {
+		return stored;
+	}
+
+
+private:
+	void Store(uint32 value) {
+		simDacControlWrites.push_back({ stored, value });
+		stored = value;
+	}
+};
+
+
 struct DAC_TypeDef {
-	uint32 CR = 0;
+	DacControlRegister CR;
 	uint32 SWTRIGR = 0;
 	uint32 DHR12R1 = 0;
 	uint32 DHR12L1 = 0;
@@ -111,8 +164,14 @@ inline ErrorStatus LL_DAC_DeInit(const DAC_TypeDef *DACx) {
 }
 
 // The vendor LL_DAC_Init() writes the trigger selection of the channel it is given, and no other channel's field. The shim
-// keeps that: the trigger constants are the channel 1 codes, and channel 2 shifts them to its own TSEL2 field.
+// keeps that: the trigger constants are the channel 1 codes, and channel 2 shifts them to its own TSEL2 field. As in the vendor
+// code (stm32g4xx_ll_dac.c line 313 and lines 386 to 387), a channel that is enabled is not written, and the call returns ERROR.
 inline ErrorStatus LL_DAC_Init(DAC_TypeDef *DACx, uint32 DAC_Channel, const LL_DAC_InitTypeDef *init) {
+	uint32 enableBit = DAC_Channel == LL_DAC_CHANNEL_2 ? DAC_CR_EN2 : DAC_CR_EN1;
+	if ((DACx->CR & enableBit) != 0) {
+		return ERROR;
+	}
+
 	uint32 shift = DAC_Channel == LL_DAC_CHANNEL_2 ? 16U : 0U;
 	uint32 mask = DAC_CR_TSEL1 << shift;
 	DACx->CR = (DACx->CR & ~mask) | ((init->TriggerSource << shift) & mask);

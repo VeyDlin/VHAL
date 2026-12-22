@@ -2,13 +2,16 @@
 #include <Stm32G4DmaSim.h>
 #include <Stm32G4DacSim.h>
 #include <Adapter/Port/STM32/G4/DacPairAdapterG4.h>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
 
 // Host tests of the G4 DAC pair adapter: the packing of the two 12-bit values, the one write to the dual register, the trigger of
 // both channels, the one DMA request of channel 1 with word widths, the stop of the continuous output, the refusal of a DAC with one
-// channel, the calls before SetParameters(), a failed initialization that enables nothing, the underrun report and the deinitialization.
+// channel, the calls before SetParameters(), a failed initialization that enables nothing, the underrun report, the deinitialization,
+// the single writes of the control register that change the enables, the triggers and the DMA request, and the refusal of a pair
+// whose outputs are enabled.
 
 
 namespace {
@@ -51,6 +54,10 @@ public:
 	PeripheryState State() const {
 		return peripheryState;
 	}
+
+	Parameters Stored() const {
+		return parameters;
+	}
 };
 
 
@@ -88,6 +95,31 @@ void ResetModels() {
 	simDac2 = DAC_TypeDef();
 	simDma1 = DMA_TypeDef();
 	simDacDeInitCalls.clear();
+	simDacControlWrites.clear();
+}
+
+
+// The number of stores to CR that set every bit of mask: the value before the store has none of them and the value after it has all.
+std::size_t CountSettingWrites(uint32 mask) {
+	std::size_t count = 0;
+	for (const DacControlWrite &write : simDacControlWrites) {
+		if ((write.before & mask) == 0 && (write.after & mask) == mask) {
+			count++;
+		}
+	}
+	return count;
+}
+
+
+// The number of stores to CR that clear every bit of mask: the value before the store has all of them and the value after it has none.
+std::size_t CountClearingWrites(uint32 mask) {
+	std::size_t count = 0;
+	for (const DacControlWrite &write : simDacControlWrites) {
+		if ((write.before & mask) == mask && (write.after & mask) == 0) {
+			count++;
+		}
+	}
+	return count;
 }
 
 
@@ -185,6 +217,7 @@ void TestWriteContinuousStartsOneDma() {
 	EXPECT((simDac1.CR & DAC_CR_DMAEN1) != 0);
 	EXPECT((simDac1.CR & DAC_CR_DMAEN2) == 0);
 	EXPECT((simDac1.CR & bothTriggers) == bothTriggers);
+	EXPECT_EQ(CountSettingWrites(bothTriggers | DAC_CR_DMAEN1), 1U);
 }
 
 
@@ -213,11 +246,38 @@ void TestStopClearsBothTriggers() {
 	EXPECT(pair.WriteContinuous(words, 4) == ResultStatus::ok);
 	EXPECT((simDac1.CR & bothTriggers) == bothTriggers);
 
+	simDacControlWrites.clear();
 	EXPECT(pair.StopDma() == ResultStatus::ok);
 	EXPECT((simDac1.CR & bothTriggers) == 0);
 	EXPECT((simDac1.CR & DAC_CR_DMAEN1) == 0);
+	EXPECT((simDac1.CR & DAC_CR_DMAUDRIE1) == 0);
 	EXPECT((simDac1.CR & bothEnables) == bothEnables);
 	EXPECT((SimChannel(DMA1, 0).CCR & DMA_CCR_EN) == 0);
+	EXPECT_EQ(CountClearingWrites(bothTriggers | DAC_CR_DMAEN1 | DAC_CR_DMAUDRIE1), 1U);
+	EXPECT_EQ(simDacControlWrites.size(), 1U);
+}
+
+
+// An underrun that comes after StopDma() is not reported: the interrupt is disabled in the same write that stops the request.
+void TestUnderrunAfterStopIsNotReported() {
+	ResetModels();
+	DmaAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(WordDmaParameters(true)) == ResultStatus::ok);
+	DacPairAdapterG4 pair(DAC1);
+	pair.SetDma(&dma);
+	EXPECT(pair.SetParameters(TimerParameters()) == ResultStatus::ok);
+	uint32 words[4] = { 1U, 2U, 3U, 4U };
+	EXPECT(pair.WriteContinuous(words, 4) == ResultStatus::ok);
+	EXPECT(pair.StopDma() == ResultStatus::ok);
+
+	int reportCount = 0;
+	pair.onError = [&reportCount](DacPairAdapterG4::Error) -> void {
+		reportCount++;
+	};
+
+	simDac1.SR |= DAC_SR_DMAUDR1;
+	pair.IrqHandler();
+	EXPECT_EQ(reportCount, 0);
 }
 
 
@@ -299,6 +359,66 @@ void TestUnderrunIsReportedOnce() {
 }
 
 
+// The output enables of both channels change in one write each way, and the startup delay follows the write.
+void TestEnableAndDisableWriteOnce() {
+	ResetModels();
+	DacPairAdapterG4 pair(DAC1);
+	EXPECT(pair.SetParameters(TimerParameters()) == ResultStatus::ok);
+	EXPECT(pair.Disable() == ResultStatus::ok);
+
+	simDacControlWrites.clear();
+	EXPECT(pair.Enable() == ResultStatus::ok);
+	EXPECT_EQ(simDacControlWrites.size(), 1U);
+	EXPECT_EQ(CountSettingWrites(bothEnables), 1U);
+	EXPECT((simDac1.CR & bothEnables) == bothEnables);
+
+	simDacControlWrites.clear();
+	EXPECT(pair.Disable() == ResultStatus::ok);
+	EXPECT_EQ(simDacControlWrites.size(), 1U);
+	EXPECT_EQ(CountClearingWrites(bothEnables), 1U);
+	EXPECT((simDac1.CR & bothEnables) == 0);
+}
+
+
+// While an output is enabled, SetParameters() returns busy before any write, so the new trigger is not silently dropped.
+void TestSetParametersIsRefusedWhileAnOutputIsEnabled() {
+	ResetModels();
+	DacPairAdapterG4 pair(DAC1);
+	EXPECT(pair.SetParameters(TimerParameters()) == ResultStatus::ok);
+	uint32 crBefore = simDac1.CR;
+	simDacControlWrites.clear();
+
+	DacPairAdapterG4::Parameters changed;
+	changed.triggerSource = DacPairAdapterG4::TriggerSource::Timer6Trigger;
+	EXPECT(pair.SetParameters(changed) == ResultStatus::busy);
+	EXPECT(simDacControlWrites.empty());
+	EXPECT_EQ(simDac1.CR, crBefore);
+	EXPECT_EQ(simDac1.CR & DAC_CR_TSEL1, LL_DAC_TRIG_EXT_TIM1_TRGO);
+
+	EXPECT(pair.Disable() == ResultStatus::ok);
+	EXPECT(pair.SetParameters(changed) == ResultStatus::ok);
+	EXPECT_EQ(simDac1.CR & DAC_CR_TSEL1, LL_DAC_TRIG_EXT_TIM6_TRGO);
+	EXPECT_EQ((simDac1.CR & DAC_CR_TSEL2) >> 16, LL_DAC_TRIG_EXT_TIM6_TRGO);
+}
+
+
+// A refused SetParameters() does not replace the stored parameters.
+void TestRefusedParametersKeepTheStoredOnes() {
+	ResetModels();
+	PairStateProbe pair(DAC1);
+	EXPECT(pair.SetParameters(TimerParameters()) == ResultStatus::ok);
+	EXPECT(pair.Disable() == ResultStatus::ok);
+
+	DacPairAdapterG4::Parameters changed;
+	changed.triggerSource = DacPairAdapterG4::TriggerSource::Timer6Trigger;
+	pair.beforePeripheryInitialization = []() -> ResultStatus {
+		return ResultStatus::error;
+	};
+	EXPECT(pair.SetParameters(changed) == ResultStatus::error);
+	EXPECT_EQ(pair.Stored().triggerSource.Get(), LL_DAC_TRIG_EXT_TIM1_TRGO);
+}
+
+
 void TestDeinitialization() {
 	ResetModels();
 	DmaAdapterG4 dma(DMA1, 1);
@@ -340,10 +460,14 @@ int main() {
 	TestWriteContinuousStartsOneDma();
 	TestWriteContinuousRefusesTheDma();
 	TestStopClearsBothTriggers();
+	TestUnderrunAfterStopIsNotReported();
 	TestSingleChannelDacIsRefused();
 	TestCallsBeforeParameters();
 	TestFailedInitializationEnablesNothing();
 	TestUnderrunIsReportedOnce();
+	TestEnableAndDisableWriteOnce();
+	TestSetParametersIsRefusedWhileAnOutputIsEnabled();
+	TestRefusedParametersKeepTheStoredOnes();
 	TestDeinitialization();
 
 	if (failureCount != 0) {
