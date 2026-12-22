@@ -19,6 +19,10 @@
 #undef GetFreeSpace
 
 
+// The BufferSize of a RingBuffer whose capacity is the length of the span it is given at run time.
+inline constexpr uint32 CapacityFromSpan = 0U;
+
+
 // A ring of BufferSize elements in one of the access modes of RingAccess. Policy says where the elements are kept (Memory::Inside,
 // Memory::PinnedFromHeap or Memory::External). A ring holds BufferSize elements in every mode.
 //
@@ -47,9 +51,6 @@
 // WriteAhead copies elements past the held ones without counting them, and PublishAhead counts elements that were written ahead. A
 // caller writes the ranges it needs, in any order, and then publishes them in one step, so a consumer that holds elements can read
 // them while the producer is still filling the ranges behind them.
-inline constexpr uint32 CapacityFromSpan = 0U;
-
-
 template <
 	typename ElementType,
 	uint32 BufferSize,
