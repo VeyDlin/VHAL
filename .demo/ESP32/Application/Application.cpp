@@ -7,6 +7,9 @@
 #ifdef CONFIG_VHAL_DEMO_PARTITION_STORE
 	#include <AppThreads/PartitionStoreTask.h>
 #endif
+#ifdef CONFIG_VHAL_DEMO_LED_STRIP
+	#include <AppThreads/LedStripTask.h>
+#endif
 
 
 MainTask Application::main;
@@ -17,17 +20,23 @@ McuWatchDogTask Application::mcuWatchDog;
 #ifdef CONFIG_VHAL_DEMO_PARTITION_STORE
 	PartitionStoreTask Application::partitionStore;
 #endif
+#ifdef CONFIG_VHAL_DEMO_LED_STRIP
+	LedStripTask Application::ledStrip;
+#endif
 
 
 void Application::Init() {
 	InitSystemHandle();
 
 	// The demo choice: the WebSocket server replaces the blink task when VHAL_DEMO_WEBSOCKET_SERVER is set, and the partition store
-	// replaces it when VHAL_DEMO_PARTITION_STORE is set. The two options exclude each other in Kconfig.
+	// replaces it when VHAL_DEMO_PARTITION_STORE is set, and the LED strip replaces it when VHAL_DEMO_LED_STRIP is set. The options exclude
+	// each other in Kconfig.
 #if defined(CONFIG_VHAL_DEMO_WEBSOCKET_SERVER)
 	Rtos::CreateThread(webSocketServer, ThreadPriority::normal, "wsserver");
 #elif defined(CONFIG_VHAL_DEMO_PARTITION_STORE)
 	Rtos::CreateThread(partitionStore, ThreadPriority::normal, "partition");
+#elif defined(CONFIG_VHAL_DEMO_LED_STRIP)
+	Rtos::CreateThread(ledStrip, ThreadPriority::normal, "ledstrip");
 #else
 	Rtos::CreateThread(main, ThreadPriority::normal, "main");
 #endif

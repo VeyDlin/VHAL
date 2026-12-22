@@ -15,6 +15,9 @@ public:
 #ifdef CONFIG_VHAL_DEMO_PARTITION_STORE
 	static class PartitionStoreTask partitionStore;
 #endif
+#ifdef CONFIG_VHAL_DEMO_LED_STRIP
+	static class LedStripTask ledStrip;
+#endif
 
 
 private:

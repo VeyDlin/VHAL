@@ -1,6 +1,7 @@
 menu "VHAL demo: WebSocket server"
 	config VHAL_DEMO_WEBSOCKET_SERVER
 		bool "Run the WebSocket server demo instead of the blink demo"
+		depends on !VHAL_DEMO_LED_STRIP
 		default n
 		help
 			The demo starts a Wi-Fi access point, an HTTP server on port 80 with GET /hello, and a WebSocket route on /ws that echoes
@@ -18,10 +19,25 @@ endmenu
 menu "VHAL demo: partition store"
 	config VHAL_DEMO_PARTITION_STORE
 		bool "Run the partition store demo instead of the blink demo"
-		depends on !VHAL_DEMO_WEBSOCKET_SERVER
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_LED_STRIP
 		default n
 		help
 			The demo opens the data partition "storage" of partitions.csv, keeps a counter in a KeyValueStore on it, adds one at each start
 			and prints it on UART0. The counter is kept across a reset. The partition table is set by sdkconfig.defaults; an sdkconfig that
 			was generated before that keeps the old table, so delete it or run idf.py fullclean.
+endmenu
+
+menu "VHAL demo: LED strip"
+	config VHAL_DEMO_LED_STRIP
+		bool "Run the LED strip demo instead of the blink demo"
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_PARTITION_STORE
+		default n
+		help
+			The demo drives a strip of four WS2812B_SK6812 pixels through the RMT transport and moves one lit pixel along the strip.
+
+	config VHAL_DEMO_LED_STRIP_PIN
+		int "GPIO of the data input of the strip"
+		depends on VHAL_DEMO_LED_STRIP
+		range 0 48
+		default 18
 endmenu

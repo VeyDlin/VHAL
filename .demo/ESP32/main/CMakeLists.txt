@@ -7,6 +7,9 @@ endif()
 if(CONFIG_VHAL_DEMO_PARTITION_STORE)
     list(APPEND demoSources "../Application/DemoPartitionStore/DemoPartitionStore.cpp")
 endif()
+if(CONFIG_VHAL_DEMO_LED_STRIP)
+    list(APPEND demoSources "../Application/DemoLedStrip/DemoLedStrip.cpp")
+endif()
 
 idf_component_register(
     SRCS
