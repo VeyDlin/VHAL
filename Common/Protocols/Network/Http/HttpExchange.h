@@ -26,11 +26,14 @@
 // order returns invalidParameter and writes nothing. A data refusal returns invalidData: a body longer than announced, a body
 // finished short of its length, and any call after TakeOver. A write error of the connection is returned as it is; the server then
 // closes the connection, so the writer does not write again.
+//
+// A handler may leave its answer to a step with RespondLater. The handler then writes nothing. The server reads the rest of the request
+// body, and runs the step with the writer open until the step has started a response.
 class HttpExchange {
 private:
 	// The writer's position in the response. idle: before Begin. headers: after Begin, where AddHeader and the header block ends are
 	// allowed. fixedBody: after StartBody. chunkedBody: after StartChunked. noBody: after EndHeaders. complete: the body is finished.
-	// takenOver: the connection belongs to the handler.
+	// takenOver: the connection belongs to the handler. deferred: RespondLater was accepted, and the handler may write nothing more.
 	enum class WriterState : uint8 {
 		idle,
 		headers,
@@ -38,7 +41,8 @@ private:
 		chunkedBody,
 		noBody,
 		complete,
-		takenOver
+		takenOver,
+		deferred
 	};
 
 
@@ -66,6 +70,13 @@ private:
 	bool hasDeadline = false;
 	// The result of the first write that failed, or ok. Once a write has failed, every later write returns the same result and writes nothing.
 	ResultStatus failedWrite = ResultStatus::ok;
+	// The deferred answer. laterRequested is set by an accepted RespondLater and never cleared. abandonedCalled is set by Abandon(), and
+	// from then on the step does not run.
+	bool laterRequested = false;
+	bool abandonedCalled = false;
+	uint32 laterWaitMs = 0U;
+	Callback::Function<void(HttpExchange&)> laterStep;
+	Callback::Function<void()> laterAbandoned;
 
 
 public:
@@ -139,6 +150,12 @@ public:
 	// True when the request announced a body with a non-zero Content-Length.
 	bool HasBody() const {
 		return head.contentLength != 0U;
+	}
+
+
+	// True when the request is HTTP/1.1 with Expect: 100-continue.
+	bool ExpectsContinue() const {
+		return head.expectsContinue;
 	}
 
 
@@ -217,9 +234,10 @@ public:
 	}
 
 
-	// True once a header block has been started by Begin(). The server answers 500 or 400 only while this is false.
+	// True once a header block has been started by Begin(). The server answers 500 or 400 only while this is false. A deferred answer
+	// that has not been written yet does not count as started.
 	bool ResponseStarted() const {
-		return state != WriterState::idle;
+		return state != WriterState::idle && state != WriterState::deferred;
 	}
 
 
@@ -244,11 +262,88 @@ public:
 	}
 
 
+	// Leaves the answer to step, which the server runs once the request body is complete, and again once per server step while it has
+	// not started a response. The handler writes nothing, and calls RespondLater as its last call. step writes the whole response in the
+	// run that starts it; a response that is not complete when step returns closes the connection. abandoned runs once when the request
+	// ends without an answer from step: a read error, a close by the client, a timeout, the upload limit, a failed write
+	// of 100 Continue, the wait limit, a bad-request flag that a run of step leaves set, or a slot that the server finds closed. waitMs is
+	// that wait limit, in milliseconds from the end of the body; 0 takes the response deadline of the server. A handler that can take only
+	// so much of the body checks ContentLength() before it calls this.
+	// A callable may capture only pointers to objects that outlive the request, such as static objects: the locals of the handler are
+	// gone when it returns.
+	// Returns invalidParameter after Begin, after TakeOver, when RespondLater was already accepted, and for an empty step.
+	ResultStatus RespondLater(
+		Callback::Function<void(HttpExchange&)> step,
+		Callback::Function<void()> abandoned = {},
+		uint32 waitMs = 0U)
+	{
+		if (state != WriterState::idle || laterRequested || !step) {
+			return ResultStatus::invalidParameter;
+		}
+
+		laterRequested = true;
+		laterStep = step;
+		laterAbandoned = abandoned;
+		laterWaitMs = waitMs;
+		state = WriterState::deferred;
+		return ResultStatus::ok;
+	}
+
+
 	// For the server only: hands one piece of the request body to the receiver, or drops it when there is none.
 	void DeliverBody(std::span<const uint8> piece) const {
 		if (bodyReceiver) {
 			bodyReceiver(piece);
 		}
+	}
+
+
+	// For the server only: true once RespondLater has been accepted.
+	bool LaterRequested() const {
+		return laterRequested;
+	}
+
+
+	// For the server only: the wait limit of RespondLater, in milliseconds. 0 means the response deadline.
+	uint32 LaterWaitMs() const {
+		return laterWaitMs;
+	}
+
+
+	// For the server only: runs the step with the writer open. Nothing runs once abandoned has been called or a response has started.
+	void RunLater() {
+		if (!laterRequested || abandonedCalled || ResponseStarted()) {
+			return;
+		}
+
+		state = WriterState::idle;
+		laterStep(*this);
+	}
+
+
+	// For the server only: calls the abandoned callback once, before the server answers a request that ends without an answer from step,
+	// or closes it. Nothing is called after a response has started, or when RespondLater was not accepted.
+	void Abandon() {
+		if (!laterRequested || abandonedCalled || ResponseStarted()) {
+			return;
+		}
+
+		abandonedCalled = true;
+		if (laterAbandoned) {
+			laterAbandoned();
+		}
+	}
+
+
+	// For the server only: writes the interim response 100 Continue. The writer state does not change.
+	ResultStatus WriteContinue() {
+		return WriteTexts({ "HTTP/1.1 100 Continue\r\n\r\n" });
+	}
+
+
+	// For the server only: the response closes the connection, because the bytes that followed the request are dropped.
+	void ForceClose() {
+		head.keepAlive = false;
 	}
 
 

@@ -201,6 +201,14 @@ bool KeepAliveOf(const std::string& wire) {
 }
 
 
+bool ExpectsContinueOf(const std::string& wire) {
+	Parser parser(CapturedNames);
+	std::size_t consumed = 0;
+	VHAL_CHECK_EQ(parser.Feed(Bytes(wire), consumed), Event::headComplete);
+	return parser.Head().expectsContinue;
+}
+
+
 void SamplesEverySplit() {
 	for (const Sample& sample : Samples) {
 		int before = VhalCheck::failCount;
@@ -479,6 +487,18 @@ void KeepAliveFollowsVersionAndConnection() {
 }
 
 
+// Expect: 100-continue is read for HTTP/1.1 in any letter case, with spaces around the value. HTTP/1.0 ignores the expectation, and any
+// other value is not the expectation.
+void ExpectContinueFollowsVersionAndValue() {
+	VHAL_CHECK(ExpectsContinueOf("POST / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 1\r\n\r\n"));
+	VHAL_CHECK(ExpectsContinueOf("POST / HTTP/1.1\r\nHost: h\r\nExpect: 100-Continue\r\n\r\n"));
+	VHAL_CHECK(ExpectsContinueOf("POST / HTTP/1.1\r\nHost: h\r\nexpect:   100-CONTINUE  \r\n\r\n"));
+	VHAL_CHECK(!ExpectsContinueOf("POST / HTTP/1.0\r\nExpect: 100-continue\r\n\r\n"));
+	VHAL_CHECK(!ExpectsContinueOf("POST / HTTP/1.1\r\nHost: h\r\nExpect: 200-ok\r\n\r\n"));
+	VHAL_CHECK(!ExpectsContinueOf("POST / HTTP/1.1\r\nHost: h\r\n\r\n"));
+}
+
+
 void FailureStaysUntilReset() {
 	Parser parser(CapturedNames);
 	std::size_t consumed = 0;
@@ -553,6 +573,7 @@ int main() {
 		{ "http-parser-captured-values", CapturedValuesMatchNames },
 		{ "http-parser-capture-storage-shared", CapturedValuesShareTheStorage },
 		{ "http-parser-keepalive-defaults", KeepAliveFollowsVersionAndConnection },
+		{ "http-parser-expect-continue", ExpectContinueFollowsVersionAndValue },
 		{ "http-parser-failure-sticky-until-reset", FailureStaysUntilReset },
 		{ "http-parser-reset-drops-state", ResetDropsPartialLineAndCaptures },
 		{ "http-parser-slice-clamps", HttpSliceClampsAndNeverThrows },

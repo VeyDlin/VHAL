@@ -15,6 +15,7 @@ Header: `#include <Protocols/Network/Http/HttpServer.h>`
 | Responses by `Content-Length`, by chunked coding (HTTP/1.1), or as a body that ends at the close (HTTP/1.0 `StartChunked`); HEAD bodies suppressed | Content encoding (compression), cookies, sessions, multipart |
 | Keep-alive connections, one request at a time per connection | Takeover of a connection that has pipelined bytes or a request body |
 | Protocol upgrade by `TakeOver()` after a 101 response | Any upgraded protocol: the handler implements it |
+| An answer written after the request body, or later, by a step (`RespondLater`) | A response spread over several steps |
 | A fixed number of connection slots | Heap, threads, async I/O |
 
 ## The types
@@ -71,8 +72,8 @@ Matching: the path is the target without its query. The trie is searched depth f
 ## Handler contract
 
 - A handler is a plain function, `void (*)(HttpExchange& exchange)`. It has no captures; it runs inside `Process()`, on the caller's thread.
-- It writes the response through the exchange, or writes none. A response that is started but not complete when the handler returns closes the connection, with nothing more written (see Completeness).
-- If the handler returns with no response started, the server answers 400 when the bad-request flag is set (a `ReadParameter()` or `ReadQuery()` call failed) and 500 otherwise.
+- It writes the response through the exchange, or writes none, or leaves the answer to a step with `RespondLater()` (see Answer later). A response that is started but not complete when the handler returns closes the connection, with nothing more written (see Completeness).
+- If the handler returns with no response started, the server answers 400 when the bad-request flag is set (a `ReadParameter()` or `ReadQuery()` call failed) and 500 otherwise. A deferred answer follows the same flag: after each run of the step, a run that leaves the flag set and no response started gets 400 at once (see Answer later).
 - `ReadParameter()` and `ReadQuery()` parse an integer with `ParseInteger`. A missing or non-numeric value sets the flag and returns false.
 - A body receiver is set with `ReceiveBody()`. It is called in `Process()` for each piece of the body, after the handler returns. Without a receiver the body is discarded.
 
@@ -135,16 +136,135 @@ Any other incomplete response closes the connection, even for a keep-alive reque
 - A refused 101 closes the connection, since the response is then incomplete.
 - When it succeeds, the server stops reading, writing and closing the connection, and forgets its own slot. `Socket()` returns the connection for the new owner. The listener's pool slot is free for `Accept()` again only when the new owner calls `Close()` on the socket.
 
+## Answer later
+
+`RespondLater(step, abandoned, waitMs)` lets a handler return before its answer exists. The handler writes nothing, and calls `RespondLater` as its last call. The server then does the following, in this order:
+
+1. It reads the rest of the request body. Each piece restarts the request timeout. The upload limit, set by `SetUploadTimeoutMs(uploadMs)` (120000 ms by default), runs from the first byte of the request to its last body byte, and no piece restarts it: past it the server answers 408, runs `abandoned` and closes. A piece that arrives in the same `Process()` call in which the limit passes does not save the request. A body that stalls for the request timeout gets 408 too.
+2. When the body is complete, it runs `step` at once. For an HTTP/1.1 request with `Expect: 100-continue` whose body bytes did not come in the same read as the head, the server writes `HTTP/1.1 100 Continue` when the handler returns, so the client sends the body.
+3. While the step has not started a response, the server runs it again at each `Process()` call. Each run gets the response deadline of the server. A run that leaves the bad-request flag set (a `ReadParameter()` or `ReadQuery()` call failed) and starts no response gets 400 at once: the server runs `abandoned`, then writes 400, and the step does not run again.
+4. When `waitMs` has passed since the body was complete (0 means the response deadline), the server runs `abandoned`, then writes 500.
+
+While the step has not answered, the server reads nothing from that connection, and neither the idle nor the request timeout applies to it. The upload limit does not apply to the wait either.
+
+A handler that can take only a certain body size checks `ContentLength()` before it calls `RespondLater()`, so that it does not wait for a body it must refuse. A client that leaves while the step waits is noticed only when the answer is written, because the server does not read the connection in that time.
+
+The step writes its whole response in the run that starts it. A response that is not complete when the step returns closes the connection, so a step cannot stream a response over several runs.
+
+`step` and `abandoned` are `Callback::Function` objects, like the other callbacks. They may capture only pointers to objects that outlive the request, such as static objects. The locals of the handler are gone when it returns.
+
+- `RespondLater` returns `invalidParameter` after `Begin()`, after `TakeOver()`, when it has already been accepted, and for an empty `step`. Once it has been accepted, the handler's own writes return `invalidParameter` too.
+- `abandoned` runs exactly once when the request ends without an answer from the step: a read error, a close by the client, a 408 (the request timeout or the upload limit), a failed write of `100 Continue`, the wait limit (500), a bad-request flag left set by a run of the step (400), or a slot that the server finds closed. It never runs after the step has started a response. When the server answers in place of the step, `abandoned` runs before that answer; in every case it runs before the slot is reused.
+- Pipelining: bytes that follow the request in the same read are parsed only when the step's first run answers, either with its own response or with the 400 of the bad-request flag. Otherwise they are dropped, the response carries `Connection: close`, and the connection closes after the response.
+
+A firmware upload streams its body into a writer, and answers after the last byte:
+
+```cpp
+#include <Protocols/Network/Http/HttpServer.h>
+#include <Utilities/DataTypes.h>
+#include <span>
+#include <string_view>
+
+// The writer of the image. Its bytes go in order. The object has static storage, and the callbacks use it by name.
+class ImageWriter {
+public:
+    void Write(std::span<const uint8> piece) {
+        size += static_cast<uint32>(piece.size());
+    }
+
+    void Discard() {
+        size = 0U;
+    }
+
+    uint32 Size() const {
+        return size;
+    }
+
+private:
+    uint32 size = 0U;
+};
+
+ImageWriter image;
+
+// Each piece of the body goes to the writer while the request is read.
+void UploadPiece(std::span<const uint8> piece) {
+    image.Write(piece);
+}
+
+// Runs once the whole body has arrived.
+void UploadAnswer(HttpExchange& exchange) {
+    exchange.Respond(204U, std::string_view());
+}
+
+// The upload did not finish, so the partial image is dropped.
+void UploadAbandoned() {
+    image.Discard();
+}
+
+void UploadHandler(HttpExchange& exchange) {
+    exchange.ReceiveBody(&UploadPiece);
+    exchange.RespondLater(&UploadAnswer, &UploadAbandoned, 10000U);
+}
+```
+
+A command starts in the handler, and the step asks at each server step whether its result is there:
+
+```cpp
+#include <Protocols/Network/Http/HttpServer.h>
+#include <Utilities/DataTypes.h>
+#include <string_view>
+
+// A command that the device runs on its own. Start() begins it. The device's own task calls Finish() when it is done.
+class SelfTestCommand {
+public:
+    void Start() {
+        ready = false;
+    }
+
+    void Finish() {
+        ready = true;
+    }
+
+    bool Ready() const {
+        return ready;
+    }
+
+private:
+    bool ready = false;
+};
+
+SelfTestCommand selfTest;
+
+// Answers nothing until the result is there.
+void SelfTestStep(HttpExchange& exchange) {
+    if (!selfTest.Ready()) {
+        return;
+    }
+
+    exchange.Respond(200U, std::string_view("passed"));
+}
+
+// Starts the command, and leaves the answer to the step. A command that is not done after 60 s gets 500.
+void SelfTestHandler(HttpExchange& exchange) {
+    selfTest.Start();
+    exchange.RespondLater(&SelfTestStep, nullptr, 60000U);
+}
+```
+
 ## Timeouts and defaults
 
 | Timeout | Default | Set by | Meaning |
 |---------|---------|--------|---------|
 | Idle | 5000 ms | `SetTimeouts(idleMs, requestMs)` | A connection with no request in progress that gets no bytes for this long is closed without a response |
-| Request | 5000 ms | `SetTimeouts(idleMs, requestMs)` | A request not complete this long after the step that read its first byte is answered 408 and closed, unless a response has started |
-| Response deadline | 2000 ms | `SetResponseDeadlineMs(deadlineMs)` | The time from the start of a handler to the end of its response. Each write of the response waits at most for the time left |
+| Request | 5000 ms | `SetTimeouts(idleMs, requestMs)` | A request not complete this long after the step that read its first byte is answered 408 and closed, unless a response has started. For a request with a deferred answer (`RespondLater`), each body piece restarts this count |
+| Upload | 120000 ms | `SetUploadTimeoutMs(uploadMs)` | For a request with a deferred answer: the time from its first byte to its last body byte. No piece restarts it. Past it the request is answered 408 and closed, as for the request timeout. It does not apply to the wait for the step. A limit of 0 does not switch it off: a request with a deferred answer whose body is not complete after its head gets 408 at the next `Process()` call |
+| Wait limit | the response deadline | `RespondLater(step, abandoned, waitMs)` | From the end of the body to the answer of the step. When it passes, `abandoned` runs and the server answers 500. A `waitMs` of 0 takes the response deadline |
+| Response deadline | 2000 ms | `SetResponseDeadlineMs(deadlineMs)` | The time from the start of a handler or a step run to the end of its response. Each write of the response waits at most for the time left |
 | Generated response | the response deadline | `SetResponseDeadlineMs(deadlineMs)` | A response the server makes itself (404, 405, 408, and the others in the error table) has the same deadline as a handler's response |
 
 Reads never wait: each connection is polled with I/O timeout 0. Timeouts are checked once per `Process()` call, so they are as exact as the call rate of the loop. `SetTimeouts()` affects later checks. The listener's accept timeout is set to 0 by the constructor.
+
+A 408 for a request body needs `RespondLater`. A handler without it writes its response before the body arrives, so when the request timeout passes during the body, the server closes the connection and writes nothing more.
 
 The response deadline bounds the writes of a handler's response. The deadline is set when the handler starts. A write with no time left fails with timeout, and the connection closes. So one client that does not read holds `Process()` for at most the response deadline, plus one send. Then the connection closes, and its slot is free for the next client. The server never waits longer than that for one client's handler response.
 
@@ -154,13 +274,13 @@ Other fixed sizes: a read takes at most 128 bytes per step, and a connection's r
 
 | Status | When | Response |
 |--------|------|----------|
-| 400 | Malformed request line or header, a missing `Host` on HTTP/1.1, folded headers, bad or conflicting `Content-Length`, or a handler with a failed `ReadParameter()` or `ReadQuery()` and no response started | Generated responses close the connection. A handler's 400 keeps the connection if the request is keep-alive |
+| 400 | Malformed request line or header, a missing `Host` on HTTP/1.1, folded headers, bad or conflicting `Content-Length`, or a handler, or a run of a deferred step, with a failed `ReadParameter()` or `ReadQuery()` and no response started | Generated responses close the connection. A handler's 400 keeps the connection if the request is keep-alive. A deferred step's 400 runs `abandoned` first |
 | 404 | No pattern matches the path | Closed after the response |
 | 405 | The path matches, but no route has the method | `Allow` lists the methods of the matching patterns, in the order GET, HEAD, POST, PUT, DELETE, OPTIONS, with `, ` between them. A GET route also lists HEAD. Closed after the response |
-| 408 | The request did not complete within the request timeout, and no response had started | Closed after the response |
+| 408 | The request did not complete within the request timeout, and no response had started. A body of a request with a deferred answer counts too, and so does its upload limit | Closed after the response. `abandoned` runs when it has one |
 | 414 | Request line longer than `LineBytes` | Closed after the response |
 | 431 | Header line longer than `LineBytes`, or the captured values do not fit in `CaptureBytes` | Closed after the response |
-| 500 | The handler returned with no response started and the bad-request flag not set | Keeps the connection if the request is keep-alive |
+| 500 | The handler returned with no response started and the bad-request flag not set, or the wait limit of `RespondLater` passed | Keeps the connection if the request is keep-alive |
 | 501 | Method token other than the six above, or a `Transfer-Encoding` request header | Closed after the response |
 | 505 | HTTP version other than HTTP/1.0 or HTTP/1.1 | Closed after the response |
 
@@ -178,8 +298,9 @@ Generated responses (404, 405, 408, 414, 431, 501, 505, and parser 400) have no 
 - No heap. Every slot, parser, buffer and exchange is part of the `HttpServer` object.
 - `Process()` never waits for input. A handler that blocks stalls every connection until it returns.
 - Writes can wait during a response, each for at most the time left before the response deadline (2000 ms by default), because a write has no non-blocking form.
+- A 408 closes the connection without reading the bytes still in the receive buffer. The client may then see a connection reset instead of the 408.
 - The listener's pool must not hold more connections than `MaxConnections`.
-- A pipelined request is handled only after the handler of the request before it has returned.
+- A pipelined request is handled only after the handler of the request before it has returned. With `RespondLater`, it is handled only when the step's first run answers; otherwise its bytes are dropped and the connection closes after the response (see Answer later).
 
 ## WebSocket route
 
@@ -198,16 +319,18 @@ A WebSocket endpoint is one route of this server: `WebSocketUpgrade<Server>` wit
 
 Each `Process()` call also uses a 128-byte read buffer on the stack.
 
+The probe below includes the deferred answer: the step, the abandoned callback and the wait limit in each slot's `HttpExchange`, and the wait state and the first-byte tick of each connection, which the upload limit uses. The server holds the upload limit once. The growth is paid whether or not a handler uses `RespondLater`.
+
 ### Measured size
 
 The probe in `Common/Protocols/Network/Http/.test/size/` builds one server with one GET route on a Cortex-M4 at `-Os`. The sizes are in bytes of the object file.
 
 | Build | text | data | bss |
 |-------|------|------|-----|
-| Cortex-M4, `-Os`, one GET route | 5905 | 4 | 1288 |
-| Cortex-M4, `-Os`, one GET route and one WebSocket route | 11472 | 4 | 2480 |
+| Cortex-M4, `-Os`, one GET route | 6633 | 4 | 1352 |
+| Cortex-M4, `-Os`, one GET route and one WebSocket route | 12212 | 4 | 2544 |
 
-The second row is the server with a WebSocket route, which adds the session pool and the upgrade of [WebSocketServer](../WebSocket/WebSocketServer.md). Its link keeps no `__throw_*` helper (the probe's `FORBID abort "__throw_*"`).
+The probe builds two connection slots (`MaxConnections` 2). The second row is the server with a WebSocket route, which adds the session pool and the upgrade of [WebSocketServer](../WebSocket/WebSocketServer.md). Its link keeps no `__throw_*` helper (the probe's `FORBID abort "__throw_*"`).
 
 `text` is the code, and it includes the read-only data. `bss` is the RAM of the server object. It does not count the buffers that the caller places.
 
