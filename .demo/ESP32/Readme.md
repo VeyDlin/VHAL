@@ -114,3 +114,12 @@ The option "Run the partition store demo instead of the blink demo" (`CONFIG_VHA
 - The demo opens `storage` with `PartitionFlashESP`, and keeps a counter in a `KeyValueStore` under key 1. Each start reads the counter, adds one, writes it, reads it back and prints `Counter: <n>` on UART0. The counter survives a reset.
 - ESP-IDF does not read back a write by default (`CONFIG_SPI_FLASH_VERIFY_WRITE` is off, `components/spi_flash/Kconfig:197-200`). The store reads back what it writes.
 - A sector erase, and each write chunk of up to 8192 bytes, holds the cache of the flash off on both CPUs and holds the interrupts that are not in IRAM off (`components/spi_flash/cache_utils.c:89-123`). An interrupt on the same flash must be in IRAM and must not depend on flash timing.
+
+
+## LED Strip
+
+The option "Run the LED strip demo instead of the blink demo" (`CONFIG_VHAL_DEMO_LED_STRIP`, menuconfig → "VHAL demo: LED strip") replaces the blink task with `DemoLedStrip::Run()` (`Application/DemoLedStrip/`). It excludes the other two demos, and it defines `VHAL_ESP32_RMT` in `Bsp/VHALConfig.h`.
+
+- The demo drives four WS2812B or SK6812 pixels through `RmtLedTransport`, and moves one lit pixel along the strip every 200 ms.
+- `CONFIG_VHAL_DEMO_LED_STRIP_PIN` is the pin of the strip's data input: GPIO10 on the ESP32-C3, where GPIO18 is a line of the USB port, and GPIO18 on the other chips.
+- The chip must have the RMT peripheral. The wiki page of `RmtAdapter` lists the chips and their limits, and the page of the driver gives the input level that each LED part needs from a 3.3 V output.

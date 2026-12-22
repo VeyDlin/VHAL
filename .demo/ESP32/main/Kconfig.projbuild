@@ -1,7 +1,6 @@
 menu "VHAL demo: WebSocket server"
 	config VHAL_DEMO_WEBSOCKET_SERVER
 		bool "Run the WebSocket server demo instead of the blink demo"
-		depends on !VHAL_DEMO_LED_STRIP
 		default n
 		help
 			The demo starts a Wi-Fi access point, an HTTP server on port 80 with GET /hello, and a WebSocket route on /ws that echoes
@@ -19,7 +18,7 @@ endmenu
 menu "VHAL demo: partition store"
 	config VHAL_DEMO_PARTITION_STORE
 		bool "Run the partition store demo instead of the blink demo"
-		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_LED_STRIP
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER
 		default n
 		help
 			The demo opens the data partition "storage" of partitions.csv, keeps a counter in a KeyValueStore on it, adds one at each start
@@ -39,5 +38,8 @@ menu "VHAL demo: LED strip"
 		int "GPIO of the data input of the strip"
 		depends on VHAL_DEMO_LED_STRIP
 		range 0 48
+		default 10 if IDF_TARGET_ESP32C3
 		default 18
+		help
+			GPIO18 of the ESP32-C3 is a line of its USB port, so the default there is another pin.
 endmenu
