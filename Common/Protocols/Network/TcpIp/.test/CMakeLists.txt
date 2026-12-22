@@ -25,7 +25,8 @@ vhal_declared(Test*.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
   TestDhcpClient.cpp
-  TestDhcpLease.cpp)
+  TestDhcpLease.cpp
+  TestFaultLink.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -246,6 +247,15 @@ vhal_test(TestDhcpClient.cpp
 # expiry drops the address and restarts, a 30-second lease is raised to 60, an infinite lease never times out, Release sends DHCPRELEASE, and
 # the first exchange backs off with its jitter.
 vhal_test(TestDhcpLease.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The fault link around another EthernetLink: each fault fires alone at the rate of 1000 per thousand and is counted, the held frames follow the
+# next one or the next poll, and the same seed gives the same faults.
+vhal_test(TestFaultLink.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
