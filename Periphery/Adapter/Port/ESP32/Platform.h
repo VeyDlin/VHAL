@@ -124,3 +124,8 @@
 		#include "esp_crt_bundle.h"
 	#endif
 #endif
+
+#ifdef VHAL_ESP32_PARTITION
+	#include "esp_partition.h"
+	#include "esp_flash.h"
+#endif

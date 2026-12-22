@@ -12,6 +12,7 @@ Headers:
 - `#include <Drivers/Memory/BlockDevice/BlockDeviceMemory.h>`: a random-access memory over any block device, for a consumer of `IRandomAccessMemory` (see [Block Device Memory](BlockDeviceMemory.md))
 - `#include <Drivers/Memory/BlockDevice/PrefetchBlockDevice.h>`: a read-ahead wrapper over any block device, which reads the next range on a runner while the caller works (see [Prefetch Block Device](PrefetchBlockDevice.md))
 - `#include <Adapter/Port/ESP32/Common/SdmmcAdapterESP.h>`: an SD card on the ESP32 SDMMC host (see [SDMMC Adapter](../../../../Periphery/Adapter/Port/ESP32/Common/SdmmcAdapter.md))
+- A `RawFlashBlockDevice` on an ESP32 data partition, with `#include <Adapter/Port/ESP32/Common/PartitionFlashESP.h>` as the raw part (see [PartitionFlash](../../../../Periphery/Adapter/Port/ESP32/Common/PartitionFlash.md))
 
 ## Interface
 

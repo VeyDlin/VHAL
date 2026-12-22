@@ -79,3 +79,7 @@
 	#include <Adapter/Port/ESP32/Common/SocketListenerAdapterESP.h>
 	#include <Adapter/Port/ESP32/Common/DatagramAdapterESP.h>
 #endif
+
+#ifdef VHAL_ESP32_PARTITION
+	#include <Adapter/Port/ESP32/Common/PartitionFlashESP.h>
+#endif

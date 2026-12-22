@@ -2,7 +2,7 @@
 
 A store of fixed-size records on a raw flash region, in `Common/Utilities/Database/RingStore/`, namespace `RingStore`. It is the stage 1 of issue #171: a sensor's records go to a region of NOR flash, the region wraps, and the oldest records are dropped when the space is needed again. The store numbers each record by its position, which is unique and only grows; a record's time is an ordinary field of the record, and the store keeps no time of its own. The store is header-only, makes no heap allocation, and reports every failure as a `ResultStatus`.
 
-The store is tested on a host against a model of the W25Q16JV, through the SPI NOR driver. It needs a part whose program unit is at least 32 bytes and divides the erase unit, and whose rewrite rule is `clearBits`.
+The store is tested on a host against a model of the W25Q16JV, through the SPI NOR driver. It needs a part whose program unit is at least 32 bytes and divides the erase unit, and whose rewrite rule is `clearBits`. On the ESP32, an encrypted partition is refused, so the store runs on a plain partition of `PartitionFlashESP` only (see [PartitionFlash](../../../../Periphery/Adapter/Port/ESP32/Common/PartitionFlash.md)).
 
 For larger store sectors, a 32 KB or 64 KB erase unit, the store takes a `SpiNorBlockView` in place of the part: each sector is then one block erase of the part. See [SpiNorBlockView](../../../Drivers/Memory/Nor/SpiNorBlockView.md).
 
@@ -248,7 +248,7 @@ Without the option, neither `SetClock` nor `Timing` compiles, and the store make
 - **A power cut can give a position again.** A record that a cut lost before its `Flush` returned is not on the part, so `Mount` does not see it, and the next record gets its position. A record that `Flush` has returned keeps its position through a cut.
 - **A region with no valid header restarts its positions.** `Mount` finds no sequence to continue from when every sector header is damaged or blank, so the first sector opened is sequence 1. A damaged sector right after a valid newest sector is counted (see [Positions](#positions)); a region whose every header is damaged has no such sector to count. This needs every header of the region to be corrupted, which a single bit flip does not do.
 - **`GetOldestPosition` reads nothing.** It is the first slot of the oldest sector. When that slot is torn, `Seek` passes it, and when no valid record follows, `Seek` gives `outOfRange` for every position.
-- **A part that is not `clearBits` is refused.** A part whose `RewriteRule` is `once` (the G0 and G4 flash) or whose `writeUnit` is not 1 is `notSupported` at `Mount`, because a flush of a partial page programs a unit twice.
+- **A part that is not `clearBits` is refused.** A part whose `RewriteRule` is `once` (the G0 and G4 flash) or whose `writeUnit` is not 1 is `notSupported` at `Mount`, because a flush of a partial page programs a unit twice. An encrypted ESP32 partition (`writeUnit` 16, `once`) is such a part (see [PartitionFlash](../../../../Periphery/Adapter/Port/ESP32/Common/PartitionFlash.md)).
 - **A program unit above `maxProgramBytes`** is `notSupported`, and so is a sector too small for one slot.
 - **The region must lie below 4 GiB**, because the raw addresses are 32-bit.
 - **The blank test reads the header only.** A sector whose 32 header bytes read blank is used without an erase. A power cut in the middle of an erase can leave the header blank and the body not. The records programmed there then read back as torn, and their CRCs refuse them. The store does not detect this case at open.

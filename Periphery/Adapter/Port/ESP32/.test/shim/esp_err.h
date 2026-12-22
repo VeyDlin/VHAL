@@ -20,6 +20,10 @@ typedef int esp_err_t;
 #define ESP_ERR_TIMEOUT 0x107
 #define ESP_ERR_INVALID_RESPONSE 0x108
 #define ESP_ERR_INVALID_CRC 0x109
+#define ESP_ERR_NOT_ALLOWED 0x10D
+
+// The flash layer reports a chip that does not answer as an invalid response (esp_flash_err.h:29).
+#define ESP_ERR_FLASH_NO_RESPONSE ESP_ERR_INVALID_RESPONSE
 
 // The ESP-IDF macro aborts on any failure, as the device does.
 #define ESP_ERROR_CHECK(error) do { if ((error) != ESP_OK) { std::abort(); } } while (0)
