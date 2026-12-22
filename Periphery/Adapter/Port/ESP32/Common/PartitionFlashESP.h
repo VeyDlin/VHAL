@@ -13,7 +13,9 @@ using APartitionFlash = class PartitionFlashESP;
 
 // A data partition of the flash table as an IRawFlash, over ESP-IDF's esp_partition API. Init finds the partition by its label among the
 // DATA partitions only, so an application, bootloader or partition table entry is never found, and a partition that is not a whole
-// number of 4096-byte sectors is refused. The partition's own flash chip is the one that is used.
+// number of 4096-byte sectors is refused. Every DATA partition can be opened, the NVS, OTA data and PHY partitions too, and a write or
+// an erase to one of them changes it: the caller chooses which partition it writes, and must not write the OTA data or NVS partition
+// it does not own. The partition's own flash chip is the one that is used.
 //
 // Geometry: capacity is the partition size, addressUnit 1, programSize 256, eraseSize 4096 and dieCount 1. A plain partition has
 // writeUnit 1 and the clearBits rule. An encrypted partition has writeUnit 16 and the once rule. The encrypted flag is read from the

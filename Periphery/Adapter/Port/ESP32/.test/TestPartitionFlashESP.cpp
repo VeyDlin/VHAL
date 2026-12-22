@@ -193,12 +193,51 @@ void TestReadProgramErase() {
 	std::array<uint8, 16> wide {};
 	PARTITION_STATUS(flash.Read(RawFlashAddress{storageBytes - 8U, 0}, std::span<uint8>(wide)), ResultStatus::outOfRange);
 
+	uint32 readsBefore = espFlashModel.readCalls;
+	uint32 programsBefore = espFlashModel.programCalls;
+	uint32 erasesBefore = espFlashModel.eraseCalls;
 	PARTITION_STATUS(flash.Read(RawFlashAddress{0, 1}, std::span<uint8>(lastRead)), ResultStatus::invalidParameter);
 	PARTITION_STATUS(flash.Program(RawFlashAddress{0, 1}, std::span<const uint8>(last)), ResultStatus::invalidParameter);
 	PARTITION_STATUS(flash.Erase(RawFlashAddress{0, 1}), ResultStatus::invalidParameter);
+	PARTITION_TRUE(espFlashModel.readCalls == readsBefore);
+	PARTITION_TRUE(espFlashModel.programCalls == programsBefore);
+	PARTITION_TRUE(espFlashModel.eraseCalls == erasesBefore);
 
 	PARTITION_STATUS(flash.Erase(RawFlashAddress{0x1000U, 0}), ResultStatus::ok);
+	erasesBefore = espFlashModel.eraseCalls;
 	PARTITION_STATUS(flash.Erase(RawFlashAddress{0x800U, 0}), ResultStatus::invalidParameter);
+	PARTITION_TRUE(espFlashModel.eraseCalls == erasesBefore);
+}
+
+
+// EraseAll erases every sector of the partition and nothing outside it: the first and the last byte are erased, and the bytes of the
+// partitions on either side keep their values.
+void TestEraseAllErasesOnlyThePartition() {
+	ResetModel();
+
+	PartitionFlashESP flash;
+	PARTITION_STATUS(flash.Init("storage"), ResultStatus::ok);
+
+	const std::array<uint8, 1> marker {0x00};
+	PARTITION_STATUS(flash.Program(RawFlashAddress{0, 0}, std::span<const uint8>(marker)), ResultStatus::ok);
+	PARTITION_STATUS(flash.Program(RawFlashAddress{storageBytes - 1U, 0}, std::span<const uint8>(marker)), ResultStatus::ok);
+
+	espFlashModel.memory[factoryAddress + factoryBytes - 1U] = 0x3CU;
+	espFlashModel.memory[tinyAddress] = 0x3CU;
+
+	PARTITION_STATUS(flash.EraseAll(), ResultStatus::ok);
+
+	std::vector<uint8> whole(storageBytes, 0x00);
+	PARTITION_STATUS(flash.Read(RawFlashAddress{0, 0}, std::span<uint8>(whole)), ResultStatus::ok);
+	bool allErased = true;
+	for (uint8 byte : whole) {
+		if (byte != 0xFF) {
+			allErased = false;
+		}
+	}
+	PARTITION_TRUE(allErased);
+	PARTITION_TRUE(espFlashModel.memory[factoryAddress + factoryBytes - 1U] == 0x3CU);
+	PARTITION_TRUE(espFlashModel.memory[tinyAddress] == 0x3CU);
 }
 
 
@@ -394,8 +433,10 @@ void TestKeyValueStoreOnPartition() {
 		PARTITION_STATUS(store.Init(flash), ResultStatus::ok);
 		PARTITION_STATUS(store.Write(7, std::span<const uint8>(payload)), ResultStatus::ok);
 
+		PartitionFlashESP reopenedFlash;
+		PARTITION_STATUS(reopenedFlash.Init(label), ResultStatus::ok);
 		KeyValueStore<64> reopened;
-		PARTITION_STATUS(reopened.Init(flash), ResultStatus::ok);
+		PARTITION_STATUS(reopened.Init(reopenedFlash), ResultStatus::ok);
 		std::array<uint8, 4> readBack {};
 		uint32 length = 0;
 		PARTITION_STATUS(reopened.Read(7, std::span<uint8>(readBack), length), ResultStatus::ok);
@@ -433,6 +474,7 @@ int main() {
 	TestReadProgramErase();
 	TestProgramStaysInItsUnit();
 	TestEncryptedWriteUnit();
+	TestEraseAllErasesOnlyThePartition();
 	TestReadOnlyPartition();
 	TestErrorMapping();
 	TestIdentify();

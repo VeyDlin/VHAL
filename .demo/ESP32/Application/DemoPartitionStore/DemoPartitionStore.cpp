@@ -23,6 +23,11 @@ PartitionFlashESP storage;
 KeyValueStore<counterBytes> store;
 
 
+Console& Out() {
+	return System::console;
+}
+
+
 void Halt() {
 	while (true) {
 		System::DelayMs(haltDelayMs);

@@ -26,7 +26,7 @@ The demo is `.demo/ESP32`, the partition store (`CONFIG_VHAL_DEMO_PARTITION_STOR
 
 ## Init
 
-`Init` looks the partition up with `esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label)`. The lookup matches the DATA type only, because ESP-IDF's type-any lookup would also return an application partition with the same label (`components/esp_partition/partition.c:311-313` is the guard, and `:343` compares the label).
+`Init` looks the partition up with `esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label)`. The lookup matches the DATA type only, because ESP-IDF's type-any lookup would also return an application partition with the same label. The type filter is `components/esp_partition/partition.c:337`, and the label comparison is `:343`.
 
 A failed `Init` leaves the object uninitialised, also when it was initialised before.
 
@@ -77,7 +77,7 @@ An encrypted partition exists only when flash encryption is on at run time. ESP-
 
 `Identify` calls `esp_flash_read_id` on the partition's chip. The 24-bit value is split as follows: bits 23:16 are the manufacturer, bits 15:8 the memory type and bits 7:0 the capacity code. The split into memory type and capacity code is the class's own; ESP-IDF gives one 24-bit value. `sfdpPresent` is `false`.
 
-The ID is returned as read. The part is not matched to a named datasheet entry, so `notRecognized` never comes from this class. For USB mass storage, `RawFlashBlockDevice::IsPresent` reports `ok` when the chip answers.
+The ID is returned as read. The part is not matched to a named datasheet entry, so `notRecognized` never comes from this class. `RawFlashBlockDevice::IsPresent` returns `ok` when `Identify` returns `ok` or `notRecognized`, and otherwise the status of `Identify` (`Common/Drivers/Memory/BlockDevice/RawFlashBlockDevice.h:173-180`). The USB mass storage function reads that value as the medium's presence (`Common/Protocols/Usb/Class/Msc/MscFunction.h:1246`).
 
 ## Erase and program
 
@@ -103,6 +103,6 @@ The partition table of the demo is `partitions.csv`. Its `storage` entry is a da
 
 ## Tests
 
-The host tests are in `.test/TestPartitionFlashESP.cpp` of the ESP32 port. They run over a RAM model of the partition and the flash chip (`shim/esp_partition.h`, `shim/esp_flash.h`), with the same checks of ESP-IDF. The model erases to 0xFF and programs with AND. The tests run the class under `KeyValueStore` and under `RingStore`, and check the status of each ESP-IDF error.
+The host tests are in `.test/TestPartitionFlashESP.cpp` of the ESP32 port. They run over a RAM model of the partition and the flash chip (`shim/esp_partition.h`, `shim/esp_flash.h`), with the same checks of ESP-IDF. The model erases to 0xFF and programs with AND. The tests run the class under `KeyValueStore`, and reopen the stored data through a second object on the same label. They mount a `RingStore` on a plain partition and check that the encrypted one is refused (`notSupported`). They check the status of each ESP-IDF error.
 
 Not tested on a device: the window of a sector erase, the duration of `EraseAll`, the cost of an encrypted read, and the NOR program and erase times of the chips in use.
