@@ -745,10 +745,40 @@ void PeerSegmentSizeIsCappedByOurLimit() {
 }
 
 
+// RFC 9293 section 3.8.6.2.1 applied to the FIN (section 3.10.4 puts the FIN after the queued SENDs): a FIN alone is held by the window like text,
+// unless nothing lies before it. Our ISS is 1000 and the peer's 5000. We send 500 bytes (1001 to 1500) and close: the FIN has its place at 1501.
+// The peer acknowledges 100 bytes with a window of zero: SND.UNA is 1101 and the FIN at 1501 is past SND.UNA + 0, so it is held, and the Take
+// gives nothing. When the peer acknowledges all 500 bytes with a window of 8192, SND.UNA is 1501, the place of the FIN: the FIN goes alone.
+void FinHeldByTheWindowAlone() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(500U, 'h')).IsOk());
+	std::vector<TcpConnectionTest::Taken> text = harness.Take();
+	VHAL_CHECK_EQ(text.size(), 1U);
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1101U, "", 0U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1501U, "", 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> fin = harness.Take();
+	VHAL_CHECK_EQ(fin.size(), 1U);
+	if (fin.size() == 1U) {
+		VHAL_CHECK_EQ(fin[0].header.sequence, 1501U);
+		VHAL_CHECK(fin[0].header.Has(TcpSegment::flagFin));
+		VHAL_CHECK_EQ(fin[0].data.size(), 0U);
+	}
+}
+
+
 }
 
 
 int main() {
+	FinHeldByTheWindowAlone();
 	PeerSegmentSizeIsCappedByOurLimit();
 	ZeroWindowProcessesAcknowledgmentAtRcvNxt();
 	BothFullRingsGoOnWhenOneSideReads();

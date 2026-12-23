@@ -1176,10 +1176,16 @@ private:
 	}
 
 
-	// The FIN alone, when all the text before it has been sent (RFC 9293 section 3.10.4, the FIN goes after the queued SENDs). A zero window
-	// does not hold it back, since it has no text that needs the window.
+	// The FIN alone, when all the text before it has been sent (RFC 9293 section 3.10.4, the FIN goes after the queued SENDs). The window holds it
+	// as it holds text: it goes when its place lies before SND.UNA + min(SND.WND, cwnd), or when its place is SND.UNA, since then nothing lies
+	// before it (RFC 9293 section 3.8.6.2.1).
 	bool NextFin(TcpOutgoing& outgoing) const {
 		if (!finRequested || sndNxt != finSequence) {
+			return false;
+		}
+
+		uint32 window = congestion.Window() < sndWnd ? congestion.Window() : sndWnd;
+		if (finSequence != sndUna && !TcpSequence::Before(finSequence, sndUna + window)) {
 			return false;
 		}
 
