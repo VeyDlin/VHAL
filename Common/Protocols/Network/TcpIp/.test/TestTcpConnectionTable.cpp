@@ -164,7 +164,7 @@ static void EveryEphemeralPortButOneInUse() {
 	taken[16383U] = false;
 	uint32 next = 0U;
 	bool found = false;
-	uint16 port = Table::SearchEphemeralPort(3718601738U, next, [](uint16 candidate) {
+	uint16 port = Table::SearchEphemeralPort(3718601738U, next, [](uint16 candidate) -> bool {
 		return taken[candidate - 49152U];
 	}, found);
 	VHAL_CHECK(found);
@@ -178,7 +178,7 @@ static void AllEphemeralPortsInUse() {
 	taken.fill(true);
 	uint32 next = 0U;
 	bool found = true;
-	Table::SearchEphemeralPort(3718601738U, next, [](uint16 candidate) {
+	Table::SearchEphemeralPort(3718601738U, next, [](uint16 candidate) -> bool {
 		return taken[candidate - 49152U];
 	}, found);
 	VHAL_CHECK(!found);
@@ -384,11 +384,11 @@ static void QuotedSequenceIsInFlightOnly() {
 // The builder's settings of Tcp(): the values given, and the defaults of the wiki page (1 connection, 2048-byte rings, 1000 ms minimum
 // retransmission time-out, 30000 ms maximum segment lifetime, and 100000 ms give-up time).
 static void BuilderKeepsTheTcpSettings() {
-	static constexpr InterfaceBuilder given = InterfaceBuilder().Clock<&TestNow>().Random<&TestRandom>().Tcp(2U, 1024U, 512U).TcpMinimumRetransmitMs(500U).TcpMaximumSegmentLifetimeMs(60000U).TcpGiveUpMs(5000U);
+	static constexpr InterfaceBuilder given = InterfaceBuilder().Clock<&TestNow>().Random<&TestRandom>().Tcp(2U, 1024U, 1536U).TcpMinimumRetransmitMs(500U).TcpMaximumSegmentLifetimeMs(60000U).TcpGiveUpMs(5000U);
 	VHAL_CHECK(given.Check());
 	VHAL_CHECK_EQ(given.GetSettings().tcpConnections, 2U);
 	VHAL_CHECK_EQ(given.GetSettings().tcpSendBytes, 1024U);
-	VHAL_CHECK_EQ(given.GetSettings().tcpReceiveBytes, 512U);
+	VHAL_CHECK_EQ(given.GetSettings().tcpReceiveBytes, 1536U);
 	VHAL_CHECK_EQ(given.GetSettings().tcpMinimumRetransmitMs, 500U);
 	VHAL_CHECK_EQ(given.GetSettings().tcpMaximumSegmentLifetimeMs, 60000U);
 	VHAL_CHECK_EQ(given.GetSettings().tcpGiveUpMs, 5000U);
