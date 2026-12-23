@@ -39,7 +39,8 @@ vhal_declared(Test*.cpp
   TestTcpConnectionHandshake.cpp
   TestTcpConnectionClose.cpp
   TestTcpConnectionTransfer.cpp
-  TestTcpConnectionTimers.cpp)
+  TestTcpConnectionTimers.cpp
+  TestTcpConnectionProtection.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -398,6 +399,15 @@ vhal_test(TestTcpConnectionTransfer.cpp
 
 # The timers of a connection: TIME-WAIT, the give-up time, the probe, keep-alive and the FIN-WAIT-2 limit of a released socket.
 vhal_test(TestTcpConnectionTimers.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The protection of a connection against blind resets, SYNs and ACKs (RFC 5961 sections 3.2, 4.2, 5.2 and 7): a RST outside the window, inside it
+# but not exact, and exact; a SYN in a synchronized state; the ACK range; the limit of ten challenge ACKs in five seconds, shared by all of them,
+# with an ACK for a segment that has text never limited; and the floor of 64 for the peer's MSS option.
+vhal_test(TestTcpConnectionProtection.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
