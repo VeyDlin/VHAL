@@ -239,7 +239,16 @@ static void ArpNeverAnsweringEndsAtTheConnectTimeout() {
 	}
 
 	VHAL_CHECK_EQ(CountSentTcp(link), 0U);
-	simulatedNowMs = 5000U;
+
+	// The connect timeout counts from the open at 1000 ms, so it ends at 6000 ms.
+	simulatedNowMs = 5999U;
+	host.Poll();
+	Result<TcpIp::TcpStatus> waiting = host.StatusOf(socket);
+	VHAL_CHECK(waiting.IsOk());
+	VHAL_CHECK(waiting.Value().state == TcpIp::TcpState::synSent);
+	VHAL_CHECK_EQ(waiting.Value().error, ResultStatus::ok);
+
+	simulatedNowMs = 6000U;
 	host.Poll();
 	VHAL_CHECK_EQ(CountSentTcp(link), 0U);
 	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
