@@ -400,8 +400,34 @@ void ResetInClosingLastAckAndTimeWaitCloses() {
 }
 
 
+// RFC 2525 section 2.17 and RFC 9293 section 3.6.1: Release with unread bytes loses them, so the connection sends its RST and is closed at once.
+// Nothing else is sent: the state is closed as soon as Release returns, and the RST is given once, by the next NextSegment. The interface
+// calls Sent for it even when the link refused it, so the slot is free.
+void ReleaseWithUnreadBytesClosesAtOnce() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "abc"), reset));
+	harness.Take();
+
+	harness.connection.Release(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+	VHAL_CHECK_EQ(rst.size(), 1U);
+	if (rst.size() == 1U) {
+		VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+		VHAL_CHECK_EQ(rst[0].header.sequence, 1001U);
+	}
+
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+}
+
+
 int main() {
 	ResetInClosingLastAckAndTimeWaitCloses();
+	ReleaseWithUnreadBytesClosesAtOnce();
 	PeerClosesFirst();
 	WeCloseFirst();
 	BothCloseAtOnce();

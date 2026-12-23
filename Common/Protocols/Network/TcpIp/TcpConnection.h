@@ -169,7 +169,8 @@ private:
 	uint32 challengeWindowStartMs = 0U;
 	uint32 challengesInWindow = 0U;
 
-	// The close by the application: released is set by Release, and resetPending when a RST is still to be sent.
+	// The close by the application: released is set by Release. resetPending holds a RST that NextSegment gives once. The RST is best effort: the
+	// interface calls Sent for it also when the link refused it, and Sent closes the connection, so no slot waits for it.
 	bool released = false;
 	bool resetPending = false;
 
@@ -572,8 +573,8 @@ public:
 	}
 
 
-	// The application lets the handle go. Unread received bytes are lost, so the connection sends a RST, which the next NextSegment gives
-	// (RFC 1122 section 4.2.2.13, RFC 2525 section 2.17). Otherwise the close is queued as in ShutdownSend. From then on the connection is
+	// The application lets the handle go. Unread received bytes are lost, so the connection is closed at once and a RST is kept pending: the next
+	// NextSegment gives it, once (RFC 1122 section 4.2.2.13, RFC 2525 section 2.17). Otherwise the close is queued as in ShutdownSend. From then on the connection is
 	// released: after it has gone to FIN-WAIT-2, it is closed 2 MSL after the later of that entry and this call, whatever arrives.
 	void Release(uint32 now) {
 		if (state == TcpState::closed) {
@@ -591,6 +592,7 @@ public:
 		bool losesData = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait;
 		if (unread && losesData) {
 			sendRing.Clear();
+			Close();
 			resetPending = true;
 			return;
 		}
