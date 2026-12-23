@@ -31,7 +31,11 @@ vhal_declared(Test*.cpp
   TestDhcpServerLeases.cpp
   TestDhcpClientWithServer.cpp
   TestFaultLink.cpp
-  TestTapInterop.cpp)
+  TestTapInterop.cpp
+  TestTcpSequence.cpp
+  TestTcpRetransmitTimer.cpp
+  TestTcpCongestion.cpp
+  TestTcpSegment.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -49,6 +53,10 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpMessage.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpServer.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSequence.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpRetransmitTimer.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpCongestion.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSegment.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -314,6 +322,40 @@ vhal_test(TestTapInterop.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The comparisons of TCP sequence numbers modulo 2^32: Before, AtOrBefore and Later hold across the wrap from 0xFFFFFFFF to 0, and equal
+# numbers are not before each other.
+vhal_test(TestTcpSequence.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The retransmission timeout of RFC 6298: the first sample, a second one worked by hand, the floor and the ceiling, the doubling of the back-off,
+# a sample that ends the back-off, a sample of zero, the three-second rule after a handshake, and Reset.
+vhal_test(TestTcpRetransmitTimer.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The congestion window of RFC 5681 and the recovery of RFC 6582: the initial windows, slow start and avoidance by counted bytes, the time-out
+# and its ssthresh, the three duplicates that do not cover recover, a recovery with two partial acknowledgments and a full one, a time-out
+# inside a recovery, and the idle restart. The recovery scenarios run with an initial sequence number that makes the numbers wrap.
+vhal_test(TestTcpCongestion.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The TCP segment of RFC 9293 section 3.1: a SYN with the MSS option and a data segment with an odd length decode and encode byte-exact with
+# their checksums worked in the test. The refusals are the size, the data offset and the checksum, and the options are read by their kind and
+# length, with the End of the list and the unknown kinds. ResetFor gives the reset of RFC 9293 section 3.10.7.1.
+vhal_test(TestTcpSegment.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
 
 # The builder's compile-time checks: the clock is required, the cache and the pending table need one entry, and the transmit buffer lies
 # between the 60-byte minimum frame and the largest Ethernet frame.
