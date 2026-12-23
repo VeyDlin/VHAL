@@ -531,10 +531,111 @@ void FinRidesOnTheLastTextAndAloneWithZeroWindow() {
 }
 
 
+
+// Moves the segments that from takes to to, delivering each at the clock of to. A reset that to answers is delivered back to from.
+void Exchange(TcpConnectionTest::Harness& from, TcpConnectionTest::Harness& to) {
+	std::vector<TcpConnectionTest::Taken> taken = from.Take();
+	for (const TcpConnectionTest::Taken& item : taken) {
+		TcpSegment segment = item.header;
+		segment.data = std::span<const uint8>(item.data);
+		TcpSegment reset;
+		if (to.Deliver(segment, reset)) {
+			TcpSegment unused;
+			from.Deliver(reset, unused);
+		}
+	}
+}
+
+
+// Both connections move on one clock: 10 ms per pass, then the segments of each side go to the other.
+void Pump(TcpConnectionTest::Harness& first, TcpConnectionTest::Harness& second, uint32 passes) {
+	for (uint32 pass = 0U; pass < passes; pass++) {
+		first.now += 10U;
+		second.now = first.now;
+		Exchange(first, second);
+		Exchange(second, first);
+	}
+}
+
+
+// RFC 9293 section 3.10.7.4, first step, the special allowance for a zero window: a segment with SEG.SEQ = RCV.NXT is processed for its ACK
+// even when RCV.WND is zero, and its text is dropped. Our ISS is 1000, the peer's 5000, and both are established. We send 100 bytes, which are
+// in flight at 1001 to 1100. The peer sends 2048 bytes at 5001, which fill our receive ring, so RCV.NXT is 7049 and RCV.WND is zero. Then it
+// sends 10 bytes at 7049, acknowledging our first 50 bytes (ACK 1051). The ACK is processed: 50 bytes leave the send ring, so writable is
+// 2048 - 50 = 1998 (it was 2048 - 100 = 1948). The text is dropped, so readable stays 2048, and an ACK is owed (a Take gives it with ACK 7049).
+void ZeroWindowProcessesAcknowledgmentAtRcvNxt() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(100U, 'o')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, std::string(2048U, 'i'), 8192U), reset));
+	VHAL_CHECK_EQ(harness.connection.Status().readable, 2048U);
+	VHAL_CHECK_EQ(harness.connection.Status().writable, 1948U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 7049U, 1051U, "0123456789", 8192U), reset));
+	VHAL_CHECK_EQ(harness.connection.Status().writable, 1998U);
+	VHAL_CHECK_EQ(harness.connection.Status().readable, 2048U);
+
+	std::vector<TcpConnectionTest::Taken> taken = harness.Take();
+	VHAL_CHECK_EQ(taken.size(), 1U);
+	if (taken.size() == 1U) {
+		VHAL_CHECK_EQ(taken[0].data.size(), 0U);
+		VHAL_CHECK_EQ(taken[0].header.acknowledgment, 7049U);
+		VHAL_CHECK_EQ(taken[0].header.window, 0U);
+	}
+}
+
+
+// RFC 9293 sections 3.8.6.2 and 3.10.7.4: both sides open at once (the simultaneous open of section 3.4 and 3.10.7.3), so the two connections
+// can be joined in one process. Each side writes 2048 bytes, the size of the other side's ring, and neither reads: both receive rings are
+// full and both windows are zero, with every byte acknowledged. Then one side reads 1000 bytes, and the other side reads all it has. Both
+// streams finish: each side gets 2048 bytes of the other one's pattern, and nothing is lost.
+void BothFullRingsGoOnWhenOneSideReads() {
+	TcpConnectionTest::Harness first;
+	TcpConnectionTest::Harness second;
+	first.Open(1000U);
+	second.Open(5000U, TcpIp::TcpSocketSettings(), TcpConnectionTest::peerEndpoint, TcpConnectionTest::ourEndpoint);
+	Pump(first, second, 4U);
+	VHAL_CHECK(first.connection.State() == TcpState::established);
+	VHAL_CHECK(second.connection.State() == TcpState::established);
+
+	std::string firstText(2048U, 'a');
+	std::string secondText(2048U, 'b');
+	VHAL_CHECK(first.Write(firstText).IsOk());
+	VHAL_CHECK(second.Write(secondText).IsOk());
+	Pump(first, second, 400U);
+	VHAL_CHECK_EQ(first.connection.Status().readable, 2048U);
+	VHAL_CHECK_EQ(second.connection.Status().readable, 2048U);
+	VHAL_CHECK_EQ(first.connection.Status().writable, 2048U);
+	VHAL_CHECK_EQ(second.connection.Status().writable, 2048U);
+
+	std::string firstGot = first.Read(1000U);
+	Pump(first, second, 400U);
+	std::string secondGot = second.Read(2048U);
+	Pump(first, second, 400U);
+	firstGot += first.Read(2048U);
+	secondGot += second.Read(2048U);
+	Pump(first, second, 400U);
+	firstGot += first.Read(2048U);
+	secondGot += second.Read(2048U);
+
+	VHAL_CHECK_EQ(firstGot.size(), 2048U);
+	VHAL_CHECK(firstGot == secondText);
+	VHAL_CHECK_EQ(secondGot.size(), 2048U);
+	VHAL_CHECK(secondGot == firstText);
+}
+
+
 }
 
 
 int main() {
+	ZeroWindowProcessesAcknowledgmentAtRcvNxt();
+	BothFullRingsGoOnWhenOneSideReads();
 	SequenceDistancePast2GiB();
 	FinAtRightEdgeIsOutsideWindow();
 	NagleHoldsSmallTextUntilAcknowledged();

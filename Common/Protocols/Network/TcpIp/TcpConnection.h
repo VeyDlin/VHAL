@@ -993,21 +993,19 @@ private:
 	}
 
 
-	// The sequence check of RFC 9293 section 3.10.7.4, first step, with the four cases of its table 6. RCV.WND is the edge less RCV.NXT.
+	// The sequence check of RFC 9293 section 3.10.7.4, first step, with the four cases of its table 6. RCV.WND is the edge less RCV.NXT. With
+// RCV.WND zero, the special allowance of the same section takes a segment at RCV.NXT, so that its ACK is processed; its text and FIN are then
+// dropped by ProcessText, and an ACK is owed.
 	bool Acceptable(const TcpSegment& segment) const {
 		uint32 window = Advertised();
+		if (window == 0U) {
+			return segment.sequence == rcvNxt;
+		}
+
 		uint32 length = segment.SequenceLength();
 		uint32 windowEnd = rcvNxt + window;
 		if (length == 0U) {
-			if (window == 0U) {
-				return segment.sequence == rcvNxt;
-			}
-
 			return TcpSequence::AtOrBefore(rcvNxt, segment.sequence) && TcpSequence::Before(segment.sequence, windowEnd);
-		}
-
-		if (window == 0U) {
-			return false;
 		}
 
 		uint32 lastByte = segment.sequence + length - 1U;

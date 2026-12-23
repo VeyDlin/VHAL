@@ -58,10 +58,11 @@ public:
 	explicit Harness(std::size_t ringSize = ringBytes) : sendMemory(ringSize), receiveMemory(ringSize) {}
 
 
-	// Attaches the memory and opens an active connection to peerEndpoint with the given initial sequence number.
-	void Open(uint32 initialSequence, const TcpIp::TcpSocketSettings& settings = TcpIp::TcpSocketSettings()) {
+	// Attaches the memory and opens an active connection from local to remote with the given initial sequence number. The default endpoints
+	// are ours and the peer's; a loopback test opens the other side with them swapped.
+	void Open(uint32 initialSequence, const TcpIp::TcpSocketSettings& settings = TcpIp::TcpSocketSettings(), Endpoint local = ourEndpoint, Endpoint remote = peerEndpoint) {
 		connection.Attach(sendMemory, receiveMemory);
-		connection.OpenActive(ourEndpoint, peerEndpoint, initialSequence, ownSegmentBytes, settings, limits, now);
+		connection.OpenActive(local, remote, initialSequence, ownSegmentBytes, settings, limits, now);
 	}
 
 
