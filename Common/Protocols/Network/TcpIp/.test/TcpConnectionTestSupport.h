@@ -63,10 +63,12 @@ public:
 	}
 
 
-	// Takes every segment that is due now, as the interface does: NextSegment, CopyData, then Sent once the link took it. The loop has a bound,
-	// so a connection that offers the same segment again and again stops the test instead of the test runner.
+	// Takes every segment that is due now, as the interface does in Poll: the timers first, then NextSegment, CopyData and Sent once the link
+	// took the segment. The loop has a bound, so a connection that offers the same segment again and again stops the test instead of the
+	// test runner.
 	std::vector<Taken> Take() {
 		std::vector<Taken> taken;
+		connection.RunTimers(now);
 		TcpIp::TcpConnection::TcpOutgoing outgoing;
 		for (int count = 0; count < 64 && connection.NextSegment(now, outgoing); count++) {
 			Taken item;
