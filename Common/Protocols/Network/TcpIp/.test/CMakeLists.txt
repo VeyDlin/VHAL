@@ -40,7 +40,8 @@ vhal_declared(Test*.cpp
   TestTcpConnectionClose.cpp
   TestTcpConnectionTransfer.cpp
   TestTcpConnectionTimers.cpp
-  TestTcpConnectionProtection.cpp)
+  TestTcpConnectionProtection.cpp
+  TestTcpConnectionPair.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -408,6 +409,15 @@ vhal_test(TestTcpConnectionTimers.cpp
 # but not exact, and exact; a SYN in a synchronized state; the ACK range; the limit of ten challenge ACKs in five seconds, shared by all of them,
 # with an ACK for a segment that has text never limited; and the floor of 64 for the peer's MSS option.
 vhal_test(TestTcpConnectionProtection.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# Two connections against each other: a simultaneous open, and 200 KB each way through rings of 2048 bytes, with loss, delay and duplicates of
+# the frames in four mixes, over eight seeds. The data is identical, both sides end closed or in TIME-WAIT, each fault fires, the simulated time is
+# below its bound, and no step of NextSegment and Sent runs on.
+vhal_test(TestTcpConnectionPair.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
