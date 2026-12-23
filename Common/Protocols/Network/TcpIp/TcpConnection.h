@@ -680,6 +680,20 @@ public:
 	}
 
 
+	// True when a RST waits for NextSegment: after a Release with unread bytes the connection is closed, and the RST is given once. The slot of
+	// the connection stays busy until Sent has taken the RST (TcpConnectionTable.h).
+	bool ResetPending() const {
+		return resetPending;
+	}
+
+
+	// True when the sequence number of a segment quoted in an ICMP error lies in flight, SND.UNA <= SEQ < sendMaximum (RFC 5927 section 4.1).
+	// The bound is sendMaximum and not SND.NXT: a time-out sets SND.NXT back to SND.UNA, and the segments sent before it are still in flight.
+	bool QuotedSequenceInFlight(uint32 sequence) const {
+		return TcpSequence::AtOrBefore(sndUna, sequence) && TcpSequence::Before(sequence, sendMaximum);
+	}
+
+
 	TcpStatus Status() const {
 		TcpStatus status;
 		status.state = state;

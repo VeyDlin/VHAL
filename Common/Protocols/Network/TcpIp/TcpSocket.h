@@ -42,11 +42,13 @@ enum class TcpState : uint8 {
 // The settings that a caller gives when it opens a connection. noDelay turns off the Nagle algorithm (RFC 1122 section 4.2.3.4). The
 // connect timeout is the time a SYN may stay unanswered before the connection fails with connectionTimedOut. RFC 1122 section 4.2.3.5
 // asks for at least three minutes for a SYN, which is the default; a caller may set less, and then it closes sooner. keepAliveMs is the
-// idle time before the first keep-alive probe (RFC 1122 section 4.2.3.6), and 0 turns keep-alive off.
+// idle time before the first keep-alive probe (RFC 1122 section 4.2.3.6), and 0 turns keep-alive off. localPort is the local port that the
+// caller asks for (the local port of OPEN, RFC 9293 section 3.9.1); 0 lets the interface choose one (RFC 6056 section 3.3.3).
 struct TcpSocketSettings {
 	bool noDelay = false;
 	uint32 connectTimeoutMs = 180000U;
 	uint32 keepAliveMs = 0U;
+	uint16 localPort = 0U;
 };
 
 
@@ -65,7 +67,8 @@ struct TcpStatus {
 };
 
 
-// The counters of the TCP module. Each counts the segments of the module, not the frames of the link.
+// The counters of the TCP module. Each counts the segments of the module, not the frames of the link. The interface keeps them, not the
+// connections, so a connection's own state does not grow for them.
 struct TcpStatistics {
 	uint32 connectionsOpened = 0U;
 	uint32 connectionsFailed = 0U;
@@ -75,8 +78,6 @@ struct TcpStatistics {
 	uint32 segmentsDroppedBadChecksum = 0U;
 	uint32 resetsSent = 0U;
 	uint32 resetsReceived = 0U;
-	uint32 challengeAcknowledgmentsSent = 0U;
-	uint32 challengeAcknowledgmentsSuppressed = 0U;
 };
 
 

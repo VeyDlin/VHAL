@@ -1,8 +1,8 @@
 #pragma once
 // The builder of the TCP/IP interface, in the style of the MQTT client builder: every method returns a modified copy, and the interface takes
 // the whole chain as one constant expression, as in TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder().Clock<&fn>()...; }>. The clock is
-// required. The other settings have defaults. A missing part, or a value that the interface cannot work with, fails the build with a Require
-// message that starts with "TcpIp: " (Utilities/CompileTime/Require.h).
+// required, and so is Random<&fn>() with Tcp(). The other settings have defaults. A missing part, or a value that the interface cannot work
+// with, fails the build with a Require message that starts with "TcpIp: " (Utilities/CompileTime/Require.h).
 //
 // The clock is a function pointer, a template argument, so the interface's time source is known at compile time, and Clock() changes the
 // type of the builder. Statistics() changes it too: the counters are a member only when it is chosen, so an interface without them costs
@@ -46,14 +46,44 @@ struct InterfaceSettings {
 
 	// The DHCP server's hooks (DhcpServer.h). DhcpServer() sets it; it needs Udp(). Off, the interface has none of that code.
 	bool dhcpServerEnabled = false;
+
+	// The TCP connections of the interface (TcpConnectionTable.h). Tcp() sets it; zero is no TCP module, and the interface then holds no TCP storage.
+	std::size_t tcpConnections = 0U;
+
+	// The bytes of the send ring and of the receive ring of each connection. Tcp() sets them; 2048 by default.
+	std::size_t tcpSendBytes = 2048U;
+	std::size_t tcpReceiveBytes = 2048U;
+
+	// The smallest retransmission time-out, in milliseconds (RFC 6298 section 2.4). TcpMinimumRetransmitMs() sets it; 1000 by default.
+	uint32 tcpMinimumRetransmitMs = 1000U;
+
+	// The maximum segment lifetime, in milliseconds (RFC 9293 section 3.4.2): TIME-WAIT lasts 2 MSL. TcpMaximumSegmentLifetimeMs() sets it; 30000
+	// by default.
+	uint32 tcpMaximumSegmentLifetimeMs = 30000U;
+
+	// The time without progress after which a connection gives up, in milliseconds (RFC 1122 section 4.2.3.5). TcpGiveUpMs() sets it; 100000 by
+	// default.
+	uint32 tcpGiveUpMs = 100000U;
 };
 
 
 // The smallest frame that the interface builds: the padded Ethernet frame of EthernetFrame::Encode (minimumFrameSize).
 inline constexpr std::size_t MinimumTransmitBufferSize = 60U;
 
+// The smallest transmit buffer that Tcp() accepts: the 54 bytes of the Ethernet, IPv4 and TCP headers, and the 536 bytes that every host must
+// take (RFC 9293 section 3.7.1), so that a segment of the default size always fits.
+inline constexpr std::size_t MinimumTcpTransmitBufferSize = 590U;
 
-template <uint32 (*ClockFn)() = nullptr, bool StatisticsEnabled = false>
+// The bytes of a TCP ring that Tcp() accepts: at least 536, the segment that every host must take, and at most 65535, the largest window
+// of the 16-bit field of the header (the window scale is not used).
+inline constexpr std::size_t MinimumTcpRingBytes = 536U;
+inline constexpr std::size_t MaximumTcpRingBytes = 65535U;
+
+// The connections of one interface: a handle keeps the index of its connection in a byte, so there are at most 32.
+inline constexpr std::size_t MaximumTcpConnections = 32U;
+
+
+template <uint32 (*ClockFn)() = nullptr, bool StatisticsEnabled = false, uint32 (*RandomFn)() = nullptr>
 class InterfaceBuilder {
 public:
 	// The clock that the interface reads its time from, in milliseconds. nullptr until Clock<Fn>() is called.
@@ -61,6 +91,10 @@ public:
 
 	// True when Statistics() was called, so the interface keeps the counters.
 	static constexpr bool statisticsEnabled = StatisticsEnabled;
+
+	// The function that gives the random words of the TCP module: the secret of the initial sequence numbers and of the ports. nullptr until
+	// Random<Fn>() is called.
+	static constexpr uint32 (*randomFunction)() = RandomFn;
 
 
 private:
@@ -77,14 +111,22 @@ public:
 
 	// The clock: a function that returns milliseconds as uint32. Required. The interface takes wrap-safe differences of its values.
 	template <uint32 (*Fn)()>
-	constexpr InterfaceBuilder<Fn, StatisticsEnabled> Clock() const {
-		return InterfaceBuilder<Fn, StatisticsEnabled>(settings);
+	constexpr InterfaceBuilder<Fn, StatisticsEnabled, RandomFn> Clock() const {
+		return InterfaceBuilder<Fn, StatisticsEnabled, RandomFn>(settings);
+	}
+
+
+	// The source of the random words of the TCP module: a function that returns 32 random bits. Required by Tcp(). It is called at the first
+	// connection and not before, since a generator may not run yet at the builder's time.
+	template <uint32 (*Fn)()>
+	constexpr InterfaceBuilder<ClockFn, StatisticsEnabled, Fn> Random() const {
+		return InterfaceBuilder<ClockFn, StatisticsEnabled, Fn>(settings);
 	}
 
 
 	// The opt-in counters of InterfaceStatistics (Interface.h). Without this call the interface keeps none, and its size is smaller.
-	constexpr InterfaceBuilder<ClockFn, true> Statistics() const {
-		return InterfaceBuilder<ClockFn, true>(settings);
+	constexpr InterfaceBuilder<ClockFn, true, RandomFn> Statistics() const {
+		return InterfaceBuilder<ClockFn, true, RandomFn>(settings);
 	}
 
 
@@ -169,6 +211,52 @@ public:
 	}
 
 
+	// The TCP module (TcpConnectionTable.h): the connections, and the bytes of the send and receive ring of each one. Off unless this is called.
+	// Between 1 and 32 connections, and each ring between 536 and 65535 bytes. It needs Random<Fn>() and a transmit buffer of at least 590 bytes,
+	// which Check() enforces. The timing settings below apply to the connections only.
+	constexpr InterfaceBuilder Tcp(std::size_t connections = 1U, std::size_t sendBytes = 2048U, std::size_t receiveBytes = 2048U) const {
+		Require<"TcpIp: Tcp() needs at least 1 connection">(connections >= 1U);
+		Require<"TcpIp: Tcp() takes at most 32 connections">(connections <= MaximumTcpConnections);
+		Require<"TcpIp: Tcp() needs a send ring of at least 536 bytes">(sendBytes >= MinimumTcpRingBytes);
+		Require<"TcpIp: Tcp() takes a send ring of at most 65535 bytes">(sendBytes <= MaximumTcpRingBytes);
+		Require<"TcpIp: Tcp() needs a receive ring of at least 536 bytes">(receiveBytes >= MinimumTcpRingBytes);
+		Require<"TcpIp: Tcp() takes a receive ring of at most 65535 bytes">(receiveBytes <= MaximumTcpRingBytes);
+		InterfaceBuilder next = *this;
+		next.settings.tcpConnections = connections;
+		next.settings.tcpSendBytes = sendBytes;
+		next.settings.tcpReceiveBytes = receiveBytes;
+		return next;
+	}
+
+
+	// The smallest retransmission time-out, in milliseconds (RFC 6298 section 2.4). Default 1000. From 200 to 60000.
+	constexpr InterfaceBuilder TcpMinimumRetransmitMs(uint32 milliseconds) const {
+		Require<"TcpIp: TcpMinimumRetransmitMs() needs at least 200 ms">(milliseconds >= 200U);
+		Require<"TcpIp: TcpMinimumRetransmitMs() takes at most 60000 ms">(milliseconds <= 60000U);
+		InterfaceBuilder next = *this;
+		next.settings.tcpMinimumRetransmitMs = milliseconds;
+		return next;
+	}
+
+
+	// The maximum segment lifetime, in milliseconds (RFC 9293 section 3.4.2): TIME-WAIT lasts 2 MSL. Default 30000. At least 1.
+	constexpr InterfaceBuilder TcpMaximumSegmentLifetimeMs(uint32 milliseconds) const {
+		Require<"TcpIp: TcpMaximumSegmentLifetimeMs() needs at least 1 ms">(milliseconds >= 1U);
+		InterfaceBuilder next = *this;
+		next.settings.tcpMaximumSegmentLifetimeMs = milliseconds;
+		return next;
+	}
+
+
+	// The time without progress after which a connection gives up, in milliseconds (RFC 1122 section 4.2.3.5). Default 100000. At least 1000.
+	constexpr InterfaceBuilder TcpGiveUpMs(uint32 milliseconds) const {
+		Require<"TcpIp: TcpGiveUpMs() needs at least 1000 ms">(milliseconds >= 1000U);
+		InterfaceBuilder next = *this;
+		next.settings.tcpGiveUpMs = milliseconds;
+		return next;
+	}
+
+
 	constexpr InterfaceSettings GetSettings() const {
 		return settings;
 	}
@@ -181,6 +269,10 @@ public:
 			settings.multicastGroups == 0U || settings.udpSockets > 0U);
 		Require<"TcpIp: Dhcp() needs Udp(): the DHCP client's socket is a UDP socket">(!settings.dhcpEnabled || settings.udpSockets > 0U);
 		Require<"TcpIp: DhcpServer() needs Udp(): the server's socket is a UDP socket">(!settings.dhcpServerEnabled || settings.udpSockets > 0U);
+		Require<"TcpIp: Tcp() needs Random<&fn>(): the initial sequence numbers and the ports are drawn from it">(
+			settings.tcpConnections == 0U || RandomFn != nullptr);
+		Require<"TcpIp: Tcp() needs a transmit buffer of at least 590 bytes: 54 bytes of headers and the 536 bytes that every host must take">(
+			settings.tcpConnections == 0U || settings.transmitBufferSize >= MinimumTcpTransmitBufferSize);
 		return true;
 	}
 };
