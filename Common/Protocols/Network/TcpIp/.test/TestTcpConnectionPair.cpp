@@ -385,9 +385,9 @@ void EightSeedsOfFourMixesTransferBothWays() {
 		FaultMix{ 0U, 50U, 0U },
 		FaultMix{ 50U, 50U, 50U },
 	};
-	uint32 slowest = 0U;
-	for (uint32 seed = 1U; seed <= 8U; seed++) {
-		for (uint32 mixIndex = 0U; mixIndex < 4U; mixIndex++) {
+	for (uint32 mixIndex = 0U; mixIndex < 4U; mixIndex++) {
+		uint32 slowest = 0U;
+		for (uint32 seed = 1U; seed <= 8U; seed++) {
 			Simulation simulation(seed, mixes[mixIndex]);
 			Outcome run = simulation.Run();
 			CheckRun(seed, mixIndex, run, mixes[mixIndex]);
@@ -395,9 +395,9 @@ void EightSeedsOfFourMixesTransferBothWays() {
 				slowest = run.finishMs;
 			}
 		}
-	}
 
-	std::printf("TestTcpConnectionPair: the slowest of the 32 runs finished at %u ms of simulated time (bound %u ms)\n", static_cast<unsigned int>(slowest), static_cast<unsigned int>(timeBoundMs));
+		std::printf("TestTcpConnectionPair: mix %u, the slowest of 8 runs took %u ms of simulated time\n", static_cast<unsigned int>(mixIndex), static_cast<unsigned int>(slowest));
+	}
 }
 
 

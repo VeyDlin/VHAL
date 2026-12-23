@@ -15,9 +15,9 @@
 // The sender follows RFC 9293 section 3.8.6.2.1 with Fs = 1/2 and the Nagle rule of section 3.7.4 (unless noDelay). Every queued byte counts as
 // pushed, since the application's Send carries no push flag. A zero window is probed (section 3.8.6.1): one byte at SND.UNA, at intervals that
 // double. A small segment that the silly window rule holds back, with nothing outstanding, goes out when the probe timer expires (the override
-// of rule 4), as ordinary text. The receiver follows section 3.8.6.2.2 with Fr = 1/2 and
-// the delayed acknowledgment of section 3.8.6.3, which is due 200 ms after the first unacknowledged text. Keep-alive is RFC 1122 section
-// 4.2.3.6. The congestion window is restarted after an idle time-out (RFC 5681 section 4.1).
+// of rule 4), as ordinary text. The receiver follows section 3.8.6.2.2 with Fr = 1/2 and the delayed acknowledgment of section 3.8.6.3, which
+// is due 200 ms after the first unacknowledged text. Keep-alive is RFC 1122 section 4.2.3.6. The congestion window is restarted after an idle
+// time-out (RFC 5681 section 4.1).
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/TcpCongestion.h>
 #include <Protocols/Network/TcpIp/TcpRetransmitTimer.h>
@@ -581,9 +581,10 @@ public:
 	}
 
 
-	// The application lets the handle go. Unread received bytes are lost, so the connection is closed at once and a RST is kept pending: the next
-	// NextSegment gives it, once (RFC 1122 section 4.2.2.13, RFC 2525 section 2.17). Otherwise the close is queued as in ShutdownSend. From then on the connection is
-	// released: after it has gone to FIN-WAIT-2, it is closed 2 MSL after the later of that entry and this call, whatever arrives.
+	// The application lets the handle go. Unread received bytes are lost, so the connection is closed at once and a RST is kept pending: the
+	// next NextSegment gives it, once (RFC 1122 section 4.2.2.13, RFC 2525 section 2.17). Otherwise the close is queued as in ShutdownSend.
+	// From then on the connection is released: after it has gone to FIN-WAIT-2, it is closed 2 MSL after the later of that entry and this
+	// call, whatever arrives.
 	void Release(uint32 now) {
 		if (state == TcpState::closed) {
 			return;
@@ -597,8 +598,7 @@ public:
 		}
 
 		bool unread = !receiveRing.IsEmpty();
-		bool losesData = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait || state == TcpState::closing || state == TcpState::lastAck || state == TcpState::timeWait;
-		if (unread && losesData) {
+		if (unread) {
 			sendRing.Clear();
 			Close();
 			resetPending = true;
@@ -614,15 +614,18 @@ public:
 
 
 	// ABORT (RFC 9293 section 3.10.5): in the states with a connection the reset is returned, and the connection is closed at once. In
-	// SYN-SENT no reset is sent, since the peer has no connection to tear down. In CLOSING and LAST-ACK the RFC sends none, but this class sends one while text is in the send ring, since that text was never acknowledged and the application must learn that it was lost. Returns true when reset holds the RST to send.
+	// SYN-SENT no reset is sent, since the peer has no connection to tear down. In CLOSING and LAST-ACK the RFC sends none, but this class sends
+	// one while text is in the send ring, since that text was never acknowledged and the application must learn that it was lost. Returns true
+	// when reset holds the RST to send.
 	bool Abort(TcpSegment& reset) {
 		if (state == TcpState::synSent) {
 			Close();
 			return false;
 		}
 
-		bool sends = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait || ((state == TcpState::closing || state == TcpState::lastAck) && sendRing.Size() != 0U);
-		if (sends) {
+		bool sends = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait;
+		bool losesText = (state == TcpState::closing || state == TcpState::lastAck) && !sendRing.IsEmpty();
+		if (sends || losesText) {
 			reset = ResetSegment(sndNxt);
 			Abandon(ResultStatus::connectionReset);
 			return true;
@@ -917,9 +920,11 @@ private:
 
 
 	// A duplicate ACK by RFC 5681 section 2: data is outstanding, the ACK carries no data, neither SYN nor FIN is set, and the window is the one
-	// of the last ACK. The acknowledgment number equal to SND.UNA is checked by the caller.
+	// of the last ACK. The acknowledgment number equal to SND.UNA is checked by the caller. While the probe timer runs no ACK is a duplicate:
+	// the byte of a probe lies outside the peer's window, so it is not taken as outstanding data, and an answer that refuses it is no sign of
+	// a loss.
 	bool IsDuplicateAcknowledgment(const TcpSegment& segment) const {
-		return sendMaximum != sndUna && segment.data.empty() && !segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagFin) && segment.window == lastAcknowledgedWindow;
+		return !probing && sendMaximum != sndUna && segment.data.empty() && !segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagFin) && segment.window == lastAcknowledgedWindow;
 	}
 
 
@@ -1039,8 +1044,8 @@ private:
 
 
 	// The sequence check of RFC 9293 section 3.10.7.4, first step, with the four cases of its table 6. RCV.WND is the edge less RCV.NXT. With
-// RCV.WND zero, the special allowance of the same section takes a segment at RCV.NXT, so that its ACK is processed; its text and FIN are then
-// dropped by ProcessText, and an ACK is owed.
+	// RCV.WND zero, the special allowance of the same section takes a segment at RCV.NXT, so that its ACK is processed; its text and FIN are
+	// then dropped by ProcessText, and an ACK is owed.
 	bool Acceptable(const TcpSegment& segment) const {
 		uint32 window = Advertised();
 		if (window == 0U) {
@@ -1144,10 +1149,11 @@ private:
 
 	// The text from SND.NXT that may be sent now (RFC 9293 section 3.8.6.2.1, Fs = 1/2). The usable window U is the smaller of SND.WND and the
 	// congestion window, less the flight. Text below sendMaximum is a retransmission, and the Nagle and silly window rules never hold it: when
-	// the rules hold the new text of the segment, the bytes below sendMaximum still go out, alone, up to sendMaximum. New text goes when a full segment fits (rule 1), or, when the Nagle bracket allows it (nothing outstanding, or noDelay), when
-	// all queued text fits (rule 2, every byte counts as pushed) or when at least half of Max(SND.WND) fits (rule 3). When the override of rule 4
-	// is due (the probe timer expired with a window that is not zero), the text goes out under none of these rules. The FIN rides on the last
-	// text when it lies inside the window, and PSH is set on the segment that empties the ring.
+	// the rules hold the new text of the segment, the bytes below sendMaximum still go out, alone, up to sendMaximum. New text goes when a full
+	// segment fits (rule 1), or, when the Nagle bracket allows it (nothing outstanding, or noDelay), when all queued text fits (rule 2, every
+	// byte counts as pushed) or when at least half of Max(SND.WND) fits (rule 3). When the override of rule 4 is due (the probe timer expired
+	// with a window that is not zero), the text goes out under none of these rules. The FIN rides on the last text when it lies inside the
+	// window, and PSH is set on the segment that empties the ring.
 	bool NextText(TcpOutgoing& outgoing) const {
 		uint32 dataEnd = RingEnd();
 		if (!TcpSequence::Before(sndNxt, dataEnd)) {

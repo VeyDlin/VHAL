@@ -488,6 +488,38 @@ void ZeroWindowProbesLeaveTheRetransmitTimeoutAlone() {
 }
 
 
+// The answer to a window probe is not a duplicate ACK. The byte of the probe lies outside the window that the peer offered, so it is not the
+// outstanding data of RFC 5681 section 2, condition (a), and an answer that refuses it says nothing about a loss. The peer closes its window
+// and answers the probes of 1, 3 and 7 s, which makes three equal ACKs. No recovery may start from them: when the window opens, the 100 bytes
+// go out as one segment at 1001. With a recovery the first segment would be the retransmission of the probe's byte alone.
+void ProbeAnswersAreNotDuplicateAcknowledgments() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 0U), reset));
+	VHAL_CHECK(harness.Write(std::string(100U, 'z')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	const uint32 probeTimes[3] = { 1000U, 3000U, 7000U };
+	for (uint32 time : probeTimes) {
+		harness.now = time;
+		std::vector<TcpConnectionTest::Taken> probe = harness.Take();
+		VHAL_CHECK_EQ(probe.size(), 1U);
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 0U), reset));
+	}
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 1U);
+	if (sent.size() == 1U) {
+		VHAL_CHECK_EQ(sent[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(sent[0].data.size(), 100U);
+	}
+}
+
+
 // RFC 9293 section 3.8.6.2.1, rule 4: when the override timeout occurs, the sender sends data that the silly window rule holds back, and
 // the segment is ordinary text, not a probe of one byte. The peer's window was 4000 and is now 100, and the Nagle rule holds 1000 bytes with
 // nothing outstanding (the window is below half of Max(SND.WND) = 4000). Our ISS is 1000, the peer's 5000. At 1 s the override sends
@@ -925,6 +957,7 @@ int main() {
 	ReleasedConnectionGivesUpWithoutATimer();
 	SoftErrorIsForgottenWhenSndUnaMoves();
 	ZeroWindowProbesLeaveTheRetransmitTimeoutAlone();
+	ProbeAnswersAreNotDuplicateAcknowledgments();
 	OverrideTimeoutSendsTextNotAProbe();
 	UnacceptableFinDoesNotRestartTimeWait();
 	IdleConnectionDoesNotGiveUpAtItsNextSegment();
