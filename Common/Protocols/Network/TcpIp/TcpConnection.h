@@ -607,14 +607,14 @@ public:
 
 
 	// ABORT (RFC 9293 section 3.10.5): in the states with a connection the reset is returned, and the connection is closed at once. In
-	// SYN-SENT no reset is sent, since the peer has no connection to tear down. Returns true when reset holds the RST to send.
+	// SYN-SENT no reset is sent, since the peer has no connection to tear down. In CLOSING and LAST-ACK the RFC sends none, but this class sends one while text is in the send ring, since that text was never acknowledged and the application must learn that it was lost. Returns true when reset holds the RST to send.
 	bool Abort(TcpSegment& reset) {
 		if (state == TcpState::synSent) {
 			Close();
 			return false;
 		}
 
-		bool sends = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait;
+		bool sends = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait || ((state == TcpState::closing || state == TcpState::lastAck) && sendRing.Size() != 0U);
 		if (sends) {
 			reset = ResetSegment(sndNxt);
 			Abandon(ResultStatus::connectionReset);
