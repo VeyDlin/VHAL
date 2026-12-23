@@ -350,7 +350,58 @@ void SequenceWrapTransferAndClose() {
 }
 
 
+// RFC 9293 section 3.10.7.4, second step: a RST in CLOSING, LAST-ACK and TIME-WAIT closes the connection without an error, since the connection
+// was nearly done. Each path below ends with the peer's RST at its exact RCV.NXT: the state is closed and the stored error is ok. (In the
+// states before, a RST gives connectionReset, which the other tests check.)
+void ResetInClosingLastAckAndTimeWaitCloses() {
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		VHAL_CHECK(harness.Write("q").IsOk());
+		harness.connection.ShutdownSend();
+		harness.Take();
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closing);
+		VHAL_CHECK(harness.Deliver(peer.Segment(TcpSegment::flagReset, 5002U, 1001U, "", 8192U), reset) == false);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+	}
+
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+		harness.connection.ShutdownSend();
+		VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+		VHAL_CHECK(harness.Deliver(peer.Segment(TcpSegment::flagReset, 5002U, 1001U, "", 8192U), reset) == false);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+	}
+
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		harness.connection.ShutdownSend();
+		harness.Take();
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U, "", 8192U), reset));
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+		VHAL_CHECK(harness.Deliver(peer.Segment(TcpSegment::flagReset, 5002U, 1002U, "", 8192U), reset) == false);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+	}
+}
+
+
 int main() {
+	ResetInClosingLastAckAndTimeWaitCloses();
 	PeerClosesFirst();
 	WeCloseFirst();
 	BothCloseAtOnce();

@@ -760,7 +760,15 @@ private:
 				return false;
 			}
 
-			Abandon(state == TcpState::synReceived ? ResultStatus::connectionRefused : ResultStatus::connectionReset);
+			// The RST of CLOSING, LAST-ACK and TIME-WAIT closes the connection without an error (RFC 9293 section 3.10.7.4, second step).
+			if (state == TcpState::synReceived) {
+				Abandon(ResultStatus::connectionRefused);
+			} else if (state == TcpState::closing || state == TcpState::lastAck || state == TcpState::timeWait) {
+				Close();
+			} else {
+				Abandon(ResultStatus::connectionReset);
+			}
+
 			return false;
 		}
 
