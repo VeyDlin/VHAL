@@ -590,7 +590,7 @@ public:
 		}
 
 		bool unread = !receiveRing.IsEmpty();
-		bool losesData = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait;
+		bool losesData = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait || state == TcpState::closing || state == TcpState::lastAck || state == TcpState::timeWait;
 		if (unread && losesData) {
 			sendRing.Clear();
 			Close();
@@ -767,10 +767,12 @@ private:
 				return false;
 			}
 
-			// The RST of CLOSING, LAST-ACK and TIME-WAIT closes the connection without an error (RFC 9293 section 3.10.7.4, second step).
+			// The RST of CLOSING, LAST-ACK and TIME-WAIT closes the connection without an error (RFC 9293 section 3.10.7.4, second step), when the
+			// send ring is empty. Text still in the ring was never acknowledged, so it was lost, and the application learns of it with connectionReset.
+			bool nearlyDone = state == TcpState::closing || state == TcpState::lastAck || state == TcpState::timeWait;
 			if (state == TcpState::synReceived) {
 				Abandon(ResultStatus::connectionRefused);
-			} else if (state == TcpState::closing || state == TcpState::lastAck || state == TcpState::timeWait) {
+			} else if (nearlyDone && sendRing.Size() == 0U) {
 				Close();
 			} else {
 				Abandon(ResultStatus::connectionReset);
