@@ -44,6 +44,10 @@ public:
 		uint32 minimumRetransmitMs = 1000U;
 		uint32 maximumSegmentLifetimeMs = 30000U;
 		uint32 giveUpMs = 100000U;
+
+		// The largest segment that we send. The interface gives the smaller of the link's MTU less 40 and the transmit buffer less 54, so that a
+		// peer's MSS option cannot make a segment that the link or the buffer refuses (RFC 9293 section 3.7.1).
+		uint16 maximumSendSegmentBytes = 1460U;
 	};
 
 
@@ -193,7 +197,7 @@ public:
 		settings = socketSettings;
 		limits = connectionLimits;
 		ownSegmentSize = segmentSize;
-		sendSegmentBytes = defaultSegmentBytes;
+		sendSegmentBytes = connectionLimits.maximumSendSegmentBytes < defaultSegmentBytes ? connectionLimits.maximumSendSegmentBytes : defaultSegmentBytes;
 		iss = initialSequence;
 		sndUna = iss;
 		sndNxt = iss;
@@ -1467,11 +1471,15 @@ private:
 
 
 	// The MSS option of the peer sets the send segment size, and the congestion control starts from it (RFC 9293 section 3.7.1; RFC 5681
-	// section 3.1 for the initial window). Without the option the size is 536.
+	// section 3.1 for the initial window). Without the option the size is 536. Our own limit is the upper bound of the size, whatever the peer offers.
 	void UsePeerSegmentSize(uint16 maximumSegmentSize) {
 		uint16 size = defaultSegmentBytes;
 		if (maximumSegmentSize != 0U) {
 			size = maximumSegmentSize < minimumSegmentBytes ? minimumSegmentBytes : maximumSegmentSize;
+		}
+
+		if (size > limits.maximumSendSegmentBytes) {
+			size = limits.maximumSendSegmentBytes;
 		}
 
 		sendSegmentBytes = size;

@@ -82,6 +82,7 @@ void Establish(TcpConnectionTest::Harness& harness, TcpConnectionTest::Peer& pee
 void SequenceDistancePast2GiB() {
 	TcpConnectionTest::Harness harness(chunkBytes);
 	TcpConnectionTest::Peer peer;
+	harness.limits.maximumSendSegmentBytes = 65535U;
 	harness.Open(ourInitial);
 	harness.Take();
 
@@ -686,10 +687,69 @@ void NoWindowUpdateAfterPeerFin() {
 }
 
 
+// RFC 9293 section 3.7.1: the send segment size is the peer's MSS option, but never more than what our link and transmit buffer can take. Our
+// limit is 1460 by default (TcpLimits::maximumSendSegmentBytes). A peer that offers 9000 gets segments of 1460: with the initial window of
+// 4 * 1460 = 5840, 3000 bytes go out as 1460, 1460, and the last 80 wait for the Nagle rule (nothing is acknowledged). With a limit of 536, the
+// peer's 1460 gives segments of 536. A peer that offers 10 gets the floor of 64, and the initial window of 4 * 64 = 256 holds four of them.
+void PeerSegmentSizeIsCappedByOurLimit() {
+	{
+		TcpConnectionTest::Harness harness(4096U);
+		TcpConnectionTest::Peer peer;
+		harness.Open(1000U);
+		harness.Take();
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsSynAck, 5000U, 1001U, "", 8192U, 9000U), reset));
+		harness.Take();
+		VHAL_CHECK(harness.Write(std::string(3000U, 'c')).IsOk());
+		std::vector<TcpConnectionTest::Taken> out = harness.Take();
+		VHAL_CHECK_EQ(out.size(), 2U);
+		if (out.size() == 2U) {
+			VHAL_CHECK_EQ(out[0].data.size(), 1460U);
+			VHAL_CHECK_EQ(out[1].data.size(), 1460U);
+			VHAL_CHECK_EQ(out[1].header.sequence, 2461U);
+		}
+	}
+
+	{
+		TcpConnectionTest::Harness harness(4096U);
+		TcpConnectionTest::Peer peer;
+		harness.limits.maximumSendSegmentBytes = 536U;
+		harness.Open(1000U);
+		harness.Take();
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsSynAck, 5000U, 1001U, "", 8192U, 1460U), reset));
+		harness.Take();
+		VHAL_CHECK(harness.Write(std::string(3000U, 'c')).IsOk());
+		std::vector<TcpConnectionTest::Taken> out = harness.Take();
+		VHAL_CHECK_EQ(out.size(), 4U);
+		if (out.size() >= 1U) {
+			VHAL_CHECK_EQ(out[0].data.size(), 536U);
+		}
+	}
+
+	{
+		TcpConnectionTest::Harness harness(4096U);
+		TcpConnectionTest::Peer peer;
+		harness.Open(1000U);
+		harness.Take();
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsSynAck, 5000U, 1001U, "", 8192U, 10U), reset));
+		harness.Take();
+		VHAL_CHECK(harness.Write(std::string(3000U, 'c')).IsOk());
+		std::vector<TcpConnectionTest::Taken> out = harness.Take();
+		VHAL_CHECK_EQ(out.size(), 4U);
+		if (out.size() >= 1U) {
+			VHAL_CHECK_EQ(out[0].data.size(), 64U);
+		}
+	}
+}
+
+
 }
 
 
 int main() {
+	PeerSegmentSizeIsCappedByOurLimit();
 	ZeroWindowProcessesAcknowledgmentAtRcvNxt();
 	BothFullRingsGoOnWhenOneSideReads();
 	ReceiverWindowWaitsForAHalfBuffer();
