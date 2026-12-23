@@ -96,6 +96,17 @@ struct IcmpPacket {
 	}
 
 
+	// The next-hop MTU of a Destination Unreachable of code 4 (RFC 1191 section 4): the two bytes after the unused two bytes of the word. Zero when
+	// the message is shorter than the eight bytes of the header, or when the router gives none (RFC 1191 section 5). Decode does not read it.
+	static uint16 NextHopMtuOf(std::span<const uint8> message) {
+		if (message.size() < echoHeaderSize) {
+			return 0U;
+		}
+
+		return ByteOrderCodec::Get<uint16, ByteOrder::big>(message, 6);
+	}
+
+
 	// The offset of the data in the message: 8 for the echoes and Destination Unreachable, 4 for the other types.
 	std::size_t DataOffset() const {
 		return HasEightByteHeader(type) ? echoHeaderSize : headerSize;
