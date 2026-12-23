@@ -3,6 +3,7 @@
 // returns the segments the connection sends now, with a copy of their data, in the order the interface would send them. A Peer builds the
 // segments of the other side with the sequence numbers that the test gives. The tests write their expected values by hand, so nothing here
 // computes an expected value from the connection.
+#include <VhalCheck.h>
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/TcpConnection.h>
 #include <Protocols/Network/TcpIp/TcpSegment.h>
@@ -53,7 +54,7 @@ private:
 
 
 public:
-	Harness() : sendMemory(ringBytes), receiveMemory(ringBytes) {}
+	explicit Harness(std::size_t ringSize = ringBytes) : sendMemory(ringSize), receiveMemory(ringSize) {}
 
 
 	// Attaches the memory and opens an active connection to peerEndpoint with the given initial sequence number.
@@ -75,7 +76,8 @@ public:
 			item.header = outgoing.header;
 			item.retransmission = outgoing.retransmission;
 			item.data.resize(outgoing.dataLength);
-			connection.CopyData(outgoing, item.data);
+			std::size_t copied = connection.CopyData(outgoing, item.data);
+			VHAL_CHECK_EQ(copied, static_cast<std::size_t>(outgoing.dataLength));
 			connection.Sent(outgoing, now);
 			taken.push_back(item);
 		}

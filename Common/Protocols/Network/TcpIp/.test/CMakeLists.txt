@@ -37,7 +37,9 @@ vhal_declared(Test*.cpp
   TestTcpCongestion.cpp
   TestTcpSegment.cpp
   TestTcpConnectionHandshake.cpp
-  TestTcpConnectionClose.cpp)
+  TestTcpConnectionClose.cpp
+  TestTcpConnectionTransfer.cpp
+  TestTcpConnectionTimers.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -382,6 +384,20 @@ vhal_test(TestTcpConnectionHandshake.cpp
 # The close of a connection along each path of the state diagram, the half-closed connection both ways, the RST of a released socket with unread
 # or late data, the FIN-WAIT-2 limit of a released socket, and a whole transfer and close with the sequence numbers wrapping past 2^32.
 vhal_test(TestTcpConnectionClose.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The transfer of a connection: the sequence numbers past 2^31 and 2^32 on both sides.
+vhal_test(TestTcpConnectionTransfer.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The timers of a connection: TIME-WAIT, the give-up time, the probe, keep-alive and the FIN-WAIT-2 limit of a released socket.
+vhal_test(TestTcpConnectionTimers.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
