@@ -167,10 +167,11 @@ enum class ResultStatus : uint8 {
     singular,                                   // Matrix is singular, or not positive definite where that is required
     transactionTooLarge,                        // Transaction too large: its commit does not fit one storage segment
     duplicateKey,                               // Key already exists in the table
-    tooManyTransactions                         // Too many transactions are open at once, or a transaction is already open
+    tooManyTransactions,                        // Too many transactions are open at once, or a transaction is already open
+    connectionReset                             // Connection was reset by the peer, or aborted by a reset of the local side
 };
 
 // The last enumerator. A table indexed by status is sized from it, so a status added after it must move this constant too.
-inline constexpr ResultStatus lastResultStatus = ResultStatus::tooManyTransactions;
+inline constexpr ResultStatus lastResultStatus = ResultStatus::connectionReset;
 
 #define StatusAssert(__e) if((__e) != ResultStatus::ok) return (__e)

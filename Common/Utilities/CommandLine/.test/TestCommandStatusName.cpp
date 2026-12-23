@@ -34,8 +34,9 @@ std::string FailedLine(ResultStatus status) {
 
 
 void CheckLastStatusName() {
-	CommandExpect(FailedLine(lastResultStatus) == "fail: tooManyTransactions\r\n");
-	CommandExpect(CommandStatusName(lastResultStatus) == "tooManyTransactions");
+	CommandExpect(FailedLine(lastResultStatus) == "fail: connectionReset\r\n");
+	CommandExpect(CommandStatusName(lastResultStatus) == "connectionReset");
+	CommandExpect(FailedLine(ResultStatus::tooManyTransactions) == "fail: tooManyTransactions\r\n");
 }
 
 
