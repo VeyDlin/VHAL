@@ -310,7 +310,10 @@ public:
 			return;
 		}
 
-		if (retransmitArmed && Ticks::Elapsed(now, progressMs, limits.giveUpMs)) {
+		// A released connection that waits for its FIN to be acknowledged ends at the give-up time, whether or not a timer runs: with a link that
+		// refuses every frame nothing is ever outstanding (RFC 9293 section 3.8.6.1, resource management).
+		bool releasedAwaitingFin = released && (state == TcpState::finWait1 || state == TcpState::closing || state == TcpState::lastAck);
+		if ((retransmitArmed || releasedAwaitingFin) && Ticks::Elapsed(now, progressMs, limits.giveUpMs)) {
 			GiveUp();
 			return;
 		}
@@ -590,6 +593,10 @@ public:
 			sendRing.Clear();
 			resetPending = true;
 			return;
+		}
+
+		if (sendMaximum == sndUna) {
+			progressMs = now;
 		}
 
 		QueueFin();

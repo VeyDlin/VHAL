@@ -532,10 +532,49 @@ void OverrideTimeoutSendsTextNotAProbe() {
 }
 
 
+// RFC 9293 section 3.6.1 and RFC 1122 section 4.2.3.5 with the give-up time of this implementation: a released connection in FIN-WAIT-1 gives up
+// giveUpMs after the release when nothing was ever outstanding, whether or not a timer runs. Here the link refuses every frame, so the FIN is
+// never sent and no timer runs. The release is at 5 s, so the connection is still open at 104999 ms and closed with connectionTimedOut at
+// 105000 ms. In LAST-ACK (the peer's FIN came first and the release queued ours) the same holds.
+void ReleasedConnectionGivesUpWithoutATimer() {
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer);
+		harness.now = 5000U;
+		harness.connection.Release(harness.now);
+		VHAL_CHECK(harness.connection.State() == TcpState::finWait1);
+		harness.connection.RunTimers(104999U);
+		VHAL_CHECK(harness.connection.State() == TcpState::finWait1);
+		harness.connection.RunTimers(105000U);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionTimedOut);
+	}
+
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer);
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagFin | TcpSegment::flagAcknowledge), 5001U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+		harness.now = 5000U;
+		harness.connection.Release(harness.now);
+		VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+		harness.connection.RunTimers(104999U);
+		VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+		harness.connection.RunTimers(105000U);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionTimedOut);
+	}
+}
+
+
 }
 
 
 int main() {
+	ReleasedConnectionGivesUpWithoutATimer();
 	ZeroWindowProbesLeaveTheRetransmitTimeoutAlone();
 	OverrideTimeoutSendsTextNotAProbe();
 	UnacceptableFinDoesNotRestartTimeWait();
