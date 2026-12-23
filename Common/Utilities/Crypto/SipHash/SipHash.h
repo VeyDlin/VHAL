@@ -4,8 +4,9 @@
 // words, and the result is the 64-bit word, which the reference writes least significant byte first.
 //
 // It is a keyed pseudo-random function for short inputs, and it is meant for values that an attacker must not predict without the key,
-// such as the initial sequence numbers and the ports of TCP. It is not a message digest and not a signature: without the key there is no
-// collision resistance to rely on, and the result does not authenticate the data.
+// such as the initial sequence numbers and the ports of TCP. Being keyed, it can serve as a short authentication code. It is not a message
+// digest and not a signature. Whoever knows the key can find two inputs with the same result, and the 64-bit result is short for a message
+// authentication code: when a message must be authenticated, use HMAC (Utilities/Crypto/Hmac/Hmac.h).
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>

@@ -63,9 +63,9 @@ uint64 EmptyMessageValue(std::span<const uint8, 16> key) {
 
 ## What It Is Not
 
-SipHash is not a message digest and not a signature. It gives no collision resistance without the key, and the value it returns does not
-prove who made the data. Use [SHA-256](../Sha/Sha256.md) when a digest of public data is needed, and an HMAC when a message must be
-authenticated.
+SipHash is not a message digest and not a signature. Whoever knows the key can find two inputs with the same result. Its 64-bit result is
+short for a message authentication code, so when a message must be authenticated, use [HMAC](../Hmac/Hmac.md). Use [SHA-256](../Sha/Sha256.md)
+when a digest of public data is needed.
 
 ## API Reference
 
