@@ -350,9 +350,9 @@ void SequenceWrapTransferAndClose() {
 }
 
 
-// RFC 9293 section 3.10.7.4, second step: a RST in CLOSING, LAST-ACK and TIME-WAIT closes the connection without an error, since the connection
-// was nearly done. Each path below ends with the peer's RST at its exact RCV.NXT: the state is closed and the stored error is ok. (In the
-// states before, a RST gives connectionReset, which the other tests check.)
+// RFC 9293 section 3.10.7.4, second step: a RST in CLOSING, LAST-ACK and TIME-WAIT closes the connection. Each path below ends with the peer's
+// RST at its exact RCV.NXT. With an empty send ring the state is closed and the stored error is ok. With the byte 'q' still in the ring, never
+// acknowledged, the byte was lost, so the error is connectionReset (plan point H). (In the states before, a RST gives connectionReset too.)
 void ResetInClosingLastAckAndTimeWaitCloses() {
 	{
 		TcpConnectionTest::Harness harness;
@@ -366,7 +366,7 @@ void ResetInClosingLastAckAndTimeWaitCloses() {
 		VHAL_CHECK(harness.connection.State() == TcpState::closing);
 		VHAL_CHECK(harness.Deliver(peer.Segment(TcpSegment::flagReset, 5002U, 1001U, "", 8192U), reset) == false);
 		VHAL_CHECK(harness.connection.State() == TcpState::closed);
-		VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionReset);
 	}
 
 	{
@@ -529,6 +529,156 @@ void AbortInClosingWithUnacknowledgedTextResets() {
 }
 
 
+// RFC 9293 section 3.10.7.4, second step, with plan point H: a RST in LAST-ACK with text that was never sent gives connectionReset. The peer
+// closes first, we write 100 bytes that are not sent, and CLOSE moves the connection to LAST-ACK with them in the ring. The peer's RST at its
+// exact RCV.NXT (5002) closes the connection with the error, and the text is not sent.
+void ResetInLastAckWithUnsentTextIsReported() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+	VHAL_CHECK(harness.Write(std::string(100U, 'u')).IsOk());
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagReset, 5002U, 1001U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionReset);
+}
+
+
+// RFC 9293 section 3.10.7.4, second step: a RST in CLOSING and in LAST-ACK closes the connection without an error when the send ring is empty.
+// What is not acknowledged there is only our FIN, which is no text of the ring, so the error stays ok (plan point H).
+void ResetWithOnlyTheFinUnacknowledgedCloses() {
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		harness.connection.ShutdownSend();
+		harness.Take();
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closing);
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagReset, 5002U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+	}
+
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+		VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+		harness.Take();
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagReset, 5002U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+	}
+}
+
+
+// RFC 2525 section 2.17 and RFC 1122 section 4.2.2.13 in CLOSE-WAIT (the peer's FIN carries three bytes that stay unread): Release closes the
+// connection at once and keeps its RST, which is given once with the sequence SND.NXT, 1001 (plan point J).
+void ReleaseInCloseWaitWithUnreadBytesClosesAtOnce() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, "abc", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+	harness.Take();
+
+	harness.connection.Release(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+	VHAL_CHECK_EQ(rst.size(), 1U);
+	if (rst.size() == 1U) {
+		VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+		VHAL_CHECK_EQ(rst[0].header.sequence, 1001U);
+	}
+
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+}
+
+
+// RFC 2525 section 2.17 and plan point J in the three states after the close of the peer: LAST-ACK, CLOSING and TIME-WAIT. Each one has three
+// bytes of the peer that stay unread. Release closes the connection at once and sends the RST with the sequence of SND.NXT, 1002 after our FIN.
+void ReleaseWithUnreadBytesClosesAtOnceInLastAckClosingAndTimeWait() {
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "abc", 8192U), reset));
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5004U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+		VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+		VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+		harness.Take();
+
+		harness.connection.Release(harness.now);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+		VHAL_CHECK_EQ(rst.size(), 1U);
+		if (rst.size() == 1U) {
+			VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+			VHAL_CHECK_EQ(rst[0].header.sequence, 1002U);
+		}
+	}
+
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "abc", 8192U), reset));
+		VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+		harness.Take();
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5004U, 1001U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::closing);
+
+		harness.connection.Release(harness.now);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+		VHAL_CHECK_EQ(rst.size(), 1U);
+		if (rst.size() == 1U) {
+			VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+			VHAL_CHECK_EQ(rst[0].header.sequence, 1002U);
+		}
+	}
+
+	{
+		TcpConnectionTest::Harness harness;
+		TcpConnectionTest::Peer peer;
+		Establish(harness, peer, 1000U, 5000U);
+		TcpSegment reset;
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "abc", 8192U), reset));
+		VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+		harness.Take();
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5004U, 1002U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::finWait2);
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5004U, 1002U, "", 8192U), reset));
+		VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+
+		harness.connection.Release(harness.now);
+		VHAL_CHECK(harness.connection.State() == TcpState::closed);
+		std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+		VHAL_CHECK_EQ(rst.size(), 1U);
+		if (rst.size() == 1U) {
+			VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+			VHAL_CHECK_EQ(rst[0].header.sequence, 1002U);
+		}
+	}
+}
+
+
 int main() {
 	AbortInEstablishedSendsAReset();
 	AbortInSynSentSendsNoReset();
@@ -536,6 +686,10 @@ int main() {
 	AbortInLastAckWithEmptyRingSendsNoReset();
 	AbortInClosingWithUnacknowledgedTextResets();
 	ResetInClosingLastAckAndTimeWaitCloses();
+	ResetInLastAckWithUnsentTextIsReported();
+	ResetWithOnlyTheFinUnacknowledgedCloses();
+	ReleaseInCloseWaitWithUnreadBytesClosesAtOnce();
+	ReleaseWithUnreadBytesClosesAtOnceInLastAckClosingAndTimeWait();
 	ReleaseWithUnreadBytesClosesAtOnce();
 	PeerClosesFirst();
 	WeCloseFirst();
