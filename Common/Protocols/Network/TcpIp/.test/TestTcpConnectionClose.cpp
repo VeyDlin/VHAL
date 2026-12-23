@@ -194,6 +194,8 @@ void HalfClosedWeStillReceive() {
 	VHAL_CHECK(harness.connection.State() == TcpState::finWait2);
 
 	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U, "xyz"), reset));
+	// The three bytes are less than two full segments, so their ACK waits for the delayed-ACK time of 200 ms (RFC 9293 section 3.8.6.3).
+	harness.now = 200U;
 	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
 	VHAL_CHECK_EQ(ack.size(), 1U);
 	VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5004U);
@@ -321,6 +323,8 @@ void SequenceWrapTransferAndClose() {
 	VHAL_CHECK_EQ(harness.Take().size(), 0U);
 
 	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 0xFFFFFFF1U, 0x11U, "sixteen bytes!!!"), reset));
+	// Sixteen bytes are less than two full segments, so their ACK waits for the delayed-ACK time of 200 ms (RFC 9293 section 3.8.6.3).
+	harness.now = 200U;
 	std::vector<TcpConnectionTest::Taken> received = harness.Take();
 	VHAL_CHECK_EQ(received.size(), 1U);
 	VHAL_CHECK_EQ(received[0].header.acknowledgment, 0x1U);

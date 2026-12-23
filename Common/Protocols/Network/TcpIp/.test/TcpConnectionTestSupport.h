@@ -45,6 +45,7 @@ struct Taken {
 class Harness {
 public:
 	TcpIp::TcpConnection connection;
+	TcpIp::TcpConnection::TcpLimits limits = testLimits;
 	uint32 now = 0U;
 
 
@@ -60,7 +61,7 @@ public:
 	// Attaches the memory and opens an active connection to peerEndpoint with the given initial sequence number.
 	void Open(uint32 initialSequence, const TcpIp::TcpSocketSettings& settings = TcpIp::TcpSocketSettings()) {
 		connection.Attach(sendMemory, receiveMemory);
-		connection.OpenActive(ourEndpoint, peerEndpoint, initialSequence, ownSegmentBytes, settings, testLimits, now);
+		connection.OpenActive(ourEndpoint, peerEndpoint, initialSequence, ownSegmentBytes, settings, limits, now);
 	}
 
 
