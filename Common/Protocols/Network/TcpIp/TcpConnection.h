@@ -515,11 +515,9 @@ public:
 	// stored error is returned, then connectionClosed after the peer's FIN or in the closed state, and timeout when nothing has come yet.
 	// Taking bytes can open the window, and then an ACK is owed when the window grew enough (RFC 9293 section 3.8.6.2.2).
 	Result<uint32> Receive(std::span<uint8> out) {
-		uint32 previousEdge = receiveEdge;
 		uint16 popped = receiveRing.Pop(out);
 		if (popped > 0U) {
-			UpdateReceiveEdge();
-			WindowOpened(previousEdge);
+			OfferWindowUpdate();
 			return static_cast<uint32>(popped);
 		}
 
@@ -1399,24 +1397,27 @@ private:
 	}
 
 
-	// The edge moves to RCV.NXT plus the free space, when that is further than it was (RFC 9293 section 3.8.6.2.2).
-	void UpdateReceiveEdge() {
+	// The window update of RFC 9293 section 3.8.6.2.2 with Fr = 1/2. The right edge stays where it is while the reduction is small: it moves to
+	// RCV.NXT plus the free space only when that place lies past the edge by at least the smaller of half the receive buffer and our segment
+	// size, and then an ACK is owed. The growth is measured from the edge, over any number of reads. No update is owed after the peer's FIN.
+	void OfferWindowUpdate() {
+		if (peerFinTaken) {
+			return;
+		}
+
 		uint32 candidate = rcvNxt + OfferedWindow();
-		receiveEdge = TcpSequence::Later(receiveEdge, candidate);
-	}
+		if (!TcpSequence::Before(receiveEdge, candidate)) {
+			return;
+		}
 
-
-	// An ACK is owed when the window opened by at least the smaller of half the receive buffer and our segment size (RFC 9293 section 3.8.6.2.2,
-	// with Fr = 1/2).
-	void WindowOpened(uint32 previousEdge) {
-		uint32 grown = receiveEdge - previousEdge;
 		uint32 capacity = static_cast<uint32>(receiveRing.GetFreeSpace()) + receiveRing.Size();
 		uint32 threshold = capacity / 2U;
 		if (ownSegmentSize < threshold) {
 			threshold = ownSegmentSize;
 		}
 
-		if (grown > 0U && grown >= threshold) {
+		if (candidate - receiveEdge >= threshold) {
+			receiveEdge = candidate;
 			ackPending = true;
 		}
 	}

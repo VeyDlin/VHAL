@@ -630,12 +630,70 @@ void BothFullRingsGoOnWhenOneSideReads() {
 }
 
 
+// RFC 9293 section 3.8.6.2.2 with Fr = 1/2 (the threshold is min(RCV.BUFF / 2, our segment size, here 1460 = 1024 with a ring of 2048)).
+// The window edge stays fixed while the application reads a byte at a time: after the peer's 2048 bytes the ring is full and the edge is
+// RCV.NXT. Reading 500 bytes opens nothing: a 1-byte probe at RCV.NXT (answered with its window) shows zero. Reading to 1023 bytes sends
+// nothing. The 1024th byte moves the edge by 1024, so exactly one window update goes with window 1024, and the answer to a probe in between
+// has shown 0, not the growing free space.
+void ReceiverWindowWaitsForAHalfBuffer() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, std::string(2048U, 'r'), 8192U), reset));
+	harness.now = 200U;
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	for (uint32 read = 1U; read <= 1023U; read++) {
+		VHAL_CHECK_EQ(harness.Read(1U).size(), 1U);
+		if (read == 500U) {
+			VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 7049U, 1001U, "p", 8192U), reset));
+			std::vector<TcpConnectionTest::Taken> probe = harness.Take();
+			VHAL_CHECK_EQ(probe.size(), 1U);
+			if (probe.size() == 1U) {
+				VHAL_CHECK_EQ(probe[0].header.window, 0U);
+			}
+		}
+
+		VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	}
+
+	VHAL_CHECK_EQ(harness.Read(1U).size(), 1U);
+	std::vector<TcpConnectionTest::Taken> update = harness.Take();
+	VHAL_CHECK_EQ(update.size(), 1U);
+	if (update.size() == 1U) {
+		VHAL_CHECK_EQ(update[0].header.acknowledgment, 7049U);
+		VHAL_CHECK_EQ(update[0].header.window, 1024U);
+	}
+}
+
+
+// RFC 9293 section 3.8.6.2.2: no window update is owed after the peer's FIN, since the peer sends nothing more. The peer sends 2000 bytes and a
+// FIN at 5001 (the FIN is inside the window, the edge is 7049). The ACK of the FIN is taken, then the application reads all 2000 bytes, which
+// would grow the window by 2000, and a Take gives no segment.
+void NoWindowUpdateAfterPeerFin() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(flagsAck | TcpSegment::flagFin), 5001U, 1001U, std::string(2000U, 'f'), 8192U), reset));
+	VHAL_CHECK(harness.connection.Status().peerClosed);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	VHAL_CHECK_EQ(harness.Read(2000U).size(), 2000U);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+}
+
+
 }
 
 
 int main() {
 	ZeroWindowProcessesAcknowledgmentAtRcvNxt();
 	BothFullRingsGoOnWhenOneSideReads();
+	ReceiverWindowWaitsForAHalfBuffer();
+	NoWindowUpdateAfterPeerFin();
 	SequenceDistancePast2GiB();
 	FinAtRightEdgeIsOutsideWindow();
 	NagleHoldsSmallTextUntilAcknowledged();
