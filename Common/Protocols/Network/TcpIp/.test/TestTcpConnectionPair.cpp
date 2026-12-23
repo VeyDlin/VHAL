@@ -363,7 +363,8 @@ void CheckRun(uint32 seed, uint32 mixIndex, const Outcome& run, const FaultMix& 
 	bool faultsAbsent = mix.lossPermille != 0U || mix.delayPermille != 0U || mix.duplicatePermille != 0U || (run.lost == 0U && run.delayed == 0U && run.duplicated == 0U);
 	bool inTime = run.finishMs < timeBoundMs;
 	if (!bounded || !dataIdentical || !statesOk || !errorsOk || !faultsFired || !faultsAbsent || !inTime) {
-		std::printf("run seed %u mix %u: bounded %d data %d states %d errors %d faults %d absent %d time %u ms (lost %u delayed %u duplicated %u)\n", seed, mixIndex, bounded ? 1 : 0, dataIdentical ? 1 : 0, statesOk ? 1 : 0, errorsOk ? 1 : 0, faultsFired ? 1 : 0, faultsAbsent ? 1 : 0, run.finishMs, run.lost, run.delayed, run.duplicated);
+		std::printf("run seed %u mix %u: bounded %d data %d states %d errors %d faults %d absent %d time %u ms (lost %u delayed %u duplicated %u)\n", static_cast<unsigned int>(seed), static_cast<unsigned int>(mixIndex), bounded ? 1 : 0, dataIdentical ? 1 : 0, statesOk ? 1 : 0, errorsOk ? 1 : 0, faultsFired ? 1 : 0, faultsAbsent ? 1 : 0,
+				static_cast<unsigned int>(run.finishMs), static_cast<unsigned int>(run.lost), static_cast<unsigned int>(run.delayed), static_cast<unsigned int>(run.duplicated));
 	}
 
 	VHAL_CHECK(bounded);
@@ -396,7 +397,7 @@ void EightSeedsOfFourMixesTransferBothWays() {
 		}
 	}
 
-	std::printf("TestTcpConnectionPair: the slowest of the 32 runs finished at %u ms of simulated time (bound %u ms)\n", slowest, timeBoundMs);
+	std::printf("TestTcpConnectionPair: the slowest of the 32 runs finished at %u ms of simulated time (bound %u ms)\n", static_cast<unsigned int>(slowest), static_cast<unsigned int>(timeBoundMs));
 }
 
 
