@@ -1,0 +1,88 @@
+#pragma once
+// The types of the TCP module of the interface: the handle of an open connection, its states of RFC 9293 section 3.3.2, the settings a
+// caller gives at open, the status that a caller reads, and the counters of the module. A handle is valid while its slot still holds the
+// generation it was given, as UdpSocket does, so the handle of a closed connection is refused.
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+
+
+namespace TcpIp {
+
+
+// A handle to an open TCP connection of the interface: the slot the connection is in, and the generation the slot had when the connection
+// was opened. Generation 0 is never a live connection, so a default handle is invalid.
+struct TcpSocket {
+	uint8 index = 0U;
+	uint16 generation = 0U;
+
+
+	constexpr bool IsValid() const {
+		return generation != 0U;
+	}
+};
+
+
+// The states of a connection, in the order of the diagram of RFC 9293 section 3.3.2 (figure 5). closed is the state of a free slot and of
+// a connection that has ended; timeWait is the state of a connection that closed last (RFC 9293 section 3.6.1).
+enum class TcpState : uint8 {
+	closed,
+	synSent,
+	synReceived,
+	established,
+	finWait1,
+	finWait2,
+	closeWait,
+	closing,
+	lastAck,
+	timeWait
+};
+
+
+// The settings that a caller gives when it opens a connection. noDelay turns off the Nagle algorithm (RFC 1122 section 4.2.3.4). The
+// connect timeout is the time a SYN may stay unanswered before the connection fails with connectionTimedOut. RFC 1122 section 4.2.3.5
+// asks for at least three minutes for a SYN, which is the default; a caller may set less, and then it closes sooner. keepAliveMs is the
+// idle time before the first keep-alive probe (RFC 1122 section 4.2.3.6), and 0 turns keep-alive off.
+struct TcpSocketSettings {
+	bool noDelay = false;
+	uint32 connectTimeoutMs = 180000U;
+	uint32 keepAliveMs = 0U;
+};
+
+
+// What a caller reads of a connection. state is the state of RFC 9293 section 3.3.2. error is the error that failed the connection, or ok
+// when none did; a connection with an error keeps its slot until the caller closes it. readable is the number of bytes that Receive
+// returns now, and writable the number of bytes that Send accepts now. peerClosed is set when the peer's FIN has been taken. peer is the
+// remote endpoint and localPort the local port, which the open chose or the caller gave.
+struct TcpStatus {
+	TcpState state = TcpState::closed;
+	ResultStatus error = ResultStatus::ok;
+	uint32 readable = 0U;
+	uint32 writable = 0U;
+	bool peerClosed = false;
+	Endpoint peer;
+	uint16 localPort = 0U;
+};
+
+
+// The counters of the TCP module. Each counts the segments of the module, not the frames of the link.
+struct TcpStatistics {
+	uint32 connectionsOpened = 0U;
+	uint32 connectionsFailed = 0U;
+	uint32 segmentsSent = 0U;
+	uint32 segmentsReceived = 0U;
+	uint32 segmentsRetransmitted = 0U;
+	uint32 segmentsDroppedBadChecksum = 0U;
+	uint32 resetsSent = 0U;
+	uint32 resetsReceived = 0U;
+	uint32 challengeAcknowledgmentsSent = 0U;
+	uint32 challengeAcknowledgmentsSuppressed = 0U;
+};
+
+
+// The empty counters of an interface without Statistics() or without Tcp().
+struct NoTcpStatistics {
+};
+
+
+}
