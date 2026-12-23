@@ -810,7 +810,7 @@ The source checks are rules of this server, which RFC 2131 does not state: they 
 - Relay agents: a message with a giaddr is ignored, not answered.
 - The server is for one link and one subnet, and one pool. A second pool needs a second server on a second interface.
 
-The size of the server on `Udp(1)`, with `DhcpServer()` and without `Statistics()`, is in the `ConfigInterfaceDhcpServer` row of `size/`: 9648 bytes of text and 6148 of RAM on a Cortex-M4, and 10752 of text on a Cortex-M0+.
+The size of the server on `Udp(1)`, with `DhcpServer()` and without `Statistics()`, is in the `ConfigInterfaceDhcpServer` row of `size/`: 9596 bytes of text and 6148 of RAM on a Cortex-M4, and 10732 of text on a Cortex-M0+.
 
 ```cpp
 #include <Adapter/Utilities/NetworkTypes.h>
