@@ -1058,7 +1058,133 @@ void OwnLimitCapsTheDefaultSegmentSize() {
 }
 
 
+// RFC 5681 section 4.2: a receiver SHOULD send an immediate duplicate ACK when a data segment arrives above a gap, and the peer counts it only
+// when it carries no data (section 2, condition b). So the duplicate ACK goes out before our own text, which the window allows at once. The
+// peer's segment at 5010 with "xyz" is above the gap at RCV.NXT 5001. The first segment out is the pure ACK with acknowledgment 5001 and no
+// data, and the second one is our "hello" from 1001.
+void GapDuplicateAcknowledgmentGoesBeforeOwnText() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write("hello").IsOk());
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5010U, 1001U, "xyz", 8192U), reset));
+
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 2U);
+	if (sent.size() == 2U) {
+		VHAL_CHECK_EQ(sent[0].data.size(), 0U);
+		VHAL_CHECK_EQ(sent[0].header.flags, flagsAck);
+		VHAL_CHECK_EQ(sent[0].header.acknowledgment, 5001U);
+		VHAL_CHECK_EQ(sent[1].header.sequence, 1001U);
+		VHAL_CHECK(TextOf(sent[1]) == std::string("hello"));
+	}
+}
+
+
+// RFC 9293 section 3.10.7.4, first step, table 6: with RCV.WND greater than zero, a segment is acceptable only when its first byte or its last
+// byte lies before RCV.NXT + RCV.WND. The window is 2048 bytes from RCV.NXT 5001, so the edge is 7049. The peer's 2050 bytes from 5000 end at
+// 7049, which is the first byte past the window: the segment is not acceptable. Its text is dropped and an ACK of 5001 is answered.
+void SegmentLastByteOnTheWindowEdgeIsOutside() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5000U, 1001U, std::string(2050U, 'e'), 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	if (ack.size() == 1U) {
+		VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5001U);
+		VHAL_CHECK_EQ(ack[0].data.size(), 0U);
+	}
+
+	VHAL_CHECK(harness.Read(4096U).empty());
+}
+
+
+// RFC 9293 section 3.8.6.2.1, rule 3: the text goes when at least Fs times Max(SND.WND) fits, with Fs = 1/2. The window is 800 at the SYN,ACK, so
+// Max(SND.WND) is 800, and then it falls to 400. The 2000 queued bytes are more than the window, nothing is outstanding, and the 400 bytes are
+// half of 800: so one segment of 400 goes out. Rule 1 does not apply, since 400 is below the segment size of 536.
+void SenderRuleThreeCountsHalfTheLargestWindow() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 800U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "", 400U), reset));
+	VHAL_CHECK(harness.Write(std::string(2000U, 'h')).IsOk());
+
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 1U);
+	if (sent.size() == 1U) {
+		VHAL_CHECK_EQ(sent[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(sent[0].data.size(), 400U);
+	}
+}
+
+
+// RFC 9293 section 3.8.6.2.2 with Fr = 1/2: the window moves when the growth is at least the smaller of half the receive buffer and our own
+// segment size. The buffer is 2048 bytes and our segment size is 536, so the threshold is 536, not 1024. The peer fills the ring; the first
+// read of 600 bytes opens the window by 600 bytes, which is over 536, so an ACK with the window 600 is owed at once (acknowledgment 7049).
+void ReceiverThresholdIsOwnSegmentSizeWhenSmaller() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.Open(1000U, TcpIp::TcpSocketSettings(), TcpConnectionTest::ourEndpoint, TcpConnectionTest::peerEndpoint, 536U);
+	harness.Take();
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsSynAck, 5000U, 1001U, "", 8192U), reset));
+	harness.Take();
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, std::string(2048U, 'r'), 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> full = harness.Take();
+	VHAL_CHECK_EQ(full.size(), 1U);
+	if (full.size() == 1U) {
+		VHAL_CHECK_EQ(full[0].header.window, 0U);
+	}
+
+	VHAL_CHECK_EQ(harness.Read(600U).size(), 600U);
+	std::vector<TcpConnectionTest::Taken> update = harness.Take();
+	VHAL_CHECK_EQ(update.size(), 1U);
+	if (update.size() == 1U) {
+		VHAL_CHECK_EQ(update[0].header.window, 600U);
+		VHAL_CHECK_EQ(update[0].header.acknowledgment, 7049U);
+	}
+}
+
+
+// RFC 5681 section 2, condition (a): a duplicate ACK needs outstanding data. Nothing is outstanding here, so three ACKs of SND.UNA with the same
+// window start no recovery. The next text then goes out in the initial window of 2144 bytes (four segments of 536), not in the window of a
+// recovery (2680 bytes, five segments).
+void ThreeAcksWithNothingOutstandingStartNoRecovery() {
+	TcpConnectionTest::Harness harness(4096U);
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	for (int count = 0; count < 3; count++) {
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "", 8192U), reset));
+	}
+
+	VHAL_CHECK(harness.Write(std::string(4000U, 'n')).IsOk());
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 4U);
+	std::size_t total = 0U;
+	for (const TcpConnectionTest::Taken& item : sent) {
+		total += item.data.size();
+	}
+
+	VHAL_CHECK_EQ(total, 2144U);
+}
+
+
 int main() {
+	SegmentLastByteOnTheWindowEdgeIsOutside();
+	SenderRuleThreeCountsHalfTheLargestWindow();
+	ReceiverThresholdIsOwnSegmentSizeWhenSmaller();
+	ThreeAcksWithNothingOutstandingStartNoRecovery();
+	GapDuplicateAcknowledgmentGoesBeforeOwnText();
 	SendIsBusyWhenTheRingIsFullAndClosedAfterShutdown();
 	ReceiveGivesTheBytesThenTheStoredError();
 	ReceiveGivesConnectionClosedAfterThePeersFin();

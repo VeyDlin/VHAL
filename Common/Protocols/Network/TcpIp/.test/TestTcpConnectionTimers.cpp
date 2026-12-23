@@ -819,7 +819,102 @@ void PartialAcknowledgmentRestartsTheTimerOnce() {
 }
 
 
+// RFC 9293 section 3.8.6.1: the byte of a probe is not taken until the peer acknowledges it, so while the probe timer runs SND.NXT is 1001 and an
+// ACK that is owed carries SEG.SEQ = SND.NXT, not the sendMaximum of 1002 that the probe moved. The peer's window stays zero, and it sends one byte
+// 'x' at 5001 at 1000 ms, so the delayed ACK is due at 1200 ms with the acknowledgment 5002 and the sequence 1001.
+void AckWhileProbingCarriesSndNxt() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 0U), reset));
+	VHAL_CHECK(harness.Write(std::string(6U, 'x')).IsOk());
+
+	harness.now = 0U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 1000U;
+	std::vector<TcpConnectionTest::Taken> probe = harness.Take();
+	VHAL_CHECK_EQ(probe.size(), 1U);
+	if (probe.size() == 1U) {
+		VHAL_CHECK_EQ(probe[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(probe[0].data.size(), 1U);
+	}
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "x", 0U), reset));
+	harness.now = 1199U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 1200U;
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	if (ack.size() == 1U) {
+		VHAL_CHECK_EQ(ack[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5002U);
+		VHAL_CHECK_EQ(ack[0].data.size(), 0U);
+	}
+}
+
+
+// RFC 9293 section 3.8.6.2.1: a segment that starts with a retransmission (text below sendMaximum, here the probed byte at 1001) is sent without
+// the Nagle and silly window rules, but the new bytes past sendMaximum are judged by the rules. After the probe at 1000 ms, sendMaximum is 1002.
+// The peer's window opens to 3 with ACK 1001. Only the probed byte is sent, as a retransmission of one byte; the two new bytes that the window
+// would allow stay in the ring, since nothing is outstanding and their Nagle bracket is closed by the byte in flight.
+void RetransmittedByteIsSentAloneBeforeNewBytes() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 0U), reset));
+	VHAL_CHECK(harness.Write(std::string(1000U, 'p')).IsOk());
+	harness.now = 0U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 1000U;
+	std::vector<TcpConnectionTest::Taken> probe = harness.Take();
+	VHAL_CHECK_EQ(probe.size(), 1U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 3U), reset));
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 1U);
+	if (sent.size() == 1U) {
+		VHAL_CHECK_EQ(sent[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(sent[0].data.size(), 1U);
+		VHAL_CHECK(sent[0].retransmission);
+	}
+}
+
+
+// RFC 9293 section 3.8.6.1 and RFC 5681 section 4.1: one time-out without text sent restarts the congestion window. The connection has grown its
+// window to 2680 bytes (the initial 2144 and one segment of slow start for the ACK of 1072 bytes), and it is idle from 0 to 1000 ms, which is one
+// time-out with the floor of 1 s. Then 3000 bytes wait: the window has restarted to 2144 bytes, so four segments of 536 go out, not five.
+void IdleRestartIsDueAtOneTimeout() {
+	TcpConnectionTest::Harness harness(4096U);
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(harness.Write(std::string(1072U, 'i')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 2U);
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 2073U, "", 8192U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	harness.now = 1000U;
+	VHAL_CHECK(harness.Write(std::string(3000U, 'j')).IsOk());
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 4U);
+	std::size_t total = 0U;
+	for (const TcpConnectionTest::Taken& item : sent) {
+		total += item.data.size();
+	}
+
+	VHAL_CHECK_EQ(total, 2144U);
+}
+
+
 int main() {
+	AckWhileProbingCarriesSndNxt();
+	RetransmittedByteIsSentAloneBeforeNewBytes();
+	IdleRestartIsDueAtOneTimeout();
 	PartialAcknowledgmentRestartsTheTimerOnce();
 	UnacceptableSegmentDoesNotRestartTheKeepAlive();
 	SoftErrorReplacesTheTimeoutAtGiveUp();

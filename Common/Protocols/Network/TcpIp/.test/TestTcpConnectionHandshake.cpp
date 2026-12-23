@@ -24,6 +24,7 @@ namespace {
 constexpr uint8 flagsSynAck = static_cast<uint8>(TcpSegment::flagSyn | TcpSegment::flagAcknowledge);
 constexpr uint8 flagsAckPush = static_cast<uint8>(TcpSegment::flagAcknowledge | TcpSegment::flagPush);
 constexpr uint8 flagsRstAck = static_cast<uint8>(TcpSegment::flagReset | TcpSegment::flagAcknowledge);
+constexpr uint8 flagsFinAck = static_cast<uint8>(TcpSegment::flagFin | TcpSegment::flagAcknowledge);
 
 
 // A SYN with the MSS option of 1460, sent once at the open: RFC 9293 3.10.1 gives the SYN with SEG.SEQ = ISS. The MSS option is the option of
@@ -278,7 +279,61 @@ void ResetInSynReceivedAfterAnActiveOpenIsRefused() {
 }
 
 
+// RFC 9293 section 3.10.7.3, first step: SEG.ACK =< ISS is unacceptable, so a SYN,ACK whose ACK is our ISS (1000) gets a reset with that ACK as
+// its sequence number, and the connection stays in SYN-SENT. Our SYN is not yet acknowledged, since SND.UNA is still ISS.
+void AckEqualToIssGetsReset() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.Open(1000U);
+	harness.Take();
+
+	TcpSegment reset;
+	VHAL_CHECK(harness.Deliver(peer.Segment(flagsSynAck, 5000U, 1000U, "", 8192U), reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1000U);
+	VHAL_CHECK(harness.connection.State() == TcpState::synSent);
+}
+
+
+// RFC 9293 section 3.10.4 and 3.10.7.4, fifth step, with a simultaneous open: a SYN without ACK puts us in SYN-RECEIVED, and a FIN queued there
+// (ShutdownSend) waits for the handshake. The peer's ACK of our SYN (ack 1001) establishes it and the state is FIN-WAIT-1. Our FIN goes out at
+// 1001, the peer's ACK of it (ack 1002) gives FIN-WAIT-2, and the peer's FIN gives TIME-WAIT. Had the FIN not been queued, the connection would
+// be established and the peer's FIN would give CLOSE-WAIT.
+void SimultaneousOpenThenCloseReachesTimeWait() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.Open(1000U);
+	harness.Take();
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagSyn, 5000U, 0U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::synReceived);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK(harness.connection.State() == TcpState::synReceived);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait1);
+
+	std::vector<TcpConnectionTest::Taken> fin = harness.Take();
+	VHAL_CHECK_EQ(fin.size(), 1U);
+	if (fin.size() == 1U) {
+		VHAL_CHECK_EQ(fin[0].header.flags, flagsFinAck);
+		VHAL_CHECK_EQ(fin[0].header.sequence, 1001U);
+	}
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait2);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+}
+
+
 int main() {
+	AckEqualToIssGetsReset();
+	SimultaneousOpenThenCloseReachesTimeWait();
 	ResetInSynReceivedAfterAnActiveOpenIsRefused();
 	SynCarriesTheMaximumSegmentSize();
 	SynAckIsAnsweredByAck();
