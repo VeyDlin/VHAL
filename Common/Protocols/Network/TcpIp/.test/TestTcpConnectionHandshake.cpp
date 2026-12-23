@@ -254,10 +254,32 @@ void DataGivenBeforeTheConnectionGoesOutAfterIt() {
 }
 
 
+// RFC 9293 section 3.10.7.4, second step: a RST in SYN-RECEIVED refuses the connection when it was opened actively, and the error is
+// connectionRefused. Our simultaneous open is an active open. The peer's SYN (5000, no ACK) puts us in SYN-RECEIVED with RCV.NXT 5001 and our
+// SYN,ACK goes out with SEQ 1000; then a RST at 5001 is exact and refuses the connection.
+void ResetInSynReceivedAfterAnActiveOpenIsRefused() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.Open(1000U);
+	harness.Take();
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagSyn, 5000U, 0U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::synReceived);
+	std::vector<TcpConnectionTest::Taken> synAck = harness.Take();
+	VHAL_CHECK_EQ(synAck.size(), 1U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagReset, 5001U, 0U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionRefused);
+}
+
+
 }
 
 
 int main() {
+	ResetInSynReceivedAfterAnActiveOpenIsRefused();
 	SynCarriesTheMaximumSegmentSize();
 	SynAckIsAnsweredByAck();
 	BadAckGetsReset();

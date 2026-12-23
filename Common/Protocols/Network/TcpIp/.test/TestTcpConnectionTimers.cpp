@@ -594,10 +594,181 @@ void SoftErrorIsForgottenWhenSndUnaMoves() {
 }
 
 
+// RFC 1122 section 4.2.3.6: only a segment that passes the sequence check restarts the keep-alive clock. The
+// connection is established at 0 with a keep-alive after 1000 ms without a segment. An unacceptable segment at 900 (SEQ 90000, outside the window)
+// is answered with an ACK and starts nothing, so the keep-alive is due at 1000, not at 1900. It has SEQ = SND.NXT - 1 = 1000 and no data.
+void UnacceptableSegmentDoesNotRestartTheKeepAlive() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	TcpIp::TcpSocketSettings settings;
+	settings.keepAliveMs = 1000U;
+	Establish(harness, peer, settings);
+
+	TcpSegment reset;
+	harness.now = 900U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 90000U, 1001U, "", 8192U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 999U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	harness.now = 1000U;
+	std::vector<TcpConnectionTest::Taken> probe = harness.Take();
+	VHAL_CHECK_EQ(probe.size(), 1U);
+	if (probe.size() == 1U) {
+		VHAL_CHECK_EQ(probe[0].header.sequence, 1000U);
+		VHAL_CHECK_EQ(probe[0].data.size(), 0U);
+	}
+}
+
+
+// RFC 1122 section 4.2.3.9: a soft error is reported when the connection gives up, in place of connectionTimedOut. 100 bytes are outstanding from 0,
+// the soft error networkIsUnreachable is stored, and at 100 s the give-up time has passed without progress, so the connection closes with that error.
+void SoftErrorReplacesTheTimeoutAtGiveUp() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(100U, 's')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	harness.connection.SoftError(ResultStatus::networkIsUnreachable);
+
+	harness.now = 100000U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::networkIsUnreachable);
+}
+
+
+// RFC 1191 section 6.4 and LowerSegmentSize: a size that is not smaller changes nothing. The 1000 bytes written go out as one segment of 536 bytes
+// (the 464 bytes behind it wait under the Nagle rule). LowerSegmentSize(600) and LowerSegmentSize(536) send nothing. A smaller size of 100 sends the
+// data again from SEQ 1001 in segments of 100 bytes, as retransmissions.
+void LowerSegmentSizeOnlyWhenSmaller() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(1000U, 'l')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.connection.LowerSegmentSize(600U);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.connection.LowerSegmentSize(536U);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	harness.connection.LowerSegmentSize(100U);
+	std::vector<TcpConnectionTest::Taken> again = harness.Take();
+	VHAL_CHECK(again.size() >= 1U);
+	if (again.size() >= 1U) {
+		VHAL_CHECK_EQ(again[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(again[0].data.size(), 100U);
+		VHAL_CHECK(again[0].retransmission);
+	}
+}
+
+
+// RFC 9293 section 3.8.6.1 for the give-up time: an unacceptable segment starts nothing. 100 bytes are
+// outstanding from 0. Unacceptable ACKs (SEQ 90000) at 50 s and at 90 s are answered and restart nothing, so the give-up at 100 s still comes, with
+// connectionTimedOut.
+void UnacceptableSegmentsDoNotRestartTheGiveUpTime() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(100U, 'g')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	harness.now = 50000U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 90000U, 1001U, "", 8192U), reset));
+	harness.now = 90000U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 90000U, 1001U, "", 8192U), reset));
+
+	harness.now = 100000U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionTimedOut);
+}
+
+
+// RFC 6298 section 2.2 and 2.3: the round trip of a SYN that was not sent again is the first sample. The SYN goes
+// out at 0 and the SYN,ACK comes at 300 ms, so SRTT is 300, RTTVAR is 150 and the time-out is 300 + 4 * 150 = 900 ms, above the minimum of 200 ms. The
+// data written at 300 goes out at once, and its time-out is 900 ms later, at 1200: nothing is resent at 1199, and the segment at 1001 is resent at 1200.
+void FirstRoundTripIsTheSynSample() {
+	TcpConnectionTest::Harness harness;
+	harness.limits.minimumRetransmitMs = 200U;
+	TcpConnectionTest::Peer peer;
+	harness.Open(1000U);
+	harness.Take();
+
+	harness.now = 300U;
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagSyn | TcpSegment::flagAcknowledge), 5000U, 1001U, "", 8192U), reset));
+	harness.Take();
+
+	VHAL_CHECK(harness.Write(std::string(100U, 'r')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 1199U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	harness.now = 1200U;
+	std::vector<TcpConnectionTest::Taken> resent = harness.Take();
+	VHAL_CHECK_EQ(resent.size(), 1U);
+	if (resent.size() == 1U) {
+		VHAL_CHECK_EQ(resent[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(resent[0].data.size(), 100U);
+		VHAL_CHECK(resent[0].retransmission);
+	}
+}
+
+
+// RFC 5961 section 5.2 and RFC 9293 section 3.10.7.4, fifth step: an ACK may lie past SND.NXT after a
+// time-out, since the time-out sets SND.NXT back to SND.UNA. Two segments of 536 bytes are sent at 0. At 1000 the time-out resends the first one
+// (SND.NXT becomes 1537), and the ACK of 2073 at the same time acknowledges both old segments: it is accepted, it is below sendMaximum, and SND.NXT
+// moves up to 2073. Nothing is sent after it, and the next 100 bytes go out at SEQ 2073.
+void AckBeyondSndNxtAfterATimeOutMovesSndNxtUp() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(1072U, 'x')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 2U);
+
+	harness.now = 1000U;
+	std::vector<TcpConnectionTest::Taken> resent = harness.Take();
+	VHAL_CHECK_EQ(resent.size(), 1U);
+	if (resent.size() == 1U) {
+		VHAL_CHECK_EQ(resent[0].header.sequence, 1001U);
+		VHAL_CHECK(resent[0].retransmission);
+	}
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 2073U, "", 8192U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(harness.connection.State() == TcpState::established);
+
+	VHAL_CHECK(harness.Write(std::string(100U, 'n')).IsOk());
+	std::vector<TcpConnectionTest::Taken> next = harness.Take();
+	VHAL_CHECK_EQ(next.size(), 1U);
+	if (next.size() == 1U) {
+		VHAL_CHECK_EQ(next[0].header.sequence, 2073U);
+		VHAL_CHECK_EQ(next[0].data.size(), 100U);
+		VHAL_CHECK(!next[0].retransmission);
+	}
+}
+
+
 }
 
 
 int main() {
+	UnacceptableSegmentDoesNotRestartTheKeepAlive();
+	SoftErrorReplacesTheTimeoutAtGiveUp();
+	LowerSegmentSizeOnlyWhenSmaller();
+	UnacceptableSegmentsDoNotRestartTheGiveUpTime();
+	FirstRoundTripIsTheSynSample();
+	AckBeyondSndNxtAfterATimeOutMovesSndNxtUp();
 	ReleasedConnectionGivesUpWithoutATimer();
 	SoftErrorIsForgottenWhenSndUnaMoves();
 	ZeroWindowProbesLeaveTheRetransmitTimeoutAlone();

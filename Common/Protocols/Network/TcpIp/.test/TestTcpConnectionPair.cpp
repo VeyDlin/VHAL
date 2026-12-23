@@ -17,8 +17,8 @@
 // carries whole segments with their data, and both sides sending 200 KB of a pattern at once through rings of 2048 bytes, reading in uneven
 // pieces, and then closing. The channel loses, delays and duplicates frames with the chances of a mix, drawn from a seeded xorshift. A delayed
 // frame arrives up to 300 ms late, which reorders it behind the frames that follow. The clock is the test's own. It moves to the next arrival
-// or by one millisecond, whichever is first: TcpConnection has no NextDeadline (it is the interface's step 4), so the timers are polled each
-// millisecond, which is the granularity of the clock.
+// or by one millisecond, whichever is first. TcpConnection has no NextDeadline, so its timers are polled each millisecond, which is the granularity
+// of the clock.
 //
 // Expected values are worked out here, not taken from the connection. The data is identical when both sides hold the 204800 bytes of the
 // pattern of the other side, in order. Both sides end closed or in TIME-WAIT, with no error. Each fault that the mix asks for fired at least

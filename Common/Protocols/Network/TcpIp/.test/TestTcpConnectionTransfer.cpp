@@ -774,10 +774,303 @@ void FinHeldByTheWindowAlone() {
 }
 
 
+// RFC 9293 section 3.10.2: SEND queues the data in the send ring of 2048 bytes, so 2048 bytes are accepted and a further byte gets busy. After
+// ShutdownSend the call returns connectionClosed.
+void SendIsBusyWhenTheRingIsFullAndClosedAfterShutdown() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	Result<uint32> filled = harness.Write(std::string(2048U, 'a'));
+	VHAL_CHECK(filled.IsOk());
+	VHAL_CHECK_EQ(filled.Value(), 2048U);
+
+	Result<uint32> full = harness.Write("b");
+	VHAL_CHECK(full.IsErr());
+	VHAL_CHECK(full.Error() == ResultStatus::busy);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	Result<uint32> closed = harness.Write("c");
+	VHAL_CHECK(closed.IsErr());
+	VHAL_CHECK(closed.Error() == ResultStatus::connectionClosed);
+}
+
+
+// RFC 9293 section 3.10.3: RECEIVE returns the bytes in the receive ring first, also after a reset, and then the stored error. With nothing yet it
+// returns timeout. The peer sends "hello" at SEQ 5001, so RCV.NXT is 5006, and a RST at 5006 resets the connection with connectionReset.
+void ReceiveGivesTheBytesThenTheStoredError() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	std::vector<uint8> buffer(16U);
+	Result<uint32> nothing = harness.connection.Receive(buffer);
+	VHAL_CHECK(nothing.IsErr());
+	VHAL_CHECK(nothing.Error() == ResultStatus::timeout);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "hello", 8192U), reset));
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagReset, 5006U, 0U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+
+	Result<uint32> first = harness.connection.Receive(buffer);
+	VHAL_CHECK(first.IsOk());
+	VHAL_CHECK_EQ(first.Value(), 5U);
+	VHAL_CHECK(std::string(buffer.begin(), buffer.begin() + 5) == std::string("hello"));
+
+	Result<uint32> second = harness.connection.Receive(buffer);
+	VHAL_CHECK(second.IsErr());
+	VHAL_CHECK(second.Error() == ResultStatus::connectionReset);
+}
+
+
+// RFC 9293 section 3.10.3: after the peer's FIN the bytes come first, then connectionClosed, and on every later call too. The peer sends "hi" and
+// its FIN at SEQ 5001, so the FIN takes SEQ 5003 and RCV.NXT is 5004.
+void ReceiveGivesConnectionClosedAfterThePeersFin() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	std::vector<uint8> buffer(16U);
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, "hi", 8192U), reset));
+
+	Result<uint32> first = harness.connection.Receive(buffer);
+	VHAL_CHECK(first.IsOk());
+	VHAL_CHECK_EQ(first.Value(), 2U);
+
+	Result<uint32> second = harness.connection.Receive(buffer);
+	VHAL_CHECK(second.IsErr());
+	VHAL_CHECK(second.Error() == ResultStatus::connectionClosed);
+
+	Result<uint32> third = harness.connection.Receive(buffer);
+	VHAL_CHECK(third.IsErr());
+	VHAL_CHECK(third.Error() == ResultStatus::connectionClosed);
+}
+
+
+// RFC 9293 section 3.10.2 and the failure of the link: Fail closes the connection at once, with nothing sent, and keeps its error. A second
+// failure does not replace the first one, and SEND returns the stored error.
+void FailClosesAtOnceAndKeepsTheFirstError() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	harness.connection.Fail(ResultStatus::connectionRefused);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionRefused);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	harness.connection.Fail(ResultStatus::connectionReset);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionRefused);
+
+	Result<uint32> written = harness.Write("x");
+	VHAL_CHECK(written.IsErr());
+	VHAL_CHECK(written.Error() == ResultStatus::connectionRefused);
+}
+
+
+// RFC 5681 section 2, condition a: a duplicate ACK needs outstanding data. With nothing sent, three ACKs of SND.UNA (1001) are not duplicates, so
+// nothing is retransmitted, and an ACK without text that owes nothing sends nothing.
+void DuplicateNeedsOutstandingData() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	for (int count = 0; count < 3; count++) {
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "", 8192U), reset));
+	}
+
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+}
+
+
+// RFC 5681 section 2, condition b: the ACK carries no data. The 536 bytes written are sent and outstanding. Three ACKs of SND.UNA that carry one
+// byte each are not duplicates: their bytes are received in order, and no segment of the answer is a retransmission.
+void DuplicateNeedsAnAckWithoutData() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(536U, 'f')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "a", 8192U), reset));
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5002U, 1001U, "b", 8192U), reset));
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5003U, 1001U, "c", 8192U), reset));
+
+	std::vector<TcpConnectionTest::Taken> taken = harness.Take();
+	for (const TcpConnectionTest::Taken& item : taken) {
+		VHAL_CHECK(!item.retransmission);
+	}
+}
+
+
+// RFC 5681 section 2, condition e: the window must equal the window of the last ACK. Establish set the last window to 8192. The first ACK of
+// SND.UNA advertises 8000, a change, so it is not a duplicate and it sets the last window to 8000. The next two are duplicates 1 and 2, and
+// the fourth ACK is duplicate 3, which retransmits the head at 1001.
+void DuplicateNeedsTheWindowOfTheLastAck() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(536U, 'f')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	for (int count = 0; count < 3; count++) {
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "", 8000U), reset));
+	}
+
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "", 8000U), reset));
+
+	std::vector<TcpConnectionTest::Taken> resent = harness.Take();
+	VHAL_CHECK_EQ(resent.size(), 1U);
+	if (resent.size() == 1U) {
+		VHAL_CHECK_EQ(resent[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(resent[0].data.size(), 536U);
+		VHAL_CHECK(resent[0].retransmission);
+	}
+}
+
+
+// RFC 5681 section 2, condition c: neither SYN nor FIN is set in a duplicate. Three ACKs of SND.UNA that carry a FIN at SEQ 5003, past RCV.NXT
+// 5001, are not duplicates, so nothing is retransmitted. The FIN lies past a gap and is not taken, and the connection stays established.
+void DuplicateNeedsNoFin() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(536U, 'f')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	for (int count = 0; count < 3; count++) {
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5003U, 1001U, "", 8192U), reset));
+	}
+
+	std::vector<TcpConnectionTest::Taken> taken = harness.Take();
+	for (const TcpConnectionTest::Taken& item : taken) {
+		VHAL_CHECK(!item.retransmission);
+	}
+
+	VHAL_CHECK(harness.connection.State() == TcpState::established);
+	VHAL_CHECK(!harness.connection.Status().peerClosed);
+}
+
+
+// RFC 5681 section 4.2: each segment that arrives past a gap is answered at once with a duplicate ACK. The count of the answers owed is kept in one
+// byte and stops at 255. 300 one-byte segments at SEQ 5002, past the gap at 5001, owe 255 duplicates. The segment at 5001 fills the gap, the count
+// is then zero, and exactly one ACK is owed, for RCV.NXT 5002.
+void GapDuplicatesStopAt255AndEndWhenTheGapFills() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	for (int count = 0; count < 300; count++) {
+		VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5002U, 1001U, "g", 8192U), reset));
+	}
+
+	uint32 duplicates = 0U;
+	for (int round = 0; round < 8; round++) {
+		duplicates += static_cast<uint32>(harness.Take().size());
+	}
+
+	VHAL_CHECK_EQ(duplicates, 255U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "f", 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> filled = harness.Take();
+	VHAL_CHECK_EQ(filled.size(), 1U);
+	if (filled.size() == 1U) {
+		VHAL_CHECK_EQ(filled[0].header.acknowledgment, 5002U);
+	}
+}
+
+
+// RFC 9293 section 3.10.7.4, seventh and eighth steps: the text that the window cuts is taken up to the right edge, and a FIN behind the cut is not
+// taken, since not all text before it was taken. The receive ring holds 2048 bytes, so the edge is 7049. The peer sends 2100 bytes from 5001 with a
+// FIN, which lies at 7101, past the edge. 2048 bytes are taken, the FIN is not, the connection stays established, and the ACK of 7049 is owed at once.
+void FinAfterTextCutByTheWindowIsNotTaken() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	std::string text(2100U, 'z');
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U, text, 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::established);
+	VHAL_CHECK(!harness.connection.Status().peerClosed);
+
+	std::vector<TcpConnectionTest::Taken> taken = harness.Take();
+	VHAL_CHECK_EQ(taken.size(), 1U);
+	if (taken.size() == 1U) {
+		VHAL_CHECK_EQ(taken[0].header.acknowledgment, 7049U);
+		VHAL_CHECK_EQ(taken[0].header.window, 0U);
+	}
+
+	VHAL_CHECK_EQ(harness.Read(4096U).size(), static_cast<std::size_t>(2048U));
+}
+
+
+// RFC 9293 section 3.7.1: the MSS option is read from the SYN only. A data segment of the peer with an option of 200 does not change the send
+// segment size, which is the default of 536, since the SYN,ACK has no option. 600 bytes written go out as one segment of 536 bytes, and the 64
+// bytes behind it wait under the Nagle rule while the 536 bytes are outstanding.
+void MssIsReadFromTheSynOnly() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, "", 8192U, 200U), reset));
+	VHAL_CHECK(harness.Write(std::string(600U, 'm')).IsOk());
+
+	std::vector<TcpConnectionTest::Taken> taken = harness.Take();
+	VHAL_CHECK_EQ(taken.size(), 1U);
+	if (taken.size() == 1U) {
+		VHAL_CHECK_EQ(taken[0].data.size(), 536U);
+	}
+}
+
+
+// RFC 9293 section 3.7.1 with the limit of our own send segment size: with a limit of 200 bytes and no MSS option from
+// the peer, the default of 536 is capped to 200. 300 bytes written go out as one segment of 200 bytes at SEQ 1001, and the remaining 100 wait under
+// the Nagle rule while the 200 bytes are outstanding.
+void OwnLimitCapsTheDefaultSegmentSize() {
+	TcpConnectionTest::Harness harness;
+	harness.limits.maximumSendSegmentBytes = 200U;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(300U, 'o')).IsOk());
+	std::vector<TcpConnectionTest::Taken> taken = harness.Take();
+	VHAL_CHECK_EQ(taken.size(), 1U);
+	if (taken.size() == 1U) {
+		VHAL_CHECK_EQ(taken[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(taken[0].data.size(), 200U);
+	}
+}
+
+
 }
 
 
 int main() {
+	SendIsBusyWhenTheRingIsFullAndClosedAfterShutdown();
+	ReceiveGivesTheBytesThenTheStoredError();
+	ReceiveGivesConnectionClosedAfterThePeersFin();
+	FailClosesAtOnceAndKeepsTheFirstError();
+	DuplicateNeedsOutstandingData();
+	DuplicateNeedsAnAckWithoutData();
+	DuplicateNeedsTheWindowOfTheLastAck();
+	DuplicateNeedsNoFin();
+	GapDuplicatesStopAt255AndEndWhenTheGapFills();
+	FinAfterTextCutByTheWindowIsNotTaken();
+	MssIsReadFromTheSynOnly();
+	OwnLimitCapsTheDefaultSegmentSize();
 	FinHeldByTheWindowAlone();
 	PeerSegmentSizeIsCappedByOurLimit();
 	ZeroWindowProcessesAcknowledgmentAtRcvNxt();
