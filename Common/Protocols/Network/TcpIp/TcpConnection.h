@@ -187,7 +187,8 @@ public:
 
 
 	// The active open (RFC 9293 section 3.10.1). The connection is in SYN-SENT, and the next NextSegment gives the SYN with the initial
-	// sequence number, the MSS option of segmentSize, and the time of the open. The rings keep what Send gave them before the open.
+	// sequence number, the MSS option of segmentSize, and the time of the open. The rings are not cleared, so what Send put into the send ring in
+	// SYN-SENT goes out after the handshake. Send refuses in the closed state, so nothing is queued before this call.
 	// segmentSize is the largest segment that we receive, and the send segment size is the peer's MSS option once the SYN,ACK arrives.
 	void OpenActive(Endpoint local, Endpoint remote, uint32 initialSequence, uint16 segmentSize, const TcpSocketSettings& socketSettings, const TcpLimits& connectionLimits, uint32 now) {
 		state = TcpState::synSent;
@@ -636,7 +637,8 @@ public:
 	}
 
 
-	// A soft error (RFC 1122 section 4.2.3.9): stored, and reported only when the connection then gives up. The first one is kept.
+	// A soft error (RFC 1122 section 4.2.3.9): stored, and reported only when the connection then gives up. The first one is kept, and it is
+	// forgotten when SND.UNA moves, since the connection has then recovered.
 	void SoftError(ResultStatus failure) {
 		if (state != TcpState::closed && softError == ResultStatus::ok) {
 			softError = failure;
@@ -713,6 +715,9 @@ private:
 			maxSndWnd = sndWnd;
 		}
 
+		// A SYN without an ACK (the simultaneous open): RFC 9293 section 3.10.7.3, fifth step, queues the text of the segment. Here the text is not
+		// queued, and that departs from the RFC on purpose. The peer keeps the text in its send ring until its SYN is acknowledged, and it sends
+		// the text again then, so the departure costs one retransmission by the peer.
 		if (!acknowledged) {
 			state = TcpState::synReceived;
 			sndNxt = sndUna;
@@ -873,6 +878,7 @@ private:
 		}
 
 		sndUna = acknowledgment;
+		softError = ResultStatus::ok;
 		if (TcpSequence::Before(sndNxt, sndUna)) {
 			sndNxt = sndUna;
 		}

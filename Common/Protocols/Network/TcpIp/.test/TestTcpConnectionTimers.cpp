@@ -570,11 +570,36 @@ void ReleasedConnectionGivesUpWithoutATimer() {
 }
 
 
+// RFC 6298 section 5.5 and the give-up time of this implementation: a soft error (RFC 1122 section 4.2.3.9) is kept for the time-out only while
+// the connection is stuck. Here a soft error is stored at 0 with 100 bytes in flight, and the peer acknowledges them at once, so SND.UNA moves and
+// the connection recovers. The next 100 bytes are then in flight and nothing comes back. At 100 s the give-up time has passed, and the error
+// reported is connectionTimedOut: the soft error of an hour before no longer counts.
+void SoftErrorIsForgottenWhenSndUnaMoves() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(100U, 's')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	harness.connection.SoftError(ResultStatus::networkIsUnreachable);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1101U, "", 8192U), reset));
+	VHAL_CHECK(harness.Write(std::string(100U, 't')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.connection.RunTimers(100000U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionTimedOut);
+}
+
+
 }
 
 
 int main() {
 	ReleasedConnectionGivesUpWithoutATimer();
+	SoftErrorIsForgottenWhenSndUnaMoves();
 	ZeroWindowProbesLeaveTheRetransmitTimeoutAlone();
 	OverrideTimeoutSendsTextNotAProbe();
 	UnacceptableFinDoesNotRestartTimeWait();
