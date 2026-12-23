@@ -172,7 +172,8 @@ inline constexpr std::array<std::string_view, static_cast<std::size_t>(lastResul
 	"singular",
 	"transactionTooLarge",
 	"duplicateKey",
-	"tooManyTransactions"
+	"tooManyTransactions",
+	"connectionReset"
 }};
 
 

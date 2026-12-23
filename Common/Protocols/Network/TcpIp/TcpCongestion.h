@@ -29,7 +29,8 @@ namespace TcpIp {
 
 class TcpCongestion {
 private:
-	// The largest window the class keeps, in bytes. The window is stopped here by CappedWindow.
+	// The largest window the class keeps, in bytes. The window is stopped here by CappedWindow. The window is at most 2^24 bytes, a segment at
+	// most 65535 bytes and the flight at most 65535 bytes, so every sum that CappedWindow receives stays below 2^32 and fits uint32.
 	static constexpr uint32 maximumWindow = 0x00FFFFFFU;
 
 	uint32 segmentBytes = 536U;
@@ -70,8 +71,8 @@ public:
 
 		if (inRecovery) {
 			if (TcpSequence::AtOrBefore(recover, acknowledgment - 1U)) {
-				uint64 fullFlight = flightSize > segmentBytes ? flightSize : segmentBytes;
-				uint64 deflated = fullFlight + segmentBytes;
+				uint32 fullFlight = flightSize > segmentBytes ? flightSize : segmentBytes;
+				uint32 deflated = fullFlight + segmentBytes;
 				congestionWindow = CappedWindow(slowStartThreshold < deflated ? slowStartThreshold : deflated);
 				inRecovery = false;
 				retransmitPending = false;
@@ -80,7 +81,7 @@ public:
 
 			congestionWindow = bytes < congestionWindow ? congestionWindow - bytes : 0U;
 			if (bytes >= segmentBytes) {
-				congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + segmentBytes);
+				congestionWindow = CappedWindow(congestionWindow + segmentBytes);
 			}
 
 			retransmitPending = true;
@@ -88,28 +89,28 @@ public:
 		}
 
 		if (congestionWindow < slowStartThreshold) {
-			congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + (bytes < segmentBytes ? bytes : segmentBytes));
+			congestionWindow = CappedWindow(congestionWindow + (bytes < segmentBytes ? bytes : segmentBytes));
 			return;
 		}
 
 		avoidanceBytes += bytes;
 		if (avoidanceBytes >= congestionWindow) {
 			avoidanceBytes -= congestionWindow;
-			congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + segmentBytes);
+			congestionWindow = CappedWindow(congestionWindow + segmentBytes);
 		}
 	}
 
 
-	// A duplicate ACK (RFC 5681 section 2). Inside a recovery each one inflates the window by a segment (RFC 5681 section 3.2 step 4). Outside
-	// it, the third one starts the recovery when its acknowledgment covers more than recover (RFC 6582 section 3.2 step 2): ssthresh becomes
-	// max(FlightSize / 2, 2 * SMSS), the window ssthresh + 3 * SMSS, recover the highest byte sent, avoidanceBytes zero so that the bytes counted
-	// before the loss do not grow the window after it, and a segment is due at SND.UNA. Returns
-	// true for that third one; the other duplicates, and a third one that does not cover recover, return false and start nothing. The
-	// flight of the third one is taken as the smaller of flightSize and cwnd: the segments of limited transmit lie above cwnd, and RFC 5681
-	// section 3.2 step 2 keeps them out of ssthresh.
+	// A duplicate ACK (RFC 5681 section 2). Inside a recovery each one inflates the window by a segment (RFC 5681 section 3.2 step 4).
+	// Outside it, the third one starts the recovery when its acknowledgment covers more than recover (RFC 6582 section 3.2 step 2):
+	// ssthresh becomes max(FlightSize / 2, 2 * SMSS), the window ssthresh + 3 * SMSS, recover the highest byte sent, avoidanceBytes zero
+	// so that the bytes counted before the loss do not grow the window after it, and a segment is due at SND.UNA. Returns true for that
+	// third one; the other duplicates, and a third one that does not cover recover, return false and start nothing. The flight of the
+	// third one is taken as the smaller of flightSize and cwnd: the segments of limited transmit lie above cwnd, and RFC 5681 section 3.2
+	// step 2 keeps them out of ssthresh.
 	bool DuplicateAcknowledgment(uint32 acknowledgment, uint32 flightSize, uint32 highestSent) {
 		if (inRecovery) {
-			congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + segmentBytes);
+			congestionWindow = CappedWindow(congestionWindow + segmentBytes);
 			return false;
 		}
 
@@ -120,7 +121,7 @@ public:
 
 		uint32 flightBeforeLimitedTransmit = flightSize < congestionWindow ? flightSize : congestionWindow;
 		slowStartThreshold = HalfFlight(flightBeforeLimitedTransmit);
-		congestionWindow = CappedWindow(static_cast<uint64>(slowStartThreshold) + 3U * segmentBytes);
+		congestionWindow = CappedWindow(slowStartThreshold + 3U * segmentBytes);
 		recover = highestSent - 1U;
 		avoidanceBytes = 0U;
 		inRecovery = true;
@@ -210,13 +211,15 @@ private:
 
 
 	// The window of bytes, stopped at maximumWindow. Every place that grows the window passes its new value through here.
-	static uint32 CappedWindow(uint64 bytes) {
-		return bytes < maximumWindow ? static_cast<uint32>(bytes) : maximumWindow;
+	static uint32 CappedWindow(uint32 bytes) {
+		return bytes < maximumWindow ? bytes : maximumWindow;
 	}
 
 
+	// The product is taken in 64 bits: a smaller segment size divides by a small number, so the quotient can pass 2^32 before the cap.
 	uint32 ScaledToSegmentSize(uint32 value, uint16 segmentSize) const {
-		return CappedWindow(static_cast<uint64>(value) * segmentSize / segmentBytes);
+		uint64 scaled = static_cast<uint64>(value) * segmentSize / segmentBytes;
+		return scaled < maximumWindow ? static_cast<uint32>(scaled) : maximumWindow;
 	}
 };
 
