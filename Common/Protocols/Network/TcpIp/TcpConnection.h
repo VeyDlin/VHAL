@@ -13,8 +13,9 @@
 // to SND.UNA after a time-out. An acknowledgment is checked against sendMaximum, and SND.NXT never stays before SND.UNA.
 //
 // The sender follows RFC 9293 section 3.8.6.2.1 with Fs = 1/2 and the Nagle rule of section 3.7.4 (unless noDelay). Every queued byte counts as
-// pushed, since the application's Send carries no push flag. A zero window and a held small segment with nothing outstanding are covered by
-// the probe (section 3.8.6.1): one byte at SND.UNA, sent when the time-out expires. The receiver follows section 3.8.6.2.2 with Fr = 1/2 and
+// pushed, since the application's Send carries no push flag. A zero window is probed (section 3.8.6.1): one byte at SND.UNA, at intervals that
+// double. A small segment that the silly window rule holds back, with nothing outstanding, goes out when the probe timer expires (the override
+// of rule 4), as ordinary text. The receiver follows section 3.8.6.2.2 with Fr = 1/2 and
 // the delayed acknowledgment of section 3.8.6.3, which is due 200 ms after the first unacknowledged text. Keep-alive is RFC 1122 section
 // 4.2.3.6. The congestion window is restarted after an idle time-out (RFC 5681 section 4.1).
 #include <Adapter/Utilities/NetworkTypes.h>
@@ -125,11 +126,15 @@ private:
 	bool gapSeen = false;
 	bool peerFinTaken = false;
 
-	// The retransmission timer. It is the probe timer while probing is set: then its expiry sends one byte at SND.UNA, and it does not count a
-	// loss. probeNeeded is set by that expiry and cleared when the probe is taken.
+	// The retransmission timer. While probing is set, the timer is the probe timer: its expiry is not a loss and does not back off the
+	// retransmission time-out. probeIntervalMs is the wait to the next probe, which starts at the time-out and doubles up to the largest
+	// time-out (RFC 9293 section 3.8.6.1, SHLD-30). probeNeeded asks for the one-byte probe at SND.UNA, and overrideDue asks for the text
+	// that the silly window rule holds back (RFC 9293 section 3.8.6.2.1, rule 4). Both are set by the expiry and cleared when they are sent.
 	bool retransmitArmed = false;
 	bool probing = false;
 	bool probeNeeded = false;
+	bool overrideDue = false;
+	uint32 probeIntervalMs = 0U;
 	uint32 retransmitDueMs = 0U;
 
 	// The clocks: progressMs starts the give-up time (RFC 1122 section 4.2.3.5), openedMs the connect timeout, lastArrivalMs the keep-alive,
@@ -214,6 +219,8 @@ public:
 		retransmitArmed = false;
 		probing = false;
 		probeNeeded = false;
+		overrideDue = false;
+		probeIntervalMs = 0U;
 		retransmitDueMs = 0U;
 		progressMs = now;
 		openedMs = now;
@@ -426,9 +433,13 @@ public:
 			return;
 		}
 
+		// Text that goes out while the probe timer runs restarts the retransmission timer with the present time-out (RFC 9293 section 3.8.6.1):
+		// the probes have not backed it off.
+		bool afterProbe = probing && outgoing.dataLength > 0U;
 		if (outgoing.dataLength > 0U) {
 			probeNeeded = false;
 			probing = false;
+			overrideDue = false;
 			lastTextSentMs = now;
 		}
 
@@ -463,7 +474,7 @@ public:
 			progressMs = now;
 		}
 
-		if (!retransmitArmed && sendMaximum != sndUna) {
+		if ((!retransmitArmed || afterProbe) && sendMaximum != sndUna) {
 			RestartRetransmit(now);
 		}
 	}
@@ -1098,7 +1109,8 @@ private:
 	// The text from SND.NXT that may be sent now (RFC 9293 section 3.8.6.2.1, Fs = 1/2). The usable window U is the smaller of SND.WND and the
 	// congestion window, less the flight. Text below sendMaximum is a retransmission, and it is sent up to a segment without the Nagle and silly
 	// window rules. New text goes when a full segment fits (rule 1), or, when the Nagle bracket allows it (nothing outstanding, or noDelay), when
-	// all queued text fits (rule 2, every byte counts as pushed) or when at least half of Max(SND.WND) fits (rule 3). The FIN rides on the last
+	// all queued text fits (rule 2, every byte counts as pushed) or when at least half of Max(SND.WND) fits (rule 3). When the override of rule 4
+	// is due (the probe timer expired with a window that is not zero), the text goes out under none of these rules. The FIN rides on the last
 	// text when it lies inside the window, and PSH is set on the segment that empties the ring.
 	bool NextText(TcpOutgoing& outgoing) const {
 		uint32 dataEnd = RingEnd();
@@ -1122,7 +1134,7 @@ private:
 			bool nagleOpen = settings.noDelay || flight == 0U;
 			bool allQueued = waiting <= usable;
 			bool halfWindow = 2U * sendable >= maxSndWnd;
-			if (!full && !(nagleOpen && (allQueued || halfWindow))) {
+			if (!overrideDue && !full && !(nagleOpen && (allQueued || halfWindow))) {
 				return false;
 			}
 		}
@@ -1180,28 +1192,36 @@ private:
 	}
 
 
-	// The expiry of the timer (RFC 6298 section 5.5, 5.7; RFC 5681 section 3.1 for the window). A time-out of data with a window that is open is a
-	// loss: SND.NXT goes back to SND.UNA, so the data is sent again. A probe (the timer runs in probing, or the window is zero, with text at
-	// SND.UNA) backs off and asks for the probe byte, and it is not a loss. A handshake time-out resends the SYN or the SYN,ACK. The round-trip
-	// timing of the segments is dropped, since a retransmitted one is not measured (RFC 6298 section 3).
+	// The expiry of the timer (RFC 6298 section 5.5, 5.7; RFC 5681 section 3.1 for the window). While probing is set, the expiry is the probe timer
+	// (ProbeExpired), which is not a loss and leaves the retransmission time-out alone. A handshake time-out backs off and resends the SYN or the
+	// SYN,ACK. A time-out of data with a window of zero is not a loss either: nothing is outstanding then, so SND.NXT goes back to SND.UNA, and the
+	// probes start (RFC 9293 section 3.8.6.1). Any other time-out of data is a loss: it backs off, and SND.NXT goes back to SND.UNA, so the data is
+	// sent again. The round-trip timing of the segments is dropped, since a retransmitted one is not measured (RFC 6298 section 3).
 	void TimeOut(uint32 now, bool handshake) {
-		timer.BackOff();
 		timing = false;
 		if (handshake) {
+			timer.BackOff();
 			synRetransmitted = true;
 			sndNxt = sndUna;
 			retransmitDueMs = now + timer.TimeoutMs();
 			return;
 		}
 
-		if ((probing || sndWnd == 0U) && TextAt(sndUna)) {
+		if (probing) {
+			ProbeExpired(now);
+			return;
+		}
+
+		if (sndWnd == 0U && TextAt(sndUna)) {
+			sndNxt = sndUna;
 			probing = true;
-			probeNeeded = true;
-			retransmitDueMs = now + timer.TimeoutMs();
+			probeIntervalMs = timer.TimeoutMs();
+			retransmitDueMs = now + probeIntervalMs;
 			return;
 		}
 
 		uint32 flight = FlightSize();
+		timer.BackOff();
 		congestion.Timeout(flight, sendMaximum, !segmentTimedOut);
 		segmentTimedOut = true;
 		probing = false;
@@ -1210,8 +1230,29 @@ private:
 	}
 
 
+	// The expiry of the probe timer (RFC 9293 section 3.8.6.1 and rule 4 of section 3.8.6.2.1). With a window of zero, one byte at SND.UNA is due,
+	// when the byte is still in the ring. With a window that is not zero, the silly window rule holds the text, and the override sends it as
+	// ordinary text of the window and the segment size. Either way the next expiry comes after twice the interval, up to the largest time-out
+	// (SHLD-30). The retransmission timer is not touched.
+	void ProbeExpired(uint32 now) {
+		if (sndWnd == 0U) {
+			probeNeeded = TextAt(sndUna);
+		} else {
+			overrideDue = true;
+		}
+
+		probeIntervalMs *= 2U;
+		if (probeIntervalMs > TcpRetransmitTimer::maximumMs) {
+			probeIntervalMs = TcpRetransmitTimer::maximumMs;
+		}
+
+		retransmitDueMs = now + probeIntervalMs;
+	}
+
+
 	// The probe timer starts when text waits, nothing is outstanding, and the rules of the sender let nothing go (RFC 9293 section 3.8.6.2.1,
-	// rule 4 is the override that the probe timer gives). The give-up time starts here, since the text now waits for the peer.
+	// rule 4 is the override that the probe timer gives). Its first interval is the present time-out. The give-up time starts here, since the
+	// text now waits for the peer.
 	void ArmProbe(uint32 now) {
 		if (retransmitArmed || !SendingAllowed() || !TcpSequence::Before(sndNxt, RingEnd()) || FlightSize() != 0U) {
 			return;
@@ -1225,7 +1266,8 @@ private:
 		retransmitArmed = true;
 		probing = true;
 		progressMs = now;
-		retransmitDueMs = now + timer.TimeoutMs();
+		probeIntervalMs = timer.TimeoutMs();
+		retransmitDueMs = now + probeIntervalMs;
 	}
 
 
@@ -1308,6 +1350,7 @@ private:
 		retransmitArmed = false;
 		probing = false;
 		probeNeeded = false;
+		overrideDue = false;
 		resetPending = false;
 		keepAliveNeeded = false;
 		keepAliveOutstanding = false;

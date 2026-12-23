@@ -434,10 +434,110 @@ void RetransmitTimerRestartsAtAckOfNewData() {
 }
 
 
+
+// RFC 9293 section 3.8.6.1: the probe interval grows exponentially (SHLD-30), and the first probe comes one retransmission time-out after the
+// window closed (SHLD-29). The probe leaves the retransmission timer alone (RFC 6298 section 5.5 backs off the retransmission timer only).
+// The floor of the time-out is 1 s, and the window stays zero for 63 s, so the probes go out at 1, 3, 7, 15, 31 and 63 s: their intervals are
+// 1, 2, 4, 8, 16 and 32 s. At 63 s the window opens, and the 100 bytes from 1001 go out and are lost. The retransmission time-out is still
+// 1 s, since no probe backed it off, so the retransmission goes out at 64 s and not at 123 s.
+void ZeroWindowProbesLeaveTheRetransmitTimeoutAlone() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 0U), reset));
+	VHAL_CHECK(harness.Write(std::string(100U, 'z')).IsOk());
+
+	const uint32 probeTimes[6] = { 1000U, 3000U, 7000U, 15000U, 31000U, 63000U };
+	uint32 probes = 0U;
+	for (uint32 now = 0U; now <= 63000U; now += 1000U) {
+		harness.now = now;
+		std::vector<TcpConnectionTest::Taken> out = harness.Take();
+		for (const TcpConnectionTest::Taken& item : out) {
+			VHAL_CHECK_EQ(item.data.size(), 1U);
+			VHAL_CHECK_EQ(item.header.sequence, 1001U);
+			if (probes < 6U) {
+				VHAL_CHECK_EQ(now, probeTimes[probes]);
+			}
+
+			probes++;
+		}
+	}
+
+	VHAL_CHECK_EQ(probes, 6U);
+
+	harness.now = 63000U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 1U);
+	if (sent.size() == 1U) {
+		VHAL_CHECK_EQ(sent[0].data.size(), 100U);
+	}
+
+	harness.now = 63999U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 64000U;
+	std::vector<TcpConnectionTest::Taken> again = harness.Take();
+	VHAL_CHECK_EQ(again.size(), 1U);
+	if (again.size() == 1U) {
+		VHAL_CHECK_EQ(again[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(again[0].data.size(), 100U);
+		VHAL_CHECK(again[0].retransmission);
+	}
+}
+
+
+// RFC 9293 section 3.8.6.2.1, rule 4: when the override timeout occurs, the sender sends data that the silly window rule holds back, and
+// the segment is ordinary text, not a probe of one byte. The peer's window was 4000 and is now 100, and the Nagle rule holds 1000 bytes with
+// nothing outstanding (the window is below half of Max(SND.WND) = 4000). Our ISS is 1000, the peer's 5000. At 1 s the override sends
+// min(1000 bytes, the window 100, the segment size 536) = 100 bytes at 1001. The window still says 100, so the next 100 bytes wait. Their
+// acknowledgment comes at 1 s, and the next override is one time-out later, at 2 s, with the next 100 bytes at 1101.
+void OverrideTimeoutSendsTextNotAProbe() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.limits = TcpIp::TcpConnection::TcpLimits();
+	harness.Open(1000U);
+	harness.Take();
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsSynAck, 5000U, 1001U, "", 4000U), reset));
+	harness.Take();
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 100U), reset));
+
+	VHAL_CHECK(harness.Write(std::string(1000U, 'q')).IsOk());
+	harness.now = 0U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 999U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 1000U;
+	std::vector<TcpConnectionTest::Taken> first = harness.Take();
+	VHAL_CHECK_EQ(first.size(), 1U);
+	if (first.size() == 1U) {
+		VHAL_CHECK_EQ(first[0].header.sequence, 1001U);
+		VHAL_CHECK_EQ(first[0].data.size(), 100U);
+		VHAL_CHECK(!first[0].retransmission);
+	}
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1101U, "", 100U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 1999U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 2000U;
+	std::vector<TcpConnectionTest::Taken> second = harness.Take();
+	VHAL_CHECK_EQ(second.size(), 1U);
+	if (second.size() == 1U) {
+		VHAL_CHECK_EQ(second[0].header.sequence, 1101U);
+		VHAL_CHECK_EQ(second[0].data.size(), 100U);
+	}
+}
+
+
 }
 
 
 int main() {
+	ZeroWindowProbesLeaveTheRetransmitTimeoutAlone();
+	OverrideTimeoutSendsTextNotAProbe();
 	UnacceptableFinDoesNotRestartTimeWait();
 	IdleConnectionDoesNotGiveUpAtItsNextSegment();
 	PeerAnsweringProbesIsKept();
