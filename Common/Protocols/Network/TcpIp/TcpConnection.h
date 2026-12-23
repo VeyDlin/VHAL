@@ -7,13 +7,16 @@
 // Sequence numbers are compared only through TcpSequence, and times only through Ticks, so the connection works across the wraps of both.
 // The send ring holds the bytes from the first unacknowledged one on. SYN and FIN take a place in the sequence and none in the ring: the
 // ring starts at SND.UNA once the SYN is acknowledged, and at SND.UNA + 1 before that, and the FIN sits just after the last byte of the ring.
+// Whether the SYN and the FIN were sent or acknowledged is kept in flags, never by a comparison with ISS.
 //
 // Our variables follow RFC 9293 section 3.3.1, with one change: sendMaximum is the highest sequence number sent so far, and SND.NXT goes back
 // to SND.UNA after a time-out. An acknowledgment is checked against sendMaximum, and SND.NXT never stays before SND.UNA.
 //
-// Not in this class yet: the sender's silly window avoidance and Nagle's algorithm (RFC 9293 section 3.8.6.2.1), the zero-window probe (3.8.6.1),
-// the delayed acknowledgment (3.8.6.3), the keep-alive (RFC 1122 section 4.2.3.6) and the idle restart of the congestion window. NextSegment
-// sends what the window allows at once, and it sends one acknowledgment for each segment that needs one.
+// The sender follows RFC 9293 section 3.8.6.2.1 with Fs = 1/2 and the Nagle rule of section 3.7.4 (unless noDelay). Every queued byte counts as
+// pushed, since the application's Send carries no push flag. A zero window and a held small segment with nothing outstanding are covered by
+// the probe (section 3.8.6.1): one byte at SND.UNA, sent when the time-out expires. The receiver follows section 3.8.6.2.2 with Fr = 1/2 and
+// the delayed acknowledgment of section 3.8.6.3, which is due 200 ms after the first unacknowledged text. Keep-alive is RFC 1122 section
+// 4.2.3.6. The congestion window is restarted after an idle time-out (RFC 5681 section 4.1).
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/TcpCongestion.h>
 #include <Protocols/Network/TcpIp/TcpRetransmitTimer.h>
@@ -44,12 +47,15 @@ public:
 
 
 	// The next segment: its header, the place of its data in the send ring, its length, and whether it is a retransmission. The header has no
-	// data: CopyData copies the bytes, and the header is encoded with EncodeHeader.
+	// data: CopyData copies the bytes, and the header is encoded with EncodeHeader. A probe is one byte at SND.UNA, and a keep-alive is an
+	// empty segment at SND.NXT - 1; both are flagged, so Sent can tell them from the other segments.
 	struct TcpOutgoing {
 		TcpSegment header;
 		uint32 dataOffset = 0U;
 		uint16 dataLength = 0U;
 		bool retransmission = false;
+		bool probe = false;
+		bool keepAlive = false;
 	};
 
 
@@ -69,6 +75,12 @@ private:
 	// Challenge ACKs and the ACKs of unacceptable segments without text share one limit: 10 in 5 seconds (RFC 5961 section 7).
 	static constexpr uint32 challengeLimit = 10U;
 	static constexpr uint32 challengeIntervalMs = 5000U;
+
+	// The delayed acknowledgment is due this long after the first unacknowledged text (RFC 9293 section 3.8.6.3, at most 0.5 s).
+	static constexpr uint32 delayedAckMs = 200U;
+
+	// The keep-alives after the first one are sent this far apart (RFC 1122 section 4.2.3.6 leaves the interval to the implementation).
+	static constexpr uint32 keepAliveIntervalMs = 10000U;
 
 	// The duplicate ACKs owed for the gap segments are counted up to this value.
 	static constexpr uint8 duplicateAcknowledgmentsCap = 255U;
@@ -96,13 +108,10 @@ private:
 	uint32 sndWl1 = 0U;
 	uint32 sndWl2 = 0U;
 	uint32 maxSndWnd = 0U;
-	bool finRequested = false;
-	uint32 finSequence = 0U;
-
-	// Whether the SYN has been sent, and whether it has been acknowledged. Questions about the SYN are answered by these flags, not by a
-	// comparison with ISS, which fails once the sequence distance from ISS passes 2^31.
 	bool synSent = false;
 	bool synAcknowledged = false;
+	bool finRequested = false;
+	uint32 finSequence = 0U;
 
 	// The receive sequence space (RFC 9293 section 3.3.1). receiveEdge is RCV.NXT + RCV.WND: it never moves back (RFC 9293 section 3.8.6.2.2).
 	uint32 rcvNxt = 0U;
@@ -110,21 +119,44 @@ private:
 	uint32 lastAcknowledgedWindow = 0U;
 	uint8 duplicateAcknowledgmentsOwed = 0U;
 	bool ackPending = false;
+	bool delayedAckArmed = false;
+	uint32 delayedAckDueMs = 0U;
+	uint32 unackedBytes = 0U;
+	bool gapSeen = false;
 	bool peerFinTaken = false;
 
-	// The timers and the bookkeeping of the time.
+	// The retransmission timer. It is the probe timer while probing is set: then its expiry sends one byte at SND.UNA, and it does not count a
+	// loss. probeNeeded is set by that expiry and cleared when the probe is taken.
 	bool retransmitArmed = false;
+	bool probing = false;
+	bool probeNeeded = false;
 	uint32 retransmitDueMs = 0U;
+
+	// The clocks: progressMs starts the give-up time (RFC 1122 section 4.2.3.5), openedMs the connect timeout, lastArrivalMs the keep-alive,
+	// lastTextSentMs the idle restart, timeWaitStartMs the TIME-WAIT time, and finWait2StartMs the FIN-WAIT-2 limit of a released socket.
 	uint32 progressMs = 0U;
 	uint32 openedMs = 0U;
 	uint32 lastArrivalMs = 0U;
+	uint32 lastTextSentMs = 0U;
 	uint32 timeWaitStartMs = 0U;
+	uint32 finWait2StartMs = 0U;
+
+	// The round-trip timing of one segment at a time (RFC 6298 section 3).
 	bool timing = false;
 	uint32 timedEnd = 0U;
 	uint32 timedStartMs = 0U;
 	bool segmentTimedOut = false;
 	bool synRetransmitted = false;
 	bool recoveryTimerRestarted = false;
+
+	// The keep-alive: keepAliveNeeded asks for one, keepAliveOutstanding is set while the peer has not answered since the first one, which was
+	// sent at keepAliveFirstMs.
+	bool keepAliveNeeded = false;
+	bool keepAliveOutstanding = false;
+	uint32 keepAliveFirstMs = 0U;
+	uint32 keepAliveSentMs = 0U;
+
+	// The challenge ACKs of the current interval (RFC 5961 section 7).
 	uint32 challengeWindowStartMs = 0U;
 	uint32 challengesInWindow = 0U;
 
@@ -165,28 +197,40 @@ public:
 		sndWl1 = 0U;
 		sndWl2 = 0U;
 		maxSndWnd = 0U;
-		finRequested = false;
-		finSequence = 0U;
 		synSent = false;
 		synAcknowledged = false;
+		finRequested = false;
+		finSequence = 0U;
 		rcvNxt = 0U;
 		receiveEdge = 0U;
 		lastAcknowledgedWindow = 0U;
 		duplicateAcknowledgmentsOwed = 0U;
 		ackPending = false;
+		delayedAckArmed = false;
+		delayedAckDueMs = 0U;
+		unackedBytes = 0U;
+		gapSeen = false;
 		peerFinTaken = false;
 		retransmitArmed = false;
+		probing = false;
+		probeNeeded = false;
 		retransmitDueMs = 0U;
 		progressMs = now;
 		openedMs = now;
 		lastArrivalMs = now;
+		lastTextSentMs = now;
 		timeWaitStartMs = now;
+		finWait2StartMs = now;
 		timing = false;
 		timedEnd = 0U;
 		timedStartMs = 0U;
 		segmentTimedOut = false;
 		synRetransmitted = false;
 		recoveryTimerRestarted = false;
+		keepAliveNeeded = false;
+		keepAliveOutstanding = false;
+		keepAliveFirstMs = 0U;
+		keepAliveSentMs = 0U;
 		challengeWindowStartMs = now;
 		challengesInWindow = 0U;
 		released = false;
@@ -198,7 +242,8 @@ public:
 
 	// The arrival of a segment from the peer, at time now (RFC 9293 section 3.10.7). Returns true when a reset is due in answer, and then
 	// reset holds it; the interface sends it at once and does not wait for NextSegment. The rules are checked in the order of the RFC, and
-	// each one that the RFC leaves to the implementation is noted where it is.
+	// each one that the RFC leaves to the implementation is noted where it is. Only a segment that passes the sequence check starts or
+	// restarts a timer (the give-up time, the keep-alive, TIME-WAIT).
 	bool Arrive(const TcpSegment& segment, uint32 now, TcpSegment& reset) {
 		if (state == TcpState::closed) {
 			if (segment.Has(TcpSegment::flagReset)) {
@@ -216,8 +261,9 @@ public:
 	}
 
 
-	// The timers at time now: the connect timeout of the handshake, the retransmission timer with its back-off and the give-up time, the
-	// TIME-WAIT time and the FIN-WAIT-2 limit of a released socket. The interface calls this before NextSegment in each pass.
+	// The timers at time now, in this order: the TIME-WAIT time and the FIN-WAIT-2 limit of a released socket, the connect timeout of the
+	// handshake, the give-up time, the keep-alive, the idle restart of the window, the arming of the probe, and the expiry of the timer. The
+	// interface calls this before NextSegment in each pass.
 	void RunTimers(uint32 now) {
 		uint32 twoMsl = limits.maximumSegmentLifetimeMs * 2U;
 		if (state == TcpState::timeWait) {
@@ -229,45 +275,61 @@ public:
 		}
 
 		if (state == TcpState::finWait2 && released) {
-			if (Ticks::Elapsed(now, lastArrivalMs, twoMsl)) {
+			if (Ticks::Elapsed(now, finWait2StartMs, twoMsl)) {
 				Close();
 			}
 
 			return;
 		}
 
-		bool handshake = state == TcpState::synSent || state == TcpState::synReceived;
-		if (handshake && Ticks::Elapsed(now, openedMs, settings.connectTimeoutMs)) {
-			Abandon(TimeoutFailure());
+		if (state == TcpState::synSent || state == TcpState::synReceived) {
+			if (Ticks::Elapsed(now, openedMs, settings.connectTimeoutMs)) {
+				Abandon(TimeoutFailure());
+				return;
+			}
+
+			if (retransmitArmed && Ticks::Reached(now, retransmitDueMs)) {
+				TimeOut(now, true);
+			}
+
 			return;
 		}
 
-		if (!retransmitArmed || !Ticks::Reached(now, retransmitDueMs)) {
+		if (state == TcpState::closed) {
 			return;
 		}
 
-		if (!handshake && Ticks::Elapsed(now, progressMs, limits.giveUpMs)) {
-			Abandon(TimeoutFailure());
+		if (retransmitArmed && Ticks::Elapsed(now, progressMs, limits.giveUpMs)) {
+			GiveUp();
 			return;
 		}
 
-		TimeOut(now, handshake);
+		RunKeepAlive(now);
+		if (state == TcpState::closed) {
+			return;
+		}
+
+		RunIdle(now);
+		ArmProbe(now);
+		if (retransmitArmed && Ticks::Reached(now, retransmitDueMs)) {
+			TimeOut(now, false);
+		}
 	}
 
 
 	// The next segment to send, if one is due (RFC 9293 section 3.10.7 is the receiver's side; the sender's order is ours). The order is: a
 	// pending reset, the SYN, the SYN,ACK, one segment at SND.UNA when the congestion control asks for a fast retransmit, the text from SND.NXT
-	// that the window allows, the FIN, and an ACK when one is owed. Returns false when nothing is due. The call changes nothing: Sent does.
-	// now is not used yet; the probe and the keep-alive of the next steps read it.
-	bool NextSegment([[maybe_unused]] uint32 now, TcpOutgoing& outgoing) const {
+	// that the window and the Nagle and silly window rules allow, the FIN, the probe, a keep-alive, and an ACK when one is owed. Returns false
+	// when nothing is due. The call changes nothing: Sent does.
+	bool NextSegment(uint32 now, TcpOutgoing& outgoing) const {
 		outgoing = TcpOutgoing();
-		if (state == TcpState::closed) {
-			return false;
-		}
-
 		if (resetPending) {
 			outgoing.header = ResetSegment(sndNxt);
 			return true;
+		}
+
+		if (state == TcpState::closed) {
+			return false;
 		}
 
 		if (state == TcpState::synSent) {
@@ -289,13 +351,19 @@ public:
 		}
 
 		if (SendingAllowed()) {
-			if (NextRetransmission(outgoing) || NextText(outgoing) || NextFin(outgoing)) {
+			if (NextRetransmission(outgoing) || NextText(outgoing) || NextFin(outgoing) || NextProbe(outgoing)) {
 				return true;
 			}
 		}
 
-		if (ackPending || duplicateAcknowledgmentsOwed > 0U) {
-			outgoing.header = Header(TcpSegment::flagAcknowledge, sendMaximum);
+		if (keepAliveNeeded) {
+			outgoing.header = Header(TcpSegment::flagAcknowledge, sndNxt - 1U);
+			outgoing.keepAlive = true;
+			return true;
+		}
+
+		if (AcknowledgmentOwed(now)) {
+			outgoing.header = Header(TcpSegment::flagAcknowledge, probing ? sndNxt : sendMaximum);
 			return true;
 		}
 
@@ -315,6 +383,29 @@ public:
 
 		if (header.Has(TcpSegment::flagAcknowledge)) {
 			ackPending = false;
+			delayedAckArmed = false;
+			unackedBytes = 0U;
+		}
+
+		if (outgoing.keepAlive) {
+			keepAliveNeeded = false;
+			keepAliveSentMs = now;
+			return;
+		}
+
+		if (outgoing.probe) {
+			probeNeeded = false;
+			probing = true;
+			uint32 probeEnd = header.sequence + 1U;
+			if (TcpSequence::Before(sendMaximum, probeEnd)) {
+				sendMaximum = probeEnd;
+			}
+
+			if (!retransmitArmed) {
+				RestartRetransmit(now);
+			}
+
+			return;
 		}
 
 		uint32 length = static_cast<uint32>(outgoing.dataLength);
@@ -335,6 +426,13 @@ public:
 			return;
 		}
 
+		if (outgoing.dataLength > 0U) {
+			probeNeeded = false;
+			probing = false;
+			lastTextSentMs = now;
+		}
+
+		uint32 end = header.sequence + length;
 		if (header.sequence == sndUna && congestion.RetransmitRequested()) {
 			congestion.RetransmitDone();
 		}
@@ -343,7 +441,7 @@ public:
 			timing = false;
 		} else if (!timing) {
 			timing = true;
-			timedEnd = header.sequence + length;
+			timedEnd = end;
 			timedStartMs = now;
 		}
 
@@ -353,7 +451,6 @@ public:
 		}
 
 		bool wasOutstanding = sendMaximum != sndUna;
-		uint32 end = header.sequence + length;
 		if (TcpSequence::Before(sndNxt, end)) {
 			sndNxt = end;
 		}
@@ -373,7 +470,8 @@ public:
 
 
 	// Copies the data of a segment from the send ring into out, and returns the number of bytes copied. The data is read from dataOffset and
-	// stays in the ring until it is acknowledged.
+	// stays in the ring until it is acknowledged. The count equals dataLength when out holds that many bytes and the ring holds the data; the
+	// tests check it.
 	uint32 CopyData(const TcpOutgoing& outgoing, std::span<uint8> out) const {
 		uint32 wanted = static_cast<uint32>(outgoing.dataLength);
 		if (out.size() < wanted) {
@@ -460,14 +558,14 @@ public:
 
 	// The application lets the handle go. Unread received bytes are lost, so the connection sends a RST, which the next NextSegment gives
 	// (RFC 1122 section 4.2.2.13, RFC 2525 section 2.17). Otherwise the close is queued as in ShutdownSend. From then on the connection is
-	// released: after it has gone to FIN-WAIT-2, it is closed once the time limit of a segment lifetime has passed without a segment.
+	// released: after it has gone to FIN-WAIT-2, it is closed 2 MSL after the later of that entry and this call, whatever arrives.
 	void Release(uint32 now) {
 		if (state == TcpState::closed) {
 			return;
 		}
 
 		released = true;
-		lastArrivalMs = now;
+		finWait2StartMs = now;
 		if (state == TcpState::synSent) {
 			Close();
 			return;
@@ -584,6 +682,7 @@ private:
 			return false;
 		}
 
+		lastArrivalMs = now;
 		rcvNxt = segment.sequence + 1U;
 		UsePeerSegmentSize(segment.maximumSegmentSize);
 		receiveEdge = rcvNxt + OfferedWindow();
@@ -594,7 +693,7 @@ private:
 
 		if (!acknowledged) {
 			state = TcpState::synReceived;
-			sndNxt = iss;
+			sndNxt = sndUna;
 			sndWl1 = segment.sequence;
 			sndWl2 = iss;
 			return false;
@@ -612,8 +711,8 @@ private:
 	// The rules of RFC 9293 section 3.10.7.4 for the states after the SYN-SENT: the sequence check, the RST, the SYN, the ACK, the text and the FIN.
 	bool ArriveSynchronized(const TcpSegment& segment, uint32 now, TcpSegment& reset) {
 		// The sequence check (RFC 9293 section 3.10.7.4, first step): an unacceptable segment is answered with an ACK, unless it carries RST.
-		// Only the retransmission of the remote FIN restarts TIME-WAIT among the unacceptable segments (the TIME-WAIT paragraph of the
-		// same step). A released socket does not restart it, so a peer cannot keep the slot for ever.
+		// Only the retransmission of the remote FIN restarts TIME-WAIT among the unacceptable segments (the TIME-WAIT paragraph of the same
+		// step). A released socket does not restart it, so a peer cannot keep the slot for ever.
 		if (!Acceptable(segment)) {
 			if (state == TcpState::timeWait && !released && segment.Has(TcpSegment::flagFin) && segment.sequence + segment.SequenceLength() - 1U == rcvNxt - 1U) {
 				timeWaitStartMs = now;
@@ -627,6 +726,8 @@ private:
 		}
 
 		lastArrivalMs = now;
+		keepAliveOutstanding = false;
+		keepAliveNeeded = false;
 
 		// The RST (RFC 9293 section 3.10.7.4, second step, with the checks of RFC 5961 section 3). Only the exact RCV.NXT resets the connection,
 		// and a RST inside the window that is not exact gets a challenge ACK. An active open in SYN-RECEIVED is refused (RFC 9293 3.10.7.4).
@@ -665,7 +766,7 @@ private:
 		// SYN-RECEIVED (RFC 9293 section 3.10.7.4, fifth step): an ACK that acknowledges our SYN establishes the connection, and any other ACK
 		// gets a reset with the ACK as its sequence number.
 		if (state == TcpState::synReceived) {
-			if (!TcpSequence::Before(sndUna, segment.acknowledgment)) {
+			if (!AcknowledgesSyn(segment.acknowledgment)) {
 				return TcpSegment::ResetFor(segment, reset);
 			}
 
@@ -689,6 +790,8 @@ private:
 
 	// The ACK processing of RFC 9293 section 3.10.7.4, fifth step, with the duplicate ACK of RFC 5681 section 2 and the window update of
 	// section 3.10.7.4. Returns false when the acknowledgment closes the connection (LAST-ACK), and then nothing else of the segment is read.
+	// The give-up time restarts at an acceptable ACK without text while the peer's window is zero: that is the answer to a probe (MUST-37). A
+	// released socket does not restart it.
 	bool ProcessAcknowledgment(const TcpSegment& segment, uint32 now) {
 		uint32 acknowledgment = segment.acknowledgment;
 		if (TcpSequence::Before(sndUna, acknowledgment)) {
@@ -702,13 +805,14 @@ private:
 		}
 
 		lastAcknowledgedWindow = segment.window;
-		if (sndWnd == 0U) {
+		if (sndWnd == 0U && segment.data.empty() && !released) {
 			progressMs = now;
 		}
 
 		if (finRequested && TcpSequence::Before(finSequence, sndUna)) {
 			if (state == TcpState::finWait1) {
 				state = TcpState::finWait2;
+				finWait2StartMs = now;
 			} else if (state == TcpState::closing) {
 				EnterTimeWait(now);
 			} else if (state == TcpState::lastAck) {
@@ -744,6 +848,7 @@ private:
 		}
 
 		segmentTimedOut = false;
+		probing = false;
 		if (bytes > 0U) {
 			congestion.NewDataAcknowledged(bytes, sndUna, FlightSize());
 		}
@@ -792,8 +897,10 @@ private:
 
 	// The text and the FIN of an acceptable segment (RFC 9293 section 3.10.7.4, seventh and eighth steps). dataSequence is the sequence number of
 	// the first byte of the text. The part before RCV.NXT is cut, and the part past the window too (the segment is then acknowledged). Text that
-	// starts after RCV.NXT is a gap: it is dropped and one duplicate ACK is owed for it (RFC 5681 section 4.2). Returns true when a reset is
-	// due, which happens when text arrives after the application has released the connection (RFC 1122 section 4.2.2.13).
+	// starts after RCV.NXT is a gap: it is dropped and one duplicate ACK is owed for it (RFC 5681 section 4.2). Text that takes RCV.NXT on from a
+	// gap is acknowledged at once (RFC 5681 section 4.2). Otherwise the ACK waits for the delayed ACK time, or for the second full segment (RFC
+	// 9293 section 3.8.6.3). Returns true when a reset is due, which happens when text arrives after the application has released the connection
+	// (RFC 1122 section 4.2.2.13).
 	bool ProcessText(const TcpSegment& segment, uint32 dataSequence, uint32 now, TcpSegment& reset) {
 		if (state != TcpState::established && state != TcpState::finWait1 && state != TcpState::finWait2) {
 			return false;
@@ -821,6 +928,7 @@ private:
 
 		if (!text.empty()) {
 			if (start != rcvNxt) {
+				gapSeen = true;
 				if (duplicateAcknowledgmentsOwed < duplicateAcknowledgmentsCap) {
 					duplicateAcknowledgmentsOwed++;
 				}
@@ -831,7 +939,18 @@ private:
 			uint16 pushed = receiveRing.Push(text);
 			rcvNxt += static_cast<uint32>(pushed);
 			duplicateAcknowledgmentsOwed = 0U;
-			ackPending = true;
+			if (gapSeen) {
+				gapSeen = false;
+				ackPending = true;
+			}
+
+			unackedBytes += static_cast<uint32>(pushed);
+			if (unackedBytes >= 2U * static_cast<uint32>(ownSegmentSize)) {
+				ackPending = true;
+			} else if (!delayedAckArmed) {
+				delayedAckArmed = true;
+				delayedAckDueMs = now + delayedAckMs;
+			}
 		}
 
 		if (beyondWindow) {
@@ -857,11 +976,12 @@ private:
 	}
 
 
-	// The peer's FIN is taken: RCV.NXT moves over it, an ACK is owed, and the state moves on (RFC 9293 section 3.10.7.4, eighth step).
+	// The peer's FIN is taken: RCV.NXT moves over it, an ACK is owed at once, and the state moves on (RFC 9293 section 3.10.7.4, eighth step).
 	void TakeFin(uint32 now) {
 		peerFinTaken = true;
 		rcvNxt += 1U;
 		duplicateAcknowledgmentsOwed = 0U;
+		gapSeen = false;
 		ackPending = true;
 		if (state == TcpState::established) {
 			state = TcpState::closeWait;
@@ -869,8 +989,6 @@ private:
 			state = TcpState::closing;
 		} else if (state == TcpState::finWait2) {
 			EnterTimeWait(now);
-		} else if (state == TcpState::timeWait) {
-			timeWaitStartMs = now;
 		}
 	}
 
@@ -905,7 +1023,7 @@ private:
 	}
 
 
-	// The ACK of our SYN in SYN-SENT (RFC 9293 section 3.10.7.3, first step): SND.UNA < SEG.ACK <= sendMaximum.
+	// The ACK of our SYN (RFC 9293 section 3.10.7.3, first step): SND.UNA < SEG.ACK <= sendMaximum.
 	bool AcknowledgesSyn(uint32 acknowledgment) const {
 		return TcpSequence::Before(sndUna, acknowledgment) && TcpSequence::AtOrBefore(acknowledgment, sendMaximum);
 	}
@@ -981,9 +1099,11 @@ private:
 	}
 
 
-	// The text from SND.NXT that the window allows (RFC 9293 section 3.8.6.2 is not applied yet). The window is the smaller of SND.WND and
-	// the congestion window, counted from SND.UNA. Text below sendMaximum is a retransmission. The FIN rides on the last text when it fits in
-	// the window, and PSH is set on the segment that empties the ring.
+	// The text from SND.NXT that may be sent now (RFC 9293 section 3.8.6.2.1, Fs = 1/2). The usable window U is the smaller of SND.WND and the
+	// congestion window, less the flight. Text below sendMaximum is a retransmission, and it is sent up to a segment without the Nagle and silly
+	// window rules. New text goes when a full segment fits (rule 1), or, when the Nagle bracket allows it (nothing outstanding, or noDelay), when
+	// all queued text fits (rule 2, every byte counts as pushed) or when at least half of Max(SND.WND) fits (rule 3). The FIN rides on the last
+	// text when it lies inside the window, and PSH is set on the segment that empties the ring.
 	bool NextText(TcpOutgoing& outgoing) const {
 		uint32 dataEnd = RingEnd();
 		if (!TcpSequence::Before(sndNxt, dataEnd)) {
@@ -991,15 +1111,24 @@ private:
 		}
 
 		uint32 window = congestion.Window() < sndWnd ? congestion.Window() : sndWnd;
-		uint32 limit = sndUna + window;
-		if (!TcpSequence::Before(sndNxt, limit)) {
+		uint32 flight = FlightSize();
+		uint32 usable = window > flight ? window - flight : 0U;
+		if (usable == 0U) {
 			return false;
 		}
 
-		uint32 end = TcpSequence::Before(limit, dataEnd) ? limit : dataEnd;
-		uint32 length = end - sndNxt;
-		if (length > sendSegmentBytes) {
-			length = sendSegmentBytes;
+		uint32 waiting = dataEnd - sndNxt;
+		uint32 sendable = waiting < usable ? waiting : usable;
+		bool retransmission = TcpSequence::Before(sndNxt, sendMaximum);
+		uint32 length = sendable < sendSegmentBytes ? sendable : sendSegmentBytes;
+		if (!retransmission) {
+			bool full = sendable >= sendSegmentBytes;
+			bool nagleOpen = settings.noDelay || flight == 0U;
+			bool allQueued = waiting <= usable;
+			bool halfWindow = 2U * sendable >= maxSndWnd;
+			if (!full && !(nagleOpen && (allQueued || halfWindow))) {
+				return false;
+			}
 		}
 
 		uint32 segmentEnd = sndNxt + length;
@@ -1008,14 +1137,14 @@ private:
 			flags = static_cast<uint8>(flags | TcpSegment::flagPush);
 		}
 
-		if (finRequested && segmentEnd == finSequence && TcpSequence::Before(finSequence, limit)) {
+		if (finRequested && segmentEnd == finSequence && TcpSequence::Before(finSequence, sndUna + window)) {
 			flags = static_cast<uint8>(flags | TcpSegment::flagFin);
 		}
 
 		outgoing.header = Header(flags, sndNxt);
 		outgoing.dataOffset = sndNxt - RingStart();
 		outgoing.dataLength = static_cast<uint16>(length);
-		outgoing.retransmission = TcpSequence::Before(sndNxt, sendMaximum);
+		outgoing.retransmission = retransmission;
 		return true;
 	}
 
@@ -1033,21 +1162,113 @@ private:
 	}
 
 
-	// The time-out of the retransmission timer (RFC 6298 section 5.5 and 5.7; RFC 5681 section 3.1 for the window). SND.NXT goes back to SND.UNA, so
-	// the data is sent again. The round-trip timing of the segments is dropped, since a retransmitted one is not measured (RFC 6298 section 3).
+	// The zero-window probe (RFC 9293 section 3.8.6.1): one byte at SND.UNA, when the probe timer has expired and the byte is still in the ring.
+	// It moves sendMaximum but not SND.NXT, since the peer has not taken the byte yet. It is never timed (RFC 6298 section 3).
+	bool NextProbe(TcpOutgoing& outgoing) const {
+		if (!probeNeeded || !TextAt(sndUna)) {
+			return false;
+		}
+
+		outgoing.header = Header(TcpSegment::flagAcknowledge, sndUna);
+		outgoing.dataOffset = sndUna - RingStart();
+		outgoing.dataLength = 1U;
+		outgoing.retransmission = true;
+		outgoing.probe = true;
+		return true;
+	}
+
+
+	// The ACK that is owed now: an ACK for a segment that needs it at once, a duplicate ACK for each gap segment, or the delayed ACK that is due.
+	bool AcknowledgmentOwed(uint32 now) const {
+		return ackPending || duplicateAcknowledgmentsOwed > 0U || (delayedAckArmed && Ticks::Reached(now, delayedAckDueMs));
+	}
+
+
+	// The expiry of the timer (RFC 6298 section 5.5, 5.7; RFC 5681 section 3.1 for the window). A time-out of data with a window that is open is a
+	// loss: SND.NXT goes back to SND.UNA, so the data is sent again. A probe (the timer runs in probing, or the window is zero, with text at
+	// SND.UNA) backs off and asks for the probe byte, and it is not a loss. A handshake time-out resends the SYN or the SYN,ACK. The round-trip
+	// timing of the segments is dropped, since a retransmitted one is not measured (RFC 6298 section 3).
 	void TimeOut(uint32 now, bool handshake) {
-		uint32 flight = FlightSize();
 		timer.BackOff();
 		timing = false;
 		if (handshake) {
 			synRetransmitted = true;
-		} else {
-			congestion.Timeout(flight, sendMaximum, !segmentTimedOut);
+			sndNxt = sndUna;
+			retransmitDueMs = now + timer.TimeoutMs();
+			return;
 		}
 
+		if ((probing || sndWnd == 0U) && TextAt(sndUna)) {
+			probing = true;
+			probeNeeded = true;
+			retransmitDueMs = now + timer.TimeoutMs();
+			return;
+		}
+
+		uint32 flight = FlightSize();
+		congestion.Timeout(flight, sendMaximum, !segmentTimedOut);
 		segmentTimedOut = true;
+		probing = false;
 		sndNxt = sndUna;
 		retransmitDueMs = now + timer.TimeoutMs();
+	}
+
+
+	// The probe timer starts when text waits, nothing is outstanding, and the rules of the sender let nothing go (RFC 9293 section 3.8.6.2.1,
+	// rule 4 is the override that the probe timer gives). The give-up time starts here, since the text now waits for the peer.
+	void ArmProbe(uint32 now) {
+		if (retransmitArmed || !SendingAllowed() || !TcpSequence::Before(sndNxt, RingEnd()) || FlightSize() != 0U) {
+			return;
+		}
+
+		TcpOutgoing scratch;
+		if (NextText(scratch)) {
+			return;
+		}
+
+		retransmitArmed = true;
+		probing = true;
+		progressMs = now;
+		retransmitDueMs = now + timer.TimeoutMs();
+	}
+
+
+	// The keep-alive (RFC 1122 section 4.2.3.6): after keepAliveMs with no segment received, and with nothing outstanding, one is due; then one
+	// every keepAliveIntervalMs until the peer answers. The connection is given up giveUpMs after the first unanswered one.
+	void RunKeepAlive(uint32 now) {
+		if (settings.keepAliveMs == 0U || !KeepAliveApplies()) {
+			keepAliveOutstanding = false;
+			keepAliveNeeded = false;
+			return;
+		}
+
+		if (!keepAliveOutstanding) {
+			if (FlightSize() == 0U && sendMaximum == sndUna && Ticks::Elapsed(now, lastArrivalMs, settings.keepAliveMs)) {
+				keepAliveOutstanding = true;
+				keepAliveNeeded = true;
+				keepAliveFirstMs = now;
+			}
+
+			return;
+		}
+
+		if (Ticks::Elapsed(now, keepAliveFirstMs, limits.giveUpMs)) {
+			GiveUp();
+			return;
+		}
+
+		if (!keepAliveNeeded && Ticks::Elapsed(now, keepAliveSentMs, keepAliveIntervalMs)) {
+			keepAliveNeeded = true;
+		}
+	}
+
+
+	// The congestion window restarts after an idle time, which is one time-out without text sent, while nothing is outstanding and text waits
+	// (RFC 5681 section 4.1).
+	void RunIdle(uint32 now) {
+		if (SendingAllowed() && FlightSize() == 0U && TcpSequence::Before(sndNxt, RingEnd()) && Ticks::Elapsed(now, lastTextSentMs, timer.TimeoutMs())) {
+			congestion.Idle();
+		}
 	}
 
 
@@ -1089,7 +1310,13 @@ private:
 	void Close() {
 		state = TcpState::closed;
 		retransmitArmed = false;
+		probing = false;
+		probeNeeded = false;
 		resetPending = false;
+		keepAliveNeeded = false;
+		keepAliveOutstanding = false;
+		ackPending = false;
+		delayedAckArmed = false;
 		timing = false;
 	}
 
@@ -1102,15 +1329,32 @@ private:
 	}
 
 
+	// The give-up time has passed without progress. A released socket has nobody to answer for it, so it is aborted and a RST is sent (RFC
+	// 9293 section 3.8.6.1: MUST-37 is subject to the implementation's resource management concerns).
+	void GiveUp() {
+		bool sendsReset = released;
+		Abandon(TimeoutFailure());
+		if (sendsReset) {
+			resetPending = true;
+		}
+	}
+
+
 	// connectionTimedOut, or the soft error that was stored (RFC 1122 section 4.2.3.9, which the soft error replaces the timeout with).
 	ResultStatus TimeoutFailure() const {
 		return softError != ResultStatus::ok ? softError : ResultStatus::connectionTimedOut;
 	}
 
 
-	// The UserTimeout-free check that a state may send data: the connection has passed the handshake and has a send side.
+	// The state in which a segment may carry data: the connection has passed the handshake and has a send side.
 	bool SendingAllowed() const {
 		return state == TcpState::established || state == TcpState::closeWait || state == TcpState::finWait1 || state == TcpState::closing || state == TcpState::lastAck;
+	}
+
+
+	// The states in which keep-alives run: the synchronized states that are not in TIME-WAIT.
+	bool KeepAliveApplies() const {
+		return SendingAllowed() || state == TcpState::finWait2;
 	}
 
 
@@ -1123,6 +1367,12 @@ private:
 	// One past the last byte of the send ring: the place of the FIN once it is queued.
 	uint32 RingEnd() const {
 		return RingStart() + static_cast<uint32>(sendRing.Size());
+	}
+
+
+	// True when the byte at sequence number sequence is in the send ring.
+	bool TextAt(uint32 sequence) const {
+		return TcpSequence::AtOrBefore(RingStart(), sequence) && TcpSequence::Before(sequence, RingEnd());
 	}
 
 
