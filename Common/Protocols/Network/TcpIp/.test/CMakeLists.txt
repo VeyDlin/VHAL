@@ -35,7 +35,9 @@ vhal_declared(Test*.cpp
   TestTcpSequence.cpp
   TestTcpRetransmitTimer.cpp
   TestTcpCongestion.cpp
-  TestTcpSegment.cpp)
+  TestTcpSegment.cpp
+  TestTcpConnectionHandshake.cpp
+  TestTcpConnectionClose.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -57,6 +59,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpRetransmitTimer.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpCongestion.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSegment.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSocket.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnection.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -366,6 +370,22 @@ vhal_fail(BuilderErrors INCLUDES
 
 # The interface's size on a Cortex-M4 and a Cortex-M0+: its cost over a baseline with the same fake link, without and with Statistics().
 vhal_size(size/Size.cmake FORBID abort "__throw_*")
+
+# The handshake of a connection: the SYN with its MSS option, the SYN,ACK and its ACK, the refused and dropped resets, the simultaneous open, the
+# SYN sent again at 1, 2 and 4 s, the three seconds of the first data after a lost SYN, the connect timeout, and data queued before the handshake.
+vhal_test(TestTcpConnectionHandshake.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The close of a connection along each path of the state diagram, the half-closed connection both ways, the RST of a released socket with unread
+# or late data, the FIN-WAIT-2 limit of a released socket, and a whole transfer and close with the sequence numbers wrapping past 2^32.
+vhal_test(TestTcpConnectionClose.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
 
 # The wiki snippet check of the TCP/IP page: every C++ block compiles as its own translation unit.
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Readme.md)

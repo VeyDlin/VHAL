@@ -1,0 +1,362 @@
+#include "TcpConnectionTestSupport.h"
+#include <VhalCheck.h>
+#include <Protocols/Network/TcpIp/TcpConnection.h>
+#include <Protocols/Network/TcpIp/TcpSegment.h>
+#include <Protocols/Network/TcpIp/TcpSocket.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <string>
+#include <vector>
+
+
+// The close of a connection, one test for each path of the state diagram of RFC 9293 section 3.3.2 (figure 5), the rules of the CLOSE and
+// the RECEIVE calls of RFC 9293 sections 3.10.3 and 3.10.4, the TIME-WAIT state of section 3.6.1 and RFC 1122 section 4.2.2.13, and the
+// half-closed connection of RFC 9293 section 3.6.1. The FIN-WAIT-2 limit of a released socket is ours, not an RFC rule. Our initial sequence
+// number is 1000 and the peer's is 5000, so after the SYN the peer's next byte is 5001, and our next is 1001, unless a test says otherwise.
+using TcpIp::TcpConnection;
+using TcpIp::TcpSegment;
+using TcpIp::TcpState;
+
+
+namespace {
+
+
+constexpr uint8 flagsFinAck = static_cast<uint8>(TcpSegment::flagFin | TcpSegment::flagAcknowledge);
+constexpr uint8 flagsSynAck = static_cast<uint8>(TcpSegment::flagSyn | TcpSegment::flagAcknowledge);
+
+
+// Opens a connection with ISS 1000 and completes the handshake with the peer's ISS 5000, taking the ACK that follows the SYN,ACK. The
+// connection is established, our next sequence number is 1001 and we expect 5001 next from the peer.
+void Establish(TcpConnectionTest::Harness& harness, TcpConnectionTest::Peer& peer, uint32 ourInitial, uint32 peerInitial) {
+	harness.Open(ourInitial);
+	harness.Take();
+	TcpSegment reset;
+	harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagSyn | TcpSegment::flagAcknowledge), peerInitial, ourInitial + 1U, "", 8192U), reset);
+	harness.Take();
+}
+
+
+// RFC 9293 figure 5 and section 3.10.7.4: the peer closes first. Its FIN moves the connection to CLOSE-WAIT, and the FIN is acknowledged with
+// ack 5002. Our CLOSE moves it to LAST-ACK and sends our FIN with sequence 1001. The peer's ACK of that FIN, ack 1002, closes it.
+void PeerClosesFirst() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+	VHAL_CHECK(harness.connection.Status().peerClosed);
+	std::vector<TcpConnectionTest::Taken> acknowledged = harness.Take();
+	VHAL_CHECK_EQ(acknowledged.size(), 1U);
+	VHAL_CHECK_EQ(acknowledged[0].header.flags, TcpSegment::flagAcknowledge);
+	VHAL_CHECK_EQ(acknowledged[0].header.acknowledgment, 5002U);
+
+	std::array<uint8, 8> buffer{};
+	Result<uint32> none = harness.connection.Receive(buffer);
+	VHAL_CHECK(none.IsErr());
+	VHAL_CHECK(none.Error() == ResultStatus::connectionClosed);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+	std::vector<TcpConnectionTest::Taken> fin = harness.Take();
+	VHAL_CHECK_EQ(fin.size(), 1U);
+	VHAL_CHECK_EQ(fin[0].header.flags, flagsFinAck);
+	VHAL_CHECK_EQ(fin[0].header.sequence, 1001U);
+	VHAL_CHECK_EQ(fin[0].header.acknowledgment, 5002U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5002U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+}
+
+
+// RFC 9293 figure 5 and section 3.10.4: we close first. The CLOSE sends our FIN with sequence 1001 and moves the connection to FIN-WAIT-1. The
+// peer's ACK of the FIN, ack 1002, moves it to FIN-WAIT-2 without a segment. The peer's FIN moves it to TIME-WAIT, and our ACK of it is ack
+// 5002. TIME-WAIT lasts 2 MSL: 60 s with the 30 s of the tests, and then the connection is closed.
+void WeCloseFirst() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait1);
+	std::vector<TcpConnectionTest::Taken> fin = harness.Take();
+	VHAL_CHECK_EQ(fin.size(), 1U);
+	VHAL_CHECK_EQ(fin[0].header.flags, flagsFinAck);
+	VHAL_CHECK_EQ(fin[0].header.sequence, 1001U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait2);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	harness.now = 100U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	VHAL_CHECK_EQ(ack[0].header.flags, TcpSegment::flagAcknowledge);
+	VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5002U);
+
+	harness.now = 100U + 59999U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+	harness.now = 100U + 60000U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
+// RFC 9293 figure 5 and section 3.10.7.4: both close at once. Our FIN is in flight in FIN-WAIT-1 when the peer's FIN arrives without acknowledging
+// it, so the connection enters CLOSING and acknowledges the FIN. The ACK of our FIN, ack 1002, then enters TIME-WAIT.
+void BothCloseAtOnce() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closing);
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	VHAL_CHECK_EQ(ack[0].header.flags, TcpSegment::flagAcknowledge);
+	VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5002U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5002U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+}
+
+
+// RFC 9293 section 3.10.7.4: the peer's FIN carries the ACK of our FIN (ack 1002). Both steps happen in one segment: FIN-WAIT-1 goes to
+// FIN-WAIT-2 on the ACK and then to TIME-WAIT on the FIN, so the connection is in TIME-WAIT after one arrival.
+void FinWithAckOfOurs() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5002U);
+}
+
+
+// RFC 9293 section 3.10.7.4, TIME-WAIT: the only segment that arrives is a retransmission of the peer's FIN, which is acknowledged and restarts
+// the 2 MSL timer. The FIN in TIME-WAIT at 50 s restarts it, so the connection is still in TIME-WAIT at 60 s and closes at 110 s.
+void FinSentAgainInTimeWait() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	harness.Take();
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+	harness.Take();
+
+	harness.now = 50000U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U), reset));
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5002U);
+
+	harness.now = 60000U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+	harness.now = 110000U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
+// RFC 9293 section 3.6.1: after our FIN the peer may still send, and we receive. In FIN-WAIT-2 the peer's data 'xyz' (5001 to 5003) is taken
+// into the receive buffer, acknowledged with 5004, and read by the application. A Send after our CLOSE returns connectionClosed.
+void HalfClosedWeStillReceive() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	harness.Take();
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait2);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U, "xyz"), reset));
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	VHAL_CHECK_EQ(ack[0].header.acknowledgment, 5004U);
+	VHAL_CHECK(harness.Read(8) == std::string("xyz"));
+
+	Result<uint32> sent = harness.Write("a");
+	VHAL_CHECK(sent.IsErr());
+	VHAL_CHECK(sent.Error() == ResultStatus::connectionClosed);
+}
+
+
+// RFC 9293 section 3.6.1: after the peer's FIN we may still send. In CLOSE-WAIT the 3 bytes 'abc' go out with sequence 1001 and acknowledgment
+// 5002, with the PSH flag, since they empty the buffer.
+void HalfClosedWeStillSend() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1001U), reset));
+	harness.Take();
+	VHAL_CHECK(harness.Write("abc").IsOk());
+	std::vector<TcpConnectionTest::Taken> data = harness.Take();
+	VHAL_CHECK_EQ(data.size(), 1U);
+	VHAL_CHECK_EQ(data[0].header.sequence, 1001U);
+	VHAL_CHECK_EQ(data[0].header.acknowledgment, 5002U);
+	VHAL_CHECK(TcpConnectionTest::TextOf(data[0]) == std::string("abc"));
+}
+
+
+// RFC 1122 section 4.2.2.13 and RFC 2525 section 2.17: a CLOSE while received data is still unread must send a RST, since the data is lost.
+// The peer's 3 bytes stay unread, and Release sends a RST with the sequence of SND.NXT, 1001, and the connection is closed after it is sent.
+void ReleaseWithUnreadBytesResets() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "abc"), reset));
+	harness.Take();
+
+	harness.connection.Release(harness.now);
+	std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+	VHAL_CHECK_EQ(rst.size(), 1U);
+	VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(rst[0].header.sequence, 1001U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
+// RFC 1122 section 4.2.2.13: after the application has closed, data that arrives must be answered with a RST. The Release sends our FIN first
+// (sequence 1001, state FIN-WAIT-1, SND.NXT 1002). The peer's 3 bytes of data at 5001 get a RST with sequence 1002, and the connection is closed.
+void TextForReleasedSocketResets() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	harness.connection.Release(harness.now);
+	std::vector<TcpConnectionTest::Taken> fin = harness.Take();
+	VHAL_CHECK_EQ(fin.size(), 1U);
+	VHAL_CHECK_EQ(fin[0].header.flags, flagsFinAck);
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait1);
+
+	TcpSegment reset;
+	VHAL_CHECK(harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U, "xyz"), reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1002U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
+// RFC 9293 section 3.10.7.4 leaves the time in FIN-WAIT-2 open, and our limit is 2 MSL (60 s) after the last segment for a released socket,
+// so a peer that never closes does not hold the slot. The ACK at 100 ms starts the count. At 60.099 s the connection is still in FIN-WAIT-2, at
+// 60.1 s it is closed, and a late segment then gets the RST of a closed port (RFC 9293 section 3.10.7.1).
+void FinWait2OfAReleasedSocketEnds() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	harness.connection.Release(harness.now);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 100U;
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait2);
+
+	harness.now = 100U + 59999U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait2);
+	harness.now = 100U + 60000U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+
+	VHAL_CHECK(harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U), reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1002U);
+}
+
+
+// The whole transfer and the close with the initial sequence numbers 0xFFFFFFF0 on both sides, so every number passes 2^32 (RFC 9293 section
+// 3.4). Our SYN takes 0xFFFFFFF0 and the peer's SYN,ACK acknowledges 0xFFFFFFF1. We send 32 bytes at 0xFFFFFFF1; the peer's ACK of them is
+// 0x11, which is 0xFFFFFFF1 + 32 wrapped. The peer sends 16 bytes at 0xFFFFFFF1 (acknowledged with 0x1) and then its FIN at 0x1. Our ACK of the
+// FIN is 0x2, our FIN has sequence 0x11, and the peer's ACK of it, 0x12, closes the connection.
+void SequenceWrapTransferAndClose() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.Open(0xFFFFFFF0U);
+	harness.Take();
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsSynAck, 0xFFFFFFF0U, 0xFFFFFFF1U, "", 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> ack = harness.Take();
+	VHAL_CHECK_EQ(ack.size(), 1U);
+	VHAL_CHECK_EQ(ack[0].header.sequence, 0xFFFFFFF1U);
+	VHAL_CHECK_EQ(ack[0].header.acknowledgment, 0xFFFFFFF1U);
+
+	VHAL_CHECK(harness.Write("0123456789abcdef0123456789abcdef").IsOk());
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 1U);
+	VHAL_CHECK_EQ(sent[0].header.sequence, 0xFFFFFFF1U);
+	VHAL_CHECK_EQ(sent[0].data.size(), 32U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 0xFFFFFFF1U, 0x11U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 0xFFFFFFF1U, 0x11U, "sixteen bytes!!!"), reset));
+	std::vector<TcpConnectionTest::Taken> received = harness.Take();
+	VHAL_CHECK_EQ(received.size(), 1U);
+	VHAL_CHECK_EQ(received[0].header.acknowledgment, 0x1U);
+	VHAL_CHECK(harness.Read(32) == std::string("sixteen bytes!!!"));
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 0x1U, 0x11U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	std::vector<TcpConnectionTest::Taken> fin = harness.Take();
+	VHAL_CHECK_EQ(fin.size(), 1U);
+	VHAL_CHECK_EQ(fin[0].header.flags, flagsFinAck);
+	VHAL_CHECK_EQ(fin[0].header.sequence, 0x11U);
+	VHAL_CHECK_EQ(fin[0].header.acknowledgment, 0x2U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 0x2U, 0x12U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+}
+
+
+}
+
+
+int main() {
+	PeerClosesFirst();
+	WeCloseFirst();
+	BothCloseAtOnce();
+	FinWithAckOfOurs();
+	FinSentAgainInTimeWait();
+	HalfClosedWeStillReceive();
+	HalfClosedWeStillSend();
+	ReleaseWithUnreadBytesResets();
+	TextForReleasedSocketResets();
+	FinWait2OfAReleasedSocketEnds();
+	SequenceWrapTransferAndClose();
+	return VhalCheck::Finish("TestTcpConnectionClose");
+}
