@@ -1,6 +1,6 @@
 #pragma once
-// The TCP/IP interface of stages 1b-1 and 1b-2: one IPv4 address on an EthernetLink, with the ARP cache, the IPv4 receive and send paths, the UDP sockets (Udp()), and the
-// ICMP echo responder. It is built by InterfaceBuilder (InterfaceBuilder.h), as TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder()...; }>,
+// The TCP/IP interface: one IPv4 address on an EthernetLink, with the ARP cache, the IPv4 receive and send paths, the UDP sockets (Udp()), the
+// TCP connections (Tcp()), and the ICMP echo responder. It is built by InterfaceBuilder (InterfaceBuilder.h), as TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder()...; }>,
 // and it is driven by Poll(). It never blocks, and it has no task of its own.
 //
 // Receive. Poll() takes every waiting frame in place: PeekFrame(), handle the bytes, ReleaseFrame(). A frame is never copied, except that
@@ -21,14 +21,15 @@
 //   counted in framesBadSource, before any protocol sees it. The one exception is the DHCP server's datagram from 0.0.0.0, with DhcpServer()
 //   (IsServerClientDatagram). A datagram is then accepted for our address, for the limited broadcast 255.255.255.255,
 //   and for the directed broadcast of our subnet. A fragment, a datagram with MF set or a non-zero offset (RFC 791 section 3.2), is dropped and counted.
-//   The datagram then goes to the one dispatch point, DispatchIpv4, by its protocol. ICMP is handled; UDP, TCP and every other protocol are
-//   counted as unsupported and not answered, unless the builder has Udp(). With Udp() a UDP datagram goes to the socket on its port, or is
+//   The datagram then goes to the one dispatch point, DispatchIpv4, by its protocol. ICMP is handled; UDP and TCP are handled with Udp() and
+//   Tcp(), and every other protocol is counted as unsupported and not answered. With Udp() a UDP datagram goes to the socket on its port, or is
 //   answered with ICMP Port Unreachable when no socket holds the port (HandleUdp and SendPortUnreachable, RFC 1122 section 4.1.3.1).
 // - ICMP (RFC 792, RFC 1122 section 3.2.2.6): an Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our
 //   address to the frame's source MAC, at once. A reply never waits for ARP and never takes a pending slot, and it adds no cache entry (see
 //   SendEchoReply). A request from a broadcast or multicast source MAC is not answered. A request to a broadcast address is not answered: RFC 1122 section 3.2.2.6 lets a host ignore it, and answering
-//   would let one request draw a reply from every host on the subnet. Other ICMP types, the Echo Reply included, are counted and ignored in this
-//   stage; there is no ping client yet to take a reply.
+//   would let one request draw a reply from every host on the subnet. With Tcp(), a Destination Unreachable that quotes a segment of one of our
+//   connections acts on that connection (HandleTcpIcmp). Other ICMP types, the Echo Reply included, are counted and ignored; there is no ping
+//   client yet to take a reply.
 //
 // Send. SendIpv4() (protected: the internal entry of the protocol modules) takes a destination, a protocol and a payload.
 // - With no address set, a send is refused with notReady. With Dhcp(), a socket the DHCP client marked sends from 0.0.0.0 to the limited
@@ -49,7 +50,25 @@
 // protocol address are ours). It refuses an address that is zero or the limited broadcast, a netmask that is not a run of ones, and a gateway
 // outside the subnet. The waiting packets are dropped, since they carry the old address. ClearAddress() drops the waiting packets and empties
 // the ARP cache. With no address the interface sends nothing, and answers nothing: ARP that is about another address updates a cache entry
-// if one is live, and no entry is added, since no packet is for us.
+// if one is live, and no entry is added, since no packet is for us. An address change (SetAddress() to another address) and ClearAddress() fail
+// every open TCP connection with networkDroppedConnection, and send nothing for them; the same address again changes nothing.
+//
+// TCP (Tcp() only; RFC 9293). The connections are a table of slots (TcpConnectionTable), each with its TcpConnection and its two rings. The
+// calls ConnectTcp, SendTcp, ReceiveTcp, ShutdownTcp, CloseTcp, AbortTcp and StatusOf take a TcpSocket handle; a stale handle is refused with
+// notExist. Each call that changes a connection runs its timers and sends its output at once, and Poll() does the same for every busy slot
+// after the ARP timers.
+// - A segment is checked and decoded (TcpSegment::Decode); a bad checksum is counted in segmentsDroppedBadChecksum. It goes to the connection
+//   of its remote end and local port (FindConnection). A segment for no connection draws a reset, to the source MAC of its frame, with no ARP,
+//   unless it is itself a reset (TcpSegment::ResetFor). A segment to a broadcast or multicast address, or from a multicast source, gets no answer.
+// - A connection's segment goes through SendIpv4InPlace. A segment whose next hop has no ARP entry, while a packet already waits for that
+//   hop, is not queued behind it: the connection's output ends there, and the segment is asked for again on the next call. A refused
+//   segment is not Sent, so it is asked for again too, except an RST, which closes its connection even when the link refuses it.
+// - The sizes: the segment announces the smaller of the link's MTU less 40 and the receive ring, and sends segments of at most the smaller of
+//   the MTU less 40 and the transmit buffer less 54. A link or buffer too small for 64-byte segments makes ConnectTcp refuse with messageTooLong.
+// - An ICMP Destination Unreachable that quotes one of our segments acts on its connection (HandleTcpIcmp): the sequence number must be in
+//   flight, codes 0, 1 and 5 are soft errors (networkIsUnreachable), codes 2 and 3 refuse the opening (connectionRefused) and are soft errors
+//   otherwise, and code 4 lowers the segment size to the next-hop MTU less 40 (RFC 1191). A next-hop MTU below 68, and every other code, is ignored.
+// - Without Tcp() a TCP segment is counted in framesUnsupported, and the interface has none of the TCP storage (the table is empty).
 //
 // Buffers. One transmit-sized buffer, frameBuffer, holds every outgoing frame, built in place: the upper layer writes its message at
 // IpPayloadArea(), the IPv4 header goes in front of it, and the Ethernet header in front of that, with the padding after. ARP packets are
