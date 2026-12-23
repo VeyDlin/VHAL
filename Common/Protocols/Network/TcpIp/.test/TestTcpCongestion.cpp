@@ -118,21 +118,129 @@ static void ASmallerSegmentSizeScalesTheWindow() {
 }
 
 
-// The duplicates of the first window: the ACK covers SND.UNA, which is the initial sequence number plus one, and recover is the initial
-// sequence number. Three duplicates do not cover more than recover (RFC 6582 section 3.2 step 2), so nothing starts: no retransmission, no
-// change of ssthresh. The window is the initial window, and the limited transmit of the first two duplicates is over after the third.
-static void ThreeDuplicatesThatDoNotCoverRecoverStartNothing(uint32 initialSequence) {
+// The first data segment is fast retransmitted (a deliberate departure from step 1 of RFC 6582 section 3.2, see Reset). Worked with SMSS 1000:
+// the segments at base + 1, + 1001, + 2001 and + 3001 are sent, so the flight is 4000 and highestSent is base + 4001. The first segment is lost,
+// so the receiver acknowledges base + 1 three times. recover is base - 1, and ack - 1 = base is after it, so the third duplicate starts the
+// recovery: ssthresh = max(4000 / 2, 2000) = 2000, the window is 2000 + 3000 = 5000, and the retransmission is due.
+static void ThreeDuplicatesOfTheFirstSegmentStartARecovery(uint32 base) {
 	TcpCongestion congestion;
-	congestion.Reset(1000, initialSequence, false);
+	congestion.Reset(1000, base, false);
 
-	uint32 unacknowledged = initialSequence + 1U;
-	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, initialSequence + 4001U));
+	uint32 unacknowledged = base + 1U;
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
 	VHAL_CHECK_EQ(congestion.Window(), 5000U);
-	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, initialSequence + 4001U));
-	VHAL_CHECK_EQ(congestion.Window(), 6000U);
-	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, initialSequence + 4001U));
-	VHAL_CHECK_EQ(congestion.Window(), 4000U);
+	VHAL_CHECK(congestion.RetransmitRequested());
+}
+
+
+// After a time-out, three duplicates that do not cover more than recover start nothing (RFC 6582 section 4). Worked with SMSS 1000: the time-out
+// with a flight of 4000 and highestSent base + 4001 sets recover to base + 4000. The duplicates acknowledge base + 1, and ack - 1 = base is not
+// after base + 4000, so no recovery starts: no retransmission is due, and the window is the loss window of 1000 bytes.
+static void ThreeDuplicatesAfterATimeoutThatDoNotCoverRecoverStartNothing(uint32 base) {
+	TcpCongestion congestion;
+	congestion.Reset(1000, base, false);
+	congestion.Timeout(4000U, base + 4001U, true);
+
+	uint32 unacknowledged = base + 1U;
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
 	VHAL_CHECK(!congestion.RetransmitRequested());
+	VHAL_CHECK_EQ(congestion.Window(), 1000U);
+}
+
+
+// The limited transmit of the first two duplicates is not in ssthresh (RFC 5681 section 3.2 step 2). Worked with SMSS 1000 and cwnd 4000: the
+// flight is 4000 at the first duplicate, 5000 at the second and 6000 at the third, and the window is 5000, 6000 and then the entry. The third
+// duplicate takes min(6000, 4000) = 4000 as FlightSize, so ssthresh = max(4000 / 2, 2000) = 2000 and the window is 2000 + 3000 = 5000. With the
+// whole flight of 6000 the window would be 3000 + 3000 = 6000.
+static void LimitedTransmitIsNotCountedInSsthresh(uint32 base) {
+	TcpCongestion congestion;
+	congestion.Reset(1000, base, false);
+
+	uint32 unacknowledged = base + 1001U;
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK_EQ(congestion.Window(), 5000U);
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 5000U, base + 5001U));
+	VHAL_CHECK_EQ(congestion.Window(), 6000U);
+	VHAL_CHECK(congestion.DuplicateAcknowledgment(unacknowledged, 6000U, base + 6001U));
+	VHAL_CHECK_EQ(congestion.Window(), 5000U);
+}
+
+
+// The window stops at 0x00FFFFFF bytes, the largest it keeps. A peer without window scaling never offers more than 65535 bytes, so the limit
+// holds no segment back. Worked with SMSS 1000: the initial window is 4000 bytes, and each acknowledgment in slow start adds 1000 bytes. After
+// 20000 acknowledgments the window would be 4000 + 20000000 = 20004000 bytes, which is above 0x00FFFFFF = 16777215, so it stops at the limit,
+// and it never falls on the way.
+static void SlowStartStopsAtTheWindowLimit() {
+	TcpCongestion congestion;
+	congestion.Reset(1000, 0U, false);
+
+	uint32 previous = congestion.Window();
+	for (uint32 index = 1U; index <= 20000U; index++) {
+		congestion.NewDataAcknowledged(1000U, index * 1000U, 0U);
+		VHAL_CHECK(congestion.Window() >= previous);
+		previous = congestion.Window();
+	}
+	VHAL_CHECK_EQ(congestion.Window(), 0x00FFFFFFU);
+}
+
+
+// The duplicates of a recovery inflate the window by one SMSS each (RFC 5681 section 3.2 step 4), and the limit holds there too. Worked with
+// SMSS 1000: the entry with a flight of 4000 gives a window of 5000. Then 20000 more duplicates would give 5000 + 20000000 bytes, so the window
+// stops at 0x00FFFFFF and never falls.
+static void DuplicatesInARecoveryStopAtTheWindowLimit(uint32 base) {
+	TcpCongestion congestion;
+	congestion.Reset(1000, base, false);
+
+	uint32 unacknowledged = base + 1001U;
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK_EQ(congestion.Window(), 5000U);
+
+	uint32 previous = congestion.Window();
+	for (uint32 index = 0U; index < 20000U; index++) {
+		VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+		VHAL_CHECK(congestion.Window() >= previous);
+		previous = congestion.Window();
+	}
+	VHAL_CHECK_EQ(congestion.Window(), 0x00FFFFFFU);
+}
+
+
+// avoidanceBytes is zeroed when a recovery starts, so the bytes counted before a loss do not grow the window after it. Worked with SMSS 1000
+// and the sequence numbers from base. The first recovery sets ssthresh 2000 and ends with a full ACK at window 2000. A 1500-byte ACK in
+// congestion avoidance leaves avoidanceBytes at 1500, below the window. The second recovery starts from a duplicate ACK at base + 5501 with a
+// flight of 2000, so its entry sets ssthresh 2000, the window 5000 and the zeroing of avoidanceBytes; its full ACK at base + 7501 ends at 2000.
+// The next 500-byte ACK then counts 500, below the window, so the window stays 2000. Without the zeroing the count would be 1500 + 500 = 2000,
+// the window would grow to 3000, and it would keep the bytes of the time before the loss.
+static void AvoidanceBytesBeforeALossDoNotGrowTheWindowAfterIt(uint32 base) {
+	TcpCongestion congestion;
+	congestion.Reset(1000, base, false);
+
+	uint32 unacknowledged = base + 1001U;
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	VHAL_CHECK(congestion.DuplicateAcknowledgment(unacknowledged, 4000U, base + 4001U));
+	congestion.NewDataAcknowledged(4000U, base + 4001U, 0U);
+	VHAL_CHECK_EQ(congestion.Window(), 2000U);
+
+	congestion.NewDataAcknowledged(1500U, base + 5501U, 0U);
+	VHAL_CHECK_EQ(congestion.Window(), 2000U);
+
+	unacknowledged = base + 5501U;
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 2000U, base + 7501U));
+	VHAL_CHECK(!congestion.DuplicateAcknowledgment(unacknowledged, 2000U, base + 7501U));
+	VHAL_CHECK(congestion.DuplicateAcknowledgment(unacknowledged, 2000U, base + 7501U));
+	VHAL_CHECK_EQ(congestion.Window(), 5000U);
+	congestion.NewDataAcknowledged(2000U, base + 7501U, 0U);
+	VHAL_CHECK_EQ(congestion.Window(), 2000U);
+
+	congestion.NewDataAcknowledged(500U, base + 8001U, 0U);
+	VHAL_CHECK_EQ(congestion.Window(), 2000U);
 }
 
 
@@ -248,8 +356,17 @@ int main() {
 	SsthreshIsAtLeastTwoSegments();
 	IdleRestartsFromTheInitialWindow();
 	ASmallerSegmentSizeScalesTheWindow();
-	ThreeDuplicatesThatDoNotCoverRecoverStartNothing(5000U);
-	ThreeDuplicatesThatDoNotCoverRecoverStartNothing(0xFFFFFF00U);
+	ThreeDuplicatesOfTheFirstSegmentStartARecovery(5000U);
+	ThreeDuplicatesOfTheFirstSegmentStartARecovery(0xFFFFFF00U);
+	ThreeDuplicatesAfterATimeoutThatDoNotCoverRecoverStartNothing(5000U);
+	ThreeDuplicatesAfterATimeoutThatDoNotCoverRecoverStartNothing(0xFFFFFF00U);
+	LimitedTransmitIsNotCountedInSsthresh(5000U);
+	LimitedTransmitIsNotCountedInSsthresh(0xFFFFFF00U);
+	SlowStartStopsAtTheWindowLimit();
+	DuplicatesInARecoveryStopAtTheWindowLimit(5000U);
+	DuplicatesInARecoveryStopAtTheWindowLimit(0xFFFFFF00U);
+	AvoidanceBytesBeforeALossDoNotGrowTheWindowAfterIt(5000U);
+	AvoidanceBytesBeforeALossDoNotGrowTheWindowAfterIt(0xFFFFFF00U);
 	RecoveryWithTwoPartialAcknowledgments(5000U);
 	RecoveryWithTwoPartialAcknowledgments(0xFFFFFF00U);
 	RecoveryEndsWithAFullAcknowledgment(5000U);

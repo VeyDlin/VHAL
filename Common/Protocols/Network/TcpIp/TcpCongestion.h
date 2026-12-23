@@ -7,8 +7,15 @@
 // so the window works across the wrap at 2^32.
 //
 // Each call that takes a flight size gives the bytes sent and not yet acknowledged, and each call that takes highestSent gives the
-// sequence number after the last byte sent. The recover variable of RFC 6582 is the highest byte sent when a recovery was entered, and it
-// is the initial sequence number before the first one (RFC 6582 section 3.2 step 1).
+// sequence number after the last byte sent. The recover variable of RFC 6582 is the highest byte sent when a recovery was entered. Before
+// the first recovery it is the byte before the initial sequence number, not the initial sequence number as RFC 6582 section 3.2 step 1 has
+// it. With recover at the initial sequence number, the acknowledgment of the first data byte fails the check ack - 1 > recover, so a lost
+// first segment would wait for the timer. RFC 6582 section 3.2 says that its procedures are sender-side guidance and do not affect
+// interoperability, so this is a local choice.
+//
+// The window never exceeds 0x00FFFFFF bytes, and Window adds at most two segments of limited transmit to it. A peer without window scaling
+// never offers more than 65535 bytes, so this limit never holds a segment back, and it keeps a long slow start from wrapping the window
+// past 2^32.
 //
 // The caller tells the class what it sends: RetransmitRequested says that one segment at SND.UNA is due, and RetransmitDone is called
 // when that segment is taken. Window includes the two segments of limited transmit for the first and the second duplicate (RFC 5681
@@ -22,6 +29,9 @@ namespace TcpIp {
 
 class TcpCongestion {
 private:
+	// The largest window the class keeps, in bytes. The window is stopped here by CappedWindow.
+	static constexpr uint32 maximumWindow = 0x00FFFFFFU;
+
 	uint32 segmentBytes = 536U;
 	uint32 initialWindow = 2144U;
 	uint32 congestionWindow = 2144U;
@@ -35,15 +45,16 @@ private:
 
 public:
 	// Starts the window for a connection. The initial window is one segment when the SYN was retransmitted (RFC 5681 section 3.1), and
-	// otherwise the window of RFC 5681 section 3.1 for the segment size. recover is the initial sequence number (RFC 6582 section 3.2 step 1).
-	// The segment size is at least 1.
+	// otherwise the window of RFC 5681 section 3.1 for the segment size. recover is the byte before initialSequence, a departure from
+	// RFC 6582 section 3.2 step 1 that the header explains: it lets a lost first data segment start a fast retransmit. The segment size is
+	// at least 1.
 	void Reset(uint16 segmentSize, uint32 initialSequence, bool synWasRetransmitted) {
 		segmentBytes = segmentSize;
 		initialWindow = synWasRetransmitted ? segmentBytes : InitialWindowFor(segmentBytes);
 		congestionWindow = initialWindow;
 		slowStartThreshold = 0xFFFFFFFFU;
 		avoidanceBytes = 0U;
-		recover = initialSequence;
+		recover = initialSequence - 1U;
 		duplicateAcknowledgments = 0U;
 		inRecovery = false;
 		retransmitPending = false;
@@ -59,9 +70,9 @@ public:
 
 		if (inRecovery) {
 			if (TcpSequence::AtOrBefore(recover, acknowledgment - 1U)) {
-				uint32 fullFlight = flightSize > segmentBytes ? flightSize : segmentBytes;
-				uint32 deflated = fullFlight + segmentBytes;
-				congestionWindow = slowStartThreshold < deflated ? slowStartThreshold : deflated;
+				uint64 fullFlight = flightSize > segmentBytes ? flightSize : segmentBytes;
+				uint64 deflated = fullFlight + segmentBytes;
+				congestionWindow = CappedWindow(slowStartThreshold < deflated ? slowStartThreshold : deflated);
 				inRecovery = false;
 				retransmitPending = false;
 				return;
@@ -69,7 +80,7 @@ public:
 
 			congestionWindow = bytes < congestionWindow ? congestionWindow - bytes : 0U;
 			if (bytes >= segmentBytes) {
-				congestionWindow += segmentBytes;
+				congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + segmentBytes);
 			}
 
 			retransmitPending = true;
@@ -77,25 +88,28 @@ public:
 		}
 
 		if (congestionWindow < slowStartThreshold) {
-			congestionWindow += bytes < segmentBytes ? bytes : segmentBytes;
+			congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + (bytes < segmentBytes ? bytes : segmentBytes));
 			return;
 		}
 
 		avoidanceBytes += bytes;
 		if (avoidanceBytes >= congestionWindow) {
 			avoidanceBytes -= congestionWindow;
-			congestionWindow += segmentBytes;
+			congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + segmentBytes);
 		}
 	}
 
 
 	// A duplicate ACK (RFC 5681 section 2). Inside a recovery each one inflates the window by a segment (RFC 5681 section 3.2 step 4). Outside
 	// it, the third one starts the recovery when its acknowledgment covers more than recover (RFC 6582 section 3.2 step 2): ssthresh becomes
-	// max(FlightSize / 2, 2 * SMSS), the window ssthresh + 3 * SMSS, recover the highest byte sent, and a segment is due at SND.UNA. Returns
-	// true for that third one; the other duplicates, and a third one that does not cover recover, return false and start nothing.
+	// max(FlightSize / 2, 2 * SMSS), the window ssthresh + 3 * SMSS, recover the highest byte sent, avoidanceBytes zero so that the bytes counted
+	// before the loss do not grow the window after it, and a segment is due at SND.UNA. Returns
+	// true for that third one; the other duplicates, and a third one that does not cover recover, return false and start nothing. The
+	// flight of the third one is taken as the smaller of flightSize and cwnd: the segments of limited transmit lie above cwnd, and RFC 5681
+	// section 3.2 step 2 keeps them out of ssthresh.
 	bool DuplicateAcknowledgment(uint32 acknowledgment, uint32 flightSize, uint32 highestSent) {
 		if (inRecovery) {
-			congestionWindow += segmentBytes;
+			congestionWindow = CappedWindow(static_cast<uint64>(congestionWindow) + segmentBytes);
 			return false;
 		}
 
@@ -104,9 +118,11 @@ public:
 			return false;
 		}
 
-		slowStartThreshold = HalfFlight(flightSize);
-		congestionWindow = slowStartThreshold + 3U * segmentBytes;
+		uint32 flightBeforeLimitedTransmit = flightSize < congestionWindow ? flightSize : congestionWindow;
+		slowStartThreshold = HalfFlight(flightBeforeLimitedTransmit);
+		congestionWindow = CappedWindow(static_cast<uint64>(slowStartThreshold) + 3U * segmentBytes);
 		recover = highestSent - 1U;
+		avoidanceBytes = 0U;
 		inRecovery = true;
 		retransmitPending = true;
 		return true;
@@ -193,8 +209,14 @@ private:
 	}
 
 
+	// The window of bytes, stopped at maximumWindow. Every place that grows the window passes its new value through here.
+	static uint32 CappedWindow(uint64 bytes) {
+		return bytes < maximumWindow ? static_cast<uint32>(bytes) : maximumWindow;
+	}
+
+
 	uint32 ScaledToSegmentSize(uint32 value, uint16 segmentSize) const {
-		return static_cast<uint32>(static_cast<uint64>(value) * segmentSize / segmentBytes);
+		return CappedWindow(static_cast<uint64>(value) * segmentSize / segmentBytes);
 	}
 };
 
