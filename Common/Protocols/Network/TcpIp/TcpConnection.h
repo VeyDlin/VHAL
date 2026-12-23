@@ -366,6 +366,13 @@ public:
 			return true;
 		}
 
+		// The duplicate ACK of a gap segment goes before our own text: the peer counts only an ACK without data (RFC 5681 section 2, condition b),
+		// and RFC 5681 section 4.2 asks for it at once.
+		if (duplicateAcknowledgmentsOwed > 0U) {
+			outgoing.header = Header(TcpSegment::flagAcknowledge, AcknowledgmentSequence());
+			return true;
+		}
+
 		if (SendingAllowed()) {
 			if (NextRetransmission(outgoing) || NextText(outgoing) || NextFin(outgoing) || NextProbe(outgoing)) {
 				return true;
@@ -379,7 +386,7 @@ public:
 		}
 
 		if (AcknowledgmentOwed(now)) {
-			outgoing.header = Header(TcpSegment::flagAcknowledge, probing ? sndNxt : sendMaximum);
+			outgoing.header = Header(TcpSegment::flagAcknowledge, AcknowledgmentSequence());
 			return true;
 		}
 
@@ -1136,8 +1143,8 @@ private:
 
 
 	// The text from SND.NXT that may be sent now (RFC 9293 section 3.8.6.2.1, Fs = 1/2). The usable window U is the smaller of SND.WND and the
-	// congestion window, less the flight. Text below sendMaximum is a retransmission, and it is sent up to a segment without the Nagle and silly
-	// window rules. New text goes when a full segment fits (rule 1), or, when the Nagle bracket allows it (nothing outstanding, or noDelay), when
+	// congestion window, less the flight. Text below sendMaximum is a retransmission, and the Nagle and silly window rules never hold it: when
+	// the rules hold the new text of the segment, the bytes below sendMaximum still go out, alone, up to sendMaximum. New text goes when a full segment fits (rule 1), or, when the Nagle bracket allows it (nothing outstanding, or noDelay), when
 	// all queued text fits (rule 2, every byte counts as pushed) or when at least half of Max(SND.WND) fits (rule 3). When the override of rule 4
 	// is due (the probe timer expired with a window that is not zero), the text goes out under none of these rules. The FIN rides on the last
 	// text when it lies inside the window, and PSH is set on the segment that empties the ring.
@@ -1158,13 +1165,24 @@ private:
 		uint32 sendable = waiting < usable ? waiting : usable;
 		bool retransmission = TcpSequence::Before(sndNxt, sendMaximum);
 		uint32 length = sendable < sendSegmentBytes ? sendable : sendSegmentBytes;
-		if (!retransmission) {
+		bool allowed = overrideDue;
+		if (!allowed) {
 			bool full = sendable >= sendSegmentBytes;
 			bool nagleOpen = settings.noDelay || flight == 0U;
 			bool allQueued = waiting <= usable;
 			bool halfWindow = 2U * sendable >= maxSndWnd;
-			if (!overrideDue && !full && !(nagleOpen && (allQueued || halfWindow))) {
+			allowed = full || (nagleOpen && (allQueued || halfWindow));
+		}
+
+		if (!allowed) {
+			if (!retransmission) {
 				return false;
+			}
+
+			// The rules hold the new bytes, but the bytes below sendMaximum are a retransmission: they go out alone, up to sendMaximum.
+			uint32 resent = sendMaximum - sndNxt;
+			if (length > resent) {
+				length = resent;
 			}
 		}
 
@@ -1224,6 +1242,12 @@ private:
 	// The ACK that is owed now: an ACK for a segment that needs it at once, a duplicate ACK for each gap segment, or the delayed ACK that is due.
 	bool AcknowledgmentOwed(uint32 now) const {
 		return ackPending || duplicateAcknowledgmentsOwed > 0U || (delayedAckArmed && Ticks::Reached(now, delayedAckDueMs));
+	}
+
+
+	// The sequence number of an ACK without data: sendMaximum, or SND.NXT while the probe timer runs, since the peer has not taken the probe's byte.
+	uint32 AcknowledgmentSequence() const {
+		return probing ? sndNxt : sendMaximum;
 	}
 
 
