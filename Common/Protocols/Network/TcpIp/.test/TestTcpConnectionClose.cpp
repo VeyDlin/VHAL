@@ -425,7 +425,116 @@ void ReleaseWithUnreadBytesClosesAtOnce() {
 }
 
 
+// RFC 9293 section 3.10.5: ABORT in ESTABLISHED sends <SEQ=SND.NXT><CTL=RST> and deletes the connection, which is then closed with the error
+// connectionReset. SND.NXT is 1001 after the handshake.
+void AbortInEstablishedSendsAReset() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(harness.connection.Abort(reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1001U);
+	VHAL_CHECK_EQ(reset.sourcePort, TcpConnectionTest::ourEndpoint.port);
+	VHAL_CHECK_EQ(reset.destinationPort, TcpConnectionTest::peerEndpoint.port);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionReset);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+}
+
+
+// RFC 9293 section 3.10.5: ABORT in SYN-SENT sends no reset, since the peer has no connection, and deletes the connection.
+void AbortInSynSentSendsNoReset() {
+	TcpConnectionTest::Harness harness;
+	harness.Open(1000U);
+	harness.Take();
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.connection.Abort(reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+}
+
+
+// RFC 9293 section 3.10.5 gives "ok" for ABORT in LAST-ACK, but where text is still in the send ring this class sends the RST. A LAST-ACK with
+// text in the ring is the CLOSE-WAIT of the RFC, whose ABORT sends the reset and reports it. The
+// peer closes first, so the connection is in CLOSE-WAIT. We write 100 bytes that are not sent yet, and CLOSE moves it to LAST-ACK with them in
+// the ring. ABORT sends RST with SEQ = SND.NXT = 1001, and the error is connectionReset.
+void AbortInLastAckWithUnsentTextResets() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagFin | TcpSegment::flagAcknowledge), 5001U, 1001U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+	VHAL_CHECK(harness.Write(std::string(100U, 'u')).IsOk());
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+
+	VHAL_CHECK(harness.connection.Abort(reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1001U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionReset);
+}
+
+
+// The same ABORT in LAST-ACK with no text in the send ring sends nothing and closes with no error: the FIN alone is not text that the
+// application could lose (RFC 9293 section 3.10.5, LAST-ACK, with text not in the ring).
+void AbortInLastAckWithEmptyRingSendsNoReset() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagFin | TcpSegment::flagAcknowledge), 5001U, 1001U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK(harness.connection.State() == TcpState::lastAck);
+
+	VHAL_CHECK(!harness.connection.Abort(reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::ok);
+}
+
+
+// ABORT in CLOSING sends a RST while text is in the send ring, since that text was never acknowledged. We send the byte 'q' with our FIN in one
+// segment (SEQ 1001, the byte at 1001 and the FIN at 1002), so SND.NXT is 1003. The peer's FIN arrives with ACK 1001, which acknowledges
+// nothing of ours, so the connection moves from FIN-WAIT-1 to CLOSING with the byte unacknowledged. ABORT sends RST with SEQ = SND.NXT = 1003,
+// and the error is connectionReset.
+void AbortInClosingWithUnacknowledgedTextResets() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK(harness.Write("q").IsOk());
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	std::vector<TcpConnectionTest::Taken> sent = harness.Take();
+	VHAL_CHECK_EQ(sent.size(), 1U);
+	VHAL_CHECK_EQ(sent[0].header.sequence, 1001U);
+	VHAL_CHECK_EQ(sent[0].data.size(), 1U);
+	VHAL_CHECK(sent[0].header.Has(TcpSegment::flagFin));
+	VHAL_CHECK(harness.connection.State() == TcpState::finWait1);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagFin | TcpSegment::flagAcknowledge), 5001U, 1001U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closing);
+
+	VHAL_CHECK(harness.connection.Abort(reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1003U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionReset);
+}
+
+
 int main() {
+	AbortInEstablishedSendsAReset();
+	AbortInSynSentSendsNoReset();
+	AbortInLastAckWithUnsentTextResets();
+	AbortInLastAckWithEmptyRingSendsNoReset();
+	AbortInClosingWithUnacknowledgedTextResets();
 	ResetInClosingLastAckAndTimeWaitCloses();
 	ReleaseWithUnreadBytesClosesAtOnce();
 	PeerClosesFirst();
