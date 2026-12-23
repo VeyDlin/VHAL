@@ -99,6 +99,11 @@ private:
 	bool finRequested = false;
 	uint32 finSequence = 0U;
 
+	// Whether the SYN has been sent, and whether it has been acknowledged. Questions about the SYN are answered by these flags, not by a
+	// comparison with ISS, which fails once the sequence distance from ISS passes 2^31.
+	bool synSent = false;
+	bool synAcknowledged = false;
+
 	// The receive sequence space (RFC 9293 section 3.3.1). receiveEdge is RCV.NXT + RCV.WND: it never moves back (RFC 9293 section 3.8.6.2.2).
 	uint32 rcvNxt = 0U;
 	uint32 receiveEdge = 0U;
@@ -162,6 +167,8 @@ public:
 		maxSndWnd = 0U;
 		finRequested = false;
 		finSequence = 0U;
+		synSent = false;
+		synAcknowledged = false;
 		rcvNxt = 0U;
 		receiveEdge = 0U;
 		lastAcknowledgedWindow = 0U;
@@ -193,11 +200,6 @@ public:
 	// reset holds it; the interface sends it at once and does not wait for NextSegment. The rules are checked in the order of the RFC, and
 	// each one that the RFC leaves to the implementation is noted where it is.
 	bool Arrive(const TcpSegment& segment, uint32 now, TcpSegment& reset) {
-		lastArrivalMs = now;
-		if (state == TcpState::timeWait && segment.Has(TcpSegment::flagFin)) {
-			timeWaitStartMs = now;
-		}
-
 		if (state == TcpState::closed) {
 			if (segment.Has(TcpSegment::flagReset)) {
 				return false;
@@ -269,20 +271,20 @@ public:
 		}
 
 		if (state == TcpState::synSent) {
-			if (sndNxt != iss) {
+			if (FlightSize() != 0U) {
 				return false;
 			}
 
 			outgoing.header = Header(TcpSegment::flagSyn, iss);
 			outgoing.header.maximumSegmentSize = ownSegmentSize;
-			outgoing.retransmission = sendMaximum != iss;
+			outgoing.retransmission = synSent;
 			return true;
 		}
 
-		if (state == TcpState::synReceived && sndNxt == iss) {
+		if (state == TcpState::synReceived && FlightSize() == 0U) {
 			outgoing.header = Header(static_cast<uint8>(TcpSegment::flagSyn | TcpSegment::flagAcknowledge), iss);
 			outgoing.header.maximumSegmentSize = ownSegmentSize;
-			outgoing.retransmission = sendMaximum != iss;
+			outgoing.retransmission = synSent;
 			return true;
 		}
 
@@ -318,6 +320,7 @@ public:
 		uint32 length = static_cast<uint32>(outgoing.dataLength);
 		if (header.Has(TcpSegment::flagSyn)) {
 			length++;
+			synSent = true;
 		}
 
 		if (header.Has(TcpSegment::flagFin)) {
@@ -609,13 +612,21 @@ private:
 	// The rules of RFC 9293 section 3.10.7.4 for the states after the SYN-SENT: the sequence check, the RST, the SYN, the ACK, the text and the FIN.
 	bool ArriveSynchronized(const TcpSegment& segment, uint32 now, TcpSegment& reset) {
 		// The sequence check (RFC 9293 section 3.10.7.4, first step): an unacceptable segment is answered with an ACK, unless it carries RST.
+		// Only the retransmission of the remote FIN restarts TIME-WAIT among the unacceptable segments (the TIME-WAIT paragraph of the
+		// same step). A released socket does not restart it, so a peer cannot keep the slot for ever.
 		if (!Acceptable(segment)) {
+			if (state == TcpState::timeWait && !released && segment.Has(TcpSegment::flagFin) && segment.sequence + segment.SequenceLength() - 1U == rcvNxt - 1U) {
+				timeWaitStartMs = now;
+			}
+
 			if (!segment.Has(TcpSegment::flagReset)) {
 				ReplyAcknowledgment(segment, now);
 			}
 
 			return false;
 		}
+
+		lastArrivalMs = now;
 
 		// The RST (RFC 9293 section 3.10.7.4, second step, with the checks of RFC 5961 section 3). Only the exact RCV.NXT resets the connection,
 		// and a RST inside the window that is not exact gets a challenge ACK. An active open in SYN-RECEIVED is refused (RFC 9293 3.10.7.4).
@@ -721,6 +732,7 @@ private:
 		}
 
 		uint32 start = RingStart();
+		synAcknowledged = true;
 		uint32 bytes = TcpSequence::Before(start, dataEnd) ? dataEnd - start : 0U;
 		if (bytes > 0U) {
 			sendRing.Drop(static_cast<uint16>(bytes));
@@ -829,7 +841,10 @@ private:
 
 		if (segment.Has(TcpSegment::flagFin) && !peerFinTaken) {
 			uint32 finPosition = dataSequence + static_cast<uint32>(segment.data.size());
-			if (rcvNxt == finPosition) {
+			if (!TcpSequence::Before(finPosition, receiveEdge)) {
+				// A FIN at or past the right edge is outside the window (RFC 9293 section 3.10.7.4, first step): it is not taken, and an ACK is owed.
+				ackPending = true;
+			} else if (rcvNxt == finPosition) {
 				TakeFin(now);
 			} else if (TcpSequence::Before(rcvNxt, finPosition)) {
 				if (duplicateAcknowledgmentsOwed < duplicateAcknowledgmentsCap) {
@@ -1101,7 +1116,7 @@ private:
 
 	// The first byte of the send ring: SND.UNA, or one past the ISS while the SYN is not yet acknowledged (the SYN has no place in the ring).
 	uint32 RingStart() const {
-		return TcpSequence::Before(iss, sndUna) ? sndUna : sndUna + 1U;
+		return synAcknowledged ? sndUna : sndUna + 1U;
 	}
 
 
