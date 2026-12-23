@@ -41,7 +41,8 @@ vhal_declared(Test*.cpp
   TestTcpConnectionTransfer.cpp
   TestTcpConnectionTimers.cpp
   TestTcpConnectionProtection.cpp
-  TestTcpConnectionPair.cpp)
+  TestTcpConnectionPair.cpp
+  TestTcpConnectionTable.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -65,6 +66,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSegment.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSocket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnection.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnectionTable.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -418,6 +420,15 @@ vhal_test(TestTcpConnectionProtection.cpp
 # the frames in four mixes, over eight seeds. The data is identical, both sides end closed or in TIME-WAIT, each fault fires, the simulated time is
 # below its bound, and no step of NextSegment and Sent runs on.
 vhal_test(TestTcpConnectionPair.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The connection table: the claim and the release of the slots and the generation that wraps past 65535 without 0, the lookup by remote end and
+# local port, the free rule with a reset waiting, the local port of RFC 6056 algorithm 3 and every port of the range in use but one, the initial
+# sequence number of RFC 6528 section 3, the quoted sequence number of ICMP, and the builder's settings of Tcp().
+vhal_test(TestTcpConnectionTable.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
