@@ -488,8 +488,9 @@ vhal_test(TestInterfaceTcpPair.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
-# The ICMP errors that quote TCP: the soft errors, the refusal of an opening connection by code 3, the next-hop MTU of code 4, and the quotes that
-# are not in flight or belong to another connection.
+# The ICMP errors that quote TCP: each code 0 to 5 of Destination Unreachable, the soft errors, the refusal of an opening connection by codes 2 and 3,
+# the next-hop MTU of code 4 at 0, 67, 68, 575, 576, 1400 and 9000, the quotes with a sequence number below SND.UNA or from sendMaximum on, a quote
+# of UDP, a quote cut short at every length, a quote of another remote end, port or source, and the interface without Tcp().
 vhal_test(TestInterfaceTcpIcmp.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"

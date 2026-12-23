@@ -245,23 +245,22 @@ inline TestFrame PeerSegment(MacAddress sourceMac, MacAddress destinationMac, Ip
 }
 
 
-// An ICMP Destination Unreachable (RFC 792, RFC 1191 section 4 for code 4) from source to destination. The message quotes the datagram that
-// failed: its IPv4 header from source to destination with protocol 6, and the first eight bytes of TCP, the two ports and the sequence number.
-// The next-hop MTU goes in the two bytes after the checksum's unused word, which only code 4 uses. The checksum covers the whole message.
-inline TestFrame IcmpUnreachable(Ipv4Address source, MacAddress sourceMac, MacAddress destinationMac, Ipv4Address destination, uint8 code, uint16 nextHopMtu, Ipv4Address quotedSource, Ipv4Address quotedDestination, uint16 quotedSourcePort, uint16 quotedDestinationPort, uint32 quotedSequence) {
-	std::array<uint8, 36U> message{};
-	message[0] = 3U;
-	message[1] = code;
-	message[6] = static_cast<uint8>(nextHopMtu >> 8U);
-	message[7] = static_cast<uint8>(nextHopMtu & 0xFFU);
-
-	// The quoted IPv4 header of the failed datagram, 20 bytes, then its first eight bytes of TCP.
+// The quoted part of an ICMP error (RFC 792): the first 28 bytes of the datagram that failed. Its IPv4 header runs from quotedSource to
+// quotedDestination with the protocol quotedProtocol, and its payload starts with the two ports and the sequence number.
+inline std::array<uint8, 28U> IcmpQuote(
+	Ipv4Address quotedSource,
+	Ipv4Address quotedDestination,
+	uint16 quotedSourcePort,
+	uint16 quotedDestinationPort,
+	uint32 quotedSequence,
+	uint8 quotedProtocol)
+{
 	std::array<uint8, 28U> quote{};
 	quote[0] = 0x45U;
 	quote[2] = 0x00U;
 	quote[3] = 40U;
 	quote[8] = 64U;
-	quote[9] = 6U;
+	quote[9] = quotedProtocol;
 	for (std::size_t index = 0U; index < 4U; index++) {
 		quote[12U + index] = quotedSource.bytes[index];
 		quote[16U + index] = quotedDestination.bytes[index];
@@ -275,12 +274,34 @@ inline TestFrame IcmpUnreachable(Ipv4Address source, MacAddress sourceMac, MacAd
 	quote[25] = static_cast<uint8>(quotedSequence >> 16U);
 	quote[26] = static_cast<uint8>(quotedSequence >> 8U);
 	quote[27] = static_cast<uint8>(quotedSequence);
+	return quote;
+}
+
+
+// An ICMP Destination Unreachable (RFC 792, RFC 1191 section 4 for code 4) from source to destination, with the given quote. The quote may be
+// cut short, so a test can send every length of it. The next-hop MTU goes in the two bytes after the unused word, which only code 4 uses. The
+// checksum covers the whole message: the eight-byte header and the quote.
+inline TestFrame IcmpMessage(
+	Ipv4Address source,
+	MacAddress sourceMac,
+	MacAddress destinationMac,
+	Ipv4Address destination,
+	uint8 code,
+	uint16 nextHopMtu,
+	std::span<const uint8> quote)
+{
+	std::array<uint8, 8U + 28U> message{};
+	std::size_t messageLength = 8U + quote.size();
+	message[0] = 3U;
+	message[1] = code;
+	message[6] = static_cast<uint8>(nextHopMtu >> 8U);
+	message[7] = static_cast<uint8>(nextHopMtu & 0xFFU);
 	for (std::size_t index = 0U; index < quote.size(); index++) {
 		message[8U + index] = quote[index];
 	}
 
 	TcpIp::InternetChecksum checksum;
-	checksum.Add(std::span<const uint8>(message.data(), 36U));
+	checksum.Add(std::span<const uint8>(message.data(), messageLength));
 	uint16 sum = checksum.Finish();
 	message[2] = static_cast<uint8>(sum >> 8U);
 	message[3] = static_cast<uint8>(sum & 0xFFU);
@@ -292,7 +313,7 @@ inline TestFrame IcmpUnreachable(Ipv4Address source, MacAddress sourceMac, MacAd
 	datagram.protocol = TcpIp::Ipv4Packet::protocolIcmp;
 	datagram.source = source;
 	datagram.destination = destination;
-	datagram.payload = std::span<const uint8>(message.data(), 36U);
+	datagram.payload = std::span<const uint8>(message.data(), messageLength);
 	std::array<uint8, EthernetLink::MaxFrameSize> ipBytes{};
 	Result<std::size_t> ipSize = datagram.Encode(ipBytes);
 	if (ipSize.IsErr()) {
@@ -310,6 +331,31 @@ inline TestFrame IcmpUnreachable(Ipv4Address source, MacAddress sourceMac, MacAd
 	}
 
 	return frame;
+}
+
+
+// An ICMP Destination Unreachable that quotes a TCP segment of the given ports and sequence number, with the quoted datagram's protocol TCP.
+inline TestFrame IcmpUnreachable(
+	Ipv4Address source,
+	MacAddress sourceMac,
+	MacAddress destinationMac,
+	Ipv4Address destination,
+	uint8 code,
+	uint16 nextHopMtu,
+	Ipv4Address quotedSource,
+	Ipv4Address quotedDestination,
+	uint16 quotedSourcePort,
+	uint16 quotedDestinationPort,
+	uint32 quotedSequence)
+{
+	std::array<uint8, 28U> quote = IcmpQuote(
+		quotedSource,
+		quotedDestination,
+		quotedSourcePort,
+		quotedDestinationPort,
+		quotedSequence,
+		TcpIp::Ipv4Packet::protocolTcp);
+	return IcmpMessage(source, sourceMac, destinationMac, destination, code, nextHopMtu, quote);
 }
 
 

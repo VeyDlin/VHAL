@@ -8,10 +8,11 @@
 #include <cstdio>
 
 
-// The ICMP errors that quote a TCP segment (RFC 792, RFC 5927 section 4.1, RFC 1191 section 4). Codes 0, 1 and 5 are soft errors, codes 2 and 3
-// fail a connection that is opening, codes 2 and 3 are soft errors otherwise, and code 4 lowers the segment size to the next-hop MTU less the 40
-// bytes of the two headers, never below 536 bytes. A quoted sequence number that is not in flight, a quote of another connection, and every
-// other code are counted in icmpIgnored.
+// The ICMP errors that quote a TCP segment (RFC 792 section "Destination Unreachable Message", RFC 9293 section 3.9.2.2, RFC 1122 section 4.2.3.9,
+// RFC 5927 section 4.1, RFC 1191 section 4). Codes 0, 1 and 5 are soft errors. Codes 2 and 3 refuse an opening connection and are soft errors
+// otherwise. Code 4 lowers the segment size to the next-hop MTU less the 40 bytes of the two headers, with the MTU read as at least 576 bytes, and
+// a next-hop MTU of 0 or below 68 is ignored. A quoted sequence number that is not in flight, a quote of another connection, a quote that is not
+// TCP or that is cut short, and every other code are counted in icmpIgnored. A test without Tcp() counts the error in icmpIgnored too.
 using namespace InterfaceTest;
 
 
@@ -47,9 +48,10 @@ static void Establish(TcpInterfaceStatistics& host, SimulatedLink& link, uint16 
 }
 
 
-// The error that quotes the SYN of a connection that is opening (code 1 is a soft error): the connection keeps going, and at its connect
-// timeout it fails with the soft error, not with connectionTimedOut (RFC 1122 section 4.2.3.9).
-static void SoftErrorIsReportedAtTheTimeout() {
+// The error that quotes the SYN of a connection that is opening, with code 0, 1 or 5: a soft error. The connection keeps going, and at its
+// connect timeout it fails with networkIsUnreachable, not with connectionTimedOut (RFC 9293 section 3.9.2.2: the soft errors are reported to the
+// application, and TCP does not abort).
+static void SoftErrorIsReportedAtTheTimeout(uint8 code) {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
 	TcpInterfaceStatistics host(link);
@@ -61,7 +63,7 @@ static void SoftErrorIsReportedAtTheTimeout() {
 	uint32 localSequence = 0U;
 	OpenByHand(host, link, settings, socket, localPort, localSequence);
 
-	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 1U, 0U, addressA, addressB, localPort, peerPort, localSequence)));
+	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, code, 0U, addressA, addressB, localPort, peerPort, localSequence)));
 	host.Poll();
 	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
 	VHAL_CHECK(status.IsOk());
@@ -78,9 +80,10 @@ static void SoftErrorIsReportedAtTheTimeout() {
 }
 
 
-// Code 3 quotes a SYN: the connection that is opening fails at once with connectionRefused (RFC 9293 section 3.10.7.3, the port is closed).
-// Once it is established, the same code is a soft error only: the connection keeps its state and its error stays ok.
-static void PortUnreachableRefusesOnlyTheOpening() {
+// Code 2 (protocol unreachable) and code 3 (port unreachable) quote the SYN of a connection that is opening: it fails at once with
+// connectionRefused. RFC 9293 section 3.9.2.2 calls codes 2 to 4 hard errors. The connection that is opening takes that rule, and the
+// established one does not (see SoftErrorOfEstablishedConnection). The connection is closed, and CloseTcp releases its slot.
+static void RefusesTheOpening(uint8 code) {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
 	TcpInterfaceStatistics host(link);
@@ -89,22 +92,33 @@ static void PortUnreachableRefusesOnlyTheOpening() {
 	uint16 localPort = 0U;
 	uint32 localSequence = 0U;
 	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, opening, localPort, localSequence);
-	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 3U, 0U, addressA, addressB, localPort, peerPort, localSequence)));
+	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, code, 0U, addressA, addressB, localPort, peerPort, localSequence)));
 	host.Poll();
 	Result<TcpIp::TcpStatus> refused = host.StatusOf(opening);
 	VHAL_CHECK(refused.IsOk());
 	VHAL_CHECK(refused.Value().state == TcpIp::TcpState::closed);
 	VHAL_CHECK_EQ(refused.Value().error, ResultStatus::connectionRefused);
 	VHAL_CHECK_EQ(host.CloseTcp(opening), ResultStatus::ok);
+}
 
-	TcpIp::TcpSocket open;
-	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, open, localPort, localSequence);
+
+// Each code of a soft error, and codes 2 and 3 once the connection is established, leaves the connection established with its error ok: the
+// error is only stored (RFC 9293 section 3.9.2.2, MUST-56), and nothing is counted as ignored. The SYN is acknowledged and 4 bytes are in flight.
+static void SoftErrorOfEstablishedConnection(uint8 code) {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, socket, localPort, localSequence);
 	Establish(host, link, localPort, localSequence);
-	Result<uint32> queued = host.SendTcp(open, std::span<const uint8>(icmpTestData.data(), icmpTestData.size()));
+	Result<uint32> queued = host.SendTcp(socket, std::span<const uint8>(icmpTestData.data(), icmpTestData.size()));
 	VHAL_CHECK(queued.IsOk());
-	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 3U, 0U, addressA, addressB, localPort, peerPort, localSequence + 1U)));
+	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, code, 0U, addressA, addressB, localPort, peerPort, localSequence + 1U)));
 	host.Poll();
-	Result<TcpIp::TcpStatus> established = host.StatusOf(open);
+	Result<TcpIp::TcpStatus> established = host.StatusOf(socket);
 	VHAL_CHECK(established.IsOk());
 	VHAL_CHECK(established.Value().state == TcpIp::TcpState::established);
 	VHAL_CHECK_EQ(established.Value().error, ResultStatus::ok);
@@ -112,10 +126,12 @@ static void PortUnreachableRefusesOnlyTheOpening() {
 }
 
 
-// Code 4 with a next-hop MTU of 576 lowers the segment size to 536 (RFC 1191 section 6.4): the data that goes out after it has segments of at
-// most 536 bytes, where the peer's MSS of 1000 would have made 1000. A next-hop MTU of 0 is ignored and counted (RFC 1191 section 5), and so is
-// a code that the module does not use.
-static void FragmentationNeededLowersTheSegmentSize() {
+// The next-hop MTU of code 4 (RFC 1191 section 4) sets the segment size of the data that follows, and the peer's MSS of 1000 is the size before it.
+// Four bytes are in flight first, so the quoted sequence number is in flight. A value of 0 (a router of the old style, which sends no MTU, RFC
+// 1191 section 5) and a value below 68 (every router must forward a datagram of 68 octets, RFC 1191 section 4) are ignored and counted. A value
+// of 68, 575 or 576 is read as 576, so the segments are 536 bytes (RFC 1191 section 6.4). A value of 1400 or 9000 is above the segment size, so
+// it never raises it, and the segments stay 1000 bytes. Each case has a new connection, so the segment size of one case does not reach the next.
+static void NextHopMtuSetsTheSegmentSize(uint16 nextHopMtu, std::size_t expectedSegmentBytes, uint32 expectedIgnored) {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
 	TcpInterfaceStatistics host(link);
@@ -128,31 +144,39 @@ static void FragmentationNeededLowersTheSegmentSize() {
 
 	Result<uint32> queued = host.SendTcp(socket, std::span<const uint8>(icmpTestData.data(), icmpTestData.size()));
 	VHAL_CHECK(queued.IsOk());
-	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 4U, 576U, addressA, addressB, localPort, peerPort, localSequence + 1U)));
+	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 4U, nextHopMtu, addressA, addressB, localPort, peerPort, localSequence + 1U)));
 	host.Poll();
-	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 0U);
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, expectedIgnored);
 
 	std::size_t before = link.SentCount();
 	std::array<uint8, 1400> bulk{};
 	queued = host.SendTcp(socket, bulk);
 	VHAL_CHECK(queued.IsOk());
-	VHAL_CHECK(link.SentCount() > before);
+	std::size_t dataFrames = 0U;
 	for (std::size_t index = before; index < link.SentCount(); index++) {
-		VHAL_CHECK(static_cast<std::size_t>(ReadBe16(link.SentFrame(index), 16U)) <= 20U + 20U + 536U);
+		if (!SentIsTcp(link, index)) {
+			continue;
+		}
+
+		std::size_t payload = static_cast<std::size_t>(ReadBe16(link.SentFrame(index), 16U)) - 40U;
+		if (payload == 0U) {
+			continue;
+		}
+
+		if (dataFrames == 0U) {
+			VHAL_CHECK_EQ(payload, expectedSegmentBytes);
+		}
+
+		VHAL_CHECK(payload <= expectedSegmentBytes);
+		dataFrames++;
 	}
 
-	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 4U, 0U, addressA, addressB, localPort, peerPort, localSequence + 1U)));
-	host.Poll();
-	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 1U);
-
-	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 6U, 0U, addressA, addressB, localPort, peerPort, localSequence + 1U)));
-	host.Poll();
-	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 2U);
+	VHAL_CHECK(dataFrames > 0U);
 }
 
 
-// A quoted sequence number that is not in flight, a quote of another remote end, and a quote that is not TCP are all ignored and counted. The
-// connection is unchanged by each of them, even for a code that would otherwise fail it.
+// A quoted sequence number that is not in flight, a quote of another remote end, of another remote port, of another local port, or of a source
+// that is not ours, is ignored and counted. The connection is unchanged by each of them, even for a code that would otherwise fail it.
 static void QuotesThatAreNotOursAreIgnored() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
@@ -179,6 +203,14 @@ static void QuotesThatAreNotOursAreIgnored() {
 	host.Poll();
 	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 3U);
 
+	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 3U, 0U, addressA, addressB, localPort, static_cast<uint16>(peerPort + 1U), localSequence)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 4U);
+
+	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 3U, 0U, Ipv4Address(192, 168, 1, 99), addressB, localPort, peerPort, localSequence)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 5U);
+
 	status = host.StatusOf(socket);
 	VHAL_CHECK(status.IsOk());
 	VHAL_CHECK_EQ(status.Value().error, ResultStatus::ok);
@@ -186,10 +218,152 @@ static void QuotesThatAreNotOursAreIgnored() {
 }
 
 
+// RFC 5927 section 4.1 checks SND.UNA =< SEG.SEQ < SND.NXT. The implementation checks the number below sendMaximum, the highest number sent, which
+// is SND.NXT while nothing is resent (a time-out moves SND.NXT back, and the two differ then; see the report). This test is the case where both
+// agree. With 4 bytes in flight, the numbers below SND.UNA and from sendMaximum on are ignored, and those in flight are accepted.
+static void SequenceOutsideTheWindowIsIgnored() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, socket, localPort, localSequence);
+	Establish(host, link, localPort, localSequence);
+	Result<uint32> queued = host.SendTcp(socket, std::span<const uint8>(icmpTestData.data(), icmpTestData.size()));
+	VHAL_CHECK(queued.IsOk());
+
+	// SND.UNA is the initial number plus one, the byte after the SYN; sendMaximum is that plus the 4 bytes.
+	std::array<uint32, 4> outside = {
+		localSequence,
+		static_cast<uint32>(localSequence - 1000U),
+		static_cast<uint32>(localSequence + 5U),
+		static_cast<uint32>(localSequence + 1000U)
+	};
+	uint32 ignored = 0U;
+	for (uint32 sequence : outside) {
+		VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 0U, 0U, addressA, addressB, localPort, peerPort, sequence)));
+		host.Poll();
+		ignored++;
+		VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, ignored);
+	}
+
+	std::array<uint32, 2> inFlight = { static_cast<uint32>(localSequence + 1U), static_cast<uint32>(localSequence + 4U) };
+	for (uint32 sequence : inFlight) {
+		VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 0U, 0U, addressA, addressB, localPort, peerPort, sequence)));
+		host.Poll();
+		VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, ignored);
+	}
+
+	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::established);
+	VHAL_CHECK_EQ(status.Value().error, ResultStatus::ok);
+}
+
+
+// A quote of UDP is not a quote of TCP: with the same ports and the number in flight, code 3 is ignored and counted, and the connection that is
+// opening stays opening. The same quote with protocol 6 refuses it (RFC 792: the quote is the datagram that failed, its IP header first).
+static void QuoteOfUdpIsIgnored() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, socket, localPort, localSequence);
+
+	std::array<uint8, 28U> udpQuote = IcmpQuote(addressA, addressB, localPort, peerPort, localSequence, TcpIp::Ipv4Packet::protocolUdp);
+	VHAL_CHECK(Deliver(link, IcmpMessage(addressB, macB, macA, addressA, 3U, 0U, udpQuote)));
+	host.Poll();
+	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::synSent);
+	VHAL_CHECK_EQ(status.Value().error, ResultStatus::ok);
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 1U);
+
+	std::array<uint8, 28U> tcpQuote = IcmpQuote(addressA, addressB, localPort, peerPort, localSequence, TcpIp::Ipv4Packet::protocolTcp);
+	VHAL_CHECK(Deliver(link, IcmpMessage(addressB, macB, macA, addressA, 3U, 0U, tcpQuote)));
+	host.Poll();
+	status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::closed);
+	VHAL_CHECK_EQ(status.Value().error, ResultStatus::connectionRefused);
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 1U);
+}
+
+
+// The quoted datagram cut short at every length from 0 to 27 bytes: the IP header needs 20 bytes and the ports and the sequence number need 8
+// more, so every cut quote is ignored and counted, and the connection that is opening is unchanged. The whole 28-byte quote then refuses it.
+static void QuoteCutShortIsIgnoredAtEveryLength() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, socket, localPort, localSequence);
+
+	std::array<uint8, 28U> quote = IcmpQuote(addressA, addressB, localPort, peerPort, localSequence, TcpIp::Ipv4Packet::protocolTcp);
+	for (std::size_t length = 0U; length < quote.size(); length++) {
+		VHAL_CHECK(Deliver(link, IcmpMessage(addressB, macB, macA, addressA, 3U, 0U, std::span<const uint8>(quote.data(), length))));
+		host.Poll();
+		VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, static_cast<uint32>(length + 1U));
+	}
+
+	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::synSent);
+	VHAL_CHECK_EQ(status.Value().error, ResultStatus::ok);
+
+	VHAL_CHECK(Deliver(link, IcmpMessage(addressB, macB, macA, addressA, 3U, 0U, quote)));
+	host.Poll();
+	status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::closed);
+	VHAL_CHECK_EQ(status.Value().error, ResultStatus::connectionRefused);
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, static_cast<uint32>(quote.size()));
+}
+
+
+// Without Tcp() a Destination Unreachable that quotes TCP is not acted on: it is counted in icmpIgnored, as every ICMP message the module does not
+// use is (the interface's ICMP path is the same as before the TCP support).
+static void WithoutTcpAQuoteIsCountedAsIgnored() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	NoTcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 3U, 0U, addressA, addressB, 49152U, peerPort, 1000U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 1U);
+}
+
+
 int main() {
-	SoftErrorIsReportedAtTheTimeout();
-	PortUnreachableRefusesOnlyTheOpening();
-	FragmentationNeededLowersTheSegmentSize();
+	SoftErrorIsReportedAtTheTimeout(0U);
+	SoftErrorIsReportedAtTheTimeout(1U);
+	SoftErrorIsReportedAtTheTimeout(5U);
+	RefusesTheOpening(2U);
+	RefusesTheOpening(3U);
+	SoftErrorOfEstablishedConnection(0U);
+	SoftErrorOfEstablishedConnection(1U);
+	SoftErrorOfEstablishedConnection(2U);
+	SoftErrorOfEstablishedConnection(3U);
+	SoftErrorOfEstablishedConnection(5U);
+	NextHopMtuSetsTheSegmentSize(0U, 1000U, 1U);
+	NextHopMtuSetsTheSegmentSize(67U, 1000U, 1U);
+	NextHopMtuSetsTheSegmentSize(68U, 536U, 0U);
+	NextHopMtuSetsTheSegmentSize(575U, 536U, 0U);
+	NextHopMtuSetsTheSegmentSize(576U, 536U, 0U);
+	NextHopMtuSetsTheSegmentSize(1400U, 1000U, 0U);
+	NextHopMtuSetsTheSegmentSize(9000U, 1000U, 0U);
 	QuotesThatAreNotOursAreIgnored();
+	SequenceOutsideTheWindowIsIgnored();
+	QuoteOfUdpIsIgnored();
+	QuoteCutShortIsIgnoredAtEveryLength();
+	WithoutTcpAQuoteIsCountedAsIgnored();
 	return VhalCheck::Finish("TestInterfaceTcpIcmp");
 }
