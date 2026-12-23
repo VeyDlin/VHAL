@@ -759,10 +759,68 @@ void AckBeyondSndNxtAfterATimeOutMovesSndNxtUp() {
 }
 
 
+// RFC 6582 section 3.2 step 3: inside a recovery the retransmission timer restarts only at the first partial acknowledgment. Three segments of 536
+// bytes are sent at 0 (SEQ 1001, 1537 and 2073, ending at 2609), so the timer is due at 1000 (the initial time-out, the minimum). The ring holds
+// 2048 bytes, so 1608 bytes are written. Three duplicate ACKs of 1001 at 0 start the recovery and resend the head, 1001. The first partial ACK, of
+// 1537, at 100 restarts the timer, due at 1100, and resends 1537. The second partial ACK, of 2073, at 200 does not restart it, so the time-out still
+// falls at 1100, and it resends 2073 (536 bytes) with the window of one segment that a time-out leaves (RFC 5681 section 3.1).
+void PartialAcknowledgmentRestartsTheTimerOnce() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	VHAL_CHECK(harness.Write(std::string(1608U, 'p')).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 3U);
+
+	TcpSegment reset;
+	for (int count = 0; count < 3; count++) {
+		VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "", 8192U), reset));
+	}
+
+	std::vector<TcpConnectionTest::Taken> head = harness.Take();
+	VHAL_CHECK_EQ(head.size(), 1U);
+	if (head.size() == 1U) {
+		VHAL_CHECK_EQ(head[0].header.sequence, 1001U);
+		VHAL_CHECK(head[0].retransmission);
+	}
+
+	harness.now = 100U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1537U, "", 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> first = harness.Take();
+	VHAL_CHECK_EQ(first.size(), 1U);
+	if (first.size() == 1U) {
+		VHAL_CHECK_EQ(first[0].header.sequence, 1537U);
+		VHAL_CHECK(first[0].retransmission);
+	}
+
+	harness.now = 200U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 2073U, "", 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> second = harness.Take();
+	VHAL_CHECK_EQ(second.size(), 1U);
+	if (second.size() == 1U) {
+		VHAL_CHECK_EQ(second[0].header.sequence, 2073U);
+		VHAL_CHECK(second[0].retransmission);
+	}
+
+	harness.now = 1099U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+
+	harness.now = 1100U;
+	std::vector<TcpConnectionTest::Taken> timeOut = harness.Take();
+	VHAL_CHECK_EQ(timeOut.size(), 1U);
+	if (timeOut.size() == 1U) {
+		VHAL_CHECK_EQ(timeOut[0].header.sequence, 2073U);
+		VHAL_CHECK_EQ(timeOut[0].data.size(), 536U);
+		VHAL_CHECK(timeOut[0].retransmission);
+	}
+}
+
+
 }
 
 
 int main() {
+	PartialAcknowledgmentRestartsTheTimerOnce();
 	UnacceptableSegmentDoesNotRestartTheKeepAlive();
 	SoftErrorReplacesTheTimeoutAtGiveUp();
 	LowerSegmentSizeOnlyWhenSmaller();
