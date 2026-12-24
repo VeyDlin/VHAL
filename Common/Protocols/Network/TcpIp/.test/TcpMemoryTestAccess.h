@@ -30,6 +30,20 @@ struct TcpMemoryTestAccess {
 			}
 		}
 	}
+
+
+	// The free slots whose send ring still has a size. A returned slot's rings are bound to empty spans (TcpConnectionTable.h), so no free slot has one.
+	template <typename StackType>
+	static std::size_t FreeSlotsWithRings(const StackType& stack) {
+		std::size_t count = 0U;
+		for (std::size_t index = 0U; index < stack.tcp.slots.size(); index++) {
+			if (stack.tcp.IsFree(index) && stack.tcp.slots[index].connection.SendCapacity() != 0U) {
+				count++;
+			}
+		}
+
+		return count;
+	}
 };
 
 

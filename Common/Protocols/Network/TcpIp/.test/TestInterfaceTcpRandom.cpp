@@ -1262,11 +1262,13 @@ void BasicRandomRun<Ranges, FromAllocator>::CheckBlocks() {
 	VHAL_CHECK_EQ(freeHolding, 0U);
 	VHAL_CHECK_EQ(holding, busy);
 	VHAL_CHECK_EQ(memoryA.live.size(), 2U * holding);
+	VHAL_CHECK_EQ(TcpIp::TcpMemoryTestAccess::FreeSlotsWithRings(hostA), 0U);
 
 	TcpIp::TcpMemoryTestAccess::Count(hostB, busy, holding, freeHolding);
 	VHAL_CHECK_EQ(freeHolding, 0U);
 	VHAL_CHECK_EQ(holding, busy);
 	VHAL_CHECK_EQ(memoryB.live.size(), 2U * holding);
+	VHAL_CHECK_EQ(TcpIp::TcpMemoryTestAccess::FreeSlotsWithRings(hostB), 0U);
 }
 
 
