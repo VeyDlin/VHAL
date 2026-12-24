@@ -32,6 +32,20 @@ struct TcpMemoryTestAccess {
 	}
 
 
+	// The number of busy slots in any build: a slot is busy when it is not free. Unlike the counts above, it also sees a slot that was never claimed.
+	template <typename StackType>
+	static std::size_t BusyCount(const StackType& stack) {
+		std::size_t busy = 0U;
+		for (std::size_t index = 0U; index < stack.tcp.slots.size(); index++) {
+			if (!stack.tcp.IsFree(index)) {
+				busy++;
+			}
+		}
+
+		return busy;
+	}
+
+
 	// The free slots whose send ring still has a size. A returned slot's rings are bound to empty spans (TcpConnectionTable.h), so no free slot has one.
 	template <typename StackType>
 	static std::size_t FreeSlotsWithRings(const StackType& stack) {

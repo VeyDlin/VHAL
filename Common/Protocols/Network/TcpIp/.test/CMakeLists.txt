@@ -80,7 +80,10 @@ vhal_declared(Test*.cpp
   TestTcpPassiveSynInSynReceived.cpp
   TestTcpAddressChangeStates.cpp
   TestSocketListenerUsers.cpp
-  TestSocketPortRobustness.cpp)
+  TestSocketPortRobustness.cpp
+  TestTcpServerLiveness.cpp
+  TestTcpServerLimits.cpp
+  TestTcpListenerCalls.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -802,6 +805,34 @@ vhal_test(TestTcpAddressChangeStates.cpp
 # What the servers over the listener port rely on: a full pool, a connection that its peer resets before Accept, the peer of an open and of a
 # closed connection, and the bytes that came before the peer's FIN.
 vhal_test(TestSocketListenerUsers.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# A server for a long simulated time against ten kinds of peer (one that vanishes at each point, never acknowledges, holds its window at zero,
+# sends a byte per second, opens and resets in one batch) and four kinds of application, with and without keep-alive, with the rings in the table
+# and from an allocator: every slot, backlog place, TIME-WAIT entry and block is free at the time that the settings give.
+vhal_test(TestTcpServerLiveness.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The largest settings, each across the wrap of the clock: 16 listeners, a backlog of 255 with one connection, 255 TIME-WAIT entries filled and
+# overfilled, 16 out-of-order ranges with 17 gaps, and 200 KB each way through rings of 536 and of 65535 bytes from an allocator.
+vhal_test(TestTcpServerLimits.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The calls of a listener and of its connections in every order of three, with a client that connects between any two of them, stale and foreign
+# handles, and a port that is opened again at once.
+vhal_test(TestTcpListenerCalls.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
