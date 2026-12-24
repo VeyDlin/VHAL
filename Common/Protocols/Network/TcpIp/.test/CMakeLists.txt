@@ -40,6 +40,7 @@ vhal_declared(Test*.cpp
   TestTcpConnectionHandshake.cpp
   TestTcpConnectionClose.cpp
   TestTcpConnectionTransfer.cpp
+  TestTcpConnectionOutOfOrder.cpp
   TestTcpConnectionTimers.cpp
   TestTcpConnectionProtection.cpp
   TestTcpConnectionPair.cpp
@@ -420,6 +421,14 @@ vhal_test(TestTcpConnectionClose.cpp
 
 # The transfer of a connection: the sequence numbers past 2^31 and 2^32 on both sides.
 vhal_test(TestTcpConnectionTransfer.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
+# The out-of-order text of a connection with TcpOutOfOrder: every order of the segments of four families, the list full, the window's edge, the reads
+# between the segments, the FIN beyond RCV.NXT, a released connection and the wraps.
+vhal_test(TestTcpConnectionOutOfOrder.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

@@ -21,6 +21,10 @@
 // of rule 4), as ordinary text. The receiver follows section 3.8.6.2.2 with Fr = 1/2 and the delayed acknowledgment of section 3.8.6.3, which
 // is due 200 ms after the first unacknowledged text. Keep-alive is RFC 1122 section 4.2.3.6. The congestion window is restarted after an idle
 // time-out (RFC 5681 section 4.1).
+//
+// With TcpOutOfOrder, text beyond RCV.NXT is written ahead in the receive ring and kept as sorted ranges of sequence numbers, at most
+// OutOfOrderRanges of them. RFC 9293 section 3.10.7.4 leaves that to the implementation. A segment that touches no range while the list is full
+// is dropped, and its sender sends it again. The FIN beyond RCV.NXT is remembered once, and text beyond it is not written.
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/TcpCongestion.h>
 #include <Protocols/Network/TcpIp/TcpRetransmitTimer.h>
@@ -268,6 +272,7 @@ public:
 		unackedBytes = 0U;
 		gapSeen = false;
 		peerFinTaken = false;
+		ForgetWrittenAhead();
 		retransmitArmed = false;
 		probing = false;
 		probeNeeded = false;
@@ -637,6 +642,7 @@ public:
 		}
 
 		released = true;
+		ForgetWrittenAhead();
 		finWait2StartMs = now;
 		if (state == TcpState::synSent) {
 			Close();
@@ -1008,10 +1014,10 @@ private:
 
 	// The text and the FIN of an acceptable segment (RFC 9293 section 3.10.7.4, seventh and eighth steps). dataSequence is the sequence number of
 	// the first byte of the text. The part before RCV.NXT is cut, and the part past the window too (the segment is then acknowledged). Text that
-	// starts after RCV.NXT is a gap: it is dropped and one duplicate ACK is owed for it (RFC 5681 section 4.2). Text that takes RCV.NXT on from a
-	// gap is acknowledged at once (RFC 5681 section 4.2). Otherwise the ACK waits for the delayed ACK time, or for the second full segment (RFC
-	// 9293 section 3.8.6.3). Returns true when a reset is due, which happens when text arrives after the application has released the connection
-	// (RFC 1122 section 4.2.2.13).
+	// starts after RCV.NXT is a gap: one duplicate ACK is owed for it (RFC 5681 section 4.2), and with the option its bytes are written ahead, unless
+	// the list is full. Text that takes RCV.NXT on from a gap is published with the ranges that it reaches, and it is acknowledged at once (RFC
+	// 5681 section 4.2). Otherwise the ACK waits for the delayed ACK time, or for the second full segment (RFC 9293 section 3.8.6.3). Returns true
+	// when a reset is due, which happens when text arrives after the application has released the connection (RFC 1122 section 4.2.2.13).
 	bool ProcessText(const TcpSegment& segment, uint32 dataSequence, uint32 now, TcpSegment& reset) {
 		if (state != TcpState::established && state != TcpState::finWait1 && state != TcpState::finWait2) {
 			return false;
@@ -1037,11 +1043,34 @@ private:
 			text = text.first(room);
 		}
 
+		if constexpr (OutOfOrderRanges > 0U) {
+			if (segment.Has(TcpSegment::flagFin) && !peerFinTaken) {
+				RememberFin(dataSequence + static_cast<uint32>(segment.data.size()));
+			}
+
+			// Text beyond the remembered FIN is not written: the stream ends there. Text that starts at or after the FIN is answered as text
+			// beyond RCV.NXT, and a FIN that RCV.NXT has reached is taken below.
+			if (writtenAhead.finSeen && !text.empty()) {
+				if (!TcpSequence::Before(start, writtenAhead.finSequence)) {
+					text = std::span<const uint8>();
+					if (start != rcvNxt) {
+						OweDuplicateAcknowledgment();
+						return false;
+					}
+
+					ackPending = true;
+				} else if (TcpSequence::Before(writtenAhead.finSequence, start + static_cast<uint32>(text.size()))) {
+					text = text.first(static_cast<std::size_t>(writtenAhead.finSequence - start));
+				}
+			}
+		}
+
 		if (!text.empty()) {
 			if (start != rcvNxt) {
 				gapSeen = true;
-				if (duplicateAcknowledgmentsOwed < duplicateAcknowledgmentsCap) {
-					duplicateAcknowledgmentsOwed++;
+				OweDuplicateAcknowledgment();
+				if constexpr (OutOfOrderRanges > 0U) {
+					WriteAheadText(start, text);
 				}
 
 				return false;
@@ -1049,13 +1078,18 @@ private:
 
 			uint16 pushed = receiveRing.Push(text);
 			rcvNxt += static_cast<uint32>(pushed);
+			uint32 published = 0U;
+			if constexpr (OutOfOrderRanges > 0U) {
+				published = PublishWrittenAhead();
+			}
+
 			duplicateAcknowledgmentsOwed = 0U;
 			if (gapSeen) {
 				gapSeen = false;
 				ackPending = true;
 			}
 
-			unackedBytes += static_cast<uint32>(pushed);
+			unackedBytes += static_cast<uint32>(pushed) + published;
 			if (unackedBytes >= 2U * static_cast<uint32>(ownSegmentSize)) {
 				ackPending = true;
 			} else if (!delayedAckArmed) {
@@ -1064,12 +1098,30 @@ private:
 			}
 		}
 
+		if constexpr (OutOfOrderRanges > 0U) {
+			if (writtenAhead.finSeen && !peerFinTaken && rcvNxt == writtenAhead.finSequence) {
+				TakeFin(now);
+			}
+		}
+
 		if (beyondWindow) {
 			ackPending = true;
 			return false;
 		}
 
-		if (segment.Has(TcpSegment::flagFin) && !peerFinTaken) {
+		if constexpr (OutOfOrderRanges > 0U) {
+			if (segment.Has(TcpSegment::flagFin) && !peerFinTaken) {
+				uint32 finPosition = dataSequence + static_cast<uint32>(segment.data.size());
+
+				// A FIN that is not taken here owes an ACK when it lies outside the window or at or behind RCV.NXT (a wrong peer's FIN). When it lies
+				// beyond RCV.NXT it owes a duplicate ACK (RFC 5681 section 4.2).
+				if (!TcpSequence::Before(finPosition, receiveEdge) || !TcpSequence::Before(rcvNxt, finPosition)) {
+					ackPending = true;
+				} else {
+					OweDuplicateAcknowledgment();
+				}
+			}
+		} else if (segment.Has(TcpSegment::flagFin) && !peerFinTaken) {
 			uint32 finPosition = dataSequence + static_cast<uint32>(segment.data.size());
 			if (!TcpSequence::Before(finPosition, receiveEdge)) {
 				// A FIN at or past the right edge is outside the window (RFC 9293 section 3.10.7.4, first step): it is not taken, and an ACK is owed.
@@ -1084,6 +1136,120 @@ private:
 		}
 
 		return false;
+	}
+
+
+	// One duplicate ACK is owed for a segment beyond RCV.NXT, counted up to duplicateAcknowledgmentsCap (RFC 5681 section 4.2).
+	void OweDuplicateAcknowledgment() {
+		if (duplicateAcknowledgmentsOwed < duplicateAcknowledgmentsCap) {
+			duplicateAcknowledgmentsOwed++;
+		}
+	}
+
+
+	// Remembers the FIN of a segment, with its number, when the FIN lies inside the window and at or beyond RCV.NXT. The first FIN that comes is
+	// the end of the peer's stream: a FIN with another number later is a wrong peer, and it is not remembered. The ranges that lie beyond the FIN
+	// are cut off, since no byte lies past the end of the stream (RFC 9293 section 3.10.7.4, eighth step).
+	void RememberFin(uint32 finPosition) {
+		if (writtenAhead.finSeen || TcpSequence::Before(finPosition, rcvNxt) || !TcpSequence::Before(finPosition, receiveEdge)) {
+			return;
+		}
+
+		writtenAhead.finSeen = true;
+		writtenAhead.finSequence = finPosition;
+		std::size_t kept = 0U;
+		for (std::size_t index = 0U; index < writtenAhead.count; index++) {
+			typename WrittenAhead<OutOfOrderRanges>::Range range = writtenAhead.ranges[index];
+			if (TcpSequence::AtOrBefore(finPosition, range.start)) {
+				continue;
+			}
+
+			if (TcpSequence::Before(finPosition, range.end)) {
+				range.end = finPosition;
+			}
+
+			writtenAhead.ranges[kept] = range;
+			kept++;
+		}
+
+		writtenAhead.count = kept;
+	}
+
+
+	// Writes the text of a segment that starts beyond RCV.NXT into the receive ring, at its place behind the held bytes, and records its range. The
+	// text lies inside the window, so its places fit in the ring. The window's right edge is set to RCV.NXT plus the free space when it moves, which
+	// is readPosition + capacity, where readPosition is the first unread byte; a read raises readPosition and never lowers it, so the edge never lies
+	// past readPosition + capacity. A place of the text is below the edge, so it is below the free space counted from the held end, and WriteAhead
+	// takes it. A range that touches no other range needs a place in the list: with the list full, the text is dropped, and its sender sends it again.
+	void WriteAheadText(uint32 start, std::span<const uint8> text) {
+		uint32 end = start + static_cast<uint32>(text.size());
+		std::size_t first = 0U;
+		while (first < writtenAhead.count && TcpSequence::Before(writtenAhead.ranges[first].end, start)) {
+			first++;
+		}
+
+		std::size_t last = first;
+		while (last < writtenAhead.count && TcpSequence::AtOrBefore(writtenAhead.ranges[last].start, end)) {
+			last++;
+		}
+
+		if (first == last) {
+			if (writtenAhead.count == OutOfOrderRanges) {
+				return;
+			}
+
+			for (std::size_t index = writtenAhead.count; index > first; index--) {
+				writtenAhead.ranges[index] = writtenAhead.ranges[index - 1U];
+			}
+
+			writtenAhead.ranges[first] = typename WrittenAhead<OutOfOrderRanges>::Range{ start, end };
+			writtenAhead.count++;
+		} else {
+			uint32 mergedStart = TcpSequence::Before(start, writtenAhead.ranges[first].start) ? start : writtenAhead.ranges[first].start;
+			writtenAhead.ranges[first].start = mergedStart;
+			writtenAhead.ranges[first].end = TcpSequence::Later(end, writtenAhead.ranges[last - 1U].end);
+			std::size_t removed = last - first - 1U;
+			for (std::size_t index = first + 1U; index + removed < writtenAhead.count; index++) {
+				writtenAhead.ranges[index] = writtenAhead.ranges[index + removed];
+			}
+
+			writtenAhead.count -= removed;
+		}
+
+		receiveRing.WriteAhead(static_cast<uint16>(start - rcvNxt), text);
+	}
+
+
+	// Publishes the ranges that RCV.NXT has reached: a range that starts at or before RCV.NXT is published up to its end and then removed. The
+	// caller has just pushed the in-order bytes, so the held end is RCV.NXT and the places of the ranges follow it. Returns the bytes published.
+	uint32 PublishWrittenAhead() {
+		uint32 published = 0U;
+		while (writtenAhead.count > 0U && TcpSequence::AtOrBefore(writtenAhead.ranges[0].start, rcvNxt)) {
+			uint32 end = writtenAhead.ranges[0].end;
+			if (TcpSequence::Before(rcvNxt, end)) {
+				uint16 counted = receiveRing.PublishAhead(static_cast<uint16>(end - rcvNxt));
+				rcvNxt += static_cast<uint32>(counted);
+				published += static_cast<uint32>(counted);
+			}
+
+			for (std::size_t index = 1U; index < writtenAhead.count; index++) {
+				writtenAhead.ranges[index - 1U] = writtenAhead.ranges[index];
+			}
+
+			writtenAhead.count--;
+		}
+
+		return published;
+	}
+
+
+	// Forgets the ranges and the remembered FIN. The bytes stay in the ring, where no range names them, and the ring takes them back as it
+	// writes. Called where the connection ends or is opened again.
+	void ForgetWrittenAhead() {
+		if constexpr (OutOfOrderRanges > 0U) {
+			writtenAhead.count = 0U;
+			writtenAhead.finSeen = false;
+		}
 	}
 
 
@@ -1483,6 +1649,7 @@ private:
 		ackPending = false;
 		delayedAckArmed = false;
 		timing = false;
+		ForgetWrittenAhead();
 	}
 
 
