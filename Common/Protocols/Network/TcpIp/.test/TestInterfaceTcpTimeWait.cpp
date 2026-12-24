@@ -195,7 +195,7 @@ static void LastAckIsSentBeforeTheSlotMoves() {
 
 
 // A released connection in FIN-WAIT-2 hands its slot to the table, and the table takes the peer's FIN. The ACK answers with <SEQ=SND.NXT>
-// <ACK=RCV.NXT+1> and a window of 0, and the four-tuple stays in use for 2 MSL from that FIN.
+// <ACK=RCV.NXT+1> and the window that we advertised last, and the four-tuple stays in use for 2 MSL from that FIN.
 static void FinWait2ReleasedTakesThePeerFin() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
@@ -217,6 +217,31 @@ static void FinWait2ReleasedTakesThePeerFin() {
 	VHAL_CHECK_EQ(SentWindow(link, ack), 2047U);
 	VHAL_CHECK(DestinationOf(link.SentFrame(ack)) == macB);
 	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::addressAlreadyInUse);
+}
+
+
+// A peer may send its last text again together with its FIN in one segment. The text is old and lies before RCV.NXT, and the FIN is new: the table
+// takes the FIN and acknowledges it, and does not only acknowledge the old text.
+static void FinWait2ReleasedTakesTheFinBehindOldText() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TimeWaitOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, peerEndpoint, timeWaitPeerIsn, localPort, localSequence, peerNext);
+
+	std::array<uint8, 1> text{ 'x' };
+	TcpIp::TcpSegment last = MakeSegment(peerPort, localPort, peerNext - 1U, localSequence + 2U, static_cast<uint8>(tcpAck | tcpFin), 4096U);
+	last.data = std::span<const uint8>(text);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, last, 0x0402U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::size_t ack = LastSentTcpIndex(link);
+	VHAL_CHECK_EQ(SentFlags(link, ack), tcpAck);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, ack), peerNext + 1U);
 }
 
 
@@ -796,6 +821,7 @@ int main() {
 	SlotIsFreeAtOnceAfterOurClose();
 	LastAckIsSentBeforeTheSlotMoves();
 	FinWait2ReleasedTakesThePeerFin();
+	FinWait2ReleasedTakesTheFinBehindOldText();
 	FinWait2ReleasedResetsPeerText();
 	TimeWaitResetWithExactSequenceRemoves();
 	TimeWaitAnswersWithAckAndNeverAnswersAnAck();

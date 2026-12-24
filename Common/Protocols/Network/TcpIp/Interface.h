@@ -2177,7 +2177,7 @@ private:
 				return;
 			}
 
-			if (entry.peerFinAwaited && segment.Has(TcpSegment::flagFin) && !segment.Has(TcpSegment::flagSyn) && segment.sequence == entry.receiveNext) {
+			if (entry.peerFinAwaited && segment.Has(TcpSegment::flagFin) && !segment.Has(TcpSegment::flagSyn) && dataEnd == entry.receiveNext) {
 				entry.receiveNext = entry.receiveNext + 1U;
 				entry.peerFinAwaited = false;
 				entry.startMs = now;
