@@ -311,10 +311,10 @@ private:
 	FaultLink faultB;
 	CountingLink countingA;
 	CountingLink countingB;
-	RandomHost<Ranges, FromAllocator> hostA;
-	RandomHost<Ranges, FromAllocator> hostB;
 	CountingPinnedAllocator memoryA;
 	CountingPinnedAllocator memoryB;
+	RandomHost<Ranges, FromAllocator> hostA;
+	RandomHost<Ranges, FromAllocator> hostB;
 	std::array<Connection, connectionCapacity> connections{};
 	std::array<uint32, 2U> opened{};
 	std::array<bool, 2U> hasAddress{};

@@ -181,8 +181,8 @@ static void SizesNeedTheOptionWithoutIt() {
 static void SizesComeFromTheSocketAndAreChecked() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
-	MemoryOne host(link);
 	CountingPinnedAllocator memory;
+	MemoryOne host(link);
 	VHAL_CHECK_EQ(host.SetTcpAllocator(memory), ResultStatus::ok);
 	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 
@@ -237,6 +237,7 @@ static void WithoutAnAllocatorConnectAndListenAreNotReady() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
 	SimulatedLink serverLink(macB);
+	CountingPinnedAllocator memory;
 	MemoryOne host(link);
 	MemoryServer server(serverLink);
 	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
@@ -249,7 +250,6 @@ static void WithoutAnAllocatorConnectAndListenAreNotReady() {
 	VHAL_CHECK(listening.IsErr());
 	VHAL_CHECK_EQ(listening.Error(), ResultStatus::notReady);
 
-	CountingPinnedAllocator memory;
 	VHAL_CHECK_EQ(host.SetTcpAllocator(memory), ResultStatus::ok);
 	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
 }
@@ -260,8 +260,8 @@ static void WithoutAnAllocatorConnectAndListenAreNotReady() {
 static void OneBlockWithoutTheOtherGoesBack() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
-	MemoryClient host(link);
 	CountingPinnedAllocator memory;
+	MemoryClient host(link);
 	memory.limit = 3U;
 	VHAL_CHECK_EQ(host.SetTcpAllocator(memory), ResultStatus::ok);
 	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
@@ -288,9 +288,9 @@ static void OneBlockWithoutTheOtherGoesBack() {
 static void SetAllocatorIsRefusedWhileBlocksAreHeld() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
-	MemoryOne host(link);
 	CountingPinnedAllocator first;
 	CountingPinnedAllocator second;
+	MemoryOne host(link);
 	VHAL_CHECK_EQ(host.SetTcpAllocator(first), ResultStatus::ok);
 	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 
@@ -550,13 +550,12 @@ static void ListenerSizesApplyToAcceptedConnections() {
 // refused with outOfMemory, and the pool keeps nothing.
 static void HeapPoolAndManagedHeapServeTheConnections() {
 	simulatedNowMs = 1000U;
-	SimulatedLink link(macA);
-	MemoryOne host(link);
-	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-
 	std::array<uint8, 16384U> buffer{};
 	Memory::Heap<> heap(buffer.data(), buffer.size());
 	Memory::PinnedAllocatorOf<Memory::Heap<>> heapView(heap);
+	SimulatedLink link(macA);
+	MemoryOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 	std::size_t usedBefore = heap.UsedBytes();
 	VHAL_CHECK_EQ(host.SetTcpAllocator(heapView), ResultStatus::ok);
 	Result<TcpIp::TcpSocket> opened = host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{});
@@ -570,11 +569,10 @@ static void HeapPoolAndManagedHeapServeTheConnections() {
 // The same test over a pool, with the pool's blocks of 2048 bytes: the connection that asks for more than a block is refused, and nothing is kept.
 static void PoolBlocksServeTheConnectionsAndRefuseOversizedOnes() {
 	simulatedNowMs = 1000U;
+	Memory::PoolAllocator<2048U, 4U, true> pool;
 	SimulatedLink link(macA);
 	MemoryOne host(link);
 	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-
-	Memory::PoolAllocator<2048U, 4U, true> pool;
 	VHAL_CHECK_EQ(host.SetTcpAllocator(pool), ResultStatus::ok);
 	TcpIp::TcpSocketSettings oversized;
 	oversized.sendBytes = 2049U;
@@ -594,13 +592,12 @@ static void PoolBlocksServeTheConnectionsAndRefuseOversizedOnes() {
 // The managed heap over the cell manager: its blocks are the runs of cells that the manager gives.
 static void ManagedHeapOverCellsServesTheConnections() {
 	simulatedNowMs = 1000U;
-	SimulatedLink link(macA);
-	MemoryOne host(link);
-	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-
 	CellArena cells;
 	Memory::ManagedHeap<CellArena, 8U> managed(cells);
 	Memory::PinnedAllocatorOf<Memory::ManagedHeap<CellArena, 8U>> view(managed);
+	SimulatedLink link(macA);
+	MemoryOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 	VHAL_CHECK_EQ(host.SetTcpAllocator(view), ResultStatus::ok);
 	Result<TcpIp::TcpSocket> opened = host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{});
 	VHAL_CHECK(opened.IsOk());
@@ -614,10 +611,10 @@ static void ManagedHeapOverCellsServesTheConnections() {
 // again. The port is left closed, and nothing is sent.
 static void SocketPortReportsNoMemoryAsBusy() {
 	simulatedNowMs = 1000U;
-	SimulatedLink link(macA);
-	MemoryClient host(link);
 	CountingPinnedAllocator memory;
 	memory.refusing = true;
+	SimulatedLink link(macA);
+	MemoryClient host(link);
 	VHAL_CHECK_EQ(host.SetTcpAllocator(memory), ResultStatus::ok);
 	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 
