@@ -63,7 +63,7 @@
 // - A connection's segment goes through SendIpv4InPlace. A segment whose next hop has no ARP entry, while a packet already waits for that
 //   hop, is not queued behind it: the connection's output ends there, and the segment is asked for again on the next call. A refused
 //   segment is not Sent, so it is asked for again too, except an RST, which closes its connection even when the link refuses it.
-// - The sizes: the segment announces the smaller of the link's MTU less 40 and the receive ring, and sends segments of at most the smaller of
+// - The sizes: the segment announces the smaller of the link's MTU less 40 and the receive ring, and sends segments of at most
 //   the smallest of the MTU less 40, the transmit buffer less 54 and half the send ring, so that two full segments fit into the ring (see
 //   TcpSegmentSizes). A link, buffer or ring too small for 64-byte segments makes ConnectTcp refuse with messageTooLong.
 // - An ICMP Destination Unreachable that quotes one of our segments acts on its connection (HandleTcpIcmp): the sequence number must be in
