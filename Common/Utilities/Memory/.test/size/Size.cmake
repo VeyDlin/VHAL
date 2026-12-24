@@ -69,7 +69,8 @@ foreach(cpu IN LISTS memorySizeCpus)
     "stringAdapter|String<8, FromHeap<>>|${vhalSizeDir}/SizeStringAdapter.cpp"
     "stringDirect|String<8, FromHeap<Heap<>>>|${vhalSizeDir}/SizeStringDirect.cpp"
     "stringExternal|String<8, External>|${vhalSizeDir}/SizeStringExternal.cpp"
-    "poolAdapter|PoolAllocator<32, 2>, IAllocator|${vhalSizeDir}/SizePoolAdapter.cpp")
+    "poolAdapter|PoolAllocator<32, 2>, IAllocator|${vhalSizeDir}/SizePoolAdapter.cpp"
+    "managedAdapter|Vector<int, 8, FromHeap<>>, ManagedHeap|${vhalSizeDir}/SizeVectorManaged.cpp")
 
   foreach(row IN LISTS rows)
     string(REPLACE "|" ";" rowParts "${row}")

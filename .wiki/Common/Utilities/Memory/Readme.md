@@ -11,6 +11,10 @@ Heap, handles and the containers that keep their data in a heap block. Namespace
 | `Memory/Storage.h` | the storage policies `Inside`, `FromHeap`, `PinnedFromHeap` and `External` |
 | `Memory/Vector.h`, `String.h` | the containers, in the storage a policy names |
 | `Memory/PoolAllocator.h`, `SharedPtr.h` | a pool and a shared object, each with an explicit allocator; a pool may have pinned blocks |
+| `Memory/ManagedHeap.h` | `ManagedHeap`, a heap over a manager that the user writes |
+| `Memory/HeapManager.h` | the concept `HeapManager`: the two functions `Take` and `Give` that a manager has |
+| `Memory/HeapPolicies.h` | `NoLock`, `NoOom` and `OomHandler`, the policies of the heaps |
+| `Memory/HeapManagerCheck.h` | `CheckHeapManager` and `HeapManagerFault`, the check of a manager against the contract |
 
 ## Heap
 
@@ -138,6 +142,10 @@ Rules:
 
 Allocation (`Allocate`, `Reallocate`, `AllocatePinned`, `AllocatePinnedHandle`) is not for an interrupt. Debug builds assert `!System::IsInterrupt()` on each of these calls, through `SystemAssert`. The check is compiled out with `NDEBUG`. A port provides `System::IsInterrupt()`.
 
+## Heap managers
+
+A program can write its own heap algorithm: a class with two functions, `Take` and `Give`. `Memory::ManagedHeap` makes a heap of it, and the containers take that heap like any other. The contract of a manager, a complete example, the pinned blocks, the lock and the check of a manager are on the [Heap manager](HeapManager.md) page.
+
 ## Containers
 
 `Vector` and `String` take a storage policy as their last template argument, as `RingBuffer` does. The policy says where the elements are:
@@ -148,7 +156,7 @@ Allocation (`Allocate`, `Reallocate`, `AllocatePinned`, `AllocatePinnedHandle`) 
 | `Memory::FromHeap<AllocatorType, Grow>` | a block from an allocator | false when the allocator refuses the block |
 | `Memory::External` | the span passed to the constructor | false when the span holds fewer than Capacity elements |
 
-`Capacity` is the initial capacity for `FromHeap` and the whole capacity for `Inside` and `External`. Only `FromHeap` may grow past it. The allocator type is folded into the policy: `Memory::FromHeap<>` is `IAllocator`, chosen at run time, and `Memory::FromHeap<Memory::Heap<>>` calls a heap type directly with no virtual table. `Grow` is an option of the policy, true by default; with `Grow` false a heap block holds `Capacity` elements and a push past them is refused with `filled`.
+`Capacity` is the initial capacity for `FromHeap` and the whole capacity for `Inside` and `External`. Only `FromHeap` may grow past it. The allocator type is folded into the policy: `Memory::FromHeap<>` is `IAllocator`, chosen at run time, and `Memory::FromHeap<Memory::Heap<>>` calls a heap type directly with no virtual table. A heap type is any type with `Allocate`, `Deallocate` and `Reallocate`, such as `Memory::ManagedHeap`. `Grow` is an option of the policy, true by default; with `Grow` false a heap block holds `Capacity` elements and a push past them is refused with `filled`.
 
 ```cpp
 #include <Utilities/Memory/Heap.h>
@@ -212,6 +220,7 @@ void Fill() {
 
 Rules for `PinnedFromHeap`:
 - The heap is a static object with external linkage. The heap object is constructed before a `PinnedFromHeap` storage is built and is destroyed after it, because the storage gives its block back to the heap in its destructor. A debug build asserts this, through the magic word that the heap sets in its constructor. A static storage in another translation unit may be constructed before the heap, so such a container is a function-local static, or it is created after the heap is initialised in `main`.
+- The heap is a `Memory::Heap` or a `Memory::ManagedHeap`: any static object with `AllocatePinned()`, `ReleasePinned()` and `IsConstructed()`. See [Heap manager](HeapManager.md).
 - A pinned block is aligned to `alignof(ElementType)` or more. `Data()` stays valid until the storage is destroyed. An interrupt or a DMA may keep the pointer.
 - `Reallocate` and `Deallocate` refuse a pinned block, and only `ReleasePinned` frees it.
 - A `PinnedFromHeap` storage cannot be copied, only moved. A move takes the block: the target holds it, and the source keeps no block and is not ready. A container that moves its storage must reset its own state too, as `RingBuffer` does.
@@ -241,6 +250,7 @@ Text of the linked image, the `text` column of `arm-none-eabi-size`, which inclu
 | `Memory::Vector<int, 8>`, 32 `PushBack`, read each element | 96 | 36 | 104 | 36 |
 | `Memory::Vector<int, 8, Memory::FromHeap<>>`, 32 `PushBack`, read each element | 1704 | 952 | 1628 | 952 |
 | `Memory::Vector<int, 8, Memory::FromHeap<Memory::Heap<>>>`, 32 `PushBack`, read each element | 1640 | 944 | 1560 | 944 |
+| `Memory::Vector<int, 8, Memory::FromHeap<>>` over `Memory::ManagedHeap` (a cell manager, see [Heap manager](HeapManager.md)), 32 `PushBack`, read each element | 852 | 1228 | 816 | 1228 |
 | `Memory::Vector<int, 8, Memory::External>`, 32 `PushBack`, read each element | 124 | 48 | 136 | 48 |
 | `Memory::String<8>`, `"hello"`, `Append(" world")`, read each character | 345 | 16 | 353 | 16 |
 | `Memory::String<8, Memory::FromHeap<>>`, the same calls | 2004 | 952 | 1972 | 952 |
