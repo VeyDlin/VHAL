@@ -68,6 +68,12 @@ constexpr auto BuildTimeWait() {
 }
 
 
+// Rings of 8 KB: a window larger than the restart window of the congestion control, so that the idle restart changes what is sent.
+constexpr auto BuildBigRings() {
+	return TcpIp::InterfaceBuilder().Clock<&DeadlineNowMs>().Random<&DeadlineRandom>().Tcp(4U, 8192U, 8192U).TcpListeners(1U).ArpPending(2U);
+}
+
+
 constexpr auto BuildBoth() {
 	return TcpIp::InterfaceBuilder()
 		.Clock<&DeadlineNowMs>()
@@ -518,6 +524,16 @@ std::vector<NamedScript> Scripts() {
 	Add(refusing, 1600U, StepKind::linkUp, 0U, 0U);
 	scripts.push_back(NamedScript{ "link refuses frames for 1.2 s", refusing, 12000U });
 
+	// The window opens after the idle restart of the congestion window (RunIdle): the text that waits is sent in the window that the restart leaves.
+	Script idleRestart = OpenScript(0U);
+	Add(idleRestart, 300U, StepKind::write, 0U, 8192U);
+	Add(idleRestart, 1000U, StepKind::write, 0U, 6000U);
+	for (uint32 at = 8000U; at < 8025U; at++) {
+		Add(idleRestart, at, StepKind::read, 1U, 256U);
+	}
+
+	scripts.push_back(NamedScript{ "idle restart, then the window opens", idleRestart, 14000U });
+
 	Script noDelay = OpenScript(connectNoDelay);
 	AddTransfer(noDelay, 300U, 2000U);
 	scripts.push_back(NamedScript{ "no Nagle", noDelay, 8000U });
@@ -668,6 +684,7 @@ int main() {
 	CheckProperty<&BuildOutOfOrder>("ooo");
 	CheckProperty<&BuildTimeWait>("tw");
 	CheckProperty<&BuildBoth>("both");
+	CheckProperty<&BuildBigRings>("big");
 	CheckNoDeadlineWhenIdle();
 	CheckIdleCostsNothing();
 	CheckRetransmissionExact<&BuildPlain>(1000U);

@@ -428,9 +428,10 @@ public:
 	// - The keep-alive: when none is outstanding and nothing is in flight, lastArrivalMs + keep-alive time; when one is outstanding, its first
 	//   time + give-up time, and while none is due, the time of the last one + the keep-alive interval.
 	// - The delayed ACK: delayedAckDueMs, when it is armed (AcknowledgmentOwed).
-	// - The idle restart of the window: lastTextSentMs + the timeout, when text waits with nothing in flight and the window is above the restart
-	//   window (RunIdle; the call changes nothing else, so no later time is due).
 	// - The retransmission timer: retransmitDueMs, when it is armed (the probe timer and the time-out, TimeOut).
+	// The idle restart of the window (RunIdle) has no time here. It changes the window only while text waits with nothing in flight, and the
+	// window is read only by a send or by an acknowledgment that acknowledges new data; both come after the timers of the same call, so a poll
+	// at the restart's time would change no frame.
 	// The probe timer has no time of its own: ArmProbe starts it within the same call, so it is in the retransmission timer. Nagle and a full flight
 	// hold their text until an acknowledgment, and an acknowledgment is a frame; while the text waits the retransmission timer is armed, so these
 	// are counted with it. A closed window is probed by the same timer.
@@ -469,10 +470,6 @@ public:
 		}
 
 		next = Ticks::Sooner(next, KeepAliveDeadline(now));
-		if (SendingAllowed() && FlightSize() == 0U && TcpSequence::Before(sndNxt, RingEnd()) && congestion.AboveRestartWindow()) {
-			next = Ticks::Sooner(next, Ticks::UntilElapsed(now, lastTextSentMs, timer.TimeoutMs()));
-		}
-
 		if (delayedAckArmed) {
 			next = Ticks::Sooner(next, Ticks::UntilReached(now, delayedAckDueMs));
 		}
