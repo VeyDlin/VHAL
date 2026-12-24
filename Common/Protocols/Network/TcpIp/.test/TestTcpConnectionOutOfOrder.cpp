@@ -471,8 +471,9 @@ void GapFillGivesTheAckOfTheOrderedDelivery() {
 }
 
 
-// The remembered FIN belongs to the life that remembered it. An abort ends the life and forgets its ranges and its FIN (ForgetWrittenAhead), so the
-// next connection in the same slot remembers its own FIN: when the gap fills, it takes the FIN and goes to CLOSE-WAIT.
+// The remembered FIN belongs to the life that remembered it. An abort ends the life and forgets its ranges and its FIN (ForgetWrittenAhead). The
+// next connection in the same slot has its own FIN, at a later place than the old one: the gap fills up to the old place without ending the
+// stream, and the new FIN ends it when the bytes reach it.
 void ForgottenFinDoesNotStayForTheNextLife() {
 	TcpConnectionTest::BasicHarness<4U> harness(4096U);
 	TcpConnectionTest::Peer peer;
@@ -483,12 +484,15 @@ void ForgottenFinDoesNotStayForTheNextLife() {
 	VHAL_CHECK(harness.connection.Abort(reset));
 
 	Establish(harness, peer);
-	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckFin, firstByte + 4U, ourDataStart, std::string_view()), reset));
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckFin, firstByte + 6U, ourDataStart, std::string_view()), reset));
 	harness.Take();
 	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte, ourDataStart, stream.substr(0U, 4U)), reset));
 	harness.Take();
+	VHAL_CHECK(harness.connection.State() == TcpState::established);
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte + 4U, ourDataStart, stream.substr(4U, 2U)), reset));
+	harness.Take();
 	VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
-	VHAL_CHECK(harness.Read(64U) == "ABCD");
+	VHAL_CHECK(harness.Read(64U) == "ABCDEF");
 }
 
 

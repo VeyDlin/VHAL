@@ -996,7 +996,47 @@ static void SixteenListenersAtOnce() {
 }
 
 
+// The MSS option of the peer's SYN sets the send segment of a passive connection (RFC 9293 section 3.7.1): the first data segment that the
+// listener's connection sends carries exactly the 1000 bytes that the peer announced, and not the default of the connection.
+static void PassiveOpenUsesThePeerMss() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOneListener host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(listenPort);
+	VHAL_CHECK(listener.IsOk());
+	LearnPeer(host, link, peerFirst, macB);
+
+	TcpIp::TcpSegment syn = MakeSegment(peerFirst.port, listenPort, 1000U, 0U, tcpSyn, 4000U);
+	syn.maximumSegmentSize = 1000U;
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, syn, 0x0400U)));
+	host.Poll();
+	std::size_t synAck = LastSentTcpIndex(link);
+	VHAL_CHECK(Deliver(link, AckOf(peerFirst, listenPort, 1001U, SentSequence(link, synAck), addressA)));
+	host.Poll();
+	Result<TcpIp::TcpSocket> accepted = host.AcceptTcp(listener.Value());
+	VHAL_CHECK(accepted.IsOk());
+
+	std::array<uint8, 1400U> bulk{};
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(host.SendTcp(accepted.Value(), bulk).IsOk());
+	host.Poll();
+	bool found = false;
+	for (std::size_t index = before; index < link.SentCount() && !found; index++) {
+		if (!SentIsTcp(link, index) || ReadBe16(link.SentFrame(index), 16U) == 40U) {
+			continue;
+		}
+
+		VHAL_CHECK_EQ(ReadBe16(link.SentFrame(index), 16U) - 40U, 1000U);
+		found = true;
+	}
+
+	VHAL_CHECK(found);
+}
+
+
 int main() {
+	PassiveOpenUsesThePeerMss();
 	SynFromPortZeroGetsNoAnswer();
 	SynWithResetOrAckIsNotAnOpen();
 	HalfOpenIsNotAcceptedUntilItsAck();

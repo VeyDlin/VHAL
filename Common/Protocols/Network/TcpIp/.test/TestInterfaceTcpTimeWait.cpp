@@ -641,6 +641,7 @@ enum class SentAck : uint8 {
 	right,
 	old,
 	future,
+	bound,
 };
 
 
@@ -676,6 +677,8 @@ static void CheckEntryAnswer(bool peerFinSeen, int32 seqOffset, uint16 length, S
 		ack = sendNext - 70000U;
 	} else if (ackKind == SentAck::future) {
 		ack = sendNext + 1U;
+	} else if (ackKind == SentAck::bound) {
+		ack = sendNext - 65535U;
 	}
 
 	std::array<uint8, 4> payload{ 'a', 'b', 'c', 'd' };
@@ -729,6 +732,11 @@ static void EntryAnswersInTheOrderOfTheChecks(bool peerFinSeen) {
 	// A bare segment (no SYN, no FIN, no text) that is not acceptable gets no answer, so two stacks in TIME-WAIT cannot answer each other (RFC 9293
 	// section 3.10.7.4 with the rule of HandleTimeWait).
 	CheckEntryAnswer(peerFinSeen, -4, 0, SentAck::right, true, Reply::none, true);
+	// An unacceptable segment without ACK that carries text is answered with the ACK of the entry, as every other one is.
+	CheckEntryAnswer(peerFinSeen, -4, 4, SentAck::right, false, Reply::ack, true);
+	// An acknowledgment number exactly SND.NXT - 65535 lies outside (SND.NXT - 65535, SND.NXT] (RFC 5961 section 5): the text, which is new, is
+	// answered with the ACK and not with a RST.
+	CheckEntryAnswer(peerFinSeen, 0, 4, SentAck::bound, true, Reply::ack, true);
 }
 
 

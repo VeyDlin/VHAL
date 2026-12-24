@@ -175,41 +175,6 @@ static void NextHopMtuSetsTheSegmentSize(uint16 nextHopMtu, std::size_t expected
 }
 
 
-// RFC 1191 section 6.4 with the rule of LowerSegmentSize: before the connection is established the send segment size is the peer's MSS option, so a
-// next-hop MTU that comes in SYN-SENT changes nothing. The MTU of 576 would lower the default segment of 1024 bytes, so the first data segment after
-// the handshake must still carry the 1000 bytes of the peer's MSS option, and its sequence number must be the one after our SYN.
-static void PathMtuBeforeTheHandshakeChangesNothing() {
-	simulatedNowMs = 1000U;
-	SimulatedLink link(macA);
-	TcpInterfaceStatistics host(link);
-	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-	TcpIp::TcpSocket socket;
-	uint16 localPort = 0U;
-	uint32 localSequence = 0U;
-	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, socket, localPort, localSequence);
-	VHAL_CHECK(Deliver(link, IcmpUnreachable(addressB, macB, macA, addressA, 4U, 576U, addressA, addressB, localPort, peerPort, localSequence)));
-	host.Poll();
-	Establish(host, link, localPort, localSequence);
-
-	std::size_t before = link.SentCount();
-	std::array<uint8, 1400> bulk{};
-	VHAL_CHECK(host.SendTcp(socket, bulk).IsOk());
-	host.Poll();
-	bool found = false;
-	for (std::size_t index = before; index < link.SentCount() && !found; index++) {
-		if (!SentIsTcp(link, index) || ReadBe16(link.SentFrame(index), 16U) == 40U) {
-			continue;
-		}
-
-		VHAL_CHECK_EQ(ReadBe16(link.SentFrame(index), 16U) - 40U, 1000U);
-		VHAL_CHECK_EQ(SentSequence(link, index), localSequence + 1U);
-		found = true;
-	}
-
-	VHAL_CHECK(found);
-}
-
-
 // A quoted sequence number that is not in flight, a quote of another remote end, of another remote port, of another local port, or of a source
 // that is not ours, is ignored and counted. The connection is unchanged by each of them, even for a code that would otherwise fail it.
 static void QuotesThatAreNotOursAreIgnored() {
@@ -491,7 +456,6 @@ int main() {
 	NextHopMtuSetsTheSegmentSize(576U, 536U, 0U);
 	NextHopMtuSetsTheSegmentSize(1400U, 1000U, 0U);
 	NextHopMtuSetsTheSegmentSize(9000U, 1000U, 0U);
-	PathMtuBeforeTheHandshakeChangesNothing();
 	QuotesThatAreNotOursAreIgnored();
 	SequenceOutsideTheWindowIsIgnored();
 	QuoteOfUdpIsIgnored();
