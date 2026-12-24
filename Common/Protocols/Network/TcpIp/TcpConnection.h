@@ -5,6 +5,9 @@
 // an arrival can require, and the interface sends it at once, as TcpSegment::ResetFor does for a closed port.
 //
 // Sequence numbers are compared only through TcpSequence, and times only through Ticks, so the connection works across the wraps of both.
+// The times that a caller gives (Arrive, RunTimers, NextSegment, Sent, Release, OpenActive) never go back: each one is at or after every time
+// given before it, and the connection stores the times it is given. Ticks compares an elapsed time as an unsigned difference, so an earlier
+// time given after a later stored one would read as an elapsed time of almost 2^32 ms and end a live connection at once.
 // The send ring holds the bytes from the first unacknowledged one on. SYN and FIN take a place in the sequence and none in the ring: the
 // ring starts at SND.UNA once the SYN is acknowledged, and at SND.UNA + 1 before that, and the FIN sits just after the last byte of the ring.
 // Whether the SYN and the FIN were sent or acknowledged is kept in flags, never by a comparison with ISS.

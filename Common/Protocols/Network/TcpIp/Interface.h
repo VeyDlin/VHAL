@@ -241,10 +241,15 @@ public:
 
 
 	// Takes every waiting frame, then runs the timers of the ARP resolutions, then, with Tcp(), the timers and the output of each connection. Never
-	// blocks.
+	// blocks. With Tcp() the clock is read again after the frames: a connection stores the time of each arrival it takes, and the timers after
+	// them must not be given an earlier time, or a stored time that lies after it would make an elapsed time wrap.
 	void Poll() {
 		uint32 now = clockFunction();
 		ReceiveFrames(now);
+		if constexpr (tcpEnabled) {
+			now = clockFunction();
+		}
+
 		RunTimers(now);
 		if constexpr (tcpEnabled) {
 			RunTcpOutput(now);
