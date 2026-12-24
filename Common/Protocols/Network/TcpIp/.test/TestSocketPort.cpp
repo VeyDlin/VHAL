@@ -159,6 +159,66 @@ struct Rig {
 };
 
 
+// A runner for the peer that takes a little from time to time, as a slow reader does: while the port waits, the peer advertises a window of 1072
+// bytes (two full segments of 536, so the sender does not hold back for silly window avoidance) every 300 ms, and closes it again at once. It wraps the cooperative runner, so the stack is polled as usual.
+class DrippingRunner {
+public:
+	using StackType = PortStack;
+
+
+private:
+	CooperativeRunner<PortStack> inner;
+	ScriptedPeerLink& peer;
+	uint32 lastDripMs;
+
+
+public:
+	DrippingRunner(PortStack& stack, ScriptedPeerLink& link) : inner(stack), peer(link), lastDripMs(tickingNowMs) {
+	}
+
+
+	template <typename Function>
+	auto Call(Function function) {
+		return inner.Call(function);
+	}
+
+
+	template <typename Condition>
+	bool Wait(uint32 timeoutMs, Condition condition) {
+		return inner.Wait(timeoutMs, [this, &condition](PortStack& stack) -> bool {
+			Drip();
+			return condition(stack);
+		});
+	}
+
+
+private:
+	void Drip() {
+		if (tickingNowMs - lastDripMs < 300U) {
+			return;
+		}
+
+		lastDripMs = tickingNowMs;
+		peer.SetWindow(1072U);
+		peer.Reply(tcpAck, {});
+		peer.SetWindow(0U);
+	}
+};
+
+
+struct DripRig {
+	ScriptedPeerLink link{ macA };
+	PortStack stack{ link };
+	DrippingRunner runner{ stack, link };
+	SocketPort<DrippingRunner> port{ runner };
+
+
+	DripRig() {
+		VHAL_CHECK_EQ(stack.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	}
+};
+
+
 // The peer advertises a zero window, and the stack takes it in at one poll: from then on it sends nothing until the window opens.
 void AdvertiseZeroWindow(Rig& rig) {
 	rig.link.SetWindow(0U);
@@ -489,6 +549,25 @@ static void WriteLargerThanTheRingCompletesWithASlowReader() {
 }
 
 
+// The deadline of one Write is the I/O timeout from its start. The peer takes 1072 bytes every 300 ms, so the ring takes bytes all the time, and
+// the write must still end at its timeout, not run on as long as the peer keeps taking bytes. The 16 KB take about 4 s, far above the 1 s timeout.
+static void WriteDeadlineDoesNotRestartWhenThePeerTakesALittle() {
+	ResetPeerState();
+	DripRig rig;
+	rig.link.SetTcpRule(CaptureAndAcknowledge);
+	VHAL_CHECK_EQ(rig.port.SetParameters(ParametersWithTimeout(5000U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.port.Open("192.168.1.1", 80U), ResultStatus::ok);
+	rig.link.SetWindow(0U);
+	rig.port.SetIoTimeout(1000U);
+
+	std::array<uint8, 16384> data{};
+	uint32 start = tickingNowMs;
+	VHAL_CHECK_EQ(rig.port.WriteByteArray(data.data(), 16384U), ResultStatus::timeout);
+	VHAL_CHECK(tickingNowMs - start >= 1000U);
+	VHAL_CHECK(tickingNowMs - start < 2000U);
+}
+
+
 // A peer that never opens its window: the write fills the ring and then times out at the I/O timeout, on the stack's clock.
 static void WriteToAPeerThatDoesNotReadTimesOut() {
 	ResetPeerState();
@@ -736,6 +815,7 @@ int main() {
 	WriteSendsEveryByteInOrder();
 	WriteLargerThanTheRingCompletesWithASlowReader();
 	WriteToAPeerThatDoesNotReadTimesOut();
+	WriteDeadlineDoesNotRestartWhenThePeerTakesALittle();
 	WriteAfterAResetIsWriteError();
 	ReadReturnsThePeersBytesThenConnectionClosed();
 	ReadTimesOutWhenNothingArrives();
