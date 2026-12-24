@@ -69,6 +69,9 @@
 //   flight, codes 0, 1 and 5 are soft errors (networkIsUnreachable), codes 2 and 3 refuse the opening (connectionRefused) and are soft errors
 //   otherwise, and code 4 lowers the segment size to the next-hop MTU less 40 (RFC 1191). A next-hop MTU below 68, and every other code, is ignored.
 // - Without Tcp() a TCP segment is counted in framesUnsupported, and the interface has none of the TCP storage (the table is empty).
+// - Memory (TcpBuffersFromAllocator() only). The rings of the connections and of the listeners' connections come from the IPinnedAllocator that
+//   SetTcpAllocator() gives. A claim takes two blocks, and the blocks of a free slot go back after each frame of Poll() and in each call that can
+//   free a slot (ReturnFreeTcpBlocks). A claim gives back the blocks that its free slot still holds before it takes new ones.
 // - Listeners (TcpListeners() only). ListenTcp takes a port with no address needed. A SYN for no connection to the port of a listener, and to our
 //   own address, opens a passive connection (OpenFromSyn): the slot belongs to the listener, with no handle, until AcceptTcp hands it out. The
 //   backlog of the listener bounds its connections that nobody accepted, half open or established. A SYN with no room, or from a peer that
@@ -730,7 +733,9 @@ public:
 
 	// Opens a listener on port (RFC 9293 section 3.10.1, the passive OPEN). Port 0 takes a free ephemeral port. The settings are checked first: invalidParameter
 	// for a backlog of 0, a handshake time-out of 0 or above MaximumTcpIntervalMs, and a keep-alive above it. Then addressAlreadyInUse when a listener
-	// holds the port, and busy when every listener is open. A listener needs no address, and it stays through an address change.
+	// holds the port, and busy when every listener is open. A listener needs no address, and it stays through an address change. The ring sizes of the
+	// settings are refused as in ConnectTcp (notSupported without TcpBuffersFromAllocator, invalidParameter out of range), and without an allocator
+	// with TcpBuffersFromAllocator the listener is notReady.
 	Result<TcpListener> ListenTcp(uint16 port, const TcpListenerSettings& listenerSettings = {}) requires (tcpListenersEnabled) {
 		if (listenerSettings.backlog == 0U || listenerSettings.handshakeTimeoutMs == 0U || listenerSettings.handshakeTimeoutMs > MaximumTcpIntervalMs ||
 			listenerSettings.keepAliveMs > MaximumTcpIntervalMs) {

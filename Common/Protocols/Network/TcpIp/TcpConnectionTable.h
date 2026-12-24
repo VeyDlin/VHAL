@@ -294,7 +294,7 @@ public:
 
 
 	// Gives back the blocks of every slot that is free and still holds them. The interface calls it in each call in which a slot can become free: in
-	// Poll (the timers and the arrivals of every slot), in CloseTcp and AbortTcp (which release a handle), in CloseTcpListener and in an address change.
+	// Poll (the timers of every slot, and after each arrival, since one Poll can free a slot and claim it again), in CloseTcp and AbortTcp (which release a handle), in CloseTcpListener and in an address change.
 	// A slot whose handle is held is not free, so its blocks stay until the handle goes, and the bytes of a failed connection stay readable meanwhile.
 	void ReturnFreeBlocks() requires (FromAllocator) {
 		for (std::size_t index = 0U; index < Connections; index++) {
