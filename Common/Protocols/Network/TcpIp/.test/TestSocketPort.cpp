@@ -557,6 +557,48 @@ static void ReadWithZeroIoTimeoutDoesNotWait() {
 }
 
 
+// A read with an I/O timeout of 0 polls the stack once, so a segment that has come is taken; with nothing come, it returns timeout.
+static void ReadWithZeroIoTimeoutPollsOnceAndTakesWhatArrived() {
+	ResetPeerState();
+	Rig rig;
+	rig.link.SetTcpRule(AnswerSynWithSynAck);
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(5000U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::ok);
+
+	std::array<uint8, 3> abc = { 'a', 'b', 'c' };
+	rig.link.Reply(tcpAck | tcpPsh, std::span<const uint8>(abc));
+	rig.plain.SetIoTimeout(0U);
+
+	std::array<uint8, 8> buffer{};
+	Result<uint32> first = rig.plain.ReadByteArray(buffer.data(), 8U);
+	VHAL_CHECK(first.IsOk());
+	VHAL_CHECK_EQ(first.Value(), 3U);
+	VHAL_CHECK_EQ(buffer[0], static_cast<uint8>('a'));
+	VHAL_CHECK_EQ(rig.plain.ReadByteArray(buffer.data(), 8U).Error(), ResultStatus::timeout);
+}
+
+
+// A write that finds no room polls once before it may say timeout, also when its deadline has passed already. The ring is full, and the peer's
+// window update is in the link's queue, not yet taken: the write takes it in its one poll and completes.
+static void WriteWithoutRoomPollsOnceBeforeItTimesOut() {
+	ResetPeerState();
+	Rig rig;
+	rig.link.SetTcpRule(CaptureAndAcknowledge);
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(5000U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::ok);
+	AdvertiseZeroWindow(rig);
+
+	std::array<uint8, 2048> fill{};
+	VHAL_CHECK_EQ(rig.plain.WriteByteArray(fill.data(), 2048U), ResultStatus::ok);
+	rig.link.SetWindow(65535U);
+	rig.link.Reply(tcpAck, {});
+	rig.plain.SetIoTimeout(1U);
+
+	std::array<uint8, 2048> more{};
+	VHAL_CHECK_EQ(rig.plain.WriteByteArray(more.data(), 2048U), ResultStatus::ok);
+}
+
+
 // The bytes that came before a reset are delivered first, and the next read reports readError.
 static void ReadDeliversBytesBeforeAResetAndThenReadError() {
 	ResetPeerState();
@@ -675,6 +717,8 @@ int main() {
 	ReadTimesOutWhenNothingArrives();
 	ReadWithZeroIoTimeoutDoesNotWait();
 	ReadDeliversBytesBeforeAResetAndThenReadError();
+	ReadWithZeroIoTimeoutPollsOnceAndTakesWhatArrived();
+	WriteWithoutRoomPollsOnceBeforeItTimesOut();
 	DataCallsFollowTheContractAroundOpenAndClose();
 	CloseSendsTheRingWhileTheLoopPolls();
 	DeinitializationClosesTheConnection();

@@ -214,12 +214,8 @@ public:
 				return ResultStatus::writeError;
 			}
 
-			uint32 remaining = RemainingMs(start, limit);
-			if (remaining == 0U) {
-				return ResultStatus::timeout;
-			}
-
-			bool room = runner.Wait(remaining, [socket](StackType& stack) -> bool {
+			// A call with no room polls once before it can say timeout, also when the deadline has passed (a zero budget is one poll).
+			bool room = runner.Wait(RemainingMs(start, limit), [socket](StackType& stack) -> bool {
 				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().writable > 0U;
 			});
@@ -263,11 +259,8 @@ public:
 				return ResultStatus::readError;
 			}
 
-			uint32 remaining = RemainingMs(start, ioTimeout);
-			if (ioTimeout == 0U || remaining == 0U) {
-				return ResultStatus::timeout;
-			}
-
+			// A zero budget is one poll and one question, so a read that has nothing still takes what has come.
+			uint32 remaining = (ioTimeout == 0U) ? 0U : RemainingMs(start, ioTimeout);
 			bool ready = runner.Wait(remaining, [socket](StackType& stack) -> bool {
 				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().readable > 0U || status.Value().peerClosed;
