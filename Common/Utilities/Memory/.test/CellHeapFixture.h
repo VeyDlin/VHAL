@@ -1,10 +1,12 @@
 #pragma once
 
-// The manager and the policies that the ManagedHeap host tests share. CellManager is a manager over 32 cells of 32 bytes in a static
-// buffer. A block is a run of whole cells, and every block starts at a cell, so it is aligned to 32. The lock and the out-of-memory
-// policy record what they see, and each test starts from zero counts with ResetTracking().
+// The manager and the policies that the ManagedHeap host tests share. RecordingCellManager wraps CellHeapManager<>, a manager over 32
+// cells of 32 bytes, and records the calls of the heap: how many, with which sizes and alignments, and whether the lock was held. A
+// test can make it refuse every request. The lock and the out-of-memory policy record what they see, and each test starts from zero
+// counts with ResetTracking().
 
 #include <Utilities/Memory/ManagedHeap.h>
+#include "CellHeapManager.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -61,13 +63,9 @@ struct CountingOom {
 };
 
 
-// Cells of the static buffer. The constructor frees every cell, so a manager built for a test starts with the buffer empty. The
-// counts are of this manager object; the cells are shared by every object of the class, so one manager is used at a time.
-class CellManager {
+// A CellHeapManager<> that counts its calls. Each object has its own cells, so a test starts with every cell free.
+class RecordingCellManager {
 public:
-	static constexpr std::size_t CellCount = 32;
-	static constexpr std::size_t CellSize = 32;
-
 	std::size_t takeCount = 0;
 	std::size_t giveCount = 0;
 	std::size_t lastTakeSize = 0;
@@ -76,46 +74,25 @@ public:
 	void* lastGiveData = nullptr;
 	std::size_t callsWithLock = 0;
 	std::size_t callsWithoutLock = 0;
-	std::size_t foreignGives = 0;
 	bool refuse = false;
 
 
 private:
-	alignas(CellSize) static inline std::uint8_t buffer[CellCount * CellSize] = {};
-	static inline bool used[CellCount] = {};
+	CellHeapManager<> cells;
 
 
 public:
-	CellManager() {
-		for (std::size_t cell = 0; cell < CellCount; cell++) {
-			used[cell] = false;
-		}
-	}
-
-
 	void* Take(std::size_t size, std::size_t alignment) {
 		takeCount++;
 		lastTakeSize = size;
 		lastTakeAlignment = alignment;
 		RecordLock();
 
-		if (refuse || size > CellCount * CellSize || alignment > CellSize) {
+		if (refuse) {
 			return nullptr;
 		}
 
-		std::size_t cells = (size + CellSize - 1) / CellSize;
-		std::size_t run = 0;
-		for (std::size_t cell = 0; cell < CellCount; cell++) {
-			run = used[cell] ? 0 : run + 1;
-			if (run == cells) {
-				std::size_t first = cell + 1 - cells;
-				for (std::size_t mark = first; mark <= cell; mark++) {
-					used[mark] = true;
-				}
-				return buffer + first * CellSize;
-			}
-		}
-		return nullptr;
+		return cells.Take(size, alignment);
 	}
 
 
@@ -125,27 +102,12 @@ public:
 		lastGiveData = data;
 		RecordLock();
 
-		if (!Owns(data)) {
-			foreignGives++;
-			return;
-		}
-
-		std::size_t first = static_cast<std::size_t>(static_cast<std::uint8_t*>(data) - buffer) / CellSize;
-		std::size_t cells = (size + CellSize - 1) / CellSize;
-		for (std::size_t mark = first; mark < first + cells; mark++) {
-			used[mark] = false;
-		}
+		cells.Give(data, size);
 	}
 
 
-	static std::size_t BusyCells() {
-		std::size_t busy = 0;
-		for (std::size_t cell = 0; cell < CellCount; cell++) {
-			if (used[cell]) {
-				busy++;
-			}
-		}
-		return busy;
+	std::size_t BusyCells() const {
+		return cells.BusyCells();
 	}
 
 
@@ -157,18 +119,11 @@ private:
 			callsWithoutLock++;
 		}
 	}
-
-
-	static bool Owns(const void* data) {
-		std::uintptr_t start = reinterpret_cast<std::uintptr_t>(buffer);
-		std::uintptr_t address = reinterpret_cast<std::uintptr_t>(data);
-		return address >= start && address - start < sizeof(buffer);
-	}
 };
 
 
-using TestHeap = Memory::ManagedHeap<CellManager, 16, TrackingLock, CountingOom>;
-using SmallHeap = Memory::ManagedHeap<CellManager, 2, TrackingLock, CountingOom>;
+using TestHeap = Memory::ManagedHeap<RecordingCellManager, 16, TrackingLock, CountingOom>;
+using SmallHeap = Memory::ManagedHeap<RecordingCellManager, 2, TrackingLock, CountingOom>;
 
 
 inline void ResetTracking() {

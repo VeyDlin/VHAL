@@ -16,7 +16,7 @@
 #include <string_view>
 
 
-// Host tests of ManagedHeap over the CellManager of CellHeapFixture.h. The RingBuffer test is in ManagedHeapRing.cpp.
+// Host tests of ManagedHeap over the RecordingCellManager of CellHeapFixture.h. The RingBuffer test is in ManagedHeapRing.cpp.
 
 
 // The buffer of the Memory::Heap that a test gives a handle to, so that a handle of another allocator is in the test.
@@ -26,7 +26,7 @@ alignas(8) static inline std::uint8_t plainBuffer[1024] = {};
 // A String and a growing Vector over FromHeap<> hold their values, and their blocks are back in the manager when they are destroyed.
 void StringAndVectorOverFromHeapHoldValuesAndReturnBlocks() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	{
@@ -36,7 +36,7 @@ void StringAndVectorOverFromHeapHoldValuesAndReturnBlocks() {
 		VHAL_CHECK_EQ(heap.UsedBlocks(), 1);
 	}
 	VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
-	VHAL_CHECK_EQ(CellManager::BusyCells(), 0);
+	VHAL_CHECK_EQ(cells.BusyCells(), 0);
 
 	{
 		Memory::Vector<int, 2, Memory::FromHeap<>> values(&heap);
@@ -50,7 +50,7 @@ void StringAndVectorOverFromHeapHoldValuesAndReturnBlocks() {
 		VHAL_CHECK_EQ(heap.UsedBlocks(), 1);
 	}
 	VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
-	VHAL_CHECK_EQ(CellManager::BusyCells(), 0);
+	VHAL_CHECK_EQ(cells.BusyCells(), 0);
 	VHAL_CHECK_EQ(TrackingLock::nestedCount, 0);
 }
 
@@ -58,7 +58,7 @@ void StringAndVectorOverFromHeapHoldValuesAndReturnBlocks() {
 // The same over the heap type itself: a Vector and a SharedPtr name TestHeap as their allocator.
 void VectorAndSharedPtrOverTheHeapTypeHoldValues() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	{
@@ -80,14 +80,14 @@ void VectorAndSharedPtrOverTheHeapTypeHoldValues() {
 		VHAL_CHECK_EQ(heap.UsedBlocks(), 1);
 	}
 	VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
-	VHAL_CHECK_EQ(CellManager::BusyCells(), 0);
+	VHAL_CHECK_EQ(cells.BusyCells(), 0);
 }
 
 
 // A full table refuses a request before the manager is asked, runs the out-of-memory policy once and outside the lock.
 void FullTableRefusesWithoutAskingTheManager() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	SmallHeap heap(cells);
 
 	Memory::Handle first = heap.Allocate(8);
@@ -118,7 +118,7 @@ void FullTableRefusesWithoutAskingTheManager() {
 // A refusing manager refuses Allocate, Reallocate and AllocatePinned, asks it each time, and leaves a valid block valid.
 void RefusingManagerRefusesEveryPath() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	Memory::Handle kept = heap.Allocate(8);
@@ -158,7 +158,7 @@ void RefusingManagerRefusesEveryPath() {
 // same size to Give as Take got, also after a Reallocate.
 void ZeroSizeAndGiveSizesMatchTake() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	Memory::Handle empty = heap.Allocate(0);
@@ -203,7 +203,7 @@ void ZeroSizeAndGiveSizesMatchTake() {
 // Every case of Reallocate: smaller, equal, larger, refused, empty handle, stale handle and a handle of a Memory::Heap.
 void ReallocateCoversEveryCase() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	{
@@ -305,8 +305,33 @@ void ReallocateCoversEveryCase() {
 		heap.Deallocate(moved);
 		plain.Deallocate(foreign);
 	}
+
+	{
+		Memory::Heap<> plainHeap(plainBuffer, sizeof(plainBuffer));
+		Memory::Handle foreign = plainHeap.Allocate(64);
+		VHAL_CHECK(foreign.IsValid());
+		void* foreignData = foreign.Data();
+		std::size_t takesBefore = cells.takeCount;
+		std::size_t givesBefore = cells.giveCount;
+		std::size_t plainUsedBefore = plainHeap.UsedBytes();
+
+		Memory::Handle plainSame = plainHeap.Reallocate(foreign, 16);
+		VHAL_CHECK(plainSame.Data() == foreignData);
+
+		Memory::Handle same = heap.Reallocate(foreign, 16);
+		VHAL_CHECK(same.IsValid());
+		VHAL_CHECK(same.Data() == foreignData);
+		VHAL_CHECK_EQ(same.Size(), 64);
+		VHAL_CHECK(foreign.IsValid());
+		VHAL_CHECK(foreign.Data() == foreignData);
+		VHAL_CHECK_EQ(cells.takeCount, takesBefore);
+		VHAL_CHECK_EQ(cells.giveCount, givesBefore);
+		VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
+		VHAL_CHECK_EQ(plainHeap.UsedBytes(), plainUsedBefore);
+		plainHeap.Deallocate(foreign);
+	}
 	VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
-	VHAL_CHECK_EQ(CellManager::BusyCells(), 0);
+	VHAL_CHECK_EQ(cells.BusyCells(), 0);
 	VHAL_CHECK_EQ(TrackingLock::nestedCount, 0);
 }
 
@@ -315,7 +340,7 @@ void ReallocateCoversEveryCase() {
 // entry is used again, and a handle of a Memory::Heap stays valid.
 void DeallocateCoversEveryCase() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	Memory::Handle block = heap.Allocate(32);
@@ -352,7 +377,7 @@ void DeallocateCoversEveryCase() {
 
 	heap.Deallocate(reused);
 	VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
-	VHAL_CHECK_EQ(CellManager::BusyCells(), 0);
+	VHAL_CHECK_EQ(cells.BusyCells(), 0);
 }
 
 
@@ -360,7 +385,7 @@ void DeallocateCoversEveryCase() {
 // manager and the out-of-memory policy are reached.
 void PinnedBlocksAlignAndRefuseBadAlignments() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	void* block = heap.AllocatePinned(40, 16);
@@ -379,14 +404,14 @@ void PinnedBlocksAlignAndRefuseBadAlignments() {
 
 	heap.ReleasePinned(block);
 	VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
-	VHAL_CHECK_EQ(CellManager::BusyCells(), 0);
+	VHAL_CHECK_EQ(cells.BusyCells(), 0);
 }
 
 
 // ReleasePinned ignores nullptr, a pointer inside a block, a foreign pointer, a handle block and a second release.
 void ReleasePinnedIgnoresEverythingButItsBlock() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	void* block = heap.AllocatePinned(32, 8);
@@ -420,7 +445,7 @@ void ReleasePinnedIgnoresEverythingButItsBlock() {
 // A pinned block takes an entry: with two entries, two pinned blocks leave no entry for a handle.
 void PinnedBlockTakesAnEntry() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	SmallHeap heap(cells);
 
 	void* first = heap.AllocatePinned(8, 8);
@@ -440,10 +465,52 @@ void PinnedBlockTakesAnEntry() {
 }
 
 
+// A handle whose entry is used again for a pinned block is not valid. Deallocate and Reallocate with that handle leave the pinned block
+// alone: no block is given, and the pinned block is still there to be released.
+void StaleHandleDoesNotReachPinnedBlock() {
+	ResetTracking();
+	RecordingCellManager cells;
+	TestHeap heap(cells);
+
+	Memory::Handle block = heap.Allocate(16);
+	Memory::Handle stale = block;
+	heap.Deallocate(block);
+
+	void* pinned = heap.AllocatePinned(16, 8);
+	VHAL_CHECK(pinned != nullptr);
+	std::memset(pinned, 0x3C, 16);
+	std::size_t takesBefore = cells.takeCount;
+	std::size_t givesBefore = cells.giveCount;
+
+	VHAL_CHECK(!stale.IsValid());
+	VHAL_CHECK(stale.Data() == nullptr);
+	heap.Deallocate(stale);
+	VHAL_CHECK_EQ(cells.giveCount, givesBefore);
+
+	Memory::Handle moved = heap.Reallocate(stale, 64);
+	VHAL_CHECK(moved.IsValid());
+	VHAL_CHECK(moved.Data() != pinned);
+	VHAL_CHECK_EQ(cells.takeCount - takesBefore, 1);
+	VHAL_CHECK_EQ(cells.giveCount, givesBefore);
+	VHAL_CHECK_EQ(heap.UsedBlocks(), 2);
+
+	const std::uint8_t* bytes = static_cast<const std::uint8_t*>(pinned);
+	VHAL_CHECK_EQ(bytes[0], 0x3C);
+	VHAL_CHECK_EQ(bytes[15], 0x3C);
+
+	heap.ReleasePinned(pinned);
+	VHAL_CHECK_EQ(cells.giveCount, givesBefore + 1);
+	heap.Deallocate(moved);
+	VHAL_CHECK_EQ(heap.UsedBlocks(), 0);
+	VHAL_CHECK_EQ(cells.BusyCells(), 0);
+	VHAL_CHECK_EQ(TrackingLock::nestedCount, 0);
+}
+
+
 // The pinned view of the heap: PinnedAllocatorOf gives the same behaviour through the interface's type.
 void PinnedAllocatorOfServesManagedHeap() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 	Memory::PinnedAllocatorOf<TestHeap> pinned(heap);
 	Memory::IPinnedAllocator& view = pinned;
@@ -460,7 +527,7 @@ void PinnedAllocatorOfServesManagedHeap() {
 // Every call that changes the heap takes the lock once, nothing is nested, and each manager call and notification sees the lock held.
 void LockIsBalancedAndHeldInEveryManagerCall() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 
 	Memory::Handle block = heap.Allocate(40);
@@ -486,7 +553,7 @@ void LockIsBalancedAndHeldInEveryManagerCall() {
 // pointer is null, so IsConstructed is false.
 void IsConstructedTellsAHeapFromItsZeroBytes() {
 	ResetTracking();
-	CellManager cells;
+	RecordingCellManager cells;
 	TestHeap heap(cells);
 	VHAL_CHECK(heap.IsConstructed());
 
@@ -508,6 +575,7 @@ int main() {
 	PinnedBlocksAlignAndRefuseBadAlignments();
 	ReleasePinnedIgnoresEverythingButItsBlock();
 	PinnedBlockTakesAnEntry();
+	StaleHandleDoesNotReachPinnedBlock();
 	PinnedAllocatorOfServesManagedHeap();
 	LockIsBalancedAndHeldInEveryManagerCall();
 	IsConstructedTellsAHeapFromItsZeroBytes();

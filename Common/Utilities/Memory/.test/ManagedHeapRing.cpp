@@ -10,7 +10,7 @@
 
 
 // The heap of the ring. Its manager is constructed before it, in the same translation unit.
-static CellManager ringCells;
+static RecordingCellManager ringCells;
 static TestHeap ringHeap(ringCells);
 using PinnedRing = RingBuffer<int, 4, Memory::PinnedFromHeap<ringHeap>, RingAccess::callerLocked>;
 
@@ -39,7 +39,7 @@ void RingBufferOverPinnedFromManagedHeap() {
 	}
 
 	VHAL_CHECK_EQ(ringHeap.UsedBlocks(), 0);
-	VHAL_CHECK_EQ(CellManager::BusyCells(), 0);
+	VHAL_CHECK_EQ(ringCells.BusyCells(), 0);
 	VHAL_CHECK_EQ(TrackingLock::nestedCount, 0);
 }
 

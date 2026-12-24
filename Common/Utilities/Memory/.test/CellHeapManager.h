@@ -94,6 +94,18 @@ public:
 	}
 
 
+	// The number of cells in use.
+	std::size_t BusyCells() const {
+		std::size_t busy = 0U;
+		for (std::size_t cell = 0U; cell < cellCount; cell++) {
+			if ((freeCells & (std::uint32_t{1U} << cell)) == 0U) {
+				busy++;
+			}
+		}
+		return busy;
+	}
+
+
 private:
 	static std::size_t CellsFor(std::size_t size) {
 		if constexpr (Mistake == CellMistake::roundsSizeDown) {
