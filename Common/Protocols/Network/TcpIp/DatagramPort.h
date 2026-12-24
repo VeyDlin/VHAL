@@ -3,34 +3,44 @@
 // opens it, or reopens it on the new port, and Close shuts it. SendTo and ReceiveFrom map onto the native SendTo and ReceiveFrom, and the
 // adapter's contract statuses are kept: noInit before the first SetParameters, noConnection after Close, timeout when nothing arrives.
 //
-// The receive is cooperative, and it does not sleep. ReceiveFrom with a non-zero I/O timeout calls the interface's Poll(), tries the socket's
-// queue, and repeats until the timeout has passed on the interface's clock. This is the bare-metal model: the caller's loop is the only thing that
-// runs the stack, so Poll() must not run concurrently from another thread, and a Poll() that is not called does not receive. An RTOS model, which
-// waits between polls, is a later stage.
+// The port reaches the stack only through its runner (StackRunner.h), as SocketPort does: every call of the stack is a Call, and the receive
+// is a Wait. With CooperativeRunner the receive polls the interface itself, and it does not sleep: ReceiveFrom with a non-zero I/O timeout polls
+// the interface, tries the socket's queue, and repeats until the timeout has passed on the interface's clock. A runner with a thread of its own
+// sleeps between the polls, and the template takes the place of the cooperative one without a change here.
 //
-// The template takes the interface by reference, so the port holds no copy of the stack. The interface must have Udp(), and for JoinMulticast
+// Threads. One thread calls SetParameters, SetIoTimeout, GetLocalPort, JoinMulticast, LeaveMulticast and the destructor. ReceiveFrom and SendTo
+// may run in two threads at the same time: one receives while the other sends. Close() may come from any thread at any time: it ends a
+// ReceiveFrom that waits, which then returns noConnection, and a SendTo that follows it returns noConnection too. The socket is read only inside
+// a Call, so a call of the other thread never sees a half-closed socket. The port must not be destroyed while another thread is in one of its calls.
+//
+// The template takes the runner by reference, so the port holds no copy of the stack. The interface must have Udp(), and for JoinMulticast
 // and LeaveMulticast, MulticastGroups() too; without it those two calls return notSupported.
 #include <Adapter/DatagramAdapter.h>
 #include <Adapter/Utilities/NetworkTypes.h>
-#include <Protocols/Network/TcpIp/Interface.h>
+#include <Protocols/Network/TcpIp/StackRunner.h>
 #include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
-#include <Utilities/Time/Ticks.h>
 #include <cstddef>
 #include <span>
 
 
-template <typename InterfaceType>
+template <typename RunnerType>
 class DatagramPort : public DatagramAdapter {
+	static_assert(StackRunner<RunnerType>, "TcpIp: DatagramPort needs a runner with Call and Wait, such as CooperativeRunner");
+
+public:
+	using StackType = typename RunnerType::StackType;
+
+
 private:
-	InterfaceType& stack;
+	RunnerType& runner;
 	TcpIp::UdpSocket socket{};
 	bool socketOpen = false;
 
 
 public:
-	explicit DatagramPort(InterfaceType& given) : stack(given) {
+	explicit DatagramPort(RunnerType& given) : runner(given) {
 	}
 
 
@@ -63,108 +73,124 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if (!socketOpen) {
-			return ResultStatus::noConnection;
-		}
+		return runner.Call([this, to, data](StackType& stack) -> ResultStatus {
+			if (!socketOpen) {
+				return ResultStatus::noConnection;
+			}
 
-		return stack.SendTo(socket, to, data);
+			return stack.SendTo(socket, to, data);
+		});
 	}
 
 
-	// Receives one datagram into buffer. With an I/O timeout of 0 it polls once and returns timeout when nothing is queued. Otherwise it polls
-	// and checks the queue until the timeout has passed, on the interface's clock, and then it returns timeout.
+	// Receives one datagram into buffer. With an I/O timeout of 0 it polls once and returns timeout when nothing is queued. Otherwise it waits
+	// through the runner, and it returns timeout when the I/O timeout has passed on the interface's clock.
 	Result<Datagram> ReceiveFrom(std::span<uint8> buffer) override {
 		if (peripheryState != PeripheryState::initialized) {
 			return ResultStatus::noInit;
 		}
 
-		if (!socketOpen) {
-			return ResultStatus::noConnection;
-		}
+		Datagram datagram;
+		ResultStatus outcome = ResultStatus::timeout;
+		static_cast<void>(runner.Wait(ioTimeout, [this, buffer, &datagram, &outcome](StackType& stack) -> bool {
+			if (!socketOpen) {
+				outcome = ResultStatus::noConnection;
+				return true;
+			}
 
-		uint32 start = stack.Now();
-		for (;;) {
-			stack.Poll();
 			Result<TcpIp::UdpDatagram> received = stack.ReceiveFrom(socket, buffer);
 			if (received.IsOk()) {
-				Datagram result;
-				result.size = received.Value().size;
-				result.from = received.Value().from;
-				result.truncated = received.Value().truncated;
-				return result;
+				datagram.size = received.Value().size;
+				datagram.from = received.Value().from;
+				datagram.truncated = received.Value().truncated;
+				outcome = ResultStatus::ok;
+				return true;
 			}
 
-			if (received.Error() != ResultStatus::timeout) {
-				return received.Error();
-			}
+			outcome = received.Error();
+			return outcome != ResultStatus::timeout;
+		}));
 
-			if (ioTimeout == 0U || Ticks::Elapsed(stack.Now(), start, ioTimeout)) {
-				return ResultStatus::timeout;
-			}
+		if (outcome != ResultStatus::ok) {
+			return outcome;
 		}
+
+		return datagram;
 	}
 
 
 	ResultStatus JoinMulticast(Ipv4Address group) override {
-		if (!socketOpen) {
-			return ResultStatus::noConnection;
-		}
+		return runner.Call([this, group](StackType& stack) -> ResultStatus {
+			if (!socketOpen) {
+				return ResultStatus::noConnection;
+			}
 
-		if constexpr (InterfaceType::multicastEnabled) {
-			return stack.JoinMulticast(socket, group);
-		} else {
-			return ResultStatus::notSupported;
-		}
+			if constexpr (StackType::multicastEnabled) {
+				return stack.JoinMulticast(socket, group);
+			} else {
+				static_cast<void>(stack);
+				return ResultStatus::notSupported;
+			}
+		});
 	}
 
 
 	ResultStatus LeaveMulticast(Ipv4Address group) override {
-		if (!socketOpen) {
-			return ResultStatus::noConnection;
-		}
+		return runner.Call([this, group](StackType& stack) -> ResultStatus {
+			if (!socketOpen) {
+				return ResultStatus::noConnection;
+			}
 
-		if constexpr (InterfaceType::multicastEnabled) {
-			return stack.LeaveMulticast(socket, group);
-		} else {
-			return ResultStatus::notSupported;
-		}
+			if constexpr (StackType::multicastEnabled) {
+				return stack.LeaveMulticast(socket, group);
+			} else {
+				static_cast<void>(stack);
+				return ResultStatus::notSupported;
+			}
+		});
 	}
 
 
 	Result<uint16> GetLocalPort() override {
-		if (!socketOpen) {
-			return ResultStatus::noConnection;
-		}
+		return runner.Call([this](StackType& stack) -> Result<uint16> {
+			if (!socketOpen) {
+				return ResultStatus::noConnection;
+			}
 
-		return stack.LocalPortOf(socket);
+			return stack.LocalPortOf(socket);
+		});
 	}
 
 
 	// Closes the socket. Until the next SetParameters() the send and the receive return noConnection. Closing a closed socket is ok.
 	ResultStatus Close() override {
-		if (!socketOpen) {
-			return ResultStatus::ok;
-		}
+		return runner.Call([this](StackType& stack) -> ResultStatus {
+			if (!socketOpen) {
+				return ResultStatus::ok;
+			}
 
-		socketOpen = false;
-		return stack.CloseUdp(socket);
+			socketOpen = false;
+			return stack.CloseUdp(socket);
+		});
 	}
 
 
 protected:
 	// Binds the port of the parameters. An open socket is closed first, so SetParameters reopens it.
 	ResultStatus Initialization() override {
-		if (socketOpen) {
-			static_cast<void>(Close());
-		}
+		static_cast<void>(Close());
 
-		Result<TcpIp::UdpSocket> opened = stack.OpenUdp(parameters.localPort, parameters.broadcast);
-		if (opened.IsErr()) {
-			return opened.Error();
-		}
+		uint16 localPort = parameters.localPort;
+		bool broadcast = parameters.broadcast;
+		return runner.Call([this, localPort, broadcast](StackType& stack) -> ResultStatus {
+			Result<TcpIp::UdpSocket> opened = stack.OpenUdp(localPort, broadcast);
+			if (opened.IsErr()) {
+				return opened.Error();
+			}
 
-		socket = opened.Value();
-		socketOpen = true;
-		return ResultStatus::ok;
+			socket = opened.Value();
+			socketOpen = true;
+			return ResultStatus::ok;
+		});
 	}
 };
