@@ -471,6 +471,27 @@ void GapFillGivesTheAckOfTheOrderedDelivery() {
 }
 
 
+// The remembered FIN belongs to the life that remembered it. An abort ends the life and forgets its ranges and its FIN (ForgetWrittenAhead), so the
+// next connection in the same slot remembers its own FIN: when the gap fills, it takes the FIN and goes to CLOSE-WAIT.
+void ForgottenFinDoesNotStayForTheNextLife() {
+	TcpConnectionTest::BasicHarness<4U> harness(4096U);
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckFin, firstByte + 4U, ourDataStart, std::string_view()), reset));
+	harness.Take();
+	VHAL_CHECK(harness.connection.Abort(reset));
+
+	Establish(harness, peer);
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckFin, firstByte + 4U, ourDataStart, std::string_view()), reset));
+	harness.Take();
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte, ourDataStart, stream.substr(0U, 4U)), reset));
+	harness.Take();
+	VHAL_CHECK(harness.connection.State() == TcpState::closeWait);
+	VHAL_CHECK(harness.Read(64U) == "ABCD");
+}
+
+
 }
 
 
@@ -493,5 +514,6 @@ int main() {
 	GapFillGivesTheAckOfTheOrderedDelivery();
 	SegmentFillingPartOfASecondGapAcksAtOnce();
 	SegmentFillingAGapBeforeARememberedFinGetsItsAckAtOnce();
+	ForgottenFinDoesNotStayForTheNextLife();
 	return VhalCheck::Finish("TestTcpConnectionOutOfOrder");
 }

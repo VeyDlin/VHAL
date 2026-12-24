@@ -209,8 +209,48 @@ static void WithoutTcpASegmentIsUnsupported() {
 }
 
 
+// The window of the SYN,ACK is the peer's send window (RFC 9293 section 3.10.7.3 sets SND.WND from SEG.WND): the first send after the handshake
+// carries no more than the 100 bytes that the peer offered, even though 300 are queued.
+static void SynAckWindowLimitsTheFirstSend() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOneWithoutTimeWait host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpSocket> opened = host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(opened.IsOk());
+	TcpIp::TcpSocket socket = opened.Value();
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	std::size_t syn = LastSentTcpIndex(link);
+	uint16 localPort = SentSourcePort(link, syn);
+	uint32 initialSequence = SentSequence(link, syn);
+
+	TcpIp::TcpSegment synAck = MakeSegment(peerPort, localPort, peerSequence, initialSequence + 1U, static_cast<uint8>(tcpSyn | tcpAck), 100U);
+	synAck.maximumSegmentSize = 1000U;
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, synAck, 0x0300U)));
+	host.Poll();
+
+	std::size_t before = link.SentCount();
+	std::array<uint8, 300U> bulk{};
+	VHAL_CHECK(host.SendTcp(socket, bulk).IsOk());
+	host.Poll();
+	std::size_t dataFrames = 0U;
+	for (std::size_t index = before; index < link.SentCount(); index++) {
+		if (!SentIsTcp(link, index) || ReadBe16(link.SentFrame(index), 16U) == 40U) {
+			continue;
+		}
+
+		VHAL_CHECK(ReadBe16(link.SentFrame(index), 16U) - 40U <= 100U);
+		dataFrames++;
+	}
+
+	VHAL_CHECK(dataFrames > 0U);
+}
+
+
 int main() {
 	LifeOfAConnectionByteForByte();
+	SynAckWindowLimitsTheFirstSend();
 	ClosedPortAnswersWithReset();
 	NoResetForBroadcastOrGroup();
 	UdpSendsWhileTcpWaits();

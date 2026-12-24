@@ -1,4 +1,5 @@
 #include "TcpInterfaceTestSupport.h"
+#include "TcpMemoryTestAccess.h"
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Protocols/Network/TcpIp/TcpSegment.h>
 #include <Protocols/Network/TcpIp/TcpSequence.h>
@@ -51,6 +52,19 @@ inline constexpr auto BuildTimeWaitShortLifetime() {
 }
 
 
+inline constexpr auto BuildTimeWaitMaximum() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U).TcpTimeWait(255U);
+}
+
+
+// Three connections and a table of two entries: the third close finds the table full.
+inline constexpr auto BuildTimeWaitTwoEntries() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(3U).TcpTimeWait(2U);
+}
+
+
+using TimeWaitMaximum = TcpIp::Interface<&BuildTimeWaitMaximum>;
+using TimeWaitTwoEntries = TcpIp::Interface<&BuildTimeWaitTwoEntries>;
 using TimeWaitOne = TcpIp::Interface<&BuildTimeWaitOne>;
 using TimeWaitTwoConnectionsOneEntry = TcpIp::Interface<&BuildTimeWaitTwoConnectionsOneEntry>;
 using TimeWaitServer = TcpIp::Interface<&BuildTimeWaitServer>;
@@ -412,6 +426,10 @@ static void ReopenedSynTakesTheClockNumberAfterOldSendNext() {
 	uint32 newIsn = SentSequence(link, reopened);
 	VHAL_CHECK(TcpIp::TcpSequence::Before(oldSendNext, newIsn));
 	VHAL_CHECK_EQ(newIsn, firstIsn + 1250000U);
+	// The reopened connection took over the entry, so the table keeps none for the four-tuple (RFC 9293 section 3.10.7.4, RFC 6191).
+	for (const TcpIp::TcpTimeWaitEntry& entry : TcpIp::TcpMemoryTestAccess::TimeWaitEntries(host)) {
+		VHAL_CHECK(!entry.used);
+	}
 }
 
 
@@ -674,6 +692,8 @@ static void CheckEntryAnswer(bool peerFinSeen, int32 seqOffset, uint16 length, S
 		VHAL_CHECK_EQ(link.SentCount(), before + 1U);
 		std::size_t answer = LastSentTcpIndex(link);
 		VHAL_CHECK_EQ(SentSequence(link, answer), sendNext);
+		// The answer goes to the peer's port, the remote end of the entry, whether it is an ACK or a RST (RFC 9293 section 3.10.7.4).
+		VHAL_CHECK_EQ(SentDestinationPort(link, answer), peerPort);
 		if (expected == Reply::reset) {
 			VHAL_CHECK_EQ(SentFlags(link, answer), tcpRst);
 		} else {
@@ -706,6 +726,9 @@ static void EntryAnswersInTheOrderOfTheChecks(bool peerFinSeen) {
 	CheckEntryAnswer(peerFinSeen, 0, 4, SentAck::right, false, Reply::none, true);
 	CheckEntryAnswer(peerFinSeen, 0, 0, SentAck::right, true, Reply::none, true);
 	CheckEntryAnswer(peerFinSeen, 0, 0, SentAck::old, true, Reply::none, true);
+	// A bare segment (no SYN, no FIN, no text) that is not acceptable gets no answer, so two stacks in TIME-WAIT cannot answer each other (RFC 9293
+	// section 3.10.7.4 with the rule of HandleTimeWait).
+	CheckEntryAnswer(peerFinSeen, -4, 0, SentAck::right, true, Reply::none, true);
 }
 
 
@@ -871,7 +894,123 @@ static void TwoEntriesOfOneConnectionDoNotAnswerEachOther() {
 }
 
 
+// The table of TcpTimeWait() has the 4 entries of the default: Tcp() alone builds it, and TcpTimeWait(255) is the largest that the builder takes.
+static void TimeWaitTableSizes() {
+	SimulatedLink defaultLink(macA);
+	TcpInterfaceOne defaultHost(defaultLink);
+	VHAL_CHECK_EQ(TcpIp::TcpMemoryTestAccess::TimeWaitEntries(defaultHost).size(), 4U);
+
+	SimulatedLink maximumLink(macA);
+	TimeWaitMaximum maximumHost(maximumLink);
+	VHAL_CHECK_EQ(TcpIp::TcpMemoryTestAccess::TimeWaitEntries(maximumHost).size(), 255U);
+}
+
+
+// True when a used entry of the table holds the local port, with any remote end.
+template <typename HostType>
+static bool EntryHoldsPort(const HostType& host, uint16 localPort) {
+	for (const TcpIp::TcpTimeWaitEntry& entry : TcpIp::TcpMemoryTestAccess::TimeWaitEntries(host)) {
+		if (entry.used && entry.localPort == localPort) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+
+// The first free entry takes a new one, and a full table gives up the entry with the longest age (TcpTimeWaitTable::Insert). Three connections
+// close at 1000, 2000 and 3000 ms into a table of two: the first two take the entries, and the third close replaces the older of them, the one
+// that closed at 1000 ms. The second entry must stay, and so must the first one until the third close.
+static void FullTableEvictsTheOldestOfTwoEntries() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TimeWaitTwoEntries host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 firstPort = 0U;
+	uint32 firstSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, peerEndpoint, timeWaitPeerIsn, firstPort, firstSequence, peerNext);
+
+	simulatedNowMs = 2000U;
+	uint16 secondPort = 0U;
+	uint32 secondSequence = 0U;
+	TcpIp::TcpSocket second = OpenKnownPeer(host, link, peerEndpoint, 30000U, secondPort, secondSequence);
+	VHAL_CHECK(second.IsValid());
+	VHAL_CHECK_EQ(host.CloseTcp(second), ResultStatus::ok);
+	VHAL_CHECK(Deliver(link, PeerAck(peerEndpoint, secondPort, 30001U, secondSequence + 2U)));
+	host.Poll();
+	VHAL_CHECK(EntryHoldsPort(host, firstPort));
+	VHAL_CHECK(EntryHoldsPort(host, secondPort));
+
+	simulatedNowMs = 3000U;
+	uint16 thirdPort = 0U;
+	uint32 thirdSequence = 0U;
+	TcpIp::TcpSocket third = OpenKnownPeer(host, link, peerEndpoint, 40000U, thirdPort, thirdSequence);
+	VHAL_CHECK(third.IsValid());
+	VHAL_CHECK_EQ(host.CloseTcp(third), ResultStatus::ok);
+	VHAL_CHECK(Deliver(link, PeerAck(peerEndpoint, thirdPort, 40001U, thirdSequence + 2U)));
+	host.Poll();
+	VHAL_CHECK(!EntryHoldsPort(host, firstPort));
+	VHAL_CHECK(EntryHoldsPort(host, secondPort));
+	VHAL_CHECK(EntryHoldsPort(host, thirdPort));
+}
+
+
+// RFC 9293 section 3.10.7.4 and RFC 5961 section 3: an entry whose window is closed (RCV.NXT at the edge) accepts only its exact RCV.NXT. The
+// window closes this way: we half-close, and the peer's 2047 bytes and its FIN fill the 2048-byte window, so RCV.NXT lies at the edge. The FIN
+// stops the window update, so the application's read does not open it. Released, the connection enters the table with the closed window. A RST
+// outside the window is then dropped, with no answer, and the RST at RCV.NXT removes the entry.
+static void ClosedWindowEntryAcceptsOnlyTheExactSequence() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TimeWaitOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, peerEndpoint, macB, timeWaitPeerIsn, 4096U, 1460U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	VHAL_CHECK_EQ(host.ShutdownTcp(socket), ResultStatus::ok);
+	VHAL_CHECK(Deliver(link, PeerAck(peerEndpoint, localPort, timeWaitPeerIsn + 1U, localSequence + 2U)));
+	host.Poll();
+
+	std::array<uint8, 1400U> firstText{};
+	firstText.fill(static_cast<uint8>('x'));
+	TcpIp::TcpSegment first = MakeSegment(peerPort, localPort, timeWaitPeerIsn + 1U, localSequence + 2U, tcpAck, 4096U);
+	first.data = std::span<const uint8>(firstText);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, first, 0x0500U)));
+	host.Poll();
+	std::array<uint8, 647U> lastText{};
+	lastText.fill(static_cast<uint8>('y'));
+	TcpIp::TcpSegment last = MakeSegment(peerPort, localPort, timeWaitPeerIsn + 1U + 1400U, localSequence + 2U, static_cast<uint8>(tcpAck | tcpFin), 4096U);
+	last.data = std::span<const uint8>(lastText);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, last, 0x0500U)));
+	host.Poll();
+	std::array<uint8, 2048U> buffer{};
+	Result<uint32> read = host.ReceiveTcp(socket, buffer);
+	VHAL_CHECK_EQ(read.Value(), 2047U);
+	host.Poll();
+	VHAL_CHECK_EQ(host.CloseTcp(socket), ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::addressAlreadyInUse);
+
+	uint32 nextExpected = timeWaitPeerIsn + 2049U;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, nextExpected + 1000U, localSequence + 2U, tcpRst, 4096U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::addressAlreadyInUse);
+
+	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, nextExpected, localSequence + 2U, tcpRst, 4096U)));
+	host.Poll();
+	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::ok);
+}
+
+
 int main() {
+	TimeWaitTableSizes();
+	FullTableEvictsTheOldestOfTwoEntries();
+	ClosedWindowEntryAcceptsOnlyTheExactSequence();
 	SlotIsFreeAtOnceAfterOurClose();
 	LastAckIsSentBeforeTheSlotMoves();
 	FinWait2ReleasedTakesThePeerFin();

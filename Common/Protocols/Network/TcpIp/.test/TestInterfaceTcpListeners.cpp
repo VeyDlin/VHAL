@@ -780,7 +780,232 @@ static void GroupSourceSynGetsNoAnswer() {
 }
 
 
+// The builder of the most listeners that the builder takes, and the builder with MulticastGroups(), whose frames to a multicast MAC address reach TCP.
+inline constexpr auto BuildListenersMaximum() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U).TcpListeners(16U);
+}
+
+
+inline constexpr auto BuildListenersWithGroups() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(2U).TcpListeners(1U).Udp(1U).MulticastGroups();
+}
+
+
+using ListenersMaximum = TcpIp::Interface<&BuildListenersMaximum>;
+using ListenersWithGroups = TcpIp::Interface<&BuildListenersWithGroups>;
+
+
+// RFC 9293 section 3.10.7.2 with the rule of HandleTcp: a segment that is not for us (here, a source port of 0, which ConnectTcp refuses as a
+// destination) is dropped in silence, so the SYN gets no SYN,ACK and no reset.
+static void SynFromPortZeroGetsNoAnswer() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ListenTcp(listenPort).IsOk());
+
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, SynFrom(Endpoint{ addressB, 0U }, 1000U, addressA, listenPort)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before);
+}
+
+
+// A SYN with the RST flag, or with the ACK flag, is not the open of a listener (RFC 9293 section 3.10.7.2). The SYN with RST gets no answer, and the
+// SYN,ACK gets the reset of RFC 9293 section 3.10.7.1 with SEQ = SEG.ACK.
+static void SynWithResetOrAckIsNotAnOpen() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ListenTcp(listenPort).IsOk());
+	LearnPeer(host, link, peerFirst, macB);
+
+	std::size_t before = link.SentCount();
+	TcpIp::TcpSegment synReset = MakeSegment(peerFirst.port, listenPort, 1000U, 0U, static_cast<uint8>(tcpSyn | tcpRst), 4000U);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, synReset, 0x0400U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before);
+
+	TcpIp::TcpSegment synAck = MakeSegment(peerFirst.port, listenPort, 1000U, 5000U, static_cast<uint8>(tcpSyn | tcpAck), 4000U);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, synAck, 0x0400U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::size_t reset = LastSentTcpIndex(link);
+	VHAL_CHECK_EQ(SentFlags(link, reset), tcpRst);
+	VHAL_CHECK_EQ(SentSequence(link, reset), 5000U);
+}
+
+
+// RFC 9293 section 3.10.7.2 and the rule of HandleTcp for a half-open connection: the handshake is not over, so the listener does not hand it out.
+// A retransmitted SYN, which reaches the connection in SYN-RECEIVED, does not make it accepted: only its ACK does.
+static void HalfOpenIsNotAcceptedUntilItsAck() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(listenPort);
+	VHAL_CHECK(listener.IsOk());
+	LearnPeer(host, link, peerFirst, macB);
+
+	VHAL_CHECK(Deliver(link, SynFrom(peerFirst, 1000U, addressA, listenPort)));
+	host.Poll();
+	VHAL_CHECK(Deliver(link, SynFrom(peerFirst, 1000U, addressA, listenPort)));
+	host.Poll();
+	VHAL_CHECK_EQ(ErrorOf(host.AcceptTcp(listener.Value())), ResultStatus::timeout);
+
+	EstablishPending(host, link, peerFirst, 1000U);
+	VHAL_CHECK(host.AcceptTcp(listener.Value()).IsOk());
+}
+
+
+// The ephemeral port of a listener comes from the counter of the search (TcpConnectionTable::ChooseListenerPort): a port that a busy slot holds
+// is skipped, even when no listener has it. The first listener takes the first candidate, so the next candidate is the next port: a connection
+// holds it, and the second listener must not take it.
+static void EphemeralListenerPortSkipsAConnectionPort() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpListener> first = host.ListenTcp(0U);
+	VHAL_CHECK(first.IsOk());
+	uint16 nextCandidate = static_cast<uint16>(host.LocalPortOf(first.Value()).Value() + 1U);
+	LearnPeer(host, link, peerFirst, macB);
+
+	TcpIp::TcpSocketSettings settings;
+	settings.localPort = nextCandidate;
+	VHAL_CHECK(host.ConnectTcp(peerFirst, settings).IsOk());
+	Result<TcpIp::TcpListener> second = host.ListenTcp(0U);
+	VHAL_CHECK(second.IsOk());
+	VHAL_CHECK(host.LocalPortOf(second.Value()).Value() != nextCandidate);
+}
+
+
+// connectionsOpened counts the passive opens of the listeners as well as the active ones (TcpSocket.h). A SYN that finds no room is counted in
+// connectionsDropped only, so the third SYN of a backlog of two adds to the drops and not to the opens.
+static void PassiveOpensAreCountedAsOpened() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(listenPort);
+	VHAL_CHECK(listener.IsOk());
+	LearnPeer(host, link, peerFirst, macB);
+
+	VHAL_CHECK(Deliver(link, SynFrom(peerFirst, 1000U, addressA, listenPort)));
+	VHAL_CHECK(Deliver(link, SynFrom(peerSecond, 2000U, addressA, listenPort)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetTcpStatistics().connectionsOpened, 2U);
+
+	VHAL_CHECK(Deliver(link, SynFrom(peerThird, 3000U, addressA, listenPort)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetTcpStatistics().connectionsOpened, 2U);
+	VHAL_CHECK_EQ(host.GetTcpStatistics().connectionsDropped, 1U);
+}
+
+
+// The listener's noDelay is the connection's (RFC 9293 section 3.7.4 is the Nagle rule, which the connection keeps unless noDelay is set): with it,
+// the second small write goes out while the first is not acknowledged.
+static void PassiveNoDelayIsKept() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOneListener host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpListenerSettings settings;
+	settings.noDelay = true;
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(listenPort, settings);
+	VHAL_CHECK(listener.IsOk());
+	LearnPeer(host, link, peerFirst, macB);
+
+	VHAL_CHECK(Deliver(link, SynFrom(peerFirst, 1000U, addressA, listenPort)));
+	host.Poll();
+	std::size_t synAck = LastSentTcpIndex(link);
+	VHAL_CHECK(Deliver(link, AckOf(peerFirst, listenPort, 1001U, SentSequence(link, synAck), addressA)));
+	host.Poll();
+	Result<TcpIp::TcpSocket> accepted = host.AcceptTcp(listener.Value());
+	VHAL_CHECK(accepted.IsOk());
+
+	std::array<uint8, 1U> first{ 'a' };
+	std::array<uint8, 1U> second{ 'b' };
+	VHAL_CHECK(host.SendTcp(accepted.Value(), first).IsOk());
+	host.Poll();
+	std::size_t sent = CountSentTcp(link);
+	VHAL_CHECK(host.SendTcp(accepted.Value(), second).IsOk());
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), sent + 1U);
+}
+
+
+// RFC 1122 section 4.2.3.6: an idle connection with keep-alive sends an empty segment with SEG.SEQ = SND.NXT - 1 once keepAliveMs has passed since
+// the last arrival. A passive connection keeps the listener's keep-alive.
+static void PassiveKeepAliveProbesAnIdleConnection() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOneListener host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpListenerSettings settings;
+	settings.keepAliveMs = 5000U;
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(listenPort, settings);
+	VHAL_CHECK(listener.IsOk());
+	LearnPeer(host, link, peerFirst, macB);
+
+	VHAL_CHECK(Deliver(link, SynFrom(peerFirst, 1000U, addressA, listenPort)));
+	host.Poll();
+	std::size_t synAck = LastSentTcpIndex(link);
+	VHAL_CHECK(Deliver(link, AckOf(peerFirst, listenPort, 1001U, SentSequence(link, synAck), addressA)));
+	host.Poll();
+
+	simulatedNowMs = 6001U;
+	std::size_t before = CountSentTcp(link);
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), before + 1U);
+	std::size_t probe = LastSentTcpIndex(link);
+	VHAL_CHECK_EQ(SentFlags(link, probe), tcpAck);
+	VHAL_CHECK_EQ(SentSequence(link, probe), SentSequence(link, synAck));
+}
+
+
+// A frame to a multicast MAC address that carries a TCP segment to our address is not for us (HandleTcp): it gets no answer, as a broadcast does.
+static void GroupDestinationMacGetsNoAnswer() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	ListenersWithGroups host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ListenTcp(listenPort).IsOk());
+
+	TcpIp::TcpSegment syn = MakeSegment(peerFirst.port, listenPort, 1000U, 0U, tcpSyn, 4000U);
+	syn.maximumSegmentSize = 1460U;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, groupMac, addressB, addressA, syn, 0x0400U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before);
+}
+
+
+// The most listeners that the builder takes: sixteen listen at once, and the seventeenth finds no free one.
+static void SixteenListenersAtOnce() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	ListenersMaximum host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	for (uint32 index = 0U; index < 16U; index++) {
+		VHAL_CHECK(host.ListenTcp(0U).IsOk());
+	}
+
+	VHAL_CHECK_EQ(ErrorOf(host.ListenTcp(0U)), ResultStatus::busy);
+}
+
+
 int main() {
+	SynFromPortZeroGetsNoAnswer();
+	SynWithResetOrAckIsNotAnOpen();
+	HalfOpenIsNotAcceptedUntilItsAck();
+	EphemeralListenerPortSkipsAConnectionPort();
+	PassiveOpensAreCountedAsOpened();
+	PassiveNoDelayIsKept();
+	PassiveKeepAliveProbesAnIdleConnection();
+	GroupDestinationMacGetsNoAnswer();
+	SixteenListenersAtOnce();
 	HalfOpenAnswersFrameMac();
 	HalfOpenLeavesThePendingPlace();
 	GatewayClientAnsweredByFrameMac();

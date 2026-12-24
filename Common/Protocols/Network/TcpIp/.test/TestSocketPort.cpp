@@ -1,4 +1,5 @@
 #include "ScriptedPeerLink.h"
+#include "TickingClock.h"
 #include <Adapter/SocketAdapter.h>
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/CooperativeRunner.h>
@@ -22,15 +23,6 @@ using namespace InterfaceTest;
 
 
 namespace {
-
-
-uint32 tickingNowMs = 0U;
-
-
-uint32 TickingNowMs() {
-	tickingNowMs = tickingNowMs + 1U;
-	return tickingNowMs;
-}
 
 
 inline constexpr auto BuildPortStack() {
@@ -72,6 +64,33 @@ void RefuseSynWithReset(ScriptedPeerLink& peer, const TcpIp::TcpSegment& seen) {
 void SimultaneousOpenThenSilence(ScriptedPeerLink& peer, const TcpIp::TcpSegment& seen) {
 	if (seen.flags == tcpSyn) {
 		peer.Reply(tcpSyn, {});
+	}
+}
+
+
+// The flags of the last segment that the stack sent, with the simultaneous open of SimultaneousOpenThenSilence: the bare SYN is answered, and the
+// stack's SYN,ACK is not.
+uint8 lastSeenFlags = 0U;
+
+
+void SimultaneousOpenRecordsLastFlags(ScriptedPeerLink& peer, const TcpIp::TcpSegment& seen) {
+	lastSeenFlags = seen.flags;
+	if (seen.flags == tcpSyn) {
+		peer.Reply(tcpSyn, {});
+	}
+}
+
+
+// Takes the data of each segment into captured, and does not acknowledge it. The SYN is answered as the others.
+void CaptureWithoutAcknowledgment(ScriptedPeerLink& peer, const TcpIp::TcpSegment& seen) {
+	if (seen.flags == tcpSyn) {
+		peer.Reply(tcpSyn | tcpAck, {});
+		return;
+	}
+
+	for (std::size_t index = 0U; index < seen.data.size() && capturedLength < captured.size(); index++) {
+		captured[capturedLength] = seen.data[index];
+		capturedLength++;
 	}
 }
 
@@ -274,6 +293,11 @@ static void OpenRefusesInvalidArgumentsAndOtherProtocols() {
 	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(0U)), ResultStatus::ok);
 	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::invalidParameter);
 	VHAL_CHECK(!rig.plain.IsOpen());
+
+	// The connect timeout is at most MaximumTcpIntervalMs, which ConnectTcp takes too: one more is refused here, before any connection.
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(TcpIp::MaximumTcpIntervalMs + 1U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::invalidParameter);
+	VHAL_CHECK(!rig.plain.IsOpen());
 }
 
 
@@ -351,6 +375,45 @@ static void OpenWaitsOutASimultaneousOpenUntilItsTimeout() {
 	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::timeout);
 	VHAL_CHECK(tickingNowMs - start >= 500U);
 	VHAL_CHECK(!rig.plain.IsOpen());
+}
+
+
+// AbortHandle aborts a connection that the open gave up on. A simultaneous open that times out is in SYN-RECEIVED, and an abort there sends a
+// reset (RFC 9293 section 3.10.5), so the peer's last segment is the RST and not the FIN of a close.
+static void TimedOutSimultaneousOpenIsAbortedWithAReset() {
+	ResetPeerState();
+	Rig rig;
+	lastSeenFlags = 0U;
+	rig.link.SetTcpRule(SimultaneousOpenRecordsLastFlags);
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(500U)), ResultStatus::ok);
+
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::timeout);
+	VHAL_CHECK_EQ(lastSeenFlags, tcpRst);
+}
+
+
+// The port's connection has noDelay (RFC 9293 section 3.7.4 lets the application turn the Nagle rule off): the second small write goes out while the
+// first one is not acknowledged. The peer captures the bytes and does not answer them.
+static void PortSendsSmallWritesWithoutWaitingForAnAck() {
+	ResetPeerState();
+	Rig rig;
+	rig.link.SetTcpRule(CaptureWithoutAcknowledgment);
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(5000U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::ok);
+
+	std::array<uint8, 1U> first{ 'a' };
+	VHAL_CHECK_EQ(rig.plain.WriteByteArray(first.data(), 1U), ResultStatus::ok);
+	static_cast<void>(rig.runner.Wait(50U, [](PortStack&) -> bool {
+		return false;
+	}));
+	VHAL_CHECK_EQ(capturedLength, 1U);
+
+	std::array<uint8, 1U> second{ 'b' };
+	VHAL_CHECK_EQ(rig.plain.WriteByteArray(second.data(), 1U), ResultStatus::ok);
+	static_cast<void>(rig.runner.Wait(50U, [](PortStack&) -> bool {
+		return false;
+	}));
+	VHAL_CHECK_EQ(capturedLength, 2U);
 }
 
 
@@ -803,6 +866,7 @@ int main() {
 	RefusedConnectionIsNoConnectionAndFreesTheSlot();
 	SilentPeerTimesOutAtTheConnectTimeoutAndFreesTheSlot();
 	OpenWaitsOutASimultaneousOpenUntilItsTimeout();
+	TimedOutSimultaneousOpenIsAbortedWithAReset();
 	OpenDeadlineHoldsAcrossTheClockWrap();
 	OpenByNameResolvesThroughTheDnsClient();
 	OpenByUnknownNameIsNotFound();
@@ -813,6 +877,7 @@ int main() {
 	ResolveUsesTheConnectTimeoutAsItsLimit();
 	ResolveReturnsTheAddressOfTheAnswer();
 	WriteSendsEveryByteInOrder();
+	PortSendsSmallWritesWithoutWaitingForAnAck();
 	WriteLargerThanTheRingCompletesWithASlowReader();
 	WriteToAPeerThatDoesNotReadTimesOut();
 	WriteDeadlineDoesNotRestartWhenThePeerTakesALittle();

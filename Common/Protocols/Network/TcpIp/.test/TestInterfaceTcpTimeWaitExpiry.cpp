@@ -126,10 +126,36 @@ void EntryDoesNotAnswerAtItsTimeWithoutAPoll() {
 }
 
 
+// A released connection in FIN-WAIT-2 enters the table at its release, at 1000 ms, and the peer's FIN taken at 2000 ms starts the 2 MSL again
+// (RFC 9293 section 3.10.7.4, TIME-WAIT). The entry is alive at 3000 ms, the time that the release alone would have ended it, and it is gone at
+// 4000 ms, which is 2 MSL after the FIN.
+void FinTakenStartsTheTwoMslAgain() {
+	simulatedNowMs = expiryStartMs;
+	SimulatedLink link(macA);
+	ExpiryHost host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, localPort, localSequence, peerNext);
+
+	simulatedNowMs = 2000U;
+	VHAL_CHECK(Deliver(link, PeerFrame(expiryPeer, macB, macA, addressA, localPort, peerNext, localSequence + 2U, static_cast<uint8>(tcpFin | tcpAck), 4096U)));
+	host.Poll();
+
+	simulatedNowMs = expiryStartMs + expiryLifetimeMs;
+	VHAL_CHECK(ConnectWithPort(host, localPort, expiryPeer) == ResultStatus::addressAlreadyInUse);
+
+	simulatedNowMs = 2000U + expiryLifetimeMs;
+	VHAL_CHECK(ConnectWithPort(host, localPort, expiryPeer) == ResultStatus::ok);
+}
+
+
 }
 
 
 int main() {
+	FinTakenStartsTheTwoMslAgain();
 	EntryAnswersOneMillisecondBeforeItsTime();
 	EntryDoesNotAnswerAtItsTimeWithoutAPoll();
 	return VhalCheck::Finish("TestInterfaceTcpTimeWaitExpiry");
