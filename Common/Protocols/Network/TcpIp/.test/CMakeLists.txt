@@ -29,6 +29,7 @@ vhal_declared(Test*.cpp
   TestRtosRunnerTransfer.cpp
   TestRtosRunnerHttp.cpp
   TestRtosRunnerTickRate.cpp
+  TestRtosRunnerBatch.cpp
   TestSocketPort.cpp
   TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
@@ -937,6 +938,17 @@ vhal_test(TestRtosRunnerTickRate.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
   DEFINES VHAL_RTOS_HOST_TICK_HZ=100
+  LIBS Threads::Threads)
+
+# Blocks of frames, as USB CDC-NCM delivers them: a megabyte over a link whose work function moves each block, checked against the rate of one frame
+# per poll interval, and a caller that gets its turn in a flood of blocks.
+vhal_test(TestRtosRunnerBatch.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
   LIBS Threads::Threads)
 
 # The runner header alone: it includes what it needs, and its OS layer finds VHALConfig.h in the config folder of this folder.

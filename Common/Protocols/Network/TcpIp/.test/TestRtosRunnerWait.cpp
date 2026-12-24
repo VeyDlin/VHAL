@@ -1,3 +1,8 @@
+// The window hook of the runner: it runs in the runner's thread after a wake for a frame, before the pass that takes the frame.
+namespace RunnerTest {
+void WindowHook();
+}
+#define VHAL_RTOS_RUNNER_WINDOW_HOOK() ::RunnerTest::WindowHook()
 #include "RtosRunnerSupport.h"
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Protocols/Network/TcpIp/RtosRunner.h>
@@ -319,7 +324,79 @@ void CallReturnsAndStartRunsOnce() {
 }
 
 
+namespace RunnerTest {
+
+
+std::atomic<bool> hookArmed{ false };
+std::atomic<uint32> hookRuns{ 0U };
+std::atomic<uint32> hookLostActivities{ 0U };
+ServerRunner *hookRunner = nullptr;
+ThreadedLink *hookLink = nullptr;
+uint32 hookSeen = 0U;
+
+
+// Runs in the server runner's thread between the wake for a frame and the pass that takes it. It reads the activity count, and whether the frame
+// still waits. A count that has changed while the frame waits is a lost activity.
+void WindowHook() {
+	if (!hookArmed.exchange(false)) {
+		return;
+	}
+
+	uint32 count = hookRunner->WaitForActivity(hookSeen, 0U);
+	bool waiting = hookRunner->Call([](ServerStack& stack) -> bool {
+		static_cast<void>(stack);
+		return !hookLink->PeekFrame().empty();
+	});
+	hookRuns.fetch_add(1U);
+	if (count != hookSeen && waiting) {
+		hookLostActivities.fetch_add(1U);
+	}
+}
+
+
+}
+
+
+namespace {
+
+
+// The count of activity changes only when a pass takes a frame. The hook reads the count and the frame between the wake of the runner and its
+// pass: a count that has changed while the frame still waits would make the server's WaitForActivity return at once, before the frame is there.
+// The frame must be taken when WaitForActivity returns, within 20 ms.
+void CountChangesOnlyWhenTheFrameIsTaken() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	pair->Start();
+	hookRunner = &pair->serverRunner;
+	hookLink = &pair->serverLink;
+	hookSeen = pair->serverRunner.WaitForActivity(0U, 0U);
+
+	std::array<uint8, 60> frame{};
+	std::this_thread::sleep_for(std::chrono::milliseconds(30));
+	hookArmed.store(true);
+	int64 startUs = MicrosecondsNow();
+	VHAL_CHECK_EQ(pair->serverLink.Inject(frame), ResultStatus::ok);
+	uint32 changed = pair->serverRunner.WaitForActivity(hookSeen, 1000U);
+	int64 waitedUs = MicrosecondsNow() - startUs;
+	bool taken = pair->serverRunner.Call([pair](ServerStack& stack) -> bool {
+		static_cast<void>(stack);
+		return pair->serverLink.PeekFrame().empty();
+	});
+
+	std::printf("activity seen after %lld us, frame taken: %s, hook runs %u, lost activities %u\n", static_cast<long long>(waitedUs),
+		taken ? "yes" : "no", hookRuns.load(), hookLostActivities.load());
+	VHAL_CHECK_EQ(hookRuns.load(), 1U);
+	VHAL_CHECK_EQ(hookLostActivities.load(), 0U);
+	VHAL_CHECK(changed != hookSeen);
+	VHAL_CHECK(taken);
+	VHAL_CHECK(waitedUs < 20000);
+}
+
+
+}
+
+
 int main() {
+	CountChangesOnlyWhenTheFrameIsTaken();
 	EventWakesTheWaitWithin20Ms();
 	WaitTimeOutsZeroOneAndTwoHundredMs();
 	MoreWaitersThanBitsEndByTheirEvent();
