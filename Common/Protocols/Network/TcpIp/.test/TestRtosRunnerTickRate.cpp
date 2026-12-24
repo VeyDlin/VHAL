@@ -1,4 +1,4 @@
-#include "RtosRunnerSupport.h"
+#include "BatchSupport.h"
 #include <Protocols/Network/TcpIp/RtosRunner.h>
 #include <Protocols/Network/TcpIp/SocketPort.h>
 #include <Utilities/DataTypes.h>
@@ -65,6 +65,7 @@ int main() {
 
 	TwoMillisecondWaitsDoNotSpin();
 	EventsStillWakeTheWaitAtOnce();
+	CheckCallerGetsItsTurnInAFlood("100 Hz");
 
 	VhalCheck::ExitNow("TestRtosRunnerTickRate");
 }
