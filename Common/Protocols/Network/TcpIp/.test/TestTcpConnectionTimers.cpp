@@ -1022,7 +1022,28 @@ void TimeWaitEndsTwoLifetimesAfterTheLargestLifetime() {
 }
 
 
+// After a time-out SND.NXT goes back to SND.UNA, and the bytes from there up to the highest number sent are still in flight: an ICMP error that
+// quotes one of them is about a segment of ours (RFC 5927 section 4.1, with sendMaximum as the bound). Two segments of 536 bytes go out at 1000 ms.
+// At 2000 ms the time-out sends the first of them again, so SND.NXT is 1537 and the highest number sent is 2073. The number 1600 lies between the
+// two and is in flight; 1000 lies before SND.UNA, and 2073 is the highest number sent, and neither is in flight.
+void QuotedNumberBetweenSndNxtAndTheHighestSentIsInFlight() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+	harness.now = 1000U;
+	std::string text(1072, 'x');
+	VHAL_CHECK(harness.Write(text).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 2U);
+	harness.now = 2000U;
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	VHAL_CHECK(harness.connection.QuotedSequenceInFlight(1600U));
+	VHAL_CHECK(!harness.connection.QuotedSequenceInFlight(1000U));
+	VHAL_CHECK(!harness.connection.QuotedSequenceInFlight(2073U));
+}
+
+
 int main() {
+	QuotedNumberBetweenSndNxtAndTheHighestSentIsInFlight();
 	ZeroWindowIsGivenUpAtTheLargestGiveUpTime();
 	UnansweredSynFailsAtTheLargestConnectTimeout();
 	TimeWaitEndsTwoLifetimesAfterTheLargestLifetime();
