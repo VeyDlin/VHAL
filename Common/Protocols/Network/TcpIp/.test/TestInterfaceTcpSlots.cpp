@@ -577,7 +577,54 @@ static void ExpiredCacheEntryIsNotUsed() {
 }
 
 
+// The builder of the largest-ring test: rings of 65535 bytes in both directions.
+inline constexpr auto BuildLargestRings() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 65535U, 65535U);
+}
+
+
+using TcpLargestRingsInterface = TcpIp::Interface<&BuildLargestRings>;
+
+
+// The payload of the largest-ring test: 65535 bytes, kept out of the stack.
+static std::array<uint8, 65535U> largestPayload{};
+
+
+// Rings of 65535 bytes carry a send of 65535 bytes to the end. The output of each call ends at the window it has, and each ACK that the peer sends
+// opens it again: the test acknowledges what is out, round by round, until the send ring is empty (writable is 65535). The first two rounds send
+// at least two segments each, since the window grows with every acknowledgment (RFC 5681 section 3.1).
+static void LargestRingsSendEverything() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpLargestRingsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 1460U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	VHAL_CHECK_EQ(host.SendTcp(socket, largestPayload).Value(), 65535U);
+
+	for (uint32 round = 0U; round < 400U; round++) {
+		if (host.StatusOf(socket).Value().writable == 65535U) {
+			break;
+		}
+
+		std::size_t last = link.SentCount() - 1U;
+		uint32 highest = SentSequence(link, last) + static_cast<uint32>(ReadBe16(link.SentFrame(last), 16U) - 40U);
+		std::size_t before = link.SentCount();
+		VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, MakeSegment(peerPort, localPort, 20481U, highest, tcpAck, 65535U), 0x0520U)));
+		host.Poll();
+		if (round < 2U) {
+			VHAL_CHECK(link.SentCount() - before >= 3U);
+		}
+	}
+
+	VHAL_CHECK_EQ(host.StatusOf(socket).Value().writable, 65535U);
+}
+
+
 int main() {
+	LargestRingsSendEverything();
 	ClearedAddressFailsOpenConnectionsAndKeepsOthers();
 	ShutdownSendsTheFinAtOnce();
 	ReceiveSendsTheWindowUpdateAtOnce();
