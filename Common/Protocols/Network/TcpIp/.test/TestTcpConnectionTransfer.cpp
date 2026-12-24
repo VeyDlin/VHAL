@@ -1179,7 +1179,20 @@ void ThreeAcksWithNothingOutstandingStartNoRecovery() {
 }
 
 
+// A send of more bytes than the ring holds takes what fits, 65535 bytes of a 65535-byte ring, and refuses the rest. The count is a 16-bit
+// quantity inside the ring, so it must not wrap at 65536, and the ring is then full (writable is 0).
+void SendOfMoreThanTheRingTakesWhatFits() {
+	TcpConnectionTest::Harness harness(65535U);
+	harness.Open(1000U);
+	Result<uint32> accepted = harness.Write(std::string(70000U, 'x'));
+	VHAL_CHECK(accepted.IsOk());
+	VHAL_CHECK_EQ(accepted.Value(), 65535U);
+	VHAL_CHECK_EQ(harness.connection.Status().writable, 0U);
+}
+
+
 int main() {
+	SendOfMoreThanTheRingTakesWhatFits();
 	SegmentLastByteOnTheWindowEdgeIsOutside();
 	SenderRuleThreeCountsHalfTheLargestWindow();
 	ReceiverThresholdIsOwnSegmentSizeWhenSmaller();

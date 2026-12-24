@@ -13,9 +13,9 @@
 // first segment would wait for the timer. RFC 6582 section 3.2 says that its procedures are sender-side guidance and do not affect
 // interoperability, so this is a local choice.
 //
-// The window never exceeds 0x00FFFFFF bytes, and Window adds at most two segments of limited transmit to it. A peer without window scaling
-// never offers more than 65535 bytes, so this limit never holds a segment back, and it keeps a long slow start from wrapping the window
-// past 2^32.
+// The window never exceeds 0xFFFF bytes, and Window adds at most two segments of limited transmit to it. A peer without window scaling never
+// offers more than 65535 bytes, so this limit never holds a segment back. It also keeps every product of the class within 32 bits: a window
+// times a segment size of 16 bits (ScaledToSegmentSize) is below 2^32, so no 64-bit division is needed.
 //
 // The caller tells the class what it sends: RetransmitRequested says that one segment at SND.UNA is due, and RetransmitDone is called
 // when that segment is taken. Window includes the two segments of limited transmit for the first and the second duplicate (RFC 5681
@@ -29,9 +29,9 @@ namespace TcpIp {
 
 class TcpCongestion {
 private:
-	// The largest window the class keeps, in bytes. The window is stopped here by CappedWindow. The window is at most 2^24 bytes, a segment at
+	// The largest window the class keeps, in bytes. The window is stopped here by CappedWindow. The window is at most 65535 bytes, a segment at
 	// most 65535 bytes and the flight at most 65535 bytes, so every sum that CappedWindow receives stays below 2^32 and fits uint32.
-	static constexpr uint32 maximumWindow = 0x00FFFFFFU;
+	static constexpr uint32 maximumWindow = 0xFFFFU;
 
 	uint32 segmentBytes = 536U;
 	uint32 initialWindow = 2144U;
@@ -51,7 +51,7 @@ public:
 	// at least 1.
 	void Reset(uint16 segmentSize, uint32 initialSequence, bool synWasRetransmitted) {
 		segmentBytes = segmentSize;
-		initialWindow = synWasRetransmitted ? segmentBytes : InitialWindowFor(segmentBytes);
+		initialWindow = CappedWindow(synWasRetransmitted ? segmentBytes : InitialWindowFor(segmentBytes));
 		congestionWindow = initialWindow;
 		slowStartThreshold = 0xFFFFFFFFU;
 		avoidanceBytes = 0U;
@@ -216,10 +216,11 @@ private:
 	}
 
 
-	// The product is taken in 64 bits: a smaller segment size divides by a small number, so the quotient can pass 2^32 before the cap.
+	// The window scaled to a new segment size. value is at most maximumWindow and the segment size at most 65535, so the product is below 2^32 and
+	// the division is in 32 bits. The result is at most maximumWindow, since its size is at most the one that was scaled.
 	uint32 ScaledToSegmentSize(uint32 value, uint16 segmentSize) const {
-		uint64 scaled = static_cast<uint64>(value) * segmentSize / segmentBytes;
-		return scaled < maximumWindow ? static_cast<uint32>(scaled) : maximumWindow;
+		uint32 scaled = value * segmentSize / segmentBytes;
+		return scaled < maximumWindow ? scaled : maximumWindow;
 	}
 };
 

@@ -5,6 +5,9 @@
 // an arrival can require, and the interface sends it at once, as TcpSegment::ResetFor does for a closed port.
 //
 // Sequence numbers are compared only through TcpSequence, and times only through Ticks, so the connection works across the wraps of both.
+// The times that a caller gives (Arrive, RunTimers, NextSegment, Sent, Release, OpenActive) never go back: each one is at or after every time
+// given before it, and the connection stores the times it is given. Ticks compares an elapsed time as an unsigned difference, so an earlier
+// time given after a later stored one would read as an elapsed time of almost 2^32 ms and end a live connection at once.
 // The send ring holds the bytes from the first unacknowledged one on. SYN and FIN take a place in the sequence and none in the ring: the
 // ring starts at SND.UNA once the SYN is acknowledged, and at SND.UNA + 1 before that, and the FIN sits just after the last byte of the ring.
 // Whether the SYN and the FIN were sent or acknowledged is kept in flags, never by a comparison with ISS.
@@ -37,6 +40,12 @@ namespace TcpIp {
 
 class TcpConnection {
 public:
+	// The smallest send segment size. A peer's MSS option below this is taken as this, and the interface refuses a connection whose link or buffer
+	// gives less. This departs from RFC 9293 section 3.7.1, which gives no floor, on purpose: a smaller size would let a peer make us send one
+	// byte per segment.
+	static constexpr uint16 minimumSegmentBytes = 64U;
+
+
 	// The limits of the connection, from the builder: the smallest retransmission timeout (RFC 6298 section 2.4), the maximum segment lifetime
 	// (RFC 9293 section 3.4.2, 2 MSL is the TIME-WAIT time), and the time without progress after which a connection gives up (RFC 1122
 	// section 4.2.3.5).
@@ -66,10 +75,6 @@ public:
 
 private:
 	using Ring = RingBuffer<uint8, CapacityFromSpan, Memory::External, RingAccess::callerLocked>;
-
-	// The smallest segment size that is used: a smaller MSS option is taken as this (RFC 9293 section 3.7.1 gives no floor, the interface's
-	// limit of 64 bytes does).
-	static constexpr uint16 minimumSegmentBytes = 64U;
 
 	// The segment size without an MSS option (RFC 9293 section 3.7.1).
 	static constexpr uint16 defaultSegmentBytes = 536U;
@@ -173,6 +178,10 @@ private:
 	// interface calls Sent for it also when the link refused it, and Sent closes the connection, so no slot waits for it.
 	bool released = false;
 	bool resetPending = false;
+
+	// The sequence number of the pending RST. It is read when the RST is decided, before Close clears the probe that AcknowledgmentSequence
+	// reads (RFC 9293 section 3.10.5).
+	uint32 resetSequence = 0U;
 
 
 public:
@@ -340,7 +349,7 @@ public:
 	bool NextSegment(uint32 now, TcpOutgoing& outgoing) const {
 		outgoing = TcpOutgoing();
 		if (resetPending) {
-			outgoing.header = ResetSegment(sndNxt);
+			outgoing.header = ResetSegment(resetSequence);
 			return true;
 		}
 
@@ -600,6 +609,7 @@ public:
 		bool unread = !receiveRing.IsEmpty();
 		if (unread) {
 			sendRing.Clear();
+			resetSequence = AcknowledgmentSequence();
 			Close();
 			resetPending = true;
 			return;
@@ -626,7 +636,7 @@ public:
 		bool sends = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait;
 		bool losesText = (state == TcpState::closing || state == TcpState::lastAck) && !sendRing.IsEmpty();
 		if (sends || losesText) {
-			reset = ResetSegment(sndNxt);
+			reset = ResetSegment(AcknowledgmentSequence());
 			Abandon(ResultStatus::connectionReset);
 			return true;
 		}
@@ -677,6 +687,20 @@ public:
 
 	TcpState State() const {
 		return state;
+	}
+
+
+	// True when a RST waits for NextSegment: after a Release with unread bytes the connection is closed, and the RST is given once. The slot of
+	// the connection stays busy until Sent has taken the RST (TcpConnectionTable.h).
+	bool ResetPending() const {
+		return resetPending;
+	}
+
+
+	// True when the sequence number of a segment quoted in an ICMP error lies in flight, SND.UNA <= SEQ < sendMaximum (RFC 5927 section 4.1).
+	// The bound is sendMaximum and not SND.NXT: a time-out sets SND.NXT back to SND.UNA, and the segments sent before it are still in flight.
+	bool QuotedSequenceInFlight(uint32 sequence) const {
+		return TcpSequence::AtOrBefore(sndUna, sequence) && TcpSequence::Before(sequence, sendMaximum);
 	}
 
 
@@ -963,7 +987,7 @@ private:
 		}
 
 		if (released && !text.empty()) {
-			reset = ResetSegment(sndNxt);
+			reset = ResetSegment(AcknowledgmentSequence());
 			Close();
 			return true;
 		}
@@ -1437,8 +1461,10 @@ private:
 	// 9293 section 3.8.6.1: MUST-37 is subject to the implementation's resource management concerns).
 	void GiveUp() {
 		bool sendsReset = released;
+		uint32 sequence = AcknowledgmentSequence();
 		Abandon(TimeoutFailure());
 		if (sendsReset) {
+			resetSequence = sequence;
 			resetPending = true;
 		}
 	}
@@ -1570,7 +1596,9 @@ private:
 	}
 
 
-	// The RST that the connection sends in its own name: sequence SND.NXT and no ACK (RFC 9293 section 3.5.2 and 3.10.5).
+	// The RST that the connection sends in its own name, with no ACK (RFC 9293 section 3.5.2 and 3.10.5). The caller gives the sequence number,
+	// which is AcknowledgmentSequence() read while the connection still stands: after a time-out SND.NXT is back at SND.UNA, and a RST there
+	// would lie before the peer's RCV.NXT, which the peer discards (RFC 5961 section 3.2).
 	TcpSegment ResetSegment(uint32 sequence) const {
 		TcpSegment reset;
 		reset.sourcePort = ownEndpoint.port;

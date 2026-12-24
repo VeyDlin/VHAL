@@ -1,6 +1,6 @@
 #pragma once
-// The TCP/IP interface of stages 1b-1 and 1b-2: one IPv4 address on an EthernetLink, with the ARP cache, the IPv4 receive and send paths, the UDP sockets (Udp()), and the
-// ICMP echo responder. It is built by InterfaceBuilder (InterfaceBuilder.h), as TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder()...; }>,
+// The TCP/IP interface: one IPv4 address on an EthernetLink, with the ARP cache, the IPv4 receive and send paths, the UDP sockets (Udp()), the
+// TCP connections (Tcp()), and the ICMP echo responder. It is built by InterfaceBuilder (InterfaceBuilder.h), as TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder()...; }>,
 // and it is driven by Poll(). It never blocks, and it has no task of its own.
 //
 // Receive. Poll() takes every waiting frame in place: PeekFrame(), handle the bytes, ReleaseFrame(). A frame is never copied, except that
@@ -21,14 +21,15 @@
 //   counted in framesBadSource, before any protocol sees it. The one exception is the DHCP server's datagram from 0.0.0.0, with DhcpServer()
 //   (IsServerClientDatagram). A datagram is then accepted for our address, for the limited broadcast 255.255.255.255,
 //   and for the directed broadcast of our subnet. A fragment, a datagram with MF set or a non-zero offset (RFC 791 section 3.2), is dropped and counted.
-//   The datagram then goes to the one dispatch point, DispatchIpv4, by its protocol. ICMP is handled; UDP, TCP and every other protocol are
-//   counted as unsupported and not answered, unless the builder has Udp(). With Udp() a UDP datagram goes to the socket on its port, or is
+//   The datagram then goes to the one dispatch point, DispatchIpv4, by its protocol. ICMP is handled; UDP and TCP are handled with Udp() and
+//   Tcp(), and every other protocol is counted as unsupported and not answered. With Udp() a UDP datagram goes to the socket on its port, or is
 //   answered with ICMP Port Unreachable when no socket holds the port (HandleUdp and SendPortUnreachable, RFC 1122 section 4.1.3.1).
 // - ICMP (RFC 792, RFC 1122 section 3.2.2.6): an Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our
 //   address to the frame's source MAC, at once. A reply never waits for ARP and never takes a pending slot, and it adds no cache entry (see
 //   SendEchoReply). A request from a broadcast or multicast source MAC is not answered. A request to a broadcast address is not answered: RFC 1122 section 3.2.2.6 lets a host ignore it, and answering
-//   would let one request draw a reply from every host on the subnet. Other ICMP types, the Echo Reply included, are counted and ignored in this
-//   stage; there is no ping client yet to take a reply.
+//   would let one request draw a reply from every host on the subnet. With Tcp(), a Destination Unreachable that quotes a segment of one of our
+//   connections acts on that connection (HandleTcpIcmp). Other ICMP types, the Echo Reply included, are counted and ignored; there is no ping
+//   client yet to take a reply.
 //
 // Send. SendIpv4() (protected: the internal entry of the protocol modules) takes a destination, a protocol and a payload.
 // - With no address set, a send is refused with notReady. With Dhcp(), a socket the DHCP client marked sends from 0.0.0.0 to the limited
@@ -49,7 +50,25 @@
 // protocol address are ours). It refuses an address that is zero or the limited broadcast, a netmask that is not a run of ones, and a gateway
 // outside the subnet. The waiting packets are dropped, since they carry the old address. ClearAddress() drops the waiting packets and empties
 // the ARP cache. With no address the interface sends nothing, and answers nothing: ARP that is about another address updates a cache entry
-// if one is live, and no entry is added, since no packet is for us.
+// if one is live, and no entry is added, since no packet is for us. An address change (SetAddress() to another address) and ClearAddress() fail
+// every open TCP connection with networkDroppedConnection, and send nothing for them; the same address again changes nothing.
+//
+// TCP (Tcp() only; RFC 9293). The connections are a table of slots (TcpConnectionTable), each with its TcpConnection and its two rings. The
+// calls ConnectTcp, SendTcp, ReceiveTcp, ShutdownTcp, CloseTcp, AbortTcp and StatusOf take a TcpSocket handle; a stale handle is refused with
+// notExist. Each call that changes a connection runs its timers and sends its output at once, and Poll() does the same for every busy slot
+// after the ARP timers.
+// - A segment is checked and decoded (TcpSegment::Decode); a bad checksum is counted in segmentsDroppedBadChecksum. It goes to the connection
+//   of its remote end and local port (FindConnection). A segment for no connection draws a reset, to the source MAC of its frame, with no ARP,
+//   unless it is itself a reset (TcpSegment::ResetFor). A segment to a broadcast or multicast address, or from a multicast source, gets no answer.
+// - A connection's segment goes through SendIpv4InPlace. A segment whose next hop has no ARP entry, while a packet already waits for that
+//   hop, is not queued behind it: the connection's output ends there, and the segment is asked for again on the next call. A refused
+//   segment is not Sent, so it is asked for again too, except an RST, which closes its connection even when the link refuses it.
+// - The sizes: the segment announces the smaller of the link's MTU less 40 and the receive ring, and sends segments of at most the smaller of
+//   the MTU less 40 and the transmit buffer less 54. A link or buffer too small for 64-byte segments makes ConnectTcp refuse with messageTooLong.
+// - An ICMP Destination Unreachable that quotes one of our segments acts on its connection (HandleTcpIcmp): the sequence number must be in
+//   flight, codes 0, 1 and 5 are soft errors (networkIsUnreachable), codes 2 and 3 refuse the opening (connectionRefused) and are soft errors
+//   otherwise, and code 4 lowers the segment size to the next-hop MTU less 40 (RFC 1191). A next-hop MTU below 68, and every other code, is ignored.
+// - Without Tcp() a TCP segment is counted in framesUnsupported, and the interface has none of the TCP storage (the table is empty).
 //
 // Buffers. One transmit-sized buffer, frameBuffer, holds every outgoing frame, built in place: the upper layer writes its message at
 // IpPayloadArea(), the IPv4 header goes in front of it, and the Ethernet header in front of that, with the padding after. ARP packets are
@@ -67,6 +86,10 @@
 #include <Protocols/Network/TcpIp/IcmpPacket.h>
 #include <Protocols/Network/TcpIp/InterfaceBuilder.h>
 #include <Protocols/Network/TcpIp/Ipv4Packet.h>
+#include <Protocols/Network/TcpIp/TcpConnection.h>
+#include <Protocols/Network/TcpIp/TcpConnectionTable.h>
+#include <Protocols/Network/TcpIp/TcpSegment.h>
+#include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Protocols/Network/TcpIp/UdpPacket.h>
 #include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Protocols/Network/TcpIp/UdpSocketTable.h>
@@ -133,6 +156,9 @@ public:
 	static constexpr bool dhcpEnabled = build().GetSettings().dhcpEnabled;
 	static constexpr bool dhcpServerEnabled = build().GetSettings().dhcpServerEnabled;
 
+	// True when the builder has Tcp(). The TCP functions below exist only then, and an interface without it holds no TCP storage.
+	static constexpr bool tcpEnabled = build().GetSettings().tcpConnections > 0U;
+
 
 private:
 	template <typename ClientInterface>
@@ -167,6 +193,32 @@ private:
 	static constexpr uint32 (*clockFunction)() = BuilderType::clockFunction;
 	using UdpTableType = std::conditional_t<udpEnabled, UdpSocketTable<udpSocketCount, udpReceiveBytes, multicastGroupCount, dhcpEnabled, dhcpServerEnabled>, NoUdpSocketTable>;
 	using UdpStatisticsType = std::conditional_t<udpStatisticsBuilt, UdpStatistics, NoUdpStatistics>;
+	static constexpr std::size_t tcpConnectionCount = settings.tcpConnections;
+	static constexpr std::size_t tcpSendBytes = settings.tcpSendBytes;
+	static constexpr std::size_t tcpReceiveBytes = settings.tcpReceiveBytes;
+	static constexpr bool tcpStatisticsBuilt = tcpEnabled && statisticsBuilt;
+	static constexpr uint32 tcpMinimumRetransmitMs = settings.tcpMinimumRetransmitMs;
+	static constexpr uint32 tcpMaximumSegmentLifetimeMs = settings.tcpMaximumSegmentLifetimeMs;
+	static constexpr uint32 tcpGiveUpMs = settings.tcpGiveUpMs;
+
+	// The header bytes of a TCP segment in an IPv4 datagram without options, and with the Ethernet header in front of them.
+	static constexpr uint32 tcpHeaderBytes = static_cast<uint32>(Ipv4Packet::minimumHeaderSize + TcpSegment::minimumHeaderSize);
+	static constexpr uint32 tcpFrameHeaderBytes = static_cast<uint32>(EthernetFrame::headerSize) + tcpHeaderBytes;
+
+	// The smallest path MTU at which every host takes a segment of 536 bytes with its headers (RFC 9293 section 3.7.1): 576.
+	static constexpr uint32 tcpMinimumMtu = 536U + tcpHeaderBytes;
+
+	// The smallest datagram that every IPv4 host takes (RFC 791 section 3.2): a next-hop MTU below it is not a router's value.
+	static constexpr uint16 ipv4MinimumMtu = 68U;
+
+	// The bytes after the quoted IPv4 header that an ICMP error carries: the first 8 bytes of the quoted transport header (RFC 792).
+	static constexpr std::size_t icmpQuotedTransportBytes = 8U;
+
+	// The segments beyond the send ring's size that one call of SendSlotOutput may take: the control segments, RST, FIN, ACK and SYN. The bound
+	// makes the call end, even when the link refuses a segment in a way that makes no progress.
+	static constexpr std::size_t controlSegmentAllowance = 16U;
+	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction>, NoTcpConnectionTable>;
+	using TcpStatisticsType = std::conditional_t<tcpStatisticsBuilt, TcpStatistics, NoTcpStatistics>;
 
 
 	// One outgoing IPv4 packet that waits for the ARP reply of its next hop. The frame is built, and the destination MAC address is written in
@@ -196,6 +248,8 @@ private:
 	[[no_unique_address]] StatisticsType statistics{};
 	[[no_unique_address]] UdpTableType udp{};
 	[[no_unique_address]] UdpStatisticsType udpStatistics{};
+	[[no_unique_address]] TcpTableType tcp{};
+	[[no_unique_address]] TcpStatisticsType tcpStatistics{};
 
 
 public:
@@ -203,11 +257,20 @@ public:
 	}
 
 
-	// Takes every waiting frame, then runs the timers of the ARP resolutions. Never blocks.
+	// Takes every waiting frame, then runs the timers of the ARP resolutions, then, with Tcp(), the timers and the output of each connection. Never
+	// blocks. With Tcp() the clock is read again after the frames: a connection stores the time of each arrival it takes, and the timers after
+	// them must not be given an earlier time, or a stored time that lies after it would make an elapsed time wrap.
 	void Poll() {
 		uint32 now = clockFunction();
 		ReceiveFrames(now);
+		if constexpr (tcpEnabled) {
+			now = clockFunction();
+		}
+
 		RunTimers(now);
+		if constexpr (tcpEnabled) {
+			RunTcpOutput(now);
+		}
 	}
 
 
@@ -227,6 +290,14 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		// Another address ends every TCP connection, since their segments carry the old one. They send nothing: the peer's connections end by
+		// their own timers. The same address changes nothing.
+		if (hasAddress && !(newAddress == address)) {
+			if constexpr (tcpEnabled) {
+				FailTcpConnections(ResultStatus::networkDroppedConnection);
+			}
+		}
+
 		DropAllPending();
 		hasAddress = true;
 		address = newAddress;
@@ -238,6 +309,10 @@ public:
 
 	// Removes the address, and with it the ARP cache and the waiting packets. Afterwards the interface sends nothing and answers nothing.
 	void ClearAddress() {
+		if constexpr (tcpEnabled) {
+			FailTcpConnections(ResultStatus::networkDroppedConnection);
+		}
+
 		DropAllPending();
 		arpCache.Clear();
 		hasAddress = false;
@@ -435,6 +510,164 @@ public:
 		}
 
 		return udp.Leave(socket.index, group);
+	}
+
+
+	// Opens a TCP connection to to (RFC 9293 section 3.10.1, the active OPEN). The socket settings give the connect timeout and the local port; a port of 0
+	// lets the interface choose one (RFC 6056). The connection's SYN goes out at once, or waits for the ARP reply of the next hop (RFC 826). The
+	// refusals are checked in this order: invalidParameter for a port of 0, a connect timeout of 0 or above MaximumTcpIntervalMs, a keep-alive above
+	// it, or a destination that is broadcast, multicast, zero, loopback or class E (RFC 1122 section 3.2.1.3); notReady without an address;
+	// invalidParameter for our own address; networkIsUnreachable
+	// for a destination off the subnet when there is no gateway; addressAlreadyInUse for a given port that a connection holds with the same remote
+	// end; busy when every connection is open. A stale handle is refused by every call on it with notExist.
+	Result<TcpSocket> ConnectTcp(Endpoint to, const TcpSocketSettings& socketSettings = {}) requires (tcpEnabled) {
+		if (socketSettings.connectTimeoutMs == 0U || socketSettings.connectTimeoutMs > MaximumTcpIntervalMs || socketSettings.keepAliveMs > MaximumTcpIntervalMs ||
+			to.port == 0U || IsBadSourceAddress(to.address)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!hasAddress) {
+			return ResultStatus::notReady;
+		}
+
+		if (to.address == address) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!SameNetwork(to.address, address, netmask) && gateway.IsZero()) {
+			return ResultStatus::networkIsUnreachable;
+		}
+
+		if (socketSettings.localPort != 0U && tcp.PortInUse(socketSettings.localPort, to)) {
+			return ResultStatus::addressAlreadyInUse;
+		}
+
+		if (!HasFreeTcpSlot()) {
+			return ResultStatus::busy;
+		}
+
+		uint32 now = clockFunction();
+		uint16 port = socketSettings.localPort;
+		if (port == 0U) {
+			port = tcp.ChooseLocalPort(address, to);
+		}
+
+		// The two segment sizes differ. We announce the smaller of the link's MTU less the 40 bytes of the two headers and our receive ring: a frame
+		// is read in place in the link, so the transmit buffer does not limit what we receive. We send segments of at most the smaller of the MTU
+		// less 40 and the transmit buffer less 54, since the transmit buffer holds the segment's bytes (RFC 9293 section 3.7.1).
+		uint32 linkSegment = link.GetMtu() > tcpHeaderBytes ? static_cast<uint32>(link.GetMtu()) - tcpHeaderBytes : 0U;
+		uint32 announced = linkSegment < tcpReceiveBytes ? linkSegment : static_cast<uint32>(tcpReceiveBytes);
+		uint32 sendable = static_cast<uint32>(transmitBufferSize - tcpFrameHeaderBytes);
+		uint32 sending = linkSegment < sendable ? linkSegment : sendable;
+		if (announced < TcpConnection::minimumSegmentBytes || sending < TcpConnection::minimumSegmentBytes) {
+			return ResultStatus::messageTooLong;
+		}
+
+		uint32 initialSequence = tcp.ChooseInitialSequence(address, port, to, now);
+		TcpSocket handle = tcp.Claim(port, to);
+		typename TcpTableType::Slot* slot = tcp.Resolve(handle);
+		TcpConnection::TcpLimits limits;
+		limits.minimumRetransmitMs = tcpMinimumRetransmitMs;
+		limits.maximumSegmentLifetimeMs = tcpMaximumSegmentLifetimeMs;
+		limits.giveUpMs = tcpGiveUpMs;
+		limits.maximumSendSegmentBytes = static_cast<uint16>(sending);
+		slot->connection.OpenActive(Endpoint{ address, port }, to, initialSequence, static_cast<uint16>(announced), socketSettings, limits, now);
+		CountTcpStatistic(&TcpStatistics::connectionsOpened);
+		RunSlotOutput(handle.index, now);
+		return handle;
+	}
+
+
+	// Queues data in the send ring of the connection, and sends what the window allows at once. Returns the number of bytes the ring accepted, busy
+	// when it is full, and the stored error or connectionClosed (TcpConnection::Send).
+	Result<uint32> SendTcp(TcpSocket socket, std::span<const uint8> data) requires (tcpEnabled) {
+		typename TcpTableType::Slot* slot = tcp.Resolve(socket);
+		if (slot == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		Result<uint32> accepted = slot->connection.Send(data);
+		RunSlotOutput(socket.index, clockFunction());
+		return accepted;
+	}
+
+
+	// Takes the bytes of the receive ring into buffer. An ACK goes out at once when the window grew enough (RFC 9293 section 3.8.6.2.2). timeout when
+	// nothing has come yet, connectionClosed after the peer's FIN, and the stored error after a failure (TcpConnection::Receive).
+	Result<uint32> ReceiveTcp(TcpSocket socket, std::span<uint8> buffer) requires (tcpEnabled) {
+		typename TcpTableType::Slot* slot = tcp.Resolve(socket);
+		if (slot == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		Result<uint32> received = slot->connection.Receive(buffer);
+		RunSlotOutput(socket.index, clockFunction());
+		return received;
+	}
+
+
+	// Ends the send side: the FIN follows the queued data and goes out at once (RFC 9293 section 3.10.4). ok when the close is in place.
+	ResultStatus ShutdownTcp(TcpSocket socket) requires (tcpEnabled) {
+		typename TcpTableType::Slot* slot = tcp.Resolve(socket);
+		if (slot == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		ResultStatus status = slot->connection.ShutdownSend();
+		RunSlotOutput(socket.index, clockFunction());
+		return status;
+	}
+
+
+	// The application lets the handle go (RFC 9293 section 3.10.4, CLOSE). The FIN goes out at once, or the RST when unread bytes are lost. The handle
+	// is stale from now on, and the slot is free once the connection has closed (TIME-WAIT ends after 2 MSL). ok, or notExist for a stale handle.
+	ResultStatus CloseTcp(TcpSocket socket) requires (tcpEnabled) {
+		typename TcpTableType::Slot* slot = tcp.Resolve(socket);
+		if (slot == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		uint32 now = clockFunction();
+		slot->connection.Release(now);
+		RunSlotOutput(socket.index, now);
+		tcp.Release(socket);
+		return ResultStatus::ok;
+	}
+
+
+	// Aborts the connection (RFC 9293 section 3.10.5): one RST goes to the peer at once when the state has a connection to tear down, and the slot is
+	// free at once. The RST is best effort: when the link refuses it, it is lost. ok, or notExist for a stale handle.
+	ResultStatus AbortTcp(TcpSocket socket) requires (tcpEnabled) {
+		typename TcpTableType::Slot* slot = tcp.Resolve(socket);
+		if (slot == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		Endpoint peer = slot->remote;
+		TcpSegment reset;
+		if (slot->connection.Abort(reset)) {
+			static_cast<void>(SendReset(reset, peer.address, nullptr));
+		}
+
+		tcp.Release(socket);
+		return ResultStatus::ok;
+	}
+
+
+	// The state of the connection, as the caller reads it (TcpStatus). notExist for a stale handle.
+	Result<TcpStatus> StatusOf(TcpSocket socket) const requires (tcpEnabled) {
+		const typename TcpTableType::Slot* slot = tcp.Resolve(socket);
+		if (slot == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		return slot->connection.Status();
+	}
+
+
+	// The counters of the TCP module. The function exists only with both Tcp() and Statistics().
+	TcpStatistics GetTcpStatistics() const requires (tcpStatisticsBuilt) {
+		return tcpStatistics;
 	}
 
 
@@ -925,6 +1158,13 @@ private:
 			}
 		}
 
+		if constexpr (tcpEnabled) {
+			if (datagram.protocol == Ipv4Packet::protocolTcp) {
+				HandleTcp(datagram, sourceMac, destinationMac);
+				return;
+			}
+		}
+
 		CountStatistic(&InterfaceStatistics::framesUnsupported);
 	}
 
@@ -1031,6 +1271,16 @@ private:
 		}
 
 		const IcmpPacket& message = decoded.Value();
+		if constexpr (tcpEnabled) {
+			if (message.type == IcmpPacket::typeDestinationUnreachable) {
+				if (!HandleTcpIcmp(datagram, message)) {
+					CountStatistic(&InterfaceStatistics::icmpIgnored);
+				}
+
+				return;
+			}
+		}
+
 		if (message.type != IcmpPacket::typeEchoRequest || IsBroadcastAddress(datagram.destination)) {
 			CountStatistic(&InterfaceStatistics::icmpIgnored);
 			return;
@@ -1318,6 +1568,300 @@ private:
 	uint16 NextIdentification() {
 		identification = static_cast<uint16>(identification + 1U);
 		return identification;
+	}
+
+
+	// True when a slot is free for a new connection.
+	bool HasFreeTcpSlot() const requires (tcpEnabled) {
+		for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
+			if (tcp.IsFree(index)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// The error of a connection, as its status reports it.
+	ResultStatus TcpErrorOf(std::size_t index) const requires (tcpEnabled) {
+		return tcp.slots[index].connection.Status().error;
+	}
+
+
+	// Adds one to a TCP counter, when the builder has Tcp() and Statistics(). Otherwise the call compiles to nothing.
+	void CountTcpStatistic(uint32 TcpStatistics::* counter) {
+		if constexpr (tcpStatisticsBuilt) {
+			tcpStatistics.*counter = tcpStatistics.*counter + 1U;
+		} else {
+			static_cast<void>(counter);
+		}
+	}
+
+
+	// Counts a connection that failed in this call: its error went from ok to another status. before is the error read before the call.
+	void CountTcpFailure(ResultStatus before, std::size_t index) {
+		if constexpr (tcpStatisticsBuilt) {
+			if (before == ResultStatus::ok && TcpErrorOf(index) != ResultStatus::ok) {
+				CountTcpStatistic(&TcpStatistics::connectionsFailed);
+			}
+		} else {
+			static_cast<void>(before);
+			static_cast<void>(index);
+		}
+	}
+
+
+	// Every connection that is not closed fails with the given status, and sends nothing (an address change, or ClearAddress()).
+	void FailTcpConnections(ResultStatus failure) requires (tcpEnabled) {
+		for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
+			typename TcpTableType::Slot& slot = tcp.slots[index];
+			if (!tcp.IsFree(index) && slot.connection.State() != TcpState::closed) {
+				ResultStatus before = TcpErrorOf(index);
+				slot.connection.Fail(failure);
+				CountTcpFailure(before, index);
+			}
+		}
+	}
+
+
+	// Runs the timers of every busy connection, then sends its output (RFC 9293 section 3.7 and 3.8). Called once per Poll().
+	void RunTcpOutput(uint32 now) requires (tcpEnabled) {
+		for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
+			if (!tcp.IsFree(index)) {
+				RunSlotOutput(index, now);
+			}
+		}
+	}
+
+
+	// The timers and the output of one busy connection: the same call that a changing call of the application makes, so that the change goes
+	// out at once. Nothing is sent without an address (the connections were failed by then).
+	void RunSlotOutput(std::size_t index, uint32 now) requires (tcpEnabled) {
+		if (!hasAddress || tcp.IsFree(index)) {
+			return;
+		}
+
+		typename TcpTableType::Slot& slot = tcp.slots[index];
+		ResultStatus before = TcpErrorOf(index);
+		slot.connection.RunTimers(now);
+		SendSlotOutput(index, now);
+		CountTcpFailure(before, index);
+	}
+
+
+	// Sends the segments that the connection asks for, one by one, until it has none, the ARP reply of the next hop is awaited, or the link refuses
+	// one. A refused segment is not Sent, so it is asked for again on the next call, except an RST, which closes the connection even when the link
+	// refuses it (RFC 9293 section 3.10.7.1: the connection goes, whether or not the reset arrives). The bound is the send ring's size and a few
+	// control segments, so the call ends even when a segment is refused in a way that makes no progress.
+	void SendSlotOutput(std::size_t index, uint32 now) requires (tcpEnabled) {
+		typename TcpTableType::Slot& slot = tcp.slots[index];
+		std::size_t limit = tcpSendBytes + controlSegmentAllowance;
+		for (std::size_t attempt = 0U; attempt < limit; ++attempt) {
+			TcpConnection::TcpOutgoing outgoing;
+			if (!slot.connection.NextSegment(now, outgoing)) {
+				return;
+			}
+
+			if (outgoing.header.Has(TcpSegment::flagReset)) {
+				static_cast<void>(SendReset(outgoing.header, slot.remote.address, nullptr));
+				slot.connection.Sent(outgoing, now);
+				continue;
+			}
+
+			if (TcpWaitsForArp(slot.remote.address)) {
+				return;
+			}
+
+			std::size_t headerLength = outgoing.header.HeaderSize();
+			std::size_t total = headerLength + outgoing.dataLength;
+			std::span<uint8> area = IpPayloadArea();
+			if (area.size() < total) {
+				return;
+			}
+
+			if (outgoing.dataLength > 0U) {
+				uint32 copied = slot.connection.CopyData(outgoing, area.subspan(headerLength));
+				if (copied != outgoing.dataLength) {
+					return;
+				}
+			}
+
+			Result<std::size_t> encoded = outgoing.header.EncodeHeader(address, slot.remote.address, area, outgoing.dataLength);
+			if (encoded.IsErr()) {
+				return;
+			}
+
+			if (SendIpv4InPlace(slot.remote.address, Ipv4Packet::protocolTcp, total) != ResultStatus::ok) {
+				return;
+			}
+
+			CountTcpStatistic(&TcpStatistics::segmentsSent);
+			if (outgoing.retransmission) {
+				CountTcpStatistic(&TcpStatistics::segmentsRetransmitted);
+			}
+
+			slot.connection.Sent(outgoing, now);
+		}
+	}
+
+
+	// True when the next hop of a TCP segment to destination has no ARP entry and a packet already waits for it. Such a segment is not queued
+	// behind that packet. The pending table holds one packet by default, so a queued segment would take a second place for one connection, and
+	// the SYN that waits would be doubled by its own retransmission. The connection's output ends here, as at a refusal of the link, and the
+	// segment is asked for again on a later call.
+	bool TcpWaitsForArp(Ipv4Address destination) {
+		Ipv4Address nextHop = SameNetwork(destination, address, netmask) ? destination : gateway;
+		MacAddress nextHopMac;
+		if (arpCache.Lookup(nextHop, clockFunction(), nextHopMac)) {
+			return false;
+		}
+
+		return FindPendingFor(nextHop) != nullptr;
+	}
+
+
+	// Sends a reset from our address to destination. With frameMac the frame goes to that MAC address, with no routing and no ARP, as the reset of a
+	// segment for no connection goes (RFC 9293 section 3.10.7.1). Without it the route of SendIpv4InPlace is used, as the RST of AbortTcp() and of a
+	// connection's output go. A reset that the link takes is counted in segmentsSent and in resetsSent here, so no caller counts it.
+	ResultStatus SendReset(const TcpSegment& reset, Ipv4Address destination, const MacAddress* frameMac) {
+		Result<std::size_t> encoded = reset.Encode(address, destination, IpPayloadArea());
+		if (encoded.IsErr()) {
+			return encoded.Error();
+		}
+
+		ResultStatus status = frameMac == nullptr ? SendIpv4InPlace(destination, Ipv4Packet::protocolTcp, encoded.Value())
+			: SendIpv4ToMac(*frameMac, destination, Ipv4Packet::protocolTcp, encoded.Value());
+		if (status == ResultStatus::ok) {
+			CountSentReset();
+		}
+
+		return status;
+	}
+
+
+	// One TCP segment that IPv4 took, and that is a reset: counted in segmentsSent and in resetsSent.
+	void CountSentReset() {
+		CountTcpStatistic(&TcpStatistics::segmentsSent);
+		CountTcpStatistic(&TcpStatistics::resetsSent);
+	}
+
+
+	// A TCP segment that arrived (RFC 9293 section 3.10.7). It is checked (a bad checksum is counted in segmentsDroppedBadChecksum), then given to
+	// the connection of its remote end and local port. A segment for no connection draws a reset, to the source MAC of its frame, unless it is
+	// itself a reset. A segment to a broadcast or multicast address, or from a multicast source, is not for us and gets no answer.
+	void HandleTcp(const Ipv4Packet& datagram, const MacAddress& sourceMac, const MacAddress& destinationMac) requires (tcpEnabled) {
+		if (destinationMac == broadcastMac || IsMulticast(destinationMac) || IsMulticast(sourceMac) || IsBroadcastAddress(datagram.destination) ||
+			IsMulticastAddress(datagram.destination)) {
+			CountStatistic(&InterfaceStatistics::framesNotForUs);
+			return;
+		}
+
+		Result<TcpSegment> decoded = TcpSegment::Decode(datagram.source, datagram.destination, datagram.payload);
+		if (decoded.IsErr()) {
+			if (decoded.Error() == ResultStatus::checksumMismatch) {
+				CountTcpStatistic(&TcpStatistics::segmentsDroppedBadChecksum);
+			} else {
+				CountDecodeError(decoded.Error());
+			}
+
+			return;
+		}
+
+		const TcpSegment& segment = decoded.Value();
+		CountTcpStatistic(&TcpStatistics::segmentsReceived);
+		if (segment.Has(TcpSegment::flagReset)) {
+			CountTcpStatistic(&TcpStatistics::resetsReceived);
+		}
+
+		uint32 now = clockFunction();
+		Endpoint peer;
+		peer.address = datagram.source;
+		peer.port = segment.sourcePort;
+		std::size_t index = tcp.FindConnection(peer, segment.destinationPort);
+		if (index == TcpTableType::noConnection) {
+			TcpSegment reset;
+			if (TcpSegment::ResetFor(segment, reset)) {
+				static_cast<void>(SendReset(reset, datagram.source, &sourceMac));
+			}
+
+			return;
+		}
+
+		typename TcpTableType::Slot& slot = tcp.slots[index];
+		ResultStatus before = TcpErrorOf(index);
+		TcpSegment reset;
+		if (slot.connection.Arrive(segment, now, reset)) {
+			static_cast<void>(SendReset(reset, datagram.source, &sourceMac));
+		}
+
+		CountTcpFailure(before, index);
+		RunSlotOutput(index, now);
+	}
+
+
+	// An ICMP Destination Unreachable that quotes a TCP segment of ours (RFC 1122 section 4.2.3.9, RFC 5927). The quoted segment must name one of
+	// our connections, and its sequence number must be in flight (QuotedSequenceInFlight), or the error is ignored. Codes 0, 1 and 5 are soft
+	// errors with networkIsUnreachable. Codes 2 and 3 refuse an opening (SYN-SENT), and are soft errors otherwise. Code 4 lowers the segment size
+	// (RFC 1191), to the next-hop MTU less 40, with the MTU read as at least 576: the segment of 536 bytes that every host must take (RFC 9293
+	// section 3.7.1) and the 40 bytes of the headers. Returns false when the message is ignored, so the caller counts it in icmpIgnored.
+	bool HandleTcpIcmp(const Ipv4Packet& datagram, const IcmpPacket& message) requires (tcpEnabled) {
+		std::span<const uint8> quoted = message.data;
+		if (quoted.size() < Ipv4Packet::minimumHeaderSize) {
+			return false;
+		}
+
+		std::size_t quotedHeaderLength = static_cast<std::size_t>(quoted[0] & 0x0FU) * 4U;
+		if (quotedHeaderLength < Ipv4Packet::minimumHeaderSize || quoted.size() < quotedHeaderLength + icmpQuotedTransportBytes || quoted[9] != Ipv4Packet::protocolTcp) {
+			return false;
+		}
+
+		Ipv4Address quotedSource = AddressCodec::GetIpv4Address(quoted, 12U);
+		Ipv4Address quotedDestination = AddressCodec::GetIpv4Address(quoted, 16U);
+		if (!hasAddress || quotedSource != address) {
+			return false;
+		}
+
+		uint16 localPort = ByteOrderCodec::Get<uint16, ByteOrder::big>(quoted, quotedHeaderLength);
+		uint16 remotePort = ByteOrderCodec::Get<uint16, ByteOrder::big>(quoted, quotedHeaderLength + 2U);
+		uint32 sequence = ByteOrderCodec::Get<uint32, ByteOrder::big>(quoted, quotedHeaderLength + 4U);
+		Endpoint peer;
+		peer.address = quotedDestination;
+		peer.port = remotePort;
+		std::size_t index = tcp.FindConnection(peer, localPort);
+		if (index == TcpTableType::noConnection) {
+			return false;
+		}
+
+		typename TcpTableType::Slot& slot = tcp.slots[index];
+		if (!slot.connection.QuotedSequenceInFlight(sequence)) {
+			return false;
+		}
+
+		ResultStatus before = TcpErrorOf(index);
+		uint8 code = message.code;
+		if (code == IcmpPacket::codeNetworkUnreachable || code == IcmpPacket::codeHostUnreachable || code == IcmpPacket::codeSourceRouteFailed) {
+			slot.connection.SoftError(ResultStatus::networkIsUnreachable);
+		} else if (code == IcmpPacket::codeProtocolUnreachable || code == IcmpPacket::codePortUnreachable) {
+			if (slot.connection.State() == TcpState::synSent) {
+				slot.connection.Fail(ResultStatus::connectionRefused);
+			} else {
+				slot.connection.SoftError(ResultStatus::connectionRefused);
+			}
+		} else if (code == IcmpPacket::codeFragmentationNeeded) {
+			uint16 nextHopMtu = IcmpPacket::NextHopMtuOf(datagram.payload);
+			if (nextHopMtu < ipv4MinimumMtu) {
+				return false;
+			}
+
+			uint32 effectiveMtu = nextHopMtu < tcpMinimumMtu ? tcpMinimumMtu : static_cast<uint32>(nextHopMtu);
+			slot.connection.LowerSegmentSize(static_cast<uint16>(effectiveMtu - tcpHeaderBytes));
+		} else {
+			return false;
+		}
+
+		CountTcpFailure(before, index);
+		return true;
 	}
 
 

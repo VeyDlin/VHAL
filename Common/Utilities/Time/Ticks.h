@@ -30,7 +30,8 @@ constexpr bool Reached(uint32 now, uint32 due) {
 
 // True when interval has passed since the counter stood at since. The difference is an unsigned count, so the answer is right across a
 // wrap for any interval below 2^32. A since that lies ahead of the counter gives a difference of 2^32 minus the distance, which is large,
-// so the callers keep since at or before the counter.
+// so the callers keep since at or before the counter. The difference starts again at zero 2^32 after since, so a caller that polls must ask
+// between interval and 2^32: an interval near 2^32 leaves it hardly any time, and one below 2^31 leaves it at least 2^31.
 constexpr bool Elapsed(uint32 now, uint32 since, uint32 interval) {
 	return now - since >= interval;
 }

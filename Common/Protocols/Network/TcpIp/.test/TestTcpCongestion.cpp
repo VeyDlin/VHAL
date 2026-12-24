@@ -170,10 +170,10 @@ static void LimitedTransmitIsNotCountedInSsthresh(uint32 base) {
 }
 
 
-// The window stops at 0x00FFFFFF bytes, the largest it keeps. A peer without window scaling never offers more than 65535 bytes, so the limit
-// holds no segment back. Worked with SMSS 1000: the initial window is 4000 bytes, and each acknowledgment in slow start adds 1000 bytes. After
-// 20000 acknowledgments the window would be 4000 + 20000000 = 20004000 bytes, which is above 0x00FFFFFF = 16777215, so it stops at the limit,
-// and it never falls on the way.
+// The window stops at 0xFFFF bytes, the largest it keeps. A peer without window scaling never offers more than 65535 bytes, so the limit holds
+// no segment back. Worked with SMSS 1000: the initial window is 4000 bytes, and each acknowledgment in slow start adds 1000 bytes. After 20000
+// acknowledgments the window would be 4000 + 20000000 = 20004000 bytes, which is above 0xFFFF = 65535, so it stops at the limit, and it never
+// falls on the way.
 static void SlowStartStopsAtTheWindowLimit() {
 	TcpCongestion congestion;
 	congestion.Reset(1000, 0U, false);
@@ -184,13 +184,13 @@ static void SlowStartStopsAtTheWindowLimit() {
 		VHAL_CHECK(congestion.Window() >= previous);
 		previous = congestion.Window();
 	}
-	VHAL_CHECK_EQ(congestion.Window(), 0x00FFFFFFU);
+	VHAL_CHECK_EQ(congestion.Window(), 0xFFFFU);
 }
 
 
 // The duplicates of a recovery inflate the window by one SMSS each (RFC 5681 section 3.2 step 4), and the limit holds there too. Worked with
 // SMSS 1000: the entry with a flight of 4000 gives a window of 5000. Then 20000 more duplicates would give 5000 + 20000000 bytes, so the window
-// stops at 0x00FFFFFF and never falls.
+// stops at 0xFFFF and never falls.
 static void DuplicatesInARecoveryStopAtTheWindowLimit(uint32 base) {
 	TcpCongestion congestion;
 	congestion.Reset(1000, base, false);
@@ -207,7 +207,18 @@ static void DuplicatesInARecoveryStopAtTheWindowLimit(uint32 base) {
 		VHAL_CHECK(congestion.Window() >= previous);
 		previous = congestion.Window();
 	}
-	VHAL_CHECK_EQ(congestion.Window(), 0x00FFFFFFU);
+	VHAL_CHECK_EQ(congestion.Window(), 0xFFFFU);
+}
+
+
+// The window of a segment of 65535 bytes: the initial window of two segments would pass the cap, so Reset stops it at 0xFFFF. A change to a
+// smaller size scales the window by the ratio of the sizes, 65535 * 1460 / 65535 = 1460, which is computed in 32 bits.
+static void InitialWindowOfAHugeSegmentIsStoppedAtTheCap() {
+	TcpCongestion congestion;
+	congestion.Reset(65535, 0U, false);
+	VHAL_CHECK_EQ(congestion.Window(), 0xFFFFU);
+	congestion.SegmentSizeChanged(1460);
+	VHAL_CHECK_EQ(congestion.Window(), 1460U);
 }
 
 
@@ -349,6 +360,7 @@ static void RepeatedTimeoutHoldsSsthresh() {
 
 
 int main() {
+	InitialWindowOfAHugeSegmentIsStoppedAtTheCap();
 	InitialWindowFollowsRfc5681();
 	SynLossLeavesOneSegment();
 	SlowStartGrowsByAtMostOneSegmentPerAck();

@@ -943,7 +943,110 @@ void IdleRestartIsDueAtOneTimeout() {
 }
 
 
+// Polls the connection every 60 s, from 60 s to 2^31 + 60 s, and returns the first poll at which it is closed, or 0 when none closes it. The
+// poll grid is coarse, so the time that a timer takes is read from the grid, not from the connection.
+uint32 FirstClosedPoll(TcpConnectionTest::Harness& harness) {
+	for (uint64 at = 60000U; at <= 0x80000000ULL + 60000ULL; at += 60000U) {
+		harness.now = static_cast<uint32>(at);
+		harness.connection.RunTimers(harness.now);
+		if (harness.connection.State() == TcpIp::TcpState::closed) {
+			return harness.now;
+		}
+	}
+
+	return 0U;
+}
+
+
+// The largest give-up time of the builder, 0x7FFFFFFF ms. A zero window with ten bytes to send, from the peer's SYN,ACK at time 0, is given up
+// at the first poll after 0x7FFFFFFF ms, and not before. Ticks::Elapsed holds for an interval only at a poll that comes before the counter wraps,
+// so with an interval near 2^32 nothing would ever fire (RFC 9293 section 3.8.6.1).
+void ZeroWindowIsGivenUpAtTheLargestGiveUpTime() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.limits.giveUpMs = 0x7FFFFFFFU;
+	harness.Open(1000U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagSyn | TcpSegment::flagAcknowledge), 5000U, 1001U, "", 0U), reset));
+	VHAL_CHECK_EQ(harness.Write(std::string(10U, 'x')).Value(), 10U);
+	harness.Take();
+
+	uint32 closedAt = FirstClosedPoll(harness);
+	VHAL_CHECK(closedAt >= 0x7FFFFFFFU);
+	VHAL_CHECK(closedAt - 0x7FFFFFFFU < 60000U);
+}
+
+
+// The largest connect timeout of the builder's range, 0x7FFFFFFF ms: a SYN that no one answers fails at the first poll after it.
+void UnansweredSynFailsAtTheLargestConnectTimeout() {
+	TcpConnectionTest::Harness harness;
+	TcpIp::TcpSocketSettings settings;
+	settings.connectTimeoutMs = 0x7FFFFFFFU;
+	harness.Open(1000U, settings);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	uint32 closedAt = FirstClosedPoll(harness);
+	VHAL_CHECK(closedAt >= 0x7FFFFFFFU);
+	VHAL_CHECK(closedAt - 0x7FFFFFFFU < 60000U);
+	VHAL_CHECK(harness.connection.State() == TcpIp::TcpState::closed);
+}
+
+
+// The largest maximum segment lifetime of the builder, 0x3FFFFFFF ms, so that 2 MSL fits in 32 bits. The peer's FIN is taken at 10 ms, which
+// starts TIME-WAIT, and it lasts 2 MSL: the state is still TIME-WAIT one millisecond before 10 ms + 2 MSL, and closed at that time.
+void TimeWaitEndsTwoLifetimesAfterTheLargestLifetime() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	harness.limits.maximumSegmentLifetimeMs = 0x3FFFFFFFU;
+	harness.Open(1000U);
+	harness.Take();
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagSyn | TcpSegment::flagAcknowledge), 5000U, 1001U, "", 8192U), reset));
+	harness.Take();
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 5U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U, "", 8192U), reset));
+	harness.now = 10U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(static_cast<uint8>(TcpSegment::flagFin | TcpSegment::flagAcknowledge), 5001U, 1002U, "", 8192U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpIp::TcpState::timeWait);
+
+	harness.now = 10U + 0x7FFFFFFEU - 1U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpIp::TcpState::timeWait);
+	harness.now = 10U + 0x7FFFFFFEU;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpIp::TcpState::closed);
+}
+
+
+// After a time-out SND.NXT goes back to SND.UNA, and the bytes from there up to the highest number sent are still in flight: an ICMP error that
+// quotes one of them is about a segment of ours (RFC 5927 section 4.1, with sendMaximum as the bound). Two segments of 536 bytes go out at 1000 ms.
+// At 2000 ms the time-out sends the first of them again, so SND.NXT is 1537 and the highest number sent is 2073. The number 1600 lies between the
+// two and is in flight; 1000 lies before SND.UNA, and 2073 is the highest number sent, and neither is in flight.
+void QuotedNumberBetweenSndNxtAndTheHighestSentIsInFlight() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+	harness.now = 1000U;
+	std::string text(1072, 'x');
+	VHAL_CHECK(harness.Write(text).IsOk());
+	VHAL_CHECK_EQ(harness.Take().size(), 2U);
+	harness.now = 2000U;
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	VHAL_CHECK(harness.connection.QuotedSequenceInFlight(1600U));
+	VHAL_CHECK(!harness.connection.QuotedSequenceInFlight(1000U));
+	VHAL_CHECK(!harness.connection.QuotedSequenceInFlight(2073U));
+}
+
+
 int main() {
+	QuotedNumberBetweenSndNxtAndTheHighestSentIsInFlight();
+	ZeroWindowIsGivenUpAtTheLargestGiveUpTime();
+	UnansweredSynFailsAtTheLargestConnectTimeout();
+	TimeWaitEndsTwoLifetimesAfterTheLargestLifetime();
 	AckWhileProbingCarriesSndNxt();
 	RetransmittedByteIsSentAloneBeforeNewBytes();
 	IdleRestartIsDueAtOneTimeout();

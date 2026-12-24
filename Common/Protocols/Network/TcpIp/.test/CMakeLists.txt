@@ -41,7 +41,18 @@ vhal_declared(Test*.cpp
   TestTcpConnectionTransfer.cpp
   TestTcpConnectionTimers.cpp
   TestTcpConnectionProtection.cpp
-  TestTcpConnectionPair.cpp)
+  TestTcpConnectionPair.cpp
+  TestTcpConnectionTable.cpp
+  TestInterfaceTcpClient.cpp
+  TestInterfaceTcpRefusals.cpp
+  TestInterfaceTcpSlots.cpp
+  TestInterfaceTcpWire.cpp
+  TestInterfaceTcpPair.cpp
+  TestInterfaceTcpIcmp.cpp
+  TestInterfaceTcpClock.cpp
+  TestInterfaceTcpStatistics.cpp
+  TestInterfaceTcpRandom.cpp
+  TestInterfaceTcpFrames.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -65,6 +76,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSegment.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSocket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnection.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnectionTable.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -423,5 +435,105 @@ vhal_test(TestTcpConnectionPair.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
+# The connection table: the claim and the release of the slots and the generation that wraps past 65535 without 0, the lookup by remote end and
+# local port, the free rule with a reset waiting, the local port of RFC 6056 algorithm 3 and every port of the range in use but one, the initial
+# sequence number of RFC 6528 section 3, the quoted sequence number of ICMP, and the builder's settings of Tcp().
+vhal_test(TestTcpConnectionTable.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
+
 # The wiki snippet check of the TCP/IP page: every C++ block compiles as its own translation unit.
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Readme.md)
+
+# The TCP connection of the interface over a simulated wire: the life of an active connection with its frames compared byte for byte, the
+# gratuitous ARP and the ARP request, the RST for a closed port, no reset to a broadcast or a group, UDP that sends while TCP waits for the same
+# next hop, and a table without Tcp() that counts the segment as unsupported.
+vhal_test(TestInterfaceTcpClient.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The refusals of ConnectTcp in their order: the parameters, the address of ours, the route, the given port that is in use, and a full table.
+vhal_test(TestInterfaceTcpRefusals.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The slots of the connections: four at once to one remote end with consecutive ports and busy for the fifth, a slot used again with its stale
+# handle, a failed connection that keeps its error until CloseTcp, CloseTcp in each state, AbortTcp, ARP that answers late or never, and an
+# address change.
+vhal_test(TestInterfaceTcpSlots.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The link refuses a frame in the middle of a burst, the FIN and the RST: a refused segment is sent again by the next poll, and a refused reset is
+# not sent again.
+vhal_test(TestInterfaceTcpWire.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# A simultaneous open between two interfaces with given local ports, 20 KB each way through 2048-byte rings, and the close from each side.
+vhal_test(TestInterfaceTcpPair.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The ICMP errors that quote TCP: each code 0 to 5 of Destination Unreachable, the soft errors, the refusal of an opening connection by codes 2 and 3,
+# the next-hop MTU of code 4 at 0, 67, 68, 575, 576, 1400 and 9000, the quotes with a sequence number below SND.UNA or from sendMaximum on, a quote
+# of UDP, a quote cut short at every length, a quote of another remote end, port or source, and the interface without Tcp().
+vhal_test(TestInterfaceTcpIcmp.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The clock moves by 1 ms at every reading of the interface. Over it: the opening and a transfer both ways, a window of zero and its opening, the
+# keep-alive and the answered probes, the close from each side, TIME-WAIT of 2 MSL, and FIN-WAIT-2 of a released connection.
+vhal_test(TestInterfaceTcpClock.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The counters of the TCP segments: a reset of a closed port, of AbortTcp() and of a connection output is counted in segmentsSent and in resetsSent, and a
+# segment that waits for ARP counts as sent.
+vhal_test(TestInterfaceTcpStatistics.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The frames of the TCP module: a frame cut at every length, a SYN with IPv4 options and Ethernet padding, and the size of our segments for each
+# MSS option of the peer.
+vhal_test(TestInterfaceTcpFrames.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# A deterministic random run of two interfaces with Tcp(4) and small rings on two wires with faults, refusals, address changes, random
+# segments and ICMP errors, and the clock moving across the wrap of 2^32: the invariants of the prefix, the handles, the slots and the counters.
+vhal_test(TestInterfaceTcpRandom.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")

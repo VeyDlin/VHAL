@@ -34,6 +34,8 @@ set(tcpipSizeRows
   "ConfigInterfaceStatistics|Interface with Statistics(): the core and the 16 counters"
   "ConfigInterfaceUdp|Interface with Udp(4): the core, and the socket calls of open, send, receive and close"
   "ConfigInterfaceUdpStatistics|Interface with Udp(4) and Statistics(): the Udp row, the 16 counters and the 6 UDP counters"
+  "ConfigInterfaceTcp|Interface with Tcp(1): the core, and the calls of connect, send, receive and close, with the peer's SYN,ACK and FIN"
+  "ConfigInterfaceTcpStatistics|Interface with Tcp(1) and Statistics(): the Tcp row, the 16 counters and the 8 TCP counters, three of them read back"
   "ConfigDnsCore|Interface with Udp(2) and a DnsClient without a cache: the client's start, poll, literal and answer"
   "ConfigDnsCache|Interface with Udp(2) and a DnsClient with a 4-entry cache: the DnsCore row with the cache"
   "ConfigInterfaceDhcp|Interface with Udp(2) and the DHCP client: Start, a Poll, the state and Release"
@@ -52,6 +54,14 @@ set(tcpipLimitText_ConfigInterfaceUdp_cortex-m4 4914)
 set(tcpipLimitRam_ConfigInterfaceUdp_cortex-m4 9364)
 set(tcpipLimitText_ConfigInterfaceUdp_cortex-m0plus 5362)
 set(tcpipLimitRam_ConfigInterfaceUdp_cortex-m0plus 9364)
+set(tcpipLimitText_ConfigInterfaceTcp_cortex-m4 13532)
+set(tcpipLimitRam_ConfigInterfaceTcp_cortex-m4 9084)
+set(tcpipLimitText_ConfigInterfaceTcp_cortex-m0plus 15200)
+set(tcpipLimitRam_ConfigInterfaceTcp_cortex-m0plus 9084)
+set(tcpipLimitText_ConfigInterfaceTcpStatistics_cortex-m4 14064)
+set(tcpipLimitRam_ConfigInterfaceTcpStatistics_cortex-m4 9180)
+set(tcpipLimitText_ConfigInterfaceTcpStatistics_cortex-m0plus 15768)
+set(tcpipLimitRam_ConfigInterfaceTcpStatistics_cortex-m0plus 9180)
 set(tcpipLimitText_ConfigDnsCore_cortex-m4 7490)
 set(tcpipLimitRam_ConfigDnsCore_cortex-m4 7360)
 set(tcpipLimitText_ConfigDnsCore_cortex-m0plus 8234)
