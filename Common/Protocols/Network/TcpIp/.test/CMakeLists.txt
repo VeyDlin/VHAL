@@ -32,6 +32,7 @@ vhal_declared(Test*.cpp
   TestDhcpClientWithServer.cpp
   TestFaultLink.cpp
   TestTapInterop.cpp
+  TestTapTcpInterop.cpp
   TestTcpSequence.cpp
   TestTcpRetransmitTimer.cpp
   TestTcpCongestion.cpp
@@ -52,7 +53,8 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpClock.cpp
   TestInterfaceTcpStatistics.cpp
   TestInterfaceTcpRandom.cpp
-  TestInterfaceTcpFrames.cpp)
+  TestInterfaceTcpFrames.cpp
+  TestInterfaceTcpFaults.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -336,12 +338,25 @@ vhal_test(TestFaultLink.cpp
 
 # The kernel interop test: over the TAP device that VHAL_TAP names, the kernel's ping is answered, a UDP datagram goes each way up to 1472 bytes
 # and comes back byte for byte, and a closed UDP port gives ECONNREFUSED to the kernel. Without VHAL_TAP it prints VHAL_SKIP: and is skipped.
+# It and the other TAP test share one device, so they hold the same resource.
 vhal_test(TestTapInterop.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
-    "${CMAKE_CURRENT_SOURCE_DIR}")
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  RESOURCE_LOCK tap-device)
+
+# The TCP connections of the interface with the Linux kernel, over the same TAP device: our client and the kernel's servers move 1 MB each way,
+# close from each side, half-close, reset, refuse and hold a zero window, with four connections at once, keep-alive and Nagle on and off, each
+# clean and the first three again through a FaultLink. Without VHAL_TAP it prints VHAL_SKIP: and is skipped.
+vhal_test(TestTapTcpInterop.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  RESOURCE_LOCK tap-device)
 
 # The comparisons of TCP sequence numbers modulo 2^32: Before, AtOrBefore and Later hold across the wrap from 0xFFFFFFFF to 0, and equal
 # numbers are not before each other.
@@ -532,6 +547,16 @@ vhal_test(TestInterfaceTcpFrames.cpp
 # A deterministic random run of two interfaces with Tcp(4) and small rings on two wires with faults, refusals, address changes, random
 # segments and ICMP errors, and the clock moving across the wrap of 2^32: the invariants of the prefix, the handles, the slots and the counters.
 vhal_test(TestInterfaceTcpRandom.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The TCP connections of two interfaces on a simulated wire with faults: 300 KB each way at once, under eight seeds and four mixes (loss,
+# reorder and duplicates at 5 %, and the three with 1 % bit errors). The data is identical, each fault of the mix fires, both sides close, and
+# the slots are free after 2 MSL. It runs on every platform.
+vhal_test(TestInterfaceTcpFaults.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
