@@ -48,7 +48,8 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpSlots.cpp
   TestInterfaceTcpWire.cpp
   TestInterfaceTcpPair.cpp
-  TestInterfaceTcpIcmp.cpp)
+  TestInterfaceTcpIcmp.cpp
+  TestInterfaceTcpClock.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -492,6 +493,15 @@ vhal_test(TestInterfaceTcpPair.cpp
 # the next-hop MTU of code 4 at 0, 67, 68, 575, 576, 1400 and 9000, the quotes with a sequence number below SND.UNA or from sendMaximum on, a quote
 # of UDP, a quote cut short at every length, a quote of another remote end, port or source, and the interface without Tcp().
 vhal_test(TestInterfaceTcpIcmp.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The clock moves by 1 ms at every reading of the interface. Over it: the opening and a transfer both ways, a window of zero and its opening, the
+# keep-alive and the answered probes, the close from each side, TIME-WAIT of 2 MSL, and FIN-WAIT-2 of a released connection.
+vhal_test(TestInterfaceTcpClock.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
