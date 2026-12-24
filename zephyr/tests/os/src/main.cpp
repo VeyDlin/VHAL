@@ -114,6 +114,25 @@ public:
 };
 
 
+// Waits on a shared event with its own bits and time-out. The test reads the result and the time of the wait after the thread ends.
+class EventWaiterThread: public OS::ThreadStatic<512> {
+public:
+	OS::Event* target = nullptr;
+	OS::tEventBits waitBits = 0U;
+	std::chrono::milliseconds waitTime = 0ms;
+	volatile OS::tEventBits result = 0U;
+	volatile int64 waitedMs = 0;
+	volatile bool finished = false;
+
+	void Execute() override {
+		int64 start = k_uptime_get();
+		result = target->WaitFor(waitTime, waitBits);
+		waitedMs = k_uptime_get() - start;
+		finished = true;
+	}
+};
+
+
 OS::MailBox<int, 2> isrBox;
 int isrPutValue = 0;
 volatile bool isrPutResult = false;
@@ -122,6 +141,11 @@ OS::Mutex isrMutex;
 volatile bool isrLockResult = true;
 
 WaitThread isrThread;
+
+EventWaiterThread eventWaiterOne;
+EventWaiterThread eventWaiterTwo;
+EventWaiterThread eventWaiterThree;
+EventWaiterThread eventWaiterFour;
 
 OS::TimerHandleStatic<512> ticker;
 volatile uint32 tickCount = 0U;
@@ -302,6 +326,81 @@ ZTEST(vhal_os, test_event_any_and_all) {
 
 	OS::tEventBits laterBits = event.Wait(OS::EventMode::waitAnyBits, 0b01U);
 	zassert_equal(laterBits, 0b01U, "a later Wait(any) returned %u, the timed-out bit was lost", laterBits);
+}
+
+
+// Two threads wait on one event with their own bits and time-outs. The signal is for the second one's bit, so it wakes at once, and the
+// first one ends by its own time-out with no bits.
+ZTEST(vhal_os, test_event_waiters_own_bits_and_time_outs) {
+	OS::Event shared(100ms, 0b11U);
+	eventWaiterOne.target = &shared;
+	eventWaiterOne.waitBits = 0b01U;
+	eventWaiterOne.waitTime = 20ms;
+	eventWaiterOne.finished = false;
+	eventWaiterTwo.target = &shared;
+	eventWaiterTwo.waitBits = 0b10U;
+	eventWaiterTwo.waitTime = 200ms;
+	eventWaiterTwo.finished = false;
+	OS::Rtos::CreateThread(eventWaiterOne, OS::ThreadPriority::normal, "one");
+	OS::Rtos::CreateThread(eventWaiterTwo, OS::ThreadPriority::normal, "two");
+	k_msleep(5);
+
+	shared.Signal(0b10U);
+	k_msleep(60);
+
+	zassert_true(eventWaiterTwo.finished, "the waiter for bit 1 did not finish");
+	zassert_equal(eventWaiterTwo.result, 0b10U, "the waiter for bit 1 returned %u", eventWaiterTwo.result);
+	zassert_true(eventWaiterTwo.waitedMs < 50LL, "the waiter for bit 1 ended after %lld ms, not by its signal", eventWaiterTwo.waitedMs);
+	zassert_true(eventWaiterOne.finished, "the waiter for bit 0 did not finish");
+	zassert_equal(eventWaiterOne.result, 0U, "the waiter for bit 0 returned %u with no bit set", eventWaiterOne.result);
+	zassert_true(eventWaiterOne.waitedMs >= 20LL, "WaitFor(20 ms) returned after %lld ms", eventWaiterOne.waitedMs);
+}
+
+
+ZTEST(vhal_os, test_event_bits_set_before_wait) {
+	OS::Event event(100ms, 0b11U);
+	event.Signal(0b101U);
+
+	int64 start = k_uptime_get();
+	OS::tEventBits first = event.WaitFor(10ms, 0b100U);
+	int64 elapsed = k_uptime_get() - start;
+	zassert_equal(first, 0b100U, "WaitFor on a bit set before the wait returned %u", first);
+	zassert_true(elapsed < 5LL, "WaitFor on a bit set before the wait took %lld ms", elapsed);
+
+	// The bit was consumed, so the second wait ends by its time-out. The bit 0 was not in its mask, so it stays set.
+	start = k_uptime_get();
+	OS::tEventBits second = event.WaitFor(10ms, 0b100U);
+	elapsed = k_uptime_get() - start;
+	zassert_equal(second, 0U, "the consumed bit was still returned: %u", second);
+	zassert_true(elapsed >= 10LL, "the second WaitFor returned after %lld ms, before its time-out", elapsed);
+
+	OS::tEventBits kept = event.WaitFor(10ms, 0b001U);
+	zassert_equal(kept, 0b001U, "bit 0 was lost after a wait for bit 2: %u", kept);
+}
+
+
+// Two threads wait for the same bit in the any mode. One signal for that bit wakes both, and each returns the bit.
+ZTEST(vhal_os, test_event_one_signal_wakes_both_waiters) {
+	OS::Event shared(100ms, 0b11U);
+	eventWaiterThree.target = &shared;
+	eventWaiterThree.waitBits = 0b01U;
+	eventWaiterThree.waitTime = 200ms;
+	eventWaiterThree.finished = false;
+	eventWaiterFour.target = &shared;
+	eventWaiterFour.waitBits = 0b11U;
+	eventWaiterFour.waitTime = 200ms;
+	eventWaiterFour.finished = false;
+	OS::Rtos::CreateThread(eventWaiterThree, OS::ThreadPriority::normal, "three");
+	OS::Rtos::CreateThread(eventWaiterFour, OS::ThreadPriority::normal, "four");
+	k_msleep(5);
+
+	shared.Signal(0b01U);
+	k_msleep(20);
+
+	zassert_true(eventWaiterThree.finished && eventWaiterFour.finished, "a waiter did not wake from the signal");
+	zassert_equal(eventWaiterThree.result, 0b01U, "the waiter for bit 0 returned %u", eventWaiterThree.result);
+	zassert_equal(eventWaiterFour.result, 0b01U, "the waiter for bits 0 and 1 returned %u", eventWaiterFour.result);
+	zassert_true(eventWaiterThree.waitedMs < 50LL && eventWaiterFour.waitedMs < 50LL, "a waiter ended by its time-out");
 }
 
 

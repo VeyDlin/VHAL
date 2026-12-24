@@ -44,10 +44,21 @@ Event(std::chrono::milliseconds delay, tEventBits maskBits);
 
 | Method | Description |
 |--------|-------------|
-| `Signal()` | Set the event flag bits. ISR-safe — automatically uses `xEventGroupSetBitsFromISR` when called from an interrupt |
-| `Wait(mode, mask)` | Block until flags are set or timeout. Returns the bits that were set. Flags are cleared after `Wait()` returns |
+| `Signal()` | Set the event flag bits of the object. ISR-safe — automatically uses `xEventGroupSetBitsFromISR` when called from an interrupt |
+| `Signal(bits)` | Set the given bits, in the same way as `Signal()`. ISR-safe |
+| `Wait(mode, mask)` | Block until flags are set or timeout, with the timeout of the object. Returns the bits of the mask that are set, see below |
+| `WaitFor(timeout, mask, mode)` | Like `Wait()`, with a timeout of its own. Two threads can wait on one event with different timeouts |
 | `SetTimeout(duration)` | Change the default wait timeout |
 | `SetMaskBits(mask)` | Change the default signal mask |
+
+## Result of a Wait
+
+`Wait()` and `WaitFor()` return the bits of the mask that are set when the wait ends. The result is masked by the caller, so it holds no bit that was not asked for, whatever the port returns on a timeout.
+
+- With `EventMode::waitAnyBits`, a result of 0 is a timeout. Any other result means a bit was received.
+- With `EventMode::waitAllBits`, the wait succeeded when the result equals the mask. A smaller result is a timeout, and the bits that were set stay set.
+
+A waiter whose condition holds when a signal sets bits wakes, even when another waiter clears its bits first. The bits that a woken waiter waits for are cleared, and a timeout clears nothing.
 
 ## Wait Modes
 
