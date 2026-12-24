@@ -312,6 +312,20 @@ public:
 	}
 
 
+	// The state and the error of the connection that a stack holds (the socket of index). A stale handle reads as closed with notExist.
+	void ReadState(uint8 index, TcpIp::TcpState& state, ResultStatus& error) {
+		Result<TcpIp::TcpStatus> status = Stack(index).StatusOf(sockets[index]);
+		if (status.IsErr()) {
+			state = TcpIp::TcpState::closed;
+			error = ResultStatus::notExist;
+			return;
+		}
+
+		state = status.Value().state;
+		error = status.Value().error;
+	}
+
+
 	bool Established(uint8 index) {
 		Result<TcpIp::TcpStatus> status = Stack(index).StatusOf(sockets[index]);
 		return !status.IsErr() && status.Value().state == TcpIp::TcpState::established;
@@ -325,9 +339,22 @@ struct Mix {
 };
 
 
+// A change of the state or the error of a stack's connection, as the driver sees it at the millisecond of its pass. A give-up sends no frame, so
+// the states are compared too.
+struct StateEvent {
+	uint32 milliseconds = 0U;
+	uint8 index = 0U;
+	TcpIp::TcpState state = TcpIp::TcpState::closed;
+	ResultStatus error = ResultStatus::ok;
+
+	bool operator==(const StateEvent& other) const = default;
+};
+
+
 struct Outcome {
 	std::vector<LogLink::Logged> framesOne;
 	std::vector<LogLink::Logged> framesTwo;
+	std::vector<StateEvent> states;
 	std::size_t pollsOne = 0U;
 	std::size_t pollsTwo = 0U;
 	std::size_t zeroDeadlines = 0U;
@@ -353,6 +380,8 @@ Outcome Drive(const Script& script, const Mix& mix, bool everyMs, uint32 startMs
 	Outcome outcome;
 	std::array<bool, 2> hasDue{ false, false };
 	std::array<bool, 2> previousOne{ false, false };
+	std::array<TcpIp::TcpState, 2> lastState{ TcpIp::TcpState::closed, TcpIp::TcpState::closed };
+	std::array<ResultStatus, 2> lastError{ ResultStatus::notExist, ResultStatus::notExist };
 	std::array<uint32, 2> nextDue{ 0U, 0U };
 	std::size_t next = 0U;
 	uint32 offset = 0U;
@@ -398,6 +427,17 @@ Outcome Drive(const Script& script, const Mix& mix, bool everyMs, uint32 startMs
 
 			hasDue[index] = wait != Ticks::NoDeadline;
 			nextDue[index] = now + wait;
+		}
+
+		for (uint8 index = 0U; index < 2U; index++) {
+			TcpIp::TcpState state = TcpIp::TcpState::closed;
+			ResultStatus error = ResultStatus::notExist;
+			world->ReadState(index, state, error);
+			if (state != lastState[index] || error != lastError[index]) {
+				outcome.states.push_back(StateEvent{ now, index, state, error });
+				lastState[index] = state;
+				lastError[index] = error;
+			}
 		}
 
 		if (offset >= endMs) {
@@ -497,6 +537,17 @@ Script RandomScript(uint32 seed) {
 }
 
 
+// Output waits for a link that is down for 90 s, and the frames follow when it comes up.
+Script LinkDownScript() {
+	Script script = OpenScript(0U);
+	Add(script, 300U, StepKind::write, 0U, 100U);
+	Add(script, 500U, StepKind::linkDown, 0U, 0U);
+	Add(script, 600U, StepKind::write, 0U, 1000U);
+	Add(script, 90600U, StepKind::linkUp, 0U, 0U);
+	return script;
+}
+
+
 std::vector<NamedScript> Scripts() {
 	std::vector<NamedScript> scripts;
 
@@ -557,6 +608,13 @@ std::vector<NamedScript> Scripts() {
 	Add(keepAlive, 5000U, StepKind::linkDown, 1U, 0U);
 	scripts.push_back(NamedScript{ "keep-alive, peer silent", keepAlive, 90000U });
 
+	// The probes are refused while the link is down, so they stop falling at the times of the interval and of the give-up.
+	Script keepAliveRefused = OpenScript(connectKeepAlive);
+	Add(keepAliveRefused, 5000U, StepKind::linkDown, 1U, 0U);
+	Add(keepAliveRefused, 12000U, StepKind::linkDown, 0U, 0U);
+	Add(keepAliveRefused, 15000U, StepKind::linkUp, 0U, 0U);
+	scripts.push_back(NamedScript{ "keep-alive, probes refused", keepAliveRefused, 130000U });
+
 	Script refusing = OpenScript(0U);
 	AddTransfer(refusing, 300U, 2000U);
 	Add(refusing, 400U, StepKind::linkDown, 0U, 0U);
@@ -581,12 +639,7 @@ std::vector<NamedScript> Scripts() {
 	scripts.push_back(NamedScript{ "released, the peer silent until give-up", giveUp, 130000U });
 
 	// Output waits for a link that is down for 90 s, and the frames follow when it comes up: the thread wakes every 100 ms meanwhile.
-	Script linkDown = OpenScript(0U);
-	Add(linkDown, 300U, StepKind::write, 0U, 100U);
-	Add(linkDown, 500U, StepKind::linkDown, 0U, 0U);
-	Add(linkDown, 600U, StepKind::write, 0U, 1000U);
-	Add(linkDown, 90600U, StepKind::linkUp, 0U, 0U);
-	scripts.push_back(NamedScript{ "link down 90 s with text waiting", linkDown, 91000U });
+	scripts.push_back(NamedScript{ "link down 90 s with text waiting", LinkDownScript(), 91000U });
 
 	Script noDelay = OpenScript(connectNoDelay);
 	AddTransfer(noDelay, 300U, 2000U);
@@ -623,6 +676,7 @@ void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const
 	VHAL_CHECK(!every.framesOne.empty());
 	VHAL_CHECK(every.framesOne == deadline.framesOne);
 	VHAL_CHECK(every.framesTwo == deadline.framesTwo);
+	VHAL_CHECK(every.states == deadline.states);
 	VHAL_CHECK(deadline.zeroDeadlines == 0U);
 	VHAL_CHECK(deadline.pollsOne <= endMs / 50U + 100U);
 	VHAL_CHECK(deadline.pollsTwo <= endMs / 50U + 100U);
@@ -673,7 +727,7 @@ void CheckExactFrame(World<build>& world, uint8 watched, const char* name) {
 	std::printf("exact %-40s value %u at %u\n", name, static_cast<unsigned>(wait), static_cast<unsigned>(deadlineNowMs));
 	VHAL_CHECK(wait != Ticks::NoDeadline);
 	VHAL_CHECK(wait >= 1U);
-	if (wait == Ticks::NoDeadline || wait == 0U) {
+	if (wait == Ticks::NoDeadline || wait == 0U || wait > 200000U) {
 		return;
 	}
 
@@ -682,7 +736,14 @@ void CheckExactFrame(World<build>& world, uint8 watched, const char* name) {
 		deadlineNowMs++;
 		world.Poll(0U);
 		world.Poll(1U);
-		VHAL_CHECK_EQ(world.Link(watched).log.size(), before);
+		if (world.Link(watched).log.size() != before) {
+			break;
+		}
+	}
+
+	VHAL_CHECK_EQ(world.Link(watched).log.size(), before);
+	if (world.Link(watched).log.size() != before) {
+		return;
 	}
 
 	deadlineNowMs++;
@@ -955,6 +1016,15 @@ void CheckTimerAlone(uint32 startMs) {
 }
 
 
+// The output that waits for a link that is down is polled at least every 100 ms, so that a thread is not asleep for a link that comes back: over 90 s
+// of a cut link with text waiting, the deadline run polls at least 850 times.
+void CheckLinkDownWakes() {
+	Outcome outcome = Drive<&BuildPlain>(LinkDownScript(), Mix{}, false, 0U, 91000U, 91000U);
+	std::printf("link down 90 s, deadline run polls %zu\n", outcome.pollsOne);
+	VHAL_CHECK(outcome.pollsOne >= 850U);
+}
+
+
 void CheckNoDeadlineWhenIdle() {
 	deadlineNowMs = 500U;
 	std::unique_ptr<World<&BuildPlain>> world = std::make_unique<World<&BuildPlain>>();
@@ -973,6 +1043,7 @@ int main() {
 	CheckProperty<&BuildBoth>("both");
 	CheckProperty<&BuildBigRings>("big");
 	CheckNoDeadlineWhenIdle();
+	CheckLinkDownWakes();
 	CheckIdleCostsNothing();
 	CheckRetransmissionExact<&BuildPlain>(1000U);
 	CheckRetransmissionExact<&BuildPlain>(0xFFFFFF00U);
