@@ -679,7 +679,171 @@ void ReleaseWithUnreadBytesClosesAtOnceInLastAckClosingAndTimeWait() {
 }
 
 
+// The link refuses the segment that the connection gives out at harness.now, so nothing is Sent: the output of the test stands for the frame
+// that the link did not take. The segment is returned for the tests that check it.
+TcpIp::TcpConnection::TcpOutgoing RefusedNextSegment(TcpConnectionTest::Harness& harness) {
+	harness.connection.RunTimers(harness.now);
+	TcpIp::TcpConnection::TcpOutgoing outgoing;
+	VHAL_CHECK(harness.connection.NextSegment(harness.now, outgoing));
+	return outgoing;
+}
+
+
+// Our 500 bytes at 1001 are taken by the link. A time-out at 5000 ms sets SND.NXT back to SND.UNA, and the link refuses the retransmission, so
+// SND.NXT stays at 1001 while the highest number sent is 1501. The peer may have the 500 bytes (its ACK may be lost), so its RCV.NXT may be 1501.
+// RFC 9293 section 3.10.5 gives the RST the sequence number SND.NXT, which here means the highest number sent: a RST at 1001 lies before RCV.NXT,
+// and RFC 5961 section 3.2 has the peer discard it. The sequence of the RST is therefore 1501.
+void AbortAfterRefusedRetransmissionCarriesTheHighestSent() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+	VHAL_CHECK_EQ(harness.Write(std::string(500U, 'x')).Value(), 500U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 5000U;
+	VHAL_CHECK_EQ(RefusedNextSegment(harness).header.sequence, 1001U);
+	TcpSegment reset;
+	VHAL_CHECK(harness.connection.Abort(reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1501U);
+}
+
+
+// The same refused retransmission, then the peer's text arrives for a released socket. The RST of that answer carries the highest number sent,
+// 1501, since the FIN was not sent yet (RFC 1122 section 4.2.2.13, RFC 9293 section 3.10.5).
+void TextForReleasedSocketAfterRefusedRetransmissionCarriesTheHighestSent() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+	VHAL_CHECK_EQ(harness.Write(std::string(500U, 'x')).Value(), 500U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 5000U;
+	RefusedNextSegment(harness);
+	harness.connection.Release(harness.now);
+	TcpSegment reset;
+	VHAL_CHECK(harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "xyz"), reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1501U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
+// The same refused retransmission, then the application lets the handle go with 3 bytes of the peer unread. Release closes the connection at
+// once, and the RST that it leaves pending, given by the next NextSegment, carries the highest number sent, 1501.
+void ReleaseWithUnreadBytesAfterRefusedRetransmissionCarriesTheHighestSent() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+	VHAL_CHECK_EQ(harness.Write(std::string(500U, 'x')).Value(), 500U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 5000U;
+	RefusedNextSegment(harness);
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "abc"), reset));
+	harness.connection.Release(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+	VHAL_CHECK_EQ(rst.size(), 1U);
+	VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(rst[0].header.sequence, 1501U);
+}
+
+
+// The same refused retransmission, then the application releases the connection and the peer answers nothing for the give-up time. The
+// connection gives up, and the RST that a released connection sends when it gives up (RFC 9293 section 3.8.6.1, MUST-37) carries the highest
+// number sent.
+void GiveUpOfReleasedConnectionAfterRefusedRetransmissionCarriesTheHighestSent() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+	VHAL_CHECK_EQ(harness.Write(std::string(500U, 'x')).Value(), 500U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.now = 5000U;
+	RefusedNextSegment(harness);
+	harness.connection.Release(harness.now);
+	harness.now = 5000U + TcpConnectionTest::testLimits.giveUpMs;
+	std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+	VHAL_CHECK_EQ(rst.size(), 1U);
+	VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(rst[0].header.sequence, 1501U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
+// A window probe is running: the peer ACKs 50 of our 100 bytes with a window of zero, the retransmission time-out finds the window closed and
+// starts the probes, and the first probe is sent at 60 s. While the probe timer runs, SND.NXT is the number of a RST, 1051 (the peer has not
+// taken the probe's byte), not the highest number sent, 1101.
+void StartProbe(TcpConnectionTest::Harness& harness, TcpConnectionTest::Peer& peer) {
+	Establish(harness, peer, 1000U, 5000U);
+	VHAL_CHECK_EQ(harness.Write(std::string(100U, 'x')).Value(), 100U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1051U, "", 0U), reset));
+	harness.now = 5000U;
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	harness.now = 60000U;
+	std::vector<TcpConnectionTest::Taken> probe = harness.Take();
+	VHAL_CHECK_EQ(probe.size(), 1U);
+	VHAL_CHECK_EQ(probe[0].data.size(), 1U);
+	VHAL_CHECK_EQ(probe[0].header.sequence, 1051U);
+}
+
+
+void AbortWhileProbingCarriesSndNxt() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	StartProbe(harness, peer);
+	TcpSegment reset;
+	VHAL_CHECK(harness.connection.Abort(reset));
+	VHAL_CHECK_EQ(reset.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(reset.sequence, 1051U);
+}
+
+
+// The probe is running when the application releases the connection with 3 bytes of the peer unread. The RST that is left pending carries
+// SND.NXT, 1051, which Release reads before it closes the connection (Close clears the probe).
+void ReleaseWithUnreadBytesWhileProbingCarriesSndNxt() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	StartProbe(harness, peer);
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1051U, "abc", 0U), reset));
+	harness.connection.Release(harness.now);
+	std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+	VHAL_CHECK_EQ(rst.size(), 1U);
+	VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(rst[0].header.sequence, 1051U);
+}
+
+
+// The probe is running when the application releases the connection and the peer answers nothing for the give-up time: the RST of the give-up
+// carries SND.NXT, 1051, the number read before the connection is closed.
+void GiveUpOfReleasedConnectionWhileProbingCarriesSndNxt() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	StartProbe(harness, peer);
+	harness.connection.Release(harness.now);
+	harness.now = 60000U + TcpConnectionTest::testLimits.giveUpMs;
+	std::vector<TcpConnectionTest::Taken> rst = harness.Take();
+	VHAL_CHECK_EQ(rst.size(), 1U);
+	VHAL_CHECK_EQ(rst[0].header.flags, TcpSegment::flagReset);
+	VHAL_CHECK_EQ(rst[0].header.sequence, 1051U);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
 int main() {
+	AbortAfterRefusedRetransmissionCarriesTheHighestSent();
+	TextForReleasedSocketAfterRefusedRetransmissionCarriesTheHighestSent();
+	ReleaseWithUnreadBytesAfterRefusedRetransmissionCarriesTheHighestSent();
+	GiveUpOfReleasedConnectionAfterRefusedRetransmissionCarriesTheHighestSent();
+	AbortWhileProbingCarriesSndNxt();
+	ReleaseWithUnreadBytesWhileProbingCarriesSndNxt();
+	GiveUpOfReleasedConnectionWhileProbingCarriesSndNxt();
 	AbortInEstablishedSendsAReset();
 	AbortInSynSentSendsNoReset();
 	AbortInLastAckWithUnsentTextResets();
