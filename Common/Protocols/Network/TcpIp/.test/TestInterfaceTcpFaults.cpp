@@ -38,9 +38,9 @@ inline constexpr std::size_t seedCount = 8U;
 inline constexpr uint32 seedXor = 0x5A5A5A5AU;
 
 
-// The give-up time of the connections, in milliseconds. The default is 100 s (RFC 1122 section 4.2.3.5, at least 100 s). With the default, a lost
-// repeat of a segment can end a connection while the retransmission time-out is backed off to 60 s (RFC 6298 section 5.5), which is what the
-// fault mixes produce; the test sets 600 s so that the connections of the test end by the data alone.
+// The give-up time of the connections, in milliseconds. The default is 100 s (RFC 1122 section 4.2.3.5, at least 100 s). The test sets 600 s, so
+// that a connection never ends by its give-up time in the runs of the test. With 100 s the 96 runs take the same simulated time, so no run
+// waited 100 s without progress.
 inline constexpr uint32 giveUpMs = 600000U;
 
 
