@@ -227,11 +227,6 @@ private:
 	static constexpr bool tcpTimeWaitEnabled = tcpEnabled && tcpTimeWaitEntries > 0U;
 	static constexpr bool tcpBuffersFromAllocator = settings.tcpBuffersFromAllocator;
 
-	// The longest sleep of a thread while output waits for a link that is down: the service handler wakes it when the link comes up, and this bounds
-	// the wait when a handler is not set.
-	static constexpr uint32 tcpLinkDownWakeMs = 100U;
-
-
 	// The time of a TIME-WAIT entry, 2 MSL. The builder keeps the MSL at most MaximumTcpIntervalMs / 2, so this fits in 32 bits.
 	static constexpr uint32 tcpTimeWaitLifetimeMs = 2U * tcpMaximumSegmentLifetimeMs;
 
@@ -1811,18 +1806,11 @@ private:
 	// The deadline of one busy connection, from its own deadline. A result of 0 is a segment that the link refused, since the pass before has sent
 	// every segment that was due and the link took it: it is due in 1 ms. A segment that waits for the ARP reply of its next hop, or for a link
 	// that is down, is not due by the connection: only its timers count. A link that is down sends nothing, and it calls the service handler when it
-	// comes up, and the thread also wakes at least every tcpLinkDownWakeMs while such output waits.
+	// comes up.
 	uint32 TcpDeadlineOf(std::size_t index, uint32 now) const requires (tcpEnabled) {
 		const typename TcpTableType::Slot& slot = tcp.slots[index];
-		bool linkDown = !link.IsLinkUp();
-		uint32 deadline = slot.connection.MillisecondsToDeadline(now, linkDown || TcpHeldForArp(index));
-		if (linkDown) {
-			TcpConnection::TcpOutgoing outgoing;
-			if (slot.connection.NextSegment(now, outgoing)) {
-				deadline = Ticks::Sooner(deadline, tcpLinkDownWakeMs);
-			}
-		}
-
+		bool outputHeld = !link.IsLinkUp() || TcpHeldForArp(index);
+		uint32 deadline = slot.connection.MillisecondsToDeadline(now, outputHeld);
 		return deadline == 0U ? 1U : deadline;
 	}
 

@@ -7,8 +7,7 @@ namespace Vub {
 
 // The commands of the VUB I2C wire, which every transaction starts with (the first byte of a write). Status and frame are read back:
 // the status is 3 bytes, the frame is the pending packet. Packet and drop are written, with the packet after the packet command. The
-// wire table, the let-go rule and the reads past the data are in the I2C slave link's header (I2cSlaveLink.h) and the spec, section 1
-// of .design/vub-i2c-link.md.
+// wire table, the let-go rule and the reads past the data are in the I2C slave link's header (I2cSlaveLink.h).
 enum class I2cLinkCommand : uint8 {
 	Status = 0x01,
 	Frame = 0x02,
