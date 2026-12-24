@@ -12,6 +12,7 @@ template <typename InterfaceType>
 class CooperativeRunner {
 public:
 	using StackType = InterfaceType;
+	static constexpr bool HasOwnThread = false;
 
 
 private:

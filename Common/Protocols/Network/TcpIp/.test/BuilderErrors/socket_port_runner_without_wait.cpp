@@ -21,6 +21,7 @@ using RunnerErrorStack = TcpIp::Interface<&BuildRunnerErrorStack>;
 class CallOnlyRunner {
 public:
 	using StackType = RunnerErrorStack;
+	static constexpr bool HasOwnThread = false;
 
 
 	template <typename Function>

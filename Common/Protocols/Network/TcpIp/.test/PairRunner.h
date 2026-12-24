@@ -15,6 +15,7 @@ template <typename InterfaceType>
 class PairRunner {
 public:
 	using StackType = InterfaceType;
+	static constexpr bool HasOwnThread = false;
 
 
 private:
