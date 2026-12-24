@@ -820,8 +820,8 @@ inline ResultStatus StartExchange(TcpInterface& stack, TcpExchange& exchange) {
 }
 
 
-// One step of the exchange, called after each Poll(). It makes the change that the state allows, and it returns at once. A failed connection
-// returns its error, and its handle is closed here.
+// One step of the exchange, called after each Poll(). It makes the change that the state allows, and it returns at once. After a
+// status other than ok the caller ends the connection.
 inline ResultStatus StepExchange(TcpInterface& stack, TcpExchange& exchange) {
 	Result<TcpIp::TcpStatus> status = stack.StatusOf(exchange.socket);
 	if (status.IsErr()) {
@@ -829,7 +829,6 @@ inline ResultStatus StepExchange(TcpInterface& stack, TcpExchange& exchange) {
 	}
 
 	if (status.Value().error != ResultStatus::ok) {
-		static_cast<void>(stack.CloseTcp(exchange.socket));
 		return status.Value().error;
 	}
 
@@ -864,7 +863,6 @@ inline ResultStatus StepExchange(TcpInterface& stack, TcpExchange& exchange) {
 
 	if (exchange.step == ExchangeStep::receiving) {
 		if (exchange.received == exchange.reply.size()) {
-			static_cast<void>(stack.AbortTcp(exchange.socket));
 			return ResultStatus::messageTooLong;
 		}
 
@@ -909,6 +907,8 @@ inline ResultStatus RunExchange(TcpInterface& stack) {
 		stack.Poll();
 		ResultStatus stepped = StepExchange(stack, exchange);
 		if (stepped != ResultStatus::ok) {
+			// The slot stays taken until the handle is let go, also after a failure.
+			static_cast<void>(stack.AbortTcp(exchange.socket));
 			return stepped;
 		}
 	}
@@ -936,7 +936,7 @@ A reset that answers a segment with no connection, or that comes from `AbortTcp(
 
 ### RFCs
 
-The sections are the ones that the code cites in its comments. They were checked against the code, and not against the RFC texts.
+The sections are the ones that the code cites in its comments.
 
 | RFC | Sections | Used for |
 |-----|----------|----------|

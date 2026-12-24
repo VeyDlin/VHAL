@@ -32,7 +32,7 @@ The STM32F103 `fsdev` port is in the tree too, see [UsbDeviceAdapterF1](../../..
 
 The STM32F411 OTG FS port (`dwc2`) is in the tree, see [UsbDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/UsbDeviceAdapterF4.md). Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only), which has no USB adapter yet.
 
-CDC-NCM, the network adapter, carries Ethernet frames and implements the [EthernetLink](../Network/EthernetLink.md) contract (see [Class/Cdc/NcmFunction](Class/Cdc/NcmFunction.md)). The [TCP/IP stack](../Network/TcpIp/Readme.md) of VHAL has TCP client connections now, but no [SocketAdapter](../../../Periphery/Adapter/SocketAdapter.md) over them yet, so [SocketAdapter](../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/Readme.md) do not run over it. The USBNetwork demo talks to the link through the contract and answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUsbNetwork`.
+CDC-NCM, the network adapter, carries Ethernet frames and implements the [EthernetLink](../Network/EthernetLink.md) contract (see [Class/Cdc/NcmFunction](Class/Cdc/NcmFunction.md)). The [TCP/IP stack](../Network/TcpIp/Readme.md) of VHAL has TCP client connections now, but no [SocketAdapter](../../../Periphery/Adapter/SocketAdapter.md) over them yet, so [HttpClient](../Network/Http/Readme.md) does not run over it. The USBNetwork demo talks to the link through the contract and answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUsbNetwork`.
 
 ### Host-agnostic
 
