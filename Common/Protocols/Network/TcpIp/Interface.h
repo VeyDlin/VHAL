@@ -1849,8 +1849,8 @@ private:
 				return false;
 			}
 
-			Ipv4Address quotedSource(quoted[12], quoted[13], quoted[14], quoted[15]);
-			Ipv4Address quotedDestination(quoted[16], quoted[17], quoted[18], quoted[19]);
+			Ipv4Address quotedSource = AddressCodec::GetIpv4Address(quoted, 12U);
+			Ipv4Address quotedDestination = AddressCodec::GetIpv4Address(quoted, 16U);
 			if (!hasAddress || quotedSource != address) {
 				return false;
 			}
