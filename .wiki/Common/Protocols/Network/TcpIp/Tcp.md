@@ -58,6 +58,7 @@ All of these exist only with `Tcp()`. Each one that changes a connection runs th
 | `ResultStatus AbortTcp(TcpSocket)` | `ok`, or `notExist` | Ends the connection at once. A RST goes to the peer when the state has a connection to tear down, and the slot is free at once. The RST goes out like any segment: with no ARP entry for the next hop it waits for the reply, and it is lost when the link or the pending table refuses it |
 | `Result<TcpStatus> StatusOf(TcpSocket) const` | the status, or `notExist` | Reads the state, the error, the bytes that `ReceiveTcp()` takes now, and the room that `SendTcp()` has now |
 | `TcpStatistics GetTcpStatistics() const` | the counters | Exists with `Tcp()` and `Statistics()`. See [TCP Statistics](#tcp-statistics) |
+| `uint32 MillisecondsToDeadline() const` | the milliseconds to the next deadline, or `Ticks::NoDeadline` | The time a thread may sleep after a pass of `Poll()`: the least of the ARP retries, the waiting packets and each connection's timers. A segment that a link that is up refused is due in 1 ms. Output that waits for a link that is down is not due by a clock: the link's service handler wakes the thread when the link comes up. A segment that waits for ARP counts with its packet. The expiry of ARP and TIME-WAIT entries is not a deadline. |
 
 The refusals of `ConnectTcp()` are checked in this order. The first one that holds is returned:
 

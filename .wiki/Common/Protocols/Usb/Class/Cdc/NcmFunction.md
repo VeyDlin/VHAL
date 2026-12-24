@@ -84,7 +84,7 @@ device.Start(UsbDeviceAdapter::Parameters());
 | `TxFrames` | Frames `SendFrame()` queues for the next IN block | 4 |
 | `RxFrames` | Received frames waiting for `PeekFrame()` or `ReceiveFrame()` | 4 |
 
-RAM: the buffers take `InNtbSize + OutNtbSize` bytes and `(TxFrames + RxFrames) * 1517` bytes of frame slots (1514 bytes of data, a 2-byte length and a 1-byte flags field a slot on the 32-bit target), plus 512 bytes of NTB builder tables. The object holds more than the buffers: the counters, the delegates, the control reply and notification buffers, the NTB parameters, the device's MAC and the link state handler. Those are not in the figures below. The buffers and tables of the defaults take 16744 bytes; `2048, 2048, 2, 2` takes 10676 bytes. The `EthernetLink` base adds a vptr, and the MAC and link state handler add 14 bytes: the object of `2048, 2048, 3, 3` grows from 12556 to 12576 bytes on the 32-bit target, 20 bytes in all, and the vtable is in flash. Every `NcmFunction` user pays the 20 bytes, whether or not it calls through the contract; the USBNetwork demo still spends 1496 bytes less RAM because it no longer copies the received frame into a buffer of its own.
+RAM: the buffers take `InNtbSize + OutNtbSize` bytes and `(TxFrames + RxFrames) * 1517` bytes of frame slots (1514 bytes of data, a 2-byte length and a 1-byte flags field a slot on the 32-bit target), plus 512 bytes of NTB builder tables. The object holds more than the buffers: the counters, the delegates, the control reply and notification buffers, the NTB parameters, the device's MAC and the link state handler. Those are not in the figures below. The buffers and tables of the defaults take 16744 bytes; `2048, 2048, 2, 2` takes 10676 bytes. The `EthernetLink` base adds a vptr, and the MAC and link state handler add 14 bytes: the object of `2048, 2048, 3, 3` grows from 12556 to 12576 bytes on the 32-bit target, 20 bytes in all, and the vtable is in flash. The service handler is one more delegate, 8 bytes on the object of every size. Every `NcmFunction` user pays the 20 bytes, whether or not it calls through the contract; the USBNetwork demo still spends 1496 bytes less RAM because it no longer copies the received frame into a buffer of its own.
 
 | Method | Context | Description |
 |--------|---------|-------------|
@@ -103,6 +103,7 @@ RAM: the buffers take `InNtbSize + OutNtbSize` bytes and `(TxFrames + RxFrames) 
 | `MacStringIndex()` | Any | The run-time string index of the MAC address, for `UsbDevice::SetRuntimeString()` |
 | `SetDataPathStartedHandler()`, `SetDataPathStoppedHandler()` | Thread, before Start | `Callback::Delegate<void()>`. Started when alternate 1 opens the path; stopped when it closes, if it was open. Both run in interrupt context, so they are short, and they must not call `SendFrame()`, `ReceiveFrame()`, `NextFrameLength()`, `PeekFrame()` or `ReleaseFrame()` or other queue API. `busy` once configured |
 | `SetFrameReceivedHandler()` | Thread, before Start | `Callback::Delegate<void()>`. Called from `Process()` after an NTB delivered at least one frame. `busy` once configured |
+| `SetServiceHandler()` | Thread, before Start | `Callback::Delegate<void()>`, the [service handler](../../../Network/EthernetLink.md#service). Called at each event of the [Service](#service) list. `busy` once configured; an empty delegate removes it |
 | `SetLinkStateHandler()` | Thread, before Start | `Callback::Delegate<void(bool)>`. Called with the new `IsLinkUp()` value: in thread context from `SetLinkUp()`, in interrupt context when the data path opens or closes. It is short and must not call the queue API. `busy` once configured |
 
 The class requests, on the communication interface. Anything else is stalled, and so is a request with the wrong direction or length:
@@ -147,6 +148,21 @@ Context:
 | `SendFrame()`, `ReceiveFrame()`, `NextFrameLength()`, `PeekFrame()`, `ReleaseFrame()`, `SetLinkUp()`, `Process()` | Thread | The queues are touched by the thread only. The interrupt asks for a session reset with a flag, and the thread applies it before it reads a queue. The frame calls return `busy`, 0 or an empty span when called from interrupt context (`System::IsInterrupt()`), so a handler that calls them by mistake changes nothing |
 | The state the interrupt reads | Both | Read and written inside `System::CriticalSection` when the thread side changes it. The blocks are built outside the sections |
 
+### Service
+
+The function calls the service handler when a pass of its thread has work, and at no other time. Each call makes one of the following possible in `Process()`:
+
+| Event | Why `Process()` needs a pass |
+|-------|------------------------------|
+| A complete OUT block, a zero-length packet on OUT, or an OUT halt that clears | The block is parsed, or the OUT endpoint is armed |
+| An IN transfer that ends, or an IN halt that clears | Frames or a block wait to be packed. The interrupt cannot read the frame queue, so it calls at every end, whether or not a frame waits |
+| `SendFrame()` that queues a frame | The frame is packed into the next IN block |
+| A notification that ends, or a notification halt that clears | The speed change or the connection state that waits is started |
+| The data path opens or closes (alternate setting, bus reset, deconfiguration, configuration) | The session change is applied, and the notifications it needs are started |
+| `SetLinkUp()` changes `IsLinkUp()`, or the state the host must hear of | The NETWORK_CONNECTION that waits is started, and frames that waited for the link can go out |
+
+A start that the endpoint refuses is retried by the event that frees the endpoint, which is one of these. The handler of an event runs in the call that caused it: in interrupt context for the endpoint events and the alternate settings, inside `SendFrame()` and `SetLinkUp()` for the thread's calls.
+
 Limits and choices:
 
 - Frames are 14 to 1514 bytes, without FCS. NTB-16 only; CRC datagrams (`NCM1`) are refused.
@@ -173,4 +189,5 @@ The host tests are in `.test` and run with `./test.cmd USB`. The serial port's t
 - `TestNcmData.cpp`: blocks in both directions with byte-exact expected NTBs written by hand (two frames, one frame, a whole-packet block with its zero-length packet), the sequence restart with the session, the input size limit, frames queued while a block is in flight, malformed blocks counted by rule with the next good block delivered, a full receive queue, a chain of two NDPs, and a zero-length OUT transfer.
 - `TestNcmContract.cpp`: the `EthernetLink` half: the MAC and MTU, the link state and its handler across the data path and the application's state, the receive view and the release (including a foreign span and a session end), the send path through the base, and the frame calls from interrupt context.
 - `TestNcmNtb16.cpp`: the NTB-16 codec on its own: the parameter structure, the parser's rules (including the blocks of 12 to 15 bytes, which have no room for an NDP), the builder's layout and padding, and round trips.
+- `TestNcmService.cpp`: the service handler. Each event of the Service list calls it, in the call that causes it, and the handler is not called when it is removed, or without one. A random run with resets, halts, alternate settings, a lost link and full queues, three seeds: a thread that calls `Process()` only when the handler has run sees the same frames, in the same order and with the same counts, as one that calls it at every step, and no frame waits at the end.
 - `BuilderErrors/ncm_*.cpp`: the compile errors of the NCM builder, each with the message it must give.

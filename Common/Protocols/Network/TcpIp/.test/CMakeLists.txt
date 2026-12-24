@@ -12,6 +12,7 @@ vhal_declared(Test*.cpp
   TestInterfacePing.cpp
   TestInterfaceArp.cpp
   TestInterfaceReceive.cpp
+  TestInterfaceService.cpp
   TestInterfaceAddress.cpp
   TestInterfaceCapture.cpp
   TestInterfaceStatistics.cpp
@@ -73,6 +74,7 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpTimeWait.cpp
   TestInterfaceTcpTimeWaitExpiry.cpp
   TestInterfaceTcpAllocator.cpp
+  TestInterfaceDeadline.cpp
   TestTcpAllocators.cpp
   TestTcpTimeWaitMatrix.cpp
   TestTcpFastRetransmit.cpp
@@ -83,7 +85,10 @@ vhal_declared(Test*.cpp
   TestSocketPortRobustness.cpp
   TestTcpServerLiveness.cpp
   TestTcpServerLimits.cpp
-  TestTcpListenerCalls.cpp)
+  TestTcpListenerCalls.cpp
+  TestSocketPortHandOver.cpp
+  TestSocketPortDnsSharing.cpp
+  TestSocketPortThreads.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -190,6 +195,15 @@ vhal_test(TestInterfaceArp.cpp
 # The receive filter: frames for another MAC and multicast are dropped, Echo Requests to broadcast are not answered, fragments, bad header
 # checksums, UDP and ignored ICMP types are taken and not answered.
 vhal_test(TestInterfaceReceive.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The service handler through the interface: the handler reaches the link and runs when a frame arrives, a link without one answers
+# notSupported, and HasFrame() sees a waiting frame without taking it.
+vhal_test(TestInterfaceService.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -694,6 +708,17 @@ vhal_test(TestInterfaceTcpClock.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# The deadline of the stack (MillisecondsToDeadline) is exact. Two pairs of stacks run the same scripts: one polled every millisecond, one only when a
+# frame waits, after a call of the application, and at its deadline. Their logs of sent frames must be equal, over the scripts of the liveness
+# tests, four fault mixes and three random runs, with and without TcpOutOfOrder and TcpTimeWait. Each timer alone is checked at its own time, also
+# across the wrap of the clock, and an idle connection costs no poll.
+vhal_test(TestInterfaceDeadline.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # The counters of the TCP segments: a reset of a closed port, of AbortTcp() and of a connection output is counted in segmentsSent and in resetsSent, and a
 # segment that waits for ARP counts as sent.
 vhal_test(TestInterfaceTcpStatistics.cpp
@@ -870,3 +895,36 @@ vhal_test(TestTcpAllocators.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The hand-over of a pooled connection on one thread, with the lock checked by HoldCheckRunner: a slot that its user closes is taken by the next
+# connection, and the port object is the same; a read that waits ends with connectionClosed when the other thread closes and re-adopts the slot,
+# and it takes none of the new bytes; a write that waits ends with writeError when the other thread closes.
+vhal_test(TestSocketPortHandOver.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Two names resolved through one resolver on one thread: a runner with a thread of its own waits for the other resolution and then runs its own,
+# and it gives timeout at its deadline without cancelling the other one; a runner without one answers busy at once; a port cancels its own
+# resolution at its deadline.
+vhal_test(TestSocketPortDnsSharing.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+find_package(Threads REQUIRED)
+
+# The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 360 pooled
+# connections for three client threads, two names resolve through one DnsClient in two threads, one port is read and written by two threads
+# with 200 KB each way, and a Close from another thread ends a waiting read and a waiting write.
+vhal_test(TestSocketPortThreads.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  LIBS Threads::Threads)

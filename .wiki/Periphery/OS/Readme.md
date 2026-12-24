@@ -40,3 +40,5 @@ over hard-coded values.
 ## Zephyr
 
 The Zephyr wrapper, `VHAL_RTOS_ZEPHYR`, gives the same surface on the Zephyr kernel: see [Port/Zephyr](Port/Zephyr.md) for its types, priorities, timeouts and interrupt rules.
+
+The host wrapper, `VHAL_RTOS_HOST`, runs the same classes on `std::thread` and the C++ standard library. It is for tests on a PC, where threads run at the same time, and it is not a target port: see [Port/Host](Port/Host.md).

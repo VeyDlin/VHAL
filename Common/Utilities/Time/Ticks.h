@@ -95,6 +95,28 @@ requires (AnyUint64<Now, Since, Interval> && !AllUint64<Now, Since, Interval>)
 bool Exceeded(Now now, Since since, Interval interval) = delete;
 
 
+// The deadline of a caller that has nothing due: the largest 32-bit value, which no timer of the stack reaches in a session.
+inline constexpr uint32 NoDeadline = 0xFFFFFFFFU;
+
+
+// The time until Elapsed(now, since, interval) holds: 0 when it holds already. The same wrap rule as Elapsed applies.
+constexpr uint32 UntilElapsed(uint32 now, uint32 since, uint32 interval) {
+	return Elapsed(now, since, interval) ? 0U : interval - (now - since);
+}
+
+
+// The time until Reached(now, due): 0 when it holds already. The same wrap rule as Reached applies.
+constexpr uint32 UntilReached(uint32 now, uint32 due) {
+	return Reached(now, due) ? 0U : due - now;
+}
+
+
+// The earlier of two times until a deadline, so that a caller takes the least of several.
+constexpr uint32 Sooner(uint32 first, uint32 second) {
+	return second < first ? second : first;
+}
+
+
 // The whole seconds of a span of milliseconds, and the microseconds of the rest.
 constexpr Split SplitMs(uint32 ms) {
 	return Split{ms / 1000, (ms % 1000) * usPerMs};

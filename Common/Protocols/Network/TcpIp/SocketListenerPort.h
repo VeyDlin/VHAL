@@ -16,6 +16,13 @@
 // reads or writes the accepted connections with no wait, must call the interface's Poll() itself.
 //
 // The pool holds SocketPort<RunnerType> objects, so the connections are the type that Mqtt::SocketListener and the HTTP and WebSocket servers take.
+//
+// Threads. Accept, Close, GetLocalPort, SetParameters and Deinitialization are the listener's calls, and one thread makes them: the accepting
+// thread. Accept() itself is called by one thread only, and it is never called at the same time as another of these calls. An accepted connection
+// has an owner, the thread that uses it, and a Close() of that connection may come from any thread, as SocketPort says. A free slot is found and
+// adopted inside the runner's lock: the accepting thread checks that the slot is free, waits for the connection, and then adopts it in one call, so
+// the owner of a connection that it has closed makes no call on it after Close() returns. SetParameters and Deinitialization close every pooled
+// connection, so they are not called while the owners use them.
 #include <Adapter/SocketListenerAdapter.h>
 #include <Protocols/Network/TcpIp/SocketPort.h>
 #include <Protocols/Network/TcpIp/StackRunner.h>
@@ -125,7 +132,10 @@ public:
 			return outcome == ResultStatus::timeout ? ResultStatus::timeout : ResultStatus::noConnection;
 		}
 
-		slot->Adopt(accepted);
+		runner.Call([slot, accepted](StackType& stack) {
+			static_cast<void>(stack);
+			slot->Adopt(accepted);
+		});
 		SocketAdapter *connection = slot;
 		return connection;
 	}

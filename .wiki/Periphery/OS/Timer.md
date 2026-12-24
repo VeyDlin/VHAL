@@ -63,9 +63,11 @@ watchdogTimer.Start();
 
 | Method | Description |
 |--------|-------------|
-| `Start()` | Start the timer. If already running, does nothing |
-| `Stop()` | Stop the timer. The thread suspends on the next tick cycle |
-| `Restart()` | Reset the interval counter without stopping. Use when you want to "kick" a running timer back to the beginning of its interval |
+| `Start()` | Start a stopped timer, and wake its thread. A timer that is running or restarting does nothing |
+| `Stop()` | Stop the timer. The thread waits for the next `Start()` at its next pass, and an `Execute()` that is running ends first |
+| `Restart()` | Reset the interval counter without stopping. Only a running timer restarts; a stopped one does nothing |
+
+The calls may come from another thread or from an interrupt. The timer must have been created with `Rtos::CreateThread` before its first call. A one-shot timer that is stopped or restarted during its `Execute()` keeps that change: the end of the run does not overwrite it.
 
 ## One-Shot Timer
 
@@ -85,11 +87,10 @@ delayedAction.Start(); // motor enables after 3 seconds, timer stops
 ## How It Works Internally
 
 The timer is a thread that runs an infinite loop:
-1. Sleep for `interval`
-2. Check state (Run / Stopped / Restart)
-3. If Run: call `Execute()`, then either stop (one-shot) or loop (auto-reload)
-4. If Stopped: suspend the thread until `Start()` resumes it
-5. If Restart: reset to Run state and loop
+1. Read the state (Run / Stoped / Restart) under the critical section
+2. If Stoped: wait for the signal that `Start()` sends, then read the state again. A signal that comes before the wait stays pending
+3. If Run: sleep for `interval`, then call `Execute()` if the state is still Run. A one-shot timer then becomes Stoped, unless a call changed the state during `Execute()`
+4. If Restart: set Run and start the interval again
 
 Because it's a real thread, the timer respects priorities and can be preempted by higher-priority tasks. The interval accuracy depends on the RTOS tick resolution and the task priority.
 

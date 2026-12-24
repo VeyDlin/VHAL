@@ -100,6 +100,16 @@ An implementation may, in interrupt context, record the event, change the state 
 
 The contract does not drive the hardware. A link with a task of its own needs nothing from the application; a link that polls (a PHY, a DMA ring) offers its own `Process()` that the application calls from its loop. USB CDC-NCM is driven by `UsbDevice::Process()`.
 
+## Service
+
+`SetServiceHandler()` installs a `Callback::Delegate<void()>` that the link calls when the thread that uses it has work: a received frame waits, the link has come up, or the link's own driver call has work. A link that is driven by `Process()` (USB CDC-NCM) calls the handler at each event that `Process()` must act on. The base class answers `notSupported`, so a link without a service handler compiles and runs as before, and its thread polls it. An empty delegate removes the handler.
+
+The handler runs in any context, an interrupt included, and inside `SendFrame()`. It only signals a thread: it calls nothing of the link and nothing of the stack. It may run more often than needed, and one call may stand for several events. It never runs too seldom: when the thread has made its pass (the driver call, then taking every frame) and sleeps, the next event calls it.
+
+Installing follows `SetLinkStateHandler()`: before the link starts, and `busy` from the link once it runs. Work that waits when the handler is installed is not announced, so the caller makes one pass after installing.
+
+`Interface::SetServiceHandler()` passes the handler to the link, and `Interface::HasFrame()` says whether a frame waits, without taking it. The [TCP/IP interface](TcpIp/Readme.md) does not call the handler itself.
+
 ## Implementations
 
 | Link | Receive view | State |
