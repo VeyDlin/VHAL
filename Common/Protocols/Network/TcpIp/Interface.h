@@ -1814,6 +1814,7 @@ private:
 			entry.localPort = slot.localPort;
 			entry.sendNext = slot.connection.SendNext();
 			entry.receiveNext = slot.connection.ReceiveNext();
+			entry.receiveEdge = slot.connection.ReceiveEdge();
 			entry.startMs = slot.connection.WaitStartMs();
 			entry.peerFinAwaited = slot.connection.State() == TcpState::finWait2;
 			entry.used = true;
@@ -2101,64 +2102,90 @@ private:
 	}
 
 
-	// A segment for an entry of the TIME-WAIT table (RFC 9293 section 3.10.7.4, the TIME-WAIT state, and section 3.6.1). The entry has no window, so a
-	// segment that is not acceptable is answered with ACK <SEQ=SND.NXT><ACK=RCV.NXT>, and the rest is dropped:
-	// - a RST with the exact RCV.NXT removes the entry, and any other RST is dropped; no RST is ever answered;
-	// - a SYN after RCV.NXT, to a port with a listener, reopens the four-tuple (RFC 6191) when a connection has room, and removes the entry. With no
-	//   room the SYN is dropped and the entry stays, so the peer's retry finds it again. Without a listener the SYN is answered as any other segment;
-	// - a FIN that repeats the peer's FIN restarts the 2 MSL, and is acknowledged;
-	// - a segment with no SYN, no FIN and no text is never answered: an ACK that drew an ACK would be answered again by a peer in the same state, for ever;
-	// - a released connection in FIN-WAIT-2 (peerFinAwaited) takes the peer's FIN: the entry acknowledges it and goes to TIME-WAIT with 2 MSL from now.
-	//   Text from the peer draws a RST, since the application has released the connection (RFC 1122 section 4.2.2.13).
-	// The answers go to sourceMac, as the resets do, so they never wait for ARP and never take a pending place.
+	// A segment for an entry of the TIME-WAIT table (RFC 9293 section 3.10.7.4 and section 3.6.1). The entry checks the segment in the order of that
+	// section, with the state that it kept: RCV.NXT, the right edge of the window that we advertised last, and SND.NXT.
+	// 1. A RST is taken only at the exact RCV.NXT, and it removes the entry. Any other RST is dropped. A RST is never answered.
+	// 2. A SYN after RCV.NXT, without ACK, to a port with a listener reopens the four-tuple (RFC 6191) when a connection has room, and removes the
+	//    entry. With no room the SYN is dropped and the entry stays, so the peer's retry finds it again. Only an entry in TIME-WAIT reopens, not a
+	//    released connection in FIN-WAIT-2. Without a listener the SYN is checked as any other segment.
+	// 3. A segment that does not overlap the window is not acceptable: it is answered with the ACK <SEQ=SND.NXT><ACK=RCV.NXT>, and the entry stays.
+	// 4. A segment without ACK is dropped.
+	// 5. An acknowledgment number outside (SND.NXT - 65535, SND.NXT] is answered with the ACK. The send window is at most 65535 bytes, since the window
+	//    scale is not used, so that bound is the one that RFC 5961 section 5 gives the connection, with its maximum send window.
+	// 6. Text with new bytes, those at or after RCV.NXT and inside the window, draws a RST and ends the entry, since the application has released the
+	//    connection (RFC 1122 section 4.2.2.13). Old text, which lies before RCV.NXT, is not new: it is answered with the ACK in step 3 or 7.
+	// 7. The peer's FIN at RCV.NXT takes the FIN of a released connection in FIN-WAIT-2: the entry goes to TIME-WAIT with 2 MSL from now, and
+	//    acknowledges the FIN. A repeated FIN is not acceptable (step 3) and gets its ACK, but it does not restart the time: a released connection
+	//    does not restart its time (TcpConnection::ArriveSynchronized), so a peer cannot keep an entry for ever. A FIN that arrives after the entry
+	//    has ended finds no entry, and draws a RST from the stack, which ends the peer's LAST-ACK.
+	// Any other segment that is not bare gets the ACK. A bare segment (no SYN, no FIN and no text) is never answered, so two stacks that both hold
+	// an entry cannot answer each other's ACKs for ever. The answers go to sourceMac, as the resets do: they never wait for ARP and never take a
+	// pending place.
 	void HandleTimeWait(std::size_t entryIndex, const TcpSegment& segment, Endpoint peer, const MacAddress& sourceMac, uint32 now) requires (tcpEnabled) {
 		if constexpr (tcpTimeWaitEnabled) {
 			TcpTimeWaitEntry entry = tcp.timeWait.entries[entryIndex];
+			bool bare = !segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagFin) && segment.data.empty();
 			if (segment.Has(TcpSegment::flagReset)) {
-				if (segment.sequence == entry.receiveNext) {
+				if (TimeWaitAccepts(entry, segment) && segment.sequence == entry.receiveNext) {
 					tcp.timeWait.Remove(entryIndex);
 				}
 
 				return;
 			}
 
-			if (entry.peerFinAwaited) {
-				if (!segment.data.empty()) {
-					TcpSegment reset;
-					reset.sourcePort = entry.localPort;
-					reset.destinationPort = peer.port;
-					reset.sequence = entry.sendNext;
-					reset.flags = TcpSegment::flagReset;
-					static_cast<void>(SendReset(reset, peer.address, &sourceMac));
-					tcp.timeWait.Remove(entryIndex);
-					return;
-				}
-
-				if (segment.Has(TcpSegment::flagFin) && !segment.Has(TcpSegment::flagSyn) && segment.sequence == entry.receiveNext) {
-					entry.receiveNext = entry.receiveNext + 1U;
-					entry.peerFinAwaited = false;
-					entry.startMs = now;
-					tcp.timeWait.entries[entryIndex] = entry;
-					SendTimeWaitAcknowledgment(entry, sourceMac);
-					return;
-				}
-			} else {
-				if constexpr (tcpListenersEnabled) {
-					if (segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && TcpSequence::Before(entry.receiveNext, segment.sequence)) {
-						if (OpenFromSyn(segment, peer, sourceMac, now, entryIndex)) {
-							return;
-						}
+			if constexpr (tcpListenersEnabled) {
+				if (!entry.peerFinAwaited && segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && TcpSequence::Before(entry.receiveNext, segment.sequence)) {
+					if (OpenFromSyn(segment, peer, sourceMac, now, entryIndex)) {
+						return;
 					}
-				}
-
-				if (segment.Has(TcpSegment::flagFin) && !segment.Has(TcpSegment::flagSyn) && segment.sequence + segment.SequenceLength() - 1U == entry.receiveNext - 1U) {
-					tcp.timeWait.entries[entryIndex].startMs = now;
-					SendTimeWaitAcknowledgment(entry, sourceMac);
-					return;
 				}
 			}
 
-			bool bare = !segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagFin) && segment.data.empty();
+			if (!TimeWaitAccepts(entry, segment)) {
+				if (!bare) {
+					SendTimeWaitAcknowledgment(entry, sourceMac);
+				}
+
+				return;
+			}
+
+			if (!segment.Has(TcpSegment::flagAcknowledge)) {
+				return;
+			}
+
+			bool ackInRange = TcpSequence::Before(entry.sendNext - 65535U, segment.acknowledgment) && TcpSequence::AtOrBefore(segment.acknowledgment, entry.sendNext);
+			if (!ackInRange) {
+				if (!bare) {
+					SendTimeWaitAcknowledgment(entry, sourceMac);
+				}
+
+				return;
+			}
+
+			uint32 dataStart = segment.sequence + (segment.Has(TcpSegment::flagSyn) ? 1U : 0U);
+			uint32 dataEnd = dataStart + static_cast<uint32>(segment.data.size());
+			uint32 newStart = TcpSequence::Later(dataStart, entry.receiveNext);
+			uint32 newLimit = TcpSequence::Before(dataEnd, entry.receiveEdge) ? dataEnd : entry.receiveEdge;
+			if (TcpSequence::Before(newStart, newLimit)) {
+				TcpSegment reset;
+				reset.sourcePort = entry.localPort;
+				reset.destinationPort = peer.port;
+				reset.sequence = entry.sendNext;
+				reset.flags = TcpSegment::flagReset;
+				static_cast<void>(SendReset(reset, peer.address, &sourceMac));
+				tcp.timeWait.Remove(entryIndex);
+				return;
+			}
+
+			if (entry.peerFinAwaited && segment.Has(TcpSegment::flagFin) && !segment.Has(TcpSegment::flagSyn) && segment.sequence == entry.receiveNext) {
+				entry.receiveNext = entry.receiveNext + 1U;
+				entry.peerFinAwaited = false;
+				entry.startMs = now;
+				tcp.timeWait.entries[entryIndex] = entry;
+				SendTimeWaitAcknowledgment(entry, sourceMac);
+				return;
+			}
+
 			if (!bare) {
 				SendTimeWaitAcknowledgment(entry, sourceMac);
 			}
@@ -2166,8 +2193,38 @@ private:
 	}
 
 
-	// The ACK of a TIME-WAIT entry, <SEQ=SND.NXT><ACK=RCV.NXT> with a window of 0, since the entry takes no data. It goes to the MAC address of the
-	// frame that it answers, with no ARP and no pending place (see HandleTimeWait). It counts in segmentsSent, as the other segments do.
+	// The sequence check of RFC 9293 section 3.10.7.4 for an entry, as the connection makes it (TcpConnection::Acceptable): with no window only the
+	// exact RCV.NXT is acceptable, and otherwise a segment that starts or ends inside the window [RCV.NXT, edge) is.
+	static bool TimeWaitAccepts(const TcpTimeWaitEntry& entry, const TcpSegment& segment) {
+		uint32 window = TimeWaitWindow(entry);
+		if (window == 0U) {
+			return segment.sequence == entry.receiveNext;
+		}
+
+		uint32 length = segment.SequenceLength();
+		if (length == 0U) {
+			return TcpSequence::AtOrBefore(entry.receiveNext, segment.sequence) && TcpSequence::Before(segment.sequence, entry.receiveEdge);
+		}
+
+		uint32 lastByte = segment.sequence + length - 1U;
+		bool startsInside = TcpSequence::AtOrBefore(entry.receiveNext, segment.sequence) && TcpSequence::Before(segment.sequence, entry.receiveEdge);
+		bool endsInside = TcpSequence::AtOrBefore(entry.receiveNext, lastByte) && TcpSequence::Before(lastByte, entry.receiveEdge);
+		return startsInside || endsInside;
+	}
+
+
+	// RCV.WND of an entry: the edge less RCV.NXT, and zero when RCV.NXT has passed the edge.
+	static uint32 TimeWaitWindow(const TcpTimeWaitEntry& entry) {
+		if (!TcpSequence::Before(entry.receiveNext, entry.receiveEdge)) {
+			return 0U;
+		}
+
+		return entry.receiveEdge - entry.receiveNext;
+	}
+
+
+	// The ACK of a TIME-WAIT entry, <SEQ=SND.NXT><ACK=RCV.NXT> with the window that we advertised last, as a connection's ACK carries it. It goes to the
+	// MAC address of the frame that it answers, with no ARP and no pending place (see HandleTimeWait). It counts in segmentsSent, as the others do.
 	void SendTimeWaitAcknowledgment(const TcpTimeWaitEntry& entry, const MacAddress& sourceMac) requires (tcpEnabled) {
 		TcpSegment acknowledgment;
 		acknowledgment.sourcePort = entry.localPort;
@@ -2175,6 +2232,7 @@ private:
 		acknowledgment.sequence = entry.sendNext;
 		acknowledgment.acknowledgment = entry.receiveNext;
 		acknowledgment.flags = TcpSegment::flagAcknowledge;
+		acknowledgment.window = static_cast<uint16>(TimeWaitWindow(entry));
 		Result<std::size_t> encoded = acknowledgment.Encode(address, entry.remote.address, IpPayloadArea());
 		if (encoded.IsErr()) {
 			return;

@@ -5,7 +5,8 @@
 // connection in FIN-WAIT-2. In the second case the entry takes the peer's FIN, when it comes, and goes to TIME-WAIT with it. The entry answers the
 // segments of its peer as RFC 9293 section 3.10.7.4 says for TIME-WAIT, with the rules that the interface applies in HandleTimeWait.
 //
-// An entry lives 2 MSL from its start: the moment that TIME-WAIT began, or the last retransmission of the peer's FIN. An entry whose time has
+// An entry lives 2 MSL from its start: the moment that TIME-WAIT began, which is the moment that the peer's FIN was taken, or the start of the
+// FIN-WAIT-2 of a released connection until then. A repeated FIN does not move the start: a released connection does not restart its time. An entry whose time has
 // passed is removed when Expire runs at a poll, and it is refused when a lookup meets it after its time, so no answer goes out late. The
 // clock is read through Ticks, so the times stay right across the wrap of the clock. A full table replaces its oldest entry, which is the one
 // with the longest age.
@@ -31,14 +32,16 @@ inline constexpr std::size_t noTimeWaitEntry = ~static_cast<std::size_t>(0U);
 inline constexpr uint32 reopenSequenceStep = 65536U;
 
 
-// One four-tuple that has ended. The key is the remote end and the local port. sendNext and receiveNext are SND.NXT and RCV.NXT of the connection
-// at the moment it moved here. startMs is the start of the 2 MSL. peerFinAwaited is set for a released connection in FIN-WAIT-2, which has not
-// seen the peer's FIN yet. used is false for a free entry.
+// One four-tuple that has ended. The key is the remote end and the local port. sendNext, receiveNext and receiveEdge are SND.NXT, RCV.NXT and the
+// right edge of the window (RCV.NXT + RCV.WND) of the connection at the moment it moved here. The edge is kept so that a segment is checked against
+// the window that we advertised last, as RFC 9293 section 3.10.7.4 checks it. startMs is the start of the 2 MSL. peerFinAwaited is set for a
+// released connection in FIN-WAIT-2, which has not seen the peer's FIN yet. used is false for a free entry.
 struct TcpTimeWaitEntry {
 	Endpoint remote;
 	uint16 localPort = 0U;
 	uint32 sendNext = 0U;
 	uint32 receiveNext = 0U;
+	uint32 receiveEdge = 0U;
 	uint32 startMs = 0U;
 	bool peerFinAwaited = false;
 	bool used = false;

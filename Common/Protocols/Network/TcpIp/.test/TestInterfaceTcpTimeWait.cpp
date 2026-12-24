@@ -214,7 +214,7 @@ static void FinWait2ReleasedTakesThePeerFin() {
 	VHAL_CHECK_EQ(SentFlags(link, ack), tcpAck);
 	VHAL_CHECK_EQ(SentSequence(link, ack), localSequence + 2U);
 	VHAL_CHECK_EQ(SentAcknowledgment(link, ack), peerNext + 1U);
-	VHAL_CHECK_EQ(SentWindow(link, ack), 0U);
+	VHAL_CHECK_EQ(SentWindow(link, ack), 2047U);
 	VHAL_CHECK(DestinationOf(link.SentFrame(ack)) == macB);
 	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::addressAlreadyInUse);
 }
@@ -299,7 +299,7 @@ static void TimeWaitAnswersWithAckAndNeverAnswersAnAck() {
 	VHAL_CHECK_EQ(link.SentCount(), before);
 
 	std::array<uint8, 1> text{ 'x' };
-	TcpIp::TcpSegment data = MakeSegment(peerPort, localPort, receiveNext, localSequence + 2U, static_cast<uint8>(tcpAck | tcpPsh), 4096U);
+	TcpIp::TcpSegment data = MakeSegment(peerPort, localPort, peerNext, localSequence + 2U, static_cast<uint8>(tcpAck | tcpPsh), 4096U);
 	data.data = std::span<const uint8>(text);
 	VHAL_CHECK(Deliver(link, PeerSegment(macX, macA, addressB, addressA, data, 0x0402U)));
 	host.Poll();
@@ -308,7 +308,7 @@ static void TimeWaitAnswersWithAckAndNeverAnswersAnAck() {
 	VHAL_CHECK_EQ(SentFlags(link, ack), tcpAck);
 	VHAL_CHECK_EQ(SentSequence(link, ack), localSequence + 2U);
 	VHAL_CHECK_EQ(SentAcknowledgment(link, ack), receiveNext);
-	VHAL_CHECK_EQ(SentWindow(link, ack), 0U);
+	VHAL_CHECK_EQ(SentWindow(link, ack), 2047U);
 	VHAL_CHECK(DestinationOf(link.SentFrame(ack)) == macX);
 
 	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, 0U, 0U, tcpRst, 0U)));
@@ -589,6 +589,209 @@ static void FiftyClientsOneAfterAnotherOnOnePort() {
 }
 
 
+// The acknowledgment number that a test sends: right is our SND.NXT, old lies 70000 below it, outside the 65535 bytes that a window can span, and
+// future lies one above it.
+enum class SentAck : uint8 {
+	right,
+	old,
+	future,
+};
+
+
+// The reply that a test expects from its entry.
+enum class Reply : uint8 {
+	none,
+	ack,
+	reset,
+};
+
+
+// A segment of the peer to an entry that waits for the peer's FIN (peerFinSeen false, FIN-WAIT-2 released) or that has taken it (TIME-WAIT).
+// The segment starts seqOffset bytes after RCV.NXT, carries length bytes, and has an ACK flag when withAck is set. The entry's window is 2048 bytes
+// past the peer's first byte, the free space of the receive ring when the connection opened. The test checks the reply and whether the entry stays.
+static void CheckEntryAnswer(bool peerFinSeen, int32 seqOffset, uint16 length, SentAck ackKind, bool withAck, Reply expected, bool entryStays) {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TimeWaitOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, peerEndpoint, timeWaitPeerIsn, localPort, localSequence, peerNext);
+	if (peerFinSeen) {
+		VHAL_CHECK(DeliverPeerFin(link, peerEndpoint, localPort, peerNext, localSequence + 2U));
+		host.Poll();
+	}
+
+	uint32 base = peerNext + (peerFinSeen ? 1U : 0U);
+	uint32 sendNext = localSequence + 2U;
+	uint32 ack = sendNext;
+	if (ackKind == SentAck::old) {
+		ack = sendNext - 70000U;
+	} else if (ackKind == SentAck::future) {
+		ack = sendNext + 1U;
+	}
+
+	std::array<uint8, 4> payload{ 'a', 'b', 'c', 'd' };
+	uint8 flags = withAck ? static_cast<uint8>(tcpAck | tcpPsh) : static_cast<uint8>(0U);
+	TcpIp::TcpSegment segment = MakeSegment(peerPort, localPort, base + static_cast<uint32>(seqOffset), ack, flags, 4096U);
+	segment.data = std::span<const uint8>(payload).first(length);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, segment, 0x0500U)));
+	host.Poll();
+
+	if (expected == Reply::none) {
+		VHAL_CHECK_EQ(link.SentCount(), before);
+	} else {
+		VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+		std::size_t answer = LastSentTcpIndex(link);
+		VHAL_CHECK_EQ(SentSequence(link, answer), sendNext);
+		if (expected == Reply::reset) {
+			VHAL_CHECK_EQ(SentFlags(link, answer), tcpRst);
+		} else {
+			VHAL_CHECK_EQ(SentFlags(link, answer), tcpAck);
+			VHAL_CHECK_EQ(SentAcknowledgment(link, answer), base);
+			VHAL_CHECK_EQ(SentWindow(link, answer), 2048U - (peerFinSeen ? 1U : 0U));
+		}
+	}
+
+	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), entryStays ? ResultStatus::addressAlreadyInUse : ResultStatus::ok);
+}
+
+
+// The checks of an entry in the order of RFC 9293 section 3.10.7.4 for a segment with old, half old, new and beyond-window text, and for a segment
+// without ACK or without text. New text inside the window draws a RST and ends the entry, when the acknowledgment number is right; the other
+// segments that are not acceptable draw the ACK, and the entry stays.
+static void EntryAnswersInTheOrderOfTheChecks(bool peerFinSeen) {
+	int32 window = 2048 - (peerFinSeen ? 1 : 0);
+	CheckEntryAnswer(peerFinSeen, -4, 4, SentAck::right, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, -4, 4, SentAck::old, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, -4, 4, SentAck::future, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, -2, 4, SentAck::right, true, Reply::reset, false);
+	CheckEntryAnswer(peerFinSeen, -2, 4, SentAck::old, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, -2, 4, SentAck::future, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, 0, 4, SentAck::right, true, Reply::reset, false);
+	CheckEntryAnswer(peerFinSeen, 0, 4, SentAck::old, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, 0, 4, SentAck::future, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, window, 4, SentAck::right, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, window, 4, SentAck::old, true, Reply::ack, true);
+	CheckEntryAnswer(peerFinSeen, 0, 4, SentAck::right, false, Reply::none, true);
+	CheckEntryAnswer(peerFinSeen, 0, 0, SentAck::right, true, Reply::none, true);
+	CheckEntryAnswer(peerFinSeen, 0, 0, SentAck::old, true, Reply::none, true);
+}
+
+
+static void EntryAnswersInTheOrderOfTheChecksBeforeTheFin() {
+	EntryAnswersInTheOrderOfTheChecks(false);
+}
+
+
+static void EntryAnswersInTheOrderOfTheChecksInTimeWait() {
+	EntryAnswersInTheOrderOfTheChecks(true);
+}
+
+
+// RFC 9293 section 3.10.7.4, TIME-WAIT: a retransmitted FIN gets its ACK, and it does not restart the 2 MSL. The entry is taken at 1000 ms, and the
+// second FIN comes at 50000 ms. The lifetime of the default builder is 2 MSL = 60 s, so the entry ends at 61000 ms, and a ConnectTcp then finds its
+// port free.
+static void FinAgainGetsItsAckAndNoMoreTime() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TimeWaitOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, peerEndpoint, timeWaitPeerIsn, localPort, localSequence, peerNext);
+	VHAL_CHECK(DeliverPeerFin(link, peerEndpoint, localPort, peerNext, localSequence + 2U));
+	host.Poll();
+
+	simulatedNowMs = 50000U;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(DeliverPeerFin(link, peerEndpoint, localPort, peerNext, localSequence + 2U));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::size_t ack = LastSentTcpIndex(link);
+	VHAL_CHECK_EQ(SentFlags(link, ack), tcpAck);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, ack), peerNext + 1U);
+
+	simulatedNowMs = 61000U;
+	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::ok);
+}
+
+
+// Two stacks over a simulated wire. Our connection closes after it has taken the last text of the peer, and our ACK of that text is lost. The peer
+// sends the text again, which is old for our entry, and our entry acknowledges it; the peer's FIN is then taken by the entry. No RST goes out.
+static void Pump(TimeWaitOne& first, TimeWaitServerOneSlot& second, uint32 steps) {
+	for (uint32 step = 0U; step < steps; step++) {
+		simulatedNowMs += 10U;
+		first.Poll();
+		second.Poll();
+	}
+}
+
+
+static std::size_t CountSentResets(const SimulatedLink& link, std::size_t from) {
+	std::size_t count = 0U;
+	for (std::size_t index = from; index < link.SentCount(); index++) {
+		if (SentIsTcp(link, index) && SentFlags(link, index) == tcpRst) {
+			count++;
+		}
+	}
+
+	return count;
+}
+
+
+static void LostAckOfLastTextAfterOurCloseIsAnsweredFromTheTable() {
+	simulatedNowMs = 1000U;
+	SimulatedLink linkA(macA);
+	SimulatedLink linkB(macB);
+	SimulatedLink::Connect(linkA, linkB);
+	TimeWaitOne a(linkA);
+	TimeWaitServerOneSlot b(linkB);
+	VHAL_CHECK_EQ(a.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK_EQ(b.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpListener> listener = b.ListenTcp(serverPort);
+	VHAL_CHECK(listener.IsOk());
+	Result<TcpIp::TcpSocket> opened = a.ConnectTcp(Endpoint{ addressB, serverPort }, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(opened.IsOk());
+	Pump(a, b, 50U);
+	Result<TcpIp::TcpSocket> accepted = b.AcceptTcp(listener.Value());
+	VHAL_CHECK(accepted.IsOk());
+	Result<TcpIp::TcpStatus> ours = a.StatusOf(opened.Value());
+	VHAL_CHECK(ours.IsOk());
+	VHAL_CHECK(ours.Value().state == TcpIp::TcpState::established);
+	uint16 localPort = ours.Value().localPort;
+
+	// The peer sends the last text. Our ACK of it is the next frame we send, and the link loses it.
+	std::array<uint8, 4> text{ 'l', 'a', 's', 't' };
+	VHAL_CHECK(b.SendTcp(accepted.Value(), text).IsOk());
+	linkA.DropNextSent();
+	a.Poll();
+	std::array<uint8, 4> taken{};
+	Result<uint32> received = a.ReceiveTcp(opened.Value(), taken);
+	VHAL_CHECK(received.IsOk());
+	VHAL_CHECK_EQ(received.Value(), 4U);
+
+	// We close. The peer does not know that its text arrived, so it sends the text again: it is old for us, and it is acknowledged.
+	std::size_t beforeClose = linkA.SentCount();
+	VHAL_CHECK_EQ(a.CloseTcp(opened.Value()), ResultStatus::ok);
+	Pump(a, b, 300U);
+	VHAL_CHECK_EQ(CountSentResets(linkA, beforeClose), 0U);
+	Result<TcpIp::TcpStatus> peer = b.StatusOf(accepted.Value());
+	VHAL_CHECK(peer.IsOk());
+	VHAL_CHECK(peer.Value().state == TcpIp::TcpState::closeWait);
+	VHAL_CHECK_EQ(peer.Value().error, ResultStatus::ok);
+
+	// The peer closes: the FIN is taken by the entry, which acknowledges it, and the four-tuple stays in use.
+	VHAL_CHECK_EQ(b.CloseTcp(accepted.Value()), ResultStatus::ok);
+	Pump(a, b, 50U);
+	VHAL_CHECK_EQ(CountSentResets(linkA, beforeClose), 0U);
+	VHAL_CHECK_EQ(ConnectWithPort(a, localPort, Endpoint{ addressB, serverPort }), ResultStatus::addressAlreadyInUse);
+}
+
+
 int main() {
 	SlotIsFreeAtOnceAfterOurClose();
 	LastAckIsSentBeforeTheSlotMoves();
@@ -605,5 +808,9 @@ int main() {
 	EphemeralSearchSkipsTheEntries();
 	AddressChangeEmptiesTheEntries();
 	FiftyClientsOneAfterAnotherOnOnePort();
+	FinAgainGetsItsAckAndNoMoreTime();
+	EntryAnswersInTheOrderOfTheChecksBeforeTheFin();
+	EntryAnswersInTheOrderOfTheChecksInTimeWait();
+	LostAckOfLastTextAfterOurCloseIsAnsweredFromTheTable();
 	return VhalCheck::Finish("TestInterfaceTcpTimeWait");
 }

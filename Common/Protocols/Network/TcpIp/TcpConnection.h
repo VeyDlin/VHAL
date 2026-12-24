@@ -778,6 +778,12 @@ public:
 	}
 
 
+	// The right edge of the window that we advertised last: RCV.NXT + RCV.WND.
+	uint32 ReceiveEdge() const {
+		return receiveEdge;
+	}
+
+
 	// The start of the time that the table continues: the start of TIME-WAIT, or of FIN-WAIT-2 for a released connection.
 	uint32 WaitStartMs() const {
 		return state == TcpState::finWait2 ? finWait2StartMs : timeWaitStartMs;
