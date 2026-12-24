@@ -4,6 +4,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <array>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 
@@ -289,7 +290,73 @@ static void ChangedAddressFailsEveryConnection() {
 }
 
 
+// AbortTcp in CLOSE-WAIT, after the peer's FIN came first: the RST carries SND.NXT, which is ISS + 1, since nothing of ours went out (RFC 9293
+// section 3.10.5). The peer's FIN is at its sequence number 20481 and acknowledges our SYN only.
+static void AbortInCloseWaitResetsAtSndNxt() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, MakeSegment(peerPort, localPort, 20481U, localSequence + 1U, static_cast<uint8>(tcpFin | tcpAck), 4096U), 0x0600U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.StatusOf(socket).Value().state, TcpIp::TcpState::closeWait);
+
+	std::size_t before = link.SentCount();
+	VHAL_CHECK_EQ(host.AbortTcp(socket), ResultStatus::ok);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK_EQ(SentFlags(link, before), tcpRst);
+	VHAL_CHECK_EQ(SentSequence(link, before), localSequence + 1U);
+}
+
+
+// AbortTcp in FIN-WAIT-1, with three bytes sent and not acknowledged and our FIN sent after them: the RST carries SND.NXT, which is ISS + 1 + 3 + 1,
+// the number after our FIN (RFC 9293 section 3.10.5).
+static void AbortInFinWait1ResetsAfterOurFin() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	std::array<uint8, 3> three{ 'a', 'b', 'c' };
+	VHAL_CHECK_EQ(host.SendTcp(socket, three).Value(), 3U);
+	VHAL_CHECK_EQ(host.ShutdownTcp(socket), ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(host.StatusOf(socket).Value().state, TcpIp::TcpState::finWait1);
+
+	std::size_t before = link.SentCount();
+	VHAL_CHECK_EQ(host.AbortTcp(socket), ResultStatus::ok);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK_EQ(SentFlags(link, before), tcpRst);
+	VHAL_CHECK_EQ(SentSequence(link, before), localSequence + 5U);
+}
+
+
+// A handle whose slot index is past the table, or which is not valid, is notExist for every call, and it never names a slot.
+static void OutOfRangeHandlesAreNotExist() {
+	SimulatedLink link(macA);
+	TcpInterfaceOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket outOfRange;
+	outOfRange.index = 200U;
+	outOfRange.generation = 1U;
+	VHAL_CHECK(host.StatusOf(outOfRange).IsErr());
+	VHAL_CHECK_EQ(host.StatusOf(outOfRange).Error(), ResultStatus::notExist);
+	VHAL_CHECK_EQ(host.CloseTcp(outOfRange), ResultStatus::notExist);
+	TcpIp::TcpSocket invalid;
+	VHAL_CHECK(!invalid.IsValid());
+	VHAL_CHECK_EQ(host.AbortTcp(invalid), ResultStatus::notExist);
+}
+
+
 int main() {
+	AbortInCloseWaitResetsAtSndNxt();
+	AbortInFinWait1ResetsAfterOurFin();
+	OutOfRangeHandlesAreNotExist();
 	FourConnectionsToOneRemoteEnd();
 	FailedConnectionKeepsItsErrorUntilClosed();
 	CloseTcpInEachState();

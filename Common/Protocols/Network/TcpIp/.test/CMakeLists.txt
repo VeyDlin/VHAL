@@ -50,7 +50,9 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpPair.cpp
   TestInterfaceTcpIcmp.cpp
   TestInterfaceTcpClock.cpp
-  TestInterfaceTcpStatistics.cpp)
+  TestInterfaceTcpStatistics.cpp
+  TestInterfaceTcpRandom.cpp
+  TestInterfaceTcpFrames.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -512,6 +514,24 @@ vhal_test(TestInterfaceTcpClock.cpp
 # The counters of the TCP segments: a reset of a closed port, of AbortTcp() and of a connection output is counted in segmentsSent and in resetsSent, and a
 # segment that waits for ARP counts as sent.
 vhal_test(TestInterfaceTcpStatistics.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The frames of the TCP module: a frame cut at every length, a SYN with IPv4 options and Ethernet padding, and the size of our segments for each
+# MSS option of the peer.
+vhal_test(TestInterfaceTcpFrames.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# A deterministic random run of two interfaces with Tcp(4) and small rings on two wires with faults, refusals, address changes, random
+# segments and ICMP errors, and the clock moving across the wrap of 2^32: the invariants of the prefix, the handles, the slots and the counters.
+vhal_test(TestInterfaceTcpRandom.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

@@ -3,6 +3,7 @@
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 
@@ -93,7 +94,52 @@ static void GivenPortAndBusyTable() {
 }
 
 
+// A link whose MTU the test sets, so the connect check sees the values at the floor of the range.
+class MtuLink : public SimulatedLink {
+public:
+	explicit MtuLink(MacAddress address, uint16 given) : SimulatedLink(address), mtu(given) {
+	}
+
+
+	uint16 GetMtu() const override {
+		return mtu;
+	}
+
+
+private:
+	uint16 mtu;
+};
+
+
+// A connection needs a segment of at least 64 bytes, so the link's MTU must leave 40 bytes of headers and 64 of data: 40 and below are refused
+// with messageTooLong, and 104 is the least that is taken. The result is read at each value, so a subtraction that wraps shows. A jumbo link
+// of 9000 bytes is taken.
+static void MtuThatLeavesNoSegmentIsRefused() {
+	simulatedNowMs = 1000U;
+	const std::array<uint16, 4U> mtus{ 0U, 39U, 40U, 103U };
+	for (uint16 mtu : mtus) {
+		MtuLink link(macA, mtu);
+		TcpInterfaceOne host(link);
+		VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+		Result<TcpIp::TcpSocket> opened = host.ConnectTcp(Endpoint{ addressB, peerPort });
+		VHAL_CHECK(opened.IsErr());
+		VHAL_CHECK_EQ(opened.Error(), ResultStatus::messageTooLong);
+	}
+
+	MtuLink link(macA, 104U);
+	TcpInterfaceOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, peerPort }).IsOk());
+
+	MtuLink jumbo(macA, 9000U);
+	TcpInterfaceOne jumboHost(jumbo);
+	VHAL_CHECK_EQ(jumboHost.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(jumboHost.ConnectTcp(Endpoint{ addressB, peerPort }).IsOk());
+}
+
+
 int main() {
+	MtuThatLeavesNoSegmentIsRefused();
 	ParametersAreCheckedFirst();
 	AddressAndRouteAreChecked();
 	GivenPortAndBusyTable();
