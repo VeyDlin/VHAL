@@ -104,31 +104,39 @@ private:
 };
 
 
-// The client's thread: one GET over its own connection, with the body read whole.
+// The memory of the client's thread: 64 KB of static memory, held by a heap.
+inline uint8 clientMemory[65536U]{};
+
+
+// The client's thread: one GET every second over its own connection, with the body read whole. A task of FreeRTOS never returns, so the loop
+// goes on for the life of the program.
 class ClientThread : public OS::ThreadStatic<1024U> {
 public:
-	explicit ClientThread(ClientPort& given) : port(given) {
+	explicit ClientThread(ClientPort& given) : port(given), heap(clientMemory), memory(heap), client(port, memory) {
 	}
 
 
 	void Execute() override {
-		static Memory::Heap<> heap(65536U);
-		Memory::AllocatorOf<Memory::Heap<>> memory(heap);
-		HttpClient client(port, memory);
+		for (;;) {
+			HttpClient::Request request;
+			request.url = "http://192.168.1.10/hello";
+			if (client.Send(request) == ResultStatus::ok) {
+				static_cast<void>(client.ReadBody([](std::span<const uint8> piece) -> ResultStatus {
+					static_cast<void>(piece);
+					return ResultStatus::ok;
+				}));
+			}
 
-		HttpClient::Request request;
-		request.url = "http://192.168.1.10/hello";
-		if (client.Send(request) == ResultStatus::ok) {
-			static_cast<void>(client.ReadBody([](std::span<const uint8> piece) -> ResultStatus {
-				static_cast<void>(piece);
-				return ResultStatus::ok;
-			}));
+			OS::Rtos::Sleep(std::chrono::milliseconds(1000));
 		}
 	}
 
 
 private:
 	ClientPort& port;
+	Memory::Heap<> heap;
+	Memory::AllocatorOf<Memory::Heap<>> memory;
+	HttpClient client;
 };
 
 
