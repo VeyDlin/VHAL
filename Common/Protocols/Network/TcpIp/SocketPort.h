@@ -11,6 +11,11 @@
 // connection is refused, reset or has no route, busy when the stack has no free connection. After every failure the connection is aborted and
 // its slot is free. noDelay is on, as the other ports set it.
 //
+// Who polls. The calls that wait (Open, Resolve, a Read with an I/O timeout, a Write that finds no room) poll the stack through the runner while
+// they wait. A Read with an I/O timeout of 0 polls once when nothing is in the ring, and a Write that finds no room polls once even when its
+// deadline has passed. A loop that makes only these calls, and none that waits, for a while must call the interface's Poll() itself: the
+// acknowledgments, the retransmissions and the rest of a closed connection progress only in Poll().
+//
 // A resolution that passes the deadline is cancelled through the resolver's Cancel(), so the next name starts at once. The port cancels only a
 // resolution that it started. A resolver that another port's resolution is running gives busy at once, and this port neither waits for that
 // resolution nor cancels it. The resolver is a duck type with Start, Poll, GetState, GetResult and Cancel, as DnsClient has them.
@@ -34,6 +39,7 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
+#include <span>
 #include <string_view>
 #include <type_traits>
 
