@@ -1,0 +1,77 @@
+// Host tests of the port at 100 ticks per second (VHAL_RTOS_HOST_TICK_HZ=100, set by the CMake file of this folder). A time-out is cut to
+// whole ticks, as the generic classes cut it, so a wait shorter than a tick is no wait at all and a longer one ends at the tick it reaches.
+// The program ends with std::_Exit, because its threads are detached.
+
+#include <Utilities/DataTypes.h>
+#include <OS/Event.h>
+#include <OS/Mutex.h>
+#include <OS/Rtos.h>
+
+#include <HostTestSupport.h>
+#include <VhalCheck.h>
+
+#include <chrono>
+#include <cstdint>
+#include <ratio>
+#include <type_traits>
+
+
+using namespace std::chrono_literals;
+using HostTest::HostClock;
+
+
+static_assert(std::is_same_v<OS::TicksPerSecond::period, std::ratio<1, 100>>, "the tick rate of this test is 100 per second");
+
+
+namespace {
+
+
+// The cut is the generic conversion: a millisecond count is divided by the tick length, and the remainder is dropped.
+void TestTimeOutsAreCutToTicks() {
+	VHAL_CHECK_EQ(std::chrono::duration_cast<OS::TicksPerSecond>(0ms).count(), 0U);
+	VHAL_CHECK_EQ(std::chrono::duration_cast<OS::TicksPerSecond>(9ms).count(), 0U);
+	VHAL_CHECK_EQ(std::chrono::duration_cast<OS::TicksPerSecond>(15ms).count(), 1U);
+	VHAL_CHECK_EQ(std::chrono::duration_cast<OS::TicksPerSecond>(25ms).count(), 2U);
+	VHAL_CHECK_EQ(std::chrono::duration_cast<OS::TicksPerSecond>(OS::Mutex::waitForEver).count(), 0xFFFFFFFFU);
+}
+
+
+// A wait of 9 ms is no wait: it is cut to 0 ticks, so the call returns at once, with no bits.
+void TestShortWaitIsNoWait() {
+	OS::Event event(100ms, 0b1U);
+
+	HostClock::time_point start = HostClock::now();
+	VHAL_CHECK_EQ(event.WaitFor(9ms, 0b1U), 0U);
+	HOST_CHECK_TIME(HostTest::MillisecondsSince(start), 0, HostTest::UpperBoundMs(10));
+}
+
+
+// A wait of 15 ms is one tick, which is 10 ms: the wait ends at the tick, not before it.
+void TestWaitEndsAtTheTick() {
+	OS::Event event(100ms, 0b1U);
+
+	HostClock::time_point start = HostClock::now();
+	VHAL_CHECK_EQ(event.WaitFor(15ms, 0b1U), 0U);
+	std::int64_t elapsed = HostTest::MillisecondsSince(start);
+	HOST_CHECK_TIME(elapsed, 10, HostTest::UpperBoundMs(10));
+}
+
+
+void TestSleepIsCutToTicks() {
+	HostClock::time_point start = HostClock::now();
+	OS::Rtos::Sleep(25ms);
+	HOST_CHECK_TIME(HostTest::MillisecondsSince(start), 20, HostTest::UpperBoundMs(20));
+}
+
+
+}
+
+
+int main() {
+	TestTimeOutsAreCutToTicks();
+	TestShortWaitIsNoWait();
+	TestWaitEndsAtTheTick();
+	TestSleepIsCutToTicks();
+
+	VhalCheck::ExitNow("TestHostTickRate");
+}

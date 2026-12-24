@@ -9,6 +9,7 @@
 //                                            other than text are a compile error.
 //   VHAL_CHECK_NEAR(actual, expected, tolerance)   |actual - expected| <= tolerance, compared as double
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <string_view>
 #include <type_traits>
@@ -181,6 +182,13 @@ inline int Finish(const char* testName) {
 
 	std::printf("%s: %d of %d checks failed\n", testName, failCount, checkCount);
 	return 1;
+}
+
+
+// Prints the summary and ends the program without running the static destructors or the atexit handlers. A test whose threads are
+// detached must end this way, because a return from main would destroy the objects that the threads still use.
+[[noreturn]] inline void ExitNow(const char* testName) {
+	std::_Exit(Finish(testName));
 }
 
 
