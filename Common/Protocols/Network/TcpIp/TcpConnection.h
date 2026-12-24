@@ -40,6 +40,12 @@ namespace TcpIp {
 
 class TcpConnection {
 public:
+	// The smallest send segment size. A peer's MSS option below this is taken as this, and the interface refuses a connection whose link or buffer
+	// gives less. This departs from RFC 9293 section 3.7.1, which gives no floor, on purpose: a smaller size would let a peer make us send one
+	// byte per segment.
+	static constexpr uint16 minimumSegmentBytes = 64U;
+
+
 	// The limits of the connection, from the builder: the smallest retransmission timeout (RFC 6298 section 2.4), the maximum segment lifetime
 	// (RFC 9293 section 3.4.2, 2 MSL is the TIME-WAIT time), and the time without progress after which a connection gives up (RFC 1122
 	// section 4.2.3.5).
@@ -69,10 +75,6 @@ public:
 
 private:
 	using Ring = RingBuffer<uint8, CapacityFromSpan, Memory::External, RingAccess::callerLocked>;
-
-	// The smallest send segment size. A peer's MSS option below this is taken as this. This departs from RFC 9293 section 3.7.1, which gives no
-	// floor, on purpose: a smaller size would let a peer make us send one byte per segment.
-	static constexpr uint16 minimumSegmentBytes = 64U;
 
 	// The segment size without an MSS option (RFC 9293 section 3.7.1).
 	static constexpr uint16 defaultSegmentBytes = 536U;

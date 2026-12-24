@@ -158,9 +158,116 @@ static void SegmentSizesForEachPeerMss() {
 }
 
 
+// The builders of the size tests: the smallest transmit buffer that Tcp() takes, and a receive ring of 536 bytes.
+static constexpr auto BuildSmallTransmitBuffer() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp().TransmitBufferSize(590U);
+}
+
+
+static constexpr auto BuildSmallReceiveRing() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 2048U, 536U);
+}
+
+
+using TcpSmallTransmitBufferInterface = TcpIp::Interface<&BuildSmallTransmitBuffer>;
+using TcpSmallReceiveRingInterface = TcpIp::Interface<&BuildSmallReceiveRing>;
+
+
+// A transmit buffer of 590 bytes holds 54 bytes of headers and 536 bytes of data, so a segment we send is at most 536 bytes, although the link
+// (1500 bytes) and the peer's MSS (1460) allow more. 2048 bytes are sent to a peer that announces 1460, and the largest data length is 536.
+static void TransmitBufferOf590GivesSegmentsOf536() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpSmallTransmitBufferInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 1460U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	std::size_t afterHandshake = link.SentCount();
+	std::array<uint8, 2048U> payload{};
+	VHAL_CHECK_EQ(host.SendTcp(socket, payload).Value(), 2048U);
+	uint32 largest = 0U;
+	for (std::size_t index = afterHandshake; index < link.SentCount(); index++) {
+		if (SentIsTcp(link, index) && DataLengthOf(link, index) > largest) {
+			largest = DataLengthOf(link, index);
+		}
+	}
+
+	VHAL_CHECK_EQ(largest, 536U);
+}
+
+
+// The announced segment size is the smaller of the link's MTU less 40 and the receive ring: a ring of 536 bytes announces 536 in the SYN's MSS
+// option, and the default ring of 2048 bytes announces 1460, the link's MTU less 40.
+static void AnnouncedSizeIsTheSmallerOfTheLinkAndTheReceiveRing() {
+	simulatedNowMs = 1000U;
+	SimulatedLink smallLink(macA);
+	TcpSmallReceiveRingInterface smallHost(smallLink);
+	VHAL_CHECK_EQ(smallHost.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	std::size_t smallBefore = smallLink.SentCount();
+	VHAL_CHECK(OpenScripted(smallHost, smallLink, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence).IsValid());
+	VHAL_CHECK_EQ(static_cast<uint32>(ReadBe16(smallLink.SentFrame(smallBefore + 1U), 56U)), 536U);
+
+	SimulatedLink link(macA);
+	TcpInterfaceOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence).IsValid());
+	VHAL_CHECK_EQ(static_cast<uint32>(ReadBe16(link.SentFrame(before + 1U), 56U)), 1460U);
+}
+
+
+// The broadcast MAC address, the destination of a frame that every host takes (IEEE 802.3).
+static constexpr MacAddress broadcastFrameMac{ { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } };
+
+
+// A segment to a closed port, in a frame to the broadcast MAC address or to a group MAC address, gets no answer: RFC 9293 MUST-57 leaves a broadcast
+// or multicast segment unanswered. Each frame is counted in framesNotForUs.
+static void BroadcastAndMulticastSegmentsGetNoAnswer() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSegment segment = MakeSegment(80U, 9999U, 5000U, 0U, tcpSyn, 1024U);
+	std::size_t before = link.SentCount();
+	Receive(host, link, PeerSegment(macB, broadcastFrameMac, addressB, addressA, segment, 1U));
+	Receive(host, link, PeerSegment(macB, groupMac, addressB, addressA, segment, 2U));
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(host.GetStatistics().framesNotForUs, 2U);
+	VHAL_CHECK_EQ(host.GetTcpStatistics().resetsSent, 0U);
+}
+
+
+// Two segments to a closed port in one Poll get two resets: a reset is not rate-limited, since RFC 9293 section 3.10.7.1 names no limit for the
+// reset of a segment that has no connection. The acknowledgment of each is its sequence number plus one, as the SYN takes one.
+static void TwoSegmentsToAClosedPortGetTwoResets() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSegment first = MakeSegment(80U, 9999U, 5000U, 0U, tcpSyn, 1024U);
+	TcpIp::TcpSegment second = MakeSegment(80U, 9999U, 6000U, 0U, tcpSyn, 1024U);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, first, 1U)));
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, second, 2U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetTcpStatistics().resetsSent, 2U);
+	VHAL_CHECK_EQ(link.SentCount(), before + 2U);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, before), 5001U);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, before + 1U), 6001U);
+}
+
+
 int main() {
 	FramesCutAtEveryLengthDrawResetsOnlyWhenComplete();
 	SynWithIpv4OptionsAndPadding();
 	SegmentSizesForEachPeerMss();
+	TransmitBufferOf590GivesSegmentsOf536();
+	AnnouncedSizeIsTheSmallerOfTheLinkAndTheReceiveRing();
+	BroadcastAndMulticastSegmentsGetNoAnswer();
+	TwoSegmentsToAClosedPortGetTwoResets();
 	return VhalCheck::Finish("TestInterfaceTcpFrames");
 }

@@ -19,9 +19,11 @@
 // it, and not before. The two inputs differ in length and in their first byte, 01 for the ISN and 02 for the port, so no two of them are equal.
 // Addresses and ports are written in network byte order.
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/AddressCodec.h>
 #include <Protocols/Network/TcpIp/TcpConnection.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Utilities/Crypto/SipHash/SipHash.h>
+#include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/DataTypes.h>
 #include <array>
 #include <cstddef>
@@ -56,6 +58,9 @@ public:
 	// The first ephemeral port (RFC 6335 section 6) and the number of ephemeral ports: 49152 to 65535.
 	static constexpr uint16 ephemeralFirst = 49152U;
 	static constexpr uint32 ephemeralCount = 16384U;
+
+	// The search of a local port skips at most one port per connection, so a free port is always found (see SearchEphemeralPort).
+	static_assert(Connections < ephemeralCount, "TcpIp: the connections take fewer ephemeral ports than there are");
 
 	std::array<Slot, Connections> slots{};
 
@@ -164,25 +169,17 @@ public:
 
 	// True when a busy slot holds the port with the remote end. A port that a busy slot holds with another remote end is free for this one.
 	bool PortInUse(uint16 port, Endpoint remote) const {
-		for (std::size_t index = 0U; index < Connections; index++) {
-			const Slot& slot = slots[index];
-			if (slot.localPort == port && slot.remote == remote && !IsFree(index)) {
-				return true;
-			}
-		}
-
-		return false;
+		return FindConnection(remote, port) != noConnection;
 	}
 
 
-	// The local port of an active open to remote from localAddress (RFC 6056 section 3.3.3, algorithm 3). found is false when every port of
-	// the range is in use with that remote end. The first call draws the secret.
-	uint16 ChooseLocalPort(Ipv4Address localAddress, Endpoint remote, bool& found) {
+	// The local port of an active open to remote from localAddress (RFC 6056 section 3.3.3, algorithm 3). The first call draws the secret.
+	uint16 ChooseLocalPort(Ipv4Address localAddress, Endpoint remote) {
 		DrawSecret();
 		uint32 offset = PortOffset(localAddress, remote);
 		return SearchEphemeralPort(offset, nextEphemeral, [this, remote](uint16 port) -> bool {
 			return PortInUse(port, remote);
-		}, found);
+		});
 	}
 
 
@@ -193,31 +190,28 @@ public:
 		std::array<uint8, 13U> input{};
 		std::span<uint8> data(input);
 		input[0] = isnInputTag;
-		std::size_t position = WriteAddress(data, 1U, localAddress);
-		position = WriteAddress(data, position, remote.address);
-		position = WritePort(data, position, localPort);
-		WritePort(data, position, remote.port);
+		AddressCodec::PutIpv4Address(data, 1U, localAddress);
+		AddressCodec::PutIpv4Address(data, 1U + Ipv4Address::size, remote.address);
+		ByteOrderCodec::Put<uint16, ByteOrder::big>(data, 1U + 2U * Ipv4Address::size, localPort);
+		ByteOrderCodec::Put<uint16, ByteOrder::big>(data, 3U + 2U * Ipv4Address::size, remote.port);
 		uint32 timer = now * timerTicksPerMs;
 		return timer + static_cast<uint32>(SipHash::Hash(std::span<const uint8, 16>(secret), input));
 	}
 
 
 	// The search of RFC 6056 algorithm 3 over the ephemeral range: the candidate of each step is 49152 plus (next + offset) mod 16384, and next
-	// counts one up for each candidate, the chosen one included. portInUse tells whether a candidate is taken. found is false when every
-	// candidate is taken, and then next has gone past all of them. The search does not need a table, so a test may give it any predicate.
+	// counts one up for each candidate, the chosen one included. portInUse tells whether a candidate is taken. The search ends: a busy slot
+	// holds one port, so at most Connections candidates are taken, and the candidates of one search are all different for 16384 steps (the
+	// static_assert of the class). The search does not need a table, so a test may give it any predicate.
 	template <typename PortInUseFunction>
-	static uint16 SearchEphemeralPort(uint32 offset, uint32& next, PortInUseFunction portInUse, bool& found) {
-		found = false;
-		for (uint32 count = 0U; count < ephemeralCount; count++) {
-			uint16 port = static_cast<uint16>(ephemeralFirst + (next + offset) % ephemeralCount);
+	static uint16 SearchEphemeralPort(uint32 offset, uint32& next, PortInUseFunction portInUse) {
+		uint16 port = 0U;
+		do {
+			port = static_cast<uint16>(ephemeralFirst + (next + offset) % ephemeralCount);
 			next++;
-			if (!portInUse(port)) {
-				found = true;
-				return port;
-			}
-		}
+		} while (portInUse(port));
 
-		return 0U;
+		return port;
 	}
 
 
@@ -244,28 +238,10 @@ private:
 		std::array<uint8, 11U> input{};
 		std::span<uint8> data(input);
 		input[0] = portInputTag;
-		std::size_t position = WriteAddress(data, 1U, localAddress);
-		position = WriteAddress(data, position, remote.address);
-		WritePort(data, position, remote.port);
+		AddressCodec::PutIpv4Address(data, 1U, localAddress);
+		AddressCodec::PutIpv4Address(data, 1U + Ipv4Address::size, remote.address);
+		ByteOrderCodec::Put<uint16, ByteOrder::big>(data, 1U + 2U * Ipv4Address::size, remote.port);
 		return static_cast<uint32>(SipHash::Hash(std::span<const uint8, 16>(secret), input));
-	}
-
-
-	// Writes an address at position, and returns the position after it.
-	static std::size_t WriteAddress(std::span<uint8> data, std::size_t position, Ipv4Address address) {
-		for (std::size_t index = 0U; index < Ipv4Address::size; index++) {
-			data[position + index] = address.bytes[index];
-		}
-
-		return position + Ipv4Address::size;
-	}
-
-
-	// Writes a port in network byte order at position, and returns the position after it.
-	static std::size_t WritePort(std::span<uint8> data, std::size_t position, uint16 port) {
-		data[position] = static_cast<uint8>(port >> 8U);
-		data[position + 1U] = static_cast<uint8>(port & 0xFFU);
-		return position + 2U;
 	}
 
 

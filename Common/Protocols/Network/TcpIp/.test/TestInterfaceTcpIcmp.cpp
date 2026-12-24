@@ -342,7 +342,103 @@ static void WithoutTcpAQuoteIsCountedAsIgnored() {
 }
 
 
+// A connection opened to a given remote port, with the handshake of OpenByHand. The SYN is found in the sent log.
+static void OpenByHandTo(TcpInterfaceStatistics& host, SimulatedLink& link, Endpoint remote, const TcpIp::TcpSocketSettings& settings, TcpIp::TcpSocket& socket, uint16& localPort, uint32& localSequence) {
+	std::size_t before = link.SentCount();
+	Result<TcpIp::TcpSocket> opened = host.ConnectTcp(remote, settings);
+	VHAL_CHECK(opened.IsOk());
+	socket = opened.Value();
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	std::size_t syn = before;
+	while (syn < link.SentCount() && !(SentIsTcp(link, syn) && SentFlags(link, syn) == tcpSyn)) {
+		syn++;
+	}
+
+	VHAL_CHECK(syn < link.SentCount());
+	localPort = SentSourcePort(link, syn);
+	localSequence = SentSequence(link, syn);
+}
+
+
+// A quote whose header has 4 words is not a header of ours: the datagram's header is at least 5 words (RFC 791 section 3.1). Its bytes 16 to 19
+// are the address 192.168.1.1, which read as the ports of the connection would be the local port 49320 and the remote port 257, and the connection
+// below has exactly those ports and the sequence number of its SYN at bytes 20 to 23. The quote is ignored and counted.
+static void QuoteWithAHeaderBelowFiveWordsIsIgnored() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocketSettings settings;
+	settings.localPort = 49320U;
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	OpenByHandTo(host, link, Endpoint{ addressB, 257U }, settings, socket, localPort, localSequence);
+	VHAL_CHECK_EQ(localPort, 49320U);
+
+	std::array<uint8, 28U> quote = IcmpQuote(addressA, addressB, localPort, 257U, localSequence, TcpIp::Ipv4Packet::protocolTcp);
+	quote[0] = 0x44U;
+	for (std::size_t index = 0U; index < 4U; index++) {
+		quote[20U + index] = static_cast<uint8>(localSequence >> (24U - 8U * index));
+	}
+
+	VHAL_CHECK(Deliver(link, IcmpMessage(addressB, macB, macA, addressA, 3U, 0U, quote)));
+	host.Poll();
+	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::synSent);
+	VHAL_CHECK_EQ(status.Value().error, ResultStatus::ok);
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 1U);
+}
+
+
+// A quote of the 20-byte header and the two ports, with 4 bytes after them, does not carry the sequence number: the datagram ends there. The frame
+// has the sequence number after the datagram's end (in its Ethernet trailer), where a reader that goes past the quote would find it. The quote is
+// ignored and counted, and the connection is unchanged.
+static void QuoteWithFourBytesAfterTheHeaderIsIgnored() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	OpenByHand(host, link, TcpIp::TcpSocketSettings{}, socket, localPort, localSequence);
+
+	std::array<uint8, 24U> quote{};
+	quote[0] = 0x45U;
+	quote[3] = 40U;
+	quote[8] = 64U;
+	quote[9] = TcpIp::Ipv4Packet::protocolTcp;
+	for (std::size_t index = 0U; index < 4U; index++) {
+		quote[12U + index] = addressA.bytes[index];
+		quote[16U + index] = addressB.bytes[index];
+	}
+
+	quote[20] = static_cast<uint8>(localPort >> 8U);
+	quote[21] = static_cast<uint8>(localPort & 0xFFU);
+	quote[22] = static_cast<uint8>(peerPort >> 8U);
+	quote[23] = static_cast<uint8>(peerPort & 0xFFU);
+	TestFrame frame = IcmpMessage(addressB, macB, macA, addressA, 3U, 0U, quote);
+	for (std::size_t index = 0U; index < 4U; index++) {
+		frame.bytes[frame.length + index] = static_cast<uint8>(localSequence >> (24U - 8U * index));
+	}
+
+	frame.length += 4U;
+	VHAL_CHECK(Deliver(link, frame));
+	host.Poll();
+	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::synSent);
+	VHAL_CHECK_EQ(status.Value().error, ResultStatus::ok);
+	VHAL_CHECK_EQ(host.GetStatistics().icmpIgnored, 1U);
+}
+
+
 int main() {
+	QuoteWithAHeaderBelowFiveWordsIsIgnored();
+	QuoteWithFourBytesAfterTheHeaderIsIgnored();
 	SoftErrorIsReportedAtTheTimeout(0U);
 	SoftErrorIsReportedAtTheTimeout(1U);
 	SoftErrorIsReportedAtTheTimeout(5U);

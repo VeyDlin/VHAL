@@ -10,7 +10,7 @@
 
 // The refusals of ConnectTcp, each one checked in its order: the parameters first (RFC 9293 section 3.9.1 and RFC 1122 section 4.2.3.10
 // for the addresses that no connection may use), then the address and the route of this interface, then the port that the caller gave,
-// then the free slot, and at last the ephemeral port. A refused open changes nothing that the peer can see.
+// then the free slot. A refused open changes nothing that the peer can see.
 using namespace InterfaceTest;
 
 

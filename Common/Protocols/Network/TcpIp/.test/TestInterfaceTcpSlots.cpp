@@ -353,7 +353,285 @@ static void OutOfRangeHandlesAreNotExist() {
 }
 
 
+// The builder of the tests of the rings and the window: rings of 536 bytes, the smallest that Tcp() takes.
+inline constexpr auto BuildSmallRings() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 536U, 536U);
+}
+
+
+using TcpSmallRingsInterface = TcpIp::Interface<&BuildSmallRings>;
+
+
+// Opens a connection to a peer whose MAC address is known already: the connect sends the SYN at once, and the SYN is found in the sent log.
+static TcpIp::TcpSocket OpenKnownPeer(TcpInterfaceFour& host, SimulatedLink& link, Endpoint remote, uint16& localPort, uint32& localSequence) {
+	std::size_t before = link.SentCount();
+	Result<TcpIp::TcpSocket> handle = host.ConnectTcp(remote, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(handle.IsOk());
+	host.Poll();
+	std::size_t syn = before;
+	while (syn < link.SentCount() && !(SentIsTcp(link, syn) && SentFlags(link, syn) == tcpSyn)) {
+		syn++;
+	}
+
+	VHAL_CHECK(syn < link.SentCount());
+	localPort = SentSourcePort(link, syn);
+	localSequence = SentSequence(link, syn);
+	TcpIp::TcpSegment synAck = MakeSegment(remote.port, localPort, 20480U, localSequence + 1U, static_cast<uint8>(tcpSyn | tcpAck), 65535U);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, synAck, 0x0510U)));
+	host.Poll();
+	return handle.Value();
+}
+
+
+// ClearAddress() fails each open connection with networkDroppedConnection and sends nothing for it. A connection that failed before keeps its
+// error (a reset from the peer gives connectionReset), and one that closed cleanly keeps ok: both are closed, and the handle still holds them.
+static void ClearedAddressFailsOpenConnectionsAndKeepsOthers() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceFour host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 openPort = 0U;
+	uint16 resetPort = 0U;
+	uint16 closedPort = 0U;
+	uint32 openSequence = 0U;
+	uint32 resetSequence = 0U;
+	uint32 closedSequence = 0U;
+	TcpIp::TcpSocket open = OpenScripted(host, link, Endpoint{ addressB, 80U }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, openPort, openSequence);
+	TcpIp::TcpSocket reset = OpenKnownPeer(host, link, Endpoint{ addressB, 81U }, resetPort, resetSequence);
+	TcpIp::TcpSocket closed = OpenKnownPeer(host, link, Endpoint{ addressB, 82U }, closedPort, closedSequence);
+	VHAL_CHECK(open.IsValid() && reset.IsValid() && closed.IsValid());
+
+	TcpIp::TcpSegment resetSegment = MakeSegment(81U, resetPort, 20481U, 0U, tcpRst, 0U);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, resetSegment, 0x0501U)));
+	host.Poll();
+	VHAL_CHECK(host.StatusOf(reset).Value().error == ResultStatus::connectionReset);
+
+	TcpIp::TcpSegment peerFin = MakeSegment(82U, closedPort, 20481U, closedSequence + 1U, static_cast<uint8>(tcpFin | tcpAck), 65535U);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, peerFin, 0x0502U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.ShutdownTcp(closed), ResultStatus::ok);
+	TcpIp::TcpSegment ackOfFin = MakeSegment(82U, closedPort, 20482U, closedSequence + 2U, tcpAck, 65535U);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, ackOfFin, 0x0503U)));
+	host.Poll();
+	VHAL_CHECK(host.StatusOf(closed).Value().state == TcpIp::TcpState::closed);
+	VHAL_CHECK(host.StatusOf(closed).Value().error == ResultStatus::ok);
+
+	std::size_t sent = link.SentCount();
+	host.ClearAddress();
+	VHAL_CHECK_EQ(link.SentCount(), sent);
+	VHAL_CHECK(host.StatusOf(open).Value().error == ResultStatus::networkDroppedConnection);
+	VHAL_CHECK(host.StatusOf(open).Value().state == TcpIp::TcpState::closed);
+	VHAL_CHECK(host.StatusOf(reset).Value().error == ResultStatus::connectionReset);
+	VHAL_CHECK(host.StatusOf(closed).Value().error == ResultStatus::ok);
+}
+
+
+// ShutdownTcp() sends the FIN in the call, after the data queued before it, without a Poll (RFC 9293 section 3.10.4).
+static void ShutdownSendsTheFinAtOnce() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK_EQ(host.ShutdownTcp(socket), ResultStatus::ok);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK(SentIsTcp(link, before));
+	VHAL_CHECK((SentFlags(link, before) & tcpFin) == tcpFin);
+}
+
+
+// The window of a full ring is opened by ReceiveTcp: the peer's 536 bytes fill the ring, and the delayed ACK waits. Taking the bytes makes the
+// window grow by 536, more than the half of the ring and the segment size, so the ACK with the window of 536 goes out in the call itself.
+static void ReceiveSendsTheWindowUpdateAtOnce() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpSmallRingsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	std::array<uint8, 536U> payload{};
+	TcpIp::TcpSegment data = MakeSegment(peerPort, localPort, 20481U, localSequence + 1U, static_cast<uint8>(tcpAck | tcpPsh), 65535U);
+	data.data = std::span<const uint8>(payload);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, data, 0x0504U)));
+	host.Poll();
+	std::size_t before = link.SentCount();
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before);
+
+	std::array<uint8, 536U> buffer{};
+	Result<uint32> read = host.ReceiveTcp(socket, buffer);
+	VHAL_CHECK_EQ(read.Value(), 536U);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK(SentIsTcp(link, before));
+	VHAL_CHECK_EQ(SentWindow(link, before), 536U);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, before), 20481U + 536U);
+}
+
+
+// A send ring of 536 bytes takes 536 bytes: SendTcp of 2048 bytes is accepted up to the ring's size, and the rest is for the next call.
+static void SendRingHoldsTheBuildersSize() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpSmallRingsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	std::array<uint8, 2048U> payload{};
+	VHAL_CHECK_EQ(host.SendTcp(socket, payload).Value(), 536U);
+}
+
+
+// The builder of the ARP tests: three connections, and two places in the pending table, as the frames waiting for ARP take.
+inline constexpr auto BuildThreeConnectionsTwoPending() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(3U).ArpPending(2U);
+}
+
+
+using TcpThreeConnectionsInterface = TcpIp::Interface<&BuildThreeConnectionsTwoPending>;
+
+
+// The builder of the gateway test: two connections, a UDP socket, and two places in the pending table.
+inline constexpr auto BuildConnectionsUdpTwoPending() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(2U).Udp(1U).ArpPending(2U);
+}
+
+
+using TcpConnectionsUdpInterface = TcpIp::Interface<&BuildConnectionsUdpTwoPending>;
+
+
+// A peer off the subnet is resolved at the gateway: the ARP request asks for the gateway's address (RFC 1122 section 3.3.1). The first SYN takes
+// the first place of the pending table. A second connection's SYN to another peer off the subnet takes no place while that one waits (decided
+// point 3 of the TCP plan), so the second place is free for a UDP datagram to the same gateway, whose send is ok. The waiting SYNs and the datagram
+// go out once the gateway's reply comes.
+static void SynWaitingForTheGatewayTakesNoSecondPlace() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpConnectionsUdpInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, addressX), ResultStatus::ok);
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ Ipv4Address(10, 0, 0, 1), peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(link.SentCount(), 2U);
+	std::span<const uint8> request = link.SentFrame(1U);
+	VHAL_CHECK_EQ(static_cast<uint32>(request[38]), 192U);
+	VHAL_CHECK_EQ(static_cast<uint32>(request[41]), 50U);
+
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ Ipv4Address(10, 0, 0, 2), peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(link.SentCount(), 2U);
+	Result<TcpIp::UdpSocket> socket = host.OpenUdp(0U);
+	VHAL_CHECK(socket.IsOk());
+	std::array<uint8, 4> data{ 'u', 'd', 'p', '!' };
+	VHAL_CHECK(host.SendTo(socket.Value(), Endpoint{ Ipv4Address(10, 0, 0, 3), 9U }, data) == ResultStatus::ok);
+
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macX, addressX, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), 2U);
+	VHAL_CHECK_EQ(link.SentCount(), 5U);
+}
+
+
+// A live entry of the ARP cache is used at once: after the peer's reply at 1800 ms, a connection at 2000 ms sends its SYN in the connect, and the
+// use renews the entry for 300 s from 2000 ms. At 301999 ms the entry is still live, so a connection sends its SYN at once too.
+static void LiveCacheEntryIsUsedAtOnce() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpThreeConnectionsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	simulatedNowMs = 1800U;
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), 1U);
+
+	simulatedNowMs = 2000U;
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, 81U }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(CountSentTcp(link), 2U);
+
+	simulatedNowMs = 301999U;
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, 82U }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(CountSentTcp(link), 3U);
+}
+
+
+// An entry that has lived its lifetime is not used: 300 s after the reply at 1800 ms, at 302001 ms, a connection's SYN waits for a new reply, and
+// only the ARP request goes out.
+static void ExpiredCacheEntryIsNotUsed() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpThreeConnectionsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	simulatedNowMs = 1800U;
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), 1U);
+
+	simulatedNowMs = 302001U;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, 81U }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(CountSentTcp(link), 1U);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+}
+
+
+// The builder of the largest-ring test: rings of 65535 bytes in both directions.
+inline constexpr auto BuildLargestRings() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 65535U, 65535U);
+}
+
+
+using TcpLargestRingsInterface = TcpIp::Interface<&BuildLargestRings>;
+
+
+// The payload of the largest-ring test: 65535 bytes, kept out of the stack.
+static std::array<uint8, 65535U> largestPayload{};
+
+
+// Rings of 65535 bytes carry a send of 65535 bytes to the end. The output of each call ends at the window it has, and each ACK that the peer sends
+// opens it again: the test acknowledges what is out, round by round, until the send ring is empty (writable is 65535). The first two rounds send
+// at least two segments each, since the window grows with every acknowledgment (RFC 5681 section 3.1).
+static void LargestRingsSendEverything() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpLargestRingsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 1460U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	VHAL_CHECK_EQ(host.SendTcp(socket, largestPayload).Value(), 65535U);
+
+	for (uint32 round = 0U; round < 400U; round++) {
+		if (host.StatusOf(socket).Value().writable == 65535U) {
+			break;
+		}
+
+		std::size_t last = link.SentCount() - 1U;
+		uint32 highest = SentSequence(link, last) + static_cast<uint32>(ReadBe16(link.SentFrame(last), 16U) - 40U);
+		std::size_t before = link.SentCount();
+		VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, MakeSegment(peerPort, localPort, 20481U, highest, tcpAck, 65535U), 0x0520U)));
+		host.Poll();
+		if (round < 2U) {
+			VHAL_CHECK(link.SentCount() - before >= 3U);
+		}
+	}
+
+	VHAL_CHECK_EQ(host.StatusOf(socket).Value().writable, 65535U);
+}
+
+
 int main() {
+	LargestRingsSendEverything();
+	ClearedAddressFailsOpenConnectionsAndKeepsOthers();
+	ShutdownSendsTheFinAtOnce();
+	ReceiveSendsTheWindowUpdateAtOnce();
+	SendRingHoldsTheBuildersSize();
+	SynWaitingForTheGatewayTakesNoSecondPlace();
+	LiveCacheEntryIsUsedAtOnce();
+	ExpiredCacheEntryIsNotUsed();
 	AbortInCloseWaitResetsAtSndNxt();
 	AbortInFinWait1ResetsAfterOurFin();
 	OutOfRangeHandlesAreNotExist();
