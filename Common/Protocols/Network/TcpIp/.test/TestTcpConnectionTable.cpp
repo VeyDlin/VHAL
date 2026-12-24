@@ -67,9 +67,7 @@ static void FirstPortIsChosenAfterTheSecretIsDrawn() {
 	randomCalls = 0U;
 	Table table;
 	VHAL_CHECK_EQ(randomCalls, 0U);
-	bool found = false;
-	uint16 port = table.ChooseLocalPort(localAddress, remoteOne, found);
-	VHAL_CHECK(found);
+	uint16 port = table.ChooseLocalPort(localAddress, remoteOne);
 	VHAL_CHECK_EQ(port, 56330U);
 	VHAL_CHECK_EQ(randomCalls, 4U);
 }
@@ -79,10 +77,9 @@ static void FirstPortIsChosenAfterTheSecretIsDrawn() {
 static void SecretIsDrawnOnlyOnce() {
 	randomCalls = 0U;
 	Table table;
-	bool found = false;
-	table.ChooseLocalPort(localAddress, remoteOne, found);
+	table.ChooseLocalPort(localAddress, remoteOne);
 	table.ChooseInitialSequence(localAddress, 50000U, remoteOne, 1000U);
-	table.ChooseLocalPort(localAddress, remoteTwo, found);
+	table.ChooseLocalPort(localAddress, remoteTwo);
 	VHAL_CHECK_EQ(randomCalls, 4U);
 }
 
@@ -92,14 +89,13 @@ static void SecretIsDrawnOnlyOnce() {
 static void ConsecutivePortsForOneRemoteEnd() {
 	randomCalls = 0U;
 	Table table;
-	bool found = false;
-	uint16 first = table.ChooseLocalPort(localAddress, remoteOne, found);
+	uint16 first = table.ChooseLocalPort(localAddress, remoteOne);
 	VHAL_CHECK_EQ(first, 56330U);
 	VHAL_CHECK(table.Claim(first, remoteOne).IsValid());
-	uint16 second = table.ChooseLocalPort(localAddress, remoteOne, found);
+	uint16 second = table.ChooseLocalPort(localAddress, remoteOne);
 	VHAL_CHECK_EQ(second, 56331U);
 	VHAL_CHECK(table.Claim(second, remoteOne).IsValid());
-	uint16 third = table.ChooseLocalPort(localAddress, remoteOne, found);
+	uint16 third = table.ChooseLocalPort(localAddress, remoteOne);
 	VHAL_CHECK_EQ(third, 56332U);
 }
 
@@ -110,9 +106,7 @@ static void PortInUseWithTheSameRemoteEndIsSkipped() {
 	randomCalls = 0U;
 	Table table;
 	VHAL_CHECK(table.Claim(56330U, remoteOne).IsValid());
-	bool found = false;
-	uint16 port = table.ChooseLocalPort(localAddress, remoteOne, found);
-	VHAL_CHECK(found);
+	uint16 port = table.ChooseLocalPort(localAddress, remoteOne);
 	VHAL_CHECK_EQ(port, 56331U);
 }
 
@@ -122,9 +116,7 @@ static void PortInUseWithAnotherRemoteEndIsNotSkipped() {
 	randomCalls = 0U;
 	Table table;
 	VHAL_CHECK(table.Claim(56330U, remoteTwo).IsValid());
-	bool found = false;
-	uint16 port = table.ChooseLocalPort(localAddress, remoteOne, found);
-	VHAL_CHECK(found);
+	uint16 port = table.ChooseLocalPort(localAddress, remoteOne);
 	VHAL_CHECK_EQ(port, 56330U);
 }
 
@@ -137,9 +129,7 @@ static void SeveralUsedPortsAreAllSkipped() {
 		VHAL_CHECK(table.Claim(port, remoteOne).IsValid());
 	}
 
-	bool found = false;
-	uint16 port = table.ChooseLocalPort(localAddress, remoteOne, found);
-	VHAL_CHECK(found);
+	uint16 port = table.ChooseLocalPort(localAddress, remoteOne);
 	VHAL_CHECK_EQ(port, 56334U);
 }
 
@@ -156,33 +146,19 @@ static void PortInUseNeedsTheSameRemoteEnd() {
 }
 
 
-// The search over the whole range: every ephemeral port of 49152 to 65535 is in use but 65535, so the search returns 65535 whatever the
-// offset and the counter are. The bitmap stands for the ports in use with one remote end; the search takes it through a predicate.
+// The search over the whole range: every ephemeral port of 49152 to 65535 is in use but 65535, so the search goes on until it reaches 65535.
+// With the offset 3718601738 (7178 modulo 16384) that is the candidate 9206 of the counter: 9205 candidates are taken before it. The bitmap
+// stands for the ports in use with one remote end; the search takes it through a predicate.
 static void EveryEphemeralPortButOneInUse() {
 	static std::array<bool, 16384U> taken{};
 	taken.fill(true);
 	taken[16383U] = false;
 	uint32 next = 0U;
-	bool found = false;
 	uint16 port = Table::SearchEphemeralPort(3718601738U, next, [](uint16 candidate) -> bool {
 		return taken[candidate - 49152U];
-	}, found);
-	VHAL_CHECK(found);
+	});
 	VHAL_CHECK_EQ(port, 65535U);
-}
-
-
-// With every ephemeral port in use there is no port: found is false, and the counter has gone past each of the 16384 candidates once.
-static void AllEphemeralPortsInUse() {
-	static std::array<bool, 16384U> taken{};
-	taken.fill(true);
-	uint32 next = 0U;
-	bool found = true;
-	Table::SearchEphemeralPort(3718601738U, next, [](uint16 candidate) -> bool {
-		return taken[candidate - 49152U];
-	}, found);
-	VHAL_CHECK(!found);
-	VHAL_CHECK_EQ(next, 16384U);
+	VHAL_CHECK_EQ(next, 9206U);
 }
 
 
@@ -431,7 +407,6 @@ int main() {
 	SeveralUsedPortsAreAllSkipped();
 	PortInUseNeedsTheSameRemoteEnd();
 	EveryEphemeralPortButOneInUse();
-	AllEphemeralPortsInUse();
 	InitialSequenceIsTimerPlusKeyedHash();
 	InitialSequenceAdvancesWithTheTimer();
 	InitialSequenceDependsOnTheEnds();

@@ -59,6 +59,9 @@ public:
 	static constexpr uint16 ephemeralFirst = 49152U;
 	static constexpr uint32 ephemeralCount = 16384U;
 
+	// The search of a local port skips at most one port per connection, so a free port is always found (see SearchEphemeralPort).
+	static_assert(Connections < ephemeralCount, "TcpIp: the connections take fewer ephemeral ports than there are");
+
 	std::array<Slot, Connections> slots{};
 
 
@@ -170,14 +173,13 @@ public:
 	}
 
 
-	// The local port of an active open to remote from localAddress (RFC 6056 section 3.3.3, algorithm 3). found is false when every port of
-	// the range is in use with that remote end. The first call draws the secret.
-	uint16 ChooseLocalPort(Ipv4Address localAddress, Endpoint remote, bool& found) {
+	// The local port of an active open to remote from localAddress (RFC 6056 section 3.3.3, algorithm 3). The first call draws the secret.
+	uint16 ChooseLocalPort(Ipv4Address localAddress, Endpoint remote) {
 		DrawSecret();
 		uint32 offset = PortOffset(localAddress, remote);
 		return SearchEphemeralPort(offset, nextEphemeral, [this, remote](uint16 port) -> bool {
 			return PortInUse(port, remote);
-		}, found);
+		});
 	}
 
 
@@ -198,21 +200,18 @@ public:
 
 
 	// The search of RFC 6056 algorithm 3 over the ephemeral range: the candidate of each step is 49152 plus (next + offset) mod 16384, and next
-	// counts one up for each candidate, the chosen one included. portInUse tells whether a candidate is taken. found is false when every
-	// candidate is taken, and then next has gone past all of them. The search does not need a table, so a test may give it any predicate.
+	// counts one up for each candidate, the chosen one included. portInUse tells whether a candidate is taken. The search ends: a busy slot
+	// holds one port, so at most Connections candidates are taken, and the candidates of one search are all different for 16384 steps (the
+	// static_assert of the class). The search does not need a table, so a test may give it any predicate.
 	template <typename PortInUseFunction>
-	static uint16 SearchEphemeralPort(uint32 offset, uint32& next, PortInUseFunction portInUse, bool& found) {
-		found = false;
-		for (uint32 count = 0U; count < ephemeralCount; count++) {
-			uint16 port = static_cast<uint16>(ephemeralFirst + (next + offset) % ephemeralCount);
+	static uint16 SearchEphemeralPort(uint32 offset, uint32& next, PortInUseFunction portInUse) {
+		uint16 port = 0U;
+		do {
+			port = static_cast<uint16>(ephemeralFirst + (next + offset) % ephemeralCount);
 			next++;
-			if (!portInUse(port)) {
-				found = true;
-				return port;
-			}
-		}
+		} while (portInUse(port));
 
-		return 0U;
+		return port;
 	}
 
 

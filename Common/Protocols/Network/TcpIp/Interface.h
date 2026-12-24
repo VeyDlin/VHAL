@@ -502,7 +502,7 @@ public:
 	// it, or a destination that is broadcast, multicast, zero, loopback or class E (RFC 1122 section 3.2.1.3); notReady without an address;
 	// invalidParameter for our own address; networkIsUnreachable
 	// for a destination off the subnet when there is no gateway; addressAlreadyInUse for a given port that a connection holds with the same remote
-	// end; busy when every connection is open, or when no ephemeral port is free. A stale handle is refused by every call on it with notExist.
+	// end; busy when every connection is open. A stale handle is refused by every call on it with notExist.
 	Result<TcpSocket> ConnectTcp(Endpoint to, const TcpSocketSettings& socketSettings = {}) requires (tcpEnabled) {
 		if (socketSettings.connectTimeoutMs == 0U || socketSettings.connectTimeoutMs > MaximumTcpIntervalMs || socketSettings.keepAliveMs > MaximumTcpIntervalMs ||
 			to.port == 0U || IsBadSourceAddress(to.address)) {
@@ -532,11 +532,7 @@ public:
 		uint32 now = clockFunction();
 		uint16 port = socketSettings.localPort;
 		if (port == 0U) {
-			bool found = false;
-			port = tcp.ChooseLocalPort(address, to, found);
-			if (!found) {
-				return ResultStatus::busy;
-			}
+			port = tcp.ChooseLocalPort(address, to);
 		}
 
 		// The two segment sizes differ. We announce the smaller of the link's MTU less the 40 bytes of the two headers and our receive ring: a frame
