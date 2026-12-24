@@ -236,13 +236,14 @@ private:
 
 ## DatagramPort
 
-`DatagramPort<InterfaceType>` is the `DatagramAdapter` of one socket of an interface. Its `SetParameters()` opens the socket on `localPort`, with `broadcast` as the socket's `allowBroadcast`, and `Close()` closes it. The adapter is cooperative: it does not sleep, and it does not run in a second thread. `ReceiveFrom` polls the interface and then reads the socket, and it returns `timeout` when the I/O timeout is 0 and nothing is queued, or when the I/O timeout has passed on the interface's clock. `Poll()` of the interface must not run at the same time as the port's calls, so the application runs both from one task.
+`DatagramPort<RunnerType>` is the `DatagramAdapter` of one socket of an interface, built on a runner as `SocketPort` is: `DatagramPort<CooperativeRunner<InterfaceType>> port(runner)`. Its `SetParameters()` opens the socket on `localPort`, with `broadcast` as the socket's `allowBroadcast`, and `Close()` closes it. With `CooperativeRunner` the adapter is cooperative: it does not sleep, and it does not run in a second thread. `ReceiveFrom` polls the interface and then reads the socket, and it returns `timeout` when the I/O timeout is 0 and nothing is queued, or when the I/O timeout has passed on the interface's clock. `Poll()` of the interface must not run at the same time as the port's calls, so the application runs both from one task.
 
 Before `SetParameters()` the port returns `noInit`, and after `Close()` it returns `noConnection`. The adapter's `GetLocalPort()` and `JoinMulticast()` follow the same rule. `JoinMulticast()` on an interface without `MulticastGroups()` returns `notSupported`.
 
 ```cpp
 #include <Adapter/DatagramAdapter.h>
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/CooperativeRunner.h>
 #include <Protocols/Network/TcpIp/DatagramPort.h>
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Protocols/Network/TcpIp/InterfaceBuilder.h>
@@ -267,7 +268,8 @@ using PortExampleInterface = TcpIp::Interface<&BuildPortExample>;
 // The same exchange as UdpExchange, through the DatagramAdapter contract. The port is cooperative: the receive polls the interface itself, and
 // nothing sleeps.
 inline ResultStatus PortExchange(PortExampleInterface& stack) {
-	DatagramPort<PortExampleInterface> port(stack);
+	CooperativeRunner<PortExampleInterface> runner(stack);
+	DatagramPort<CooperativeRunner<PortExampleInterface>> port(runner);
 
 	DatagramAdapter::Parameters parameters;
 	parameters.localPort = 5000U;
