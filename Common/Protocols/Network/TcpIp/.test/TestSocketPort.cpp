@@ -314,12 +314,13 @@ static void OpenByUnknownNameIsNotFound() {
 }
 
 
-// A silent DNS server ends the open at the connect timeout, which covers the resolution. The resolution is still running afterwards, so a new
-// name is refused with busy until the resolver has ended it by its own timers.
-static void SilentResolverTimesOutAtTheConnectTimeout() {
+// A silent DNS server ends the open at the connect timeout, which covers the resolution. The port cancels that resolution, so the next open
+// with a name starts at once, and it succeeds when the server answers.
+static void SilentResolverTimesOutAndTheNextNameSucceeds() {
 	ResetPeerState();
 	dnsAnswerFromQuery = 0U;
 	Rig rig;
+	rig.link.SetTcpRule(AnswerSynWithSynAck);
 	rig.link.SetUdpRule(AnswerDnsQuery);
 	VHAL_CHECK_EQ(rig.named.SetParameters(ParametersWithTimeout(2000U)), ResultStatus::ok);
 
@@ -327,7 +328,48 @@ static void SilentResolverTimesOutAtTheConnectTimeout() {
 	VHAL_CHECK_EQ(rig.named.Open("server.test", 80U), ResultStatus::timeout);
 	VHAL_CHECK(tickingNowMs - start >= 2000U);
 	VHAL_CHECK(tickingNowMs - start < 3000U);
-	VHAL_CHECK_EQ(rig.named.Open("other.test", 80U), ResultStatus::busy);
+	VHAL_CHECK(rig.resolver.GetState() == TcpIp::DnsState::idle);
+
+	dnsQueries = 0U;
+	dnsAnswerFromQuery = 1U;
+	VHAL_CHECK_EQ(rig.named.Open("server.test", 80U), ResultStatus::ok);
+	VHAL_CHECK(rig.named.GetPeer().Value() == (Endpoint{ addressB, 80U }));
+}
+
+
+// The same after a silent Resolve: the cancelled resolution does not hold the resolver, so the next Resolve answers.
+static void SilentResolveIsCancelledAndTheNextResolveAnswers() {
+	ResetPeerState();
+	dnsAnswerFromQuery = 0U;
+	Rig rig;
+	rig.link.SetUdpRule(AnswerDnsQuery);
+	VHAL_CHECK_EQ(rig.named.SetParameters(ParametersWithTimeout(1000U)), ResultStatus::ok);
+
+	VHAL_CHECK_EQ(rig.named.Resolve("server.test").Error(), ResultStatus::timeout);
+	VHAL_CHECK(rig.resolver.GetState() == TcpIp::DnsState::idle);
+
+	dnsQueries = 0U;
+	dnsAnswerFromQuery = 1U;
+	Result<Ipv4Address> address = rig.named.Resolve("server.test");
+	VHAL_CHECK(address.IsOk());
+	VHAL_CHECK(address.Value() == addressB);
+}
+
+
+// A resolver that another user's resolution runs gives busy, and the port neither waits for that resolution nor cancels it.
+static void ResolverBusyWithAnotherResolutionIsNotCancelled() {
+	ResetPeerState();
+	dnsAnswerFromQuery = 0U;
+	Rig rig;
+	rig.link.SetUdpRule(AnswerDnsQuery);
+	VHAL_CHECK_EQ(rig.named.SetParameters(ParametersWithTimeout(1000U)), ResultStatus::ok);
+
+	VHAL_CHECK_EQ(rig.resolver.Start("other.test"), ResultStatus::ok);
+	uint32 start = tickingNowMs;
+	VHAL_CHECK_EQ(rig.named.Open("server.test", 80U), ResultStatus::busy);
+	VHAL_CHECK(tickingNowMs - start < 10U);
+	VHAL_CHECK(rig.resolver.GetState() == TcpIp::DnsState::resolving);
+	rig.resolver.Cancel();
 }
 
 
@@ -619,7 +661,9 @@ int main() {
 	OpenDeadlineHoldsAcrossTheClockWrap();
 	OpenByNameResolvesThroughTheDnsClient();
 	OpenByUnknownNameIsNotFound();
-	SilentResolverTimesOutAtTheConnectTimeout();
+	SilentResolverTimesOutAndTheNextNameSucceeds();
+	SilentResolveIsCancelledAndTheNextResolveAnswers();
+	ResolverBusyWithAnotherResolutionIsNotCancelled();
 	ResolutionTimeCountsAgainstTheConnectTimeout();
 	ResolveUsesTheConnectTimeoutAsItsLimit();
 	ResolveReturnsTheAddressOfTheAnswer();

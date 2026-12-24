@@ -11,7 +11,9 @@
 // connection is refused, reset or has no route, busy when the stack has no free connection. After every failure the connection is aborted and
 // its slot is free. noDelay is on, as the other ports set it.
 //
-// A timed-out resolution is not cancelled: DnsClient has no cancel, so the resolver runs to its own end. Until then a name is refused with busy.
+// A resolution that passes the deadline is cancelled through the resolver's Cancel(), so the next name starts at once. The port cancels only a
+// resolution that it started. A resolver that another port's resolution is running gives busy at once, and this port neither waits for that
+// resolution nor cancels it. The resolver is a duck type with Start, Poll, GetState, GetResult and Cancel, as DnsClient has them.
 //
 // Read: noInit without an open connection; invalidParameter for size 0; timeout within the I/O timeout; connectionClosed after the peer's FIN once
 // the bytes are taken; readError for a failed connection. The bytes that came before a failure are delivered first.
@@ -357,6 +359,10 @@ private:
 		}
 
 		if (!finished) {
+			runner.Call([this](StackType& stack) {
+				static_cast<void>(stack);
+				resolver->Cancel();
+			});
 			return ResultStatus::timeout;
 		}
 
