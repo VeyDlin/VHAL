@@ -42,9 +42,10 @@ struct Taken {
 
 
 // One TcpConnection with its memory and its clock. The test sets now before it calls the connection, as the runner of the interface would.
-class Harness {
+template <std::size_t OutOfOrderRanges>
+class BasicHarness {
 public:
-	TcpIp::TcpConnection connection;
+	TcpIp::BasicTcpConnection<OutOfOrderRanges> connection;
 	TcpIp::TcpConnection::TcpLimits limits = testLimits;
 	uint32 now = 0U;
 
@@ -55,7 +56,7 @@ private:
 
 
 public:
-	explicit Harness(std::size_t ringSize = ringBytes) : sendMemory(ringSize), receiveMemory(ringSize) {}
+	explicit BasicHarness(std::size_t ringSize = ringBytes) : sendMemory(ringSize), receiveMemory(ringSize) {}
 
 
 	// Attaches the memory and opens an active connection from local to remote with the given initial sequence number. The default endpoints
@@ -116,6 +117,10 @@ public:
 		return std::string(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(received.Value()));
 	}
 };
+
+
+// The harness of a connection without out-of-order text, the one of the tests that predate the option.
+using Harness = BasicHarness<0U>;
 
 
 // The other side of a connection. It builds the segments that it sends to us; the payloads are kept in the peer, so a segment's data stays

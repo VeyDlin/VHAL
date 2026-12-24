@@ -206,6 +206,7 @@ private:
 	static constexpr uint32 tcpMinimumRetransmitMs = settings.tcpMinimumRetransmitMs;
 	static constexpr uint32 tcpMaximumSegmentLifetimeMs = settings.tcpMaximumSegmentLifetimeMs;
 	static constexpr uint32 tcpGiveUpMs = settings.tcpGiveUpMs;
+	static constexpr std::size_t tcpOutOfOrderRanges = settings.tcpOutOfOrderRanges;
 	static constexpr std::size_t tcpListenerCount = settings.tcpListeners;
 	static constexpr bool tcpListenersEnabled = tcpListenerCount > 0U;
 
@@ -225,7 +226,7 @@ private:
 	// The segments beyond the send ring's size that one call of SendSlotOutput may take: the control segments, RST, FIN, ACK and SYN. The bound
 	// makes the call end, even when the link refuses a segment in a way that makes no progress.
 	static constexpr std::size_t controlSegmentAllowance = 16U;
-	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpListenersEnabled>, NoTcpConnectionTable>;
+	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges, tcpListenersEnabled>, NoTcpConnectionTable>;
 	using TcpListenerTableType = std::conditional_t<tcpListenersEnabled, TcpListenerTable<tcpListenerCount>, NoTcpListenerTable>;
 	using TcpStatisticsType = std::conditional_t<tcpStatisticsBuilt, TcpStatistics, NoTcpStatistics>;
 

@@ -72,16 +72,17 @@ struct NoTcpListenerOwnership {
 
 
 // The table of an interface built with Tcp(connections, sendBytes, receiveBytes). Connections is at most 255, since a handle keeps the index of
-// its slot in a byte. SendBytes and ReceiveBytes are the sizes of the rings of each slot. RandomFn is the builder's Random<Fn>(). WithListeners
-// is true when the builder has TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp.
-template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), bool WithListeners = false>
+// its slot in a byte. SendBytes and ReceiveBytes are the sizes of the rings of each slot. RandomFn is the builder's Random<Fn>().
+// OutOfOrderRanges is the count of the builder's TcpOutOfOrder, 0 when that option is not chosen. WithListeners is true when the builder has
+// TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp.
+template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), std::size_t OutOfOrderRanges = 0U, bool WithListeners = false>
 class TcpConnectionTable {
 	static_assert(Connections >= 1U && Connections <= 255U, "TcpIp: a TCP connection table has 1 to 255 slots, since a handle keeps the index in a byte");
 
 public:
 	// One connection with the memory of its rings, and its key and handle state.
 	struct Slot {
-		TcpConnection connection;
+		BasicTcpConnection<OutOfOrderRanges> connection;
 		std::array<uint8, SendBytes> sendMemory{};
 		std::array<uint8, ReceiveBytes> receiveMemory{};
 		Endpoint remote;
