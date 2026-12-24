@@ -534,6 +534,13 @@ std::vector<NamedScript> Scripts() {
 
 	scripts.push_back(NamedScript{ "idle restart, then the window opens", idleRestart, 14000U });
 
+	// The peer goes silent during a close: the released connection gives up at its give-up time, and a reset goes out then.
+	Script giveUp = OpenScript(0U);
+	Add(giveUp, 300U, StepKind::write, 0U, 100U);
+	Add(giveUp, 500U, StepKind::linkDown, 1U, 0U);
+	Add(giveUp, 1000U, StepKind::close, 0U, 0U);
+	scripts.push_back(NamedScript{ "released, the peer silent until give-up", giveUp, 130000U });
+
 	Script noDelay = OpenScript(connectNoDelay);
 	AddTransfer(noDelay, 300U, 2000U);
 	scripts.push_back(NamedScript{ "no Nagle", noDelay, 8000U });
