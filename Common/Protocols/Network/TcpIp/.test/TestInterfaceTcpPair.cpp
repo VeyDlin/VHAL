@@ -154,7 +154,97 @@ static void SimultaneousOpenTransferAndClose() {
 }
 
 
+// The receiver of the stall test: a receive ring of 16384 bytes, so that it takes 10 KB while its application does not read, as the client of
+// the WebSocket suite does. The sender keeps the default ring of 2048 bytes.
+static constexpr auto BuildTcpReceive16k() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 2048U, 16384U);
+}
+
+
+using TcpReceive16kInterface = TcpIp::Interface<&BuildTcpReceive16k>;
+
+
+// 10 KB from A, with the default send ring of 2048 bytes, to B, whose application reads nothing until A's ring is empty. The sender's segments
+// are half its ring, 1024 bytes (TcpSegmentSizes), so two full segments fit into the ring: with Nagle on or off, the ring empties after a few
+// 10 ms steps of the simulated clock, not after the delayed ACK of 200 ms (RFC 9293 section 3.8.6.3).
+static void TenKilobytesFromDefaultRingDoesNotWaitForDelayedAck(bool noDelay) {
+	simulatedNowMs = 1000U;
+	SimulatedLink linkA(macA);
+	SimulatedLink linkB(macB);
+	SimulatedLink::Connect(linkA, linkB);
+	TcpInterfaceOne a(linkA);
+	TcpReceive16kInterface b(linkB);
+	VHAL_CHECK_EQ(a.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK_EQ(b.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
+
+	TcpIp::TcpSocketSettings settingsA;
+	settingsA.localPort = portA;
+	settingsA.noDelay = noDelay;
+	TcpIp::TcpSocketSettings settingsB;
+	settingsB.localPort = portB;
+	Result<TcpIp::TcpSocket> opened = a.ConnectTcp(Endpoint{ addressB, portB }, settingsA);
+	VHAL_CHECK(opened.IsOk());
+	TcpIp::TcpSocket socketA = opened.Value();
+	opened = b.ConnectTcp(Endpoint{ addressA, portA }, settingsB);
+	VHAL_CHECK(opened.IsOk());
+	TcpIp::TcpSocket socketB = opened.Value();
+	for (std::size_t round = 0U; round < 4U; round++) {
+		a.Poll();
+		b.Poll();
+	}
+
+	constexpr std::size_t streamBytes = 10240U;
+	std::array<uint8, streamBytes> stream{};
+	for (std::size_t index = 0U; index < streamBytes; index++) {
+		stream[index] = static_cast<uint8>(index * 11U + 5U);
+	}
+
+	std::array<uint8, streamBytes> atB{};
+	std::array<uint8, 512> chunk{};
+	std::size_t sent = 0U;
+	std::size_t received = 0U;
+	const uint32 startMs = simulatedNowMs;
+	uint32 emptiedMs = 0U;
+	for (std::size_t round = 0U; round < 20000U && (sent < streamBytes || emptiedMs == 0U); round++) {
+		simulatedNowMs += 1U;
+		if (sent < streamBytes) {
+			Result<uint32> accepted = a.SendTcp(socketA, std::span<const uint8>(stream.data() + sent, streamBytes - sent));
+			if (accepted.IsOk()) {
+				sent += accepted.Value();
+			}
+		}
+
+		a.Poll();
+		b.Poll();
+		a.Poll();
+		b.Poll();
+		Result<TcpIp::TcpStatus> statusA = a.StatusOf(socketA);
+		if (sent == streamBytes && emptiedMs == 0U && statusA.IsOk() && statusA.Value().writable == 2048U) {
+			emptiedMs = simulatedNowMs - startMs;
+		}
+	}
+
+	VHAL_CHECK_EQ(sent, streamBytes);
+	VHAL_CHECK(emptiedMs > 0U && emptiedMs < 100U);
+	for (std::size_t round = 0U; round < 20000U && received < streamBytes; round++) {
+		simulatedNowMs += 1U;
+		a.Poll();
+		b.Poll();
+		Result<uint32> got = b.ReceiveTcp(socketB, chunk);
+		if (got.IsOk()) {
+			std::copy(chunk.begin(), chunk.begin() + got.Value(), atB.begin() + static_cast<std::ptrdiff_t>(received));
+			received += got.Value();
+		}
+	}
+
+	VHAL_CHECK_EQ(received, streamBytes);
+	VHAL_CHECK(atB == stream);
+}
+
+
 int main() {
 	SimultaneousOpenTransferAndClose();
+	TenKilobytesFromDefaultRingDoesNotWaitForDelayedAck(false);
+	TenKilobytesFromDefaultRingDoesNotWaitForDelayedAck(true);
 	return VhalCheck::Finish("TestInterfaceTcpPair");
 }

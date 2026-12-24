@@ -86,6 +86,34 @@ void TestAcceptedConnectionIsOpenAndRefusesOpen() {
 }
 
 
+// A slot that is used again gives a connection that starts with the default I/O timeout, not with the one of the connection before it.
+void TestReusedSlotStartsWithDefaultIoTimeout() {
+	ResetStub();
+	SocketListenerAdapterESP<1> listener;
+	VHAL_CHECK_EQ(listener.SetParameters(ListenParameters()), ResultStatus::ok);
+	socketStubPendingAccepts.push_back(SocketStubOpen());
+
+	Result<SocketAdapter *> accepted = listener.Accept();
+	VHAL_CHECK(accepted.IsOk());
+	if (accepted.IsErr()) {
+		return;
+	}
+
+	accepted.Value()->SetIoTimeout(0U);
+	VHAL_CHECK_EQ(accepted.Value()->Close(), ResultStatus::ok);
+	socketStubPendingAccepts.push_back(SocketStubOpen());
+
+	Result<SocketAdapter *> reused = listener.Accept();
+	VHAL_CHECK(reused.IsOk());
+	if (reused.IsOk()) {
+		VHAL_CHECK(reused.Value() == accepted.Value());
+		VHAL_CHECK_EQ(reused.Value()->GetIoTimeout(), SocketAdapter::DefaultIoTimeoutMs);
+	}
+
+	listener.Deinitialization();
+}
+
+
 // With one slot, a second pending connection gives busy and stays queued. Closing the slot frees it for that connection.
 void TestFullPoolGivesBusyAndLeavesPendingQueued() {
 	ResetStub();
@@ -153,6 +181,7 @@ int main() {
 	TestFreshListenerRefusesAccept();
 	TestListenBindsAndAcceptTimesOut();
 	TestAcceptedConnectionIsOpenAndRefusesOpen();
+	TestReusedSlotStartsWithDefaultIoTimeout();
 	TestFullPoolGivesBusyAndLeavesPendingQueued();
 	TestDeinitializationClosesListenerAndConnections();
 	TestStackNotStartedRefusesBinding();

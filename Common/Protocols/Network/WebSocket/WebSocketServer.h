@@ -119,7 +119,6 @@ public:
 			return ResultStatus::busy;
 		}
 
-		session->connection.reset();
 		session->id.generation++;
 		if (session->id.generation == 0U) {
 			session->id.generation = 1U;

@@ -47,8 +47,6 @@ inline constexpr uint8 sessionSlots = 1U;
 inline constexpr uint32 heapBytes = 65536U;
 inline constexpr uint32 maximumRounds = 500U;
 inline constexpr uint32 drainRounds = 5000U;
-inline constexpr uint32 closeTimeoutMs = 5000U;
-inline constexpr uint32 writeTimeoutMs = 5000U;
 
 
 inline constexpr auto BuildServerStack() {
@@ -210,9 +208,6 @@ public:
 		chatServer.onOpen = &OnServerOpen;
 		chatServer.onMessage = &OnServerMessage;
 		chatServer.onClose = &OnServerClose;
-		// The default write time-out is 1 s. A 10 KB echo through the 2 KB send ring takes about 1 s, since the client's stack delays the ACK of
-		// the short second segment of each window (RFC 1122 section 4.2.3.2 allows it), so the time-out is raised for this pair.
-		chatServer.SetTimeouts(closeTimeoutMs, writeTimeoutMs);
 		VHAL_CHECK_EQ(server.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 		VHAL_CHECK_EQ(client.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
 		SocketListenerAdapter::Parameters parameters;
