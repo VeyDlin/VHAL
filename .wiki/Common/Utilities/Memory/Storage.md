@@ -8,7 +8,7 @@ A container takes a policy as its last template argument. The policy provides th
 |---|---|---|
 | `Memory::Inside` | a member array of the container | no |
 | `Memory::FromHeap<AllocatorType, Grow>` | a block of an allocator | when `Grow` is true |
-| `Memory::PinnedFromHeap<heap>` | a pinned block of a static heap | no |
+| `Memory::PinnedFromHeap<heap>` | a pinned block of a static `Memory::Heap` or `Memory::ManagedHeap` | no |
 | `Memory::External` | a span the caller gives | no |
 
 `Inside` is the default. `FromHeap` is the heap policy of `Vector` and `String`; `PinnedFromHeap` is the heap policy of `RingBuffer`, `PacketQueue` and the VUB buffers, whose storage must never move. `External` serves both kinds of container.
@@ -80,7 +80,7 @@ void Fill() {
 }
 ```
 
-- The allocator type is folded into the policy. `Memory::FromHeap<>` is `IAllocator`, which chooses the allocator at run time through a pointer. `Memory::FromHeap<Memory::Heap<>>` names a heap type: the container calls it directly, with no virtual table and no adapter.
+- The allocator type is folded into the policy. `Memory::FromHeap<>` is `IAllocator`, which chooses the allocator at run time through a pointer. `Memory::FromHeap<Memory::Heap<>>` names a heap type: the container calls it directly, with no virtual table and no adapter. A heap type is any type with `Allocate`, `Deallocate` and `Reallocate`, such as `Memory::ManagedHeap`.
 - The block is movable. The storage keeps a `Handle`, not a raw pointer, and `Data()` reads the current address from it, so a heap `Defragment()` may move the block under a container and the container keeps its elements.
 - The allocator must outlive the storage. The storage gives the block back in its destructor.
 - The block must be aligned for `ElementType`. The data of a movable heap block is 8-byte aligned, which covers every type up to 8 bytes of alignment. The storage checks the block it takes when it is constructed; an allocator that returns a block with a lower alignment leaves the storage not ready, and the container then refuses every write.
@@ -102,7 +102,7 @@ void Fill() {
 }
 ```
 
-The heap is a static object with external linkage: the storage gives its block back in its destructor, so the heap must be constructed before the storage and destroyed after it. A debug build asserts that the heap is constructed. The block never moves, so an interrupt or a DMA may keep the pointer; only `ReleasePinned` frees it. A `PinnedFromHeap` storage can be moved, not copied, and a move transfers the block. `PinnedFromHeap` has no container storage: a container whose block may not move takes `Inside` or `External`.
+The heap is a static object with external linkage. It is a `Memory::Heap` or a `Memory::ManagedHeap`, any type with `AllocatePinned()`, `ReleasePinned()` and `IsConstructed()`; see [Heap manager](HeapManager.md). The storage gives its block back in its destructor, so the heap must be constructed before the storage and destroyed after it. A debug build asserts that the heap is constructed. The block never moves, so an interrupt or a DMA may keep the pointer; only `ReleasePinned` frees it. A `PinnedFromHeap` storage can be moved, not copied, and a move transfers the block. `PinnedFromHeap` has no container storage: a container whose block may not move takes `Inside` or `External`.
 
 ## External
 
