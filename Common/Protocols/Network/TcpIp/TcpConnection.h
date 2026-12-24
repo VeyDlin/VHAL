@@ -121,6 +121,7 @@ private:
 	bool synSent = false;
 	bool synAcknowledged = false;
 	bool finRequested = false;
+	bool passiveOpen = false;
 	uint32 finSequence = 0U;
 
 	// The receive sequence space (RFC 9293 section 3.3.1). receiveEdge is RCV.NXT + RCV.WND: it never moves back (RFC 9293 section 3.8.6.2.2).
@@ -221,6 +222,7 @@ public:
 		synAcknowledged = false;
 		finRequested = false;
 		finSequence = 0U;
+		passiveOpen = false;
 		rcvNxt = 0U;
 		receiveEdge = 0U;
 		lastAcknowledgedWindow = 0U;
@@ -259,6 +261,38 @@ public:
 		resetPending = false;
 		timer.Reset(limits.minimumRetransmitMs);
 		congestion.Reset(segmentSize, iss, false);
+	}
+
+
+	// The passive open (RFC 9293 section 3.10.1, LISTEN, and section 3.10.7.2, the SYN): the connection takes the SYN that a listener accepted and
+	// goes to SYN-RECEIVED. It is opened as an active one, with OpenActive, and then the SYN is taken. The SYN,ACK goes out at the next
+	// NextSegment, with the initial sequence number and the MSS option of segmentSize. The text in the SYN is not queued, as in the simultaneous
+	// open. socketSettings.connectTimeoutMs is the handshake time-out of the listener. A RST in SYN-RECEIVED ends a passive connection without an
+	// error, since the connection then returns to LISTEN (Arrive).
+	void OpenPassive(
+		Endpoint local,
+		Endpoint remote,
+		uint32 initialSequence,
+		const TcpSegment& syn,
+		uint16 segmentSize,
+		const TcpSocketSettings& socketSettings,
+		const TcpLimits& connectionLimits,
+		uint32 now)
+	{
+		OpenActive(local, remote, initialSequence, segmentSize, socketSettings, connectionLimits, now);
+		passiveOpen = true;
+		rcvNxt = syn.sequence + 1U;
+		UsePeerSegmentSize(syn.maximumSegmentSize);
+		receiveEdge = rcvNxt + OfferedWindow();
+		sndWnd = syn.window;
+		if (sndWnd > maxSndWnd) {
+			maxSndWnd = sndWnd;
+		}
+
+		state = TcpState::synReceived;
+		sndNxt = sndUna;
+		sndWl1 = syn.sequence;
+		sndWl2 = iss;
 	}
 
 
@@ -803,8 +837,10 @@ private:
 
 			// The RST of CLOSING, LAST-ACK and TIME-WAIT closes the connection without an error (RFC 9293 section 3.10.7.4, second step), when the
 			// send ring is empty. Text still in the ring was never acknowledged, so it was lost, and the application learns of it with connectionReset.
-			bool nearlyDone = state == TcpState::closing || state == TcpState::lastAck || state == TcpState::timeWait;
-			if (state == TcpState::synReceived) {
+			// A passive open goes back to LISTEN (RFC 9293 section 3.10.7.4): the connection ends with no error, and nobody is told. Its send ring is
+			// empty, since the application has no handle until the connection is accepted. An active one is refused.
+			bool nearlyDone = state == TcpState::closing || state == TcpState::lastAck || state == TcpState::timeWait || (state == TcpState::synReceived && passiveOpen);
+			if (state == TcpState::synReceived && !passiveOpen) {
 				Abandon(ResultStatus::connectionRefused);
 			} else if (nearlyDone && sendRing.Size() == 0U) {
 				Close();

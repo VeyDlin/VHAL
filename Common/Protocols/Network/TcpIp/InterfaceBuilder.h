@@ -65,6 +65,10 @@ struct InterfaceSettings {
 	// The time without progress after which a connection gives up, in milliseconds (RFC 1122 section 4.2.3.5). TcpGiveUpMs() sets it; 100000 by
 	// default.
 	uint32 tcpGiveUpMs = 100000U;
+
+	// The TCP listeners of the interface (TcpListenerTable.h). TcpListeners() sets it; zero is no listener, and the interface then holds no listener
+	// storage and no code for them.
+	std::size_t tcpListeners = 0U;
 };
 
 
@@ -82,6 +86,9 @@ inline constexpr std::size_t MaximumTcpRingBytes = 65535U;
 
 // The connections of one interface: a handle keeps the index of its connection in a byte, so there are at most 32.
 inline constexpr std::size_t MaximumTcpConnections = 32U;
+
+// The listeners of one interface: a listener handle keeps its index in a byte, and each listener takes at least one connection of the table.
+inline constexpr std::size_t MaximumTcpListeners = 16U;
 
 
 template <uint32 (*ClockFn)() = nullptr, bool StatisticsEnabled = false, uint32 (*RandomFn)() = nullptr>
@@ -262,6 +269,17 @@ public:
 	}
 
 
+	// The TCP listeners (TcpListenerTable.h): the number of ports that a caller may listen on at once. Between 1 and 16. Off unless this is called.
+	// It needs Tcp(), which Check() enforces. A listener takes its connections from the table of Tcp().
+	constexpr InterfaceBuilder TcpListeners(std::size_t count = 1U) const {
+		Require<"TcpIp: TcpListeners() needs at least 1 listener">(count >= 1U);
+		Require<"TcpIp: TcpListeners() takes at most 16 listeners">(count <= MaximumTcpListeners);
+		InterfaceBuilder next = *this;
+		next.settings.tcpListeners = count;
+		return next;
+	}
+
+
 	constexpr InterfaceSettings GetSettings() const {
 		return settings;
 	}
@@ -278,6 +296,8 @@ public:
 			settings.tcpConnections == 0U || RandomFn != nullptr);
 		Require<"TcpIp: Tcp() needs a transmit buffer of at least 590 bytes: 54 bytes of headers and the 536 bytes that every host must take">(
 			settings.tcpConnections == 0U || settings.transmitBufferSize >= MinimumTcpTransmitBufferSize);
+		Require<"TcpIp: TcpListeners() needs Tcp(): a listener takes its connections from the table of Tcp()">(
+			settings.tcpListeners == 0U || settings.tcpConnections > 0U);
 		return true;
 	}
 };

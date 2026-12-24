@@ -3,9 +3,16 @@
 // and the rules that tie a segment and an active open to a slot. The table knows no frame and no link. Its functions take addresses, ports and
 // the time, and the interface does the sending and the receiving through TcpConnection.
 //
-// A handle is held from Claim until Release. A slot is free when no handle is held, its connection is closed, and no reset waits in it
-// (TcpConnection::ResetPending). A free slot is the first one that Claim takes. A connection that failed keeps its slot and its error until
-// the caller releases the handle. A generation is never 0 and moves at each Claim and each Release, so a stale handle is refused (the rule
+// A slot has three owners in turn, and only one at a time:
+// - free: no handle is held, its connection is closed, and no reset waits in it (TcpConnection::ResetPending). A free slot is the first one that
+//   Claim or ClaimForListener takes, and a free slot has no key that a lookup finds.
+// - a listener, while its connection waits for AcceptTcp: the slot holds the connection that a listener's SYN opened, and no handle is held. The
+//   connection is half open or established. It is freed by its own end: a failure, a reset, a time-out, or the close of the listener. Nothing of
+//   the application is needed for that, since IsFree sees a closed connection with no handle.
+// - a handle, from Claim or Accept until Release: the caller's connection. Resolve gives the slot only to a held handle, so a waiting slot is
+//   refused like a free one.
+// A connection that failed keeps its slot and its error until the caller releases the handle. A waiting one is free as soon as it fails, since
+// nobody holds it and nobody reads its error. A generation is never 0 and moves at each Claim, Accept and Release, so a stale handle is refused (the rule
 // of UdpSocketTable.h).
 //
 // A slot that is not free is found by its key: its local port and its remote end. The lookup of a segment and the check of a port in use both
@@ -21,6 +28,7 @@
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/AddressCodec.h>
 #include <Protocols/Network/TcpIp/TcpConnection.h>
+#include <Protocols/Network/TcpIp/TcpSequence.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Utilities/Crypto/SipHash/SipHash.h>
 #include <Utilities/Data/ByteOrderCodec.h>
@@ -28,14 +36,41 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <type_traits>
 
 
 namespace TcpIp {
 
 
+// The listener that owns a slot while its connection waits for AcceptTcp (see the comment of the class), and the place of an established one in
+// the order of AcceptTcp. The order is the counter nextAcceptOrder, compared with TcpSequence::Before, so it stays right across its wrap.
+inline constexpr uint8 noTcpListenerOwner = 0xFFU;
+
+
+struct TcpListenerOwner {
+	uint8 listener = noTcpListenerOwner;
+	uint16 listenerGeneration = 0U;
+	uint32 acceptOrder = 0U;
+	bool ordered = false;
+};
+
+
+template <std::size_t Connections>
+struct TcpListenerOwnership {
+	std::array<TcpListenerOwner, Connections> owners{};
+	uint32 nextAcceptOrder = 0U;
+};
+
+
+// The owners of an interface without TcpListeners(): no storage, since the member is [[no_unique_address]].
+struct NoTcpListenerOwnership {
+};
+
+
 // The table of an interface built with Tcp(connections, sendBytes, receiveBytes). Connections is at most 255, since a handle keeps the index of
-// its slot in a byte. SendBytes and ReceiveBytes are the sizes of the rings of each slot. RandomFn is the builder's Random<Fn>().
-template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)()>
+// its slot in a byte. SendBytes and ReceiveBytes are the sizes of the rings of each slot. RandomFn is the builder's Random<Fn>(). WithListeners
+// is true when the builder has TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp.
+template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), bool WithListeners = false>
 class TcpConnectionTable {
 	static_assert(Connections >= 1U && Connections <= 255U, "TcpIp: a TCP connection table has 1 to 255 slots, since a handle keeps the index in a byte");
 
@@ -73,6 +108,10 @@ private:
 	// The counter next_ephemeral of RFC 6056 algorithm 3: one per interface, so it is kept here.
 	uint32 nextEphemeral = 0U;
 
+	// The listener of each waiting slot, and the accept order. Only a table with listeners has them.
+	using OwnershipType = std::conditional_t<WithListeners, TcpListenerOwnership<Connections>, NoTcpListenerOwnership>;
+	[[no_unique_address]] OwnershipType ownership{};
+
 	// The first byte of each hash input, which keeps the two inputs apart (see the comment of the class).
 	static constexpr uint8 isnInputTag = 0x01U;
 	static constexpr uint8 portInputTag = 0x02U;
@@ -93,6 +132,10 @@ public:
 				slot.remote = remote;
 				slot.handleHeld = true;
 				slot.generation = NextGeneration(slot.generation);
+				if constexpr (WithListeners) {
+					ownership.owners[index].listener = noTcpListenerOwner;
+				}
+
 				TcpSocket handle;
 				handle.index = static_cast<uint8>(index);
 				handle.generation = slot.generation;
@@ -101,6 +144,121 @@ public:
 		}
 
 		return TcpSocket{};
+	}
+
+
+	// Claims the first free slot for a connection that a listener's SYN opened: the rings are attached and the slot is owned by the listener, with
+	// no handle, so the application sees it only through AcceptTcp. Returns the index of the slot, or noConnection when every slot is busy.
+	std::size_t ClaimForListener(uint16 localPort, Endpoint remote, uint8 listener, uint16 listenerGeneration) {
+		for (std::size_t index = 0U; index < Connections; index++) {
+			if (IsFree(index)) {
+				Slot& slot = slots[index];
+				slot.connection.Attach(slot.sendMemory, slot.receiveMemory);
+				slot.localPort = localPort;
+				slot.remote = remote;
+				slot.generation = NextGeneration(slot.generation);
+				ownership.owners[index] = TcpListenerOwner{ listener, listenerGeneration, 0U, false };
+				return index;
+			}
+		}
+
+		return noConnection;
+	}
+
+
+	// The waiting connections of a listener: the ones that hold a slot and that nobody has accepted, half open and established together. They
+	// count against the listener's backlog.
+	std::size_t WaitingCount(uint8 listener, uint16 listenerGeneration) const {
+		std::size_t count = 0U;
+		for (std::size_t index = 0U; index < Connections; index++) {
+			if (IsWaitingFor(index, listener, listenerGeneration)) {
+				count++;
+			}
+		}
+
+		return count;
+	}
+
+
+	// The first waiting connection of a listener, or noConnection when it has none.
+	std::size_t FindWaiting(uint8 listener, uint16 listenerGeneration) const {
+		for (std::size_t index = 0U; index < Connections; index++) {
+			if (IsWaitingFor(index, listener, listenerGeneration)) {
+				return index;
+			}
+		}
+
+		return noConnection;
+	}
+
+
+	// The waiting connection of a listener that was established first, or noConnection when none of them is established yet. The order is the
+	// order of establishing (AcceptTcp), not the order of the SYNs.
+	std::size_t FindAccepted(uint8 listener, uint16 listenerGeneration) const {
+		std::size_t chosen = noConnection;
+		for (std::size_t index = 0U; index < Connections; index++) {
+			if (!IsWaitingFor(index, listener, listenerGeneration) || !ownership.owners[index].ordered) {
+				continue;
+			}
+
+			if (chosen == noConnection || TcpSequence::Before(ownership.owners[index].acceptOrder, ownership.owners[chosen].acceptOrder)) {
+				chosen = index;
+			}
+		}
+
+		return chosen;
+	}
+
+
+	// Hands a waiting connection to the application: its slot is held by a new handle, and no listener owns it any more. The index is one that
+	// FindAccepted gave.
+	TcpSocket Accept(std::size_t index) {
+		Slot& slot = slots[index];
+		slot.handleHeld = true;
+		slot.generation = NextGeneration(slot.generation);
+		ownership.owners[index].listener = noTcpListenerOwner;
+		TcpSocket handle;
+		handle.index = static_cast<uint8>(index);
+		handle.generation = slot.generation;
+		return handle;
+	}
+
+
+	// Gives a waiting connection its place in the order of AcceptTcp, once its handshake has completed. A connection with no listener, one that is
+	// already placed, and one that is not established yet get nothing. The interface calls it after each arrival.
+	void NoteEstablished(std::size_t index) {
+		TcpListenerOwner& owner = ownership.owners[index];
+		TcpState state = slots[index].connection.State();
+		bool established = state != TcpState::closed && state != TcpState::synSent && state != TcpState::synReceived;
+		if (owner.listener == noTcpListenerOwner || owner.ordered || !established) {
+			return;
+		}
+
+		owner.ordered = true;
+		owner.acceptOrder = ownership.nextAcceptOrder;
+		ownership.nextAcceptOrder++;
+	}
+
+
+	// True when a busy slot holds the local port, with any remote end.
+	bool PortUsed(uint16 port) const {
+		for (std::size_t index = 0U; index < Connections; index++) {
+			if (slots[index].localPort == port && !IsFree(index)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// The local port of a listener that asks for port 0: the first ephemeral port of the counter that no busy slot holds and that
+	// listenerPortInUse does not refuse. The search ends, since the ports of the slots and of the listeners are fewer than the ephemeral ones.
+	template <typename ListenerPortInUseFunction>
+	uint16 ChooseListenerPort(ListenerPortInUseFunction listenerPortInUse) {
+		return SearchEphemeralPort(0U, nextEphemeral, [this, listenerPortInUse](uint16 port) -> bool {
+			return PortUsed(port) || listenerPortInUse(port);
+		});
 	}
 
 
@@ -242,6 +400,14 @@ private:
 		AddressCodec::PutIpv4Address(data, 1U + Ipv4Address::size, remote.address);
 		ByteOrderCodec::Put<uint16, ByteOrder::big>(data, 1U + 2U * Ipv4Address::size, remote.port);
 		return static_cast<uint32>(SipHash::Hash(std::span<const uint8, 16>(secret), input));
+	}
+
+
+	// True when the slot holds a connection that the listener owns and nobody has accepted: no handle is held, the slot is busy, and the owner is the
+	// listener of this generation.
+	bool IsWaitingFor(std::size_t index, uint8 listener, uint16 listenerGeneration) const {
+		const TcpListenerOwner& owner = ownership.owners[index];
+		return !slots[index].handleHeld && !IsFree(index) && owner.listener == listener && owner.listenerGeneration == listenerGeneration;
 	}
 
 
