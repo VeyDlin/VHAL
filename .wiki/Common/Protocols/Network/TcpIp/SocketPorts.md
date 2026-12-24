@@ -298,4 +298,4 @@ inline ResultStatus PortExchange(PortExampleInterface& stack) {
 - **WebSocket.** `WebSocketServer` runs over an accepted `SocketAdapter`, which is a `SocketPort` from the listener's pool, and `WebSocketClient` over a `SocketPort`. See [WebSocketServer](../WebSocket/WebSocketServer.md). `TestWebSocketOverStack` runs the upgrade, the messages and the close over two stacks.
 - **MQTT.** `Mqtt::SocketListener` takes a `SocketListenerAdapter`, so a broker runs over `SocketListenerPort`, and `Mqtt::SocketTransport` takes a `SocketAdapter`, so a client runs over `SocketPort`. See [Broker](../Mqtt/Broker.md) and [Transports](../Mqtt/Transports.md). `TestMqttOverStack` runs a broker and two clients over two stacks.
 
-The stack does not yet run on a board with these ports. The host tests above run on a simulated wire, and the TAP tests run against the Linux kernel's TCP and `curl` when `VHAL_TAP` names a device.
+The stack has not run on a board with these ports yet. The host tests above run on a simulated wire, and the TAP tests run against the Linux kernel's TCP and `curl` when `VHAL_TAP` names a device.

@@ -346,13 +346,13 @@ What a segment does when no connection holds its ports (RFC 9293 section 3.10.7.
 - A SYN from a peer that `ConnectTcp()` would refuse as a destination (port 0, our own address, a bad source, or no route) is dropped in silence.
 - A SYN that finds no room is dropped in silence, so that the peer tries again. It finds no room when the backlog of the listener is full, or when no slot of the table is free. Each such SYN counts in `connectionsDropped`.
 - A SYN to a port with no listener gets the reset of a closed port.
-- A RST in SYN-RECEIVED of a listener's connection ends it with no error, since the connection goes back to LISTEN. The listener's slot is then free.
+- A RST at RCV.NXT, or another SYN inside the window, ends a listener's connection in SYN-RECEIVED with no error, since the connection goes back to LISTEN. Its slot is then free, and the peer's next SYN opens a new connection.
 
 The backlog counts the connections of a listener that AcceptTcp has not handed out yet, half open and established. A connection leaves the count when AcceptTcp gives it out, and when it ends: a RST from the peer, the handshake time-out, a time-out, or an address change. Its slot is free at once when it ends, since nobody holds it.
 
 A half-open connection ends after `handshakeTimeoutMs` with `connectionTimedOut`. An established connection that nobody accepts has no time-out of its own. If its peer vanished without a FIN or a RST, it stays in the backlog until the keep-alive of `keepAliveMs` ends it. Set `keepAliveMs` in the listener's settings for such a server. Without it, the connection ends only when data is in flight and the give-up time passes.
 
-`SYN cookies` are not built. The backlog and the handshake time-out are the only bound on half-open connections.
+There are no SYN cookies. The backlog and the handshake time-out are the only bound on half-open connections.
 
 ### Listener Example
 
@@ -377,9 +377,9 @@ uint32 ApplicationNowMs();
 uint32 ApplicationRandom();
 
 
-// Eight connections: four sessions of accepted peers, and a backlog of two.
+// Six connections: four sessions of accepted peers, and a backlog of two.
 inline constexpr auto BuildEchoInterface() {
-	return TcpIp::InterfaceBuilder().Clock<&ApplicationNowMs>().Random<&ApplicationRandom>().Tcp(8U).TcpListeners(1U);
+	return TcpIp::InterfaceBuilder().Clock<&ApplicationNowMs>().Random<&ApplicationRandom>().Tcp(6U).TcpListeners(1U);
 }
 
 
@@ -510,7 +510,8 @@ The application calls `Start()` once and `Step()` in its loop, from one task.
 
 - A connection whose handle the application lets go moves into the table once its last output is out. That is from TIME-WAIT, or from FIN-WAIT-2 when the handle was let go, and its slot is free at once. Until then the handle keeps the slot.
 - A segment for an entry is answered from the table, by the rules of RFC 9293 section 3.10.7.4 for TIME-WAIT. An answer goes to the source MAC of the frame, with no ARP and no pending slot.
-- A RST with the exact RCV.NXT removes the entry. Another RST is dropped.
+- A RST with the exact RCV.NXT removes the entry. Another RST inside the window gets an ACK, and one outside the window is dropped.
+- A SYN inside the window that does not reopen the four-tuple gets an ACK. A peer that has restarted answers it with a RST at RCV.NXT, which removes the entry, and its next SYN opens a new connection.
 - A SYN with a sequence number after RCV.NXT, to a port with a listener, reopens the four-tuple (RFC 6191): the entry is removed and a new connection is opened, with an initial sequence number after the entry's SND.NXT. With no room the SYN is dropped and the entry stays.
 - An entry lasts 2 MSL, and it expires at a poll.
 - A full table replaces its oldest entry.
@@ -642,18 +643,17 @@ A weak source makes the connections guessable. The stack trusts the function. A 
 
 The size test (`.test/size/Size.cmake`) measures the programs of this table for a Cortex-M4 and a Cortex-M0+, with arm-none-eabi-g++ 15.2.1 (Arm GNU Toolchain 15.2.Rel1) at -Os, with -std=c++23, -fno-exceptions and -fno-rtti. Each number is in bytes, and it is the cost over the baseline program, which drives the same fake link with no interface. RAM is the data and bss of the program.
 
-For a small client, a small server and a server with four clients:
+For a small client, a small server and four connections:
 
 | Role | Options | Row of the size test | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |------|---------|----------------------|--------:|-------:|---------:|--------:|
 | Small client, native calls | `Tcp(1)` | `ConfigInterfaceTcp` | 14680 | 9200 | 16464 | 9200 |
 | Small client over a socket port | `Tcp(1)`, `SocketPort` | `ConfigSocketPort` | 17034 | 9304 | 18830 | 9304 |
 | Small server over a socket listener port | `Tcp(1)`, `TcpListeners(1)`, `SocketListenerPort` with a pool of 1 | `ConfigSocketListenerPort` | 19864 | 9420 | 21932 | 9420 |
-| Server with four clients | `Tcp(4)`, `TcpListeners(1)`, a pool of 4 | not measured | - | - | - | - |
 | Four connections, rings in the table | `Tcp(4)` | `ConfigInterfaceTcpFourStatic` | 14900 | 22364 | 16712 | 22364 |
 | Four connections, rings from a heap | `Tcp(4)`, `TcpBuffersFromAllocator()` | `ConfigInterfaceTcpFourAllocator` | 16576 | 14644 | 18356 | 14644 |
 
-The size test has no row with a listener and four connections, so the server with four clients is not measured. The two four-connection rows are the nearest measured numbers, and they have no listener. A row for that role is a change of the size test, and the owner decides on it.
+The size test has no row with a listener and four connections. The two rows with four connections are the nearest measured numbers, and they have no listener.
 
 The cost of each option is measured against `Tcp(1)`:
 
