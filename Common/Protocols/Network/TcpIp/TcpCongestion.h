@@ -155,6 +155,13 @@ public:
 	}
 
 
+	// True when Idle() would change the window: the window is above the restart window. The interface asks it for the idle deadline, which
+	// is due only when the restart changes something.
+	bool AboveRestartWindow() const {
+		return initialWindow < congestionWindow;
+	}
+
+
 	// The segment size changed. The window and the initial window are scaled by the ratio of the new size to the old one, as RFC 5681
 	// section 3.1 recommends for a smaller path MTU. The segment size is at least 1.
 	void SegmentSizeChanged(uint16 segmentSize) {

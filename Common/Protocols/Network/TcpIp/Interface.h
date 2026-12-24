@@ -304,6 +304,33 @@ public:
 	}
 
 
+	// The milliseconds from now to the stack's next deadline, for a thread that sleeps between two passes of Poll(): the least of the ARP retries and
+	// the waiting packets (their due times), and, with Tcp(), the deadline of each busy connection (TcpConnection::MillisecondsToDeadline). A segment
+	// that the link refused in the last pass is still due, and it is due in 1 ms, not now, so that a busy link does not make the thread spin. A
+	// segment that waits for an ARP reply counts with its pending packet, and not with the connection. Nothing is due at any time when the result is
+	// Ticks::NoDeadline. The expiry of an ARP cache entry and of a TIME-WAIT entry is not a deadline: each is checked when it is looked up.
+	// Call it after a pass or a call of the application, so that everything due now has been done.
+	uint32 MillisecondsToDeadline() const {
+		uint32 now = clockFunction();
+		uint32 next = Ticks::NoDeadline;
+		for (const PendingPacket& slot : pending) {
+			if (slot.used) {
+				next = Ticks::Sooner(next, Ticks::UntilReached(now, slot.dueMs));
+			}
+		}
+
+		if constexpr (tcpEnabled) {
+			for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
+				if (!tcp.IsFree(index)) {
+					next = Ticks::Sooner(next, TcpDeadlineOf(index, now));
+				}
+			}
+		}
+
+		return next;
+	}
+
+
 	// Sets the address, netmask and gateway, and announces the address with one gratuitous ARP. An address that is zero or the limited broadcast,
 	// a netmask that is not a run of ones, and a gateway outside the subnet return invalidParameter, and nothing changes. The status of the
 	// announcement is returned: the address is set even when the announcement does not go out, for example while the link is down.
@@ -1752,6 +1779,42 @@ private:
 	bool HasFreeTcpSlot() const requires (tcpEnabled) {
 		for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
 			if (tcp.IsFree(index)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// The deadline of one busy connection, from its own deadline. A result of 0 is a segment that the link refused, since the pass before has sent
+	// every segment that was due and the link took it: it is due in 1 ms. A segment held for its ARP reply is not due by the connection at all.
+	uint32 TcpDeadlineOf(std::size_t index, uint32 now) const requires (tcpEnabled) {
+		const typename TcpTableType::Slot& slot = tcp.slots[index];
+		uint32 deadline = slot.connection.MillisecondsToDeadline(now, TcpHeldForArp(index));
+		return deadline == 0U ? 1U : deadline;
+	}
+
+
+	// True when the next segment of a connection waits for the ARP reply of its next hop: the next hop has a waiting packet, as TcpWaitsForArp
+	// finds it after a pass. A half-open connection of a listener sends to the MAC of its SYN, with no ARP, so it is never held.
+	bool TcpHeldForArp(std::size_t index) const requires (tcpEnabled) {
+		if constexpr (tcpListenersEnabled) {
+			MacAddress peerMac;
+			if (tcp.HalfOpenPeerMac(index, peerMac)) {
+				return false;
+			}
+		}
+
+		const typename TcpTableType::Slot& slot = tcp.slots[index];
+		Ipv4Address nextHop = SameNetwork(slot.remote.address, address, netmask) ? slot.remote.address : gateway;
+		return HasPendingFor(nextHop);
+	}
+
+
+	bool HasPendingFor(Ipv4Address nextHop) const {
+		for (const PendingPacket& slot : pending) {
+			if (slot.used && slot.nextHop == nextHop) {
 				return true;
 			}
 		}

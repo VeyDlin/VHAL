@@ -416,6 +416,75 @@ public:
 	}
 
 
+	// The milliseconds from now to the next deadline of this connection, as RunTimers and NextSegment would act on it, or Ticks::NoDeadline when
+	// nothing of the connection is due by a clock. The deadlines are the times at which a call changes the connection, and only those: a condition
+	// that a frame or a call of the application changes has no deadline, since the thread polls for those. A segment that NextSegment gives is
+	// due now, and the result is 0, unless held is true: then the segment waits for a reason outside the connection (the ARP reply of its next
+	// hop), and the connection's timers alone count. A result of 0 from a timer that has passed is the same as a due segment.
+	// The times, in the order of RunTimers and NextSegment:
+	// - TIME-WAIT: start + 2 MSL (RunTimers). A released connection in FIN-WAIT-2: its start + 2 MSL.
+	// - SYN-SENT and SYN-RECEIVED: openedMs + connect timeout, and the retransmission time when it is armed (the handshake time-out).
+	// - Otherwise, when the retransmission timer is armed, or a released connection waits for its FIN: progressMs + give-up time.
+	// - The keep-alive: when none is outstanding and nothing is in flight, lastArrivalMs + keep-alive time; when one is outstanding, its first
+	//   time + give-up time, and while none is due, the time of the last one + the keep-alive interval.
+	// - The delayed ACK: delayedAckDueMs, when it is armed (AcknowledgmentOwed).
+	// - The idle restart of the window: lastTextSentMs + the timeout, when text waits with nothing in flight and the window is above the restart
+	//   window (RunIdle; the call changes nothing else, so no later time is due).
+	// - The retransmission timer: retransmitDueMs, when it is armed (the probe timer and the time-out, TimeOut).
+	// The probe timer has no time of its own: ArmProbe starts it within the same call, so it is in the retransmission timer. Nagle and a full flight
+	// hold their text until an acknowledgment, and an acknowledgment is a frame; while the text waits the retransmission timer is armed, so these
+	// are counted with it. A closed window is probed by the same timer.
+	uint32 MillisecondsToDeadline(uint32 now, bool held) const {
+		TcpOutgoing outgoing;
+		if (!held && NextSegment(now, outgoing)) {
+			return 0U;
+		}
+
+		uint32 next = Ticks::NoDeadline;
+		uint32 twoMsl = limits.maximumSegmentLifetimeMs * 2U;
+		if (state == TcpState::closed) {
+			return next;
+		}
+
+		if (state == TcpState::timeWait) {
+			return Ticks::UntilElapsed(now, timeWaitStartMs, twoMsl);
+		}
+
+		if (state == TcpState::finWait2 && released) {
+			return Ticks::UntilElapsed(now, finWait2StartMs, twoMsl);
+		}
+
+		if (state == TcpState::synSent || state == TcpState::synReceived) {
+			next = Ticks::UntilElapsed(now, openedMs, settings.connectTimeoutMs);
+			if (retransmitArmed) {
+				next = Ticks::Sooner(next, Ticks::UntilReached(now, retransmitDueMs));
+			}
+
+			return next;
+		}
+
+		bool releasedAwaitingFin = released && (state == TcpState::finWait1 || state == TcpState::closing || state == TcpState::lastAck);
+		if (retransmitArmed || releasedAwaitingFin) {
+			next = Ticks::Sooner(next, Ticks::UntilElapsed(now, progressMs, limits.giveUpMs));
+		}
+
+		next = Ticks::Sooner(next, KeepAliveDeadline(now));
+		if (SendingAllowed() && FlightSize() == 0U && TcpSequence::Before(sndNxt, RingEnd()) && congestion.AboveRestartWindow()) {
+			next = Ticks::Sooner(next, Ticks::UntilElapsed(now, lastTextSentMs, timer.TimeoutMs()));
+		}
+
+		if (delayedAckArmed) {
+			next = Ticks::Sooner(next, Ticks::UntilReached(now, delayedAckDueMs));
+		}
+
+		if (retransmitArmed) {
+			next = Ticks::Sooner(next, Ticks::UntilReached(now, retransmitDueMs));
+		}
+
+		return next;
+	}
+
+
 	// The next segment to send, if one is due (RFC 9293 section 3.10.7 is the receiver's side; the sender's order is ours). The order is: a
 	// pending reset, the SYN, the SYN,ACK, one segment at SND.UNA when the congestion control asks for a fast retransmit, the text from SND.NXT
 	// that the window and the Nagle and silly window rules allow, the FIN, the probe, a keep-alive, and an ACK when one is owed. Returns false
@@ -1648,6 +1717,30 @@ private:
 		progressMs = now;
 		probeIntervalMs = timer.TimeoutMs();
 		retransmitDueMs = now + probeIntervalMs;
+	}
+
+
+	// The time until RunKeepAlive acts, as TcpConnection::MillisecondsToDeadline counts it. It mirrors RunKeepAlive: a state in which the keep-alive
+	// does not apply has no deadline.
+	uint32 KeepAliveDeadline(uint32 now) const {
+		if (settings.keepAliveMs == 0U || !KeepAliveApplies()) {
+			return Ticks::NoDeadline;
+		}
+
+		if (!keepAliveOutstanding) {
+			if (FlightSize() != 0U || sendMaximum != sndUna) {
+				return Ticks::NoDeadline;
+			}
+
+			return Ticks::UntilElapsed(now, lastArrivalMs, settings.keepAliveMs);
+		}
+
+		uint32 next = Ticks::UntilElapsed(now, keepAliveFirstMs, limits.giveUpMs);
+		if (!keepAliveNeeded) {
+			next = Ticks::Sooner(next, Ticks::UntilElapsed(now, keepAliveSentMs, keepAliveIntervalMs));
+		}
+
+		return next;
 	}
 
 
