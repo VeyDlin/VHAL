@@ -661,7 +661,130 @@ static void ServerAndClientOverTheWire() {
 }
 
 
+// A SYN from a frame of the given source MAC address, to the host's port.
+static TestFrame SynFromMac(MacAddress mac, Endpoint peer, Ipv4Address hostAddress, uint16 hostPort, uint32 sequence) {
+	TcpIp::TcpSegment syn = MakeSegment(peer.port, hostPort, sequence, 0U, tcpSyn, 4000U);
+	syn.maximumSegmentSize = 1460U;
+	return PeerSegment(mac, macA, peer.address, hostAddress, syn, 0x0400U);
+}
+
+
+// The number of ARP frames in the log.
+static std::size_t SentArpCount(const SimulatedLink& link) {
+	std::size_t total = link.SentCount();
+	std::size_t first = total > SimulatedLink::logDepth ? total - SimulatedLink::logDepth : 0U;
+	std::size_t count = 0U;
+	for (std::size_t index = first; index < total; index++) {
+		if (EtherTypeOf(link.SentFrame(index)) == 0x0806U) {
+			count++;
+		}
+	}
+
+	return count;
+}
+
+
+// A half-open connection of a listener is answered with the MAC address of the SYN's frame: the SYN,ACK and its retransmission go there at
+// once, with no ARP request and no place in the pending table, since the stack has never learned the peer. The MAC is not put in the cache, so
+// the text after the handshake waits for an ARP reply like any other.
+static void HalfOpenAnswersFrameMac() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(listenPort);
+	VHAL_CHECK(listener.IsOk());
+
+	std::size_t before = link.SentCount();
+	std::size_t arpStart = SentArpCount(link);
+	VHAL_CHECK(Deliver(link, SynFromMac(macB, peerFirst, addressA, listenPort, 1000U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::size_t synAck = LastSentTcpIndex(link);
+	VHAL_CHECK_EQ(synAck, before);
+	VHAL_CHECK(DestinationOf(link.SentFrame(synAck)) == macB);
+	VHAL_CHECK_EQ(SentFlags(link, synAck), static_cast<uint8>(tcpSyn | tcpAck));
+	VHAL_CHECK_EQ(SentArpCount(link), arpStart);
+
+	simulatedNowMs += 1000U;
+	host.Poll();
+	std::size_t again = LastSentTcpIndex(link);
+	VHAL_CHECK(again > synAck);
+	VHAL_CHECK(DestinationOf(link.SentFrame(again)) == macB);
+	VHAL_CHECK_EQ(SentSequence(link, again), SentSequence(link, synAck));
+	VHAL_CHECK_EQ(SentArpCount(link), arpStart);
+
+	VHAL_CHECK(Deliver(link, AckOf(peerFirst, listenPort, 1001U, SentSequence(link, synAck), addressA)));
+	host.Poll();
+	Result<TcpIp::TcpSocket> accepted = host.AcceptTcp(listener.Value());
+	VHAL_CHECK(accepted.IsOk());
+	std::size_t arpBefore = SentArpCount(link);
+	std::array<uint8, 4> data{ 1U, 2U, 3U, 4U };
+	VHAL_CHECK(host.SendTcp(accepted.Value(), data).IsOk());
+	host.Poll();
+	VHAL_CHECK(SentArpCount(link) > arpBefore);
+}
+
+
+// While a half-open connection exists, its SYN,ACK does not take the one place of the pending table: an application's connect to a new host
+// still queues its SYN for an ARP reply, and the ARP request for the new host goes out.
+static void HalfOpenLeavesThePendingPlace() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ListenTcp(listenPort).IsOk());
+
+	VHAL_CHECK(Deliver(link, SynFromMac(macB, peerFirst, addressA, listenPort, 1000U)));
+	host.Poll();
+	std::size_t arpBefore = SentArpCount(link);
+	Result<TcpIp::TcpSocket> other = host.ConnectTcp(Endpoint{ addressX, 9U });
+	VHAL_CHECK(other.IsOk());
+	VHAL_CHECK_EQ(SentArpCount(link), arpBefore + 1U);
+}
+
+
+// A SYN from a client behind the gateway: its source is off our subnet and its frame comes from the router's MAC address. The SYN,ACK goes to
+// that MAC address with no ARP request.
+static void GatewayClientAnsweredByFrameMac() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, addressB), ResultStatus::ok);
+	VHAL_CHECK(host.ListenTcp(listenPort).IsOk());
+
+	std::size_t before = link.SentCount();
+	std::size_t arpStart = SentArpCount(link);
+	VHAL_CHECK(Deliver(link, SynFromMac(macB, Endpoint{ Ipv4Address(10, 0, 0, 5), 40000U }, addressA, listenPort, 1000U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::size_t synAck = LastSentTcpIndex(link);
+	VHAL_CHECK(DestinationOf(link.SentFrame(synAck)) == macB);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, synAck), 1001U);
+	VHAL_CHECK_EQ(SentArpCount(link), arpStart);
+}
+
+
+// A SYN whose frame has a group address as its source MAC gets no answer, as the resets of such frames get none.
+static void GroupSourceSynGetsNoAnswer() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ListenTcp(listenPort).IsOk());
+
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, SynFromMac(groupMac, peerFirst, addressA, listenPort, 1000U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before);
+}
+
+
 int main() {
+	HalfOpenAnswersFrameMac();
+	HalfOpenLeavesThePendingPlace();
+	GatewayClientAnsweredByFrameMac();
+	GroupSourceSynGetsNoAnswer();
 	PassiveOpenFrames();
 	ListenAndAcceptWithoutAddress();
 	ListenerRefusals();

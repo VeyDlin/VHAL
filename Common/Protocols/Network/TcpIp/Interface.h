@@ -736,9 +736,11 @@ public:
 			typename TcpTableType::Slot& slot = tcp.slots[index];
 			ResultStatus before = TcpErrorOf(index);
 			Endpoint peer = slot.remote;
+			MacAddress peerMac;
+			bool halfOpen = tcp.HalfOpenPeerMac(index, peerMac);
 			TcpSegment reset;
 			if (slot.connection.Abort(reset)) {
-				static_cast<void>(SendReset(reset, peer.address, nullptr));
+				static_cast<void>(SendReset(reset, peer.address, halfOpen ? &peerMac : nullptr));
 			}
 
 			CountTcpFailure(before, index);
@@ -1758,13 +1760,21 @@ private:
 				return;
 			}
 
+			// A half-open connection of a listener answers the MAC address of its SYN's frame. The stack has not learned that address from ARP, so its
+			// segments need no ARP reply, and they take no place of the pending table.
+			MacAddress halfOpenMac;
+			bool halfOpen = false;
+			if constexpr (tcpListenersEnabled) {
+				halfOpen = tcp.HalfOpenPeerMac(index, halfOpenMac);
+			}
+
 			if (outgoing.header.Has(TcpSegment::flagReset)) {
-				static_cast<void>(SendReset(outgoing.header, slot.remote.address, nullptr));
+				static_cast<void>(SendReset(outgoing.header, slot.remote.address, halfOpen ? &halfOpenMac : nullptr));
 				slot.connection.Sent(outgoing, now);
 				continue;
 			}
 
-			if (TcpWaitsForArp(slot.remote.address)) {
+			if (!halfOpen && TcpWaitsForArp(slot.remote.address)) {
 				return;
 			}
 
@@ -1787,7 +1797,9 @@ private:
 				return;
 			}
 
-			if (SendIpv4InPlace(slot.remote.address, Ipv4Packet::protocolTcp, total) != ResultStatus::ok) {
+			ResultStatus sent = halfOpen ? SendIpv4ToMac(halfOpenMac, slot.remote.address, Ipv4Packet::protocolTcp, total)
+				: SendIpv4InPlace(slot.remote.address, Ipv4Packet::protocolTcp, total);
+			if (sent != ResultStatus::ok) {
 				return;
 			}
 
@@ -1885,7 +1897,7 @@ private:
 	// listener on the port it returns false, and the caller answers as for a closed port. A SYN from a peer that ConnectTcp could not reach is dropped,
 	// and so is one that finds no room: the backlog of the listener is full, or no slot is free. Both are dropped in silence, so that the peer tries
 	// again. A SYN that finds no room counts in connectionsDropped.
-	bool OpenFromSyn(const TcpSegment& syn, Endpoint peer, uint32 now) requires (tcpListenersEnabled) {
+	bool OpenFromSyn(const TcpSegment& syn, Endpoint peer, const MacAddress& peerMac, uint32 now) requires (tcpListenersEnabled) {
 		std::size_t listenerIndex = listeners.FindPort(syn.destinationPort);
 		if (listenerIndex == TcpListenerTableType::noListener) {
 			return false;
@@ -1909,7 +1921,7 @@ private:
 		}
 
 		uint32 initialSequence = tcp.ChooseInitialSequence(address, syn.destinationPort, peer, now);
-		std::size_t index = tcp.ClaimForListener(syn.destinationPort, peer, listener, entry.generation);
+		std::size_t index = tcp.ClaimForListener(syn.destinationPort, peer, listener, entry.generation, peerMac);
 		if (index == TcpTableType::noConnection) {
 			CountTcpStatistic(&TcpStatistics::connectionsDropped);
 			return true;
@@ -1962,7 +1974,7 @@ private:
 		std::size_t index = tcp.FindConnection(peer, segment.destinationPort);
 		if (index == TcpTableType::noConnection) {
 			if constexpr (tcpListenersEnabled) {
-				if (segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && !segment.Has(TcpSegment::flagReset) && OpenFromSyn(segment, peer, now)) {
+				if (segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && !segment.Has(TcpSegment::flagReset) && OpenFromSyn(segment, peer, sourceMac, now)) {
 					return;
 				}
 			}

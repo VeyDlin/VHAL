@@ -52,6 +52,10 @@ struct TcpListenerOwner {
 	uint16 listenerGeneration = 0U;
 	uint32 acceptOrder = 0U;
 	bool ordered = false;
+
+	// The MAC address of the frame that opened the connection. A half-open connection answers it, since the stack has not learned the peer's MAC
+	// address from ARP.
+	MacAddress peerMac;
 };
 
 
@@ -149,7 +153,7 @@ public:
 
 	// Claims the first free slot for a connection that a listener's SYN opened: the rings are attached and the slot is owned by the listener, with
 	// no handle, so the application sees it only through AcceptTcp. Returns the index of the slot, or noConnection when every slot is busy.
-	std::size_t ClaimForListener(uint16 localPort, Endpoint remote, uint8 listener, uint16 listenerGeneration) {
+	std::size_t ClaimForListener(uint16 localPort, Endpoint remote, uint8 listener, uint16 listenerGeneration, const MacAddress& peerMac) {
 		for (std::size_t index = 0U; index < Connections; index++) {
 			if (IsFree(index)) {
 				Slot& slot = slots[index];
@@ -157,7 +161,7 @@ public:
 				slot.localPort = localPort;
 				slot.remote = remote;
 				slot.generation = NextGeneration(slot.generation);
-				ownership.owners[index] = TcpListenerOwner{ listener, listenerGeneration, 0U, false };
+				ownership.owners[index] = TcpListenerOwner{ listener, listenerGeneration, 0U, false, peerMac };
 				return index;
 			}
 		}
@@ -177,6 +181,19 @@ public:
 		}
 
 		return count;
+	}
+
+
+	// True when the slot holds a connection of a listener that is still half open, and gives the MAC address of the frame that opened it. Once the
+	// handshake is done the connection takes the ordinary route, which asks ARP.
+	bool HalfOpenPeerMac(std::size_t index, MacAddress& peerMac) const {
+		const TcpListenerOwner& owner = ownership.owners[index];
+		if (owner.listener == noTcpListenerOwner || slots[index].connection.State() != TcpState::synReceived) {
+			return false;
+		}
+
+		peerMac = owner.peerMac;
+		return true;
 	}
 
 
