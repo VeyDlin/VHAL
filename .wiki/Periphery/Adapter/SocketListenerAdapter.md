@@ -63,7 +63,7 @@ The listener holds `MaxConnections` connections. `Accept()` takes a free slot an
 
 ## Timeouts
 
-`SetAcceptTimeout()` limits one `Accept()`. With `0`, `Accept()` only polls: it returns `timeout` at once when nothing is pending. The limit does not apply to the connections: each one has its own I/O timeout, set with `SetIoTimeout()` on that connection. A connection starts with the default `10000` (`SocketAdapter::DefaultIoTimeoutMs`), also when its slot was used before.
+`SetAcceptTimeout()` limits one `Accept()`. With `0`, `Accept()` only polls: it returns `timeout` at once when nothing is pending. The limit does not apply to the connections: each one has its own I/O timeout, set with `SetIoTimeout()` on that connection. A connection starts with the default `10000` (`SocketAdapter::DefaultIoTimeoutMs`) and with the default `SocketAdapter::Parameters`, also when its slot was used before.
 
 `busy` returns at once, without waiting. A loop that calls `Accept()` while every slot is in use spins, so the loop should wait a short time after `busy`.
 

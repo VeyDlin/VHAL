@@ -59,8 +59,9 @@ public:
 	// noConnection: the listener is closed (see Close()).
 	// noInit: the listener is deinitialized.
 	// A slot is free again once the caller closes its connection with Close(). The pointer stays valid for the life of
-	// the listener, but after the slot is reused it refers to the new connection. Each connection starts with the I/O
-	// timeout SocketAdapter::DefaultIoTimeoutMs, also when its slot was used before; SetIoTimeout() changes it for that connection.
+	// the listener, but after the slot is reused it refers to the new connection. Each connection starts with the default
+	// Parameters and the I/O timeout SocketAdapter::DefaultIoTimeoutMs, also when its slot was used before. A change of
+	// either is for that connection only.
 	virtual Result<SocketAdapter*> Accept() = 0;
 
 

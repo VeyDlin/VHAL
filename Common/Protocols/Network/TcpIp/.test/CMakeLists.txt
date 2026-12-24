@@ -24,8 +24,10 @@ vhal_declared(Test*.cpp
   TestDatagramPort.cpp
   TestCooperativeRunner.cpp
   TestSocketPort.cpp
+  TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
   TestSocketListenerPort.cpp
+  TestSocketListenerPortOrders.cpp
   TestHttpOverStack.cpp
   TestHttpOverStackLoss.cpp
   TestWebSocketOverStack.cpp
@@ -69,7 +71,16 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpFaults.cpp
   TestInterfaceTcpListeners.cpp
   TestInterfaceTcpTimeWait.cpp
-  TestInterfaceTcpAllocator.cpp)
+  TestInterfaceTcpTimeWaitExpiry.cpp
+  TestInterfaceTcpAllocator.cpp
+  TestTcpAllocators.cpp
+  TestTcpTimeWaitMatrix.cpp
+  TestTcpFastRetransmit.cpp
+  TestTcpPassiveOutOfOrderClose.cpp
+  TestTcpPassiveSynInSynReceived.cpp
+  TestTcpAddressChangeStates.cpp
+  TestSocketListenerUsers.cpp
+  TestSocketPortRobustness.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -291,6 +302,27 @@ vhal_test(TestSocketPortHttp.cpp
 # timeouts, the busy pool, the reuse of a closed slot, the close of the listener with its connections, the backlog of 0, two listeners, and the
 # deinitialization. Each side's wait polls the other stack (PairRunner.h).
 vhal_test(TestSocketListenerPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The socket port over runners that poll at random moments, sometimes not at all, and let the peer or the network act between two calls: reset,
+# FIN, data, silence and an address change. Each run opens, reads, writes, closes and opens again, and every call ends at its timeout plus one step
+# of the runner. Benign events never change the bytes. A port that is destroyed in each state gives its slot back, and a destroyed port leaves its
+# resolver free.
+vhal_test(TestSocketPortRunners.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The listener port in every order of three calls of Accept, Close and two bindings, with pools of one, two and three. A pooled connection that is
+# closed and handed out again keeps its old bytes on the old connection, and the new one starts with the default I/O timeout. The listener's
+# closed and destroyed states leave its accepted connections usable or ended, and its port free.
+vhal_test(TestSocketListenerPortOrders.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -717,11 +749,90 @@ vhal_test(TestInterfaceTcpTimeWait.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# A frame for a TIME-WAIT entry whose time has passed, before any poll removed the entry: it finds no entry and draws a RST.
+vhal_test(TestInterfaceTcpTimeWaitExpiry.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The TIME-WAIT table against RFC 9293 section 3.10.7.4, one segment at a time: fourteen kinds of segment to an entry in TIME-WAIT and to a
+# released connection in FIN-WAIT-2, and the SYN that reopens the four-tuple with and without a listener and with and without a free slot.
+vhal_test(TestTcpTimeWaitMatrix.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# One segment of ten is lost: the third duplicate ACK sends it again with no timer, against a scripted receiver and between two of our stacks,
+# with and without TcpOutOfOrder at the receiver.
+vhal_test(TestTcpFastRetransmit.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# An accepted connection with TcpOutOfOrder that the application closes while a gap is open and the peer's FIN waits behind it.
+vhal_test(TestTcpPassiveOutOfOrderClose.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Another SYN inside the window of a half-open connection of a listener: the connection returns to LISTEN and nothing is sent.
+vhal_test(TestTcpPassiveSynInSynReceived.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Another address, no address and another gateway in six states of a server's connection, and the listener after the change.
+vhal_test(TestTcpAddressChangeStates.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# What the servers over the listener port rely on: a full pool, a connection that its peer resets before Accept, the peer of an open and of a
+# closed connection, and the bytes that came before the peer's FIN.
+vhal_test(TestSocketListenerUsers.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The socket port at its limits: both sides write more than both rings hold, a port destroyed with bytes in its ring, the timeouts 0, 1 and the
+# largest one, and a read deadline across the wrap of the clock.
+vhal_test(TestSocketPortRobustness.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # The rings of the TCP connections from an allocator (TcpBuffersFromAllocator and SetTcpAllocator): the sizes come from the socket and are checked,
 # a connection takes two pinned blocks and gives them back once its slot is free, whatever ends the slot (an abort, a reset, a time-out, the TIME-WAIT
 # table, the last ACK, a closed listener, an address change), a SYN without memory is dropped and counted, and the destructor gives back what is
 # held. The allocators are a Memory::Heap, a PoolAllocator, a ManagedHeap over cells and a counting allocator that uses malloc. 50 clients take turns.
 vhal_test(TestInterfaceTcpAllocator.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The rings from allocators built for the test: a Memory::Heap with movable blocks beside the rings and Defragment before each call of a transfer,
+# an allocator whose blocks lie at odd addresses between guard bytes, a ManagedHeap over a budget manager (the first and the second block refused
+# for a client and for a listener, and the recovery when a connection goes), SetTcpAllocator again with and without blocks held, and the interface
+# destroyed before its allocator with its connections open.
+vhal_test(TestTcpAllocators.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
