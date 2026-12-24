@@ -33,6 +33,7 @@ public:
 		ranges[0] = Range{0U, bufferBytes};
 	}
 
+
 	void* Take(std::size_t size, std::size_t alignment) {
 		if (size > bufferBytes || alignment > 64U || blockCount == maxBlocks) {
 			return nullptr;
@@ -70,6 +71,7 @@ public:
 		return nullptr;
 	}
 
+
 	void Give(void* data, std::size_t size) {
 		std::size_t offset = reinterpret_cast<std::uintptr_t>(data) - reinterpret_cast<std::uintptr_t>(buffer);
 		blockCount--;
@@ -88,6 +90,7 @@ public:
 		}
 	}
 
+
 private:
 	void EraseRange(std::size_t index) {
 		for (std::size_t next = index + 1U; next < rangeCount; next++) {
@@ -97,6 +100,7 @@ private:
 		rangeCount--;
 	}
 
+
 	void InsertRange(std::size_t index, Range range) {
 		for (std::size_t next = rangeCount; next > index; next--) {
 			ranges[next] = ranges[next - 1U];
@@ -105,6 +109,7 @@ private:
 		ranges[index] = range;
 		rangeCount++;
 	}
+
 
 	void MergeAround(std::size_t index) {
 		if (index + 1U < rangeCount && ranges[index].offset + ranges[index].size == ranges[index + 1U].offset) {

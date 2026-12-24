@@ -90,7 +90,7 @@ void CheckKeepsBytesOfHeldBlock() {
 
 	VHAL_CHECK_EQ(Memory::CheckHeapManager(manager), Memory::HeapManagerFault::none);
 
-	const unsigned char* bytes = static_cast<const unsigned char*>(held);
+	const uint8* bytes = static_cast<const uint8*>(held);
 	bool unchanged = true;
 	for (std::size_t index = 0U; index < 40U; index++) {
 		if (bytes[index] != 0x5AU) {
@@ -105,49 +105,56 @@ void CheckKeepsBytesOfHeldBlock() {
 
 void RefusingManagerGivesNoMemory() {
 	CellHeapManager<CellMistake::alwaysRefuses> cells;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::noMemory);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::noMemory);
 }
 
 
 void SizeWrappingManagerGivesImpossibleSize() {
 	CellHeapManager<CellMistake::wrapsCellCount> cells;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::impossibleSize);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::impossibleSize);
 }
 
 
 void IgnoredAlignmentGivesNotAligned() {
 	CellHeapManager<CellMistake::ignoresAlignment> cells;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::notAligned);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::notAligned);
 }
 
 
 void RoundedSizeGivesOverlapping() {
 	CellHeapManager<CellMistake::roundsSizeDown> cells;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::overlapping);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::overlapping);
 }
 
 
 void ClearingTakeGivesDataChanged() {
 	CellHeapManager<CellMistake::clearsOneCellMore> cells;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::dataChanged);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::dataChanged);
 }
 
 
 void LinkBehindBlockGivesDataChanged() {
 	CellHeapManager<CellMistake::linkBehindBlock> cells;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::dataChanged);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::dataChanged);
+}
+
+
+// Give clears 8 bytes behind the block, where a block in use may start. The check must see the change of those bytes.
+void ClearedNeighbourGivesDataChanged() {
+	CellHeapManager<CellMistake::clearsBehindBlock> cells;
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::dataChanged);
 }
 
 
 void FirstCellOnlyGivesMemoryLost() {
 	CellHeapManager<CellMistake::givesOnlyFirstCell> cells;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::memoryLost);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(cells), Memory::HeapManagerFault::memoryLost);
 }
 
 
 void FirstFitWithoutMergeGivesMemoryLost() {
 	FirstFitHeapManager<false> manager;
-	VHAL_CHECK_EQ(CheckWithEveryArgument(manager), Memory::HeapManagerFault::memoryLost);
+	VHAL_CHECK_EQ(Memory::CheckHeapManager(manager), Memory::HeapManagerFault::memoryLost);
 }
 
 
@@ -163,6 +170,7 @@ int main() {
 	RoundedSizeGivesOverlapping();
 	ClearingTakeGivesDataChanged();
 	LinkBehindBlockGivesDataChanged();
+	ClearedNeighbourGivesDataChanged();
 	FirstCellOnlyGivesMemoryLost();
 	FirstFitWithoutMergeGivesMemoryLost();
 

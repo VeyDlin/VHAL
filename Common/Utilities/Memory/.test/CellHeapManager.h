@@ -14,6 +14,7 @@ enum class CellMistake : uint8 {
 	roundsSizeDown,      // the size is rounded down to whole cells
 	clearsOneCellMore,   // Take clears one cell more than the block it gives
 	linkBehindBlock,     // Give writes a list link behind the end of the block
+	clearsBehindBlock,   // Give clears the 8 bytes behind the end of the block, where the next block may start
 	givesOnlyFirstCell,  // Give frees the first cell of the block only
 };
 
@@ -71,6 +72,7 @@ public:
 		return nullptr;
 	}
 
+
 	void Give(void* data, std::size_t size) {
 		std::size_t offset = reinterpret_cast<std::uintptr_t>(data) - reinterpret_cast<std::uintptr_t>(storage);
 		std::size_t cells = CellsFor(size);
@@ -80,12 +82,17 @@ public:
 			std::memcpy(static_cast<std::byte*>(data) + size, &link, sizeof(link));
 		}
 
+		if constexpr (Mistake == CellMistake::clearsBehindBlock) {
+			std::memset(static_cast<std::byte*>(data) + size, 0, 8U);
+		}
+
 		if constexpr (Mistake == CellMistake::givesOnlyFirstCell) {
 			cells = 1U;
 		}
 
 		freeCells |= MaskOf(offset / cellBytes, cells);
 	}
+
 
 private:
 	static std::size_t CellsFor(std::size_t size) {
@@ -95,6 +102,7 @@ private:
 			return (size + cellBytes - 1U) / cellBytes;
 		}
 	}
+
 
 	static std::uint32_t MaskOf(std::size_t first, std::size_t cells) {
 		std::uint32_t bits = (cells == cellCount) ? 0xFFFFFFFFU : static_cast<std::uint32_t>((1U << cells) - 1U);

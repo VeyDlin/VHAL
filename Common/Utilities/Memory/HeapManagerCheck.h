@@ -90,22 +90,32 @@ inline bool BlocksOverlap(const void* first, std::size_t firstSize, const void* 
 }
 
 
-// The byte that a use of a slot fills its block with. Slots that are used at the same time differ by their index, which is below 256
-// for any sane slot count. One slot differs from its previous use by 157, which is odd, so the byte changes at every use.
+// The pattern of a use of a slot. Position 0 of the block holds this byte, and position i holds it plus i (see ByteOf). Two uses of one
+// slot in a row have different patterns, because 157 is not a multiple of 256. Patterns of different slots can be equal.
 inline uint8 PatternOf(std::size_t slotIndex, uint8 generation) {
 	return static_cast<uint8>(slotIndex + static_cast<std::size_t>(generation) * 157U);
 }
 
 
+// The byte at a position of a block that is filled with a pattern. Neighbouring positions hold different bytes, so a block with a
+// byte moved or cleared inside it is seen.
+inline uint8 ByteOf(uint8 pattern, std::size_t index) {
+	return static_cast<uint8>(pattern + index);
+}
+
+
 inline void FillBlock(void* data, std::size_t size, uint8 pattern) {
-	std::memset(data, pattern, size);
+	uint8* bytes = static_cast<uint8*>(data);
+	for (std::size_t index = 0U; index < size; index++) {
+		bytes[index] = ByteOf(pattern, index);
+	}
 }
 
 
 inline bool BlockHoldsPattern(const void* data, std::size_t size, uint8 pattern) {
 	const uint8* bytes = static_cast<const uint8*>(data);
 	for (std::size_t index = 0U; index < size; index++) {
-		if (bytes[index] != pattern) {
+		if (bytes[index] != ByteOf(pattern, index)) {
 			return false;
 		}
 	}
@@ -232,7 +242,8 @@ HeapManagerFault TakeIntoSlot(
 	std::array<HeapCheckSlot, BlockCount>& slots,
 	std::size_t slotIndex,
 	std::size_t largestBytes,
-	HeapCheckRandom& generator) {
+	HeapCheckRandom& generator)
+{
 	std::size_t size = 1U + static_cast<std::size_t>(generator.Next()) % largestBytes;
 	std::size_t alignment = std::size_t{1U} << (generator.Next() % 7U);
 
@@ -280,7 +291,8 @@ HeapManagerFault RunRandomSteps(
 	ManagerType& manager,
 	std::array<HeapCheckSlot, BlockCount>& slots,
 	std::size_t largestBytes,
-	uint32 steps) {
+	uint32 steps)
+{
 	HeapCheckRandom generator;
 	for (uint32 step = 0U; step < steps; step++) {
 		std::size_t slotIndex = static_cast<std::size_t>(generator.Next()) % BlockCount;
@@ -329,7 +341,7 @@ HeapManagerFault ReleaseAllSlots(ManagerType& manager, std::array<HeapCheckSlot,
 // its alignment and against every block in use before its bytes are filled. A used slot checks the bytes of its block and gives it back.
 //
 // The state is one slot per block, 12 bytes on a 32-bit CPU and 24 bytes on a 64-bit host. On a Cortex-M4 at -Os with GCC 15.2, the default
-// of 16 slots takes about 310 bytes of stack, and the check with a small cell manager adds about 940 bytes of text.
+// of 16 slots takes about 310 bytes of stack, and the check with a small cell manager adds about 945 bytes of text.
 // BlockCount times largestBytes should be near the free memory of the manager or above it, so that refusals happen too.
 //
 // Blocks that other code holds are allowed during the check, as long as nobody else takes or gives a block while it runs: the check
