@@ -34,6 +34,7 @@
 //
 // Statistics. With StatisticsEnabled, the counters of DnsStatistics are kept; otherwise the counting code is not built.
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/AddressCodec.h>
 #include <Protocols/Network/TcpIp/DnsMessage.h>
 #include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Utilities/Buffer/CopyBytes.h>
@@ -195,7 +196,7 @@ public:
 		}
 
 		Ipv4Address literal;
-		if (ParseIpv4Literal(hostname, literal)) {
+		if (AddressCodec::ParseIpv4Literal(hostname, literal)) {
 			SetFinished(ResultStatus::ok, literal);
 			return ResultStatus::ok;
 		}
@@ -570,51 +571,6 @@ private:
 		state = DnsState::finished;
 		resultStatus = status;
 		resultAddress = address;
-	}
-
-
-	// True when text is a dotted IPv4 address: four decimal numbers of at most three digits, each at most 255, with no leading zero.
-	static bool ParseIpv4Literal(std::string_view text, Ipv4Address& address) {
-		std::array<uint8, 4> octets{};
-		std::size_t index = 0U;
-		for (std::size_t part = 0U; part < 4U; part++) {
-			if (part > 0U) {
-				if (index >= text.size() || text[index] != '.') {
-					return false;
-				}
-
-				index++;
-			}
-
-			uint32 value = 0U;
-			std::size_t digits = 0U;
-			while (index < text.size() && text[index] >= '0' && text[index] <= '9') {
-				if (digits > 0U && value == 0U) {
-					return false;
-				}
-
-				value = value * 10U + static_cast<uint32>(text[index] - '0');
-				if (value > 255U) {
-					return false;
-				}
-
-				digits++;
-				index++;
-			}
-
-			if (digits == 0U) {
-				return false;
-			}
-
-			octets[part] = static_cast<uint8>(value);
-		}
-
-		if (index != text.size()) {
-			return false;
-		}
-
-		address = Ipv4Address(octets[0], octets[1], octets[2], octets[3]);
-		return true;
 	}
 
 

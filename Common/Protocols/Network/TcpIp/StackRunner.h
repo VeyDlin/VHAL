@@ -1,0 +1,26 @@
+#pragma once
+// The contract of a runner: the only way a socket port reaches a TcpIp::Interface. A runner has the type of the stack it runs (StackType) and two
+// functions.
+// - Call(function) runs function(stack) with the stack held, and returns what the function returns. The function may read and change the stack,
+//   and it must not keep a reference to the stack or to anything in it past its return.
+// - Wait(timeoutMs, condition) polls the stack, asks condition(stack) and repeats until the condition answers true or timeoutMs has passed on the
+//   stack's clock. It returns the last answer of the condition. A timeout of 0 is one poll and one question. The condition runs with the stack
+//   held, like a function of Call, and it returns bool.
+// A port keeps no reference into the stack. It keeps the runner, and it reaches the stack only through Call and Wait, so a runner that takes a
+// lock around each call, and waits on an event between polls, can take the place of the cooperative one without a change of the port.
+#include <Utilities/DataTypes.h>
+#include <concepts>
+
+
+template <typename RunnerType>
+concept StackRunner = requires(RunnerType& runner) {
+	typename RunnerType::StackType;
+	runner.Call([](typename RunnerType::StackType& stack) -> uint8 {
+		static_cast<void>(stack);
+		return 0U;
+	});
+	runner.Wait(static_cast<uint32>(0U), [](typename RunnerType::StackType& stack) -> bool {
+		static_cast<void>(stack);
+		return true;
+	});
+};
