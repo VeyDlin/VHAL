@@ -177,6 +177,10 @@ private:
 	bool released = false;
 	bool resetPending = false;
 
+	// The sequence number of the pending RST. It is read when the RST is decided, before Close clears the probe that AcknowledgmentSequence
+	// reads (RFC 9293 section 3.10.5).
+	uint32 resetSequence = 0U;
+
 
 public:
 	// Gives the connection its two rings. Both rings must be empty, which they are once Clear has been called on a closed connection; Attach
@@ -343,7 +347,7 @@ public:
 	bool NextSegment(uint32 now, TcpOutgoing& outgoing) const {
 		outgoing = TcpOutgoing();
 		if (resetPending) {
-			outgoing.header = ResetSegment(sndNxt);
+			outgoing.header = ResetSegment(resetSequence);
 			return true;
 		}
 
@@ -603,6 +607,7 @@ public:
 		bool unread = !receiveRing.IsEmpty();
 		if (unread) {
 			sendRing.Clear();
+			resetSequence = AcknowledgmentSequence();
 			Close();
 			resetPending = true;
 			return;
@@ -629,7 +634,7 @@ public:
 		bool sends = state == TcpState::synReceived || state == TcpState::established || state == TcpState::finWait1 || state == TcpState::finWait2 || state == TcpState::closeWait;
 		bool losesText = (state == TcpState::closing || state == TcpState::lastAck) && !sendRing.IsEmpty();
 		if (sends || losesText) {
-			reset = ResetSegment(sndNxt);
+			reset = ResetSegment(AcknowledgmentSequence());
 			Abandon(ResultStatus::connectionReset);
 			return true;
 		}
@@ -980,7 +985,7 @@ private:
 		}
 
 		if (released && !text.empty()) {
-			reset = ResetSegment(sndNxt);
+			reset = ResetSegment(AcknowledgmentSequence());
 			Close();
 			return true;
 		}
@@ -1454,8 +1459,10 @@ private:
 	// 9293 section 3.8.6.1: MUST-37 is subject to the implementation's resource management concerns).
 	void GiveUp() {
 		bool sendsReset = released;
+		uint32 sequence = AcknowledgmentSequence();
 		Abandon(TimeoutFailure());
 		if (sendsReset) {
+			resetSequence = sequence;
 			resetPending = true;
 		}
 	}
@@ -1587,7 +1594,9 @@ private:
 	}
 
 
-	// The RST that the connection sends in its own name: sequence SND.NXT and no ACK (RFC 9293 section 3.5.2 and 3.10.5).
+	// The RST that the connection sends in its own name, with no ACK (RFC 9293 section 3.5.2 and 3.10.5). The caller gives the sequence number,
+	// which is AcknowledgmentSequence() read while the connection still stands: after a time-out SND.NXT is back at SND.UNA, and a RST there
+	// would lie before the peer's RCV.NXT, which the peer discards (RFC 5961 section 3.2).
 	TcpSegment ResetSegment(uint32 sequence) const {
 		TcpSegment reset;
 		reset.sourcePort = ownEndpoint.port;
