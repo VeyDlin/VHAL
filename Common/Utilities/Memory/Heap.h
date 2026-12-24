@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Utilities/Memory/Handle.h>
+#include <Utilities/Memory/HeapPolicies.h>
 #include <System/System.h>
 #include <cstddef>
 #include <cstdint>
@@ -41,32 +42,6 @@ struct ThresholdDefrag {
 		if (heap.FragmentationPercent() >= Percent) {
 			heap.DefragStep();
 		}
-	}
-};
-
-
-struct NoLock {
-	static void Lock() {
-	}
-
-
-	static void Unlock() {
-	}
-};
-
-
-// Called when a request cannot be met. The default does nothing.
-struct NoOom {
-	static void Notify() {
-	}
-};
-
-
-// Calls Handler when a request cannot be met.
-template <void (*Handler)()>
-struct OomHandler {
-	static void Notify() {
-		Handler();
 	}
 };
 
