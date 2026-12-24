@@ -288,6 +288,7 @@ What to watch for:
 - An allocator without an alignment argument must refuse every alignment above the one it guarantees. Refusing is allowed; a misaligned block is not.
 - An allocator with an alignment argument, such as `aligned_alloc`, needs the size rounded up to a multiple of the alignment. The rounding must not wrap around, so the manager refuses a size above `max - alignment` before it adds.
 - `Give` gets only the pointers and sizes that `Take` returned. `free` ignores the size, so the manager needs no record of it.
+- `CheckHeapManager` asks for sizes that no memory holds. In a test with the address sanitizer, `malloc` ends the program for such a size instead of refusing it. Let the manager refuse every size above its memory, or run the test with `ASAN_OPTIONS=allocator_may_return_null=1`.
 
 ## Checking an own manager
 
