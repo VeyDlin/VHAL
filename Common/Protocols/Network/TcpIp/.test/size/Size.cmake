@@ -37,6 +37,7 @@ set(tcpipSizeRows
   "ConfigInterfaceTcp|Interface with Tcp(1): the core, and the calls of connect, send, receive and close, with the peer's SYN,ACK and FIN"
   "ConfigInterfaceTcpNoTimeWait|Interface with Tcp(1) and TcpTimeWait(0): the Tcp row without the TIME-WAIT table, which keeps the numbers of the Tcp row before the table"
   "ConfigSocketPort|SocketPort over Tcp(1): open, write, read, close"
+  "ConfigSocketListenerPort|SocketListenerPort and SocketPort over Tcp(1) and TcpListeners(1): listen, accept, read, write, close"
   "ConfigInterfaceTcpStatistics|Interface with Tcp(1) and Statistics(): the Tcp row, the 16 counters and the 8 TCP counters, three of them read back"
   "ConfigInterfaceTcpListener|Interface with Tcp(1) and TcpListeners(1): listen, accept, receive, send and close, with a peer that connects and sends a FIN"
   "ConfigInterfaceTcpOutOfOrder|Interface with Tcp(1) and TcpOutOfOrder(4): the Tcp row, with four ranges of out-of-order text for the connection"
@@ -102,6 +103,10 @@ set(tcpipLimitText_ConfigSocketPort_cortex-m4 16986)
 set(tcpipLimitRam_ConfigSocketPort_cortex-m4 9300)
 set(tcpipLimitText_ConfigSocketPort_cortex-m0plus 18778)
 set(tcpipLimitRam_ConfigSocketPort_cortex-m0plus 9300)
+set(tcpipLimitText_ConfigSocketListenerPort_cortex-m4 18264)
+set(tcpipLimitRam_ConfigSocketListenerPort_cortex-m4 9296)
+set(tcpipLimitText_ConfigSocketListenerPort_cortex-m0plus 20436)
+set(tcpipLimitRam_ConfigSocketListenerPort_cortex-m0plus 9296)
 
 set(tcpipSizeFailures 0)
 

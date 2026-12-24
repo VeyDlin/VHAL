@@ -1,0 +1,234 @@
+#pragma once
+// The SocketListenerAdapter port over the listeners of a TcpIp::Interface built with Tcp() and TcpListeners(). It binds a port with ListenTcp, and
+// hands out the connections that the stack establishes, each as a SocketPort from a pool that the port owns, so accepting needs no heap. Like
+// SocketPort, it reaches the stack only through its runner (StackRunner.h), so a runner with a lock can take the place of CooperativeRunner.
+//
+// Statuses. Accept: noInit when deinitialized; noConnection when the listener is closed; busy when every pooled port is open, and then nothing is
+// taken from the stack, so the connection waits there; timeout when no connection is established within the accept timeout, and an accept timeout
+// of 0 polls the stack once before it answers. SetParameters: the backlog counts as 1 when it is 0, since the stack refuses a backlog of 0. Before
+// the new listener is opened, the listener and every pooled connection are closed, so an open listener is rebound at once. A failed binding gives
+// the stack's addressAlreadyInUse (the port is held by a listener) or busy (every listener of the interface is open), and noConnection for any
+// other failure. The host port gives noConnection for both, and these two statuses name their cause. The connections have noDelay on, as
+// SocketPort sets it, so a response that is written in several pieces is not held back by the Nagle algorithm. Close: the connections that nobody accepted
+// are reset and the port is freed; the accepted connections stay open. Deinitialization and the destructor close everything.
+//
+// Who polls. Accept waits through the runner, which polls the stack while it waits, as the other socket ports do. A loop that only accepts, and
+// reads or writes the accepted connections with no wait, must call the interface's Poll() itself.
+//
+// The pool holds SocketPort<RunnerType> objects, so the connections are the type that Mqtt::SocketListener and the HTTP and WebSocket servers take.
+#include <Adapter/SocketListenerAdapter.h>
+#include <Protocols/Network/TcpIp/SocketPort.h>
+#include <Protocols/Network/TcpIp/StackRunner.h>
+#include <Protocols/Network/TcpIp/TcpSocket.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <concepts>
+#include <cstddef>
+#include <utility>
+
+
+// An interface that has listeners: ListenTcp exists for it, which is the case when the builder has TcpListeners().
+template <typename InterfaceType>
+concept TcpListenerStack = requires(InterfaceType& stack, TcpIp::TcpListenerSettings settings) {
+	stack.ListenTcp(static_cast<uint16>(0U), settings);
+};
+
+
+template <typename RunnerType, std::size_t PoolSize>
+class SocketListenerPort : public SocketListenerAdapter {
+	static_assert(StackRunner<RunnerType>, "TcpIp: SocketListenerPort needs a runner with Call and Wait, such as CooperativeRunner");
+	static_assert(RunnerType::StackType::tcpEnabled, "TcpIp: SocketListenerPort needs an interface built with Tcp()");
+	static_assert(TcpListenerStack<typename RunnerType::StackType>, "TcpIp: SocketListenerPort needs an interface built with TcpListeners()");
+	static_assert(PoolSize > 0U, "TcpIp: SocketListenerPort needs at least one pooled connection");
+
+
+public:
+	using StackType = typename RunnerType::StackType;
+	using ConnectionType = SocketPort<RunnerType>;
+
+
+private:
+	RunnerType& runner;
+	std::array<ConnectionType, PoolSize> connections;
+	TcpIp::TcpListener listener{};
+
+
+public:
+	explicit SocketListenerPort(RunnerType& given) : SocketListenerPort(given, std::make_index_sequence<PoolSize>{}) {
+	}
+
+
+	SocketListenerPort(const SocketListenerPort&) = delete;
+	SocketListenerPort& operator=(const SocketListenerPort&) = delete;
+
+
+	// A listener that was never set up through SetParameters() can still hold connections, so they are closed here too.
+	~SocketListenerPort() {
+		if (peripheryState == PeripheryState::initialized) {
+			static_cast<void>(Deinitialization());
+		} else {
+			static_cast<void>(Close());
+			CloseConnections();
+		}
+	}
+
+
+	// Closes the listener and every pooled connection, then marks the port deinitialized (IAdapter's contract).
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		static_cast<void>(Close());
+		for (ConnectionType& connection : connections) {
+			static_cast<void>(connection.Deinitialization());
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+	Result<SocketAdapter *> Accept() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (!IsListening()) {
+			return ResultStatus::noConnection;
+		}
+
+		// The slot is checked before the stack is asked, so with every slot in use the connection stays in the stack.
+		ConnectionType *slot = FindFreeConnection();
+		if (slot == nullptr) {
+			return ResultStatus::busy;
+		}
+
+		TcpIp::TcpListener current = listener;
+		TcpIp::TcpSocket accepted{};
+		ResultStatus outcome = ResultStatus::timeout;
+		runner.Wait(acceptTimeout, [current, &accepted, &outcome](StackType& stack) -> bool {
+			Result<TcpIp::TcpSocket> result = stack.AcceptTcp(current);
+			if (result.IsOk()) {
+				accepted = result.Value();
+				return true;
+			}
+
+			outcome = result.Error();
+			return outcome != ResultStatus::timeout;
+		});
+
+		if (!accepted.IsValid()) {
+			return outcome == ResultStatus::timeout ? ResultStatus::timeout : ResultStatus::noConnection;
+		}
+
+		slot->Adopt(accepted);
+		SocketAdapter *connection = slot;
+		return connection;
+	}
+
+
+	Result<uint16> GetLocalPort() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (!IsListening()) {
+			return ResultStatus::noConnection;
+		}
+
+		TcpIp::TcpListener current = listener;
+		Result<uint16> port = runner.Call([current](StackType& stack) -> Result<uint16> {
+			return stack.LocalPortOf(current);
+		});
+		if (port.IsErr()) {
+			return ResultStatus::noConnection;
+		}
+
+		return port.Value();
+	}
+
+
+	// Stops listening: the connections that nobody accepted are reset, and the port is freed. The accepted connections stay open.
+	ResultStatus Close() override {
+		if (!IsListening()) {
+			return ResultStatus::ok;
+		}
+
+		TcpIp::TcpListener current = listener;
+		listener = TcpIp::TcpListener{};
+		static_cast<void>(runner.Call([current](StackType& stack) -> ResultStatus {
+			return stack.CloseTcpListener(current);
+		}));
+		return ResultStatus::ok;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		ResultStatus status = BeforeInitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		static_cast<void>(Close());
+		CloseConnections();
+
+		TcpIp::TcpListenerSettings settings;
+		settings.backlog = static_cast<uint8>(parameters.backlog == 0U ? 1U : parameters.backlog);
+		settings.noDelay = true;
+		uint16 port = parameters.port;
+		Result<TcpIp::TcpListener> opened = runner.Call([port, settings](StackType& stack) -> Result<TcpIp::TcpListener> {
+			return stack.ListenTcp(port, settings);
+		});
+		if (opened.IsErr()) {
+			return OpenFailure(opened.Error());
+		}
+
+		listener = opened.Value();
+		return AfterInitialization();
+	}
+
+
+private:
+	// Opens the pool with one SocketPort per index. A SocketPort is not copyable, so each element is built from its own prvalue.
+	template <std::size_t... Index>
+	SocketListenerPort(RunnerType& given, std::index_sequence<Index...>) : runner(given), connections{ (static_cast<void>(Index), ConnectionType(given))... } {
+	}
+
+
+	bool IsListening() const {
+		return listener.IsValid();
+	}
+
+
+	ConnectionType *FindFreeConnection() {
+		for (ConnectionType& connection : connections) {
+			if (!connection.IsOpen()) {
+				return &connection;
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	void CloseConnections() {
+		for (ConnectionType& connection : connections) {
+			static_cast<void>(connection.Close());
+		}
+	}
+
+
+	// The stack's refusals that name their cause are kept. Any other failure of the binding is noConnection, as the host port gives it.
+	static ResultStatus OpenFailure(ResultStatus failure) {
+		if (failure == ResultStatus::addressAlreadyInUse || failure == ResultStatus::busy) {
+			return failure;
+		}
+
+		return ResultStatus::noConnection;
+	}
+};

@@ -25,6 +25,13 @@ vhal_declared(Test*.cpp
   TestCooperativeRunner.cpp
   TestSocketPort.cpp
   TestSocketPortHttp.cpp
+  TestSocketListenerPort.cpp
+  TestHttpOverStack.cpp
+  TestHttpOverStackLoss.cpp
+  TestWebSocketOverStack.cpp
+  TestWebSocketOverStackLoss.cpp
+  TestMqttOverStack.cpp
+  TestMqttOverStackLoss.cpp
   TestDnsMessage.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
@@ -36,6 +43,7 @@ vhal_declared(Test*.cpp
   TestFaultLink.cpp
   TestTapInterop.cpp
   TestTapTcpInterop.cpp
+  TestTapHttpInterop.cpp
   TestTcpSequence.cpp
   TestTcpRetransmitTimer.cpp
   TestTcpCongestion.cpp
@@ -90,6 +98,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/StackRunner.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/CooperativeRunner.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SocketPort.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SocketListenerPort.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -277,6 +286,68 @@ vhal_test(TestSocketPortHttp.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# SocketListenerPort over our stack: a server stack with listeners and a client stack with a socket port, on one simulated wire. The accept
+# timeouts, the busy pool, the reuse of a closed slot, the close of the listener with its connections, the backlog of 0, two listeners, and the
+# deinitialization. Each side's wait polls the other stack (PairRunner.h).
+vhal_test(TestSocketListenerPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The HTTP client and server over two of our stacks on a clean wire: a GET, a POST of 20 KB, a chunked answer, keep-alive, two clients at once,
+# and a client that closes in the middle of its body. Each exchange prints its simulated time.
+vhal_test(TestHttpOverStack.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The same suite with 1 % of the frames lost in each direction.
+vhal_test(TestHttpOverStackLoss.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The WebSocket client against the WebSocket route of HttpServer over two of our stacks: the upgrade, text and a 10 KB binary message both ways,
+# a ping, and the close from each side. Each exchange prints its simulated time.
+vhal_test(TestWebSocketOverStack.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The same suite with 1 % of the frames lost in each direction.
+vhal_test(TestWebSocketOverStackLoss.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The MQTT broker and two clients over two of our stacks: a publish both ways at QoS 0, 1 and 2, a keep-alive window, and a disconnect. Each
+# exchange prints its simulated time.
+vhal_test(TestMqttOverStack.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The same suite with 1 % of the frames lost in each direction.
+vhal_test(TestMqttOverStackLoss.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+
 # The DNS codec: the query for example.com byte for byte, the name rules, a response with an A record, a CNAME chain with compression inside its
 # data, and the refusals of malicious compression (forward and self pointers, loops, the jump limit, pointers past the end, reserved labels and
 # names over 255 bytes), with the case-insensitive compare. The bytes are written out by hand in the test.
@@ -387,6 +458,17 @@ vhal_test(TestTapInterop.cpp
 # close from each side, half-close, reset, refuse and hold a zero window, with four connections at once, keep-alive and Nagle on and off, each
 # clean and the first three again through a FaultLink. Without VHAL_TAP it prints VHAL_SKIP: and is skipped.
 vhal_test(TestTapTcpInterop.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  RESOURCE_LOCK tap-device)
+
+# Our HttpServer against curl of the container over the same TAP device: a GET, a POST of 1 MB, ten requests over one connection and eight
+# curl processes at once. Our HttpClient reads 1 MB from python3 -m http.server. A program that is missing is skipped with VHAL_SKIP:. Without
+# VHAL_TAP the whole test is skipped.
+vhal_test(TestTapHttpInterop.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
