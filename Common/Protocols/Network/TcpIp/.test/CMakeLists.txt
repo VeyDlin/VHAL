@@ -586,8 +586,13 @@ vhal_test(TestTcpConnectionTable.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery")
 
-# The wiki snippet check of the TCP/IP page: every C++ block compiles as its own translation unit.
+# The wiki snippet checks of the TCP/IP pages: every C++ block of each page compiles as its own translation unit.
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Readme.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Codecs.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Tcp.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/SocketPorts.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Dns.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Dhcp.md)
 
 # The TCP connection of the interface over a simulated wire: the life of an active connection with its frames compared byte for byte, the
 # gratuitous ARP and the ARP request, the RST for a closed port, no reset to a broadcast or a group, UDP that sends while TCP waits for the same
