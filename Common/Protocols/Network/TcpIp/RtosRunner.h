@@ -1,40 +1,44 @@
 #pragma once
-// A runner that runs the stack in a thread of its own. It meets the contract of StackRunner.h, and it is the runner of the socket ports that
-// several threads use: each thread makes its own port, and the port's calls reach the stack through Call and Wait, one at a time.
+// A runner that runs the stack in a thread of its own. It meets the contract of StackRunner.h: the ports of several threads call Call and Wait,
+// one at a time, and the thread polls the stack.
 //
-// Who calls what. Call, Wait and WaitForActivity may be called from any thread except the runner's own. They must not be called from the work
-// function, from a handler of the stack (UDP, DHCP, ARP), or from a function given to Call or Wait: those run with the lock held, and a call of
-// the runner from them locks it a second time. FreeRTOS deadlocks on that, and the host port stops with a message. SetWork() and Start() are
-// called once, from one thread, before any other thread uses the runner. While the runner runs, the stack is used only through the runner,
-// except in the work function, which runs with the stack held. A link's service handler only signals the thread (see EthernetLink.h).
+// Who calls what. Call, Wait and WaitForActivity may be called from any thread but the runner's own, and not from the work function, a handler
+// of the stack, or a function given to Call or Wait: those run with the lock held, and a second lock of it deadlocks on FreeRTOS and stops on the
+// host. SetWork() and Start() are called once, from one thread, before the other threads use the runner. A link's service handler only signals
+// the thread, so it may run in an interrupt or inside a call of the stack.
 //
-// Life. Start() creates the thread. The thread runs as long as the program does: the OS layer has no way to end a thread, so there is no Stop(),
-// and the runner must outlive every thread that uses it. A port must not be destroyed while another thread waits in it.
+// Life. Start() creates the thread, which runs as long as the program does: the OS layer cannot end a thread, so there is no Stop(), and the
+// runner must outlive every thread that uses it.
 //
-// The pass. The thread holds the lock and polls the stack, runs the work function, and reads the stack's next deadline and whether a frame waits.
-// It stores the time at which it will wake, takes the mask of the claimed waiter bits, and releases the lock. Then it signals the waiters and
-// sleeps until the first of: a signal, the stack's next deadline, maximumSleepMs, and, when the link gives no service handler, pollIntervalMs.
-// A pass that found a frame waiting sleeps pollIntervalMs with the lock released before it polls again. No port promises the lock to a waiter that
-// an unlock woke, and an owner that unlocks and locks again at once would keep it. The sleep lets the waiters take the lock while it is free.
+// The pass. The thread holds the lock and polls the stack, runs the work function, and polls again while a frame still waits, at most four
+// rounds. It reads the next deadline and the bits of the waiters, releases the lock, and signals the waiters. If a frame still waits, the next pass
+// follows at once, unless a caller waits for the lock: then the thread waits for the caller's turn, which the caller gives after it has unlocked,
+// or for pollIntervalMs. Otherwise it sleeps until a kick, the next deadline, or the longest sleep: maximumSleepMs, cut to pollIntervalMs when
+// the link has no service handler. A pass counts for WaitForActivity when a kick or a due deadline caused it, or when it took a frame; the count
+// changes at the end of the pass, under the lock.
 //
-// Signals. A Call or a satisfied Wait with a timeout signals the thread when the stack's deadline is before the time at which the thread will wake,
-// so a retransmission that a call arms is not late. The link's service handler signals it when a frame or the link's own work waits. A signal that
-// comes before the thread waits stays pending. Other changes of the stack that a waiter asks about are seen at the thread's next pass.
+// Signals. The thread's own signal bits carry the kick, the turn and the start. A kick from an interrupt is one task notification sent from the
+// interrupt (FreeRTOS: xTaskNotifyFromISR), with no queue behind it: it costs the interrupt a few instructions, and it never waits. Start() creates
+// the thread, installs the service handler, and then sends the start bit, so no bit is sent before the thread's handle is set. The thread waits
+// with all its bits, so a bit that it does not wait for in that wait is not lost.
+//
+// Deadlines. A Call, and a Wait whose condition answers true, check the stack's next deadline: when it is before the time at which the thread
+// wakes, the thread is signalled. The check runs whatever the time-out of the Wait is, since the condition may have changed the stack.
 //
 // Waiters. Wait and WaitForActivity claim one bit of the waiters' event under the lock in which their condition was false, and free it under the
-// lock when they return. The thread signals every claimed bit after each pass, so a waiter whose condition turns true wakes, and a pass that comes
-// before the waiter waits is not missed. Each waiter has a bit of its own. With one shared bit, the first waiter to wake clears it, and a second
-// waiter that has asked but has not yet waited would sleep to its time-out. A bit left set by an earlier use costs one more question. A waiter
-// that finds no free bit asks again every pollIntervalMs. WaiterCount is the number of bits, from 1 to 24.
+// lock. The thread signals every claimed bit after each pass, so a waiter whose condition turns true wakes. Each waiter has its own bit: with one
+// shared bit, the first waiter to wake clears it, and a second that has asked but not yet waited sleeps to its time-out. A bit left set by an
+// earlier use costs one more question. A waiter that finds no free bit asks again every pollIntervalMs. WaiterCount is the number of bits (1 to 24).
 //
-// Clocks. The time-outs of Wait and WaitForActivity run on the stack's clock. The OS sleeps in ticks, and the two clocks may drift: a waiter
-// sleeps the rounded ticks of the time left, reads the stack's clock after each wake-up, and sleeps again when time is left. Every sleep and
-// wait is rounded up with OS::Rtos::WaitRoundedUp, so no wait is cut to nothing. A wait is at most LongestSleepMs, so a long time-out never wraps.
+// Clocks. Time-outs run on the stack's clock. The OS sleeps in ticks, and the two may drift: a waiter sleeps the rounded ticks of the time left,
+// reads the stack's clock after each wake-up, and sleeps again when time is left. Every sleep and wait is rounded with OS::Rtos::WaitRoundedUp,
+// so none is cut to nothing. A sleep or a wait is at most LongestSleepMs (30000 ms): that fits a 16-bit tick count at 1000 Hz, so a
+// deadline is never hidden by the cap.
 //
-// Wait does not poll the stack: it asks its condition, and the thread polls. Wait with a zero timeout asks once, under the lock, and it does not
-// wait and does not signal. WaitForActivity returns at once when the count it was given differs from the current count, which makes a server
-// loop safe: `server.Process(); seen = runner.WaitForActivity(seen, 100U);` misses nothing that happens between the two calls.
+// WaitForActivity returns the count at once when it differs from the count it was given, so a server loop
+// `server.Process(); seen = runner.WaitForActivity(seen, 100U);` misses nothing that happens between the two calls.
 #include <Utilities/DataTypes.h>
+#include <OS/CriticalSection.h>
 #include <OS/Event.h>
 #include <OS/Mutex.h>
 #include <OS/Rtos.h>
@@ -42,16 +46,15 @@
 #include <Protocols/Network/EthernetLink.h>
 #include <Protocols/Network/TcpIp/StackRunner.h>
 #include <Utilities/Callback/Function.h>
-#include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
 #include <chrono>
 #include <cstddef>
 
 
-// The settings of the thread. pollIntervalMs is the sleep of a pass that found a frame waiting, of a link without a service handler, and of a
-// waiter that finds no free bit. maximumSleepMs is the longest sleep of a pass, for what has no deadline of its own, such as the DHCP and DNS
-// timers. Both must be above zero, and both are cut to LongestSleepMs.
+// The settings of the thread. pollIntervalMs is the sleep of a waiter that finds no free bit, of a pass without a service handler, and of a wait for
+// a caller's turn. maximumSleepMs is the longest sleep of a pass, for what has no deadline of its own, such as the DHCP and DNS timers. Both must
+// be above zero, and both are cut to LongestSleepMs.
 struct RtosRunnerSettings {
 	uint32 pollIntervalMs = 2U;
 	uint32 maximumSleepMs = 100U;
@@ -70,9 +73,13 @@ public:
 
 
 private:
-	static constexpr OS::tEventBits KickBit = 1U;
+	static constexpr OS::tTaskEventMask KickBit = 1U;
+	static constexpr OS::tTaskEventMask TurnBit = 2U;
+	static constexpr OS::tTaskEventMask StartBit = 4U;
+	static constexpr OS::tTaskEventMask AllBits = KickBit | TurnBit | StartBit;
 	static constexpr OS::tEventBits NoBit = 0U;
-	static constexpr uint32 LongestSleepMs = 1000U;
+	static constexpr uint32 LongestSleepMs = 30000U;
+	static constexpr uint32 MaximumRounds = 4U;
 
 
 	// The thread of the runner. Its Execute runs the loop of the owner.
@@ -92,17 +99,17 @@ private:
 	};
 
 
-	// Holds the lock for the scope of one call of the stack. At the end it signals the thread if a deadline is now earlier.
+	// Holds the lock for one call of the stack. At the end it checks the deadline, then gives up the lock.
 	class Hold {
 	public:
 		explicit Hold(RtosRunner& given) : owner(given) {
-			owner.lock.Lock(OS::Mutex::waitForEver);
+			owner.LockForCaller();
 		}
 
 
 		~Hold() {
 			owner.CheckDeadline();
-			owner.lock.UnLock();
+			owner.UnlockForCaller();
 		}
 
 
@@ -117,8 +124,6 @@ private:
 
 	InterfaceType& stack;
 	OS::Mutex lock;
-	// The thread's own wake-up: a Call with an earlier deadline, and the link's service handler.
-	OS::Event kicks{ std::chrono::milliseconds(LongestSleepMs), KickBit };
 	// The waiters' bits. The thread signals the claimed ones after each pass.
 	OS::Event waiterEvent{ std::chrono::milliseconds(LongestSleepMs), OS::Event::defaultMask };
 	Worker worker{ *this };
@@ -130,6 +135,9 @@ private:
 	OS::tEventBits claimedBits = NoBit;
 	uint32 wakeAt = 0U;
 	uint32 activityCount = 0U;
+	// Guarded by the critical section.
+	uint32 callersWaiting = 0U;
+	bool turnWanted = false;
 
 
 public:
@@ -147,8 +155,8 @@ public:
 	}
 
 
-	// Installs the service handler of the link and starts the thread. ok; busy when the runner runs already; invalidParameter for a zero
-	// pollIntervalMs or maximumSleepMs.
+	// Creates the thread, installs the service handler of the link, and lets the thread run. ok; busy when the runner runs already;
+	// invalidParameter for a zero pollIntervalMs or maximumSleepMs.
 	ResultStatus Start(const RtosRunnerSettings& given = {}) {
 		if (started) {
 			return ResultStatus::busy;
@@ -159,9 +167,10 @@ public:
 		}
 
 		settings = given;
-		serviced = stack.SetServiceHandler(EthernetLink::ServiceDelegate::Bind<RtosRunner, &RtosRunner::Kick>(this)) == ResultStatus::ok;
 		started = true;
 		OS::Rtos::CreateThread(worker, settings.priority, settings.name);
+		serviced = stack.SetServiceHandler(EthernetLink::ServiceDelegate::Bind<RtosRunner, &RtosRunner::Kick>(this)) == ResultStatus::ok;
+		worker.Signal(StartBit);
 		return ResultStatus::ok;
 	}
 
@@ -175,7 +184,7 @@ public:
 
 
 	// Asks condition with the stack held until it answers true or timeoutMs has passed on the stack's clock, and returns its last answer. A zero
-	// timeout asks once. The thread polls the stack while the wait lasts.
+	// timeout asks once. The wait does not poll the stack: the thread does.
 	template <typename Condition>
 	bool Wait(uint32 timeoutMs, Condition condition) {
 		return Await(timeoutMs, [this, &condition]() -> bool {
@@ -184,40 +193,88 @@ public:
 	}
 
 
-	// Returns the count of activity: the passes that a signal or a due deadline caused. It returns at once when the count differs from seen, and
-	// otherwise when it differs, or when timeoutMs has passed.
+	// Returns the count of activity, which changes at the end of a pass that a kick or a due deadline caused, or that took a frame. It returns at
+	// once when the count differs from seen, and otherwise when it differs, or when timeoutMs has passed.
 	uint32 WaitForActivity(uint32 seen, uint32 timeoutMs) {
 		static_cast<void>(Await(timeoutMs, [this, seen]() -> bool {
 			return activityCount != seen;
 		}));
 
-		lock.Lock(OS::Mutex::waitForEver);
+		LockForCaller();
 		uint32 count = activityCount;
-		lock.UnLock();
+		UnlockForCaller();
 		return count;
 	}
 
 
 private:
-	// The service handler of the link. It only signals the thread, so it may run in an interrupt or inside a call of the stack.
 	void Kick() {
-		kicks.Signal(KickBit);
+		worker.Signal(KickBit);
 	}
 
 
-	// The thread's loop: a pass, then a sleep, for the life of the program.
+	void LockForCaller() {
+		{
+			OS::CriticalSection critical;
+			callersWaiting++;
+		}
+
+		lock.Lock(OS::Mutex::waitForEver);
+		{
+			OS::CriticalSection critical;
+			callersWaiting--;
+		}
+	}
+
+
+	// Gives up the lock, then gives the thread its turn when the thread waits for it.
+	void UnlockForCaller() {
+		lock.UnLock();
+		bool give = false;
+		{
+			OS::CriticalSection critical;
+			give = turnWanted;
+			turnWanted = false;
+		}
+
+		if (give) {
+			worker.Signal(TurnBit);
+		}
+	}
+
+
+	// The thread's loop: a pass, then the wait for the next one, for the life of the program.
 	void Loop() {
+		WaitForStart();
+		bool caused = false;
 		for (;;) {
 			lock.Lock(OS::Mutex::waitForEver);
-			stack.Poll();
-			if (work) {
-				work();
-			}
+			bool tookFrame = stack.HasFrame();
+			uint32 rounds = 0U;
+			do {
+				stack.Poll();
+				if (work) {
+					work();
+				}
+
+				rounds++;
+			} while (stack.HasFrame() && rounds < MaximumRounds);
 
 			bool more = stack.HasFrame();
 			uint32 passStart = stack.Now();
 			uint32 next = stack.MillisecondsToDeadline();
-			uint32 sleepMs = SleepFor(next, more);
+			if (caused || tookFrame) {
+				activityCount++;
+			}
+
+			bool turn = false;
+			{
+				OS::CriticalSection critical;
+				turn = more && callersWaiting > 0U;
+				turnWanted = turn;
+			}
+
+			uint32 sleepMs = (more && !turn) ? 0U : SleepFor(next);
 			wakeAt = passStart + sleepMs;
 			OS::tEventBits waiters = claimedBits;
 			lock.UnLock();
@@ -226,22 +283,53 @@ private:
 				waiterEvent.Signal(waiters);
 			}
 
-			if (more) {
-				OS::Rtos::Sleep(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(Shorter(settings.pollIntervalMs, LongestSleepMs))));
+			if (turn) {
+				caused = WaitForTurn();
+			} else if (more) {
+				caused = false;
 			} else {
-				WaitForWake(passStart, sleepMs, next);
+				caused = WaitForWake(passStart, sleepMs, next);
+			}
+
+#ifdef VHAL_RTOS_RUNNER_WINDOW_HOOK
+			VHAL_RTOS_RUNNER_WINDOW_HOOK();
+#endif
+		}
+	}
+
+
+	// Waits for the start bit. The other bits that come before it are sent again, so that none is lost.
+	void WaitForStart() {
+		for (;;) {
+			OS::tTaskEventMask bits = worker.WaitForSignal(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(LongestSleepMs)), AllBits);
+			if ((bits & StartBit) != 0U) {
+				OS::tTaskEventMask others = bits & ~StartBit;
+				if (others != 0U) {
+					worker.Signal(others);
+				}
+
+				return;
 			}
 		}
 	}
 
 
-	// The sleep of a pass: the longest that the pass may sleep, cut to the next deadline and, when no service handler wakes the thread, to the
-	// poll interval. A sleep is never zero, so a deadline that is due at once still lets the thread sleep for a tick.
-	uint32 SleepFor(uint32 next, bool more) const {
-		if (more) {
-			return Shorter(settings.pollIntervalMs, LongestSleepMs);
+	// Waits for the caller's turn, for pollIntervalMs at most. True when a kick came in the wait.
+	bool WaitForTurn() {
+		OS::tTaskEventMask bits = worker.WaitForSignal(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(Shorter(settings.pollIntervalMs, LongestSleepMs))),
+			AllBits);
+		{
+			OS::CriticalSection critical;
+			turnWanted = false;
 		}
 
+		return (bits & KickBit) != 0U;
+	}
+
+
+	// The sleep of a pass: the longest that it may sleep, cut to the next deadline and, when no service handler wakes the thread, to the poll
+	// interval. A sleep is never zero, so a deadline that is due at once still lets the thread sleep for a tick.
+	uint32 SleepFor(uint32 next) const {
 		uint32 sleepMs = Shorter(settings.maximumSleepMs, LongestSleepMs);
 		if (!serviced) {
 			sleepMs = Shorter(sleepMs, settings.pollIntervalMs);
@@ -255,26 +343,23 @@ private:
 	}
 
 
-	// Sleeps until a signal, or until sleepMs has passed on the stack's clock since passStart. An activity is counted for a signal and for a
-	// deadline that is due.
-	void WaitForWake(uint32 passStart, uint32 sleepMs, uint32 next) {
+	// Sleeps until a kick, or until sleepMs has passed on the stack's clock since passStart. True when a kick came, or when the deadline is due.
+	bool WaitForWake(uint32 passStart, uint32 sleepMs, uint32 next) {
 		uint32 left = sleepMs;
 		for (;;) {
-			OS::tEventBits bits = kicks.WaitFor(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(left)), KickBit, OS::EventMode::waitAnyBits);
+			OS::tTaskEventMask bits = worker.WaitForSignal(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(left)), AllBits);
 			bool kicked = (bits & KickBit) != 0U;
 
 			lock.Lock(OS::Mutex::waitForEver);
 			uint32 now = stack.Now();
-			if (kicked || Ticks::Elapsed(now, passStart, sleepMs)) {
-				if (kicked || (next != Ticks::NoDeadline && Ticks::Elapsed(now, passStart, next))) {
-					activityCount++;
-				}
+			bool reached = Ticks::Elapsed(now, passStart, sleepMs);
+			bool due = next != Ticks::NoDeadline && Ticks::Elapsed(now, passStart, next);
+			lock.UnLock();
 
-				lock.UnLock();
-				return;
+			if (kicked || reached) {
+				return kicked || due;
 			}
 
-			lock.UnLock();
 			left = sleepMs - (now - passStart);
 		}
 	}
@@ -284,23 +369,23 @@ private:
 	// waiter claims its bit in the lock in which the answer was false, and frees it in the lock of the return.
 	template <typename Predicate>
 	bool Await(uint32 timeoutMs, Predicate predicate) {
-		lock.Lock(OS::Mutex::waitForEver);
+		LockForCaller();
 		uint32 start = stack.Now();
-		lock.UnLock();
+		UnlockForCaller();
 
 		OS::tEventBits bit = NoBit;
 		for (;;) {
-			lock.Lock(OS::Mutex::waitForEver);
+			LockForCaller();
 			uint32 now = stack.Now();
 			bool answer = predicate();
 			bool timeUp = timeoutMs == 0U || Ticks::Elapsed(now, start, timeoutMs);
-			if (answer || timeUp) {
-				if (answer && timeoutMs > 0U) {
-					CheckDeadline();
-				}
+			if (answer) {
+				CheckDeadline();
+			}
 
+			if (answer || timeUp) {
 				claimedBits &= ~bit;
-				lock.UnLock();
+				UnlockForCaller();
 				return answer;
 			}
 
@@ -309,7 +394,7 @@ private:
 				claimedBits |= bit;
 			}
 
-			lock.UnLock();
+			UnlockForCaller();
 			if (bit == NoBit) {
 				OS::Rtos::Sleep(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(Shorter(settings.pollIntervalMs, LongestSleepMs))));
 				continue;
@@ -334,9 +419,12 @@ private:
 	}
 
 
-	// Signals the thread when the stack's next deadline is before the time at which the thread will wake. Called with the lock held, after a
-	// call of the stack.
+	// Signals the thread when the stack's next deadline is before the time at which it will wake. Called with the lock held.
 	void CheckDeadline() {
+		if (!started) {
+			return;
+		}
+
 		uint32 next = stack.MillisecondsToDeadline();
 		if (next == Ticks::NoDeadline) {
 			return;
@@ -344,7 +432,7 @@ private:
 
 		uint32 due = stack.Now() + next;
 		if (static_cast<int32>(due - wakeAt) < 0) {
-			kicks.Signal(KickBit);
+			worker.Signal(KickBit);
 		}
 	}
 
