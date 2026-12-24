@@ -127,10 +127,12 @@ static void SynWithIpv4OptionsAndPadding() {
 
 
 // The data of our segments for each MSS option of the peer: 0 (absent, so 536), 1 (a floor of 64, our departure from RFC 9293 section 3.7.1),
-// 536, 1460 and 9000 (taken as 1460, the send limit of a 1500-byte link: its MTU less 40). Our SYN announces 1460, and 2048 bytes are sent.
+// 536, 1460 and 9000 (taken as 1460, the send limit of a 1500-byte link: its MTU less 40). Our SYN announces 1460, and 2048 bytes are sent
+// through the default ring of 2048 bytes, whose half, 1024, is the largest segment we send (see TcpSegmentSizes). So the rows of 1460 and 9000
+// send 1024 bytes.
 static void SegmentSizesForEachPeerMss() {
 	const std::array<uint16, 5U> peerMss{ 0U, 1U, 536U, 1460U, 9000U };
-	const std::array<uint32, 5U> expected{ 536U, 64U, 536U, 1460U, 1460U };
+	const std::array<uint32, 5U> expected{ 536U, 64U, 536U, 1024U, 1024U };
 	std::array<uint8, 2048U> payload{};
 	for (std::size_t row = 0U; row < peerMss.size(); row++) {
 		simulatedNowMs = 1000U;
@@ -220,6 +222,71 @@ static void AnnouncedSizeIsTheSmallerOfTheLinkAndTheReceiveRing() {
 }
 
 
+// The builders of the send-ring test: rings of 536, 2919, 2920 and 4096 bytes. The ring of 2048 bytes is TcpInterfaceOne.
+static constexpr auto BuildRing536() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 536U, 536U);
+}
+
+
+static constexpr auto BuildRing2919() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 2919U, 2919U);
+}
+
+
+static constexpr auto BuildRing2920() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 2920U, 2920U);
+}
+
+
+static constexpr auto BuildRing4096() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 4096U, 4096U);
+}
+
+
+using TcpRing536Interface = TcpIp::Interface<&BuildRing536>;
+using TcpRing2919Interface = TcpIp::Interface<&BuildRing2919>;
+using TcpRing2920Interface = TcpIp::Interface<&BuildRing2920>;
+using TcpRing4096Interface = TcpIp::Interface<&BuildRing4096>;
+
+
+// The largest data length of our segments, for a send ring of the host's size and a peer that announces 1460 (so the peer's MSS is not the
+// limit). The payload is 4096 bytes; a ring takes what fits, and the largest segment is the one that the ring allows (RFC 9293 section 3.7.1).
+template <typename HostType>
+static void ExpectLargestSegmentOfTheRing(uint32 expected) {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	HostType host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 1460U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	std::size_t afterHandshake = link.SentCount();
+	std::array<uint8, 4096U> payload{};
+	VHAL_CHECK(host.SendTcp(socket, payload).IsOk());
+	uint32 largest = 0U;
+	for (std::size_t index = afterHandshake; index < link.SentCount(); index++) {
+		if (SentIsTcp(link, index) && DataLengthOf(link, index) > largest) {
+			largest = DataLengthOf(link, index);
+		}
+	}
+
+	VHAL_CHECK_EQ(largest, expected);
+}
+
+
+// RFC 9293 section 3.7.1 and our rule (TcpSegmentSizes): a segment is at most half the send ring, so two full segments fit into it, and at
+// most the link's MTU less 40. Rings of 536 give 268, of 2048 give 1024, of 2919 give 1459, of 2920 give 1460 (the link's limit), and 4096
+// gives 1460.
+static void LargestSegmentIsHalfTheSendRing() {
+	ExpectLargestSegmentOfTheRing<TcpRing536Interface>(268U);
+	ExpectLargestSegmentOfTheRing<TcpInterfaceOne>(1024U);
+	ExpectLargestSegmentOfTheRing<TcpRing2919Interface>(1459U);
+	ExpectLargestSegmentOfTheRing<TcpRing2920Interface>(1460U);
+	ExpectLargestSegmentOfTheRing<TcpRing4096Interface>(1460U);
+}
+
+
 // The broadcast MAC address, the destination of a frame that every host takes (IEEE 802.3).
 static constexpr MacAddress broadcastFrameMac{ { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } };
 
@@ -267,6 +334,7 @@ int main() {
 	SegmentSizesForEachPeerMss();
 	TransmitBufferOf590GivesSegmentsOf536();
 	AnnouncedSizeIsTheSmallerOfTheLinkAndTheReceiveRing();
+	LargestSegmentIsHalfTheSendRing();
 	BroadcastAndMulticastSegmentsGetNoAnswer();
 	TwoSegmentsToAClosedPortGetTwoResets();
 	return VhalCheck::Finish("TestInterfaceTcpFrames");

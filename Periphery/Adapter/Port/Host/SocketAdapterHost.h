@@ -271,7 +271,7 @@ private:
 		// The listener is non-blocking, and the accepted socket may inherit that mode, which would turn every Read() into a
 		// poll. The connection must block, as a client connection does.
 		SocketHostPlatform::SetBlocking(handle, true);
-		ApplySendTimeout();
+		SetIoTimeout(DefaultIoTimeoutMs);
 	}
 
 

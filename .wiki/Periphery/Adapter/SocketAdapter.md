@@ -39,6 +39,7 @@ struct Parameters {
 | `SetParameters(Parameters val)` | `ResultStatus` | Apply protocol, CA certificate and connect timeout. Closes the current connection | `ok`, or the status of the `beforePeripheryInitialization` hook on the ESP32 port |
 | `GetParameters()` | `const Parameters&` | Current parameters | None |
 | `SetIoTimeout(uint32 val)` | `void` | Limit for one `Read()` and one `Write()`, in milliseconds (default `10000`). Applied at once to an open connection, so it can change between reads. Before the first `Open()` the value is applied by `Open()`. `0` makes `Read()` non-blocking (see [I/O timeout 0](#io-timeout-0)) | None |
+| `GetIoTimeout()` | `uint32` | The I/O limit that `SetIoTimeout()` last set, in milliseconds. A new connection has `SocketAdapter::DefaultIoTimeoutMs` (`10000`), also a connection that a listener hands out again | None |
 | `SetTimeout(uint32 val)` | `void` | Sets `Parameters::connectTimeoutMs` and the I/O timeout to `val`. This is the single timeout of earlier versions: existing code keeps its behaviour. Use `SetIoTimeout()` to change only the I/O limit | None |
 | `Open(const char *host, uint16 port)` | `ResultStatus` | Connect to `host` and `port`. `host` is a name or a dotted IPv4 address. For `Udp`, it fixes the peer for `Write()` and `Read()`. Closes any open connection first | `noInit`, `invalidParameter`, `notFound`, `noConnection`, `timeout`, `notSupported`, `outOfMemory` |
 | `Close()` | `ResultStatus` | Close the connection. Safe to call when nothing is open | `ok` |

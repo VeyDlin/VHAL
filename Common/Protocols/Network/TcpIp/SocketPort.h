@@ -298,6 +298,7 @@ private:
 		handle = socket;
 		accepted = true;
 		peripheryState = PeripheryState::initialized;
+		ioTimeout = DefaultIoTimeoutMs;
 	}
 
 

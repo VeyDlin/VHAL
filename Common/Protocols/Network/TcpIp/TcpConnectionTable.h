@@ -585,14 +585,14 @@ private:
 	}
 
 
-	// Gives the two blocks of a free slot back, and rebinds its rings to empty spans. Attach clears the rings first, so no element is read after the
-	// block is gone, and the rings hold no pointer into a block afterwards.
+	// Gives the two blocks of a free slot back. The rings are bound to empty spans before that, so no pointer of the slot reaches a block that is the
+	// allocator's again.
 	void ReturnBlocks(std::size_t index) requires (FromAllocator) {
+		slots[index].connection.Attach(std::span<uint8>(), std::span<uint8>());
 		typename TcpPinnedBlocks<Connections>::Pair& pair = pinned.pairs[index];
 		pinned.allocator->ReleasePinned(pair.sendBlock);
 		pinned.allocator->ReleasePinned(pair.receiveBlock);
 		pair = typename TcpPinnedBlocks<Connections>::Pair{};
-		slots[index].connection.Attach(std::span<uint8>(), std::span<uint8>());
 	}
 
 

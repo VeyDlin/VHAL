@@ -63,8 +63,9 @@
 // - A connection's segment goes through SendIpv4InPlace. A segment whose next hop has no ARP entry, while a packet already waits for that
 //   hop, is not queued behind it: the connection's output ends there, and the segment is asked for again on the next call. A refused
 //   segment is not Sent, so it is asked for again too, except an RST, which closes its connection even when the link refuses it.
-// - The sizes: the segment announces the smaller of the link's MTU less 40 and the receive ring, and sends segments of at most the smaller of
-//   the MTU less 40 and the transmit buffer less 54. A link or buffer too small for 64-byte segments makes ConnectTcp refuse with messageTooLong.
+// - The sizes: the segment announces the smaller of the link's MTU less 40 and the receive ring, and sends segments of at most
+//   the smallest of the MTU less 40, the transmit buffer less 54 and half the send ring, so that two full segments fit into the ring (see
+//   TcpSegmentSizes). A link, buffer or ring too small for 64-byte segments makes ConnectTcp refuse with messageTooLong.
 // - An ICMP Destination Unreachable that quotes one of our segments acts on its connection (HandleTcpIcmp): the sequence number must be in
 //   flight, codes 0, 1 and 5 are soft errors (networkIsUnreachable), codes 2 and 3 refuse the opening (connectionRefused) and are soft errors
 //   otherwise, and code 4 lowers the segment size to the next-hop MTU less 40 (RFC 1191). A next-hop MTU below 68, and every other code, is ignored.
@@ -613,12 +614,12 @@ public:
 			port = tcp.ChooseLocalPort(address, to);
 		}
 
-		// The rings of this connection: the socket's sizes, or the builder's where the socket gives 0. The segments are sized from the receive ring.
+		// The rings of this connection: the socket's sizes, or the builder's where the socket gives 0. The segments are sized from them.
 		uint32 sendBytes = socketSettings.sendBytes == 0U ? static_cast<uint32>(tcpSendBytes) : socketSettings.sendBytes;
 		uint32 receiveBytes = socketSettings.receiveBytes == 0U ? static_cast<uint32>(tcpReceiveBytes) : socketSettings.receiveBytes;
 		uint32 announced = 0U;
 		uint32 sending = 0U;
-		if (TcpSegmentSizes(announced, sending, receiveBytes) != ResultStatus::ok) {
+		if (TcpSegmentSizes(announced, sending, sendBytes, receiveBytes) != ResultStatus::ok) {
 			return ResultStatus::messageTooLong;
 		}
 
@@ -2013,15 +2014,20 @@ private:
 	}
 
 
-	// The sizes of a connection's segments (RFC 9293 section 3.7.1). receiveRingBytes is the receive ring of the connection: the builder's size, or the
-	// socket's. We announce the smaller of the link's MTU less the 40 bytes of the two headers and the receive ring: a frame is read in place in the
-	// link, so the transmit buffer does not limit what we receive. We send segments of at most the smaller of the MTU less 40 and the transmit buffer
-	// less 54, since the transmit buffer holds the segment's bytes. messageTooLong when either is below the smallest segment of a connection.
-	ResultStatus TcpSegmentSizes(uint32& announced, uint32& sending, uint32 receiveRingBytes) requires (tcpEnabled) {
+	// The sizes of a connection's segments (RFC 9293 section 3.7.1). sendRingBytes and receiveRingBytes are the rings of the connection: the builder's
+	// sizes, or the socket's. We announce the smaller of the link's MTU less the 40 bytes of the two headers and the receive ring: a frame is read in
+	// place in the link, so the transmit buffer does not limit what we receive. We send segments of at most the smallest of the MTU less 40, the
+	// transmit buffer less 54 (the transmit buffer holds the segment's bytes) and half of the send ring. The half lets two full segments fit into the
+	// ring. A peer that acknowledges every second segment then gets two full ones from us, so Nagle (RFC 9293 section 3.7.4) does not hold the second
+	// one until the first is acknowledged, which would wait for the peer's delayed ACK. messageTooLong when either size is below the smallest segment
+	// of a connection.
+	ResultStatus TcpSegmentSizes(uint32& announced, uint32& sending, uint32 sendRingBytes, uint32 receiveRingBytes) requires (tcpEnabled) {
 		uint32 linkSegment = link.GetMtu() > tcpHeaderBytes ? static_cast<uint32>(link.GetMtu()) - tcpHeaderBytes : 0U;
 		announced = linkSegment < receiveRingBytes ? linkSegment : receiveRingBytes;
 		uint32 sendable = static_cast<uint32>(transmitBufferSize - tcpFrameHeaderBytes);
-		sending = linkSegment < sendable ? linkSegment : sendable;
+		uint32 limit = linkSegment < sendable ? linkSegment : sendable;
+		uint32 halfRing = sendRingBytes / 2U;
+		sending = limit < halfRing ? limit : halfRing;
 		if (announced < TcpConnection::minimumSegmentBytes || sending < TcpConnection::minimumSegmentBytes) {
 			return ResultStatus::messageTooLong;
 		}
@@ -2074,7 +2080,7 @@ private:
 		uint32 receiveBytes = entry.settings.receiveBytes == 0U ? static_cast<uint32>(tcpReceiveBytes) : entry.settings.receiveBytes;
 		uint32 announced = 0U;
 		uint32 sending = 0U;
-		if (TcpSegmentSizes(announced, sending, receiveBytes) != ResultStatus::ok) {
+		if (TcpSegmentSizes(announced, sending, sendBytes, receiveBytes) != ResultStatus::ok) {
 			return true;
 		}
 

@@ -328,7 +328,7 @@ private:
 			lwip_fcntl(descriptor, F_SETFL, flags & ~O_NONBLOCK);
 		}
 
-		SetTimeouts(descriptor);
+		SetIoTimeout(DefaultIoTimeoutMs);
 	}
 
 
