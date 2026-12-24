@@ -620,6 +620,10 @@ void CheckExactFrame(World<build>& world, uint8 watched, const char* name) {
 	std::printf("exact %-40s value %u at %u\n", name, static_cast<unsigned>(wait), static_cast<unsigned>(deadlineNowMs));
 	VHAL_CHECK(wait != Ticks::NoDeadline);
 	VHAL_CHECK(wait >= 1U);
+	if (wait == Ticks::NoDeadline || wait == 0U) {
+		return;
+	}
+
 	std::size_t before = world.Link(watched).log.size();
 	for (uint32 step = 1U; step < wait; step++) {
 		deadlineNowMs++;
