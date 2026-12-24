@@ -74,6 +74,12 @@ constexpr auto BuildBigRings() {
 }
 
 
+// No TIME-WAIT table: a connection that ends in TIME-WAIT, or a released one in FIN-WAIT-2, keeps its own slot and its own timer.
+constexpr auto BuildNoTimeWait() {
+	return TcpIp::InterfaceBuilder().Clock<&DeadlineNowMs>().Random<&DeadlineRandom>().Tcp(4U).TcpListeners(1U).ArpPending(2U).TcpTimeWait(0U);
+}
+
+
 constexpr auto BuildBoth() {
 	return TcpIp::InterfaceBuilder()
 		.Clock<&DeadlineNowMs>()
@@ -108,6 +114,11 @@ public:
 
 
 	ResultStatus SendFrame(std::span<const uint8> frame) override {
+		// A link that is down transmits nothing, so its refused attempts do not count: the drop pattern is the same whether a stack retries them or not.
+		if (!IsLinkUp()) {
+			return ResultStatus::notReady;
+		}
+
 		attempts++;
 		std::vector<uint8> bytes(frame.begin(), frame.end());
 		if (corruptEvery != 0U && attempts % corruptEvery == 0U && bytes.size() > 60U) {
@@ -115,16 +126,33 @@ public:
 		}
 
 		if (dropEvery != 0U && attempts % dropEvery == 0U) {
-			log.push_back(Logged{ deadlineNowMs, bytes });
+			log.push_back(Logged{ deadlineNowMs, Masked(bytes) });
 			return ResultStatus::ok;
 		}
 
 		ResultStatus status = SimulatedLink::SendFrame(std::span<const uint8>(bytes));
 		if (status == ResultStatus::ok) {
-			log.push_back(Logged{ deadlineNowMs, bytes });
+			log.push_back(Logged{ deadlineNowMs, Masked(bytes) });
 		}
 
 		return status;
+	}
+
+
+	// The log keeps the frame as sent, with two fields masked: the identification of an IPv4 datagram and the header checksum that covers it. The
+	// identification is a counter that a send advances before it is known to be taken (WriteIpv4Header runs before TransmitFrame), so a send that
+	// the link refuses still moves it. A stack that is polled less often refuses fewer sends, and its next datagram carries another identification.
+	// Everything else of the frame is compared as it is.
+	static std::vector<uint8> Masked(const std::vector<uint8>& bytes) {
+		std::vector<uint8> copy = bytes;
+		if (copy.size() >= 26U && copy[12] == 0x08U && copy[13] == 0x00U) {
+			copy[18] = 0U;
+			copy[19] = 0U;
+			copy[24] = 0U;
+			copy[25] = 0U;
+		}
+
+		return copy;
 	}
 
 
@@ -304,6 +332,8 @@ struct Outcome {
 	std::size_t pollsTwo = 0U;
 	std::size_t zeroDeadlines = 0U;
 	std::size_t pollsAfterQuiet = 0U;
+	// Polls on a link that is up, where the deadline is 1 and no frame was sent, after a poll that also gave 1: the thread would spin.
+	std::size_t spins = 0U;
 };
 
 
@@ -322,6 +352,7 @@ Outcome Drive(const Script& script, const Mix& mix, bool everyMs, uint32 startMs
 
 	Outcome outcome;
 	std::array<bool, 2> hasDue{ false, false };
+	std::array<bool, 2> previousOne{ false, false };
 	std::array<uint32, 2> nextDue{ 0U, 0U };
 	std::size_t next = 0U;
 	uint32 offset = 0U;
@@ -341,7 +372,9 @@ Outcome Drive(const Script& script, const Mix& mix, bool everyMs, uint32 startMs
 				continue;
 			}
 
+			std::size_t sentBefore = world->Link(index).log.size();
 			world->Poll(index);
+			bool sent = world->Link(index).log.size() != sentBefore;
 			if (index == 0U) {
 				outcome.pollsOne++;
 			} else {
@@ -356,6 +389,12 @@ Outcome Drive(const Script& script, const Mix& mix, bool everyMs, uint32 startMs
 			if (wait == 0U) {
 				outcome.zeroDeadlines++;
 			}
+
+			if (wait == 1U && !sent && previousOne[index] && world->Link(index).IsLinkUp()) {
+				outcome.spins++;
+			}
+
+			previousOne[index] = wait == 1U;
 
 			hasDue[index] = wait != Ticks::NoDeadline;
 			nextDue[index] = now + wait;
@@ -402,9 +441,6 @@ struct NamedScript {
 	const char* name;
 	Script steps;
 	uint32 endMs;
-	// True when a link stays cut for a long time. Its stack retries refused output every millisecond (the 1 ms of a refused segment), so the
-	// poll bound does not apply to it.
-	bool cut = false;
 };
 
 
@@ -502,12 +538,12 @@ std::vector<NamedScript> Scripts() {
 		static char names[4][64] = {};
 		std::size_t which = at == 120U ? 0U : (at == 310U ? 1U : (at == 600U ? 2U : 3U));
 		std::snprintf(names[which], sizeof(names[which]), "peer vanishes at %u", static_cast<unsigned>(at));
-		scripts.push_back(NamedScript{ names[which], vanish, 90000U, true });
+		scripts.push_back(NamedScript{ names[which], vanish, 90000U });
 	}
 
 	Script handshake = OpenScript(0U);
 	Add(handshake, 0U, StepKind::linkDown, 0U, 0U);
-	scripts.push_back(NamedScript{ "handshake, the answer is lost", handshake, 90000U, true });
+	scripts.push_back(NamedScript{ "handshake, the answer is lost", handshake, 90000U });
 
 	Script noAnswer = OpenScript(0U);
 	Add(noAnswer, 0U, StepKind::linkDown, 1U, 0U);
@@ -542,7 +578,15 @@ std::vector<NamedScript> Scripts() {
 	Add(giveUp, 300U, StepKind::write, 0U, 100U);
 	Add(giveUp, 500U, StepKind::linkDown, 1U, 0U);
 	Add(giveUp, 1000U, StepKind::close, 0U, 0U);
-	scripts.push_back(NamedScript{ "released, the peer silent until give-up", giveUp, 130000U, true });
+	scripts.push_back(NamedScript{ "released, the peer silent until give-up", giveUp, 130000U });
+
+	// Output waits for a link that is down for 90 s, and the frames follow when it comes up: the thread wakes every 100 ms meanwhile.
+	Script linkDown = OpenScript(0U);
+	Add(linkDown, 300U, StepKind::write, 0U, 100U);
+	Add(linkDown, 500U, StepKind::linkDown, 0U, 0U);
+	Add(linkDown, 600U, StepKind::write, 0U, 1000U);
+	Add(linkDown, 90600U, StepKind::linkUp, 0U, 0U);
+	scripts.push_back(NamedScript{ "link down 90 s with text waiting", linkDown, 91000U });
 
 	Script noDelay = OpenScript(connectNoDelay);
 	AddTransfer(noDelay, 300U, 2000U);
@@ -571,18 +615,18 @@ std::array<Mix, 4> Mixes() {
 
 // The polls of the deadline run are bounded: no more than one poll per 50 ms and stack, and a constant. A thread that wakes every millisecond for
 // a refused link or an unanswered ARP exceeds it.
-void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const Outcome& every, const Outcome& deadline, uint32 endMs, bool cut) {
+void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const Outcome& every, const Outcome& deadline, uint32 endMs) {
 	std::printf("%-10s %-36s mix %u: polls every ms %zu / %zu, deadline %zu / %zu, frames %zu / %zu\n", builderName, name,
 		static_cast<unsigned>(mixIndex), every.pollsOne, every.pollsTwo, deadline.pollsOne, deadline.pollsTwo, every.framesOne.size(),
 		every.framesTwo.size());
+	std::fflush(stdout);
 	VHAL_CHECK(!every.framesOne.empty());
 	VHAL_CHECK(every.framesOne == deadline.framesOne);
 	VHAL_CHECK(every.framesTwo == deadline.framesTwo);
 	VHAL_CHECK(deadline.zeroDeadlines == 0U);
-	if (!cut) {
-		VHAL_CHECK(deadline.pollsOne <= endMs / 50U + 100U);
-		VHAL_CHECK(deadline.pollsTwo <= endMs / 50U + 100U);
-	}
+	VHAL_CHECK(deadline.pollsOne <= endMs / 50U + 100U);
+	VHAL_CHECK(deadline.pollsTwo <= endMs / 50U + 100U);
+	VHAL_CHECK(deadline.spins == 0U);
 }
 
 
@@ -598,7 +642,7 @@ void CheckProperty(const char* builderName) {
 
 			Outcome every = Drive<build>(named.steps, mixes[index], true, 0U, named.endMs, named.endMs);
 			Outcome deadline = Drive<build>(named.steps, mixes[index], false, 0U, named.endMs, named.endMs);
-			CheckSame(builderName, named.name, index, every, deadline, named.endMs, named.cut);
+			CheckSame(builderName, named.name, index, every, deadline, named.endMs);
 		}
 	}
 }
@@ -645,6 +689,63 @@ void CheckExactFrame(World<build>& world, uint8 watched, const char* name) {
 	world.Poll(0U);
 	world.Poll(1U);
 	VHAL_CHECK(world.Link(watched).log.size() > before);
+	VHAL_CHECK(world.Stack(watched).MillisecondsToDeadline() != 0U);
+}
+
+
+// The clock moves to target one millisecond at a time, and both stacks are polled at each one.
+template <auto build>
+void StepTo(World<build>& world, uint32 target) {
+	while (deadlineNowMs != target) {
+		deadlineNowMs++;
+		world.Poll(0U);
+		world.Poll(1U);
+	}
+}
+
+
+template <auto build>
+uint32 ValueOf(World<build>& world, uint8 index) {
+	return world.Stack(index).MillisecondsToDeadline();
+}
+
+
+// The error of the connection that the stack one holds (the stored error, ok while it lives).
+template <auto build>
+ResultStatus ErrorOf(World<build>& world) {
+	Result<TcpIp::TcpStatus> status = world.one.StatusOf(world.sockets[0]);
+	VHAL_CHECK(!status.IsErr());
+	return status.IsErr() ? ResultStatus::notExist : status.Value().error;
+}
+
+
+// Makes the ARP entry of the peer known: one connection is opened and aborted, so that the next SYN goes out at once.
+template <auto build>
+void LearnArp(World<build>& world) {
+	Establish(world, 0U);
+	VHAL_CHECK_EQ(world.one.AbortTcp(world.sockets[0]), ResultStatus::ok);
+	VHAL_CHECK_EQ(world.two.AbortTcp(world.sockets[1]), ResultStatus::ok);
+	StepTo(world, deadlineNowMs + 100U);
+}
+
+
+// A timer that ends a connection with no frame: its deadline is the lifetime once it starts, it is 1 ms at the millisecond before the end,
+// and nothing is due after the end.
+template <auto build>
+void CheckExpiry(World<build>& world, uint8 index, uint32 lifetimeMs) {
+	uint32 started = deadlineNowMs;
+	while (ValueOf(world, index) != lifetimeMs && deadlineNowMs - started < 5000U) {
+		deadlineNowMs++;
+		world.Poll(0U);
+		world.Poll(1U);
+	}
+
+	VHAL_CHECK_EQ(ValueOf(world, index), lifetimeMs);
+	uint32 begin = deadlineNowMs;
+	StepTo(world, begin + lifetimeMs - 1U);
+	VHAL_CHECK_EQ(ValueOf(world, index), 1U);
+	StepTo(world, begin + lifetimeMs);
+	VHAL_CHECK_EQ(ValueOf(world, index), Ticks::NoDeadline);
 }
 
 
@@ -688,6 +789,172 @@ void CheckIdleCostsNothing() {
 }
 
 
+template <auto build>
+void CheckDelayedAck(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	Establish(*world, 0U);
+	std::vector<uint8> data(100U, 0x3CU);
+	VHAL_CHECK(!world->one.SendTcp(world->sockets[0], std::span<const uint8>(data)).IsErr());
+	world->Poll(0U);
+	world->Poll(1U);
+	CheckExactFrame(*world, 1U, "delayed ACK of the peer");
+}
+
+
+template <auto build>
+void CheckZeroWindowProbe(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	Establish(*world, 0U);
+	std::vector<uint8> full(2048U, 0x11U);
+	VHAL_CHECK(!world->one.SendTcp(world->sockets[0], std::span<const uint8>(full)).IsErr());
+	StepTo(*world, deadlineNowMs + 50U);
+	std::vector<uint8> more(100U, 0x22U);
+	VHAL_CHECK(!world->one.SendTcp(world->sockets[0], std::span<const uint8>(more)).IsErr());
+	CheckExactFrame(*world, 0U, "zero-window probe");
+}
+
+
+template <auto build>
+void CheckSynRetransmission(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	LearnArp(*world);
+	world->linkTwo.SetUp(false);
+	world->Connect(0U);
+	CheckExactFrame(*world, 0U, "SYN retransmission");
+}
+
+
+template <auto build>
+void CheckSynAckRetransmission(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	LearnArp(*world);
+	world->Connect(0U);
+	world->linkOne.SetUp(false);
+	world->Poll(1U);
+	CheckExactFrame(*world, 1U, "SYN,ACK retransmission");
+}
+
+
+template <auto build>
+void CheckConnectTimeout(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	LearnArp(*world);
+	world->linkTwo.SetUp(false);
+	uint32 opened = deadlineNowMs;
+	world->Connect(0U);
+	StepTo(*world, opened + 29999U);
+	VHAL_CHECK(ErrorOf(*world) == ResultStatus::ok);
+	StepTo(*world, opened + 30000U);
+	VHAL_CHECK(ErrorOf(*world) == ResultStatus::connectionTimedOut);
+}
+
+
+template <auto build>
+void CheckGiveUp(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	Establish(*world, 0U);
+	world->linkTwo.SetUp(false);
+	uint32 sent = deadlineNowMs;
+	std::vector<uint8> data(100U, 0x44U);
+	VHAL_CHECK(!world->one.SendTcp(world->sockets[0], std::span<const uint8>(data)).IsErr());
+	StepTo(*world, sent + 99999U);
+	VHAL_CHECK(ErrorOf(*world) == ResultStatus::ok);
+	StepTo(*world, sent + 100000U);
+	VHAL_CHECK(ErrorOf(*world) == ResultStatus::connectionTimedOut);
+}
+
+
+// Keep-alive with the peer silent: the first probe, then one every 10 s, and the give-up at the first probe's time plus the give-up time.
+template <auto build>
+void CheckKeepAliveSilentPeer(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	Establish(*world, connectKeepAlive);
+	world->linkTwo.SetUp(false);
+	CheckExactFrame(*world, 0U, "keep-alive, first probe");
+	uint32 firstSent = deadlineNowMs;
+	CheckExactFrame(*world, 0U, "keep-alive, interval");
+	StepTo(*world, firstSent + 99999U);
+	VHAL_CHECK(ErrorOf(*world) == ResultStatus::ok);
+	StepTo(*world, firstSent + 100000U);
+	VHAL_CHECK(ErrorOf(*world) == ResultStatus::connectionTimedOut);
+}
+
+
+template <auto build>
+void CheckTimeWaitExpiry(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	Establish(*world, 0U);
+	VHAL_CHECK_EQ(world->one.CloseTcp(world->sockets[0]), ResultStatus::ok);
+	StepTo(*world, deadlineNowMs + 50U);
+	VHAL_CHECK_EQ(world->two.CloseTcp(world->sockets[1]), ResultStatus::ok);
+	CheckExpiry(*world, 0U, 60000U);
+}
+
+
+template <auto build>
+void CheckFinWait2Expiry(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	Establish(*world, 0U);
+	VHAL_CHECK_EQ(world->one.CloseTcp(world->sockets[0]), ResultStatus::ok);
+	CheckExpiry(*world, 0U, 60000U);
+}
+
+
+// The half-open connection of a listener, with a handshake time-out of 5 s: its SYN,ACK goes unanswered, and the connection ends 5 s after it
+// was opened, with nothing due after that.
+template <auto build>
+void CheckListenerHandshakeTimeout(uint32 startMs) {
+	deadlineNowMs = startMs;
+	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
+	LearnArp(*world);
+	VHAL_CHECK_EQ(world->two.CloseTcpListener(world->listener), ResultStatus::ok);
+	TcpIp::TcpListenerSettings settings;
+	settings.handshakeTimeoutMs = 5000U;
+	Result<TcpIp::TcpListener> opened = world->two.ListenTcp(listenPort, settings);
+	VHAL_CHECK(!opened.IsErr());
+	if (opened.IsErr()) {
+		return;
+	}
+
+	world->listener = opened.Value();
+	world->Connect(0U);
+	world->linkOne.SetUp(false);
+	while (ValueOf(*world, 1U) == Ticks::NoDeadline && deadlineNowMs - startMs < 5000U) {
+		deadlineNowMs++;
+		world->Poll(0U);
+		world->Poll(1U);
+	}
+
+	uint32 opening = deadlineNowMs;
+	StepTo(*world, opening + 4999U);
+	VHAL_CHECK(ValueOf(*world, 1U) != Ticks::NoDeadline);
+	StepTo(*world, opening + 5000U);
+	VHAL_CHECK_EQ(ValueOf(*world, 1U), Ticks::NoDeadline);
+}
+
+
+template <auto build>
+void CheckTimerAlone(uint32 startMs) {
+	CheckDelayedAck<build>(startMs);
+	CheckZeroWindowProbe<build>(startMs);
+	CheckSynRetransmission<build>(startMs);
+	CheckSynAckRetransmission<build>(startMs);
+	CheckConnectTimeout<build>(startMs);
+	CheckGiveUp<build>(startMs);
+	CheckKeepAliveSilentPeer<build>(startMs);
+	CheckListenerHandshakeTimeout<build>(startMs);
+}
+
+
 void CheckNoDeadlineWhenIdle() {
 	deadlineNowMs = 500U;
 	std::unique_ptr<World<&BuildPlain>> world = std::make_unique<World<&BuildPlain>>();
@@ -713,5 +980,11 @@ int main() {
 	CheckArpRetryExact<&BuildPlain>(0xFFFFFF00U);
 	CheckKeepAliveExact<&BuildPlain>(1000U);
 	CheckKeepAliveExact<&BuildPlain>(0xFFFFFF00U);
+	CheckTimerAlone<&BuildPlain>(1000U);
+	CheckTimerAlone<&BuildPlain>(0xFFFFFF00U);
+	CheckTimeWaitExpiry<&BuildNoTimeWait>(1000U);
+	CheckTimeWaitExpiry<&BuildNoTimeWait>(0xFFFFFF00U);
+	CheckFinWait2Expiry<&BuildNoTimeWait>(1000U);
+	CheckFinWait2Expiry<&BuildNoTimeWait>(0xFFFFFF00U);
 	return VhalCheck::Finish("TestInterfaceDeadline");
 }

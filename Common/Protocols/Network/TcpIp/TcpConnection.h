@@ -419,15 +419,16 @@ public:
 	// The milliseconds from now to the next deadline of this connection, as RunTimers and NextSegment would act on it, or Ticks::NoDeadline when
 	// nothing of the connection is due by a clock. The deadlines are the times at which a call changes the connection, and only those: a condition
 	// that a frame or a call of the application changes has no deadline, since the thread polls for those. A segment that NextSegment gives is
-	// due now, and the result is 0, unless held is true: then the segment waits for a reason outside the connection (the ARP reply of its next
-	// hop), and the connection's timers alone count. A result of 0 from a timer that has passed is the same as a due segment.
+	// due now, and the result is 0, unless outputHeld is true: then the segment waits for a reason outside the connection (the ARP reply of its next
+	// hop, or a link that is down), and the connection's timers alone count. A result of 0 from a timer that has passed is the same as a due segment.
 	// The times, in the order of RunTimers and NextSegment:
 	// - TIME-WAIT: start + 2 MSL (RunTimers). A released connection in FIN-WAIT-2: its start + 2 MSL.
 	// - SYN-SENT and SYN-RECEIVED: openedMs + connect timeout, and the retransmission time when it is armed (the handshake time-out).
 	// - Otherwise, when the retransmission timer is armed, or a released connection waits for its FIN: progressMs + give-up time.
 	// - The keep-alive: when none is outstanding and nothing is in flight, lastArrivalMs + keep-alive time; when one is outstanding, its first
 	//   time + give-up time, and while none is due, the time of the last one + the keep-alive interval.
-	// - The delayed ACK: delayedAckDueMs, when it is armed (AcknowledgmentOwed).
+	// - The delayed ACK: delayedAckDueMs, when it is armed and the output is not held (AcknowledgmentOwed). A held ACK is owed from its time, and it is
+	//   sent by the first poll that the hold lets through, so it has no time of its own while the hold lasts.
 	// - The retransmission timer: retransmitDueMs, when it is armed (the probe timer and the time-out, TimeOut).
 	// The idle restart of the window (RunIdle) has no time here. It changes the window only while text waits with nothing in flight, and the
 	// window is read only by a send or by an acknowledgment that acknowledges new data; both come after the timers of the same call, so a poll
@@ -435,9 +436,9 @@ public:
 	// The probe timer has no time of its own: ArmProbe starts it within the same call, so it is in the retransmission timer. Nagle and a full flight
 	// hold their text until an acknowledgment, and an acknowledgment is a frame; while the text waits the retransmission timer is armed, so these
 	// are counted with it. A closed window is probed by the same timer.
-	uint32 MillisecondsToDeadline(uint32 now, bool held) const {
+	uint32 MillisecondsToDeadline(uint32 now, bool outputHeld) const {
 		TcpOutgoing outgoing;
-		if (!held && NextSegment(now, outgoing)) {
+		if (!outputHeld && NextSegment(now, outgoing)) {
 			return 0U;
 		}
 
@@ -470,7 +471,7 @@ public:
 		}
 
 		next = Ticks::Sooner(next, KeepAliveDeadline(now));
-		if (delayedAckArmed) {
+		if (delayedAckArmed && !outputHeld) {
 			next = Ticks::Sooner(next, Ticks::UntilReached(now, delayedAckDueMs));
 		}
 
