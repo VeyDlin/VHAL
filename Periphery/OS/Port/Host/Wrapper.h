@@ -15,23 +15,24 @@
 using namespace std::chrono_literals;
 
 
-// The OS layer on the C++ standard library, for threads on a PC. The host tests run the stack in threads of its own with it, under the
-// thread sanitizer. It is not a target port: nothing here stops an interrupt, and a program that uses it has no real interrupts.
+// The OS layer on the C++ standard library, for threads on a PC. It lets host tests run threads at the same time, under the thread
+// sanitizer. It is not a target port: nothing here stops an interrupt, and a program that uses it has no real interrupts.
 //
 // What a caller keeps:
 // - Threads are detached. A thread object must outlive the thread, and the thread never ends before the program does. A test program
-//   therefore ends with std::_Exit (or VhalCheck::ExitNow), after it has printed its report: a return from main would destroy the thread
-//   objects while the threads still use them.
+//   therefore ends with std::_Exit after it has printed its report: a return from main would destroy the thread objects while the threads
+//   still use them.
 // - Priorities and stack sizes are ignored. A thread that is started runs at once, on the operating system's scheduler.
 // - Ticks are milliseconds by default. VHAL_RTOS_HOST_TICK_HZ sets the tick rate. It must divide 1000, so that a tick is a whole number of
 //   milliseconds. The clock is std::chrono::steady_clock, and a tick count is 32 bits wide, so it wraps. A time-out is cut to whole ticks
 //   as the generic classes cut it, so a wait of 2 ms is no wait at 100 ticks per second.
 // - A mutex is not recursive, as on FreeRTOS. A second lock by its owner with no time-out is a deadlock: the port prints a message and
-//   aborts. A lock with a time-out returns false after the time-out, as no other thread can release the mutex while its owner waits. An
-//   unlock by a thread that does not own the mutex prints a message and aborts.
+//   aborts. A lock by the owner with a time-out returns false at the time-out, since nothing can release the mutex while its owner waits.
+//   An unlock by a thread that does not own the mutex prints a message and aborts.
 // - A wait, a lock, a sleep, a suspend of a thread and an unlock of a mutex abort with a message when they are called in an interrupt.
-//   The signal, the event signal and the mail box put and get do not wait, so they are allowed there, as they are on the other ports.
-//   RunAsInterrupt runs a function as an interrupt does, for the host tests.
+//   A lock aborts there even with no time-out, where the FreeRTOS port takes the mutex without waiting. The signal, the event signal and
+//   the mail box put and get do not wait, so they are allowed in an interrupt, as on the other ports. RunAsInterrupt runs a function as an
+//   interrupt does, for the host tests.
 // - Events have the semantics of the FreeRTOS and Zephyr ports. A signal wakes every waiter whose condition holds after the bits are set,
 //   and the bits that those waiters wait for are cleared, also when an earlier waiter cleared them. A waiter returns the bits that were
 //   set when it woke, and a time-out returns the bits that are set at that moment. The generic Event masks the result.

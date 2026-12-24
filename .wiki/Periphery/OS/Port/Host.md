@@ -18,7 +18,7 @@ The host port runs VHAL's threads, mutexes, events, mailboxes and timers on `std
 
 The tick rate defaults to 1000 ticks per second. Define `VHAL_RTOS_HOST_TICK_HZ` before the include of the OS layer to set another rate. It must divide 1000, so that a tick is a whole number of milliseconds.
 
-The port needs `-pthread` on GCC and Clang. A program with threads links the threads library.
+The port uses `std::thread`, so a program on GCC links with `-pthread`.
 
 ## Types
 
@@ -55,7 +55,7 @@ A timeout given in milliseconds is converted to ticks by the generic code, which
 ## Threads
 
 - A thread is detached when it is created, and it never ends before the program does. The OS layer has no way to end a thread. A thread object must outlive its thread.
-- A test program with threads ends with `std::_Exit` after its report. A return from `main` would destroy the thread objects while the threads still use them. `VhalCheck::ExitNow` in the host tests does this.
+- A program with threads ends with `std::_Exit` after its report. A return from `main` would destroy the thread objects while the threads still use them.
 - A thread that VHAL did not create, such as `main`, has a signal store of its own, so its `WaitForSignal` works.
 - `Suspend` suspends only the calling thread. A `Resume` that comes before the `Suspend` releases it at once. FreeRTOS would lose that resume, because a resume of a task that is not suspended does nothing. A timer's `Start` can reach its thread before the thread suspends, so the host port keeps the resume.
 - `Rtos::Start` does nothing, and `IsSchedulerRun` returns true. `HandleSysTickInterrupt` does nothing: the host clock is the operating system's.
