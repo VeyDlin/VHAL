@@ -10,6 +10,7 @@
 #include <Utilities/DataTypes.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <mutex>
 #include <span>
@@ -38,6 +39,8 @@ private:
 	std::size_t queueCount = 0U;
 	LinkStateDelegate stateHandler{};
 	ServiceDelegate serviceHandler{};
+	std::array<int64, 16> sentLog{};
+	std::size_t sentCount = 0U;
 
 
 public:
@@ -138,6 +141,20 @@ public:
 	}
 
 
+	// The frames that this end has sent, and the time at which each left the link, in microseconds of the steady clock: the wire's time, for the
+	// tests of the timers. The first 16 frames are kept.
+	std::size_t SentCount() const {
+		std::lock_guard<std::mutex> lock(guard);
+		return sentCount;
+	}
+
+
+	int64 SentAtUs(std::size_t index) const {
+		std::lock_guard<std::mutex> lock(guard);
+		return index < sentLog.size() ? sentLog[index] : 0;
+	}
+
+
 	ResultStatus SendFrame(std::span<const uint8> frame) override {
 		{
 			std::lock_guard<std::mutex> lock(guard);
@@ -145,6 +162,11 @@ public:
 				return ResultStatus::notReady;
 			}
 
+			if (sentCount < sentLog.size()) {
+				sentLog[sentCount] = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			}
+
+			sentCount++;
 			if (dropsLeft > 0U) {
 				dropsLeft--;
 				return ResultStatus::ok;

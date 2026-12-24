@@ -2,7 +2,6 @@
 #include <Protocols/Network/TcpIp/RtosRunner.h>
 #include <Protocols/Network/TcpIp/SocketPort.h>
 #include <Utilities/Callback/Function.h>
-#include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <array>
@@ -305,6 +304,133 @@ void RetransmissionArmedInAPassWakesTheThread() {
 }
 
 
+// Opens a connection from the client's stack to a listener of the server's stack, through the stacks' calls, and waits until it is established.
+// Nothing is accepted: the handshake completes in the listener's backlog.
+TcpIp::TcpSocket OpenThroughListener(RunnerPair<>& pair, uint16 port) {
+	Result<TcpIp::TcpListener> listener = pair.serverRunner.Call([port](ServerStack& stack) -> Result<TcpIp::TcpListener> {
+		return stack.ListenTcp(port, TcpIp::TcpListenerSettings{});
+	});
+	VHAL_CHECK(listener.IsOk());
+
+	TcpIp::TcpSocketSettings settings;
+	settings.noDelay = true;
+	settings.connectTimeoutMs = 5000U;
+	Result<TcpIp::TcpSocket> connected = pair.clientRunner.Call([port, settings](ClientStack& stack) -> Result<TcpIp::TcpSocket> {
+		return stack.ConnectTcp(Endpoint{ addressServer, port }, settings);
+	});
+	VHAL_CHECK(connected.IsOk());
+	TcpIp::TcpSocket socket = connected.IsOk() ? connected.Value() : TcpIp::TcpSocket{};
+	bool established = pair.clientRunner.Wait(5000U, [socket](ClientStack& stack) -> bool {
+		Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
+		return status.IsOk() && status.Value().state == TcpIp::TcpState::established;
+	});
+	VHAL_CHECK(established);
+	return socket;
+}
+
+
+// The server's link swallows what it gets and sends nothing, so the client's data is never acknowledged.
+void SetServerSilent(RunnerPair<>& pair) {
+	pair.serverRunner.Call([&pair](ServerStack& stack) {
+		static_cast<void>(stack);
+		pair.serverLink.SetUp(false);
+	});
+}
+
+
+// Checks, at the wire, that the first frame after the write is followed by its retransmission one initial time-out later (1000 ms), which is
+// 1 s to 1.5 s. The runner's longest sleep is 20 s, and nothing touches the runner after the write, so only the call that arms the timer, or the
+// pass that sends the frame, can wake the thread in time.
+void CheckRetransmissionAtItsTimeOut(RunnerPair<>& pair, std::size_t base) {
+	std::size_t sent = pair.clientLink.SentCount();
+	std::printf("frames sent after the write: %zu\n", sent - base);
+	VHAL_CHECK(sent >= base + 2U);
+	if (sent >= base + 2U) {
+		int64 gapMs = (pair.clientLink.SentAtUs(base + 1U) - pair.clientLink.SentAtUs(base)) / 1000;
+		std::printf("the retransmission came %lld ms after the frame\n", static_cast<long long>(gapMs));
+		VHAL_CHECK(gapMs >= 900);
+		VHAL_CHECK(gapMs <= 1500);
+	}
+}
+
+
+// A write by Call on an established connection whose peer is silent. Nothing else touches the runner, so the retransmission is due only through
+// the signal that the call sends when it arms the timer.
+void RetransmissionAfterASilentPeerIsOnTime() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 20000U;
+	pair->Start(settings);
+	TcpIp::TcpSocket socket = OpenThroughListener(*pair, 7100U);
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	SetServerSilent(*pair);
+
+	std::size_t base = pair->clientLink.SentCount();
+	uint8 byte = 5U;
+	std::span<const uint8> bytes(&byte, 1U);
+	Result<uint32> written = pair->clientRunner.Call([socket, bytes](ClientStack& stack) -> Result<uint32> {
+		return stack.SendTcp(socket, bytes);
+	});
+	VHAL_CHECK(written.IsOk());
+	std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+	CheckRetransmissionAtItsTimeOut(*pair, base);
+}
+
+
+// The same write by a zero-timeout Wait whose condition sends: the condition may change the stack, so the Wait checks the deadline after its
+// question, although its time-out is 0.
+void RetransmissionAfterAZeroWaitIsOnTime() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 20000U;
+	pair->Start(settings);
+	TcpIp::TcpSocket socket = OpenThroughListener(*pair, 7101U);
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	SetServerSilent(*pair);
+
+	std::size_t base = pair->clientLink.SentCount();
+	uint8 byte = 6U;
+	std::span<const uint8> bytes(&byte, 1U);
+	bool written = pair->clientRunner.Wait(0U, [socket, bytes](ClientStack& stack) -> bool {
+		return stack.SendTcp(socket, bytes).IsOk();
+	});
+	VHAL_CHECK(written);
+	std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+	CheckRetransmissionAtItsTimeOut(*pair, base);
+}
+
+
+// The write is queued while the client's link is down. The first frame goes out in the pass that the link's coming up wakes, and that pass arms the
+// retransmission: the runner's thread must cut its sleep to that deadline, since nothing but the pass itself is due.
+void RetransmissionArmedByAPassIsOnTime() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 20000U;
+	pair->Start(settings);
+	TcpIp::TcpSocket socket = OpenThroughListener(*pair, 7102U);
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	SetServerSilent(*pair);
+
+	pair->clientRunner.Call([pair](ClientStack& stack) {
+		static_cast<void>(stack);
+		pair->clientLink.SetUp(false);
+	});
+	std::size_t base = pair->clientLink.SentCount();
+	uint8 byte = 7U;
+	std::span<const uint8> bytes(&byte, 1U);
+	Result<uint32> written = pair->clientRunner.Call([socket, bytes](ClientStack& stack) -> Result<uint32> {
+		return stack.SendTcp(socket, bytes);
+	});
+	VHAL_CHECK(written.IsOk());
+	pair->clientRunner.Call([pair](ClientStack& stack) {
+		static_cast<void>(stack);
+		pair->clientLink.SetUp(true);
+	});
+	std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+	CheckRetransmissionAtItsTimeOut(*pair, base);
+}
+
+
 int main() {
 	IdleRunnerMakesFewPasses();
 	FloodMakesPassesThenTheThreadSleeps();
@@ -313,6 +439,9 @@ int main() {
 	LinkWithoutServiceHandlerIsPolled();
 	RetransmissionWakesTheThreadAtItsDeadline();
 	RetransmissionArmedInAPassWakesTheThread();
+	RetransmissionAfterASilentPeerIsOnTime();
+	RetransmissionAfterAZeroWaitIsOnTime();
+	RetransmissionArmedByAPassIsOnTime();
 
 	VhalCheck::ExitNow("TestRtosRunnerSchedule");
 }
