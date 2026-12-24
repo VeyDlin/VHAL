@@ -402,6 +402,9 @@ struct NamedScript {
 	const char* name;
 	Script steps;
 	uint32 endMs;
+	// True when a link stays cut for a long time. Its stack retries refused output every millisecond (the 1 ms of a refused segment), so the
+	// poll bound does not apply to it.
+	bool cut = false;
 };
 
 
@@ -499,12 +502,12 @@ std::vector<NamedScript> Scripts() {
 		static char names[4][64] = {};
 		std::size_t which = at == 120U ? 0U : (at == 310U ? 1U : (at == 600U ? 2U : 3U));
 		std::snprintf(names[which], sizeof(names[which]), "peer vanishes at %u", static_cast<unsigned>(at));
-		scripts.push_back(NamedScript{ names[which], vanish, 90000U });
+		scripts.push_back(NamedScript{ names[which], vanish, 90000U, true });
 	}
 
 	Script handshake = OpenScript(0U);
 	Add(handshake, 0U, StepKind::linkDown, 0U, 0U);
-	scripts.push_back(NamedScript{ "handshake, the answer is lost", handshake, 90000U });
+	scripts.push_back(NamedScript{ "handshake, the answer is lost", handshake, 90000U, true });
 
 	Script noAnswer = OpenScript(0U);
 	Add(noAnswer, 0U, StepKind::linkDown, 1U, 0U);
@@ -539,7 +542,7 @@ std::vector<NamedScript> Scripts() {
 	Add(giveUp, 300U, StepKind::write, 0U, 100U);
 	Add(giveUp, 500U, StepKind::linkDown, 1U, 0U);
 	Add(giveUp, 1000U, StepKind::close, 0U, 0U);
-	scripts.push_back(NamedScript{ "released, the peer silent until give-up", giveUp, 130000U });
+	scripts.push_back(NamedScript{ "released, the peer silent until give-up", giveUp, 130000U, true });
 
 	Script noDelay = OpenScript(connectNoDelay);
 	AddTransfer(noDelay, 300U, 2000U);
@@ -566,7 +569,9 @@ std::array<Mix, 4> Mixes() {
 }
 
 
-void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const Outcome& every, const Outcome& deadline) {
+// The polls of the deadline run are bounded: no more than one poll per 50 ms and stack, and a constant. A thread that wakes every millisecond for
+// a refused link or an unanswered ARP exceeds it.
+void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const Outcome& every, const Outcome& deadline, uint32 endMs, bool cut) {
 	std::printf("%-10s %-36s mix %u: polls every ms %zu / %zu, deadline %zu / %zu, frames %zu / %zu\n", builderName, name,
 		static_cast<unsigned>(mixIndex), every.pollsOne, every.pollsTwo, deadline.pollsOne, deadline.pollsTwo, every.framesOne.size(),
 		every.framesTwo.size());
@@ -574,6 +579,10 @@ void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const
 	VHAL_CHECK(every.framesOne == deadline.framesOne);
 	VHAL_CHECK(every.framesTwo == deadline.framesTwo);
 	VHAL_CHECK(deadline.zeroDeadlines == 0U);
+	if (!cut) {
+		VHAL_CHECK(deadline.pollsOne <= endMs / 50U + 100U);
+		VHAL_CHECK(deadline.pollsTwo <= endMs / 50U + 100U);
+	}
 }
 
 
@@ -589,7 +598,7 @@ void CheckProperty(const char* builderName) {
 
 			Outcome every = Drive<build>(named.steps, mixes[index], true, 0U, named.endMs, named.endMs);
 			Outcome deadline = Drive<build>(named.steps, mixes[index], false, 0U, named.endMs, named.endMs);
-			CheckSame(builderName, named.name, index, every, deadline);
+			CheckSame(builderName, named.name, index, every, deadline, named.endMs, named.cut);
 		}
 	}
 }
