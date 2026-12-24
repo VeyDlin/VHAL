@@ -200,6 +200,23 @@ private:
 	static constexpr uint32 tcpMinimumRetransmitMs = settings.tcpMinimumRetransmitMs;
 	static constexpr uint32 tcpMaximumSegmentLifetimeMs = settings.tcpMaximumSegmentLifetimeMs;
 	static constexpr uint32 tcpGiveUpMs = settings.tcpGiveUpMs;
+
+	// The header bytes of a TCP segment in an IPv4 datagram without options, and with the Ethernet header in front of them.
+	static constexpr uint32 tcpHeaderBytes = static_cast<uint32>(Ipv4Packet::minimumHeaderSize + TcpSegment::minimumHeaderSize);
+	static constexpr uint32 tcpFrameHeaderBytes = static_cast<uint32>(EthernetFrame::headerSize) + tcpHeaderBytes;
+
+	// The smallest path MTU at which every host takes a segment of 536 bytes with its headers (RFC 9293 section 3.7.1): 576.
+	static constexpr uint32 tcpMinimumMtu = 536U + tcpHeaderBytes;
+
+	// The smallest datagram that every IPv4 host takes (RFC 791 section 3.2): a next-hop MTU below it is not a router's value.
+	static constexpr uint16 ipv4MinimumMtu = 68U;
+
+	// The bytes after the quoted IPv4 header that an ICMP error carries: the first 8 bytes of the quoted transport header (RFC 792).
+	static constexpr std::size_t icmpQuotedTransportBytes = 8U;
+
+	// The segments beyond the send ring's size that one call of SendSlotOutput may take: the control segments, RST, FIN, ACK and SYN. The bound
+	// makes the call end, even when the link refuses a segment in a way that makes no progress.
+	static constexpr std::size_t controlSegmentAllowance = 16U;
 	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction>, NoTcpConnectionTable>;
 	using TcpStatisticsType = std::conditional_t<tcpStatisticsBuilt, TcpStatistics, NoTcpStatistics>;
 
@@ -538,11 +555,11 @@ public:
 		// The two segment sizes differ. We announce the smaller of the link's MTU less the 40 bytes of the two headers and our receive ring: a frame
 		// is read in place in the link, so the transmit buffer does not limit what we receive. We send segments of at most the smaller of the MTU
 		// less 40 and the transmit buffer less 54, since the transmit buffer holds the segment's bytes (RFC 9293 section 3.7.1).
-		uint32 linkSegment = link.GetMtu() > 40U ? static_cast<uint32>(link.GetMtu()) - 40U : 0U;
+		uint32 linkSegment = link.GetMtu() > tcpHeaderBytes ? static_cast<uint32>(link.GetMtu()) - tcpHeaderBytes : 0U;
 		uint32 announced = linkSegment < tcpReceiveBytes ? linkSegment : static_cast<uint32>(tcpReceiveBytes);
-		uint32 sendable = static_cast<uint32>(transmitBufferSize - 54U);
+		uint32 sendable = static_cast<uint32>(transmitBufferSize - tcpFrameHeaderBytes);
 		uint32 sending = linkSegment < sendable ? linkSegment : sendable;
-		if (announced < 64U || sending < 64U) {
+		if (announced < TcpConnection::minimumSegmentBytes || sending < TcpConnection::minimumSegmentBytes) {
 			return ResultStatus::messageTooLong;
 		}
 
@@ -1660,7 +1677,7 @@ private:
 	void SendSlotOutput(std::size_t index, uint32 now) {
 		if constexpr (tcpEnabled) {
 			typename TcpTableType::Slot& slot = tcp.slots[index];
-			std::size_t limit = tcpSendBytes + 16U;
+			std::size_t limit = tcpSendBytes + controlSegmentAllowance;
 			for (std::size_t attempt = 0U; attempt < limit; ++attempt) {
 				TcpConnection::TcpOutgoing outgoing;
 				if (!slot.connection.NextSegment(now, outgoing)) {
@@ -1845,7 +1862,7 @@ private:
 			}
 
 			std::size_t quotedHeaderLength = static_cast<std::size_t>(quoted[0] & 0x0FU) * 4U;
-			if (quotedHeaderLength < Ipv4Packet::minimumHeaderSize || quoted.size() < quotedHeaderLength + 8U || quoted[9] != Ipv4Packet::protocolTcp) {
+			if (quotedHeaderLength < Ipv4Packet::minimumHeaderSize || quoted.size() < quotedHeaderLength + icmpQuotedTransportBytes || quoted[9] != Ipv4Packet::protocolTcp) {
 				return false;
 			}
 
@@ -1883,12 +1900,12 @@ private:
 				}
 			} else if (code == IcmpPacket::codeFragmentationNeeded) {
 				uint16 nextHopMtu = IcmpPacket::NextHopMtuOf(datagram.payload);
-				if (nextHopMtu < 68U) {
+				if (nextHopMtu < ipv4MinimumMtu) {
 					return false;
 				}
 
-				uint32 effectiveMtu = nextHopMtu < 576U ? 576U : static_cast<uint32>(nextHopMtu);
-				slot.connection.LowerSegmentSize(static_cast<uint16>(effectiveMtu - 40U));
+				uint32 effectiveMtu = nextHopMtu < tcpMinimumMtu ? tcpMinimumMtu : static_cast<uint32>(nextHopMtu);
+				slot.connection.LowerSegmentSize(static_cast<uint16>(effectiveMtu - tcpHeaderBytes));
 			} else {
 				return false;
 			}
