@@ -45,6 +45,7 @@ private:
 	std::array<Slot, logDepth> sentLog{};
 	std::size_t sentTotal = 0U;
 	LinkStateDelegate stateHandler{};
+	ServiceDelegate serviceHandler{};
 
 
 public:
@@ -59,7 +60,8 @@ public:
 	}
 
 
-	// Brings the link up or down. Going down loses the queued frames. Each change runs the state handler, if one is set.
+	// Brings the link up or down. Going down loses the queued frames. Each change runs the state handler, if one is set, and the service handler
+	// when the link comes up.
 	void SetUp(bool state) {
 		up = state;
 		if (!state) {
@@ -68,6 +70,10 @@ public:
 
 		if (stateHandler) {
 			stateHandler(state);
+		}
+
+		if (state && serviceHandler) {
+			serviceHandler();
 		}
 	}
 
@@ -88,6 +94,10 @@ public:
 		std::copy(frame.begin(), frame.end(), slot.bytes.begin());
 		slot.length = frame.size();
 		queueCount++;
+		if (serviceHandler) {
+			serviceHandler();
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -127,6 +137,13 @@ public:
 
 	ResultStatus SetLinkStateHandler(LinkStateDelegate handler) override {
 		stateHandler = handler;
+		return ResultStatus::ok;
+	}
+
+
+	// A frame that arrives calls the handler, in the sender's SendFrame(), as a link does.
+	ResultStatus SetServiceHandler(ServiceDelegate handler) override {
+		serviceHandler = handler;
 		return ResultStatus::ok;
 	}
 

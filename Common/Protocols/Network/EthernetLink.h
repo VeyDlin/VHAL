@@ -22,9 +22,16 @@
 // the link. The same rule holds for a link that reports from its interrupt: it may record events, change the state and call the
 // handler, and nothing else: it must not deliver frames, copy frames, or call the application in any other way.
 //
-// Context. SendFrame(), PeekFrame(), ReleaseFrame() and SetLinkStateHandler() run in thread context. The contract does not drive
-// the hardware: a link with a task of its own needs nothing from the application, and a link that polls (a PHY, a DMA ring) offers
-// its own Process() that the application calls from its loop. USB CDC-NCM is driven by UsbDevice::Process().
+// Service. A link with work for the thread that uses it (a received frame waits, the link has come up, or its own driver call has work)
+// calls the handler installed with SetServiceHandler(). The handler may run in any context, an interrupt included, and inside SendFrame(),
+// so it only signals a thread: it calls nothing of the link and nothing of the stack. It may run more often than needed, and one call may
+// stand for several events.
+// It never runs too seldom: when the thread has made its pass (the driver call, then taking every frame) and sleeps, the next event
+// calls it. Work that waits when the handler is installed is not announced, so the caller makes one pass after installing.
+//
+// Context. SendFrame(), PeekFrame(), ReleaseFrame(), SetLinkStateHandler() and SetServiceHandler() run in thread context. The contract
+// does not drive the hardware: a link with a task of its own needs nothing from the application, and a link that polls (a PHY, a DMA
+// ring) offers its own Process() that the application calls from its loop. USB CDC-NCM is driven by UsbDevice::Process().
 class EthernetLink {
 public:
 	static constexpr uint16 DefaultMtu = 1500;
@@ -34,6 +41,9 @@ public:
 
 	// Runs in the link's context, which may be an interrupt. See the class comment.
 	using LinkStateDelegate = Callback::Delegate<void(bool)>;
+
+	// Asks the link's thread for a pass. See the service paragraph of the class comment.
+	using ServiceDelegate = Callback::Delegate<void()>;
 
 
 	// The address the link sends from. A link that has none reports a zero address.
@@ -47,6 +57,12 @@ public:
 
 	// Installs the state handler. Call it before the link starts; a link that is already running may refuse with busy.
 	virtual ResultStatus SetLinkStateHandler(LinkStateDelegate handler) = 0;
+
+	// Installs the service handler, or removes it with an empty delegate. The rules are those of SetLinkStateHandler(). A link that does
+	// not have it answers notSupported, which is this base's answer, and the thread that uses the link polls it.
+	virtual ResultStatus SetServiceHandler(ServiceDelegate) {
+		return ResultStatus::notSupported;
+	}
 
 	// Copies one frame into the link. Thread context. ok; invalidParameter for a frame outside 14 to GetMtu() + 14 bytes;
 	// notReady while the link is down or not started; busy when the link has no room for the frame.
