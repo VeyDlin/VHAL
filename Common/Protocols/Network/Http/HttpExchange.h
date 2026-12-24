@@ -110,8 +110,6 @@ public:
 	}
 
 
-
-
 	HttpRequestMethod Method() const {
 		return head.method;
 	}
