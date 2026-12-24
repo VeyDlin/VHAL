@@ -10,6 +10,7 @@
 #include <Utilities/DataTypes.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <mutex>
 #include <span>
@@ -29,12 +30,14 @@ private:
 
 	MacAddress mac{};
 	bool withService = true;
+	std::atomic<bool> up{ true };
 	ThreadedLink *peer = nullptr;
 	std::mutex guard;
 	std::array<Slot, queueDepth> queue{};
 	std::size_t queueHead = 0U;
 	std::size_t queueCount = 0U;
 	std::size_t dropsLeft = 0U;
+	LinkStateDelegate stateHandler{};
 	ServiceDelegate serviceHandler{};
 
 
@@ -72,12 +75,26 @@ public:
 
 
 	bool IsLinkUp() const override {
-		return true;
+		return up.load();
+	}
+
+
+	// Brings the link up or down. It runs the state handler, and a link that comes up calls the service handler, so the runner's thread is woken.
+	// The caller holds the lock of the stack that uses this end.
+	void SetUp(bool state) {
+		up.store(state);
+		if (stateHandler) {
+			stateHandler(state);
+		}
+
+		if (state && serviceHandler) {
+			serviceHandler();
+		}
 	}
 
 
 	ResultStatus SetLinkStateHandler(LinkStateDelegate handler) override {
-		static_cast<void>(handler);
+		stateHandler = handler;
 		return ResultStatus::ok;
 	}
 
@@ -97,6 +114,10 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		if (!up.load()) {
+			return ResultStatus::notReady;
+		}
+
 		bool dropped = false;
 		{
 			std::lock_guard<std::mutex> hold(guard);
@@ -106,7 +127,7 @@ public:
 			}
 		}
 
-		if (dropped || peer == nullptr) {
+		if (dropped || peer == nullptr || !peer->up.load()) {
 			return ResultStatus::ok;
 		}
 

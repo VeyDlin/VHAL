@@ -141,6 +141,51 @@ void FloodMakesPassesThenTheThreadSleeps() {
 }
 
 
+// The client's link goes down with a byte waiting in the stack. Nothing in the stack is due by a clock while the link is down, so the runner's
+// thread makes about one pass in each maximumSleepMs of 100, not one in each millisecond. When the link comes up, its service handler wakes the
+// thread, and the byte is sent at once.
+void LinkDownHoldsThePassesAndLinkUpWakesThem() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	pair->clientRunner.SetWork(Callback::Function<void()>(&CountClientPass));
+	pair->Start();
+
+	ServerListener *listener = ListenOnServicePort(pair->serverRunner);
+	Connected connected = ConnectPair(*pair, *listener, ioTimeoutMs);
+	VHAL_CHECK(connected.server != nullptr);
+	if (connected.server == nullptr) {
+		return;
+	}
+
+	pair->clientRunner.Call([pair](ClientStack& stack) {
+		static_cast<void>(stack);
+		pair->clientLink.SetUp(false);
+	});
+
+	uint8 byte = 9U;
+	VHAL_CHECK_EQ(connected.client->WriteByteArray(&byte, 1U), ResultStatus::ok);
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
+	uint32 before = clientPasses.load();
+	std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+	uint32 downPasses = clientPasses.load() - before;
+	std::printf("passes in one second with the link down: %u\n", downPasses);
+	VHAL_CHECK(downPasses <= 15U);
+
+	pair->clientRunner.Call([pair](ClientStack& stack) {
+		static_cast<void>(stack);
+		pair->clientLink.SetUp(true);
+	});
+
+	uint8 received = 0U;
+	int64 upUs = MicrosecondsNow();
+	Result<uint32> read = connected.server->ReadByteArray(&received, 1U);
+	int64 waitedMs = (MicrosecondsNow() - upUs) / 1000;
+	std::printf("the byte after the link came up: %lld ms\n", static_cast<long long>(waitedMs));
+	VHAL_CHECK(read.IsOk());
+	VHAL_CHECK_EQ(received, byte);
+	VHAL_CHECK(waitedMs < 200);
+}
+
+
 // A link without a service handler is polled every pollIntervalMs, so the echo's answer still comes within 20 ms.
 void LinkWithoutServiceHandlerIsPolled() {
 	RunnerPair<> *pair = new RunnerPair<>(false, true);
@@ -193,6 +238,7 @@ void RetransmissionWakesTheThreadAtItsDeadline() {
 int main() {
 	IdleRunnerMakesFewPasses();
 	FloodMakesPassesThenTheThreadSleeps();
+	LinkDownHoldsThePassesAndLinkUpWakesThem();
 	LinkWithoutServiceHandlerIsPolled();
 	RetransmissionWakesTheThreadAtItsDeadline();
 
