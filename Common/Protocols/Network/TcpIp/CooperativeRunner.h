@@ -12,6 +12,7 @@ template <typename InterfaceType>
 class CooperativeRunner {
 public:
 	using StackType = InterfaceType;
+	// No thread of its own: a port that finds a shared resolver busy answers busy at once.
 	static constexpr bool HasOwnThread = false;
 
 

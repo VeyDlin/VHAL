@@ -201,7 +201,7 @@ Such a call locks the runner a second time. FreeRTOS deadlocks, and the host por
 
 - `SetParameters()` sets the connect timeout (`SocketAdapter::Parameters::connectTimeoutMs`, 10000 ms by default). The I/O timeout is `SocketAdapter::DefaultIoTimeoutMs`, 10000 ms, until `SetIoTimeout()` changes it.
 - `Open(host, port)` returns `noInit` after `Deinitialization()`, and `invalidParameter` for a connection that a listener accepted (see below), an empty host, a port of 0, and a connect timeout of 0 or above 2147483647. It closes the old connection first. It returns `notSupported` for `Udp` and `Tls`, and for a name without a resolver.
-- A resolver that is busy with another resolution gives `busy`, and a failed resolution gives `notFound`. One deadline, the connect timeout, covers the resolution and the connect: the connect gets what is left. The resolution is cancelled when the deadline passes, so the next name starts at once. The port cancels only a resolution that it started.
+- A resolver that is busy with another resolution gives `busy`, and a failed resolution gives `notFound`. With a runner that has a thread of its own (`HasOwnThread` is true) the port waits for the resolver until its own deadline, and then it starts its own name, or gives `timeout` when the resolver is still busy. One deadline, the connect timeout, covers the resolution and the connect: the connect gets what is left. The resolution is cancelled when the deadline passes, so the next name starts at once. The port cancels only a resolution that it started, also when its deadline passes while it waits for its turn.
 - `Open()` gives `timeout` when the deadline passes, `busy` when the stack has no free connection or no memory for one, and `noConnection` for any other refusal of the stack, and for a connection that is refused, reset or has no route. After every failure the connection is aborted and its slot is free.
 - `ReadByteArray()` returns `noInit` without an open connection, `invalidParameter` for a size of 0, and `timeout` within the I/O timeout. It returns `connectionClosed` after the peer's FIN once the bytes are taken, and `readError` for a failed connection. The bytes that came before a failure are delivered first.
 - `WriteByteArray()` puts every byte into the send ring or fails. It waits for room for one deadline: the I/O timeout, or the connect timeout when the I/O timeout is 0. The deadline does not start again when the ring took bytes. It returns `timeout` when the deadline passes, and `writeError` for a failed or closed connection.
@@ -209,6 +209,10 @@ Such a call locks the runner a second time. FreeRTOS deadlocks, and the host por
 - `GetPeer()`, `Resolve()` and `IsOpen()` are as the host port gives them.
 
 A connection that `SocketListenerPort` accepted is already open, and `Open()` refuses it.
+
+### Threads of a port
+
+One thread at a time makes the calls of a port. Two exceptions: `Close()` may come from another thread at any time, and a `ReadByteArray()` may run while another thread calls `WriteByteArray()` on the same port. A waiting read that another thread closes ends with `connectionClosed`, and a waiting write with `writeError`. Each call of a read or a write names the connection that it took at its start, and the stack refuses that handle once the connection is closed, so a call never uses the connection of the slot's next owner. `Open()`, `SetParameters()`, `SetIoTimeout()`, `Resolve()` and `Deinitialization()` are the owner's calls, and they do not run while another thread calls the port.
 
 ### Example: an HTTP Client
 
@@ -329,6 +333,8 @@ The client's loop calls `stack.Poll()` once in each pass, and `GetHello()` is ca
 
 A pooled port is free when its connection is closed. A connection that the application closes frees its pool slot.
 
+`Accept()` is called by one thread, the accepting thread, which also makes the other calls of the listener. The owner of an accepted connection may use it on its own thread, and it may call `Close()` from any thread. The slot is adopted by the next connection in one call of the runner, so the owner makes no call on a connection after its `Close()` returns.
+
 ### Example: an HTTP Server
 
 The example is a web server with one route, `GET /hello`, on port 80. It runs on an `EthernetLink`, which is the link of the board. The interface has four connections, two in the pool and two for the backlog. `Start()` sets the address and binds the listener. `Step()` is the loop: the interface takes the frames that waited, then the HTTP server accepts a connection into a free pool slot and steps every open one.
@@ -417,13 +423,14 @@ private:
 
 ## DatagramPort
 
-`DatagramPort<InterfaceType>` is the `DatagramAdapter` of one socket of an interface. Its `SetParameters()` opens the socket on `localPort`, with `broadcast` as the socket's `allowBroadcast`, and `Close()` closes it. The adapter is cooperative: it does not sleep, and it does not run in a second thread. `ReceiveFrom` polls the interface and then reads the socket, and it returns `timeout` when the I/O timeout is 0 and nothing is queued, or when the I/O timeout has passed on the interface's clock. `Poll()` of the interface must not run at the same time as the port's calls, so the application runs both from one task.
+`DatagramPort<RunnerType>` is the `DatagramAdapter` of one socket of an interface, built on a runner as `SocketPort` is: `DatagramPort<CooperativeRunner<InterfaceType>> port(runner)`. Its `SetParameters()` opens the socket on `localPort`, with `broadcast` as the socket's `allowBroadcast`, and `Close()` closes it. With `CooperativeRunner` the adapter is cooperative: it does not sleep, and it does not run in a second thread. `ReceiveFrom` polls the interface and then reads the socket, and it returns `timeout` when the I/O timeout is 0 and nothing is queued, or when the I/O timeout has passed on the interface's clock. `Poll()` of the interface must not run at the same time as the port's calls, so the application runs both from one task.
 
 Before `SetParameters()` the port returns `noInit`, and after `Close()` it returns `noConnection`. The adapter's `GetLocalPort()` and `JoinMulticast()` follow the same rule. `JoinMulticast()` on an interface without `MulticastGroups()` returns `notSupported`.
 
 ```cpp
 #include <Adapter/DatagramAdapter.h>
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/CooperativeRunner.h>
 #include <Protocols/Network/TcpIp/DatagramPort.h>
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Protocols/Network/TcpIp/InterfaceBuilder.h>
@@ -448,7 +455,8 @@ using PortExampleInterface = TcpIp::Interface<&BuildPortExample>;
 // The same exchange as UdpExchange, through the DatagramAdapter contract. The port is cooperative: the receive polls the interface itself, and
 // nothing sleeps.
 inline ResultStatus PortExchange(PortExampleInterface& stack) {
-	DatagramPort<PortExampleInterface> port(stack);
+	CooperativeRunner<PortExampleInterface> runner(stack);
+	DatagramPort<CooperativeRunner<PortExampleInterface>> port(runner);
 
 	DatagramAdapter::Parameters parameters;
 	parameters.localPort = 5000U;

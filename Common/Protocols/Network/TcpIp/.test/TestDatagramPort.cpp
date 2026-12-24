@@ -1,5 +1,6 @@
 #include "InterfaceTestSupport.h"
 #include <Adapter/DatagramAdapter.h>
+#include <Protocols/Network/TcpIp/CooperativeRunner.h>
 #include <Protocols/Network/TcpIp/DatagramPort.h>
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -67,8 +68,10 @@ static void ContractHoldsEndToEndBetweenTwoInterfaces() {
 	VHAL_CHECK_EQ(stackA.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 	VHAL_CHECK_EQ(stackB.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
 
-	DatagramPort<PortInterfaceType> portA(stackA);
-	DatagramPort<PortInterfaceType> portB(stackB);
+	CooperativeRunner<PortInterfaceType> runnerA(stackA);
+	CooperativeRunner<PortInterfaceType> runnerB(stackB);
+	DatagramPort<CooperativeRunner<PortInterfaceType>> portA(runnerA);
+	DatagramPort<CooperativeRunner<PortInterfaceType>> portB(runnerB);
 	VHAL_CHECK_EQ(portA.SetParameters(ParametersOf(5000U)), ResultStatus::ok);
 	VHAL_CHECK_EQ(portB.SetParameters(ParametersOf(9000U)), ResultStatus::ok);
 	VHAL_CHECK_EQ(portA.GetLocalPort().Value(), 5000U);
@@ -97,7 +100,8 @@ static void NonBlockingReceiveReturnsTimeoutAtOnce() {
 	SimulatedLink link(macA);
 	PortInterfaceType stack(link);
 	VHAL_CHECK_EQ(stack.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-	DatagramPort<PortInterfaceType> port(stack);
+	CooperativeRunner<PortInterfaceType> runner(stack);
+	DatagramPort<CooperativeRunner<PortInterfaceType>> port(runner);
 	VHAL_CHECK_EQ(port.SetParameters(ParametersOf(5000U)), ResultStatus::ok);
 	port.SetIoTimeout(0U);
 
@@ -113,7 +117,8 @@ static void ReceiveTimesOutOnTheInterfaceClock() {
 	SimulatedLink link(macA);
 	TickingInterfaceType stack(link);
 	VHAL_CHECK_EQ(stack.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-	DatagramPort<TickingInterfaceType> port(stack);
+	CooperativeRunner<TickingInterfaceType> runner(stack);
+	DatagramPort<CooperativeRunner<TickingInterfaceType>> port(runner);
 	VHAL_CHECK_EQ(port.SetParameters(ParametersOf(5000U)), ResultStatus::ok);
 	port.SetIoTimeout(50U);
 
@@ -131,7 +136,8 @@ static void StatusesFollowTheContractAroundCloseAndReopen() {
 	SimulatedLink link(macA);
 	PortInterfaceType stack(link);
 	VHAL_CHECK_EQ(stack.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-	DatagramPort<PortInterfaceType> port(stack);
+	CooperativeRunner<PortInterfaceType> runner(stack);
+	DatagramPort<CooperativeRunner<PortInterfaceType>> port(runner);
 	port.SetIoTimeout(0U);
 
 	std::array<uint8, 8> buffer{};
@@ -164,7 +170,8 @@ static void JoinIsNotSupportedWithoutMulticastGroups() {
 	SimulatedLink link(macA);
 	PortInterfaceType stack(link);
 	VHAL_CHECK_EQ(stack.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-	DatagramPort<PortInterfaceType> port(stack);
+	CooperativeRunner<PortInterfaceType> runner(stack);
+	DatagramPort<CooperativeRunner<PortInterfaceType>> port(runner);
 	VHAL_CHECK_EQ(port.SetParameters(ParametersOf(5000U)), ResultStatus::ok);
 	VHAL_CHECK_EQ(port.JoinMulticast(Ipv4Address(224, 0, 0, 251)), ResultStatus::notSupported);
 }

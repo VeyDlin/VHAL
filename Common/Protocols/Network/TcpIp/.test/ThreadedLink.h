@@ -1,16 +1,15 @@
 #pragma once
-// Two EthernetLink ends wired together for the threaded runner tests. Each end is used from its own thread. The receive queue of each end is
-// guarded by a mutex: SendFrame runs in the sender's thread and puts the frame in the other end's queue under that mutex. The service handler of
-// the receiving end runs after the mutex is released, and it only signals the receiver's runner. A queued frame keeps its bytes until
-// ReleaseFrame(): the sender never writes the slot at the head of the queue, only a free slot behind it.
+// Two EthernetLink ends wired together, for the tests whose stacks run in two threads. Each end guards its queue and its state with a mutex:
+// a frame that one end sends is put in the receive queue of the other end by the sender's thread, and the other end's thread takes it. The
+// mutex is never held while the service handler or the other end runs, so no two mutexes are held at once.
 //
 // DropNextSent(count) makes the next count frames that an end sends vanish on the wire, with SendFrame still returning ok. A link built with
-// withService false refuses SetServiceHandler() with notSupported, as a link without a service handler does.
+// withService false refuses SetServiceHandler() with notSupported, as a link without a service handler does. The clock of these tests is the
+// real one, so this file has no clock.
 #include <Protocols/Network/EthernetLink.h>
 #include <Utilities/DataTypes.h>
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <mutex>
 #include <span>
@@ -18,7 +17,7 @@
 
 class ThreadedLink : public EthernetLink {
 public:
-	static constexpr std::size_t queueDepth = 16U;
+	static constexpr std::size_t queueDepth = 16;
 
 
 private:
@@ -28,39 +27,82 @@ private:
 	};
 
 
+	mutable std::mutex guard;
 	MacAddress mac{};
+	bool up = true;
 	bool withService = true;
-	std::atomic<bool> up{ true };
-	ThreadedLink *peer = nullptr;
-	std::mutex guard;
+	std::size_t dropsLeft = 0U;
+	ThreadedLink* peer = nullptr;
 	std::array<Slot, queueDepth> queue{};
 	std::size_t queueHead = 0U;
 	std::size_t queueCount = 0U;
-	std::size_t dropsLeft = 0U;
 	LinkStateDelegate stateHandler{};
 	ServiceDelegate serviceHandler{};
 
 
 public:
-	ThreadedLink(MacAddress address, bool serviceGiven) : mac(address), withService(serviceGiven) {
+	explicit ThreadedLink(MacAddress address, bool serviceGiven = true) : mac(address), withService(serviceGiven) {
 	}
 
 
-	ThreadedLink(const ThreadedLink&) = delete;
-	ThreadedLink& operator=(const ThreadedLink&) = delete;
-
-
-	// Wires two ends together. Each one sends to the other. It is called before either end is used by a thread.
+	// Wires two ends together. Each one sends to the other. Call it before either end is used by a thread.
 	static void Connect(ThreadedLink& first, ThreadedLink& second) {
 		first.peer = &second;
 		second.peer = &first;
 	}
 
 
+	// Brings the link up or down. Going down loses the queued frames. The state handler runs, and a link that comes up calls the service handler.
+	void SetUp(bool state) {
+		{
+			std::lock_guard<std::mutex> lock(guard);
+			up = state;
+			if (!state) {
+				queueCount = 0U;
+			}
+		}
+
+		if (stateHandler) {
+			stateHandler(state);
+		}
+
+		if (state && serviceHandler) {
+			serviceHandler();
+		}
+	}
+
+
 	// Makes the next count frames that this end sends vanish on the wire.
 	void DropNextSent(std::size_t count) {
-		std::lock_guard<std::mutex> hold(guard);
+		std::lock_guard<std::mutex> lock(guard);
 		dropsLeft = count;
+	}
+
+
+	// Puts a frame in this end's receive queue, as if it came from the wire. A frame that arrives while the link is down is lost, and ok is
+	// returned, as the wire does. busy when the queue is full.
+	ResultStatus Inject(std::span<const uint8> frame) {
+		{
+			std::lock_guard<std::mutex> lock(guard);
+			if (!up) {
+				return ResultStatus::ok;
+			}
+
+			if (queueCount == queueDepth) {
+				return ResultStatus::busy;
+			}
+
+			Slot& slot = queue[(queueHead + queueCount) % queueDepth];
+			std::copy(frame.begin(), frame.end(), slot.bytes.begin());
+			slot.length = frame.size();
+			queueCount++;
+		}
+
+		if (serviceHandler) {
+			serviceHandler();
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -75,21 +117,8 @@ public:
 
 
 	bool IsLinkUp() const override {
-		return up.load();
-	}
-
-
-	// Brings the link up or down. It runs the state handler, and a link that comes up calls the service handler, so the runner's thread is woken.
-	// The caller holds the lock of the stack that uses this end.
-	void SetUp(bool state) {
-		up.store(state);
-		if (stateHandler) {
-			stateHandler(state);
-		}
-
-		if (state && serviceHandler) {
-			serviceHandler();
-		}
+		std::lock_guard<std::mutex> lock(guard);
+		return up;
 	}
 
 
@@ -110,33 +139,33 @@ public:
 
 
 	ResultStatus SendFrame(std::span<const uint8> frame) override {
+		{
+			std::lock_guard<std::mutex> lock(guard);
+			if (!up) {
+				return ResultStatus::notReady;
+			}
+
+			if (dropsLeft > 0U) {
+				dropsLeft--;
+				return ResultStatus::ok;
+			}
+		}
+
 		if (frame.size() < MinFrameSize || frame.size() > MaxFrameSize) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (!up.load()) {
-			return ResultStatus::notReady;
+		if (peer != nullptr) {
+			return peer->Inject(frame);
 		}
 
-		bool dropped = false;
-		{
-			std::lock_guard<std::mutex> hold(guard);
-			if (dropsLeft > 0U) {
-				dropsLeft--;
-				dropped = true;
-			}
-		}
-
-		if (dropped || peer == nullptr || !peer->up.load()) {
-			return ResultStatus::ok;
-		}
-
-		return peer->Inject(frame);
+		return ResultStatus::ok;
 	}
 
 
+	// The head of the receive queue. The span stays valid until ReleaseFrame, since Inject writes only behind the head.
 	std::span<const uint8> PeekFrame() override {
-		std::lock_guard<std::mutex> hold(guard);
+		std::lock_guard<std::mutex> lock(guard);
 		if (queueCount == 0U) {
 			return {};
 		}
@@ -147,7 +176,7 @@ public:
 
 
 	ResultStatus ReleaseFrame(std::span<const uint8> frame) override {
-		std::lock_guard<std::mutex> hold(guard);
+		std::lock_guard<std::mutex> lock(guard);
 		if (queueCount == 0U) {
 			return ResultStatus::notFound;
 		}
@@ -159,29 +188,6 @@ public:
 
 		queueHead = (queueHead + 1U) % queueDepth;
 		queueCount--;
-		return ResultStatus::ok;
-	}
-
-
-private:
-	// Queues a frame from the other end, then signals this end's runner. busy when the queue is full.
-	ResultStatus Inject(std::span<const uint8> frame) {
-		{
-			std::lock_guard<std::mutex> hold(guard);
-			if (queueCount == queueDepth) {
-				return ResultStatus::busy;
-			}
-
-			Slot& slot = queue[(queueHead + queueCount) % queueDepth];
-			std::copy(frame.begin(), frame.end(), slot.bytes.begin());
-			slot.length = frame.size();
-			queueCount++;
-		}
-
-		if (serviceHandler) {
-			serviceHandler();
-		}
-
 		return ResultStatus::ok;
 	}
 };

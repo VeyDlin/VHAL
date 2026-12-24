@@ -90,7 +90,10 @@ vhal_declared(Test*.cpp
   TestSocketPortRobustness.cpp
   TestTcpServerLiveness.cpp
   TestTcpServerLimits.cpp
-  TestTcpListenerCalls.cpp)
+  TestTcpListenerCalls.cpp
+  TestSocketPortHandOver.cpp
+  TestSocketPortDnsSharing.cpp
+  TestSocketPortThreads.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -965,3 +968,37 @@ vhal_test(TestTcpAllocators.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The hand-over of a pooled connection on one thread, with the lock checked by HoldCheckRunner: a slot that its user closes is taken by the next
+# connection, and the port object is the same; a read that waits ends with connectionClosed when the other thread closes and re-adopts the slot,
+# and it takes none of the new bytes; a write that waits ends with writeError when the other thread closes.
+vhal_test(TestSocketPortHandOver.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Two names resolved through one resolver on one thread: a runner with a thread of its own waits for the other resolution and then runs its own,
+# and it gives timeout at its deadline without cancelling the other one; a runner without one answers busy at once; a port cancels its own
+# resolution at its deadline.
+vhal_test(TestSocketPortDnsSharing.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+find_package(Threads REQUIRED)
+
+# The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 360 pooled
+# connections for three client threads, two names resolve through one DnsClient in two threads, one port is read and written by two threads
+# with 200 KB each way, and a Close from another thread ends a waiting read and a waiting write.
+vhal_test(TestSocketPortThreads.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  LIBS Threads::Threads)
