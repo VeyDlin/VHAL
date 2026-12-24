@@ -9,6 +9,13 @@ namespace TcpIp {
 
 
 struct TcpMemoryTestAccess {
+	// The TIME-WAIT entries of the stack, for a test that aims segments at them. Only a stack with TcpTimeWait() has them.
+	template <typename StackType>
+	static const auto& TimeWaitEntries(const StackType& stack) {
+		return stack.tcp.timeWait.entries;
+	}
+
+
 	// The number of busy slots, the slots that hold blocks, and the free slots that still hold blocks.
 	template <typename StackType>
 	static void Count(const StackType& stack, std::size_t& busy, std::size_t& holding, std::size_t& freeHolding) {
