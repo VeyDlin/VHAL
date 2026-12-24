@@ -23,6 +23,7 @@ vhal_declared(Test*.cpp
   TestUdpSocket.cpp
   TestDatagramPort.cpp
   TestCooperativeRunner.cpp
+  TestSocketPort.cpp
   TestDnsMessage.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
@@ -82,6 +83,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnectionTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/StackRunner.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/CooperativeRunner.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SocketPort.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -246,6 +248,15 @@ vhal_test(TestDatagramPort.cpp
 # The cooperative runner: Call gives the function the stack and returns its result, a zero-timeout Wait polls once and asks once, the
 # wait polls before it asks, it returns the last answer at the timeout, and its deadline holds across the wrap of the clock.
 vhal_test(TestCooperativeRunner.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+# The socket port over the stack, with a scripted peer on the link: the statuses of Open before any packet, a connection to an address and to a
+# name through the DNS client, the refusal, the silent peer and the deadlines (across the wrap of the clock too), Write with a ring smaller than
+# its data, a peer that does not read, a reset, Read's bytes before the FIN and before a reset, and Close with the ring still full.
+vhal_test(TestSocketPort.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
