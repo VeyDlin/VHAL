@@ -460,6 +460,13 @@ With `Udp(4)`, the interface holds four receive queues of 1536 bytes each, which
 | Cortex-M4 (`size/Size.cmake`) | RAM 9364 bytes, text 4914 bytes | RAM 9452 bytes, text 5270 bytes |
 | Cortex-M0+ (`size/Size.cmake`) | RAM 9364 bytes, text 5362 bytes | RAM 9452 bytes, text 5670 bytes |
 
+With `Tcp(1)`, the interface holds one connection with its two rings of 2048 bytes, which is most of the RAM:
+
+| Target | Interface with `Tcp(1)` | `Tcp(1)` with `Statistics()` |
+|--------|-------------------------|------------------------------|
+| Cortex-M4 (`size/Size.cmake`) | RAM 9084 bytes, text 13656 bytes | RAM 9180 bytes, text 14208 bytes |
+| Cortex-M0+ (`size/Size.cmake`) | RAM 9084 bytes, text 15372 bytes | RAM 9180 bytes, text 15956 bytes |
+
 ## UDP Sockets
 
 `Udp(sockets, receiveBytesPerSocket)` adds the sockets. Each socket has one receive queue of `receiveBytesPerSocket` bytes. A datagram takes its 8-byte record header plus its data, and a datagram that does not fit in the free bytes is dropped, so the queue holds as many datagrams as the bytes allow. The queue is a byte budget and not a fixed number of slots, so a small datagram does not take a whole slot.
@@ -640,7 +647,7 @@ A ring holds at most 65535 bytes, the largest window that the 16-bit field of th
 
 ### Memory
 
-The memory of a connection is its two rings and its state. Measured with `sizeof` of the slot, for the defaults, with the ARM GCC 15.2.1 compiler (`arm-none-eabi-g++ -std=c++23 -mthumb -mcpu=cortex-m4 -Os`), a slot is 4380 bytes. Of that, 2048 bytes are the send ring, 2048 bytes the receive ring, and 284 bytes the connection's state with the headers of the rings and the key of the slot. The table adds 24 bytes once, for the secret and the port counter. So the connections add `connections * (sendBytes + receiveBytes + 284) + 24` bytes to the RAM of the interface. A slot of 536 and 4096 bytes measures 4916 bytes, which is the same 284 bytes of overhead.
+The memory of a connection is its two rings and its state. Measured with `sizeof` of the slot, for the defaults, with the ARM GCC 15.2.1 compiler (`arm-none-eabi-g++ -std=c++23 -mthumb -mcpu=cortex-m4 -Os`), a slot is 4384 bytes. Of that, 2048 bytes are the send ring, 2048 bytes the receive ring, and 288 bytes the connection's state with the headers of the rings and the key of the slot. The table adds 24 bytes once, for the secret and the port counter. So the connections add `connections * (sendBytes + receiveBytes + 288) + 24` bytes to the RAM of the interface. A slot of 536 and 4096 bytes measures 4920 bytes, which is the same 288 bytes of overhead.
 
 ### Random Source
 
