@@ -65,6 +65,9 @@ struct InterfaceSettings {
 	// The time without progress after which a connection gives up, in milliseconds (RFC 1122 section 4.2.3.5). TcpGiveUpMs() sets it; 100000 by
 	// default.
 	uint32 tcpGiveUpMs = 100000U;
+
+	// The ranges of out-of-order text of each connection. TcpOutOfOrder() sets it; zero is off, and then the connections have none of that code.
+	std::size_t tcpOutOfOrderRanges = 0U;
 };
 
 
@@ -82,6 +85,9 @@ inline constexpr std::size_t MaximumTcpRingBytes = 65535U;
 
 // The connections of one interface: a handle keeps the index of its connection in a byte, so there are at most 32.
 inline constexpr std::size_t MaximumTcpConnections = 32U;
+
+// The out-of-order ranges of one connection (TcpOutOfOrder): at most 16, the largest count that TcpConnection.h accepts.
+inline constexpr std::size_t MaximumTcpOutOfOrderRanges = 16U;
 
 
 template <uint32 (*ClockFn)() = nullptr, bool StatisticsEnabled = false, uint32 (*RandomFn)() = nullptr>
@@ -230,6 +236,17 @@ public:
 	}
 
 
+	// The out-of-order text of each connection (RFC 9293 section 3.10.7.4 leaves it to the implementation): the bytes beyond RCV.NXT are kept in the
+	// receive ring, up to ranges separate runs of them. Default off. From 1 to 16 ranges, and it needs Tcp(), which Check() enforces.
+	constexpr InterfaceBuilder TcpOutOfOrder(std::size_t ranges = 4U) const {
+		Require<"TcpIp: TcpOutOfOrder() needs at least 1 range">(ranges >= 1U);
+		Require<"TcpIp: TcpOutOfOrder() takes at most 16 ranges">(ranges <= MaximumTcpOutOfOrderRanges);
+		InterfaceBuilder next = *this;
+		next.settings.tcpOutOfOrderRanges = ranges;
+		return next;
+	}
+
+
 	// The smallest retransmission time-out, in milliseconds (RFC 6298 section 2.4). Default 1000. From 200 to 60000.
 	constexpr InterfaceBuilder TcpMinimumRetransmitMs(uint32 milliseconds) const {
 		Require<"TcpIp: TcpMinimumRetransmitMs() needs at least 200 ms">(milliseconds >= 200U);
@@ -278,6 +295,8 @@ public:
 			settings.tcpConnections == 0U || RandomFn != nullptr);
 		Require<"TcpIp: Tcp() needs a transmit buffer of at least 590 bytes: 54 bytes of headers and the 536 bytes that every host must take">(
 			settings.tcpConnections == 0U || settings.transmitBufferSize >= MinimumTcpTransmitBufferSize);
+		Require<"TcpIp: TcpOutOfOrder() needs Tcp(): the ranges belong to the connections">(
+			settings.tcpOutOfOrderRanges == 0U || settings.tcpConnections > 0U);
 		return true;
 	}
 };

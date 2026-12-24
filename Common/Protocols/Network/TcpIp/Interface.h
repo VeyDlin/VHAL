@@ -200,6 +200,7 @@ private:
 	static constexpr uint32 tcpMinimumRetransmitMs = settings.tcpMinimumRetransmitMs;
 	static constexpr uint32 tcpMaximumSegmentLifetimeMs = settings.tcpMaximumSegmentLifetimeMs;
 	static constexpr uint32 tcpGiveUpMs = settings.tcpGiveUpMs;
+	static constexpr std::size_t tcpOutOfOrderRanges = settings.tcpOutOfOrderRanges;
 
 	// The header bytes of a TCP segment in an IPv4 datagram without options, and with the Ethernet header in front of them.
 	static constexpr uint32 tcpHeaderBytes = static_cast<uint32>(Ipv4Packet::minimumHeaderSize + TcpSegment::minimumHeaderSize);
@@ -217,7 +218,7 @@ private:
 	// The segments beyond the send ring's size that one call of SendSlotOutput may take: the control segments, RST, FIN, ACK and SYN. The bound
 	// makes the call end, even when the link refuses a segment in a way that makes no progress.
 	static constexpr std::size_t controlSegmentAllowance = 16U;
-	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction>, NoTcpConnectionTable>;
+	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges>, NoTcpConnectionTable>;
 	using TcpStatisticsType = std::conditional_t<tcpStatisticsBuilt, TcpStatistics, NoTcpStatistics>;
 
 

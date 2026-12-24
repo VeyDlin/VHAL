@@ -32,13 +32,39 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
+#include <array>
+#include <cstddef>
 #include <span>
 
 
 namespace TcpIp {
 
 
-class TcpConnection {
+// The out-of-order text of a connection with Capacity ranges: the ranges of sequence numbers [start, end) whose bytes are written ahead of RCV.NXT
+// in the receive ring, sorted, with none touching another, and the FIN beyond RCV.NXT once it is remembered. A range has its bytes at the
+// places that its sequence numbers give from RCV.NXT, which is the held end of the ring. Without ranges the state has no members.
+template <std::size_t Capacity>
+struct WrittenAhead {
+	struct Range {
+		uint32 start = 0U;
+		uint32 end = 0U;
+	};
+
+
+	std::array<Range, Capacity> ranges{};
+	std::size_t count = 0U;
+	bool finSeen = false;
+	uint32 finSequence = 0U;
+};
+
+
+template <>
+struct WrittenAhead<0U> {
+};
+
+
+// The types and the constants that every TcpConnection, with or without out-of-order text, shares.
+class TcpConnectionTypes {
 public:
 	// The smallest send segment size. A peer's MSS option below this is taken as this, and the interface refuses a connection whose link or buffer
 	// gives less. This departs from RFC 9293 section 3.7.1, which gives no floor, on purpose: a smaller size would let a peer make us send one
@@ -71,6 +97,14 @@ public:
 		bool probe = false;
 		bool keepAlive = false;
 	};
+};
+
+
+// The connection with OutOfOrderRanges ranges of text written ahead of RCV.NXT (TcpOutOfOrder in the builder). With 0 it is the connection of
+// the builder without that option, TcpConnection, and it has no member and no code for the ranges. See the comment of the class for the rest.
+template <std::size_t OutOfOrderRanges>
+class BasicTcpConnection : public TcpConnectionTypes {
+	static_assert(OutOfOrderRanges <= 16U, "TcpIp: a connection keeps at most 16 out-of-order ranges, the builder's limit");
 
 
 private:
@@ -134,6 +168,9 @@ private:
 	uint32 unackedBytes = 0U;
 	bool gapSeen = false;
 	bool peerFinTaken = false;
+
+	// The out-of-order text (TcpOutOfOrder): the ranges written ahead of RCV.NXT and the FIN beyond it. Empty without the option.
+	[[no_unique_address]] WrittenAhead<OutOfOrderRanges> writtenAhead{};
 
 	// The retransmission timer. While probing is set, the timer is the probe timer: its expiry is not a loss and does not back off the
 	// retransmission time-out. probeIntervalMs is the wait to the next probe, which starts at the time-out and doubles up to the largest
@@ -1608,6 +1645,10 @@ private:
 		return reset;
 	}
 };
+
+
+// The connection of a builder without TcpOutOfOrder.
+using TcpConnection = BasicTcpConnection<0U>;
 
 
 }
