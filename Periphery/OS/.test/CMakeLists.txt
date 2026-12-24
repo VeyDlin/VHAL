@@ -1,7 +1,6 @@
-# Host tests of the OS layer on the C++ standard library (VHAL_RTOS_HOST). The threads are real, so the tests also run with the thread sanitizer
-# (test.cmd --sanitize, and .design/scripts/sanitize-thread.sh in the container). config holds the VHALConfig.h of these tests, and support
-# the clock and the timing checks. The tick rate of 100 is a program of its own. The death checks are programs that must stop with their
-# message.
+# Host tests of the OS layer on the C++ standard library (VHAL_RTOS_HOST). The threads are real, so the tests are also worth a build with the
+# thread sanitizer. config holds the VHALConfig.h of these tests, and support the clock and the timing checks. The tick rate of 100 is a
+# program of its own. The death checks are programs that must stop with their message.
 find_package(Threads REQUIRED)
 
 set(osHostIncludes
