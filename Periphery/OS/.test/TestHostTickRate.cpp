@@ -123,6 +123,48 @@ void TestSleepIsCutToTicks() {
 }
 
 
+// A rounded wait is whole ticks, one tick more than the rounded-up count: 2 ms is 2 ticks of 10 ms, 10 ms is 2 ticks, and 11 ms is 3.
+void TestRoundedWaitValuesAt100Hz() {
+	VHAL_CHECK_EQ(OS::Rtos::WaitRoundedUp(0ms).count(), 10);
+	VHAL_CHECK_EQ(OS::Rtos::WaitRoundedUp(2ms).count(), 20);
+	VHAL_CHECK_EQ(OS::Rtos::WaitRoundedUp(9ms).count(), 20);
+	VHAL_CHECK_EQ(OS::Rtos::WaitRoundedUp(10ms).count(), 20);
+	VHAL_CHECK_EQ(OS::Rtos::WaitRoundedUp(11ms).count(), 30);
+	VHAL_CHECK_EQ(OS::Rtos::WaitRoundedUp(100ms).count(), 110);
+}
+
+
+// A rounded wait is cut back to the same tick count, so the wait is never less than the time asked for, and every value up to a second
+// gives a count that is at least one more tick than the time needs.
+void TestRoundedWaitIsNeverShorterThanAskedAt100Hz() {
+	for (std::int64_t asked = 0; asked <= 1000; asked++) {
+		std::chrono::milliseconds rounded = OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(asked));
+		std::uint32_t ticks = std::chrono::duration_cast<OS::TicksPerSecond>(rounded).count();
+		VHAL_CHECK(ticks >= 1U);
+		VHAL_CHECK(static_cast<std::int64_t>(ticks) * 10 >= asked + 10);
+	}
+}
+
+
+// The largest tick count is waitForEver, and a wait of a very long time gives it at once, not a count that the tick counter wraps.
+void TestRoundedWaitClampsToWaitForEver() {
+	std::chrono::milliseconds forever = std::chrono::duration_cast<std::chrono::milliseconds>(OS::RtosWrapper::waitForEver);
+	VHAL_CHECK(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(1000000LL)) < forever);
+	VHAL_CHECK(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(42949672950LL)) == forever);
+	VHAL_CHECK_EQ(std::chrono::duration_cast<OS::TicksPerSecond>(forever).count(), 0xFFFFFFFFU);
+}
+
+
+// A wait of 2 ms, rounded, is not no wait: it waits for the two ticks of 20 ms, and it returns at the tick, not before it.
+void TestRoundedWaitIsNotNoWait() {
+	OS::Event event(100ms, 0b1U);
+
+	HostClock::time_point start = HostClock::now();
+	VHAL_CHECK_EQ(event.WaitFor(OS::Rtos::WaitRoundedUp(2ms), 0b1U), 0U);
+	HOST_CHECK_TIME(HostTest::MillisecondsSince(start), 15, HostTest::UpperBoundMs(20));
+}
+
+
 }
 
 
@@ -138,6 +180,10 @@ int main() {
 	TestShortWaitIsNoWait();
 	TestWaitEndsAtTheTick();
 	TestSleepIsCutToTicks();
+	TestRoundedWaitValuesAt100Hz();
+	TestRoundedWaitIsNeverShorterThanAskedAt100Hz();
+	TestRoundedWaitClampsToWaitForEver();
+	TestRoundedWaitIsNotNoWait();
 
 	VhalCheck::ExitNow("TestHostTickRate");
 }
