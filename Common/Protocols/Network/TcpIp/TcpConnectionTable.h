@@ -287,6 +287,12 @@ public:
 	}
 
 
+	// True when a slot holds one of its two blocks.
+	bool Holds(std::size_t index) const requires (FromAllocator) {
+		return pinned.pairs[index].sendBlock != nullptr || pinned.pairs[index].receiveBlock != nullptr;
+	}
+
+
 	// Gives back the blocks of every slot that is free and still holds them. The interface calls it in each call in which a slot can become free: in
 	// Poll (the timers and the arrivals of every slot), in CloseTcp and AbortTcp (which release a handle), in CloseTcpListener and in an address change.
 	// A slot whose handle is held is not free, so its blocks stay until the handle goes, and the bytes of a failed connection stay readable meanwhile.
@@ -555,6 +561,12 @@ private:
 			return ResultStatus::outOfMemory;
 		}
 
+		// The last line of defence: a free slot that still holds blocks gives them back before it takes new ones, so a claim never overwrites a pair
+		// that is still the allocator's. The interface gives them back after each frame, so this happens only when a path missed that sweep.
+		if (Holds(index)) {
+			ReturnBlocks(index);
+		}
+
 		void* sendBlock = pinned.allocator->AllocatePinned(sendBytes, blockAlignment);
 		if (sendBlock == nullptr) {
 			return ResultStatus::outOfMemory;
@@ -570,12 +582,6 @@ private:
 		Slot& slot = slots[index];
 		slot.connection.Attach(std::span<uint8>(static_cast<uint8*>(sendBlock), sendBytes), std::span<uint8>(static_cast<uint8*>(receiveBlock), receiveBytes));
 		return ResultStatus::ok;
-	}
-
-
-	// True when a slot holds one of its blocks.
-	bool Holds(std::size_t index) const requires (FromAllocator) {
-		return pinned.pairs[index].sendBlock != nullptr || pinned.pairs[index].receiveBlock != nullptr;
 	}
 
 

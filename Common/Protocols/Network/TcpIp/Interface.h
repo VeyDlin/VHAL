@@ -178,6 +178,9 @@ private:
 	template <typename ServerInterface, std::size_t Leases>
 	friend class DhcpServer;
 
+	// The test's view of the TCP slots (.test/TcpMemoryTestAccess.h). It reads the table and changes nothing.
+	friend struct TcpMemoryTestAccess;
+
 	// The time between two ARP requests of one resolution, and the number of requests sent before the packets are dropped (RFC 826).
 	static constexpr uint32 arpRetryIntervalMs = 1000U;
 	static constexpr uint8 arpRequestLimit = 3U;
@@ -1083,6 +1086,11 @@ private:
 			}
 
 			HandleFrame(frame, now);
+			// A frame may free a slot that the next frame of this batch claims, so the blocks go back after each frame (ReturnFreeTcpBlocks).
+			if constexpr (tcpEnabled) {
+				ReturnFreeTcpBlocks();
+			}
+
 			if (link.ReleaseFrame(frame) != ResultStatus::ok) {
 				return;
 			}

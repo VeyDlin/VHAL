@@ -29,58 +29,6 @@ inline constexpr uint16 serverPort = 7000U;
 inline constexpr Ipv4Address movedAddress(192, 168, 1, 2);
 
 
-// Gives each block from malloc and frees it at once. The live blocks are kept in a list. A request above limit is refused, and so is every request
-// while refusing is set, which is how a test makes an allocator that is out of memory. A release of a pointer that is not live frees nothing and is
-// counted in invalidReleases. The sizes and the alignments of the requests are kept, so a test can read what the rings asked for.
-class CountingPinnedAllocator : public Memory::IPinnedAllocator {
-public:
-	std::size_t limit = 1000000U;
-	bool refusing = false;
-	std::size_t refusals = 0U;
-	std::size_t invalidReleases = 0U;
-	std::vector<std::size_t> requestedSizes;
-	std::vector<std::size_t> requestedAlignments;
-	std::vector<void*> live;
-
-
-	void* AllocatePinned(std::size_t size, std::size_t alignment) override {
-		requestedSizes.push_back(size);
-		requestedAlignments.push_back(alignment);
-		if (refusing || live.size() >= limit) {
-			refusals++;
-			return nullptr;
-		}
-
-		void* block = std::malloc(size);
-		if (block == nullptr) {
-			refusals++;
-			return nullptr;
-		}
-
-		live.push_back(block);
-		return block;
-	}
-
-
-	void ReleasePinned(void* data) override {
-		if (data == nullptr) {
-			return;
-		}
-
-		for (std::size_t index = 0U; index < live.size(); index++) {
-			if (live[index] == data) {
-				live[index] = live.back();
-				live.pop_back();
-				std::free(data);
-				return;
-			}
-		}
-
-		invalidReleases++;
-	}
-};
-
-
 // A manager of 512 cells of 64 bytes for a ManagedHeap: a flag marks each used cell, and a block is a run of cells, aligned to a cell.
 class CellArena {
 private:
@@ -215,6 +163,15 @@ static void SizesNeedTheOptionWithoutIt() {
 	VHAL_CHECK(refused.IsErr());
 	VHAL_CHECK_EQ(refused.Error(), ResultStatus::notSupported);
 	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+
+	SimulatedLink listenerLink(macB);
+	TcpInterfaceOneListener listeners(listenerLink);
+	TcpIp::TcpListenerSettings listenerSized;
+	listenerSized.sendBytes = 1000U;
+	Result<TcpIp::TcpListener> listening = listeners.ListenTcp(serverPort, listenerSized);
+	VHAL_CHECK(listening.IsErr());
+	VHAL_CHECK_EQ(listening.Error(), ResultStatus::notSupported);
+	VHAL_CHECK(listeners.ListenTcp(serverPort, TcpIp::TcpListenerSettings{}).IsOk());
 }
 
 
@@ -260,6 +217,18 @@ static void SizesComeFromTheSocketAndAreChecked() {
 	VHAL_CHECK_EQ(status.Value().writable, 1001U);
 	VHAL_CHECK_EQ(host.CloseTcp(opened.Value()), ResultStatus::ok);
 	VHAL_CHECK_EQ(memory.live.size(), 0U);
+
+	settings.sendBytes = 536U;
+	settings.receiveBytes = 65535U;
+	opened = host.ConnectTcp(Endpoint{ addressB, peerPort }, settings);
+	VHAL_CHECK(opened.IsOk());
+	VHAL_CHECK_EQ(memory.requestedSizes.size(), 4U);
+	VHAL_CHECK_EQ(memory.requestedSizes[2], 536U);
+	VHAL_CHECK_EQ(memory.requestedSizes[3], 65535U);
+	status = host.StatusOf(opened.Value());
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK_EQ(status.Value().writable, 536U);
+	VHAL_CHECK_EQ(host.CloseTcp(opened.Value()), ResultStatus::ok);
 }
 
 
@@ -519,6 +488,11 @@ static void ListenerSizesApplyToAcceptedConnections() {
 	listenerSettings.sendBytes = 777U;
 	listenerSettings.receiveBytes = 1001U;
 	VHAL_CHECK_EQ(pair.b.CloseTcpListener(pair.listener), ResultStatus::ok);
+	TcpIp::TcpListenerSettings tooSmall;
+	tooSmall.sendBytes = 535U;
+	Result<TcpIp::TcpListener> refusedListener = pair.b.ListenTcp(serverPort, tooSmall);
+	VHAL_CHECK(refusedListener.IsErr());
+	VHAL_CHECK_EQ(refusedListener.Error(), ResultStatus::invalidParameter);
 	Result<TcpIp::TcpListener> listening = pair.b.ListenTcp(serverPort, listenerSettings);
 	VHAL_CHECK(listening.IsOk());
 
@@ -692,7 +666,89 @@ static void FiftyClientsOneAfterAnother() {
 }
 
 
+// The frames of one Poll are taken one after another, so a slot that a RST frees is free for the SYN that comes next in the same Poll. The client
+// aborts an established connection, which queues its RST, and then connects again, which queues the SYN. The server's Poll takes both: the blocks
+// of the freed slot go back before the SYN claims it, so the allocator holds exactly the two blocks of the new connection.
+static void RstThenSynInOnePollKeepsTwoBlocks() {
+	simulatedNowMs = 1000U;
+	MemoryPair pair;
+	TcpIp::TcpSocket first;
+	ConnectToListener(pair, first);
+	VHAL_CHECK_EQ(pair.memoryB.live.size(), 2U);
+
+	VHAL_CHECK_EQ(pair.a.AbortTcp(first), ResultStatus::ok);
+	Result<TcpIp::TcpSocket> second = pair.a.ConnectTcp(Endpoint{ addressB, serverPort }, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(second.IsOk());
+	pair.b.Poll();
+	VHAL_CHECK_EQ(pair.memoryB.live.size(), 2U);
+	VHAL_CHECK_EQ(pair.memoryB.invalidReleases, 0U);
+
+	Round(pair);
+	Result<TcpIp::TcpStatus> status = pair.a.StatusOf(second.Value());
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::established);
+	VHAL_CHECK_EQ(pair.memoryA.live.size(), 2U);
+}
+
+
+// The same batch a hundred times over, with room for one connection's blocks only. Each SYN is answered, since each RST frees the blocks of its
+// slot before the SYN claims them: a leak in one batch would leave no room for the next one.
+static void RstAndSynRepeatedWithRoomForOneConnection() {
+	simulatedNowMs = 1000U;
+	MemoryPair pair;
+	pair.memoryB.limit = 2U;
+	TcpIp::TcpSocket previous;
+	ConnectToListener(pair, previous);
+	for (std::size_t round = 0U; round < 100U; round++) {
+		VHAL_CHECK_EQ(pair.a.AbortTcp(previous), ResultStatus::ok);
+		Result<TcpIp::TcpSocket> next = pair.a.ConnectTcp(Endpoint{ addressB, serverPort }, TcpIp::TcpSocketSettings{});
+		VHAL_CHECK(next.IsOk());
+		pair.b.Poll();
+		VHAL_CHECK_EQ(pair.memoryB.live.size(), 2U);
+		Round(pair);
+		Result<TcpIp::TcpStatus> status = pair.a.StatusOf(next.Value());
+		VHAL_CHECK(status.IsOk());
+		VHAL_CHECK(status.Value().state == TcpIp::TcpState::established);
+		previous = next.Value();
+	}
+
+	VHAL_CHECK_EQ(pair.memoryB.refusals, 0U);
+	VHAL_CHECK_EQ(pair.memoryB.invalidReleases, 0U);
+}
+
+
+// A connection of the server ends in the TIME-WAIT table in the Poll in which a SYN arrives after its last ACK. The server closes first, the client
+// acknowledges the FIN in its own Poll, and then the client's SYN for a new connection is queued behind that ACK. The server's Poll takes the ACK,
+// which moves its connection into the table and frees its slot, and then the SYN, which claims the same slot.
+static void TimeWaitEntryThenSynInOnePoll() {
+	simulatedNowMs = 1000U;
+	MemoryPair pair;
+	TcpIp::TcpSocket client;
+	ConnectToListener(pair, client);
+	Result<TcpIp::TcpSocket> accepted = pair.b.AcceptTcp(pair.listener);
+	VHAL_CHECK(accepted.IsOk());
+	TcpIp::TcpSocket server = accepted.Value();
+
+	VHAL_CHECK_EQ(pair.b.CloseTcp(server), ResultStatus::ok);
+	pair.a.Poll();
+	Result<TcpIp::TcpSocket> next = pair.a.ConnectTcp(Endpoint{ addressB, serverPort }, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(next.IsOk());
+	pair.b.Poll();
+	VHAL_CHECK_EQ(pair.memoryB.live.size(), 2U);
+	VHAL_CHECK_EQ(pair.memoryB.invalidReleases, 0U);
+
+	Round(pair);
+	Result<TcpIp::TcpStatus> status = pair.a.StatusOf(next.Value());
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::established);
+	VHAL_CHECK_EQ(pair.memoryA.invalidReleases + pair.memoryB.invalidReleases, 0U);
+}
+
+
 int main() {
+	RstThenSynInOnePollKeepsTwoBlocks();
+	RstAndSynRepeatedWithRoomForOneConnection();
+	TimeWaitEntryThenSynInOnePoll();
 	SizesNeedTheOptionWithoutIt();
 	SizesComeFromTheSocketAndAreChecked();
 	WithoutAnAllocatorConnectAndListenAreNotReady();
