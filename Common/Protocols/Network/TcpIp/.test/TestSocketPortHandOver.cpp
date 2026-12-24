@@ -144,7 +144,8 @@ static void ClosedSlotTakesTheNextConnection() {
 
 
 // A read of a pooled connection waits. Meanwhile the other thread closes the connection and the listener adopts the waiting connection of the
-// backlog into the same slot, which already holds its bytes. The read ends with noInit, and it takes none of the new connection's bytes: the
+// backlog into the same slot, which already holds its bytes. The read ends with connectionClosed, since the stack refuses the old handle, and it
+// takes none of the new connection's bytes: the
 // buffer keeps its zeros, and the next read of the slot gets the bytes of the new connection.
 static void CloseAndAdoptDuringAWaitingReadNeverReadsTheNewConnection() {
 	simulatedNowMs = 1000U;
@@ -197,7 +198,7 @@ static void CloseAndAdoptDuringAWaitingReadNeverReadsTheNewConnection() {
 	Result<uint32> read = slot->ReadByteArray(buffer.data(), 3U);
 	VHAL_CHECK(fired);
 	VHAL_CHECK(read.IsErr());
-	VHAL_CHECK_EQ(read.Error(), ResultStatus::noInit);
+	VHAL_CHECK_EQ(read.Error(), ResultStatus::connectionClosed);
 	VHAL_CHECK_EQ(buffer[0], static_cast<uint8>(0U));
 	VHAL_CHECK(adopted.IsOk());
 	VHAL_CHECK(adopted.Value() == slot);

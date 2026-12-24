@@ -567,7 +567,7 @@ static void OnePortReadsAndWritesFromTwoThreads() {
 }
 
 
-// A read and a write that wait are ended by a Close from another thread: the read returns noInit and the write returns writeError. The peer of
+// A read and a write that wait are ended by a Close from another thread: the read returns connectionClosed and the write returns writeError. The peer of
 // the write does not read, so the write waits for room in the send ring until the Close.
 static void CloseFromAnotherThreadEndsAWaitingReadAndWrite() {
 	ThreadedLink serverLink(macServer);
@@ -609,7 +609,7 @@ static void CloseFromAnotherThreadEndsAWaitingReadAndWrite() {
 	std::this_thread::sleep_for(50ms);
 	VHAL_CHECK_EQ(readPort.Close(), ResultStatus::ok);
 	reader.join();
-	VHAL_CHECK_EQ(readOutcome, ResultStatus::noInit);
+	VHAL_CHECK_EQ(readOutcome, ResultStatus::connectionClosed);
 
 	FillBulk(sentByClient, 5U);
 	ResultStatus writeOutcome = ResultStatus::ok;
