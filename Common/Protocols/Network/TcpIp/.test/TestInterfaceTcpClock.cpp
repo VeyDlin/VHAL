@@ -542,7 +542,98 @@ static void ReleasedFinWait2EndsAfterTwoMsl() {
 }
 
 
+// The builder of the timing tests below: the simulated clock, a retransmission time-out of at least 500 ms, a lifetime of 1 s (TIME-WAIT lasts
+// 2 s), and a give-up time of 5 s.
+inline constexpr auto BuildScriptedTimes() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U).TcpMinimumRetransmitMs(500U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(5000U);
+}
+
+
+using ScriptedTimesInterface = TcpIp::Interface<&BuildScriptedTimes>;
+
+
+// The data that waits for its acknowledgment gives up 5000 ms after it started to wait: at 6999 ms the connection is still established, and at
+// 7000 ms it fails with connectionTimedOut (RFC 1122 section 4.2.3.5). The builder's give-up time is the one in use, not the default of 100 s.
+static void GiveUpTimeIsTheBuilders() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	ScriptedTimesInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	simulatedNowMs = 2000U;
+	std::array<uint8, 4> text{ 'a', 'b', 'c', 'd' };
+	VHAL_CHECK(host.SendTcp(socket, text).IsOk());
+	simulatedNowMs = 6999U;
+	host.Poll();
+	VHAL_CHECK(host.StatusOf(socket).Value().error == ResultStatus::ok);
+	simulatedNowMs = 7000U;
+	host.Poll();
+	VHAL_CHECK(host.StatusOf(socket).Value().error == ResultStatus::connectionTimedOut);
+}
+
+
+// The retransmission time-out is at least the builder's minimum: after a handshake whose round trip is 0 ms, a segment of data goes again at
+// 500 ms and not before, since the minimum of 500 ms is larger than the estimate. The default minimum of 1000 ms would send it at 1000 ms.
+static void RetransmissionWaitsForTheBuildersMinimum() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	ScriptedTimesInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	std::array<uint8, 4> text{ 'a', 'b', 'c', 'd' };
+	VHAL_CHECK(host.SendTcp(socket, text).IsOk());
+	std::size_t sent = link.SentCount();
+	simulatedNowMs = 1499U;
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), sent);
+	simulatedNowMs = 1500U;
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), sent + 1U);
+	VHAL_CHECK(SentIsTcp(link, sent));
+	VHAL_CHECK_EQ(ReadBe16(link.SentFrame(sent), 16U), 44U);
+}
+
+
+// TIME-WAIT lasts 2 MSL with the builder's lifetime of 1 s: the slot is busy 1999 ms after the peer's FIN is taken, and free at 2000 ms. Our
+// close is answered, then the peer's FIN is taken and acknowledged at 10000 ms.
+static void TimeWaitIsTwiceTheBuildersLifetime() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	ScriptedTimesInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	simulatedNowMs = 10000U;
+	VHAL_CHECK_EQ(host.CloseTcp(socket), ResultStatus::ok);
+	VHAL_CHECK(Deliver(link, FromPeer(macB, addressB, addressA, MakeSegment(peerPort, localPort, 20481U, localSequence + 2U, tcpAck, 65535U), 0x0400U)));
+	host.Poll();
+	VHAL_CHECK(Deliver(link, FromPeer(macB, addressB, addressA, MakeSegment(peerPort, localPort, 20481U, localSequence + 2U, static_cast<uint8>(tcpFin | tcpAck), 65535U), 0x0401U)));
+	host.Poll();
+
+	simulatedNowMs = 11999U;
+	host.Poll();
+	Result<TcpIp::TcpSocket> early = host.ConnectTcp(Endpoint{ addressB, unansweredPort }, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(early.IsErr());
+	if (early.IsErr()) {
+		VHAL_CHECK_EQ(early.Error(), ResultStatus::busy);
+	}
+
+	simulatedNowMs = 12000U;
+	host.Poll();
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, unansweredPort }, TcpIp::TcpSocketSettings{}).IsOk());
+}
+
+
 int main() {
+	GiveUpTimeIsTheBuilders();
+	RetransmissionWaitsForTheBuildersMinimum();
+	TimeWaitIsTwiceTheBuildersLifetime();
 	OpeningAndTransferBothWays();
 	ZeroWindowAndItsOpening();
 	KeepAliveWaitsForIdleTimeAndAnsweredProbesDoNotEndIt();
