@@ -8,6 +8,7 @@
 // type of the builder. Statistics() changes it too: the counters are a member only when it is chosen, so an interface without them costs
 // nothing. The numbers are kept in InterfaceSettings.
 #include <Protocols/Network/EthernetLink.h>
+#include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
@@ -239,18 +240,22 @@ public:
 	}
 
 
-	// The maximum segment lifetime, in milliseconds (RFC 9293 section 3.4.2): TIME-WAIT lasts 2 MSL. Default 30000. At least 1.
+	// The maximum segment lifetime, in milliseconds (RFC 9293 section 3.4.2): TIME-WAIT lasts 2 MSL. Default 30000. At least 1, and at most half
+	// of MaximumTcpIntervalMs, so that 2 MSL fits in 32 bits.
 	constexpr InterfaceBuilder TcpMaximumSegmentLifetimeMs(uint32 milliseconds) const {
 		Require<"TcpIp: TcpMaximumSegmentLifetimeMs() needs at least 1 ms">(milliseconds >= 1U);
+		Require<"TcpIp: TcpMaximumSegmentLifetimeMs() takes at most 1073741823 ms">(milliseconds <= MaximumTcpIntervalMs / 2U);
 		InterfaceBuilder next = *this;
 		next.settings.tcpMaximumSegmentLifetimeMs = milliseconds;
 		return next;
 	}
 
 
-	// The time without progress after which a connection gives up, in milliseconds (RFC 1122 section 4.2.3.5). Default 100000. At least 1000.
+	// The time without progress after which a connection gives up, in milliseconds (RFC 1122 section 4.2.3.5). Default 100000. From 1000 to
+	// MaximumTcpIntervalMs.
 	constexpr InterfaceBuilder TcpGiveUpMs(uint32 milliseconds) const {
 		Require<"TcpIp: TcpGiveUpMs() needs at least 1000 ms">(milliseconds >= 1000U);
+		Require<"TcpIp: TcpGiveUpMs() takes at most 2147483647 ms">(milliseconds <= MaximumTcpIntervalMs);
 		InterfaceBuilder next = *this;
 		next.settings.tcpGiveUpMs = milliseconds;
 		return next;

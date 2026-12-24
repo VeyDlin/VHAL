@@ -23,6 +23,12 @@ struct TcpSocket {
 };
 
 
+// The largest interval, in milliseconds, that a timer of the TCP module takes: the give-up time, the connect timeout and the keep-alive.
+// Ticks::Elapsed reports an interval only at a poll that comes before the 32-bit counter wraps, which is 2^32 minus the interval after its
+// start. Below 2^31 the poll has at least 2^31 ms of room. The largest maximum segment lifetime is half of it, so that 2 MSL fits in 32 bits.
+inline constexpr uint32 MaximumTcpIntervalMs = 0x7FFFFFFFU;
+
+
 // The states of a connection, in the order of the diagram of RFC 9293 section 3.3.2 (figure 5). closed is the state of a free slot and of
 // a connection that has ended; timeWait is the state of a connection that closed last (RFC 9293 section 3.6.1).
 enum class TcpState : uint8 {
@@ -42,7 +48,8 @@ enum class TcpState : uint8 {
 // The settings that a caller gives when it opens a connection. noDelay turns off the Nagle algorithm (RFC 1122 section 4.2.3.4). The
 // connect timeout is the time a SYN may stay unanswered before the connection fails with connectionTimedOut. RFC 1122 section 4.2.3.5
 // asks for at least three minutes for a SYN, which is the default; a caller may set less, and then it closes sooner. keepAliveMs is the
-// idle time before the first keep-alive probe (RFC 1122 section 4.2.3.6), and 0 turns keep-alive off. localPort is the local port that the
+// idle time before the first keep-alive probe (RFC 1122 section 4.2.3.6), and 0 turns keep-alive off. The connect timeout and keepAliveMs are at
+// most MaximumTcpIntervalMs; ConnectTcp refuses a larger value with invalidParameter. localPort is the local port that the
 // caller asks for (the local port of OPEN, RFC 9293 section 3.9.1); 0 lets the interface choose one (RFC 6056 section 3.3.3).
 struct TcpSocketSettings {
 	bool noDelay = false;

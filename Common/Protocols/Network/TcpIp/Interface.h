@@ -498,12 +498,14 @@ public:
 
 	// Opens a TCP connection to to (RFC 9293 section 3.10.1, the active OPEN). The settings give the connect timeout and the local port; a port of 0
 	// lets the interface choose one (RFC 6056). The connection's SYN goes out at once, or waits for the ARP reply of the next hop (RFC 826). The
-	// refusals are checked in this order: invalidParameter for a port of 0, a zero connect timeout, or a destination that is broadcast, multicast,
-	// zero, loopback or class E (RFC 1122 section 3.2.1.3); notReady without an address; invalidParameter for our own address; networkIsUnreachable
+	// refusals are checked in this order: invalidParameter for a port of 0, a connect timeout of 0 or above MaximumTcpIntervalMs, a keep-alive above
+	// it, or a destination that is broadcast, multicast, zero, loopback or class E (RFC 1122 section 3.2.1.3); notReady without an address;
+	// invalidParameter for our own address; networkIsUnreachable
 	// for a destination off the subnet when there is no gateway; addressAlreadyInUse for a given port that a connection holds with the same remote
 	// end; busy when every connection is open, or when no ephemeral port is free. A stale handle is refused by every call on it with notExist.
 	Result<TcpSocket> ConnectTcp(Endpoint to, const TcpSocketSettings& settings = {}) requires (tcpEnabled) {
-		if (settings.connectTimeoutMs == 0U || to.port == 0U || IsBadSourceAddress(to.address)) {
+		if (settings.connectTimeoutMs == 0U || settings.connectTimeoutMs > MaximumTcpIntervalMs || settings.keepAliveMs > MaximumTcpIntervalMs ||
+			to.port == 0U || IsBadSourceAddress(to.address)) {
 			return ResultStatus::invalidParameter;
 		}
 
