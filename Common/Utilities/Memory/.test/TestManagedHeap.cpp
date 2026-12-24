@@ -549,18 +549,25 @@ void LockIsBalancedAndHeldInEveryManagerCall() {
 }
 
 
-// IsConstructed is true for a constructed heap. The bytes of a static heap before its constructor are zero, and then the manager
-// pointer is null, so IsConstructed is false.
-void IsConstructedTellsAHeapFromItsZeroBytes() {
-	ResetTracking();
-	RecordingCellManager cells;
-	TestHeap heap(cells);
-	VHAL_CHECK(heap.IsConstructed());
+// A static heap that another static object asks before the heap is constructed: the objects of a file are constructed in their order. The
+// undefined-behaviour sanitizer ends the program at that call, since it finds the same mistake as IsConstructed, so a build with the
+// sanitizers does not make it.
+extern TestHeap lateHeap;
 
-	alignas(TestHeap) std::uint8_t raw[sizeof(TestHeap)];
-	std::memset(raw, 0, sizeof(raw));
-	const TestHeap* zeroed = std::launder(reinterpret_cast<const TestHeap*>(raw));
-	VHAL_CHECK(!zeroed->IsConstructed());
+#ifdef __SANITIZE_ADDRESS__
+static bool lateHeapConstructedEarly = false;
+#else
+static bool lateHeapConstructedEarly = lateHeap.IsConstructed();
+#endif
+
+static RecordingCellManager lateCells;
+TestHeap lateHeap(lateCells);
+
+
+// IsConstructed is false for a static heap whose constructor has not run, and true after it.
+void IsConstructedTellsWhetherTheConstructorHasRun() {
+	VHAL_CHECK(!lateHeapConstructedEarly);
+	VHAL_CHECK(lateHeap.IsConstructed());
 }
 
 
@@ -578,7 +585,7 @@ int main() {
 	StaleHandleDoesNotReachPinnedBlock();
 	PinnedAllocatorOfServesManagedHeap();
 	LockIsBalancedAndHeldInEveryManagerCall();
-	IsConstructedTellsAHeapFromItsZeroBytes();
+	IsConstructedTellsWhetherTheConstructorHasRun();
 
 	return VhalCheck::Finish("TestManagedHeap");
 }

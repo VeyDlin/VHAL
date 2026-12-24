@@ -16,11 +16,12 @@
 namespace {
 
 
-// A manager over the aligned operator new. Give gets no alignment, so every block is taken with the largest alignment that is allowed.
+// A manager over the aligned operator new. Give gets no alignment, so every block is taken with the largest alignment that is allowed. A
+// size above 1 MiB is refused here, since the address sanitizer ends the program for a size that no memory holds.
 class AlignedNewHeapManager {
 public:
 	void* Take(std::size_t size, std::size_t alignment) {
-		if (alignment > 64U) {
+		if (alignment > 64U || size > (1U << 20U)) {
 			return nullptr;
 		}
 
