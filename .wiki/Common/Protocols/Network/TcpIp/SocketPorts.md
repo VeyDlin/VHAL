@@ -20,7 +20,7 @@ The interface and its ports run in one task. The application calls `Poll()` in i
 
 - `SetParameters()` sets the connect timeout (`SocketAdapter::Parameters::connectTimeoutMs`, 10000 ms by default). The I/O timeout is `SocketAdapter::DefaultIoTimeoutMs`, 10000 ms, until `SetIoTimeout()` changes it.
 - `Open(host, port)` returns `noInit` after `Deinitialization()`, and `invalidParameter` for a connection that a listener accepted (see below), an empty host, a port of 0, and a connect timeout of 0 or above 2147483647. It closes the old connection first. It returns `notSupported` for `Udp` and `Tls`, and for a name without a resolver.
-- A resolver that is busy with another resolution gives `busy`, and a failed resolution gives `notFound`. One deadline, the connect timeout, covers the resolution and the connect: the connect gets what is left. The resolution is cancelled when the deadline passes, so the next name starts at once. The port cancels only a resolution that it started.
+- A resolver that is busy with another resolution gives `busy`, and a failed resolution gives `notFound`. With a runner that has a thread of its own (`HasOwnThread` is true) the port waits for the resolver until its own deadline, and then it starts its own name, or gives `timeout` when the resolver is still busy. One deadline, the connect timeout, covers the resolution and the connect: the connect gets what is left. The resolution is cancelled when the deadline passes, so the next name starts at once. The port cancels only a resolution that it started, also when its deadline passes while it waits for its turn.
 - `Open()` gives `timeout` when the deadline passes, `busy` when the stack has no free connection or no memory for one, and `noConnection` for any other refusal of the stack, and for a connection that is refused, reset or has no route. After every failure the connection is aborted and its slot is free.
 - `ReadByteArray()` returns `noInit` without an open connection, `invalidParameter` for a size of 0, and `timeout` within the I/O timeout. It returns `connectionClosed` after the peer's FIN once the bytes are taken, and `readError` for a failed connection. The bytes that came before a failure are delivered first.
 - `WriteByteArray()` puts every byte into the send ring or fails. It waits for room for one deadline: the I/O timeout, or the connect timeout when the I/O timeout is 0. The deadline does not start again when the ring took bytes. It returns `timeout` when the deadline passes, and `writeError` for a failed or closed connection.
@@ -28,6 +28,10 @@ The interface and its ports run in one task. The application calls `Poll()` in i
 - `GetPeer()`, `Resolve()` and `IsOpen()` are as the host port gives them.
 
 A connection that `SocketListenerPort` accepted is already open, and `Open()` refuses it.
+
+### Threads of a port
+
+One thread at a time makes the calls of a port. Two exceptions: `Close()` may come from another thread at any time, and a `ReadByteArray()` may run while another thread calls `WriteByteArray()` on the same port. A waiting read that another thread closes ends with `connectionClosed`, and a waiting write with `writeError`. Each call of a read or a write names the connection that it took at its start, and the stack refuses that handle once the connection is closed, so a call never uses the connection of the slot's next owner. `Open()`, `SetParameters()`, `SetIoTimeout()`, `Resolve()` and `Deinitialization()` are the owner's calls, and they do not run while another thread calls the port.
 
 ### Example: an HTTP Client
 
@@ -147,6 +151,8 @@ The client's loop calls `stack.Poll()` once in each pass, and `GetHello()` is ca
 - `Deinitialization()` and the destructor close everything.
 
 A pooled port is free when its connection is closed. A connection that the application closes frees its pool slot.
+
+`Accept()` is called by one thread, the accepting thread, which also makes the other calls of the listener. The owner of an accepted connection may use it on its own thread, and it may call `Close()` from any thread. The slot is adopted by the next connection in one call of the runner, so the owner makes no call on a connection after its `Close()` returns.
 
 ### Example: an HTTP Server
 
