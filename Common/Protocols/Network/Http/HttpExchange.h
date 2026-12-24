@@ -77,6 +77,7 @@ private:
 	uint32 laterWaitMs = 0U;
 	Callback::Function<void(HttpExchange&)> laterStep;
 	Callback::Function<void()> laterAbandoned;
+	std::span<uint8> gatherBuffer;
 
 
 public:
@@ -89,7 +90,8 @@ public:
 		SocketAdapter& requestConnection,
 		bool pipelined,
 		std::span<const std::string_view> names,
-		Callback::Ref<bool(std::size_t, std::string_view&)> captured)
+		Callback::Ref<bool(std::size_t, std::string_view&)> captured,
+		std::span<uint8> writeBuffer = {})
 		: head(requestHead)
 		, pattern(requestPattern)
 		, path(requestPath)
@@ -98,7 +100,14 @@ public:
 		, hasPipelinedBytes(pipelined)
 		, keptNames(names)
 		, capturedValue(captured)
+		, gatherBuffer(writeBuffer)
 	{
+	}
+
+
+	// Writes the gathered bytes now. Returns ok when nothing is gathered. (Stub: the gathering is not implemented yet.)
+	ResultStatus Flush() {
+		return ResultStatus::ok;
 	}
 
 

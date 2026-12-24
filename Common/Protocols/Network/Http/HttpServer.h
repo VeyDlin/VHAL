@@ -35,7 +35,7 @@
 // without an answer from the step calls the abandoned callback once, before the server's answer or the close. Bytes that follow the
 // request in the same read are parsed when the step answers in its first run. Otherwise they are dropped, and the connection closes
 // after the response.
-template <typename Routes, uint8 MaxConnections, std::size_t LineBytes, std::size_t CaptureBytes>
+template <typename Routes, uint8 MaxConnections, std::size_t LineBytes, std::size_t CaptureBytes, std::size_t WriteBufferBytes = 256U>
 class HttpServer {
 	static_assert(MaxConnections > 0, "HttpServer needs at least one connection slot");
 	static_assert(LineBytes > 0U, "HttpServer needs a line limit above zero");
@@ -120,6 +120,8 @@ private:
 
 
 	SocketListenerAdapter& listener;
+	// The gathering buffer of every exchange. A handler and each run of a deferred step run one at a time, so one buffer serves all.
+	[[no_unique_address]] std::array<uint8, WriteBufferBytes> writeBuffer{};
 	std::array<Connection, MaxConnections> connections;
 	uint32 idleTimeoutMs = DefaultTimeoutMs;
 	uint32 requestTimeoutMs = DefaultTimeoutMs;
@@ -388,7 +390,8 @@ private:
 			*connection.socket,
 			pipelined || head.contentLength > 0U,
 			Routes::KeptHeaders(),
-			connection.reader);
+			connection.reader,
+			std::span<uint8>(writeBuffer));
 		RunHandler(connection, match.handler, pipelined);
 	}
 
@@ -590,7 +593,8 @@ private:
 			*connection.socket,
 			false,
 			Routes::KeptHeaders(),
-			connection.reader);
+			connection.reader,
+			std::span<uint8>(writeBuffer));
 		std::array<char, AllowTextBytes> allowBuffer{};
 		std::string_view allow = AllowText(allowMask, allowBuffer);
 		exchange.SetDeadline(System::GetTick32() + responseDeadlineMs);

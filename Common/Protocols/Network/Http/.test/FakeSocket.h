@@ -32,6 +32,11 @@ public:
 	std::vector<uint32> writeTimeouts;
 	// What every write returns. A value other than ok refuses the write, and the write adds nothing.
 	ResultStatus writeStatus = ResultStatus::ok;
+	// The size and the address of the buffer of each accepted write, in order. A test counts the writes that reach the socket with them.
+	std::vector<uint32> writeSizes;
+	std::vector<const uint8 *> writePointers;
+	// The number of writes that are accepted. The write after the last accepted one fails with writeError, and so do the writes after it.
+	std::size_t writesAllowed = static_cast<std::size_t>(-1);
 
 private:
 	uint32 ioTimeoutMs = 10000;
@@ -72,6 +77,12 @@ public:
 			return writeStatus;
 		}
 
+		if (writeSizes.size() >= writesAllowed) {
+			return ResultStatus::writeError;
+		}
+
+		writeSizes.push_back(size);
+		writePointers.push_back(buffer);
 		writeTimeouts.push_back(ioTimeoutMs);
 		written.append(reinterpret_cast<const char *>(buffer), size);
 		return ResultStatus::ok;

@@ -768,7 +768,7 @@ void ServerTakeOverRefusedWhenBodyIsAnnounced() {
 
 
 // Checks that the server closed the connection after the expected bytes, and that a request sent on the same connection after the close
-// gets no answer.
+// gets no answer. An incomplete answer's gathered bytes are dropped with the connection, so expected is empty for those.
 void ExpectClosedWithoutAnswer(ServerFixture& fixture, SocketAdapterHost& client, std::string_view expected) {
 	std::string received;
 	VHAL_CHECK(ReadUntilClosed(fixture, client, received));
@@ -790,7 +790,7 @@ void ServerIncompleteBeginOnlyCloses() {
 	VHAL_CHECK(Connect(fixture, client));
 	VHAL_CHECK_EQ(Send(client, "GET /begin-only HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
 
-	ExpectClosedWithoutAnswer(fixture, client, "HTTP/1.1 200 OK\r\n");
+	ExpectClosedWithoutAnswer(fixture, client, "");
 }
 
 
@@ -803,7 +803,7 @@ void ServerIncompleteFixedBodyCloses() {
 	VHAL_CHECK(Connect(fixture, client));
 	VHAL_CHECK_EQ(Send(client, "GET /short-body HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
 
-	ExpectClosedWithoutAnswer(fixture, client, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcd");
+	ExpectClosedWithoutAnswer(fixture, client, "");
 }
 
 
@@ -816,7 +816,7 @@ void ServerIncompleteChunkedBodyCloses() {
 	VHAL_CHECK(Connect(fixture, client));
 	VHAL_CHECK_EQ(Send(client, "GET /unfinished-chunked HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
 
-	ExpectClosedWithoutAnswer(fixture, client, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n");
+	ExpectClosedWithoutAnswer(fixture, client, "");
 }
 
 
@@ -829,7 +829,7 @@ void ServerEndHeadersWithoutFramingCloses() {
 	VHAL_CHECK(Connect(fixture, client));
 	VHAL_CHECK_EQ(Send(client, "GET /no-framing HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
 
-	ExpectClosedWithoutAnswer(fixture, client, "HTTP/1.1 200 OK\r\n\r\n");
+	ExpectClosedWithoutAnswer(fixture, client, "");
 }
 
 
@@ -1346,7 +1346,7 @@ void TestLaterIncompleteResponse() {
 	VHAL_CHECK(Connect(fixture, client));
 	VHAL_CHECK_EQ(Send(client, "GET /later-incomplete HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
 
-	ExpectClosedWithoutAnswer(fixture, client, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcd");
+	ExpectClosedWithoutAnswer(fixture, client, "");
 	VHAL_CHECK_EQ(laterRuns, 1U);
 	VHAL_CHECK_EQ(laterAbandonedCount, 0U);
 }
@@ -1765,6 +1765,189 @@ void TestLaterAbandonedBeforeTimeoutAnswer() {
 	VHAL_CHECK_EQ(orderSocket->written, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
 
+
+// Pushes one request into the scripted socket and runs the server for rounds milliseconds.
+void ServeScripted(FakeServerFixture& fixture, std::string_view request, std::size_t rounds) {
+	fixture.listener.socket.slices.push_back(std::string(request));
+	fixture.listener.pending = true;
+	for (std::size_t roundIndex = 0U; roundIndex < rounds; roundIndex++) {
+		VhalSim::AdvanceMs(1U);
+		fixture.server.Process();
+	}
+}
+
+
+// A server with no write buffer, over the scripted listener.
+using UnbufferedServer = HttpServer<Routes, SlotCount, LineLimitBytes, CaptureLimitBytes, 0U>;
+
+class UnbufferedFakeServerFixture {
+public:
+	FakeListener listener;
+	UnbufferedServer server;
+
+
+	UnbufferedFakeServerFixture()
+		: server(listener) {
+	}
+
+
+	UnbufferedFakeServerFixture(const UnbufferedFakeServerFixture&) = delete;
+	UnbufferedFakeServerFixture& operator=(const UnbufferedFakeServerFixture&) = delete;
+};
+
+
+// The answers of the handlers and the ones the server makes itself each reach the socket in one write, with the bytes of the answer.
+void ServerSmallAnswersAreOneWrite() {
+	struct Case {
+		std::string_view request;
+		std::string_view answer;
+	};
+	const Case cases[] = {
+		{ "GET /hello HTTP/1.1\r\nHost: test\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello" },
+		{ "HEAD /hello HTTP/1.1\r\nHost: test\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n" },
+		{ "GET /no-content HTTP/1.1\r\nHost: test\r\n\r\n", "HTTP/1.1 204 No Content\r\n\r\n" },
+		{ "GET /ok HTTP/1.1\r\n\r\n", "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" },
+		{ "GET /nowhere HTTP/1.1\r\nHost: test\r\n\r\n", "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" },
+		{
+			"POST /hello HTTP/1.1\r\nHost: test\r\n\r\n",
+			"HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+		},
+		{ "GET /silent HTTP/1.1\r\nHost: test\r\n\r\n", "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n" },
+	};
+	for (const Case& testCase : cases) {
+		ResetState();
+		FakeServerFixture fixture;
+		ServeScripted(fixture, testCase.request, 20U);
+		VHAL_CHECK_EQ(fixture.listener.socket.writeSizes.size(), 1U);
+		VHAL_CHECK_EQ(fixture.listener.socket.written, testCase.answer);
+	}
+}
+
+
+// A request that never completes gets its 408 in one write, once the request timeout has passed.
+void ServerRequestTimeoutAnswerIsOneWrite() {
+	ResetState();
+	FakeServerFixture fixture;
+	fixture.listener.socket.endStatus = ResultStatus::timeout;
+	ServeScripted(fixture, "GET /ok HTTP/1.1\r\nHost: test\r\n", 6000U);
+	VHAL_CHECK_EQ(fixture.listener.socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(
+		fixture.listener.socket.written,
+		"HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+}
+
+
+// A socket that fails its first, second or third write stops the large answer at that write, and the connection closes. The bytes
+// before the failure are the ones the socket accepted.
+void ServerFailedWriteStopsAndCloses() {
+	const std::size_t allowedWrites[] = { 0U, 1U, 2U };
+	const std::string head = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(LargeBodyBytes) + "\r\n\r\n";
+	for (std::size_t allowed : allowedWrites) {
+		ResetState();
+		FakeServerFixture fixture;
+		fixture.listener.socket.writesAllowed = allowed;
+		ServeScripted(fixture, "GET /large HTTP/1.1\r\nHost: test\r\n\r\n", 20U);
+		VHAL_CHECK(largeHandlerReturned);
+		VHAL_CHECK_EQ(largeWriteStatus, ResultStatus::writeError);
+		VHAL_CHECK(!fixture.listener.socket.IsOpen());
+		VHAL_CHECK_EQ(fixture.listener.socket.writeSizes.size(), allowed);
+
+		std::string expected = allowed == 0U ? std::string() : head;
+		if (allowed == 2U) {
+			expected += std::string(LargePieceBytes, '\0');
+		}
+
+		VHAL_CHECK_EQ(fixture.listener.socket.written, expected);
+	}
+}
+
+
+// The 101 head of a take-over is written before the new owner gets the socket, so the owner's first byte follows it.
+void ServerTakeOverWritesHeadBeforeOwnerBytes() {
+	ResetState();
+	FakeServerFixture fixture;
+	ServeScripted(fixture, "GET /upgrade HTTP/1.1\r\nHost: test\r\n\r\n", 5U);
+	const std::string_view switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n";
+	VHAL_CHECK_EQ(takeOverStatus, ResultStatus::ok);
+	VHAL_CHECK(upgradedSocket == &fixture.listener.socket);
+	VHAL_CHECK_EQ(fixture.listener.socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(fixture.listener.socket.written, switching);
+
+	std::array<uint8, 1> ownerByte{ 'x' };
+	VHAL_CHECK_EQ(upgradedSocket->WriteByteArray(ownerByte.data(), 1U), ResultStatus::ok);
+	VHAL_CHECK_EQ(fixture.listener.socket.written, std::string(switching) + "x");
+}
+
+
+// A take-over whose 101 head cannot be written is not a take-over: the handler gets the write error, the owner gets no socket, and the
+// connection closes.
+void ServerTakeOverWithFailedHeadIsRefused() {
+	ResetState();
+	FakeServerFixture fixture;
+	fixture.listener.socket.writesAllowed = 0U;
+	ServeScripted(fixture, "GET /upgrade HTTP/1.1\r\nHost: test\r\n\r\n", 5U);
+	VHAL_CHECK_EQ(takeOverStatus, ResultStatus::writeError);
+	VHAL_CHECK(upgradedSocket == nullptr);
+	VHAL_CHECK(!fixture.listener.socket.IsOpen());
+	VHAL_CHECK(fixture.listener.socket.written.empty());
+}
+
+
+// The bytes that an incomplete answer gathered are dropped with its connection, so the next connection gets exactly its own answer.
+void ServerIncompleteAnswerBytesStayWithItsConnection() {
+	ResetState();
+	FakeServerFixture fixture;
+	ServeScripted(fixture, "GET /begin-only HTTP/1.1\r\nHost: test\r\n\r\n", 10U);
+	VHAL_CHECK(!fixture.listener.socket.IsOpen());
+	ServeScripted(fixture, "GET /ok HTTP/1.1\r\nHost: test\r\n\r\n", 10U);
+	VHAL_CHECK_EQ(fixture.listener.socket.written, OkResponse);
+}
+
+
+// With no write buffer each part of the answer is a write of its own, as before the buffer: the answer of /ok takes nine writes.
+void ServerWithoutWriteBufferWritesEachPart() {
+	ResetState();
+	UnbufferedFakeServerFixture fixture;
+	fixture.listener.socket.slices.push_back("GET /ok HTTP/1.1\r\nHost: test\r\n\r\n");
+	fixture.listener.pending = true;
+	for (std::size_t roundIndex = 0U; roundIndex < 20U; roundIndex++) {
+		VhalSim::AdvanceMs(1U);
+		fixture.server.Process();
+	}
+
+	VHAL_CHECK_EQ(fixture.listener.socket.writeSizes.size(), 9U);
+	VHAL_CHECK_EQ(fixture.listener.socket.written, OkResponse);
+}
+
+
+// The 100 Continue goes out when the handler returns. The step answers in its third run, and that answer is one write after it.
+void ServerLaterAnswerOnThirdRunAfterContinue() {
+	ResetState();
+	laterAnswerOnRun = 3U;
+	FakeServerFixture fixture;
+	fixture.listener.socket.slices.push_back(
+		"POST /later-upload HTTP/1.1\r\nHost: test\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n");
+	fixture.listener.socket.slices.push_back("abcd");
+	fixture.listener.pending = true;
+	const std::string_view continueLine = "HTTP/1.1 100 Continue\r\n\r\n";
+	const std::string_view answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+
+	VhalSim::AdvanceMs(1U);
+	fixture.server.Process();
+	VHAL_CHECK_EQ(fixture.listener.socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(fixture.listener.socket.written, continueLine);
+
+	for (std::size_t roundIndex = 0U; roundIndex < 5U; roundIndex++) {
+		VhalSim::AdvanceMs(1U);
+		fixture.server.Process();
+	}
+
+	VHAL_CHECK_EQ(laterRuns, 3U);
+	VHAL_CHECK_EQ(receivedBody, "abcd");
+	VHAL_CHECK_EQ(fixture.listener.socket.writeSizes.size(), 2U);
+	VHAL_CHECK_EQ(fixture.listener.socket.written, std::string(continueLine) + std::string(answer));
+}
+
 }
 
 
@@ -1827,6 +2010,14 @@ int main() {
 		{ "http-server-later-upload-limit-piece-does-not-save", TestLaterUploadLimitPieceDoesNotSave },
 		{ "http-server-later-upload-limit-across-tick-wrap", TestLaterUploadLimitAcrossTheTickWrap },
 		{ "http-server-later-abandoned-before-timeout-answer", TestLaterAbandonedBeforeTimeoutAnswer },
+		{ "http-server-small-answers-one-write", ServerSmallAnswersAreOneWrite },
+		{ "http-server-request-timeout-one-write", ServerRequestTimeoutAnswerIsOneWrite },
+		{ "http-server-failed-write-stops-and-closes", ServerFailedWriteStopsAndCloses },
+		{ "http-server-take-over-writes-head-first", ServerTakeOverWritesHeadBeforeOwnerBytes },
+		{ "http-server-take-over-failed-head-refused", ServerTakeOverWithFailedHeadIsRefused },
+		{ "http-server-incomplete-bytes-stay-with-connection", ServerIncompleteAnswerBytesStayWithItsConnection },
+		{ "http-server-without-write-buffer", ServerWithoutWriteBufferWritesEachPart },
+		{ "http-server-later-third-run-after-continue", ServerLaterAnswerOnThirdRunAfterContinue },
 	};
 
 	for (const TestCase &testCase : cases) {
