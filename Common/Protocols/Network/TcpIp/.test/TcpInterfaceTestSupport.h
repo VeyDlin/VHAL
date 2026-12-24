@@ -72,12 +72,26 @@ inline constexpr auto BuildNoTcpStatistics() {
 }
 
 
+// Four connections and two listeners, with the counters: the backlog of a listener is 2, so the third SYN finds no room.
+inline constexpr auto BuildTcpListeners() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(4U).TcpListeners(2U).Statistics();
+}
+
+
+// Two connections and one listener, as an application that serves one port uses it.
+inline constexpr auto BuildTcpOneListener() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(2U).TcpListeners(1U);
+}
+
+
 using TcpInterfaceOne = TcpIp::Interface<&BuildTcpOne>;
 using TcpInterfaceTwo = TcpIp::Interface<&BuildTcpTwo>;
 using TcpInterfaceFour = TcpIp::Interface<&BuildTcpFour>;
 using TcpInterfaceStatistics = TcpIp::Interface<&BuildTcpStatistics>;
 using TcpInterfaceWithUdp = TcpIp::Interface<&BuildTcpWithUdp>;
 using NoTcpInterfaceStatistics = TcpIp::Interface<&BuildNoTcpStatistics>;
+using TcpInterfaceListeners = TcpIp::Interface<&BuildTcpListeners>;
+using TcpInterfaceOneListener = TcpIp::Interface<&BuildTcpOneListener>;
 
 
 // The MAC address of the group 01:00:5E:00:00:01 (a multicast address, RFC 1112 section 6.4), used as a source that no reply may go to.
@@ -390,6 +404,37 @@ inline TcpIp::TcpSocket OpenScripted(HostType& host, SimulatedLink& link, Endpoi
 	static_cast<void>(Deliver(link, frame));
 	host.Poll();
 	return handle.Value();
+}
+
+
+// The index of the last TCP frame that the link sent, or the sent count when none is in the log.
+inline std::size_t LastSentTcpIndex(const SimulatedLink& link) {
+	std::size_t total = link.SentCount();
+	std::size_t first = total > SimulatedLink::logDepth ? total - SimulatedLink::logDepth : 0U;
+	for (std::size_t index = total; index > first; index--) {
+		if (SentIsTcp(link, index - 1U)) {
+			return index - 1U;
+		}
+	}
+
+	return total;
+}
+
+
+// Makes the host know the MAC address of a peer, by the ARP reply that the peer sends, and polls it. Its segments to the peer then leave at once.
+template <typename HostType>
+inline void LearnPeer(HostType& host, SimulatedLink& link, Endpoint peer, MacAddress peerMac) {
+	std::array<uint8, 60> reply = ArpReplyFrame(peerMac, peer.address, link.GetMacAddress(), host.GetAddress());
+	static_cast<void>(link.Inject(reply));
+	host.Poll();
+}
+
+
+// A segment of the peer to the host's port: the peer's port and address are the source, with the given sequence and acknowledgment numbers,
+// flags and window. The frame is built with the codecs, as PeerSegment builds it.
+inline TestFrame PeerFrame(Endpoint peer, MacAddress peerMac, MacAddress hostMac, Ipv4Address hostAddress, uint16 hostPort, uint32 sequence, uint32 acknowledgment, uint8 flags, uint16 window) {
+	TcpIp::TcpSegment segment = MakeSegment(peer.port, hostPort, sequence, acknowledgment, flags, window);
+	return PeerSegment(peerMac, hostMac, peer.address, hostAddress, segment, 0x0400U);
 }
 
 

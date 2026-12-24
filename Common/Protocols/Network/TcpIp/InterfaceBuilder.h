@@ -68,6 +68,10 @@ struct InterfaceSettings {
 
 	// The ranges of out-of-order text of each connection. TcpOutOfOrder() sets it; zero is off, and then the connections have none of that code.
 	std::size_t tcpOutOfOrderRanges = 0U;
+
+	// The TCP listeners of the interface (TcpListenerTable.h). TcpListeners() sets it; zero is no listener, and the interface then holds no listener
+	// storage and no code for them.
+	std::size_t tcpListeners = 0U;
 };
 
 
@@ -88,6 +92,9 @@ inline constexpr std::size_t MaximumTcpConnections = 32U;
 
 // The out-of-order ranges of one connection (TcpOutOfOrder): at most 16, the largest count that TcpConnection.h accepts.
 inline constexpr std::size_t MaximumTcpOutOfOrderRanges = 16U;
+
+// The listeners of one interface: a listener handle keeps its index in a byte, and each listener takes at least one connection of the table.
+inline constexpr std::size_t MaximumTcpListeners = 16U;
 
 
 template <uint32 (*ClockFn)() = nullptr, bool StatisticsEnabled = false, uint32 (*RandomFn)() = nullptr>
@@ -279,6 +286,17 @@ public:
 	}
 
 
+	// The TCP listeners (TcpListenerTable.h): the number of ports that a caller may listen on at once. Between 1 and 16. Off unless this is called.
+	// It needs Tcp(), which Check() enforces. A listener takes its connections from the table of Tcp().
+	constexpr InterfaceBuilder TcpListeners(std::size_t count = 1U) const {
+		Require<"TcpIp: TcpListeners() needs at least 1 listener">(count >= 1U);
+		Require<"TcpIp: TcpListeners() takes at most 16 listeners">(count <= MaximumTcpListeners);
+		InterfaceBuilder next = *this;
+		next.settings.tcpListeners = count;
+		return next;
+	}
+
+
 	constexpr InterfaceSettings GetSettings() const {
 		return settings;
 	}
@@ -297,6 +315,8 @@ public:
 			settings.tcpConnections == 0U || settings.transmitBufferSize >= MinimumTcpTransmitBufferSize);
 		Require<"TcpIp: TcpOutOfOrder() needs Tcp(): the ranges belong to the connections">(
 			settings.tcpOutOfOrderRanges == 0U || settings.tcpConnections > 0U);
+		Require<"TcpIp: TcpListeners() needs Tcp(): a listener takes its connections from the table of Tcp()">(
+			settings.tcpListeners == 0U || settings.tcpConnections > 0U);
 		return true;
 	}
 };

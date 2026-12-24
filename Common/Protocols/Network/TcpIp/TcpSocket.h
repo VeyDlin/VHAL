@@ -1,7 +1,7 @@
 #pragma once
-// The types of the TCP module of the interface: the handle of an open connection, its states of RFC 9293 section 3.3.2, the settings a
-// caller gives at open, the status that a caller reads, and the counters of the module. A handle is valid while its slot still holds the
-// generation it was given, as UdpSocket does, so the handle of a closed connection is refused.
+// The types of the TCP module of the interface: the handle of an open connection, the handle of a listener, its states of RFC 9293 section
+// 3.3.2, the settings a caller gives at open, the status that a caller reads, and the counters of the module. A handle is valid while its slot
+// still holds the generation it was given, as UdpSocket does, so the handle of a closed connection is refused.
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -24,6 +24,34 @@ struct TcpSocket {
 	constexpr bool IsValid() const {
 		return generation != 0U;
 	}
+};
+
+
+// A handle to a listener of the interface (ListenTcp): the listener slot and the generation it had when it was opened. Generation 0 is never a
+// live listener, so a default handle is invalid. A handle is refused with notExist once its listener is closed.
+struct TcpListener {
+	uint8 index = 0U;
+	uint16 generation = 0U;
+
+
+	constexpr bool IsValid() const {
+		return generation != 0U;
+	}
+};
+
+
+// The settings of a listener. backlog is the number of its connections that nobody has accepted yet, half open and established together, at
+// least 1. handshakeTimeoutMs is the time that a half-open connection waits for the peer's ACK before it ends with connectionTimedOut; it is
+// 10 seconds by default, and not the 3 minutes of an active open, since a few SYNs without an answer must not hold a server for minutes (RFC
+// 4987 section 3.4 names the timer). It is at least 1 and at most MaximumTcpIntervalMs. noDelay and keepAliveMs are given to every connection of
+// the listener, as the same settings of an active open. SYN cookies are not built. A connection that is established and that nobody accepts keeps
+// its place of the backlog until it is accepted, fails or its peer resets it. An application that listens calls AcceptTcp regularly; with
+// keepAliveMs a peer that vanished is noticed, so that its place is freed.
+struct TcpListenerSettings {
+	uint8 backlog = 2U;
+	uint32 handshakeTimeoutMs = 10000U;
+	bool noDelay = false;
+	uint32 keepAliveMs = 0U;
 };
 
 
@@ -80,7 +108,9 @@ struct TcpStatus {
 
 // The counters of the TCP module. Each counts the segments of the module, not the frames of the link. segmentsSent counts each TCP segment that
 // IPv4 takes, the resets included, so a segment that waits for an ARP reply counts as sent. resetsSent counts those of them that are resets.
-// The interface keeps them, not the connections, so a connection's own state does not grow for them.
+// connectionsOpened counts the connections that ConnectTcp opened and the passive opens of the listeners; connectionsAccepted counts the
+// connections that AcceptTcp handed out, and connectionsDropped the SYNs that found no room. The interface keeps them, not the connections, so a
+// connection's own state does not grow for them.
 struct TcpStatistics {
 	uint32 connectionsOpened = 0U;
 	uint32 connectionsFailed = 0U;
@@ -90,6 +120,8 @@ struct TcpStatistics {
 	uint32 segmentsDroppedBadChecksum = 0U;
 	uint32 resetsSent = 0U;
 	uint32 resetsReceived = 0U;
+	uint32 connectionsAccepted = 0U;
+	uint32 connectionsDropped = 0U;
 };
 
 

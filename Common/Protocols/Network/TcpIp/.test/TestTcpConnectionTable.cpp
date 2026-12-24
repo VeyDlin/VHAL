@@ -440,7 +440,76 @@ static void BuilderAcceptsItsOwnLimits() {
 }
 
 
+// The table of an interface with TcpListeners(): the slots of a listener keep their owner and their place in the order of AcceptTcp.
+using ListenerTable = TcpConnectionTable<4U, 64U, 64U, &TestRandom, 0U, true>;
+
+
+// Claims a slot for the listener and passive-opens it from a SYN of remote, as the interface does. The initial sequence number is 1000. The
+// connection waits in SYN-RECEIVED, and it has no place in the order of AcceptTcp yet.
+static std::size_t OpenWaiting(ListenerTable& table, Endpoint remote) {
+	MacAddress peerMac;
+	std::size_t index = table.ClaimForListener(80U, remote, 0U, 1U, peerMac);
+	VHAL_CHECK(index != ListenerTable::noConnection);
+	Peer peer;
+	TcpSegment syn = peer.Segment(TcpSegment::flagSyn, 5000U, 0U, "", 8192U, 1460U);
+	TcpConnection& connection = table.slots[index].connection;
+	connection.OpenPassive(Endpoint{ localAddress, 80U }, remote, 1000U, syn, 1460U, TcpSocketSettings(), TcpConnection::TcpLimits(), 0U);
+	VHAL_CHECK(connection.State() == TcpState::synReceived);
+	TcpConnection::TcpOutgoing synAck;
+	VHAL_CHECK(connection.NextSegment(0U, synAck));
+	connection.Sent(synAck, 0U);
+	return index;
+}
+
+
+// Completes the handshake of a waiting slot with its ACK, and gives it its place in the order of AcceptTcp.
+static void CompleteHandshake(ListenerTable& table, std::size_t index) {
+	Peer peer;
+	TcpSegment reset;
+	TcpConnection& connection = table.slots[index].connection;
+	VHAL_CHECK(!connection.Arrive(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U), 0U, reset));
+	VHAL_CHECK(connection.State() == TcpState::established);
+	table.NoteEstablished(index);
+}
+
+
+// Three connections of one listener are waiting, and their handshakes complete in the order of the slots 2, 0 and 1. AcceptTcp gives them in
+// the order of establishing, and not the order of the slots: FindAccepted gives the first one that was established, the next one after its
+// accept, and so on. A connection of another generation of the listener is not given. The counter that orders them is 32 bits and compares
+// with TcpSequence::Before, so the order holds across its wrap; the wrap itself is not reached in this test, since the counter starts at 0.
+static void AcceptOrderIsTheOrderOfEstablishing() {
+	ListenerTable table;
+	std::array<Endpoint, 3U> remotes{ remoteOne, remoteTwo, Endpoint{ Ipv4Address(10, 200, 0, 4), 5001U } };
+	std::array<std::size_t, 3U> indexes{};
+	for (std::size_t position = 0U; position < 3U; position++) {
+		indexes[position] = OpenWaiting(table, remotes[position]);
+	}
+
+	VHAL_CHECK_EQ(table.WaitingCount(0U, 1U), 3U);
+	VHAL_CHECK_EQ(table.FindAccepted(0U, 1U), ListenerTable::noConnection);
+	CompleteHandshake(table, indexes[2U]);
+	CompleteHandshake(table, indexes[0U]);
+	CompleteHandshake(table, indexes[1U]);
+	VHAL_CHECK_EQ(table.FindAccepted(0U, 2U), ListenerTable::noConnection);
+
+	std::array<std::size_t, 3U> given{};
+	for (std::size_t position = 0U; position < 3U; position++) {
+		given[position] = table.FindAccepted(0U, 1U);
+		VHAL_CHECK(given[position] != ListenerTable::noConnection);
+		TcpSocket handle = table.Accept(given[position]);
+		VHAL_CHECK(table.Resolve(handle) != nullptr);
+	}
+
+	VHAL_CHECK_EQ(given[0U], indexes[2U]);
+	VHAL_CHECK_EQ(given[1U], indexes[0U]);
+	VHAL_CHECK_EQ(given[2U], indexes[1U]);
+	VHAL_CHECK_EQ(table.FindAccepted(0U, 1U), ListenerTable::noConnection);
+	VHAL_CHECK_EQ(table.WaitingCount(0U, 1U), 0U);
+}
+
+
 int main() {
+	AcceptOrderIsTheOrderOfEstablishing();
 	FirstPortIsChosenAfterTheSecretIsDrawn();
 	SecretIsDrawnOnlyOnce();
 	ConsecutivePortsForOneRemoteEnd();

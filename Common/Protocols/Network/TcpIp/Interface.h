@@ -69,6 +69,11 @@
 //   flight, codes 0, 1 and 5 are soft errors (networkIsUnreachable), codes 2 and 3 refuse the opening (connectionRefused) and are soft errors
 //   otherwise, and code 4 lowers the segment size to the next-hop MTU less 40 (RFC 1191). A next-hop MTU below 68, and every other code, is ignored.
 // - Without Tcp() a TCP segment is counted in framesUnsupported, and the interface has none of the TCP storage (the table is empty).
+// - Listeners (TcpListeners() only). ListenTcp takes a port with no address needed. A SYN for no connection to the port of a listener, and to our
+//   own address, opens a passive connection (OpenFromSyn): the slot belongs to the listener, with no handle, until AcceptTcp hands it out. The
+//   backlog of the listener bounds its connections that nobody accepted, half open or established. A SYN with no room, or from a peer that
+//   ConnectTcp could not reach, is dropped in silence, so that the peer tries again. A RST in SYN-RECEIVED ends the connection without an
+//   error. CloseTcpListener resets the connections that nobody accepted; the accepted ones are not touched.
 //
 // Buffers. One transmit-sized buffer, frameBuffer, holds every outgoing frame, built in place: the upper layer writes its message at
 // IpPayloadArea(), the IPv4 header goes in front of it, and the Ethernet header in front of that, with the padding after. ARP packets are
@@ -88,6 +93,7 @@
 #include <Protocols/Network/TcpIp/Ipv4Packet.h>
 #include <Protocols/Network/TcpIp/TcpConnection.h>
 #include <Protocols/Network/TcpIp/TcpConnectionTable.h>
+#include <Protocols/Network/TcpIp/TcpListenerTable.h>
 #include <Protocols/Network/TcpIp/TcpSegment.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Protocols/Network/TcpIp/UdpPacket.h>
@@ -201,6 +207,8 @@ private:
 	static constexpr uint32 tcpMaximumSegmentLifetimeMs = settings.tcpMaximumSegmentLifetimeMs;
 	static constexpr uint32 tcpGiveUpMs = settings.tcpGiveUpMs;
 	static constexpr std::size_t tcpOutOfOrderRanges = settings.tcpOutOfOrderRanges;
+	static constexpr std::size_t tcpListenerCount = settings.tcpListeners;
+	static constexpr bool tcpListenersEnabled = tcpListenerCount > 0U;
 
 	// The header bytes of a TCP segment in an IPv4 datagram without options, and with the Ethernet header in front of them.
 	static constexpr uint32 tcpHeaderBytes = static_cast<uint32>(Ipv4Packet::minimumHeaderSize + TcpSegment::minimumHeaderSize);
@@ -218,7 +226,8 @@ private:
 	// The segments beyond the send ring's size that one call of SendSlotOutput may take: the control segments, RST, FIN, ACK and SYN. The bound
 	// makes the call end, even when the link refuses a segment in a way that makes no progress.
 	static constexpr std::size_t controlSegmentAllowance = 16U;
-	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges>, NoTcpConnectionTable>;
+	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges, tcpListenersEnabled>, NoTcpConnectionTable>;
+	using TcpListenerTableType = std::conditional_t<tcpListenersEnabled, TcpListenerTable<tcpListenerCount>, NoTcpListenerTable>;
 	using TcpStatisticsType = std::conditional_t<tcpStatisticsBuilt, TcpStatistics, NoTcpStatistics>;
 
 
@@ -250,6 +259,7 @@ private:
 	[[no_unique_address]] UdpTableType udp{};
 	[[no_unique_address]] UdpStatisticsType udpStatistics{};
 	[[no_unique_address]] TcpTableType tcp{};
+	[[no_unique_address]] TcpListenerTableType listeners{};
 	[[no_unique_address]] TcpStatisticsType tcpStatistics{};
 
 
@@ -663,6 +673,93 @@ public:
 		}
 
 		return slot->connection.Status();
+	}
+
+
+	// Opens a listener on port (RFC 9293 section 3.10.1, the passive OPEN). Port 0 takes a free ephemeral port. The settings are checked first: invalidParameter
+	// for a backlog of 0, a handshake time-out of 0 or above MaximumTcpIntervalMs, and a keep-alive above it. Then addressAlreadyInUse when a listener
+	// holds the port, and busy when every listener is open. A listener needs no address, and it stays through an address change.
+	Result<TcpListener> ListenTcp(uint16 port, const TcpListenerSettings& listenerSettings = {}) requires (tcpListenersEnabled) {
+		if (listenerSettings.backlog == 0U || listenerSettings.handshakeTimeoutMs == 0U || listenerSettings.handshakeTimeoutMs > MaximumTcpIntervalMs ||
+			listenerSettings.keepAliveMs > MaximumTcpIntervalMs) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint16 localPort = port;
+		if (localPort == 0U) {
+			localPort = tcp.ChooseListenerPort([this](uint16 candidate) -> bool {
+				return listeners.PortInUse(candidate);
+			});
+		} else if (listeners.PortInUse(localPort)) {
+			return ResultStatus::addressAlreadyInUse;
+		}
+
+		std::size_t index = listeners.FindFree();
+		if (index == TcpListenerTableType::noListener) {
+			return ResultStatus::busy;
+		}
+
+		return listeners.Open(index, localPort, listenerSettings);
+	}
+
+
+	// Hands the application the oldest established connection of the listener that nobody has accepted yet, in the order in which they were
+	// established. timeout when none is established yet, and notExist for a stale handle. A connection that failed before it was accepted is not
+	// given out: its slot is free.
+	Result<TcpSocket> AcceptTcp(TcpListener listener) requires (tcpListenersEnabled) {
+		if (listeners.Resolve(listener) == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		std::size_t index = tcp.FindAccepted(listener.index, listener.generation);
+		if (index == TcpTableType::noConnection) {
+			return ResultStatus::timeout;
+		}
+
+		CountTcpStatistic(&TcpStatistics::connectionsAccepted);
+		return tcp.Accept(index);
+	}
+
+
+	// Closes the listener and frees its port. Each connection that nobody has accepted is aborted: a RST goes to its peer at once, and its slot is
+	// free. The accepted connections are not touched. notExist for a stale handle.
+	ResultStatus CloseTcpListener(TcpListener listener) requires (tcpListenersEnabled) {
+		if (listeners.Resolve(listener) == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		for (std::size_t attempt = 0U; attempt < tcpConnectionCount; attempt++) {
+			std::size_t index = tcp.FindWaiting(listener.index, listener.generation);
+			if (index == TcpTableType::noConnection) {
+				break;
+			}
+
+			typename TcpTableType::Slot& slot = tcp.slots[index];
+			ResultStatus before = TcpErrorOf(index);
+			Endpoint peer = slot.remote;
+			MacAddress peerMac;
+			bool halfOpen = tcp.HalfOpenPeerMac(index, peerMac);
+			TcpSegment reset;
+			if (slot.connection.Abort(reset)) {
+				static_cast<void>(SendReset(reset, peer.address, halfOpen ? &peerMac : nullptr));
+			}
+
+			CountTcpFailure(before, index);
+		}
+
+		static_cast<void>(listeners.Close(listener));
+		return ResultStatus::ok;
+	}
+
+
+	// The local port of an open listener. notExist for a stale handle.
+	Result<uint16> LocalPortOf(TcpListener listener) const requires (tcpListenersEnabled) {
+		const typename TcpListenerTableType::Entry* open = listeners.Resolve(listener);
+		if (open == nullptr) {
+			return ResultStatus::notExist;
+		}
+
+		return open->localPort;
 	}
 
 
@@ -1664,13 +1761,21 @@ private:
 				return;
 			}
 
+			// A half-open connection of a listener answers the MAC address of its SYN's frame. The stack has not learned that address from ARP, so its
+			// segments need no ARP reply, and they take no place of the pending table.
+			MacAddress halfOpenMac;
+			bool halfOpen = false;
+			if constexpr (tcpListenersEnabled) {
+				halfOpen = tcp.HalfOpenPeerMac(index, halfOpenMac);
+			}
+
 			if (outgoing.header.Has(TcpSegment::flagReset)) {
-				static_cast<void>(SendReset(outgoing.header, slot.remote.address, nullptr));
+				static_cast<void>(SendReset(outgoing.header, slot.remote.address, halfOpen ? &halfOpenMac : nullptr));
 				slot.connection.Sent(outgoing, now);
 				continue;
 			}
 
-			if (TcpWaitsForArp(slot.remote.address)) {
+			if (!halfOpen && TcpWaitsForArp(slot.remote.address)) {
 				return;
 			}
 
@@ -1693,7 +1798,9 @@ private:
 				return;
 			}
 
-			if (SendIpv4InPlace(slot.remote.address, Ipv4Packet::protocolTcp, total) != ResultStatus::ok) {
+			ResultStatus sent = halfOpen ? SendIpv4ToMac(halfOpenMac, slot.remote.address, Ipv4Packet::protocolTcp, total)
+				: SendIpv4InPlace(slot.remote.address, Ipv4Packet::protocolTcp, total);
+			if (sent != ResultStatus::ok) {
 				return;
 			}
 
@@ -1748,6 +1855,92 @@ private:
 	}
 
 
+	// The sizes of a connection's segments (RFC 9293 section 3.7.1). We announce the smaller of the link's MTU less the 40 bytes of the two headers and
+	// our receive ring: a frame is read in place in the link, so the transmit buffer does not limit what we receive. We send segments of at most the
+	// smaller of the MTU less 40 and the transmit buffer less 54, since the transmit buffer holds the segment's bytes. messageTooLong when either
+	// is below the smallest segment of a connection.
+	ResultStatus TcpSegmentSizes(uint32& announced, uint32& sending) requires (tcpEnabled) {
+		uint32 linkSegment = link.GetMtu() > tcpHeaderBytes ? static_cast<uint32>(link.GetMtu()) - tcpHeaderBytes : 0U;
+		announced = linkSegment < tcpReceiveBytes ? linkSegment : static_cast<uint32>(tcpReceiveBytes);
+		uint32 sendable = static_cast<uint32>(transmitBufferSize - tcpFrameHeaderBytes);
+		sending = linkSegment < sendable ? linkSegment : sendable;
+		if (announced < TcpConnection::minimumSegmentBytes || sending < TcpConnection::minimumSegmentBytes) {
+			return ResultStatus::messageTooLong;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// The limits of a connection: the builder's timing settings, and the largest segment that it sends.
+	TcpConnection::TcpLimits TcpLimitsFor(uint32 sending) const requires (tcpEnabled) {
+		TcpConnection::TcpLimits limits;
+		limits.minimumRetransmitMs = tcpMinimumRetransmitMs;
+		limits.maximumSegmentLifetimeMs = tcpMaximumSegmentLifetimeMs;
+		limits.giveUpMs = tcpGiveUpMs;
+		limits.maximumSendSegmentBytes = static_cast<uint16>(sending);
+		return limits;
+	}
+
+
+	// True when ConnectTcp could open a connection to the peer: a port that is not 0, an address that is neither ours nor a bad source, and a route,
+	// which is the subnet or the gateway. ConnectTcp refuses the other peers, so a listener refuses their SYNs too.
+	bool CanReachPeer(Endpoint peer) const requires (tcpListenersEnabled) {
+		if (peer.port == 0U || peer.address == address || IsBadSourceAddress(peer.address)) {
+			return false;
+		}
+
+		return SameNetwork(peer.address, address, netmask) || !gateway.IsZero();
+	}
+
+
+	// A SYN for no connection (RFC 9293 section 3.10.7.2) to the port of a listener opens a passive connection, and the call returns true. Without a
+	// listener on the port it returns false, and the caller answers as for a closed port. A SYN from a peer that ConnectTcp could not reach is dropped,
+	// and so is one that finds no room: the backlog of the listener is full, or no slot is free. Both are dropped in silence, so that the peer tries
+	// again. A SYN that finds no room counts in connectionsDropped.
+	bool OpenFromSyn(const TcpSegment& syn, Endpoint peer, const MacAddress& peerMac, uint32 now) requires (tcpListenersEnabled) {
+		std::size_t listenerIndex = listeners.FindPort(syn.destinationPort);
+		if (listenerIndex == TcpListenerTableType::noListener) {
+			return false;
+		}
+
+		if (!CanReachPeer(peer)) {
+			return true;
+		}
+
+		const typename TcpListenerTableType::Entry& entry = listeners.entries[listenerIndex];
+		uint8 listener = static_cast<uint8>(listenerIndex);
+		uint32 announced = 0U;
+		uint32 sending = 0U;
+		if (TcpSegmentSizes(announced, sending) != ResultStatus::ok) {
+			return true;
+		}
+
+		if (tcp.WaitingCount(listener, entry.generation) >= static_cast<std::size_t>(entry.settings.backlog)) {
+			CountTcpStatistic(&TcpStatistics::connectionsDropped);
+			return true;
+		}
+
+		uint32 initialSequence = tcp.ChooseInitialSequence(address, syn.destinationPort, peer, now);
+		std::size_t index = tcp.ClaimForListener(syn.destinationPort, peer, listener, entry.generation, peerMac);
+		if (index == TcpTableType::noConnection) {
+			CountTcpStatistic(&TcpStatistics::connectionsDropped);
+			return true;
+		}
+
+		TcpSocketSettings socketSettings;
+		socketSettings.noDelay = entry.settings.noDelay;
+		socketSettings.connectTimeoutMs = entry.settings.handshakeTimeoutMs;
+		socketSettings.keepAliveMs = entry.settings.keepAliveMs;
+		socketSettings.localPort = syn.destinationPort;
+		Endpoint local{ address, syn.destinationPort };
+		tcp.slots[index].connection.OpenPassive(local, peer, initialSequence, syn, static_cast<uint16>(announced), socketSettings, TcpLimitsFor(sending), now);
+		CountTcpStatistic(&TcpStatistics::connectionsOpened);
+		RunSlotOutput(index, now);
+		return true;
+	}
+
+
 	// A TCP segment that arrived (RFC 9293 section 3.10.7). It is checked (a bad checksum is counted in segmentsDroppedBadChecksum), then given to
 	// the connection of its remote end and local port. A segment for no connection draws a reset, to the source MAC of its frame, unless it is
 	// itself a reset. A segment to a broadcast or multicast address, or from a multicast source, is not for us and gets no answer.
@@ -1781,6 +1974,12 @@ private:
 		peer.port = segment.sourcePort;
 		std::size_t index = tcp.FindConnection(peer, segment.destinationPort);
 		if (index == TcpTableType::noConnection) {
+			if constexpr (tcpListenersEnabled) {
+				if (segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && !segment.Has(TcpSegment::flagReset) && OpenFromSyn(segment, peer, sourceMac, now)) {
+					return;
+				}
+			}
+
 			TcpSegment reset;
 			if (TcpSegment::ResetFor(segment, reset)) {
 				static_cast<void>(SendReset(reset, datagram.source, &sourceMac));
@@ -1794,6 +1993,10 @@ private:
 		TcpSegment reset;
 		if (slot.connection.Arrive(segment, now, reset)) {
 			static_cast<void>(SendReset(reset, datagram.source, &sourceMac));
+		}
+
+		if constexpr (tcpListenersEnabled) {
+			tcp.NoteEstablished(index);
 		}
 
 		CountTcpFailure(before, index);

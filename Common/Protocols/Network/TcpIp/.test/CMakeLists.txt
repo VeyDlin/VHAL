@@ -58,7 +58,8 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpStatistics.cpp
   TestInterfaceTcpRandom.cpp
   TestInterfaceTcpFrames.cpp
-  TestInterfaceTcpFaults.cpp)
+  TestInterfaceTcpFaults.cpp
+  TestInterfaceTcpListeners.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -83,6 +84,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSocket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnection.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnectionTable.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpListenerTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/StackRunner.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/CooperativeRunner.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SocketPort.h"
@@ -597,6 +599,17 @@ vhal_test(TestInterfaceTcpRandom.cpp
 # reorder and duplicates at 5 %, and the three with 1 % bit errors). The data is identical, each fault of the mix fires, both sides close, and
 # the slots are free after 2 MSL. It runs on every platform.
 vhal_test(TestInterfaceTcpFaults.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The listeners of the TCP module over the simulated wire: the frames of a passive open, the refusals of ListenTcp, the backlog that drops a SYN
+# in silence, a RST or the handshake time-out that frees a pending slot, the ICMP quotes of a SYN,ACK, a listener closed and opened again, the
+# order of AcceptTcp, a pending connection that the peer ends, the SYNs that are not taken, an address change, a listener and an active connection
+# on one port, and a server and a client of two interfaces with 100 KB each way and a simultaneous close.
+vhal_test(TestInterfaceTcpListeners.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

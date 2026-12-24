@@ -27,17 +27,21 @@
 // live one is valid; the slot of a handle let go is free within probeBoundMs (the bound is checked at the probes and in full at the end of the run);
 // the counters are monotone, connectionsOpened is the number of connections the run opened, and segmentsSent equals the TCP frames that the link
 // took, plus the frames that the pending table dropped, plus at most one frame that still waits there. Each seed gives the same run.
+// Each host also has a listener, which it opens and closes at times. The other host connects to it, and the listener accepts those connections
+// late or never: an accepted connection is a pair's end, and its bytes are checked against the other end, while a connection that nobody accepts
+// receives nothing. Closing a listener resets the connections that nobody accepted. The end of the run closes the listeners, and then every
+// slot must be free.
 using namespace InterfaceTest;
 
 
-// The interface of the run: Tcp(4) with rings of 536 bytes, the statistics, and the timers at the least of their ranges, so that a connection
-// that cannot finish ends within seconds of simulated time. Ranges is the count of TcpOutOfOrder, 0 when the option is not chosen.
+// The interface of the run: Tcp(4) with rings of 536 bytes, two listeners, the statistics, and the timers at the least of their ranges, so that a
+// connection that cannot finish ends within seconds of simulated time. Ranges is the count of TcpOutOfOrder, 0 when the option is not chosen.
 template <std::size_t Ranges>
 inline constexpr auto BuildRandomHost() {
 	if constexpr (Ranges == 0U) {
-		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
+		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpListeners(2U).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
 	} else {
-		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpOutOfOrder(Ranges).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
+		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpListeners(2U).TcpOutOfOrder(Ranges).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
 	}
 }
 
@@ -60,6 +64,10 @@ inline constexpr std::size_t maximumOptionBytes = 40U;
 inline constexpr uint16 discardPort = 9U;
 inline constexpr uint16 closedPortBase = 7000U;
 inline constexpr uint32 startMs = 0xFFFF0000U;
+// The port of the listener of each host, and the first local port of the connections that connect to a listener. The backlog of each listener.
+inline constexpr uint16 listenerPortBase = 6100U;
+inline constexpr uint16 listenerPairPortBase = 8000U;
+inline constexpr uint32 listenerBacklog = 2U;
 
 
 // The bytes of a stream at a position. A receiver that takes a byte from another place, or from another stream, sees a mismatch.
@@ -308,9 +316,15 @@ private:
 	std::array<TcpIp::TcpStatistics, 2U> previous{};
 	uint32 nextStream = 1U;
 	uint32 pairCount = 0U;
+	uint32 listenerPairCount = 0U;
+	std::array<TcpIp::TcpListener, 2U> listeners{};
+	std::array<bool, 2U> listening{};
 
 
 	void Step(std::size_t step);
+	void ListenerStep();
+	void OpenListenerPair();
+	void AcceptOn(std::size_t index);
 	void AdvanceClock();
 	void ChangeLinksAndAddresses();
 	void RestoreAddress(std::size_t index);
@@ -337,6 +351,9 @@ private:
 	std::size_t YoungReleasedCount(std::size_t index) const;
 	Ipv4Address AddressOf(std::size_t index) const;
 	MacAddress MacOf(std::size_t index) const;
+	uint16 ListenPortOf(std::size_t index) const;
+	uint32 PendingBound(std::size_t index) const;
+	std::size_t FindAwaitingEnd(std::size_t index, Endpoint peer) const;
 	RandomHost<Ranges>& Host(std::size_t index);
 	SimulatedLink& Wire(std::size_t index);
 	CountingLink& Counting(std::size_t index);
@@ -405,6 +422,12 @@ void BasicRandomRun<Ranges>::Step(std::size_t step) {
 		InjectSegment();
 	} else if (action < 78U) {
 		InjectIcmp();
+	} else if (action < 81U) {
+		ListenerStep();
+	} else if (action < 86U) {
+		OpenListenerPair();
+	} else if (action < 96U) {
+		AcceptOn(random.Below(2U));
 	}
 
 	PollHosts();
@@ -603,6 +626,103 @@ void BasicRandomRun<Ranges>::OpenLone() {
 	uint32 stream = nextStream;
 	nextStream++;
 	Record(entry, true, index, noConnection, handle.Value(), remote, status.Value().localPort, stream, 0U);
+}
+
+
+// A listener of a host is opened on its port, or closed. Once it is closed, its handle is stale: AcceptTcp and CloseTcpListener give notExist.
+template <std::size_t Ranges>
+void BasicRandomRun<Ranges>::ListenerStep() {
+	std::size_t index = random.Below(2U);
+	if (!listening[index]) {
+		if (random.ChancePerThousand(300U)) {
+			Result<TcpIp::TcpListener> listener = Host(index).ListenTcp(ListenPortOf(index));
+			VHAL_CHECK(listener.IsOk());
+			listeners[index] = listener.Value();
+			listening[index] = true;
+		}
+
+		return;
+	}
+
+	if (random.ChancePerThousand(50U)) {
+		TcpIp::TcpListener old = listeners[index];
+		VHAL_CHECK_EQ(Host(index).CloseTcpListener(old), ResultStatus::ok);
+		listening[index] = false;
+		Result<TcpIp::TcpSocket> accepted = Host(index).AcceptTcp(old);
+		VHAL_CHECK(accepted.IsErr());
+		VHAL_CHECK_EQ(accepted.Error(), ResultStatus::notExist);
+		VHAL_CHECK_EQ(Host(index).CloseTcpListener(old), ResultStatus::notExist);
+	}
+}
+
+
+// A connection from a host to the listener of the other one. Its end is held by the connecting host, and it has no partner until AcceptOn gives
+// it one: it is a lone end until then, and it receives nothing.
+template <std::size_t Ranges>
+void BasicRandomRun<Ranges>::OpenListenerPair() {
+	std::size_t connecting = random.Below(2U);
+	std::size_t target = 1U - connecting;
+	if (!listening[target] || !hasAddress[connecting] || !hasAddress[target] || HeldCount(connecting) >= 2U || HeldCount(target) >= 2U) {
+		return;
+	}
+
+	std::size_t first = FreeEntry(noConnection);
+	if (first == noConnection) {
+		return;
+	}
+
+	uint16 localPort = static_cast<uint16>(listenerPairPortBase + listenerPairCount % 64U);
+	listenerPairCount++;
+	TcpIp::TcpSocketSettings settings;
+	settings.localPort = localPort;
+	settings.noDelay = random.ChancePerThousand(200U);
+	settings.connectTimeoutMs = random.ChancePerThousand(500U) ? 3000U : 8000U;
+	settings.keepAliveMs = random.ChancePerThousand(300U) ? 2000U : 0U;
+	Endpoint remote{ AddressOf(target), ListenPortOf(target) };
+	Result<TcpIp::TcpSocket> handle = Host(connecting).ConnectTcp(remote, settings);
+	if (handle.IsErr()) {
+		VHAL_CHECK(handle.Error() == ResultStatus::busy || handle.Error() == ResultStatus::addressAlreadyInUse);
+		return;
+	}
+
+	opened[connecting]++;
+	uint32 connectingStream = nextStream;
+	uint32 targetStream = nextStream + 1U;
+	nextStream += 2U;
+	ForgetPartnerOf(first);
+	Record(first, false, connecting, noConnection, handle.Value(), remote, localPort, connectingStream, targetStream);
+}
+
+
+// The listener of index takes one connection that waits. It becomes the end of the pair whose other end is held by the other host and connected to
+// this listener, with the streams swapped. A connection that matches no such end has no stream to check, so it is let go at once.
+template <std::size_t Ranges>
+void BasicRandomRun<Ranges>::AcceptOn(std::size_t index) {
+	if (!listening[index]) {
+		return;
+	}
+
+	Result<TcpIp::TcpSocket> accepted = Host(index).AcceptTcp(listeners[index]);
+	if (accepted.IsErr()) {
+		VHAL_CHECK_EQ(accepted.Error(), ResultStatus::timeout);
+		return;
+	}
+
+	Result<TcpIp::TcpStatus> status = Host(index).StatusOf(accepted.Value());
+	VHAL_CHECK(status.IsOk());
+	Endpoint peer = status.Value().peer;
+	std::size_t awaiting = FindAwaitingEnd(index, peer);
+	std::size_t entry = awaiting == noConnection ? noConnection : FreeEntry(awaiting);
+	if (entry == noConnection) {
+		VHAL_CHECK_EQ(Host(index).AbortTcp(accepted.Value()), ResultStatus::ok);
+		return;
+	}
+
+	uint32 outgoingStream = connections[awaiting].incomingStream;
+	uint32 incomingStream = connections[awaiting].outgoingStream;
+	ForgetPartnerOf(entry);
+	Record(entry, false, index, awaiting, accepted.Value(), peer, ListenPortOf(index), outgoingStream, incomingStream);
+	connections[awaiting].partner = entry;
 }
 
 
@@ -867,7 +987,7 @@ void BasicRandomRun<Ranges>::ProbeSlots(std::size_t index) {
 	std::size_t held = HeldCount(index);
 	std::size_t young = YoungReleasedCount(index);
 	VHAL_CHECK(count + held <= hostSlotCount);
-	VHAL_CHECK(count + held + young >= hostSlotCount);
+	VHAL_CHECK(count + held + young + PendingBound(index) >= hostSlotCount);
 }
 
 
@@ -875,7 +995,8 @@ template <std::size_t Ranges>
 void BasicRandomRun<Ranges>::CheckCounters() {
 	for (std::size_t index = 0U; index < 2U; index++) {
 		TcpIp::TcpStatistics now = Host(index).GetTcpStatistics();
-		VHAL_CHECK_EQ(now.connectionsOpened, opened[index]);
+		// The connections that a listener opened count as well, so the statistics are at least the opens of the connect calls.
+		VHAL_CHECK(now.connectionsOpened >= opened[index]);
 		VHAL_CHECK(now.connectionsFailed <= now.connectionsOpened);
 		VHAL_CHECK(now.segmentsRetransmitted <= now.segmentsSent);
 		VHAL_CHECK(now.resetsReceived <= now.segmentsReceived);
@@ -913,6 +1034,13 @@ void BasicRandomRun<Ranges>::Drain() {
 			VHAL_CHECK_EQ(Host(connection.host).CloseTcp(connection.handle), ResultStatus::ok);
 			connection.held = false;
 			connection.releasedMs = simulatedNowMs;
+		}
+	}
+
+	for (std::size_t index = 0U; index < 2U; index++) {
+		if (listening[index]) {
+			VHAL_CHECK_EQ(Host(index).CloseTcpListener(listeners[index]), ResultStatus::ok);
+			listening[index] = false;
 		}
 	}
 
@@ -1033,6 +1161,35 @@ Ipv4Address BasicRandomRun<Ranges>::AddressOf(std::size_t index) const {
 template <std::size_t Ranges>
 MacAddress BasicRandomRun<Ranges>::MacOf(std::size_t index) const {
 	return index == 0U ? macA : macB;
+}
+
+
+template <std::size_t Ranges>
+uint16 BasicRandomRun<Ranges>::ListenPortOf(std::size_t index) const {
+	return static_cast<uint16>(listenerPortBase + index);
+}
+
+
+// The connections that a listener of the host may hold while nobody has accepted them: the backlog, while the listener is open. A closed listener
+// has none, since its connections were reset.
+template <std::size_t Ranges>
+uint32 BasicRandomRun<Ranges>::PendingBound(std::size_t index) const {
+	return listening[index] ? listenerBacklog : 0U;
+}
+
+
+// The held end of the other host that waits for the listener of index: it has no partner, and it connected from the port that the peer names.
+template <std::size_t Ranges>
+std::size_t BasicRandomRun<Ranges>::FindAwaitingEnd(std::size_t index, Endpoint peer) const {
+	Endpoint listened{ AddressOf(index), ListenPortOf(index) };
+	for (std::size_t entry = 0U; entry < connectionCapacity; entry++) {
+		const Connection& connection = connections[entry];
+		if (connection.used && connection.held && connection.host == 1U - index && connection.partner == noConnection && !connection.lone && connection.localPort == peer.port && connection.remote == listened) {
+			return entry;
+		}
+	}
+
+	return noConnection;
 }
 
 

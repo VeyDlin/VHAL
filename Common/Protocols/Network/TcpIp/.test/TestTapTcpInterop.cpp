@@ -26,7 +26,8 @@
 
 
 // The interop test of the TCP connections of the stack with the Linux kernel, over the TAP device of TapInteropSupport.h. Our stack is the
-// client in most cases, and the kernel is the server, since the stack has no listener yet. The cases run on the clean device first, and then
+// client in most cases, and the kernel is the server. The last cases have the kernel as the client of our listener, which takes its connections
+// and hands them out. The cases run on the clean device first, and then
 // the first three of them run through a FaultLink in both directions. Each case opens its own device and its own stack.
 //
 // The stack is polled between the calls of the kernel, on the real clock, and every wait is bounded. The kernel's sockets are non-blocking
@@ -37,6 +38,7 @@ namespace TapTcpInteropTest {
 
 
 using namespace TapInteropTest;
+using TcpIp::TcpListener;
 using TcpIp::TcpSocket;
 using TcpIp::TcpSocketSettings;
 using TcpIp::TcpState;
@@ -47,6 +49,9 @@ using TcpIp::TcpStatus;
 inline constexpr uint16 kernelTcpPort = 5101U;
 inline constexpr uint16 closedKernelTcpPort = 5102U;
 inline constexpr uint16 ourClosedTcpPort = 6101U;
+inline constexpr uint16 ourListenTcpPort = 6201U;
+inline constexpr std::size_t clientCount = 10U;
+inline constexpr std::size_t burstClients = 4U;
 inline constexpr std::size_t bulkBytes = 1048576U;
 inline constexpr std::size_t smallBytes = 102400U;
 inline constexpr std::size_t stallBytes = 204800U;
@@ -69,7 +74,7 @@ inline uint32 TapRandom() {
 
 // The interface of the test: a clock, one to four TCP connections with rings of 16 KB, and the statistics, which the cases read.
 inline constexpr auto BuildTapTcpInterface() {
-	return TcpIp::InterfaceBuilder().Clock<&MonotonicMs>().Random<&TapRandom>().Tcp(4U, ringBytes, ringBytes).Statistics();
+	return TcpIp::InterfaceBuilder().Clock<&MonotonicMs>().Random<&TapRandom>().Tcp(4U, ringBytes, ringBytes).TcpListeners(1U).Statistics();
 }
 
 
@@ -1179,6 +1184,289 @@ inline void ReportTime(const char* name, uint32 started) {
 
 
 // Every case, the clean ones first and then the first three again through the FaultLink.
+// A non-blocking client of the kernel towards our listener. The connect is started, and KernelConnectState tells when it stands.
+inline int StartKernelClient(uint16 port) {
+	int descriptor = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+	if (descriptor < 0) {
+		return -1;
+	}
+
+	sockaddr_in remote = ToSockaddr(ourAddress, port);
+	static_cast<void>(connect(descriptor, reinterpret_cast<const sockaddr*>(&remote), sizeof(remote)));
+	return descriptor;
+}
+
+
+// 1 when the kernel client stands, -1 when its connect failed, and 0 while it waits.
+inline int KernelConnectState(int descriptor) {
+	int error = 0;
+	socklen_t length = sizeof(error);
+	if (getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &error, &length) != 0 || error != 0) {
+		return -1;
+	}
+
+	sockaddr_in peer{};
+	socklen_t size = sizeof(peer);
+	return getpeername(descriptor, reinterpret_cast<sockaddr*>(&peer), &size) == 0 ? 1 : 0;
+}
+
+
+// Polls the stack until the kernel client stands, so that its handshake with our listener is done or has failed. True when it stands.
+inline bool WaitForKernelClient(TapTcpInterface& stack, int kernel) {
+	uint32 start = MonotonicMs();
+	while (!Expired(start, eventLimitMs)) {
+		stack.Poll();
+		int state = KernelConnectState(kernel);
+		if (state != 0) {
+			return state > 0;
+		}
+
+		Pause();
+	}
+
+	return false;
+}
+
+
+// Polls the stack until AcceptTcp hands out a connection of the listener. The handle is invalid at the limit, and the check reports it.
+inline TcpSocket AcceptFromClient(TapTcpInterface& stack, TcpListener listener) {
+	uint32 start = MonotonicMs();
+	while (!Expired(start, eventLimitMs)) {
+		stack.Poll();
+		Result<TcpSocket> accepted = stack.AcceptTcp(listener);
+		if (accepted.IsOk()) {
+			return accepted.Value();
+		}
+
+		VHAL_CHECK_EQ(accepted.Error(), ResultStatus::timeout);
+		Pause();
+	}
+
+	VHAL_CHECK(false);
+	return TcpSocket{};
+}
+
+
+// Closes a kernel socket with SO_LINGER of zero, which sends a RST in place of the FIN.
+inline void ResetKernelSocket(int descriptor) {
+	linger lingerOption{};
+	lingerOption.l_onoff = 1;
+	lingerOption.l_linger = 0;
+	static_cast<void>(setsockopt(descriptor, SOL_SOCKET, SO_LINGER, &lingerOption, sizeof(lingerOption)));
+	close(descriptor);
+}
+
+
+// The kernel is the client: it connects to our listener, and 1 MB goes each way as in the bulk case with the kernel as the server. Then either side
+// closes first: the kernel (we read the end of its stream, and close), or we do (the kernel reads the end of ours, and closes).
+inline void KernelClientBulk(const char* tapName, bool kernelClosesFirst) {
+	CaseRig rig(false);
+	if (!rig.Open(tapName)) {
+		return;
+	}
+
+	TapTcpInterface stack(rig.Wire());
+	Address(stack);
+	Result<TcpListener> listener = stack.ListenTcp(ourListenTcpPort);
+	VHAL_CHECK(listener.IsOk());
+	if (listener.IsErr()) {
+		return;
+	}
+
+	static Payloads payloads;
+	FillPosition(payloads.ourOut, 0x31U);
+	FillPosition(payloads.kernelOut, 0x95U);
+	int kernel = StartKernelClient(ourListenTcpPort);
+	VHAL_CHECK(kernel >= 0 && WaitForKernelClient(stack, kernel));
+	if (kernel < 0) {
+		return;
+	}
+
+	Connection connection;
+	connection.kernel = kernel;
+	connection.socket = AcceptFromClient(stack, listener.Value());
+	connection.ours.toSend = payloads.ourOut;
+	connection.ours.toTake = payloads.ourIn;
+	connection.kernelSide.toSend = payloads.kernelOut;
+	connection.kernelSide.toTake = payloads.kernelIn;
+	uint32 started = MonotonicMs();
+	bool complete = RunExchange(stack, std::span<Connection>(&connection, 1U), transferLimitMs);
+	uint32 elapsed = MonotonicMs() - started;
+	VHAL_CHECK(complete);
+	VHAL_CHECK(connection.ours.stopped == ResultStatus::ok);
+	VHAL_CHECK(!connection.kernelSide.kernelFailed);
+	VHAL_CHECK(SameBytes(payloads.kernelIn, payloads.ourOut));
+	VHAL_CHECK(SameBytes(payloads.ourIn, payloads.kernelOut));
+	double mbit = static_cast<double>(bulkBytes) * 8.0 / (static_cast<double>(elapsed > 0U ? elapsed : 1U) * 1000.0);
+	std::printf("TestTapTcpInterop: kernel client, 1 MB each way in %u ms, %.1f Mbit/s per way (information)\n", static_cast<unsigned>(elapsed), mbit);
+	CheckCleanWire(kernel, stack);
+	if (kernelClosesFirst) {
+		close(kernel);
+		VHAL_CHECK_EQ(WaitForEnd(stack, connection.socket), ResultStatus::connectionClosed);
+		VHAL_CHECK_EQ(stack.CloseTcp(connection.socket), ResultStatus::ok);
+	} else {
+		VHAL_CHECK_EQ(stack.CloseTcp(connection.socket), ResultStatus::ok);
+		VHAL_CHECK(WaitForKernelEnd(stack, kernel, connection.kernelSide));
+		close(kernel);
+	}
+
+	VHAL_CHECK_EQ(stack.GetTcpStatistics().connectionsAccepted, 1U);
+	VHAL_CHECK_EQ(stack.CloseTcpListener(listener.Value()), ResultStatus::ok);
+}
+
+
+// The kernel client resets. A connection that we accepted fails with connectionReset. A connection that the kernel resets before we accept it
+// is never handed out: AcceptTcp times out, and the slot of the connection is free.
+inline void KernelClientResets(const char* tapName) {
+	CaseRig rig(false);
+	if (!rig.Open(tapName)) {
+		return;
+	}
+
+	TapTcpInterface stack(rig.Wire());
+	Address(stack);
+	Result<TcpListener> listener = stack.ListenTcp(ourListenTcpPort);
+	VHAL_CHECK(listener.IsOk());
+	if (listener.IsErr()) {
+		return;
+	}
+
+	int kernel = StartKernelClient(ourListenTcpPort);
+	VHAL_CHECK(kernel >= 0 && WaitForKernelClient(stack, kernel));
+	if (kernel < 0) {
+		return;
+	}
+
+	TcpSocket socket = AcceptFromClient(stack, listener.Value());
+	ResetKernelSocket(kernel);
+	TcpStatus status = WaitForFailure(stack, socket);
+	VHAL_CHECK(status.error == ResultStatus::connectionReset);
+	VHAL_CHECK_EQ(stack.CloseTcp(socket), ResultStatus::ok);
+
+	int pending = StartKernelClient(ourListenTcpPort);
+	VHAL_CHECK(pending >= 0 && WaitForKernelClient(stack, pending));
+	if (pending < 0) {
+		return;
+	}
+
+	ResetKernelSocket(pending);
+	Settle(stack, drainMs);
+	Result<TcpSocket> none = stack.AcceptTcp(listener.Value());
+	VHAL_CHECK(none.IsErr());
+	if (none.IsErr()) {
+		VHAL_CHECK_EQ(none.Error(), ResultStatus::timeout);
+	}
+
+	VHAL_CHECK_EQ(stack.GetTcpStatistics().connectionsAccepted, 1U);
+	VHAL_CHECK_EQ(stack.CloseTcpListener(listener.Value()), ResultStatus::ok);
+}
+
+
+// Ten kernel clients, one after another. Each one connects, takes 1 KB each way, and closes first: we read the end of its stream and close, so
+// each connection is accepted and ends, and the statistics count the ten.
+inline void TenKernelClientsOneAfterAnother(const char* tapName) {
+	CaseRig rig(false);
+	if (!rig.Open(tapName)) {
+		return;
+	}
+
+	TapTcpInterface stack(rig.Wire());
+	Address(stack);
+	Result<TcpListener> listener = stack.ListenTcp(ourListenTcpPort);
+	VHAL_CHECK(listener.IsOk());
+	if (listener.IsErr()) {
+		return;
+	}
+
+	for (std::size_t round = 0U; round < clientCount; round++) {
+		std::array<uint8, 1024U> ourOut{};
+		std::array<uint8, 1024U> kernelOut{};
+		std::array<uint8, 1024U> ourIn{};
+		std::array<uint8, 1024U> kernelIn{};
+		FillPosition(ourOut, static_cast<uint32>(2U * round + 1U));
+		FillPosition(kernelOut, static_cast<uint32>(2U * round + 2U));
+		int kernel = StartKernelClient(ourListenTcpPort);
+		VHAL_CHECK(kernel >= 0 && WaitForKernelClient(stack, kernel));
+		if (kernel < 0) {
+			return;
+		}
+
+		Connection connection;
+		connection.kernel = kernel;
+		connection.socket = AcceptFromClient(stack, listener.Value());
+		connection.ours.toSend = ourOut;
+		connection.ours.toTake = ourIn;
+		connection.kernelSide.toSend = kernelOut;
+		connection.kernelSide.toTake = kernelIn;
+		bool complete = RunExchange(stack, std::span<Connection>(&connection, 1U), transferLimitMs);
+		VHAL_CHECK(complete);
+		VHAL_CHECK(SameBytes(kernelIn, ourOut));
+		VHAL_CHECK(SameBytes(ourIn, kernelOut));
+		close(kernel);
+		VHAL_CHECK_EQ(WaitForEnd(stack, connection.socket), ResultStatus::connectionClosed);
+		VHAL_CHECK_EQ(stack.CloseTcp(connection.socket), ResultStatus::ok);
+	}
+
+	VHAL_CHECK_EQ(stack.GetTcpStatistics().connectionsAccepted, static_cast<uint32>(clientCount));
+	VHAL_CHECK_EQ(stack.CloseTcpListener(listener.Value()), ResultStatus::ok);
+}
+
+
+// More clients at once than the backlog of the listener, which is two: the stack takes the first two SYNs, and the others are dropped in silence.
+// The kernel sends its SYN again after a second, so each client gets in later, while the stack accepts. The drops are counted.
+inline void MoreClientsThanBacklog(const char* tapName) {
+	CaseRig rig(false);
+	if (!rig.Open(tapName)) {
+		return;
+	}
+
+	TapTcpInterface stack(rig.Wire());
+	Address(stack);
+	Result<TcpListener> listener = stack.ListenTcp(ourListenTcpPort);
+	VHAL_CHECK(listener.IsOk());
+	if (listener.IsErr()) {
+		return;
+	}
+
+	std::array<int, burstClients> clients{};
+	for (std::size_t index = 0U; index < burstClients; index++) {
+		clients[index] = StartKernelClient(ourListenTcpPort);
+		VHAL_CHECK(clients[index] >= 0);
+	}
+
+	std::array<TcpSocket, burstClients> accepted{};
+	std::size_t count = 0U;
+	uint32 start = MonotonicMs();
+	while (count < burstClients && !Expired(start, transferLimitMs)) {
+		stack.Poll();
+		Result<TcpSocket> handle = stack.AcceptTcp(listener.Value());
+		if (handle.IsOk()) {
+			accepted[count] = handle.Value();
+			count++;
+		} else {
+			VHAL_CHECK_EQ(handle.Error(), ResultStatus::timeout);
+		}
+
+		Pause();
+	}
+
+	VHAL_CHECK_EQ(count, burstClients);
+	for (std::size_t index = 0U; index < burstClients; index++) {
+		VHAL_CHECK_EQ(KernelConnectState(clients[index]), 1);
+		close(clients[index]);
+	}
+
+	for (std::size_t index = 0U; index < count; index++) {
+		VHAL_CHECK_EQ(WaitForEnd(stack, accepted[index]), ResultStatus::connectionClosed);
+		VHAL_CHECK_EQ(stack.CloseTcp(accepted[index]), ResultStatus::ok);
+	}
+
+	VHAL_CHECK(stack.GetTcpStatistics().connectionsDropped > 0U);
+	VHAL_CHECK_EQ(stack.GetTcpStatistics().connectionsAccepted, static_cast<uint32>(burstClients));
+	VHAL_CHECK_EQ(stack.CloseTcpListener(listener.Value()), ResultStatus::ok);
+}
+
+
 inline void RunTapTcp(const char* tapName) {
 	uint32 started = MonotonicMs();
 	BulkKernelClosesFirst(tapName, false);
@@ -1213,6 +1501,19 @@ inline void RunTapTcp(const char* tapName) {
 	started = MonotonicMs();
 	KeepAliveAnswered(tapName);
 	ReportTime("keep-alive", started);
+	started = MonotonicMs();
+	KernelClientBulk(tapName, true);
+	KernelClientBulk(tapName, false);
+	ReportTime("kernel client, 1 MB each way", started);
+	started = MonotonicMs();
+	KernelClientResets(tapName);
+	ReportTime("kernel client resets", started);
+	started = MonotonicMs();
+	TenKernelClientsOneAfterAnother(tapName);
+	ReportTime("ten kernel clients", started);
+	started = MonotonicMs();
+	MoreClientsThanBacklog(tapName);
+	ReportTime("more clients than the backlog", started);
 	started = MonotonicMs();
 	BulkKernelClosesFirst(tapName, true);
 	BulkWeCloseFirst(tapName, true);

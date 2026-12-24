@@ -19,7 +19,9 @@
 // Two interfaces with TCP on the two ends of one simulated wire, each end's frames through a FaultLink. The two ends open to each other with
 // given local ports, so the SYNs cross (RFC 9293 section 3.5, figure 7). Then the data goes each way at once, through rings of 16 KB, and the
 // connections close from each side (RFC 9293 section 3.6). Each run has one seed and one mix of faults, and the test runs eight seeds and four
-// mixes. Every run starts at the same simulated time.
+// mixes. Every run starts at the same simulated time. Each end is built with a listener and with the out-of-order option or without it. The
+// listener runs have a listener on the second end: the second end listens, the first one connects, and the listener accepts the connection after
+// two seconds, when the handshake is done; then the same transfer and close. The listener runs take the option at no end and at both ends.
 //
 // The faults of a mix are set on the sending side of each end, so each frame meets the faults once. Each fault of a mix must fire above zero
 // times in the runs of that mix.
@@ -62,15 +64,21 @@ inline constexpr uint32 closeBoundMs = 60000U;
 inline constexpr uint32 handshakeBoundMs = 10000U;
 
 
-// The builder of the two ends: the simulated clock, the random source of the tests, one connection with rings of 16 KB, the statistics, and the
-// give-up time of the run.
+// The time that the listener of the listener run waits before it accepts the connection, and the bound on the opening of that run, which includes
+// the wait. A lost SYN is repeated as in the other runs, so the handshake is done well before the accept.
+inline constexpr uint32 acceptDelayMs = 2000U;
+inline constexpr uint32 listenerBoundMs = 30000U;
+
+
+// The builder of the two ends: the simulated clock, the random source of the tests, one connection with rings of 16 KB, one listener, the
+// statistics, and the give-up time of the run.
 // Ranges is the count of TcpOutOfOrder, 0 when the option is not chosen: each end of a run is built with one of the two.
 template <std::size_t Ranges>
 inline constexpr auto BuildFaultInterface() {
 	if constexpr (Ranges == 0U) {
-		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 16384U, 16384U).TcpGiveUpMs(giveUpMs).Statistics();
+		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 16384U, 16384U).TcpListeners(1U).TcpGiveUpMs(giveUpMs).Statistics();
 	} else {
-		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 16384U, 16384U).TcpOutOfOrder(Ranges).TcpGiveUpMs(giveUpMs).Statistics();
+		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U, 16384U, 16384U).TcpListeners(1U).TcpOutOfOrder(Ranges).TcpGiveUpMs(giveUpMs).Statistics();
 	}
 }
 
@@ -191,46 +199,10 @@ inline void StepEnd(EndInterface& end, TcpIp::TcpSocket socket, std::span<const 
 }
 
 
-// One run: the opening, the data each way, the close from A, and the slots after it. Every check of the run is made here, and the faults that
-// fired are added to totals. Returns the simulated time of the transfer, from its start to the last byte of each direction.
+// The data each way once the connections are established, the close from A, and the slots after it. Every check of the transfer is made here. Returns
+// the simulated time of the transfer, from its start to the last byte of each direction.
 template <std::size_t RangesA, std::size_t RangesB>
-inline uint32 RunOne(const FaultMix& mix, uint32 seed, FaultTotals& totals) {
-	static Payloads payloads;
-	FillPosition(payloads.fromA, static_cast<uint32>(seed * 3U + 1U));
-	FillPosition(payloads.fromB, static_cast<uint32>(seed * 5U + 2U));
-	simulatedNowMs = startMs;
-	FaultWire<RangesA, RangesB> wire(seed, mix.rates);
-	VHAL_CHECK_EQ(wire.a.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
-	VHAL_CHECK_EQ(wire.b.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
-
-	TcpIp::TcpSocketSettings settingsA;
-	settingsA.localPort = portA;
-	TcpIp::TcpSocketSettings settingsB;
-	settingsB.localPort = portB;
-	Result<TcpIp::TcpSocket> openedA = wire.a.ConnectTcp(Endpoint{ addressB, portB }, settingsA);
-	Result<TcpIp::TcpSocket> openedB = wire.b.ConnectTcp(Endpoint{ addressA, portA }, settingsB);
-	VHAL_CHECK(openedA.IsOk());
-	VHAL_CHECK(openedB.IsOk());
-	if (openedA.IsErr() || openedB.IsErr()) {
-		return 0U;
-	}
-
-	TcpIp::TcpSocket socketA = openedA.Value();
-	TcpIp::TcpSocket socketB = openedB.Value();
-	uint32 handshakeStart = simulatedNowMs;
-	bool established = false;
-	while (!established && simulatedNowMs - handshakeStart < handshakeBoundMs) {
-		wire.Step();
-		Result<TcpIp::TcpStatus> statusA = wire.a.StatusOf(socketA);
-		Result<TcpIp::TcpStatus> statusB = wire.b.StatusOf(socketB);
-		established = statusA.IsOk() && statusB.IsOk() && statusA.Value().state == TcpIp::TcpState::established && statusB.Value().state == TcpIp::TcpState::established;
-	}
-
-	VHAL_CHECK(established);
-	if (!established) {
-		return 0U;
-	}
-
+inline uint32 TransferAndClose(FaultWire<RangesA, RangesB>& wire, TcpIp::TcpSocket socketA, TcpIp::TcpSocket socketB, Payloads& payloads) {
 	uint32 transferStart = simulatedNowMs;
 	Progress progressA;
 	Progress progressB;
@@ -275,7 +247,108 @@ inline uint32 RunOne(const FaultMix& mix, uint32 seed, FaultTotals& totals) {
 	VHAL_CHECK(againA.IsOk());
 	Result<TcpIp::TcpSocket> againB = wire.b.ConnectTcp(Endpoint{ addressA, portA }, TcpIp::TcpSocketSettings{});
 	VHAL_CHECK(againB.IsOk());
+	return elapsed;
+}
 
+
+// One run: the opening, the data each way, the close from A, and the slots after it. Every check of the run is made here, and the faults that
+// fired are added to totals. Returns the simulated time of the transfer, from its start to the last byte of each direction.
+template <std::size_t RangesA, std::size_t RangesB>
+inline uint32 RunOne(const FaultMix& mix, uint32 seed, FaultTotals& totals) {
+	static Payloads payloads;
+	FillPosition(payloads.fromA, static_cast<uint32>(seed * 3U + 1U));
+	FillPosition(payloads.fromB, static_cast<uint32>(seed * 5U + 2U));
+	simulatedNowMs = startMs;
+	FaultWire<RangesA, RangesB> wire(seed, mix.rates);
+	VHAL_CHECK_EQ(wire.a.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK_EQ(wire.b.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
+
+	TcpIp::TcpSocketSettings settingsA;
+	settingsA.localPort = portA;
+	TcpIp::TcpSocketSettings settingsB;
+	settingsB.localPort = portB;
+	Result<TcpIp::TcpSocket> openedA = wire.a.ConnectTcp(Endpoint{ addressB, portB }, settingsA);
+	Result<TcpIp::TcpSocket> openedB = wire.b.ConnectTcp(Endpoint{ addressA, portA }, settingsB);
+	VHAL_CHECK(openedA.IsOk());
+	VHAL_CHECK(openedB.IsOk());
+	if (openedA.IsErr() || openedB.IsErr()) {
+		return 0U;
+	}
+
+	TcpIp::TcpSocket socketA = openedA.Value();
+	TcpIp::TcpSocket socketB = openedB.Value();
+	uint32 handshakeStart = simulatedNowMs;
+	bool established = false;
+	while (!established && simulatedNowMs - handshakeStart < handshakeBoundMs) {
+		wire.Step();
+		Result<TcpIp::TcpStatus> statusA = wire.a.StatusOf(socketA);
+		Result<TcpIp::TcpStatus> statusB = wire.b.StatusOf(socketB);
+		established = statusA.IsOk() && statusB.IsOk() && statusA.Value().state == TcpIp::TcpState::established && statusB.Value().state == TcpIp::TcpState::established;
+	}
+
+	VHAL_CHECK(established);
+	if (!established) {
+		return 0U;
+	}
+
+	uint32 elapsed = TransferAndClose(wire, socketA, socketB, payloads);
+
+	FaultTotals counts = wire.Totals();
+	totals.lost += counts.lost;
+	totals.duplicated += counts.duplicated;
+	totals.reordered += counts.reordered;
+	totals.flipped += counts.flipped;
+	return elapsed;
+}
+
+
+// One run with a listener on the second end: B listens on portB, A connects to it, and B accepts the connection only after acceptDelayMs, so the
+// handshake completes before the application takes it. Then the same transfer and close as RunOne, and B's listener is closed at the end.
+// Returns the simulated time of the transfer.
+template <std::size_t RangesA, std::size_t RangesB>
+inline uint32 RunListenerOne(const FaultMix& mix, uint32 seed, FaultTotals& totals) {
+	static Payloads payloads;
+	FillPosition(payloads.fromA, static_cast<uint32>(seed * 3U + 1U));
+	FillPosition(payloads.fromB, static_cast<uint32>(seed * 5U + 2U));
+	simulatedNowMs = startMs;
+	FaultWire<RangesA, RangesB> wire(seed, mix.rates);
+	VHAL_CHECK_EQ(wire.a.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK_EQ(wire.b.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
+
+	Result<TcpIp::TcpListener> listener = wire.b.ListenTcp(portB);
+	VHAL_CHECK(listener.IsOk());
+	if (listener.IsErr()) {
+		return 0U;
+	}
+
+	Result<TcpIp::TcpSocket> openedA = wire.a.ConnectTcp(Endpoint{ addressB, portB });
+	VHAL_CHECK(openedA.IsOk());
+	if (openedA.IsErr()) {
+		return 0U;
+	}
+
+	TcpIp::TcpSocket socketA = openedA.Value();
+	TcpIp::TcpSocket socketB;
+	bool accepted = false;
+	uint32 listenStart = simulatedNowMs;
+	while (!accepted && simulatedNowMs - listenStart < listenerBoundMs) {
+		wire.Step();
+		if (simulatedNowMs - listenStart >= acceptDelayMs) {
+			Result<TcpIp::TcpSocket> handle = wire.b.AcceptTcp(listener.Value());
+			if (handle.IsOk()) {
+				socketB = handle.Value();
+				accepted = true;
+			}
+		}
+	}
+
+	VHAL_CHECK(accepted);
+	if (!accepted) {
+		return 0U;
+	}
+
+	uint32 elapsed = TransferAndClose(wire, socketA, socketB, payloads);
+	VHAL_CHECK_EQ(wire.b.CloseTcpListener(listener.Value()), ResultStatus::ok);
 	FaultTotals counts = wire.Totals();
 	totals.lost += counts.lost;
 	totals.duplicated += counts.duplicated;
@@ -308,7 +381,8 @@ inline void CheckMixFired(const FaultMix& mix, const FaultTotals& totals) {
 // Every seed under every mix, in three placements of TcpOutOfOrder(4): without it, with it at one end, and with it at both ends. Each run is the
 // same seed, so the faults are the same frames in each placement. The data arrives identical, both sides close, the slots are free after 2 MSL,
 // each fault of the mix fires in each placement, and the simulated time of each transfer is below its bound. The time of each run is printed,
-// with the longest of each placement, for information.
+// with the longest of each placement, for information. The listener run of the first mix has the same two placements of the option at its ends
+// (none, and both), and its faults and its time are checked and printed the same way.
 // The placements of the option: no end has it, the first end has it, and both have it.
 inline constexpr std::size_t placementCount = 3U;
 
@@ -334,9 +408,20 @@ inline void TransferUnderFaults() {
 		}
 	}
 
+	// The listener run: the first mix, with the seed of its first run, has the listener on the second end. Its two placements are the option at
+	// no end and at both ends.
+	FaultTotals listenerTotalsNone;
+	uint32 listenedNone = RunListenerOne<0U, 0U>(mixes[0U], 0x1000U + 7U, listenerTotalsNone);
+	FaultTotals listenerTotalsBoth;
+	uint32 listenedBoth = RunListenerOne<4U, 4U>(mixes[0U], 0x1000U + 7U, listenerTotalsBoth);
+	CheckMixFired(mixes[0U], listenerTotalsNone);
+	CheckMixFired(mixes[0U], listenerTotalsBoth);
+
 	std::printf("TestInterfaceTcpFaults: the longest transfer took %u ms without the option, %u ms with it at one end and %u ms with it at both ends "
 				"(bound %u ms, information)\n",
 		static_cast<unsigned>(longest[0]), static_cast<unsigned>(longest[1]), static_cast<unsigned>(longest[2]), static_cast<unsigned>(transferBoundMs));
+	std::printf("TestInterfaceTcpFaults: the listener run took %u ms without the option and %u ms with it at both ends (bound %u ms, information)\n",
+		static_cast<unsigned>(listenedNone), static_cast<unsigned>(listenedBoth), static_cast<unsigned>(transferBoundMs));
 }
 
 
