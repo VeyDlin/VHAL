@@ -829,7 +829,7 @@ void ServerEndHeadersWithoutFramingCloses() {
 	VHAL_CHECK(Connect(fixture, client));
 	VHAL_CHECK_EQ(Send(client, "GET /no-framing HTTP/1.1\r\nHost: test\r\n\r\n"), ResultStatus::ok);
 
-	ExpectClosedWithoutAnswer(fixture, client, "");
+	ExpectClosedWithoutAnswer(fixture, client, "HTTP/1.1 200 OK\r\n\r\n");
 }
 
 

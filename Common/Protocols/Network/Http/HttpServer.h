@@ -26,7 +26,9 @@
 //
 // A response has one deadline, ResponseDeadlineMs after its handler starts (2000 ms by default). Each write of the response waits no
 // longer than the time left, because a write has no non-blocking form. A write that fails closes the connection at once. Reads never
-// wait. Every slot, parser and buffer is part of the object: the server uses no heap.
+// wait. The parts of a response are gathered in one buffer of WriteBufferBytes that the server owns, so a small response goes out in one
+// write. A handler that leaves its response incomplete may lose its last bytes. Every slot, parser and buffer is part of the object: the
+// server uses no heap.
 //
 // A handler may leave its answer to a step (HttpExchange::RespondLater). The server then reads the request body, with its request timeout
 // restarted by each piece, and runs the step once the body is complete. The upload limit (SetUploadTimeoutMs) runs from the first byte of
@@ -35,6 +37,8 @@
 // without an answer from the step calls the abandoned callback once, before the server's answer or the close. Bytes that follow the
 // request in the same read are parsed when the step answers in its first run. Otherwise they are dropped, and the connection closes
 // after the response.
+// WriteBufferBytes is the size of the gathering buffer of the responses. 0 writes every part of a response at once, and then the
+// buffer takes no memory.
 template <typename Routes, uint8 MaxConnections, std::size_t LineBytes, std::size_t CaptureBytes, std::size_t WriteBufferBytes = 256U>
 class HttpServer {
 	static_assert(MaxConnections > 0, "HttpServer needs at least one connection slot");
@@ -426,6 +430,12 @@ private:
 			connection.socket->SetIoTimeout(0U);
 			Forget(connection);
 			return;
+		}
+
+		// A complete response may have no FinishBody call, such as a HEAD response or a body of length 0: its gathered bytes are written
+		// here. A failed flush is kept by the writer, and the checks below close the connection for it.
+		if (exchange.ResponseComplete()) {
+			exchange.Flush();
 		}
 
 		if (exchange.ResponseFailed() || !exchange.ResponseComplete()) {
