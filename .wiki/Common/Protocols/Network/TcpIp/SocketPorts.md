@@ -22,8 +22,6 @@ The interface and its ports run in one task. The application calls `Poll()` in i
 
 ```cpp
 // VHALConfig.h of the application.
-#pragma once
-
 #define VHAL_RTOS_FREERTOS
 ```
 
@@ -32,6 +30,7 @@ The interface and its ports run in one task. The application calls `Poll()` in i
 **Example.** A web server runs in one thread and a client in another. The server's thread takes the connections with `Process()` and sleeps in `WaitForActivity()`, and the client's thread makes a request over its own port. Both use the runner, and the runner's thread runs the stack.
 
 ```cpp
+#include <Utilities/DataTypes.h>
 #include <OS/Rtos.h>
 #include <OS/Thread.h>
 #include <Adapter/SocketAdapter.h>
