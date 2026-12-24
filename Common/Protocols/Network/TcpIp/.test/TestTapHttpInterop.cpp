@@ -58,7 +58,6 @@ inline constexpr uint32 backlog = 8U;
 inline constexpr std::size_t uploadBytes = 1048576U;
 inline constexpr uint32 serveLimitMs = 60000U;
 inline constexpr uint32 heapBytes = 65536U;
-inline constexpr uint32 connectAttempts = 200U;
 inline constexpr uint32 fnvOffset = 2166136261U;
 inline constexpr uint32 fnvPrime = 16777619U;
 inline constexpr const char *workDirectory = "/tmp/vhal-tap-http";
@@ -361,7 +360,8 @@ void EightCurlsAtOnce(TapStack& stack, TapServer& server, const std::string& dir
 
 
 // Our HttpClient reads 1 MB from python3 -m http.server, which serves the directory on the kernel's side of the device. The streamed body
-// has the file's length and sum, and the status is 200. The server is started first, and the client retries until it listens.
+// has the file's length and sum, and the status is 200. The server is started first, and the client retries until it listens: a refused
+// connection comes back at once, and Python can take seconds to start on a loaded machine, so the time is bounded and not the attempts.
 void ClientReadsOneMegabyteFromPython(TapStackRunner& runner, const std::string& directory) {
 	std::vector<uint8> bytes = Pattern(uploadBytes);
 	VHAL_CHECK(WriteFile(directory + "/big.bin", bytes));
@@ -379,7 +379,8 @@ void ClientReadsOneMegabyteFromPython(TapStackRunner& runner, const std::string&
 	request.url = pythonUrl;
 
 	ResultStatus sent = ResultStatus::notReady;
-	for (uint32 attempt = 0U; attempt < connectAttempts && sent != ResultStatus::ok; attempt++) {
+	uint32 started = MonotonicMs();
+	while (sent != ResultStatus::ok && !Expired(started, TapInteropTest::waitLimitMs)) {
 		sent = client.Send(request);
 		if (sent != ResultStatus::ok) {
 			Pause();
