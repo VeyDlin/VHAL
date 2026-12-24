@@ -716,7 +716,7 @@ The three ways to end the connection differ in what the peer sees:
 - `CloseTcp()` lets go of the handle. The queued data goes out, then the FIN. If there are unread bytes, the connection does not wait: it closes at once and sends a RST.
 - `AbortTcp()` sends a RST at once and frees the slot at once. It is for a connection that must end now.
 
-After `CloseTcp()` or `AbortTcp()`, every call on the handle gives `notExist`. A connection that failed keeps its slot and its error until `CloseTcp()` is called on it, so a failed connection cannot be taken over by a new one while the application still holds it.
+After `CloseTcp()` or `AbortTcp()`, every call on the handle gives `notExist`, until the generation of its slot comes back to the handle's: a stale handle kept while 32768 connections of its slot come and go can name a new one, as with `UdpSocket`. A handle is valid only with the interface that gave it, and another interface cannot refuse it. A connection that failed keeps its slot and its error until `CloseTcp()` is called on it, so a failed connection cannot be taken over by a new one while the application still holds it.
 
 ### What Ends a Connection
 

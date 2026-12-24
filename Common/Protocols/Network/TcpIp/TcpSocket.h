@@ -12,6 +12,10 @@ namespace TcpIp {
 
 // A handle to an open TCP connection of the interface: the slot the connection is in, and the generation the slot had when the connection
 // was opened. Generation 0 is never a live connection, so a default handle is invalid.
+// Two limits are kept, as UdpSocket keeps them. A handle belongs to the interface that gave it: another interface cannot tell it from its own,
+// so a handle given to another interface can reach a connection of that interface with the same index and generation. The generation has 16
+// bits and moves twice for each connection of a slot (at the open and at the release), so a stale handle that is kept while 32768 connections
+// of its slot come and go can name a new one.
 struct TcpSocket {
 	uint8 index = 0U;
 	uint16 generation = 0U;
