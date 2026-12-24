@@ -59,7 +59,8 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpRandom.cpp
   TestInterfaceTcpFrames.cpp
   TestInterfaceTcpFaults.cpp
-  TestInterfaceTcpListeners.cpp)
+  TestInterfaceTcpListeners.cpp
+  TestInterfaceTcpTimeWait.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -78,6 +79,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpServer.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSequence.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpTimeWaitTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpRetransmitTimer.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpCongestion.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSegment.h"
@@ -610,6 +612,17 @@ vhal_test(TestInterfaceTcpFaults.cpp
 # order of AcceptTcp, a pending connection that the peer ends, the SYNs that are not taken, an address change, a listener and an active connection
 # on one port, and a server and a client of two interfaces with 100 KB each way and a simultaneous close.
 vhal_test(TestInterfaceTcpListeners.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The TIME-WAIT table of the TCP module (TcpTimeWait()): a slot whose handle was let go moves into the table once its last ACK is out, the table
+# answers the segments of its peer (a RST with the exact RCV.NXT, the FIN again, the bare ACK that is never answered, the SYN that reopens the
+# four-tuple with a sequence number after the old SND.NXT), its full table replaces the oldest entry, its entries expire across the wrap of the
+# clock, the ephemeral search and the ports skip them, and 50 clients from one port take turns at one listener.
+vhal_test(TestInterfaceTcpTimeWait.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

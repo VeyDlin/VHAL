@@ -28,7 +28,7 @@ static void LifeOfAConnectionByteForByte() {
 	simulatedNowMs = 1000U;
 	tcpRandomCalls = 0U;
 	SimulatedLink link(macA);
-	TcpInterfaceOne host(link);
+	TcpInterfaceOneWithoutTimeWait host(link);
 	VHAL_CHECK_EQ(tcpRandomCalls, 0U);
 	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 	ExpectSent("gratuitous ARP", link, 0U, TcpInterfaceVectors::gratuitousArp);

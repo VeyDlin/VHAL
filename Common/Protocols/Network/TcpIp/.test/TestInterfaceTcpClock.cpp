@@ -27,7 +27,7 @@ inline uint32 TickingNowMs() {
 
 
 inline constexpr auto BuildTickingTcp() {
-	return TcpIp::InterfaceBuilder().Clock<&TickingNowMs>().Random<&TcpTestRandom>().Tcp(1U);
+	return TcpIp::InterfaceBuilder().Clock<&TickingNowMs>().Random<&TcpTestRandom>().Tcp(1U).TcpTimeWait(0U);
 }
 
 
@@ -545,7 +545,7 @@ static void ReleasedFinWait2EndsAfterTwoMsl() {
 // The builder of the timing tests below: the simulated clock, a retransmission time-out of at least 500 ms, a lifetime of 1 s (TIME-WAIT lasts
 // 2 s), and a give-up time of 5 s.
 inline constexpr auto BuildScriptedTimes() {
-	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U).TcpMinimumRetransmitMs(500U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(5000U);
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U).TcpTimeWait(0U).TcpMinimumRetransmitMs(500U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(5000U);
 }
 
 

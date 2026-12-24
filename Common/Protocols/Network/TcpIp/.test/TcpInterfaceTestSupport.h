@@ -84,7 +84,14 @@ inline constexpr auto BuildTcpOneListener() {
 }
 
 
+// One connection without the TIME-WAIT table: a slot in TIME-WAIT waits for its own 2 MSL, as it did before the table existed.
+inline constexpr auto BuildTcpOneWithoutTimeWait() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(1U).TcpTimeWait(0U);
+}
+
+
 using TcpInterfaceOne = TcpIp::Interface<&BuildTcpOne>;
+using TcpInterfaceOneWithoutTimeWait = TcpIp::Interface<&BuildTcpOneWithoutTimeWait>;
 using TcpInterfaceTwo = TcpIp::Interface<&BuildTcpTwo>;
 using TcpInterfaceFour = TcpIp::Interface<&BuildTcpFour>;
 using TcpInterfaceStatistics = TcpIp::Interface<&BuildTcpStatistics>;
