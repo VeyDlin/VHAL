@@ -49,7 +49,8 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpWire.cpp
   TestInterfaceTcpPair.cpp
   TestInterfaceTcpIcmp.cpp
-  TestInterfaceTcpClock.cpp)
+  TestInterfaceTcpClock.cpp
+  TestInterfaceTcpStatistics.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -502,6 +503,15 @@ vhal_test(TestInterfaceTcpIcmp.cpp
 # The clock moves by 1 ms at every reading of the interface. Over it: the opening and a transfer both ways, a window of zero and its opening, the
 # keep-alive and the answered probes, the close from each side, TIME-WAIT of 2 MSL, and FIN-WAIT-2 of a released connection.
 vhal_test(TestInterfaceTcpClock.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The counters of the TCP segments: a reset of a closed port, of AbortTcp() and of a connection output is counted in segmentsSent and in resetsSent, and a
+# segment that waits for ARP counts as sent.
+vhal_test(TestInterfaceTcpStatistics.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
