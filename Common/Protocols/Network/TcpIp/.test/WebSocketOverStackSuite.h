@@ -46,6 +46,7 @@ inline constexpr std::size_t messageLimitBytes = 16384U;
 inline constexpr uint8 sessionSlots = 1U;
 inline constexpr uint32 heapBytes = 65536U;
 inline constexpr uint32 maximumRounds = 500U;
+inline constexpr uint32 drainRounds = 5000U;
 inline constexpr uint32 closeTimeoutMs = 5000U;
 inline constexpr uint32 writeTimeoutMs = 5000U;
 
@@ -218,6 +219,16 @@ public:
 		parameters.port = webSocketPort;
 		parameters.backlog = 2U;
 		VHAL_CHECK_EQ(listener.SetParameters(parameters), ResultStatus::ok);
+	}
+
+
+	// A session that the test left open holds the socket of this pair, so the session ends here, while that socket still exists. The route's
+	// pool is global, and a session that outlived its pair would close a socket that is gone.
+	~WebSocketPair() {
+		for (uint32 round = 0U; round < drainRounds && !chatServer.HasFreeSession(); round++) {
+			clientStep();
+			serverStep();
+		}
 	}
 
 
