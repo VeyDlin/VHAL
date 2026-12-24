@@ -1085,12 +1085,16 @@ private:
 
 			duplicateAcknowledgmentsOwed = 0U;
 			if (gapSeen) {
+				gapSeen = false;
 				ackPending = true;
 			}
 
 			// The bytes of this segment may have filled a part of a gap and left another one open: the ACK of the next segment at RCV.NXT
 			// is then owed at once too (RFC 5681 section 4.2).
-			gapSeen = GapRemains();
+			if constexpr (OutOfOrderRanges > 0U) {
+				gapSeen = GapRemains();
+			}
+
 			unackedBytes += static_cast<uint32>(pushed) + published;
 			if (unackedBytes >= 2U * static_cast<uint32>(ownSegmentSize)) {
 				ackPending = true;
@@ -1249,13 +1253,9 @@ private:
 
 
 	// Whether a gap lies ahead of RCV.NXT after the bytes were published: a range that is kept, or a remembered FIN beyond RCV.NXT, since the bytes
-	// before the FIN are missing. Without the option there is never a gap that is kept.
+	// before the FIN are missing. Only the connection with the option has such gaps.
 	bool GapRemains() const {
-		if constexpr (OutOfOrderRanges > 0U) {
-			return writtenAhead.count > 0U || (writtenAhead.finSeen && !peerFinTaken && TcpSequence::Before(rcvNxt, writtenAhead.finSequence));
-		} else {
-			return false;
-		}
+		return writtenAhead.count > 0U || (writtenAhead.finSeen && !peerFinTaken && TcpSequence::Before(rcvNxt, writtenAhead.finSequence));
 	}
 
 
