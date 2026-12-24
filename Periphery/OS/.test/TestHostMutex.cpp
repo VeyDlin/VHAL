@@ -69,6 +69,10 @@ public:
 };
 
 
+// The largest tick count goes through milliseconds and back without a cut, so a lock with no time-out waits for the release.
+static_assert(std::chrono::duration_cast<OS::TicksPerSecond>(std::chrono::milliseconds(OS::RtosWrapper::waitForEver)).count() == 0xFFFFFFFFU);
+
+
 OS::Mutex contendedMutex;
 OS::Event workersDone(100ms, 0b1111U);
 CounterWorker workerOne;
@@ -116,6 +120,24 @@ void TestTimedLockOfHeldMutex() {
 }
 
 
+// A lock of waitForEver waits for the release of a mutex that is held for 150 ms, and does not return at a cut time before it.
+void TestForeverLockWaitsForRelease() {
+	static OS::Mutex mutex;
+	static Holder foreverHolder;
+	foreverHolder.target = &mutex;
+	foreverHolder.holdTime = 150ms;
+	OS::Rtos::CreateThread(foreverHolder, OS::ThreadPriority::normal, "forever-holder");
+	VHAL_CHECK(HostTest::WaitForFlag(foreverHolder.held, 2000ms));
+
+	HostClock::time_point start = HostClock::now();
+	VHAL_CHECK(mutex.Lock(OS::Mutex::waitForEver));
+	std::int64_t waited = HostTest::MillisecondsSince(start);
+	VHAL_CHECK(HostClock::now() >= foreverHolder.releasedAt);
+	HOST_CHECK_TIME(waited, 100, HostTest::UpperBoundMs(150));
+	mutex.UnLock();
+}
+
+
 // A lock with no time-out on a held mutex returns false at once.
 void TestNotWaitOnHeldMutex() {
 	static OS::Mutex mutex;
@@ -153,6 +175,7 @@ int main() {
 	TestContendedCounter();
 	TestTimedLockOfHeldMutex();
 	TestNotWaitOnHeldMutex();
+	TestForeverLockWaitsForRelease();
 	TestOwnerLockWithTimeOut();
 
 	VhalCheck::ExitNow("TestHostMutex");
