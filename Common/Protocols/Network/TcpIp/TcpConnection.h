@@ -170,7 +170,6 @@ private:
 	bool ackPending = false;
 	bool delayedAckArmed = false;
 	uint32 delayedAckDueMs = 0U;
-	uint32 unackedBytes = 0U;
 	bool gapSeen = false;
 	bool peerFinTaken = false;
 
@@ -271,7 +270,6 @@ public:
 		ackPending = false;
 		delayedAckArmed = false;
 		delayedAckDueMs = 0U;
-		unackedBytes = 0U;
 		gapSeen = false;
 		peerFinTaken = false;
 		ForgetWrittenAhead();
@@ -492,7 +490,6 @@ public:
 		if (header.Has(TcpSegment::flagAcknowledge)) {
 			ackPending = false;
 			delayedAckArmed = false;
-			unackedBytes = 0U;
 		}
 
 		if (outgoing.keepAlive) {
@@ -1052,7 +1049,8 @@ private:
 	// the first byte of the text. The part before RCV.NXT is cut, and the part past the window too (the segment is then acknowledged). Text that
 	// starts after RCV.NXT is a gap: one duplicate ACK is owed for it (RFC 5681 section 4.2), and with the option its bytes are written ahead, unless
 	// the list is full. Text that takes RCV.NXT on from a gap is published with the ranges that it reaches, and it is acknowledged at once (RFC
-	// 5681 section 4.2). Otherwise the ACK waits for the delayed ACK time, or for the second full segment (RFC 9293 section 3.8.6.3). Returns true
+	// 5681 section 4.2). Otherwise the first segment with text starts the delayed ACK time, and the next segment with text makes the ACK due at once
+	// (RFC 9293 section 3.8.6.3). Returns true
 	// when a reset is due, which happens when text arrives after the application has released the connection (RFC 1122 section 4.2.2.13).
 	bool ProcessText(const TcpSegment& segment, uint32 dataSequence, uint32 now, TcpSegment& reset) {
 		if (state != TcpState::established && state != TcpState::finWait1 && state != TcpState::finWait2) {
@@ -1114,9 +1112,8 @@ private:
 
 			uint16 pushed = receiveRing.Push(text);
 			rcvNxt += static_cast<uint32>(pushed);
-			uint32 published = 0U;
 			if constexpr (OutOfOrderRanges > 0U) {
-				published = PublishWrittenAhead();
+				PublishWrittenAhead();
 			}
 
 			duplicateAcknowledgmentsOwed = 0U;
@@ -1131,10 +1128,9 @@ private:
 				gapSeen = GapRemains();
 			}
 
-			unackedBytes += static_cast<uint32>(pushed) + published;
-			if (unackedBytes >= 2U * static_cast<uint32>(ownSegmentSize)) {
+			if (delayedAckArmed) {
 				ackPending = true;
-			} else if (!delayedAckArmed) {
+			} else {
 				delayedAckArmed = true;
 				delayedAckDueMs = now + delayedAckMs;
 			}
@@ -1266,15 +1262,13 @@ private:
 
 
 	// Publishes the ranges that RCV.NXT has reached: a range that starts at or before RCV.NXT is published up to its end and then removed. The
-	// caller has just pushed the in-order bytes, so the held end is RCV.NXT and the places of the ranges follow it. Returns the bytes published.
-	uint32 PublishWrittenAhead() {
-		uint32 published = 0U;
+	// caller has just pushed the in-order bytes, so the held end is RCV.NXT and the places of the ranges follow it.
+	void PublishWrittenAhead() {
 		while (writtenAhead.count > 0U && TcpSequence::AtOrBefore(writtenAhead.ranges[0].start, rcvNxt)) {
 			uint32 end = writtenAhead.ranges[0].end;
 			if (TcpSequence::Before(rcvNxt, end)) {
 				uint16 counted = receiveRing.PublishAhead(static_cast<uint16>(end - rcvNxt));
 				rcvNxt += static_cast<uint32>(counted);
-				published += static_cast<uint32>(counted);
 			}
 
 			for (std::size_t index = 1U; index < writtenAhead.count; index++) {
@@ -1283,8 +1277,6 @@ private:
 
 			writtenAhead.count--;
 		}
-
-		return published;
 	}
 
 

@@ -1125,10 +1125,11 @@ void SenderRuleThreeCountsHalfTheLargestWindow() {
 }
 
 
-// RFC 9293 section 3.8.6.2.2 with Fr = 1/2: the window moves when the growth is at least the smaller of half the receive buffer and our own
-// segment size. The buffer is 2048 bytes and our segment size is 536, so the threshold is 536, not 1024. The peer fills the ring; the first
-// read of 600 bytes opens the window by 600 bytes, which is over 536, so an ACK with the window 600 is owed at once (acknowledgment 7049).
-void ReceiverThresholdIsOwnSegmentSizeWhenSmaller() {
+// RFC 9293 section 3.8.6.3 and RFC 5681 section 4.2: an ACK for every second segment with text, whatever its size. Our MSS is 536, so the peer
+// sends four segments of 512 bytes, which fill the ring of 2048 bytes. The first one waits for the delayed ACK; the second one is acknowledged
+// at once (5513 + 512 = 6025, the window 1024). The third waits, and the fourth is acknowledged at once with the ring full (7049, window 0).
+// The first read of 600 bytes opens the window by 600 bytes, which is over min(half the ring, 536), so an ACK with the window 600 is owed at once.
+void ReceiverAcknowledgesEverySecondSegmentWithText() {
 	TcpConnectionTest::Harness harness;
 	TcpConnectionTest::Peer peer;
 	harness.Open(1000U, TcpIp::TcpSocketSettings(), TcpConnectionTest::ourEndpoint, TcpConnectionTest::peerEndpoint, 536U);
@@ -1137,10 +1138,23 @@ void ReceiverThresholdIsOwnSegmentSizeWhenSmaller() {
 	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsSynAck, 5000U, 1001U, "", 8192U), reset));
 	harness.Take();
 
-	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, std::string(2048U, 'r'), 8192U), reset));
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5001U, 1001U, std::string(512U, 'a'), 8192U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5513U, 1001U, std::string(512U, 'b'), 8192U), reset));
+	std::vector<TcpConnectionTest::Taken> second = harness.Take();
+	VHAL_CHECK_EQ(second.size(), 1U);
+	if (second.size() == 1U) {
+		VHAL_CHECK_EQ(second[0].header.acknowledgment, 6025U);
+		VHAL_CHECK_EQ(second[0].header.window, 1024U);
+	}
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 6025U, 1001U, std::string(512U, 'c'), 8192U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 6537U, 1001U, std::string(512U, 'd'), 8192U), reset));
 	std::vector<TcpConnectionTest::Taken> full = harness.Take();
 	VHAL_CHECK_EQ(full.size(), 1U);
 	if (full.size() == 1U) {
+		VHAL_CHECK_EQ(full[0].header.acknowledgment, 7049U);
 		VHAL_CHECK_EQ(full[0].header.window, 0U);
 	}
 
@@ -1191,11 +1205,49 @@ void SendOfMoreThanTheRingTakesWhatFits() {
 }
 
 
+// A sender with a send ring of 2048 bytes writes 10240 bytes to a peer whose ring holds 16384 bytes, and the peer's application reads nothing
+// meanwhile, so the peer's window never closes. The sender's segments are at most half the ring, 1024 bytes (the interface gives that limit),
+// so two full segments fit in the ring. The ring is drained when the peer has acknowledged the last byte. With Nagle on or off, the drain takes
+// a few round trips of the 10 ms clock of Pump, not the delayed ACK time of 200 ms (RFC 9293 section 3.8.6.3, RFC 5681 section 4.2).
+void SmallSendRingDoesNotWaitForDelayedAck(bool noDelay) {
+	TcpConnectionTest::Harness sender(2048U);
+	TcpConnectionTest::Harness receiver(16384U);
+	sender.limits.maximumSendSegmentBytes = 1024U;
+	TcpIp::TcpSocketSettings senderSettings;
+	senderSettings.noDelay = noDelay;
+	sender.Open(1000U, senderSettings);
+	receiver.Open(5000U, TcpIp::TcpSocketSettings(), TcpConnectionTest::peerEndpoint, TcpConnectionTest::ourEndpoint);
+	Pump(sender, receiver, 3U);
+	VHAL_CHECK(sender.connection.State() == TcpState::established);
+	VHAL_CHECK(receiver.connection.State() == TcpState::established);
+
+	const std::string text(10240U, 'w');
+	std::size_t written = 0U;
+	for (uint32 pass = 0U; written < text.size() && pass < 1000U; pass++) {
+		Result<uint32> accepted = sender.Write(std::string_view(text).substr(written));
+		if (accepted.IsOk()) {
+			written += accepted.Value();
+		}
+
+		Pump(sender, receiver, 1U);
+	}
+
+	VHAL_CHECK_EQ(written, text.size());
+	for (uint32 pass = 0U; sender.connection.Status().writable < TcpConnectionTest::ringBytes && pass < 1000U; pass++) {
+		Pump(sender, receiver, 1U);
+	}
+
+	VHAL_CHECK_EQ(sender.connection.Status().writable, TcpConnectionTest::ringBytes);
+	VHAL_CHECK(sender.now < 100U);
+	VHAL_CHECK(receiver.Read(16384U) == text);
+}
+
+
 int main() {
 	SendOfMoreThanTheRingTakesWhatFits();
 	SegmentLastByteOnTheWindowEdgeIsOutside();
 	SenderRuleThreeCountsHalfTheLargestWindow();
-	ReceiverThresholdIsOwnSegmentSizeWhenSmaller();
+	ReceiverAcknowledgesEverySecondSegmentWithText();
 	ThreeAcksWithNothingOutstandingStartNoRecovery();
 	GapDuplicateAcknowledgmentGoesBeforeOwnText();
 	SendIsBusyWhenTheRingIsFullAndClosedAfterShutdown();
@@ -1230,5 +1282,7 @@ int main() {
 	WindowShrinkBelowSentSendsNothingNew();
 	BothRingsFullGoOnWhenOneSideReads();
 	FinRidesOnTheLastTextAndAloneWithZeroWindow();
+	SmallSendRingDoesNotWaitForDelayedAck(false);
+	SmallSendRingDoesNotWaitForDelayedAck(true);
 	return VhalCheck::Finish("TestTcpConnectionTransfer");
 }
