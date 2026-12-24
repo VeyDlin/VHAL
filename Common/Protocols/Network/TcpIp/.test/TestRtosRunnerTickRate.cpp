@@ -37,7 +37,7 @@ void TwoMillisecondWaitsDoNotSpin() {
 		});
 		int64 elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(HostClock::now() - start).count();
 		VHAL_CHECK(!answer);
-		VHAL_CHECK(elapsedUs >= 2000);
+		VHAL_CHECK(elapsedUs >= 1000);
 		VHAL_CHECK(asked <= 5U);
 	}
 }

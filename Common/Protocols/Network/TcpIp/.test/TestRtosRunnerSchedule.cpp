@@ -216,6 +216,8 @@ void RetransmissionWakesTheThreadAtItsDeadline() {
 		return;
 	}
 
+	// The connection is set up and its earlier timers have run, so the runner's thread sleeps its longest sleep when the byte is written.
+	std::this_thread::sleep_for(std::chrono::milliseconds(1500));
 	pair->clientLink.DropNextSent(1U);
 	uint8 byte = 77U;
 	int64 sentUs = MicrosecondsNow();
@@ -235,12 +237,55 @@ void RetransmissionWakesTheThreadAtItsDeadline() {
 }
 
 
+// The byte waits while the client's link is down, and the first frame that goes out after the link comes up is lost. The retransmission is armed
+// by a pass that the link's service handler wakes, and the byte arrives one initial time-out after that pass.
+void RetransmissionArmedInAPassWakesTheThread() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 3000U;
+	pair->Start(settings);
+
+	ServerListener *listener = ListenOnServicePort(pair->serverRunner);
+	Connected connected = ConnectPair(*pair, *listener, ioTimeoutMs);
+	VHAL_CHECK(connected.server != nullptr);
+	if (connected.server == nullptr) {
+		return;
+	}
+
+	pair->clientRunner.Call([pair](ClientStack& stack) {
+		static_cast<void>(stack);
+		pair->clientLink.SetUp(false);
+	});
+
+	uint8 byte = 78U;
+	VHAL_CHECK_EQ(connected.client->WriteByteArray(&byte, 1U), ResultStatus::ok);
+	pair->clientLink.DropNextSent(1U);
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+	int64 upUs = MicrosecondsNow();
+	pair->clientRunner.Call([pair](ClientStack& stack) {
+		static_cast<void>(stack);
+		pair->clientLink.SetUp(true);
+	});
+
+	uint8 received = 0U;
+	Result<uint32> read = connected.server->ReadByteArray(&received, 1U);
+	int64 waitedMs = (MicrosecondsNow() - upUs) / 1000;
+	std::printf("the byte of a frame lost after the link came up: %lld ms\n", static_cast<long long>(waitedMs));
+	VHAL_CHECK(read.IsOk());
+	VHAL_CHECK_EQ(received, byte);
+	VHAL_CHECK(waitedMs >= 900);
+	VHAL_CHECK(waitedMs < 2000);
+}
+
+
 int main() {
 	IdleRunnerMakesFewPasses();
 	FloodMakesPassesThenTheThreadSleeps();
 	LinkDownHoldsThePassesAndLinkUpWakesThem();
 	LinkWithoutServiceHandlerIsPolled();
 	RetransmissionWakesTheThreadAtItsDeadline();
+	RetransmissionArmedInAPassWakesTheThread();
 
 	VhalCheck::ExitNow("TestRtosRunnerSchedule");
 }

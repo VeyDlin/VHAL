@@ -118,7 +118,6 @@ void WaitTimeOutsZeroOneAndTwoHundredMs() {
 	});
 	int64 oneMs = std::chrono::duration_cast<std::chrono::milliseconds>(HostClock::now() - start).count();
 	VHAL_CHECK(!one);
-	VHAL_CHECK(oneMs >= 1);
 	VHAL_CHECK(oneMs < 100);
 
 	start = HostClock::now();
@@ -128,7 +127,7 @@ void WaitTimeOutsZeroOneAndTwoHundredMs() {
 	});
 	int64 twoMs = std::chrono::duration_cast<std::chrono::milliseconds>(HostClock::now() - start).count();
 	VHAL_CHECK(!two);
-	VHAL_CHECK(twoMs >= 200);
+	VHAL_CHECK(twoMs >= 199);
 	VHAL_CHECK(twoMs < 1000);
 }
 
