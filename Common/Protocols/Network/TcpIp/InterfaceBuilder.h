@@ -72,6 +72,11 @@ struct InterfaceSettings {
 	// The TCP listeners of the interface (TcpListenerTable.h). TcpListeners() sets it; zero is no listener, and the interface then holds no listener
 	// storage and no code for them.
 	std::size_t tcpListeners = 0U;
+
+	// The TIME-WAIT entries of the TCP module (TcpTimeWaitTable.h). Tcp() alone gives 4 entries, and TcpTimeWait() sets the count and marks it
+	// chosen, so that Check() refuses it without Tcp() whatever the order of the calls. Zero is no table.
+	std::size_t tcpTimeWaitEntries = 4U;
+	bool tcpTimeWaitChosen = false;
 };
 
 
@@ -95,6 +100,9 @@ inline constexpr std::size_t MaximumTcpOutOfOrderRanges = 16U;
 
 // The listeners of one interface: a listener handle keeps its index in a byte, and each listener takes at least one connection of the table.
 inline constexpr std::size_t MaximumTcpListeners = 16U;
+
+// The TIME-WAIT entries of the interface: a count that a byte holds, so at most 255 (TcpTimeWaitTable.h).
+inline constexpr std::size_t MaximumTcpTimeWaitEntries = 255U;
 
 
 template <uint32 (*ClockFn)() = nullptr, bool StatisticsEnabled = false, uint32 (*RandomFn)() = nullptr>
@@ -297,6 +305,18 @@ public:
 	}
 
 
+	// The TIME-WAIT table of the TCP module (TcpTimeWaitTable.h): the four-tuples of connections that have ended, kept so that their slots are free
+	// at once. From 0 to 255 entries; zero leaves the table out, and then a slot in TIME-WAIT waits for its own 2 MSL as it does without it. It needs
+	// Tcp(), which Check() enforces. Tcp() alone gives 4 entries.
+	constexpr InterfaceBuilder TcpTimeWait(std::size_t entries = 4U) const {
+		Require<"TcpIp: TcpTimeWait() takes at most 255 entries">(entries <= MaximumTcpTimeWaitEntries);
+		InterfaceBuilder next = *this;
+		next.settings.tcpTimeWaitEntries = entries;
+		next.settings.tcpTimeWaitChosen = true;
+		return next;
+	}
+
+
 	constexpr InterfaceSettings GetSettings() const {
 		return settings;
 	}
@@ -317,6 +337,8 @@ public:
 			settings.tcpOutOfOrderRanges == 0U || settings.tcpConnections > 0U);
 		Require<"TcpIp: TcpListeners() needs Tcp(): a listener takes its connections from the table of Tcp()">(
 			settings.tcpListeners == 0U || settings.tcpConnections > 0U);
+		Require<"TcpIp: TcpTimeWait() needs Tcp(): the entries belong to the connections">(
+			!settings.tcpTimeWaitChosen || settings.tcpConnections > 0U);
 		return true;
 	}
 };

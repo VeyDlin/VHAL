@@ -75,6 +75,10 @@
 //   backlog of the listener bounds its connections that nobody accepted, half open or established. A SYN with no room, or from a peer that
 //   ConnectTcp could not reach, is dropped in silence, so that the peer tries again. A RST in SYN-RECEIVED ends the connection without an
 //   error. CloseTcpListener resets the connections that nobody accepted; the accepted ones are not touched.
+// - TIME-WAIT table (TcpTimeWait(), 4 entries with Tcp()). A connection whose handle the application let go moves there once its last output is
+//   out: from TIME-WAIT, or from FIN-WAIT-2 when released, so its slot is free at once. A segment for an entry is answered from the table
+//   (HandleTimeWait) with the rules of RFC 9293 section 3.10.7.4 for TIME-WAIT. Its answers go to the source MAC of the frame, with no ARP and no
+//   pending place, and count in segmentsSent. An entry expires at a poll, and a lookup after its time refuses it.
 //
 // Buffers. One transmit-sized buffer, frameBuffer, holds every outgoing frame, built in place: the upper layer writes its message at
 // IpPayloadArea(), the IPv4 header goes in front of it, and the Ethernet header in front of that, with the padding after. ARP packets are
@@ -210,6 +214,11 @@ private:
 	static constexpr std::size_t tcpOutOfOrderRanges = settings.tcpOutOfOrderRanges;
 	static constexpr std::size_t tcpListenerCount = settings.tcpListeners;
 	static constexpr bool tcpListenersEnabled = tcpListenerCount > 0U;
+	static constexpr std::size_t tcpTimeWaitEntries = settings.tcpTimeWaitEntries;
+	static constexpr bool tcpTimeWaitEnabled = tcpEnabled && tcpTimeWaitEntries > 0U;
+
+	// The time of a TIME-WAIT entry, 2 MSL. The builder keeps the MSL at most MaximumTcpIntervalMs / 2, so this fits in 32 bits.
+	static constexpr uint32 tcpTimeWaitLifetimeMs = 2U * tcpMaximumSegmentLifetimeMs;
 
 	// The header bytes of a TCP segment in an IPv4 datagram without options, and with the Ethernet header in front of them.
 	static constexpr uint32 tcpHeaderBytes = static_cast<uint32>(Ipv4Packet::minimumHeaderSize + TcpSegment::minimumHeaderSize);
@@ -227,7 +236,7 @@ private:
 	// The segments beyond the send ring's size that one call of SendSlotOutput may take: the control segments, RST, FIN, ACK and SYN. The bound
 	// makes the call end, even when the link refuses a segment in a way that makes no progress.
 	static constexpr std::size_t controlSegmentAllowance = 16U;
-	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges, tcpListenersEnabled>, NoTcpConnectionTable>;
+	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges, tcpListenersEnabled, tcpTimeWaitEntries>, NoTcpConnectionTable>;
 	using TcpListenerTableType = std::conditional_t<tcpListenersEnabled, TcpListenerTable<tcpListenerCount>, NoTcpListenerTable>;
 	using TcpStatisticsType = std::conditional_t<tcpStatisticsBuilt, TcpStatistics, NoTcpStatistics>;
 
@@ -550,6 +559,10 @@ public:
 			return ResultStatus::networkIsUnreachable;
 		}
 
+		if constexpr (tcpTimeWaitEnabled) {
+			ExpireTimeWait(clockFunction());
+		}
+
 		if (socketSettings.localPort != 0U && tcp.PortInUse(socketSettings.localPort, to)) {
 			return ResultStatus::addressAlreadyInUse;
 		}
@@ -627,7 +640,8 @@ public:
 
 
 	// The application lets the handle go (RFC 9293 section 3.10.4, CLOSE). The FIN goes out at once, or the RST when unread bytes are lost. The handle
-	// is stale from now on, and the slot is free once the connection has closed (TIME-WAIT ends after 2 MSL). ok, or notExist for a stale handle.
+	// is stale from now on. The slot is free at once when the TIME-WAIT table takes the connection over, and otherwise when the connection has closed,
+	// which for TIME-WAIT is after 2 MSL. ok, or notExist for a stale handle.
 	ResultStatus CloseTcp(TcpSocket socket) requires (tcpEnabled) {
 		typename TcpTableType::Slot* slot = tcp.Resolve(socket);
 		if (slot == nullptr) {
@@ -638,6 +652,10 @@ public:
 		slot->connection.Release(now);
 		RunSlotOutput(socket.index, now);
 		tcp.Release(socket);
+		if constexpr (tcpTimeWaitEnabled) {
+			SettleTimeWait(socket.index, now);
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -682,6 +700,10 @@ public:
 		}
 
 		uint16 localPort = port;
+		if constexpr (tcpTimeWaitEnabled) {
+			ExpireTimeWait(clockFunction());
+		}
+
 		if (localPort == 0U) {
 			localPort = tcp.ChooseListenerPort([this](uint16 candidate) -> bool {
 				return listeners.PortInUse(candidate);
@@ -1706,8 +1728,13 @@ private:
 	}
 
 
-	// Every connection that is not closed fails with the given status, and sends nothing (an address change, or ClearAddress()).
+	// Every connection that is not closed fails with the given status, and sends nothing (an address change, or ClearAddress()). The TIME-WAIT
+	// entries go too, since they carry the address of the old one.
 	void FailTcpConnections(ResultStatus failure) requires (tcpEnabled) {
+		if constexpr (tcpTimeWaitEnabled) {
+			tcp.timeWait.Clear();
+		}
+
 		for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
 			typename TcpTableType::Slot& slot = tcp.slots[index];
 			if (!tcp.IsFree(index) && slot.connection.State() != TcpState::closed) {
@@ -1719,8 +1746,21 @@ private:
 	}
 
 
+	// Removes the TIME-WAIT entries whose time has passed at now. Called at each poll, and before a call that looks at the entries (ConnectTcp and
+	// ListenTcp), so that no lookup finds an entry after its time.
+	void ExpireTimeWait(uint32 now) requires (tcpEnabled) {
+		if constexpr (tcpTimeWaitEnabled) {
+			tcp.timeWait.Expire(now, tcpTimeWaitLifetimeMs);
+		}
+	}
+
+
 	// Runs the timers of every busy connection, then sends its output (RFC 9293 section 3.7 and 3.8). Called once per Poll().
 	void RunTcpOutput(uint32 now) requires (tcpEnabled) {
+		if constexpr (tcpTimeWaitEnabled) {
+			ExpireTimeWait(now);
+		}
+
 		for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
 			if (!tcp.IsFree(index)) {
 				RunSlotOutput(index, now);
@@ -1740,7 +1780,43 @@ private:
 		ResultStatus before = TcpErrorOf(index);
 		slot.connection.RunTimers(now);
 		SendSlotOutput(index, now);
+		if constexpr (tcpTimeWaitEnabled) {
+			SettleTimeWait(index, now);
+		}
+
 		CountTcpFailure(before, index);
+	}
+
+
+	// Moves a connection that the application has let go into the TIME-WAIT table, once its output is done: a connection in TIME-WAIT, or a released
+	// one in FIN-WAIT-2 (ReleasedInFinWait2). The connection must have nothing to send: an ACK that the link refused keeps the slot until it goes out,
+	// so the answer to the peer's last segment is never lost. The slot is free after the move. The entry keeps the times and the sequence numbers
+	// of the connection, so the peer's segments are answered as the connection would answer them.
+	void SettleTimeWait(std::size_t index, uint32 now) requires (tcpEnabled) {
+		if constexpr (tcpTimeWaitEnabled) {
+			typename TcpTableType::Slot& slot = tcp.slots[index];
+			bool ends = slot.connection.State() == TcpState::timeWait || slot.connection.ReleasedInFinWait2();
+			if (slot.handleHeld || !ends) {
+				return;
+			}
+
+			TcpConnection::TcpOutgoing outgoing;
+			if (slot.connection.NextSegment(now, outgoing)) {
+				return;
+			}
+
+			TcpTimeWaitEntry entry;
+			entry.remote = slot.remote;
+			entry.localPort = slot.localPort;
+			entry.sendNext = slot.connection.SendNext();
+			entry.receiveNext = slot.connection.ReceiveNext();
+			entry.receiveEdge = slot.connection.ReceiveEdge();
+			entry.startMs = slot.connection.WaitStartMs();
+			entry.peerFinAwaited = slot.connection.State() == TcpState::finWait2;
+			entry.used = true;
+			tcp.timeWait.Insert(entry, now);
+			slot.connection.EndInTable();
+		}
 	}
 
 
@@ -1898,7 +1974,9 @@ private:
 	// listener on the port it returns false, and the caller answers as for a closed port. A SYN from a peer that ConnectTcp could not reach is dropped,
 	// and so is one that finds no room: the backlog of the listener is full, or no slot is free. Both are dropped in silence, so that the peer tries
 	// again. A SYN that finds no room counts in connectionsDropped.
-	bool OpenFromSyn(const TcpSegment& syn, Endpoint peer, const MacAddress& peerMac, uint32 now) requires (tcpListenersEnabled) {
+	// A TIME-WAIT entry that the SYN reopens (replacedEntry) gives the initial sequence number a floor: the new number lies after the entry's SND.NXT
+	// (TcpTimeWaitTable::ReopenSequence). The entry is removed once the connection is claimed, and it stays when the SYN is dropped for no room.
+	bool OpenFromSyn(const TcpSegment& syn, Endpoint peer, const MacAddress& peerMac, uint32 now, std::size_t replacedEntry) requires (tcpListenersEnabled) {
 		std::size_t listenerIndex = listeners.FindPort(syn.destinationPort);
 		if (listenerIndex == TcpListenerTableType::noListener) {
 			return false;
@@ -1922,10 +2000,22 @@ private:
 		}
 
 		uint32 initialSequence = tcp.ChooseInitialSequence(address, syn.destinationPort, peer, now);
+		if constexpr (tcpTimeWaitEnabled) {
+			if (replacedEntry != noTimeWaitEntry) {
+				initialSequence = TcpTimeWaitTable<tcpTimeWaitEntries>::ReopenSequence(initialSequence, tcp.timeWait.entries[replacedEntry].sendNext);
+			}
+		}
+
 		std::size_t index = tcp.ClaimForListener(syn.destinationPort, peer, listener, entry.generation, peerMac);
 		if (index == TcpTableType::noConnection) {
 			CountTcpStatistic(&TcpStatistics::connectionsDropped);
 			return true;
+		}
+
+		if constexpr (tcpTimeWaitEnabled) {
+			if (replacedEntry != noTimeWaitEntry) {
+				tcp.timeWait.Remove(replacedEntry);
+			}
 		}
 
 		TcpSocketSettings socketSettings;
@@ -1974,8 +2064,16 @@ private:
 		peer.port = segment.sourcePort;
 		std::size_t index = tcp.FindConnection(peer, segment.destinationPort);
 		if (index == TcpTableType::noConnection) {
+			if constexpr (tcpTimeWaitEnabled) {
+				std::size_t entry = tcp.timeWait.Find(peer, segment.destinationPort, now, tcpTimeWaitLifetimeMs);
+				if (entry != noTimeWaitEntry) {
+					HandleTimeWait(entry, segment, peer, sourceMac, now);
+					return;
+				}
+			}
+
 			if constexpr (tcpListenersEnabled) {
-				if (segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && !segment.Has(TcpSegment::flagReset) && OpenFromSyn(segment, peer, sourceMac, now)) {
+				if (segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && !segment.Has(TcpSegment::flagReset) && OpenFromSyn(segment, peer, sourceMac, now, noTimeWaitEntry)) {
 					return;
 				}
 			}
@@ -2001,6 +2099,148 @@ private:
 
 		CountTcpFailure(before, index);
 		RunSlotOutput(index, now);
+	}
+
+
+	// A segment for an entry of the TIME-WAIT table (RFC 9293 section 3.10.7.4 and section 3.6.1). The entry checks the segment in the order of that
+	// section, with the state that it kept: RCV.NXT, the right edge of the window that we advertised last, and SND.NXT.
+	// 1. A RST is taken only at the exact RCV.NXT, and it removes the entry. Any other RST is dropped. A RST is never answered.
+	// 2. A SYN after RCV.NXT, without ACK, to a port with a listener reopens the four-tuple (RFC 6191) when a connection has room, and removes the
+	//    entry. With no room the SYN is dropped and the entry stays, so the peer's retry finds it again. Only an entry in TIME-WAIT reopens, not a
+	//    released connection in FIN-WAIT-2. Without a listener the SYN is checked as any other segment.
+	// 3. A segment that does not overlap the window is not acceptable: it is answered with the ACK <SEQ=SND.NXT><ACK=RCV.NXT>, and the entry stays.
+	// 4. A segment without ACK is dropped.
+	// 5. An acknowledgment number outside (SND.NXT - 65535, SND.NXT] is answered with the ACK. The send window is at most 65535 bytes, since the window
+	//    scale is not used, so that bound is the one that RFC 5961 section 5 gives the connection, with its maximum send window.
+	// 6. Text with new bytes, those at or after RCV.NXT and inside the window, draws a RST and ends the entry, since the application has released the
+	//    connection (RFC 1122 section 4.2.2.13). Old text, which lies before RCV.NXT, is not new: it is answered with the ACK in step 3 or 7.
+	// 7. The peer's FIN at RCV.NXT takes the FIN of a released connection in FIN-WAIT-2: the entry goes to TIME-WAIT with 2 MSL from now, and
+	//    acknowledges the FIN. A repeated FIN is not acceptable (step 3) and gets its ACK, but it does not restart the time: a released connection
+	//    does not restart its time (TcpConnection::ArriveSynchronized), so a peer cannot keep an entry for ever. A FIN that arrives after the entry
+	//    has ended finds no entry, and draws a RST from the stack, which ends the peer's LAST-ACK.
+	// Any other segment that is not bare gets the ACK. A bare segment (no SYN, no FIN and no text) is never answered, so two stacks that both hold
+	// an entry cannot answer each other's ACKs for ever. The answers go to sourceMac, as the resets do: they never wait for ARP and never take a
+	// pending place.
+	void HandleTimeWait(std::size_t entryIndex, const TcpSegment& segment, Endpoint peer, const MacAddress& sourceMac, uint32 now) requires (tcpEnabled) {
+		if constexpr (tcpTimeWaitEnabled) {
+			TcpTimeWaitEntry entry = tcp.timeWait.entries[entryIndex];
+			bool bare = !segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagFin) && segment.data.empty();
+			if (segment.Has(TcpSegment::flagReset)) {
+				if (TimeWaitAccepts(entry, segment) && segment.sequence == entry.receiveNext) {
+					tcp.timeWait.Remove(entryIndex);
+				}
+
+				return;
+			}
+
+			if constexpr (tcpListenersEnabled) {
+				if (!entry.peerFinAwaited && segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagAcknowledge) && TcpSequence::Before(entry.receiveNext, segment.sequence)) {
+					if (OpenFromSyn(segment, peer, sourceMac, now, entryIndex)) {
+						return;
+					}
+				}
+			}
+
+			if (!TimeWaitAccepts(entry, segment)) {
+				if (!bare) {
+					SendTimeWaitAcknowledgment(entry, sourceMac);
+				}
+
+				return;
+			}
+
+			if (!segment.Has(TcpSegment::flagAcknowledge)) {
+				return;
+			}
+
+			bool ackInRange = TcpSequence::Before(entry.sendNext - 65535U, segment.acknowledgment) && TcpSequence::AtOrBefore(segment.acknowledgment, entry.sendNext);
+			if (!ackInRange) {
+				if (!bare) {
+					SendTimeWaitAcknowledgment(entry, sourceMac);
+				}
+
+				return;
+			}
+
+			uint32 dataStart = segment.sequence + (segment.Has(TcpSegment::flagSyn) ? 1U : 0U);
+			uint32 dataEnd = dataStart + static_cast<uint32>(segment.data.size());
+			uint32 newStart = TcpSequence::Later(dataStart, entry.receiveNext);
+			uint32 newLimit = TcpSequence::Before(dataEnd, entry.receiveEdge) ? dataEnd : entry.receiveEdge;
+			if (TcpSequence::Before(newStart, newLimit)) {
+				TcpSegment reset;
+				reset.sourcePort = entry.localPort;
+				reset.destinationPort = peer.port;
+				reset.sequence = entry.sendNext;
+				reset.flags = TcpSegment::flagReset;
+				static_cast<void>(SendReset(reset, peer.address, &sourceMac));
+				tcp.timeWait.Remove(entryIndex);
+				return;
+			}
+
+			if (entry.peerFinAwaited && segment.Has(TcpSegment::flagFin) && !segment.Has(TcpSegment::flagSyn) && dataEnd == entry.receiveNext) {
+				entry.receiveNext = entry.receiveNext + 1U;
+				entry.peerFinAwaited = false;
+				entry.startMs = now;
+				tcp.timeWait.entries[entryIndex] = entry;
+				SendTimeWaitAcknowledgment(entry, sourceMac);
+				return;
+			}
+
+			if (!bare) {
+				SendTimeWaitAcknowledgment(entry, sourceMac);
+			}
+		}
+	}
+
+
+	// The sequence check of RFC 9293 section 3.10.7.4 for an entry, as the connection makes it (TcpConnection::Acceptable): with no window only the
+	// exact RCV.NXT is acceptable, and otherwise a segment that starts or ends inside the window [RCV.NXT, edge) is.
+	static bool TimeWaitAccepts(const TcpTimeWaitEntry& entry, const TcpSegment& segment) {
+		uint32 window = TimeWaitWindow(entry);
+		if (window == 0U) {
+			return segment.sequence == entry.receiveNext;
+		}
+
+		uint32 length = segment.SequenceLength();
+		if (length == 0U) {
+			return TcpSequence::AtOrBefore(entry.receiveNext, segment.sequence) && TcpSequence::Before(segment.sequence, entry.receiveEdge);
+		}
+
+		uint32 lastByte = segment.sequence + length - 1U;
+		bool startsInside = TcpSequence::AtOrBefore(entry.receiveNext, segment.sequence) && TcpSequence::Before(segment.sequence, entry.receiveEdge);
+		bool endsInside = TcpSequence::AtOrBefore(entry.receiveNext, lastByte) && TcpSequence::Before(lastByte, entry.receiveEdge);
+		return startsInside || endsInside;
+	}
+
+
+	// RCV.WND of an entry: the edge less RCV.NXT, and zero when RCV.NXT has passed the edge.
+	static uint32 TimeWaitWindow(const TcpTimeWaitEntry& entry) {
+		if (!TcpSequence::Before(entry.receiveNext, entry.receiveEdge)) {
+			return 0U;
+		}
+
+		return entry.receiveEdge - entry.receiveNext;
+	}
+
+
+	// The ACK of a TIME-WAIT entry, <SEQ=SND.NXT><ACK=RCV.NXT> with the window that we advertised last, as a connection's ACK carries it. It goes to the
+	// MAC address of the frame that it answers, with no ARP and no pending place (see HandleTimeWait). It counts in segmentsSent, as the others do.
+	void SendTimeWaitAcknowledgment(const TcpTimeWaitEntry& entry, const MacAddress& sourceMac) requires (tcpEnabled) {
+		TcpSegment acknowledgment;
+		acknowledgment.sourcePort = entry.localPort;
+		acknowledgment.destinationPort = entry.remote.port;
+		acknowledgment.sequence = entry.sendNext;
+		acknowledgment.acknowledgment = entry.receiveNext;
+		acknowledgment.flags = TcpSegment::flagAcknowledge;
+		acknowledgment.window = static_cast<uint16>(TimeWaitWindow(entry));
+		Result<std::size_t> encoded = acknowledgment.Encode(address, entry.remote.address, IpPayloadArea());
+		if (encoded.IsErr()) {
+			return;
+		}
+
+		if (SendIpv4ToMac(sourceMac, entry.remote.address, Ipv4Packet::protocolTcp, encoded.Value()) == ResultStatus::ok) {
+			CountTcpStatistic(&TcpStatistics::segmentsSent);
+		}
 	}
 
 

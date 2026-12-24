@@ -37,7 +37,8 @@ struct PairState {
 };
 
 
-static void StepPair(TcpInterfaceOne& a, TcpInterfaceOne& b, PairState& state) {
+template <typename HostType>
+static void StepPair(HostType& a, HostType& b, PairState& state) {
 	simulatedNowMs += 1U;
 	if (state.sentA < transferBytes) {
 		Result<uint32> accepted = a.SendTcp(state.socketA, std::span<const uint8>(state.fromA.data() + state.sentA, transferBytes - state.sentA));
@@ -79,8 +80,8 @@ static void SimultaneousOpenTransferAndClose() {
 	SimulatedLink linkA(macA);
 	SimulatedLink linkB(macB);
 	SimulatedLink::Connect(linkA, linkB);
-	TcpInterfaceOne a(linkA);
-	TcpInterfaceOne b(linkB);
+	TcpInterfaceOneWithoutTimeWait a(linkA);
+	TcpInterfaceOneWithoutTimeWait b(linkB);
 	VHAL_CHECK_EQ(a.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
 	VHAL_CHECK_EQ(b.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
 

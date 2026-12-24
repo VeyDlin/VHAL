@@ -764,6 +764,41 @@ public:
 	}
 
 
+	// SND.NXT and RCV.NXT, for the TIME-WAIT table that takes the connection over (TcpTimeWaitTable.h).
+	uint32 SendNext() const {
+		return sndNxt;
+	}
+
+
+	uint32 ReceiveNext() const {
+		return rcvNxt;
+	}
+
+
+	// The right edge of the window that we advertised last: RCV.NXT + RCV.WND.
+	uint32 ReceiveEdge() const {
+		return receiveEdge;
+	}
+
+
+	// The start of the time that the table continues: the start of TIME-WAIT, or of FIN-WAIT-2 for a released connection.
+	uint32 WaitStartMs() const {
+		return state == TcpState::finWait2 ? finWait2StartMs : timeWaitStartMs;
+	}
+
+
+	// True for a released connection in FIN-WAIT-2: the peer's FIN is the only thing it still waits for.
+	bool ReleasedInFinWait2() const {
+		return released && state == TcpState::finWait2;
+	}
+
+
+	// The TIME-WAIT table has taken over the end of the connection, so the connection closes without output. Its last output must be out first.
+	void EndInTable() {
+		Close();
+	}
+
+
 	// True when a RST waits for NextSegment: after a Release with unread bytes the connection is closed, and the RST is given once. The slot of
 	// the connection stays busy until Sent has taken the RST (TcpConnectionTable.h).
 	bool ResetPending() const {
