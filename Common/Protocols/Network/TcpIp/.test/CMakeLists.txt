@@ -68,7 +68,8 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpFrames.cpp
   TestInterfaceTcpFaults.cpp
   TestInterfaceTcpListeners.cpp
-  TestInterfaceTcpTimeWait.cpp)
+  TestInterfaceTcpTimeWait.cpp
+  TestInterfaceTcpAllocator.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -705,6 +706,17 @@ vhal_test(TestInterfaceTcpListeners.cpp
 # four-tuple with a sequence number after the old SND.NXT), its full table replaces the oldest entry, its entries expire across the wrap of the
 # clock, the ephemeral search and the ports skip them, and 50 clients from one port take turns at one listener.
 vhal_test(TestInterfaceTcpTimeWait.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The rings of the TCP connections from an allocator (TcpBuffersFromAllocator and SetTcpAllocator): the sizes come from the socket and are checked,
+# a connection takes two pinned blocks and gives them back once its slot is free, whatever ends the slot (an abort, a reset, a time-out, the TIME-WAIT
+# table, the last ACK, a closed listener, an address change), a SYN without memory is dropped and counted, and the destructor gives back what is
+# held. The allocators are a Memory::Heap, a PoolAllocator, a ManagedHeap over cells and a counting allocator that uses malloc. 50 clients take turns.
+vhal_test(TestInterfaceTcpAllocator.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
