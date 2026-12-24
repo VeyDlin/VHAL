@@ -6,11 +6,12 @@
 // Statuses. Open follows SocketAdapterHost: noInit when deinitialized; invalidParameter for a connection that a listener accepted, an empty
 // host, a port of 0, a connect timeout of 0 or above TcpIp::MaximumTcpIntervalMs; the old connection is closed first; notSupported for Udp and Tls.
 // A dotted IPv4 address needs no resolver. A name needs a resolver given to the port, and without one it is notSupported. A resolver that is
-// busy with another resolution returns busy. A failed resolution is notFound, the status SocketAdapterHost gives. One deadline,
-// connectTimeoutMs, covers the resolution and the connect: the connect gets what is left. timeout when it passes, noConnection when the
-// connection is refused, reset or has no route, busy when the stack has no free connection or no memory for one (outOfMemory of the stack, which
-// the port reports as busy: the caller may try again when a connection has gone). After every failure the connection is aborted and
-// its slot is free. noDelay is on, as the other ports set it.
+// busy with another resolution returns busy, unless the runner has a thread of its own (RunnerType::HasOwnThread): then the port waits for the
+// resolver until its own deadline, and returns timeout when the resolver is still busy then. A failed resolution is notFound, the status
+// SocketAdapterHost gives. One deadline, connectTimeoutMs, covers the resolution and the connect: the connect gets what is left. timeout when it
+// passes, noConnection when the connection is refused, reset or has no route, busy when the stack has no free connection or no memory for one
+// (outOfMemory of the stack, which the port reports as busy: the caller may try again when a connection has gone). After every failure the
+// connection is aborted and its slot is free. noDelay is on, as the other ports set it.
 //
 // Who polls. The calls that wait (Open, Resolve, a Read with an I/O timeout, a Write that finds no room) poll the stack through the runner while
 // they wait. A Read with an I/O timeout of 0 polls once when nothing is in the ring, and a Write that finds no room polls once even when its
@@ -18,16 +19,35 @@
 // acknowledgments, the retransmissions and the rest of a closed connection progress only in Poll().
 //
 // A resolution that passes the deadline is cancelled through the resolver's Cancel(), so the next name starts at once. The port cancels only a
-// resolution that it started. A resolver that another port's resolution is running gives busy at once, and this port neither waits for that
-// resolution nor cancels it. The resolver is a duck type with Start, Poll, GetState, GetResult and Cancel, as DnsClient has them.
+// resolution that it started, also when its deadline passes while it waits for its turn. The resolver is a duck type with Start, Poll, GetState,
+// GetResult and Cancel, as DnsClient has them.
 //
-// Read: noInit without an open connection; invalidParameter for size 0; timeout within the I/O timeout; connectionClosed after the peer's FIN once
-// the bytes are taken; readError for a failed connection. The bytes that came before a failure are delivered first.
+// Read: noInit without an open connection, and also when the connection is closed by Close() while the call waits; invalidParameter for size 0;
+// timeout within the I/O timeout; connectionClosed after the peer's FIN once the bytes are taken; readError for a failed connection. The bytes
+// that came before a failure are delivered first.
 // Write: every byte goes into the send ring or the call fails. It waits for room for one deadline, the I/O timeout or the connect timeout when that
-// is 0, and the deadline does not start again when the ring took bytes. timeout when it passes; writeError for a failed or closed connection.
+// is 0, and the deadline does not start again when the ring took bytes. timeout when it passes; writeError for a failed or closed connection, and
+// for one that Close() closes while the call waits.
 // Close lets the connection go. What is in the send ring still goes out while the caller's loop polls the stack; a loop that stops polling after
 // Close does not send the rest. Deinitialization and the destructor close too. The destructor needs the stack and the runner to be alive, so a
-// port is declared after them.
+// port is declared after them, and a port is not destroyed while another thread is in one of its calls.
+//
+// Threads. One thread at a time makes the calls of a port, with two exceptions. Close() may come from another thread at any time: a Read or a
+// Write that waits in the port then ends, as Read and Write say above. And a Read and a Write may run in two threads at the same time, one reading
+// while the other writes. Open, SetParameters, SetIoTimeout, Resolve, Deinitialization and GetPeer are the owner's calls, and they do not run
+// while another thread calls the port.
+//
+// Who touches which member, and when. handle is read and written only inside a call of the runner, and the runner's lock orders the calls: Close,
+// the start and the steps of Read and Write, the connect, the abort, IsOpen() and the adoption. accepted is written by the adoption and read by
+// Open(). peripheryState, parameters and ioTimeout belong to the owner of the port. The owner is the thread that opens the port, or the thread that
+// Accept() hands a pooled connection to, and it uses them outside a call. A pooled connection changes hands in this order: the owner calls Close(),
+// which clears handle inside the lock; the accepting thread finds the slot free and adopts the next connection into it in one call of the runner,
+// and writes accepted, peripheryState, parameters and ioTimeout only in that call; the new owner takes the port when Accept() returns it. The old
+// owner makes no call on the port after its Close() returns, since the base class checks peripheryState before some calls (Write<T>, ReadExact).
+// A Read or a Write takes its connection, its limit and the port's state in one call at its start. After that it touches the port only inside calls,
+// and each call checks that handle is still the connection it took. So a connection that was closed under the call, and whose slot was adopted
+// again, is never read or written by it.
+// A function given to Call or Wait never calls the runner.
 //
 // An accepted connection (Adopt, for SocketListenerPort) is already open, and Open refuses it.
 #include <Adapter/SocketAdapter.h>
@@ -54,6 +74,13 @@ struct NoResolver {
 };
 
 
+// A runner with a thread of its own says so with HasOwnThread. A runner that does not have the member has none.
+template <typename RunnerType>
+concept RunnerWithOwnThread = requires {
+	requires RunnerType::HasOwnThread;
+};
+
+
 template <typename RunnerType, typename ResolverType = NoResolver>
 class SocketPort : public SocketAdapter {
 	static_assert(StackRunner<RunnerType>, "TcpIp: SocketPort needs a runner with Call and Wait, such as CooperativeRunner");
@@ -66,6 +93,14 @@ public:
 
 private:
 	static constexpr bool resolverBuilt = !std::is_same_v<ResolverType, NoResolver>;
+
+	// What Read and Write take from the port when they start: the connection, and the limit of the call in milliseconds.
+	struct Transfer {
+		ResultStatus status = ResultStatus::ok;
+		TcpIp::TcpSocket socket{};
+		uint32 limitMs = 0U;
+	};
+
 
 	RunnerType& runner;
 	ResolverType* resolver = nullptr;
@@ -142,21 +177,23 @@ public:
 	}
 
 
+	// Lets the connection go, and frees the port. A Read or a Write that waits for this connection ends, and a call that follows finds no connection.
 	ResultStatus Close() override {
-		TcpIp::TcpSocket socket = handle;
-		handle = TcpIp::TcpSocket{};
-		if (socket.IsValid()) {
-			static_cast<void>(runner.Call([socket](StackType& stack) -> ResultStatus {
-				return stack.CloseTcp(socket);
-			}));
-		}
-
+		runner.Call([this](StackType& stack) {
+			if (handle.IsValid()) {
+				static_cast<void>(stack.CloseTcp(handle));
+				handle = TcpIp::TcpSocket{};
+			}
+		});
 		return ResultStatus::ok;
 	}
 
 
 	bool IsOpen() const override {
-		return handle.IsValid();
+		return runner.Call([this](StackType& stack) -> bool {
+			static_cast<void>(stack);
+			return handle.IsValid();
+		});
 	}
 
 
@@ -179,37 +216,36 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if (!IsOpen()) {
-			return ResultStatus::noConnection;
-		}
+		return runner.Call([this](StackType& stack) -> Result<Endpoint> {
+			if (!handle.IsValid()) {
+				return ResultStatus::noConnection;
+			}
 
-		TcpIp::TcpSocket socket = handle;
-		Result<TcpIp::TcpStatus> status = runner.Call([socket](StackType& stack) -> Result<TcpIp::TcpStatus> {
-			return stack.StatusOf(socket);
+			Result<TcpIp::TcpStatus> status = stack.StatusOf(handle);
+			if (status.IsErr()) {
+				return ResultStatus::noConnection;
+			}
+
+			return status.Value().peer;
 		});
-		if (status.IsErr()) {
-			return ResultStatus::noConnection;
-		}
-
-		return status.Value().peer;
 	}
 
 
 	ResultStatus WriteByteArray(const uint8 *buffer, uint32 size) override {
-		if (peripheryState == PeripheryState::deinitialized) {
-			return ResultStatus::noInit;
+		Transfer transfer = BeginTransfer(true);
+		if (transfer.status != ResultStatus::ok) {
+			return transfer.status;
 		}
 
-		if (!IsOpen()) {
-			return ResultStatus::noInit;
-		}
-
-		uint32 limit = (ioTimeout > 0U) ? ioTimeout : parameters.connectTimeoutMs;
 		uint32 start = NowMs();
 		uint32 sent = 0U;
 		while (sent < size) {
-			TcpIp::TcpSocket socket = handle;
-			Result<uint32> accepted = runner.Call([socket, buffer, sent, size](StackType& stack) -> Result<uint32> {
+			TcpIp::TcpSocket socket = transfer.socket;
+			Result<uint32> accepted = runner.Call([this, socket, buffer, sent, size](StackType& stack) -> Result<uint32> {
+				if (!(handle == socket)) {
+					return ResultStatus::writeError;
+				}
+
 				return stack.SendTcp(socket, std::span<const uint8>(buffer + sent, size - sent));
 			});
 			if (accepted.IsOk() && accepted.Value() > 0U) {
@@ -221,8 +257,13 @@ public:
 				return ResultStatus::writeError;
 			}
 
-			// A call with no room polls once before it can say timeout, also when the deadline has passed (a zero budget is one poll).
-			bool room = runner.Wait(RemainingMs(start, limit), [socket](StackType& stack) -> bool {
+			// A call with no room polls once before it can say timeout, also when the deadline has passed (a zero budget is one poll). A closed
+			// connection ends the wait, and the next send says writeError.
+			bool room = runner.Wait(RemainingMs(start, transfer.limitMs), [this, socket](StackType& stack) -> bool {
+				if (!(handle == socket)) {
+					return true;
+				}
+
 				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().writable > 0U;
 			});
@@ -236,12 +277,9 @@ public:
 
 
 	Result<uint32> ReadByteArray(uint8 *buffer, uint32 size) override {
-		if (peripheryState == PeripheryState::deinitialized) {
-			return ResultStatus::noInit;
-		}
-
-		if (!IsOpen()) {
-			return ResultStatus::noInit;
+		Transfer transfer = BeginTransfer(false);
+		if (transfer.status != ResultStatus::ok) {
+			return transfer.status;
 		}
 
 		if (size == 0U) {
@@ -250,12 +288,20 @@ public:
 
 		uint32 start = NowMs();
 		for (;;) {
-			TcpIp::TcpSocket socket = handle;
-			Result<uint32> received = runner.Call([socket, buffer, size](StackType& stack) -> Result<uint32> {
+			TcpIp::TcpSocket socket = transfer.socket;
+			Result<uint32> received = runner.Call([this, socket, buffer, size](StackType& stack) -> Result<uint32> {
+				if (!(handle == socket)) {
+					return ResultStatus::noInit;
+				}
+
 				return stack.ReceiveTcp(socket, std::span<uint8>(buffer, size));
 			});
 			if (received.IsOk()) {
 				return received.Value();
+			}
+
+			if (received.Error() == ResultStatus::noInit) {
+				return ResultStatus::noInit;
 			}
 
 			if (received.Error() == ResultStatus::notExist || received.Error() == ResultStatus::connectionClosed) {
@@ -267,8 +313,11 @@ public:
 			}
 
 			// A zero budget is one poll and one question, so a read that has nothing still takes what has come.
-			uint32 remaining = (ioTimeout == 0U) ? 0U : RemainingMs(start, ioTimeout);
-			bool ready = runner.Wait(remaining, [socket](StackType& stack) -> bool {
+			bool ready = runner.Wait(RemainingMs(start, transfer.limitMs), [this, socket](StackType& stack) -> bool {
+				if (!(handle == socket)) {
+					return true;
+				}
+
 				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().readable > 0U || status.Value().peerClosed;
 			});
@@ -292,14 +341,32 @@ protected:
 
 
 private:
-	// Takes over a connection that a listener accepted. The connection is open and initialized; Open() refuses it.
+	// Takes over a connection that the listener accepted. It runs inside a call of the runner, and the slot is free: it holds no connection, so
+	// it closes none, since a call of the runner must not call the runner again.
 	void Adopt(TcpIp::TcpSocket socket) {
-		static_cast<void>(Close());
 		handle = socket;
 		accepted = true;
 		peripheryState = PeripheryState::initialized;
 		parameters = Parameters{};
 		ioTimeout = DefaultIoTimeoutMs;
+	}
+
+
+	// Reads the state that a Read or a Write needs, in one call: the connection that is open now, and the limit of the call. A Write has no
+	// non-blocking form, so with an I/O timeout of 0 it waits up to the connect timeout.
+	Transfer BeginTransfer(bool writing) {
+		return runner.Call([this, writing](StackType& stack) -> Transfer {
+			static_cast<void>(stack);
+			Transfer transfer;
+			if (peripheryState == PeripheryState::deinitialized || !handle.IsValid()) {
+				transfer.status = ResultStatus::noInit;
+				return transfer;
+			}
+
+			transfer.socket = handle;
+			transfer.limitMs = (writing && ioTimeout == 0U) ? parameters.connectTimeoutMs : ioTimeout;
+			return transfer;
+		});
 	}
 
 
@@ -333,13 +400,43 @@ private:
 	}
 
 
-	// The resolver runs through its Start, and its Poll and state inside the runner's wait. It holds no reference of its own into the stack past
-	// a call of the runner.
-	Result<Ipv4Address> ResolveWithResolver(std::string_view host, uint32 start, uint32 limitMs) {
-		ResultStatus started = runner.Call([this, host](StackType& stack) -> ResultStatus {
+	// Starts this port's resolution in one call of the runner. A name that the resolver answers at once (a cached name) is taken in the same call,
+	// so that no other port can start a resolution and overwrite the answer first. answered tells whether outcome holds the answer.
+	ResultStatus StartResolution(std::string_view host, bool& answered, Result<Ipv4Address>& outcome) {
+		return runner.Call([this, host, &answered, &outcome](StackType& stack) -> ResultStatus {
 			static_cast<void>(stack);
-			return resolver->Start(host);
+			ResultStatus started = resolver->Start(host);
+			answered = started == ResultStatus::ok && resolver->GetState() == TcpIp::DnsState::finished;
+			if (answered) {
+				outcome = resolver->GetResult();
+			}
+
+			return started;
 		});
+	}
+
+
+	// The resolver runs through its Start, and its Poll and state inside the runner's wait. A runner with a thread of its own waits for the resolver
+	// while another port's resolution runs, until this port's deadline. Without one the port answers busy at once.
+	Result<Ipv4Address> ResolveWithResolver(std::string_view host, uint32 start, uint32 limitMs) {
+		bool answered = false;
+		Result<Ipv4Address> outcome = ResultStatus::notReady;
+		ResultStatus started = StartResolution(host, answered, outcome);
+		if constexpr (RunnerWithOwnThread<RunnerType>) {
+			while (started == ResultStatus::busy) {
+				bool available = runner.Wait(RemainingMs(start, limitMs), [this](StackType& stack) -> bool {
+					static_cast<void>(stack);
+					return resolver->GetState() != TcpIp::DnsState::resolving;
+				});
+				if (!available) {
+					// The resolution in the resolver is another port's, so it is not cancelled.
+					return ResultStatus::timeout;
+				}
+
+				started = StartResolution(host, answered, outcome);
+			}
+		}
+
 		if (started == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
@@ -348,35 +445,31 @@ private:
 			return ResultStatus::notFound;
 		}
 
-		bool finished = runner.Call([this](StackType& stack) -> bool {
-			static_cast<void>(stack);
-			return resolver->GetState() == TcpIp::DnsState::finished;
-		});
-		if (!finished) {
-			finished = runner.Wait(RemainingMs(start, limitMs), [this](StackType& stack) -> bool {
+		if (!answered) {
+			bool finished = runner.Wait(RemainingMs(start, limitMs), [this, &outcome](StackType& stack) -> bool {
 				static_cast<void>(stack);
 				resolver->Poll();
-				return resolver->GetState() == TcpIp::DnsState::finished;
+				if (resolver->GetState() != TcpIp::DnsState::finished) {
+					return false;
+				}
+
+				outcome = resolver->GetResult();
+				return true;
 			});
+			if (!finished) {
+				runner.Call([this](StackType& stack) {
+					static_cast<void>(stack);
+					resolver->Cancel();
+				});
+				return ResultStatus::timeout;
+			}
 		}
 
-		if (!finished) {
-			runner.Call([this](StackType& stack) {
-				static_cast<void>(stack);
-				resolver->Cancel();
-			});
-			return ResultStatus::timeout;
-		}
-
-		Result<Ipv4Address> result = runner.Call([this](StackType& stack) -> Result<Ipv4Address> {
-			static_cast<void>(stack);
-			return resolver->GetResult();
-		});
-		if (result.IsErr()) {
+		if (outcome.IsErr()) {
 			return ResultStatus::notFound;
 		}
 
-		return result.Value();
+		return outcome.Value();
 	}
 
 
@@ -391,8 +484,13 @@ private:
 		settings.noDelay = true;
 		settings.connectTimeoutMs = remaining;
 		Endpoint peer{ address, port };
-		Result<TcpIp::TcpSocket> opened = runner.Call([peer, settings](StackType& stack) -> Result<TcpIp::TcpSocket> {
-			return stack.ConnectTcp(peer, settings);
+		Result<TcpIp::TcpSocket> opened = runner.Call([this, peer, settings](StackType& stack) -> Result<TcpIp::TcpSocket> {
+			Result<TcpIp::TcpSocket> result = stack.ConnectTcp(peer, settings);
+			if (result.IsOk()) {
+				handle = result.Value();
+			}
+
+			return result;
 		});
 		if (opened.IsErr()) {
 			bool noRoom = opened.Error() == ResultStatus::busy || opened.Error() == ResultStatus::outOfMemory;
@@ -400,14 +498,21 @@ private:
 		}
 
 		TcpIp::TcpSocket socket = opened.Value();
-		handle = socket;
-		bool settled = runner.Wait(RemainingMs(start, parameters.connectTimeoutMs), [socket](StackType& stack) -> bool {
+		bool settled = runner.Wait(RemainingMs(start, parameters.connectTimeoutMs), [this, socket](StackType& stack) -> bool {
+			if (!(handle == socket)) {
+				return true;
+			}
+
 			Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 			// The handshake is over when the state is neither SYN-SENT nor SYN-RECEIVED: a simultaneous open is still in SYN-RECEIVED.
 			return status.IsErr() || status.Value().error != ResultStatus::ok || (status.Value().state != TcpIp::TcpState::synSent && status.Value().state != TcpIp::TcpState::synReceived);
 		});
 
-		Result<TcpIp::TcpStatus> status = runner.Call([socket](StackType& stack) -> Result<TcpIp::TcpStatus> {
+		Result<TcpIp::TcpStatus> status = runner.Call([this, socket](StackType& stack) -> Result<TcpIp::TcpStatus> {
+			if (!(handle == socket)) {
+				return ResultStatus::noConnection;
+			}
+
 			return stack.StatusOf(socket);
 		});
 		if (settled && status.IsOk() && status.Value().error == ResultStatus::ok) {
@@ -424,14 +529,13 @@ private:
 	}
 
 
-	// Aborts the connection of the handle, and frees its slot.
+	// Aborts the connection of the handle, and frees its slot. The slot is free after the abort, inside the same call.
 	void AbortHandle() {
-		TcpIp::TcpSocket socket = handle;
-		handle = TcpIp::TcpSocket{};
-		if (socket.IsValid()) {
-			static_cast<void>(runner.Call([socket](StackType& stack) -> ResultStatus {
-				return stack.AbortTcp(socket);
-			}));
-		}
+		runner.Call([this](StackType& stack) {
+			if (handle.IsValid()) {
+				static_cast<void>(stack.AbortTcp(handle));
+				handle = TcpIp::TcpSocket{};
+			}
+		});
 	}
 };

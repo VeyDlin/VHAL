@@ -24,6 +24,9 @@ struct TcpSocket {
 	constexpr bool IsValid() const {
 		return generation != 0U;
 	}
+
+
+	bool operator==(const TcpSocket& other) const = default;
 };
 
 
