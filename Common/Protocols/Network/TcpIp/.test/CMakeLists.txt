@@ -25,6 +25,7 @@ vhal_declared(Test*.cpp
   TestCooperativeRunner.cpp
   TestSocketPort.cpp
   TestSocketPortHttp.cpp
+  TestSocketListenerPort.cpp
   TestDnsMessage.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
@@ -88,6 +89,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/StackRunner.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/CooperativeRunner.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SocketPort.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SocketListenerPort.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -274,6 +276,17 @@ vhal_test(TestSocketPortHttp.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# SocketListenerPort over our stack: a server stack with listeners and a client stack with a socket port, on one simulated wire. The accept
+# timeouts, the busy pool, the reuse of a closed slot, the close of the listener with its connections, the backlog of 0, two listeners, and the
+# deinitialization. Each side's wait polls the other stack (PairRunner.h).
+vhal_test(TestSocketListenerPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
 
 # The DNS codec: the query for example.com byte for byte, the name rules, a response with an A record, a CNAME chain with compression inside its
 # data, and the refusals of malicious compression (forward and self pointers, loops, the jump limit, pointers past the end, reserved labels and
