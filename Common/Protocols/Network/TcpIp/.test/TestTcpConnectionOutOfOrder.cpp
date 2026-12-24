@@ -311,6 +311,62 @@ void ReopenForgetsTheRanges() {
 }
 
 
+// After the first gap fills, a second gap still lies ahead of RCV.NXT. A segment at RCV.NXT that fills a part of that second gap is a segment that
+// fills part of a gap, so its ACK goes out at once (RFC 5681 section 4.2). Once no range is left, a segment at RCV.NXT is in order again and its
+// ACK waits for the delayed ACK time.
+void SegmentFillingPartOfASecondGapAcksAtOnce() {
+	TcpConnectionTest::BasicHarness<4U> harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+	TcpSegment reset;
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte + 4U, ourDataStart, "EFGH"), reset));
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte + 16U, ourDataStart, "QRST"), reset));
+	harness.Take();
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte, ourDataStart, "ABCD"), reset));
+	std::vector<TcpConnectionTest::Taken> firstGap = harness.Take();
+	VHAL_CHECK(firstGap.size() == 1U && firstGap[0].header.acknowledgment == firstByte + 8U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte + 8U, ourDataStart, "IJ"), reset));
+	std::vector<TcpConnectionTest::Taken> partOfSecond = harness.Take();
+	VHAL_CHECK(partOfSecond.size() == 1U && partOfSecond[0].header.acknowledgment == firstByte + 10U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte + 10U, ourDataStart, "KLMNOP"), reset));
+	std::vector<TcpConnectionTest::Taken> secondFilled = harness.Take();
+	VHAL_CHECK(secondFilled.size() == 1U && secondFilled[0].header.acknowledgment == firstByte + 20U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte + 20U, ourDataStart, "UVWX"), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), std::size_t{ 0U });
+	harness.now += 200U;
+	std::vector<TcpConnectionTest::Taken> delayed = harness.Take();
+	VHAL_CHECK(delayed.size() == 1U && delayed[0].header.acknowledgment == firstByte + 24U);
+	VHAL_CHECK(harness.Read(64U) == "ABCDEFGHIJKLMNOPQRSTUVWX");
+}
+
+
+// A FIN beyond RCV.NXT is a gap in the sequence space, since the bytes before it are missing. A segment that fills part of that gap gets its ACK
+// at once, as in the other gaps (RFC 5681 section 4.2).
+void SegmentFillingAGapBeforeARememberedFinGetsItsAckAtOnce() {
+	TcpConnectionTest::BasicHarness<4U> harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+	TcpSegment reset;
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckFin, firstByte + 8U, ourDataStart), reset));
+	harness.Take();
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte, ourDataStart, "ABCD"), reset));
+	std::vector<TcpConnectionTest::Taken> filled = harness.Take();
+	VHAL_CHECK(filled.size() == 1U && filled[0].header.acknowledgment == firstByte + 4U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAckPush, firstByte + 4U, ourDataStart, "EF"), reset));
+	std::vector<TcpConnectionTest::Taken> partOfFinGap = harness.Take();
+	VHAL_CHECK(partOfFinGap.size() == 1U && partOfFinGap[0].header.acknowledgment == firstByte + 6U);
+	VHAL_CHECK(harness.connection.State() == TcpState::established);
+}
+
+
 // A FIN that arrives first, with its text after it, takes the connection to CLOSE-WAIT when the gap fills.
 void FinFirstThenTheGapFills() {
 	TcpConnectionTest::BasicHarness<4U> harness;
@@ -435,5 +491,7 @@ int main() {
 	LaterBytesAtAWrittenAheadPlaceAreWritten();
 	SequenceAndRingWrapWithGaps();
 	GapFillGivesTheAckOfTheOrderedDelivery();
+	SegmentFillingPartOfASecondGapAcksAtOnce();
+	SegmentFillingAGapBeforeARememberedFinGetsItsAckAtOnce();
 	return VhalCheck::Finish("TestTcpConnectionOutOfOrder");
 }
