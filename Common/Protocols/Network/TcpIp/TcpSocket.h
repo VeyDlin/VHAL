@@ -74,8 +74,9 @@ struct TcpStatus {
 };
 
 
-// The counters of the TCP module. Each counts the segments of the module, not the frames of the link. The interface keeps them, not the
-// connections, so a connection's own state does not grow for them.
+// The counters of the TCP module. Each counts the segments of the module, not the frames of the link. segmentsSent counts each TCP segment that
+// IPv4 takes, the resets included, so a segment that waits for an ARP reply counts as sent. resetsSent counts those of them that are resets.
+// The interface keeps them, not the connections, so a connection's own state does not grow for them.
 struct TcpStatistics {
 	uint32 connectionsOpened = 0U;
 	uint32 connectionsFailed = 0U;

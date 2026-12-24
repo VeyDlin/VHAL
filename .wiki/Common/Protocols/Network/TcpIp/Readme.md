@@ -925,14 +925,14 @@ With `Tcp()` and `Statistics()`, `GetTcpStatistics()` returns the 8 counters of 
 |---------|--------|
 | `connectionsOpened` | Each `ConnectTcp()` that opens a connection |
 | `connectionsFailed` | Each connection whose error goes from `ok` to a status, once, wherever it happens |
-| `segmentsSent` | Each segment that a connection's output gives to the link and the link accepts. A reset of that output is included |
+| `segmentsSent` | Each TCP segment that the module gives to IPv4 and that IPv4 takes, resets included: the answer to a segment with no connection, the RST of `AbortTcp()`, and the RST of a connection's output. A segment that waits for an ARP reply counts as sent |
 | `segmentsReceived` | Each segment that decodes, with a good checksum |
 | `segmentsRetransmitted` | Each segment of `segmentsSent` that the connection marks as a retransmission |
 | `segmentsDroppedBadChecksum` | Each segment whose checksum does not verify |
 | `resetsSent` | Each RST that the stack sends, whatever its cause: an answer to a segment with no connection, the RST of `AbortTcp()`, or the RST of a connection's output |
 | `resetsReceived` | Each RST that decodes, whether or not it is accepted |
 
-A reset that answers a segment with no connection, or that comes from `AbortTcp()`, is counted in `resetsSent` only.
+Each reset that the module sends is counted in `segmentsSent` and in `resetsSent`.
 
 ### RFCs
 

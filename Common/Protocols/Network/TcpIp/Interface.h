@@ -633,9 +633,7 @@ public:
 		Endpoint peer = slot->remote;
 		TcpSegment reset;
 		if (slot->connection.Abort(reset)) {
-			if (SendResetOnPath(peer, reset) == ResultStatus::ok) {
-				CountTcpStatistic(&TcpStatistics::resetsSent);
-			}
+			static_cast<void>(SendResetOnPath(peer, reset));
 		}
 
 		tcp.Release(socket);
@@ -1673,8 +1671,13 @@ private:
 					return;
 				}
 
-				bool reset = outgoing.header.Has(TcpSegment::flagReset);
-				if (!reset && TcpWaitsForArp(slot.remote.address)) {
+				if (outgoing.header.Has(TcpSegment::flagReset)) {
+					static_cast<void>(SendResetOnPath(slot.remote, outgoing.header));
+					slot.connection.Sent(outgoing, now);
+					continue;
+				}
+
+				if (TcpWaitsForArp(slot.remote.address)) {
 					return;
 				}
 
@@ -1697,18 +1700,13 @@ private:
 					return;
 				}
 
-				ResultStatus status = SendIpv4InPlace(slot.remote.address, Ipv4Packet::protocolTcp, total);
-				if (status == ResultStatus::ok) {
-					CountTcpStatistic(&TcpStatistics::segmentsSent);
-					if (outgoing.retransmission) {
-						CountTcpStatistic(&TcpStatistics::segmentsRetransmitted);
-					}
-
-					if (reset) {
-						CountTcpStatistic(&TcpStatistics::resetsSent);
-					}
-				} else if (!reset) {
+				if (SendIpv4InPlace(slot.remote.address, Ipv4Packet::protocolTcp, total) != ResultStatus::ok) {
 					return;
+				}
+
+				CountTcpStatistic(&TcpStatistics::segmentsSent);
+				if (outgoing.retransmission) {
+					CountTcpStatistic(&TcpStatistics::segmentsRetransmitted);
 				}
 
 				slot.connection.Sent(outgoing, now);
@@ -1735,7 +1733,8 @@ private:
 	}
 
 
-	// Sends a segment that is already encoded in IpPayloadArea()'s place: the reset of Abort(), routed as SendIpv4InPlace routes it.
+	// Sends a reset of a connection along its route, as SendIpv4InPlace routes it: the RST of AbortTcp() and of a connection's output. A reset that
+	// the link takes is counted in segmentsSent and in resetsSent here, so no caller counts it.
 	ResultStatus SendResetOnPath(Endpoint peer, const TcpSegment& reset) {
 		std::span<uint8> area = IpPayloadArea();
 		Result<std::size_t> encoded = reset.Encode(address, peer.address, area);
@@ -1743,11 +1742,17 @@ private:
 			return encoded.Error();
 		}
 
-		return SendIpv4InPlace(peer.address, Ipv4Packet::protocolTcp, encoded.Value());
+		ResultStatus status = SendIpv4InPlace(peer.address, Ipv4Packet::protocolTcp, encoded.Value());
+		if (status == ResultStatus::ok) {
+			CountSentReset();
+		}
+
+		return status;
 	}
 
 
 	// Sends a reset to the MAC address the segment came from, with no routing and no ARP (RFC 9293 section 3.10.7.1, a segment for no connection).
+	// A reset that the link takes is counted in segmentsSent and in resetsSent here.
 	ResultStatus SendResetTo(const MacAddress& destinationMac, Ipv4Address destination, const TcpSegment& reset) {
 		std::span<uint8> area = IpPayloadArea();
 		Result<std::size_t> encoded = reset.Encode(address, destination, area);
@@ -1755,7 +1760,19 @@ private:
 			return encoded.Error();
 		}
 
-		return SendIpv4ToMac(destinationMac, destination, Ipv4Packet::protocolTcp, encoded.Value());
+		ResultStatus status = SendIpv4ToMac(destinationMac, destination, Ipv4Packet::protocolTcp, encoded.Value());
+		if (status == ResultStatus::ok) {
+			CountSentReset();
+		}
+
+		return status;
+	}
+
+
+	// One TCP segment that IPv4 took, and that is a reset: counted in segmentsSent and in resetsSent.
+	void CountSentReset() {
+		CountTcpStatistic(&TcpStatistics::segmentsSent);
+		CountTcpStatistic(&TcpStatistics::resetsSent);
 	}
 
 
@@ -1794,8 +1811,8 @@ private:
 			std::size_t index = tcp.FindConnection(peer, segment.destinationPort);
 			if (index == TcpTableType::noConnection) {
 				TcpSegment reset;
-				if (TcpSegment::ResetFor(segment, reset) && SendResetTo(sourceMac, datagram.source, reset) == ResultStatus::ok) {
-					CountTcpStatistic(&TcpStatistics::resetsSent);
+				if (TcpSegment::ResetFor(segment, reset)) {
+					static_cast<void>(SendResetTo(sourceMac, datagram.source, reset));
 				}
 
 				return;
@@ -1804,8 +1821,8 @@ private:
 			typename TcpTableType::Slot& slot = tcp.slots[index];
 			ResultStatus before = TcpErrorOf(index);
 			TcpSegment reset;
-			if (slot.connection.Arrive(segment, now, reset) && SendResetTo(sourceMac, datagram.source, reset) == ResultStatus::ok) {
-				CountTcpStatistic(&TcpStatistics::resetsSent);
+			if (slot.connection.Arrive(segment, now, reset)) {
+				static_cast<void>(SendResetTo(sourceMac, datagram.source, reset));
 			}
 
 			CountTcpFailure(before, index);
