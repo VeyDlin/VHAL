@@ -70,8 +70,8 @@ public:
 private:
 	using Ring = RingBuffer<uint8, CapacityFromSpan, Memory::External, RingAccess::callerLocked>;
 
-	// The smallest segment size that is used: a smaller MSS option is taken as this (RFC 9293 section 3.7.1 gives no floor, the interface's
-	// limit of 64 bytes does).
+	// The smallest send segment size. A peer's MSS option below this is taken as this. This departs from RFC 9293 section 3.7.1, which gives no
+	// floor, on purpose: a smaller size would let a peer make us send one byte per segment.
 	static constexpr uint16 minimumSegmentBytes = 64U;
 
 	// The segment size without an MSS option (RFC 9293 section 3.7.1).

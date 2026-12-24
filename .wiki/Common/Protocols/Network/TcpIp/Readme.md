@@ -746,7 +746,7 @@ Poll as often as the loop allows. The timers have a resolution of 1 millisecond.
 - An incoming SYN gets a reset, since there is no listener. So only `ConnectTcp()` opens a connection.
 - Every datagram carries DF, since the stack does not fragment (see [IPv4](#ipv4)). A path with an MTU below 576 bytes, or a router that sends no next-hop MTU, makes the segments too large for it, so the connection ends at the give-up time. The stack does not shorten its segments below 536 bytes.
 - A segment that arrives out of order is dropped, and the peer sends it again. A lossy path slows the transfer for that reason.
-- The MSS option that we send is the smaller of the link's MTU less 40 and the receive ring. We send segments of at most the smaller of the MTU less 40 and the transmit buffer less 54, and never more than the peer's MSS option. Without that option the peer's size is 536 bytes. A link or buffer that is too small for 64-byte segments makes `ConnectTcp()` refuse with `messageTooLong`.
+- The MSS option that we send is the smaller of the link's MTU less 40 and the receive ring. We send segments of at most the smaller of the MTU less 40 and the transmit buffer less 54, and at most the peer's MSS option. Without that option the peer's size is 536 bytes. An MSS option below 64 counts as 64: RFC 9293 section 3.7.1 gives no floor, and a smaller size would let a peer make us send one byte per segment. So a segment can be larger than an option of 1 to 63 bytes. A link or buffer that is too small for 64-byte segments makes `ConnectTcp()` refuse with `messageTooLong`.
 
 ### Example
 
