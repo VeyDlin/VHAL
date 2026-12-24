@@ -44,7 +44,9 @@ struct TcpListener {
 // least 1. handshakeTimeoutMs is the time that a half-open connection waits for the peer's ACK before it ends with connectionTimedOut; it is
 // 10 seconds by default, and not the 3 minutes of an active open, since a few SYNs without an answer must not hold a server for minutes (RFC
 // 4987 section 3.4 names the timer). It is at least 1 and at most MaximumTcpIntervalMs. noDelay and keepAliveMs are given to every connection of
-// the listener, as the same settings of an active open. SYN cookies are not built.
+// the listener, as the same settings of an active open. SYN cookies are not built. A connection that is established and that nobody accepts keeps
+// its place of the backlog until it is accepted, fails or its peer resets it. An application that listens calls AcceptTcp regularly; with
+// keepAliveMs a peer that vanished is noticed, so that its place is freed.
 struct TcpListenerSettings {
 	uint8 backlog = 2U;
 	uint32 handshakeTimeoutMs = 10000U;
