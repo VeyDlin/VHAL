@@ -537,8 +537,9 @@ public:
 			}
 		}
 
-		// The sizes of the segments (decided after the code check): we announce the smaller of the link's MTU less the 40 bytes of the two headers
-		// and our receive ring; we send segments of at most the smaller of the MTU less 40 and the transmit buffer less 54 (RFC 9293 section 3.7.1).
+		// The two segment sizes differ. We announce the smaller of the link's MTU less the 40 bytes of the two headers and our receive ring: a frame
+		// is read in place in the link, so the transmit buffer does not limit what we receive. We send segments of at most the smaller of the MTU
+		// less 40 and the transmit buffer less 54, since the transmit buffer holds the segment's bytes (RFC 9293 section 3.7.1).
 		uint32 linkSegment = link.GetMtu() > 40U ? static_cast<uint32>(link.GetMtu()) - 40U : 0U;
 		uint32 announced = linkSegment < tcpReceiveBytes ? linkSegment : static_cast<uint32>(tcpReceiveBytes);
 		uint32 sendable = static_cast<uint32>(transmitBufferSize - 54U);
@@ -1718,7 +1719,9 @@ private:
 
 
 	// True when the next hop of a TCP segment to destination has no ARP entry and a packet already waits for it. Such a segment is not queued
-	// behind that packet: the connection's output ends, and the segment is asked for again on the next call (decision of the TCP plan, point 3).
+	// behind that packet. The pending table holds one packet by default, so a queued segment would take a second place for one connection, and
+	// the SYN that waits would be doubled by its own retransmission. The connection's output ends here, as at a refusal of the link, and the
+	// segment is asked for again on a later call.
 	bool TcpWaitsForArp(Ipv4Address destination) {
 		Ipv4Address nextHop = SameNetwork(destination, address, netmask) ? destination : gateway;
 		MacAddress nextHopMac;
@@ -1816,7 +1819,8 @@ private:
 	// An ICMP Destination Unreachable that quotes a TCP segment of ours (RFC 1122 section 4.2.3.9, RFC 5927). The quoted segment must name one of
 	// our connections, and its sequence number must be in flight (QuotedSequenceInFlight), or the error is ignored. Codes 0, 1 and 5 are soft
 	// errors with networkIsUnreachable. Codes 2 and 3 refuse an opening (SYN-SENT), and are soft errors otherwise. Code 4 lowers the segment size
-	// (RFC 1191), to the next-hop MTU less 40, with the MTU read as at least 576 (RFC 1191 section 6.3's minimum). Returns false when the message
+	// (RFC 1191), to the next-hop MTU less 40, with the MTU read as at least 576: the segment of 536 bytes that every host must take (RFC 9293
+	// section 3.7.1) and the 40 bytes of the headers. Returns false when the message
 	// is ignored, so the caller counts it in icmpIgnored.
 	bool HandleTcpIcmp(const Ipv4Packet& datagram, const IcmpPacket& message) {
 		if constexpr (tcpEnabled) {
