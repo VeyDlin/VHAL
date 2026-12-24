@@ -45,6 +45,7 @@ private:
 	std::array<Slot, logDepth> sentLog{};
 	std::size_t sentTotal = 0U;
 	LinkStateDelegate stateHandler{};
+	ServiceDelegate serviceHandler{};
 
 
 public:
@@ -88,6 +89,10 @@ public:
 		std::copy(frame.begin(), frame.end(), slot.bytes.begin());
 		slot.length = frame.size();
 		queueCount++;
+		if (serviceHandler) {
+			serviceHandler();
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -127,6 +132,13 @@ public:
 
 	ResultStatus SetLinkStateHandler(LinkStateDelegate handler) override {
 		stateHandler = handler;
+		return ResultStatus::ok;
+	}
+
+
+	// A frame that arrives calls the handler, in the sender's SendFrame(), as a link does.
+	ResultStatus SetServiceHandler(ServiceDelegate handler) override {
+		serviceHandler = handler;
 		return ResultStatus::ok;
 	}
 

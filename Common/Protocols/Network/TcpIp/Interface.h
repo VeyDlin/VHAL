@@ -31,6 +31,8 @@
 //   connections acts on that connection (HandleTcpIcmp). Other ICMP types, the Echo Reply included, are counted and ignored; there is no ping
 //   client yet to take a reply.
 //
+// The link's service handler is passed on by SetServiceHandler(), and HasFrame() says whether a frame waits on the link without taking it.
+//
 // Send. SendIpv4() (protected: the internal entry of the protocol modules) takes a destination, a protocol and a payload.
 // - With no address set, a send is refused with notReady. With Dhcp(), a socket the DHCP client marked sends from 0.0.0.0 to the limited
 //   broadcast, and only that (RFC 2131 section 4.1).
@@ -301,6 +303,19 @@ public:
 			RunTcpOutput(now);
 			ReturnFreeTcpBlocks();
 		}
+	}
+
+
+	// Installs the link's service handler (EthernetLink::SetServiceHandler) and returns the link's status. The interface itself never calls it:
+	// the thread that calls Poll() is woken by it, and Poll() takes the frames.
+	ResultStatus SetServiceHandler(EthernetLink::ServiceDelegate handler) {
+		return link.SetServiceHandler(handler);
+	}
+
+
+	// True when a frame waits on the link. It takes nothing: the link gives the same view until the frame is released, so Poll() takes it.
+	bool HasFrame() {
+		return !link.PeekFrame().empty();
 	}
 
 

@@ -12,6 +12,7 @@ vhal_declared(Test*.cpp
   TestInterfacePing.cpp
   TestInterfaceArp.cpp
   TestInterfaceReceive.cpp
+  TestInterfaceService.cpp
   TestInterfaceAddress.cpp
   TestInterfaceCapture.cpp
   TestInterfaceStatistics.cpp
@@ -189,6 +190,15 @@ vhal_test(TestInterfaceArp.cpp
 # The receive filter: frames for another MAC and multicast are dropped, Echo Requests to broadcast are not answered, fragments, bad header
 # checksums, UDP and ignored ICMP types are taken and not answered.
 vhal_test(TestInterfaceReceive.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The service handler through the interface: the handler reaches the link and runs when a frame arrives, a link without one answers
+# notSupported, and HasFrame() sees a waiting frame without taking it.
+vhal_test(TestInterfaceService.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

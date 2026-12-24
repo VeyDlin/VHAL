@@ -68,6 +68,17 @@
 // UsbDevice::SetRuntimeString(); the descriptor is built with MakeUsbHexStringDescriptor() from the 6 MAC bytes. The device's own IP
 // stack uses another address, the one SetMacAddress() stores and GetMacAddress() reports; set it before the device starts.
 //
+// Service. The function calls the handler of SetServiceHandler() when a pass of its thread has work, and at no other time. The calls, and
+// the work each one makes possible in Process():
+//   a complete OUT block, or a zero-length packet on OUT, and an OUT halt that clears: the block is parsed, or the OUT endpoint is armed.
+//   an IN transfer that ends, and an IN halt that clears: frames or a block may wait to be packed. The interrupt cannot read the frame
+//     queue, so it calls at every end, whether or not a frame waits.
+//   SendFrame() that queues a frame.
+//   a notification that ends, and a notification halt that clears: the speed change or the connection state that waits is started.
+//   the data path opening or closing (alternate setting, bus reset, deconfiguration or configuration), or SetLinkUp() changing the state
+//     the host must hear of: the session change is applied, and the notifications it needs are started.
+// A start that the endpoint refuses is retried by the event that frees the endpoint, which is one of the above.
+//
 // Requests (on the communication interface; anything else is stalled):
 //   GET_NTB_PARAMETERS (IN, 28 bytes), GET_NTB_FORMAT (IN, 2 bytes), SET_NTB_FORMAT (NTB-16 only: value 1 stalls),
 //   GET_NTB_INPUT_SIZE (IN, 8 bytes), SET_NTB_INPUT_SIZE (OUT, 4 or 8 bytes; 2048 up to InNtbSize, otherwise stalled),
@@ -126,6 +137,7 @@ private:
 	DataPathDelegate stoppedHandler;
 	FrameReceivedDelegate frameHandler;
 	LinkStateDelegate linkStateHandler;
+	ServiceDelegate serviceHandler;
 	// The device's own address on the link. The run-time string carries the host's address instead (see the class comment).
 	MacAddress macAddress{};
 	Counters counters;
@@ -314,6 +326,22 @@ public:
 	}
 
 
+	// The service handler (see the Service paragraph above). It is installed like the link state handler: busy once the function is
+	// configured, and an empty delegate removes it. Work that waits when it is installed is not announced, so the caller makes one pass of
+	// its thread after installing.
+	ResultStatus SetServiceHandler(ServiceDelegate value) override {
+		System::CriticalSection(true);
+		if (configured) {
+			System::CriticalSection(false);
+			return ResultStatus::busy;
+		}
+
+		serviceHandler = value;
+		System::CriticalSection(false);
+		return ResultStatus::ok;
+	}
+
+
 	// Queues one Ethernet frame (14 to 1514 bytes, without FCS) for the next IN NTB. Thread context. notReady while the link is down or
 	// the data path is not open, busy when the queue is full or the call comes from interrupt context, invalidParameter for a frame of
 	// another size. The frame is copied, so the caller reuses its buffer.
@@ -339,6 +367,7 @@ public:
 			return ResultStatus::busy;
 		}
 
+		RequestService();
 		return ResultStatus::ok;
 	}
 
@@ -444,10 +473,15 @@ public:
 		linkUp = up;
 		linkChangePending = dataPathActive && HostWillSeeUp() != up;
 		bool nowUp = dataPathActive && linkUp;
+		bool notifyNeeded = linkChangePending;
 		LinkStateDelegate handler = linkStateHandler;
 		System::CriticalSection(false);
 		if (nowUp != wasUp && handler) {
 			handler(nowUp);
+		}
+
+		if (notifyNeeded) {
+			RequestService();
 		}
 	}
 
@@ -613,12 +647,14 @@ public:
 
 			notifyInFlight = false;
 			TryStartNotification(context);
+			RequestService();
 			return;
 		}
 
 		if (dataEndpointsOpen && address == inAddress) {
 			inFlight = false;
 			TryStartReadyIn(context);
+			RequestService();
 			return;
 		}
 
@@ -626,12 +662,14 @@ public:
 			outArmed = false;
 			if (byteCount == 0) {
 				ArmOut(context);
+				RequestService();
 				return;
 			}
 
 			outLength = byteCount < OutNtbSize ? byteCount : OutNtbSize;
 			outBlockEpoch = sessionEpoch;
 			outFull = true;
+			RequestService();
 		}
 	}
 
@@ -655,6 +693,7 @@ public:
 			}
 
 			TryStartNotification(context);
+			RequestService();
 			return;
 		}
 
@@ -670,6 +709,7 @@ public:
 			}
 
 			TryStartReadyIn(context);
+			RequestService();
 			return;
 		}
 
@@ -681,6 +721,7 @@ public:
 			}
 
 			ArmOut(context);
+			RequestService();
 		}
 	}
 
@@ -798,6 +839,7 @@ private:
 		}
 
 		TryStartNotification(context);
+		RequestService();
 		return ResultStatus::ok;
 	}
 
@@ -848,6 +890,8 @@ private:
 		if (wasUp && linkStateHandler) {
 			linkStateHandler(false);
 		}
+
+		RequestService();
 	}
 
 
@@ -1147,5 +1191,14 @@ private:
 		counters.framesReceived += queued;
 		counters.framesDroppedReceive += dropped;
 		return queued > 0;
+	}
+
+
+	// Asks the thread for a pass (see the Service paragraph). The handler only signals, so this may run in interrupt context, inside
+	// SendFrame() or inside SetLinkUp(). Nothing is called when no handler is installed.
+	void RequestService() {
+		if (serviceHandler) {
+			serviceHandler();
+		}
 	}
 };

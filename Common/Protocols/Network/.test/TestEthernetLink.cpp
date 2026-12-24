@@ -220,6 +220,19 @@ TEST_CASE(TestDownDiscardsOutstandingFrame) {
 }
 
 
+void IgnoreService(void*) {
+}
+
+
+// A link without a service handler of its own answers notSupported, for an installed handler and for an empty one: the base class decides.
+TEST_CASE(TestLinkWithoutServiceAnswersNotSupported) {
+	static_assert(std::is_same_v<EthernetLink::ServiceDelegate, Callback::Delegate<void()>>, "the service handler is a void() delegate");
+	LoopbackLink link;
+	VHAL_CHECK_EQ(link.SetServiceHandler(EthernetLink::ServiceDelegate::FromRaw(&IgnoreService, nullptr)), ResultStatus::notSupported);
+	VHAL_CHECK_EQ(link.SetServiceHandler(EthernetLink::ServiceDelegate{}), ResultStatus::notSupported);
+}
+
+
 }
 
 
