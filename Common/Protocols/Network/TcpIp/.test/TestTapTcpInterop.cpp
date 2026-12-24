@@ -1467,6 +1467,87 @@ inline void MoreClientsThanBacklog(const char* tapName) {
 }
 
 
+// The kernel's local port of the reused-port case: every client binds it again, with SO_REUSEADDR, and connects to our listener.
+inline constexpr uint16 reusedKernelTcpPort = 5301U;
+inline constexpr std::size_t reusedRoundCount = 50U;
+inline constexpr std::size_t reusedRoundBytes = 2048U;
+
+
+// A kernel client from a fixed local port: SO_REUSEADDR and bind, then a connect to our listener. Returns -1 when the socket or the bind fails.
+inline int StartKernelClientFromPort(uint16 localPort, uint16 port) {
+	int descriptor = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+	if (descriptor < 0) {
+		return -1;
+	}
+
+	int reuse = 1;
+	static_cast<void>(setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)));
+	sockaddr_in local = ToSockaddr(kernelAddress, localPort);
+	if (bind(descriptor, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) < 0) {
+		close(descriptor);
+		return -1;
+	}
+
+	sockaddr_in remote = ToSockaddr(ourAddress, port);
+	static_cast<void>(connect(descriptor, reinterpret_cast<const sockaddr*>(&remote), sizeof(remote)));
+	return descriptor;
+}
+
+
+// RFC 9293 section 3.6.1 and RFC 6191 against the kernel: a kernel client connects from one local port, again and again, and our side closes first
+// each time. Our TIME-WAIT entry of the four-tuple is reopened by the kernel's next SYN, which the stack answers with a SYN,ACK, and every round trip
+// of data goes both ways, byte for byte.
+inline void FiftyKernelClientsFromOnePort(const char* tapName) {
+	CaseRig rig(false);
+	if (!rig.Open(tapName)) {
+		return;
+	}
+
+	TapTcpInterface stack(rig.Wire());
+	Address(stack);
+	Result<TcpListener> listener = stack.ListenTcp(ourListenTcpPort);
+	VHAL_CHECK(listener.IsOk());
+	if (listener.IsErr()) {
+		return;
+	}
+
+	for (std::size_t round = 0U; round < reusedRoundCount; round++) {
+		std::array<uint8, reusedRoundBytes> ourOut{};
+		std::array<uint8, reusedRoundBytes> kernelOut{};
+		std::array<uint8, reusedRoundBytes> ourIn{};
+		std::array<uint8, reusedRoundBytes> kernelIn{};
+		FillPosition(ourOut, static_cast<uint32>(2U * round + 1U));
+		FillPosition(kernelOut, static_cast<uint32>(2U * round + 2U));
+		int kernel = StartKernelClientFromPort(reusedKernelTcpPort, ourListenTcpPort);
+		VHAL_CHECK(kernel >= 0 && WaitForKernelClient(stack, kernel));
+		if (kernel < 0) {
+			break;
+		}
+
+		Connection connection;
+		connection.kernel = kernel;
+		connection.socket = AcceptFromClient(stack, listener.Value());
+		connection.ours.toSend = ourOut;
+		connection.ours.toTake = ourIn;
+		connection.kernelSide.toSend = kernelOut;
+		connection.kernelSide.toTake = kernelIn;
+		VHAL_CHECK(RunExchange(stack, std::span<Connection>(&connection, 1U), transferLimitMs));
+		VHAL_CHECK(SameBytes(kernelIn, ourOut));
+		VHAL_CHECK(SameBytes(ourIn, kernelOut));
+		VHAL_CHECK_EQ(stack.CloseTcp(connection.socket), ResultStatus::ok);
+		VHAL_CHECK(WaitForKernelEnd(stack, kernel, connection.kernelSide));
+		close(kernel);
+
+		// The kernel's socket is in LAST-ACK until our ACK of its FIN reaches it. A connect from the same port before that gives EADDRNOTAVAIL,
+		// so the stack runs for a while after each close, and the next client binds the port once the kernel has the ACK.
+		Settle(stack, drainMs);
+	}
+
+	VHAL_CHECK_EQ(stack.GetTcpStatistics().connectionsAccepted, static_cast<uint32>(reusedRoundCount));
+	VHAL_CHECK_EQ(stack.CloseTcpListener(listener.Value()), ResultStatus::ok);
+}
+
+
 inline void RunTapTcp(const char* tapName) {
 	uint32 started = MonotonicMs();
 	BulkKernelClosesFirst(tapName, false);
@@ -1514,6 +1595,9 @@ inline void RunTapTcp(const char* tapName) {
 	started = MonotonicMs();
 	MoreClientsThanBacklog(tapName);
 	ReportTime("more clients than the backlog", started);
+	started = MonotonicMs();
+	FiftyKernelClientsFromOnePort(tapName);
+	ReportTime("fifty kernel clients from one port", started);
 	started = MonotonicMs();
 	BulkKernelClosesFirst(tapName, true);
 	BulkWeCloseFirst(tapName, true);
