@@ -646,7 +646,7 @@ public:
 		Endpoint peer = slot->remote;
 		TcpSegment reset;
 		if (slot->connection.Abort(reset)) {
-			static_cast<void>(SendResetOnPath(peer, reset));
+			static_cast<void>(SendReset(reset, peer.address, nullptr));
 		}
 
 		tcp.Release(socket);
@@ -1685,7 +1685,7 @@ private:
 				}
 
 				if (outgoing.header.Has(TcpSegment::flagReset)) {
-					static_cast<void>(SendResetOnPath(slot.remote, outgoing.header));
+					static_cast<void>(SendReset(outgoing.header, slot.remote.address, nullptr));
 					slot.connection.Sent(outgoing, now);
 					continue;
 				}
@@ -1746,34 +1746,17 @@ private:
 	}
 
 
-	// Sends a reset of a connection along its route, as SendIpv4InPlace routes it: the RST of AbortTcp() and of a connection's output. A reset that
-	// the link takes is counted in segmentsSent and in resetsSent here, so no caller counts it.
-	ResultStatus SendResetOnPath(Endpoint peer, const TcpSegment& reset) {
-		std::span<uint8> area = IpPayloadArea();
-		Result<std::size_t> encoded = reset.Encode(address, peer.address, area);
+	// Sends a reset from our address to destination. With frameMac the frame goes to that MAC address, with no routing and no ARP, as the reset of a
+	// segment for no connection goes (RFC 9293 section 3.10.7.1). Without it the route of SendIpv4InPlace is used, as the RST of AbortTcp() and of a
+	// connection's output go. A reset that the link takes is counted in segmentsSent and in resetsSent here, so no caller counts it.
+	ResultStatus SendReset(const TcpSegment& reset, Ipv4Address destination, const MacAddress* frameMac) {
+		Result<std::size_t> encoded = reset.Encode(address, destination, IpPayloadArea());
 		if (encoded.IsErr()) {
 			return encoded.Error();
 		}
 
-		ResultStatus status = SendIpv4InPlace(peer.address, Ipv4Packet::protocolTcp, encoded.Value());
-		if (status == ResultStatus::ok) {
-			CountSentReset();
-		}
-
-		return status;
-	}
-
-
-	// Sends a reset to the MAC address the segment came from, with no routing and no ARP (RFC 9293 section 3.10.7.1, a segment for no connection).
-	// A reset that the link takes is counted in segmentsSent and in resetsSent here.
-	ResultStatus SendResetTo(const MacAddress& destinationMac, Ipv4Address destination, const TcpSegment& reset) {
-		std::span<uint8> area = IpPayloadArea();
-		Result<std::size_t> encoded = reset.Encode(address, destination, area);
-		if (encoded.IsErr()) {
-			return encoded.Error();
-		}
-
-		ResultStatus status = SendIpv4ToMac(destinationMac, destination, Ipv4Packet::protocolTcp, encoded.Value());
+		ResultStatus status = frameMac == nullptr ? SendIpv4InPlace(destination, Ipv4Packet::protocolTcp, encoded.Value())
+			: SendIpv4ToMac(*frameMac, destination, Ipv4Packet::protocolTcp, encoded.Value());
 		if (status == ResultStatus::ok) {
 			CountSentReset();
 		}
@@ -1825,7 +1808,7 @@ private:
 			if (index == TcpTableType::noConnection) {
 				TcpSegment reset;
 				if (TcpSegment::ResetFor(segment, reset)) {
-					static_cast<void>(SendResetTo(sourceMac, datagram.source, reset));
+					static_cast<void>(SendReset(reset, datagram.source, &sourceMac));
 				}
 
 				return;
@@ -1835,7 +1818,7 @@ private:
 			ResultStatus before = TcpErrorOf(index);
 			TcpSegment reset;
 			if (slot.connection.Arrive(segment, now, reset)) {
-				static_cast<void>(SendResetTo(sourceMac, datagram.source, reset));
+				static_cast<void>(SendReset(reset, datagram.source, &sourceMac));
 			}
 
 			CountTcpFailure(before, index);
