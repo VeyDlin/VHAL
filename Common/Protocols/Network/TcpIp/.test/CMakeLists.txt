@@ -43,6 +43,7 @@ vhal_declared(Test*.cpp
   TestFaultLink.cpp
   TestTapInterop.cpp
   TestTapTcpInterop.cpp
+  TestTapHttpInterop.cpp
   TestTcpSequence.cpp
   TestTcpRetransmitTimer.cpp
   TestTcpCongestion.cpp
@@ -455,6 +456,17 @@ vhal_test(TestTapInterop.cpp
 # close from each side, half-close, reset, refuse and hold a zero window, with four connections at once, keep-alive and Nagle on and off, each
 # clean and the first three again through a FaultLink. Without VHAL_TAP it prints VHAL_SKIP: and is skipped.
 vhal_test(TestTapTcpInterop.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  RESOURCE_LOCK tap-device)
+
+# Our HttpServer against curl of the container over the same TAP device: a GET, a POST of 1 MB, ten requests over one connection and eight
+# curl processes at once. Our HttpClient reads 1 MB from python3 -m http.server. A program that is missing is skipped with VHAL_SKIP:. Without
+# VHAL_TAP the whole test is skipped.
+vhal_test(TestTapHttpInterop.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
