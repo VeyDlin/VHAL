@@ -638,7 +638,7 @@ std::vector<NamedScript> Scripts() {
 	Add(giveUp, 1000U, StepKind::close, 0U, 0U);
 	scripts.push_back(NamedScript{ "released, the peer silent until give-up", giveUp, 130000U });
 
-	// Output waits for a link that is down for 90 s, and the frames follow when it comes up: the thread wakes every 100 ms meanwhile.
+	// Output waits for a link that is down for 90 s, and the frames follow when it comes up.
 	scripts.push_back(NamedScript{ "link down 90 s with text waiting", LinkDownScript(), 91000U });
 
 	Script noDelay = OpenScript(connectNoDelay);
@@ -1019,12 +1019,12 @@ void CheckTimerAlone(uint32 startMs) {
 }
 
 
-// The output that waits for a link that is down is polled at least every 100 ms, so that a thread is not asleep for a link that comes back: over 90 s
-// of a cut link with text waiting, the deadline run polls at least 850 times.
-void CheckLinkDownWakes() {
+// A link that is down does not wake the thread by a clock: over 90 s of a cut link with text waiting, only the connection's own timers do. The link
+// wakes it when it comes up, and the script of the property shows that the frames then follow at once.
+void CheckLinkDownSleeps() {
 	Outcome outcome = Drive<&BuildPlain>(LinkDownScript(), Mix{}, false, 0U, 91000U, 91000U);
 	std::printf("link down 90 s, deadline run polls %zu\n", outcome.pollsOne);
-	VHAL_CHECK(outcome.pollsOne >= 850U);
+	VHAL_CHECK(outcome.pollsOne <= 40U);
 }
 
 
@@ -1046,7 +1046,7 @@ int main() {
 	CheckProperty<&BuildBoth>("both");
 	CheckProperty<&BuildBigRings>("big");
 	CheckNoDeadlineWhenIdle();
-	CheckLinkDownWakes();
+	CheckLinkDownSleeps();
 	CheckIdleCostsNothing();
 	CheckRetransmissionExact<&BuildPlain>(1000U);
 	CheckRetransmissionExact<&BuildPlain>(0xFFFFFF00U);
