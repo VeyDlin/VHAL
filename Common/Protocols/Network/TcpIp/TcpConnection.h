@@ -781,6 +781,12 @@ public:
 	}
 
 
+	// The size of the send ring in bytes. The interface bounds the segments of one call by it, so a ring of any size makes progress.
+	uint32 SendCapacity() const {
+		return sendRing.MaxSize();
+	}
+
+
 	// The start of the time that the table continues: the start of TIME-WAIT, or of FIN-WAIT-2 for a released connection.
 	uint32 WaitStartMs() const {
 		return state == TcpState::finWait2 ? finWait2StartMs : timeWaitStartMs;

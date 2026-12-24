@@ -46,12 +46,15 @@ struct TcpListener {
 // 4987 section 3.4 names the timer). It is at least 1 and at most MaximumTcpIntervalMs. noDelay and keepAliveMs are given to every connection of
 // the listener, as the same settings of an active open. SYN cookies are not built. A connection that is established and that nobody accepts keeps
 // its place of the backlog until it is accepted, fails or its peer resets it. An application that listens calls AcceptTcp regularly; with
-// keepAliveMs a peer that vanished is noticed, so that its place is freed.
+// keepAliveMs a peer that vanished is noticed, so that its place is freed. sendBytes and receiveBytes are the rings of each accepted connection,
+// as TcpSocketSettings gives them for an active open.
 struct TcpListenerSettings {
 	uint8 backlog = 2U;
 	uint32 handshakeTimeoutMs = 10000U;
 	bool noDelay = false;
 	uint32 keepAliveMs = 0U;
+	uint32 sendBytes = 0U;
+	uint32 receiveBytes = 0U;
 };
 
 
@@ -83,11 +86,17 @@ enum class TcpState : uint8 {
 // idle time before the first keep-alive probe (RFC 1122 section 4.2.3.6), and 0 turns keep-alive off. The connect timeout and keepAliveMs are at
 // most MaximumTcpIntervalMs; ConnectTcp refuses a larger value with invalidParameter. localPort is the local port that the
 // caller asks for (the local port of OPEN, RFC 9293 section 3.9.1); 0 lets the interface choose one (RFC 6056 section 3.3.3).
+// sendBytes and receiveBytes are the sizes of the send ring and the receive ring of the connection. 0 takes the size that the builder gives
+// (Tcp()). Any other value needs TcpBuffersFromAllocator(), and then it is 536 to 65535 bytes, any value in that range, odd ones included; without
+// that option a value other than 0 is refused with notSupported, since the rings are the builder's. A size that the allocator cannot give is
+// refused with outOfMemory by ConnectTcp.
 struct TcpSocketSettings {
 	bool noDelay = false;
 	uint32 connectTimeoutMs = 180000U;
 	uint32 keepAliveMs = 0U;
 	uint16 localPort = 0U;
+	uint32 sendBytes = 0U;
+	uint32 receiveBytes = 0U;
 };
 
 

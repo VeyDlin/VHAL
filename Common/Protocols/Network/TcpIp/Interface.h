@@ -70,6 +70,9 @@
 //   flight, codes 0, 1 and 5 are soft errors (networkIsUnreachable), codes 2 and 3 refuse the opening (connectionRefused) and are soft errors
 //   otherwise, and code 4 lowers the segment size to the next-hop MTU less 40 (RFC 1191). A next-hop MTU below 68, and every other code, is ignored.
 // - Without Tcp() a TCP segment is counted in framesUnsupported, and the interface has none of the TCP storage (the table is empty).
+// - Memory (TcpBuffersFromAllocator() only). The rings of the connections and of the listeners' connections come from the IPinnedAllocator that
+//   SetTcpAllocator() gives. A claim takes two blocks, and the blocks of a free slot go back after each frame of Poll() and in each call that can
+//   free a slot (ReturnFreeTcpBlocks). A claim gives back the blocks that its free slot still holds before it takes new ones.
 // - Listeners (TcpListeners() only). ListenTcp takes a port with no address needed. A SYN for no connection to the port of a listener, and to our
 //   own address, opens a passive connection (OpenFromSyn): the slot belongs to the listener, with no handle, until AcceptTcp hands it out. The
 //   backlog of the listener bounds its connections that nobody accepted, half open or established. A SYN with no room, or from a peer that
@@ -105,6 +108,7 @@
 #include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Protocols/Network/TcpIp/UdpSocketTable.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Memory/IPinnedAllocator.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
@@ -178,6 +182,9 @@ private:
 	template <typename ServerInterface, std::size_t Leases>
 	friend class DhcpServer;
 
+	// The test's view of the TCP slots (.test/TcpMemoryTestAccess.h). It reads the table and changes nothing.
+	friend struct TcpMemoryTestAccess;
+
 	// The time between two ARP requests of one resolution, and the number of requests sent before the packets are dropped (RFC 826).
 	static constexpr uint32 arpRetryIntervalMs = 1000U;
 	static constexpr uint8 arpRequestLimit = 3U;
@@ -216,6 +223,7 @@ private:
 	static constexpr bool tcpListenersEnabled = tcpListenerCount > 0U;
 	static constexpr std::size_t tcpTimeWaitEntries = settings.tcpTimeWaitEntries;
 	static constexpr bool tcpTimeWaitEnabled = tcpEnabled && tcpTimeWaitEntries > 0U;
+	static constexpr bool tcpBuffersFromAllocator = settings.tcpBuffersFromAllocator;
 
 	// The time of a TIME-WAIT entry, 2 MSL. The builder keeps the MSL at most MaximumTcpIntervalMs / 2, so this fits in 32 bits.
 	static constexpr uint32 tcpTimeWaitLifetimeMs = 2U * tcpMaximumSegmentLifetimeMs;
@@ -236,7 +244,7 @@ private:
 	// The segments beyond the send ring's size that one call of SendSlotOutput may take: the control segments, RST, FIN, ACK and SYN. The bound
 	// makes the call end, even when the link refuses a segment in a way that makes no progress.
 	static constexpr std::size_t controlSegmentAllowance = 16U;
-	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges, tcpListenersEnabled, tcpTimeWaitEntries>, NoTcpConnectionTable>;
+	using TcpTableType = std::conditional_t<tcpEnabled, TcpConnectionTable<tcpConnectionCount, tcpSendBytes, tcpReceiveBytes, BuilderType::randomFunction, tcpOutOfOrderRanges, tcpListenersEnabled, tcpTimeWaitEntries, tcpBuffersFromAllocator>, NoTcpConnectionTable>;
 	using TcpListenerTableType = std::conditional_t<tcpListenersEnabled, TcpListenerTable<tcpListenerCount>, NoTcpListenerTable>;
 	using TcpStatisticsType = std::conditional_t<tcpStatisticsBuilt, TcpStatistics, NoTcpStatistics>;
 
@@ -291,6 +299,7 @@ public:
 		RunTimers(now);
 		if constexpr (tcpEnabled) {
 			RunTcpOutput(now);
+			ReturnFreeTcpBlocks();
 		}
 	}
 
@@ -534,21 +543,49 @@ public:
 	}
 
 
+	// Sets the allocator that gives the rings of the TCP connections and of the listeners: a connection takes two pinned blocks from it when it is
+	// claimed, and gives them back when its slot is free (TcpBuffersFromAllocator). It is set before the first connection, and the interface keeps
+	// the reference: the allocator must outlive the interface. A second call is refused with busy while a slot holds a block of the first one. When
+	// no block is held, the new allocator takes over, and the first one is not asked for anything more. The interface's destructor gives back the
+	// blocks it still holds. ok otherwise.
+	ResultStatus SetTcpAllocator(Memory::IPinnedAllocator& allocator) requires (tcpBuffersFromAllocator) {
+		if (tcp.HoldsMemory()) {
+			return ResultStatus::busy;
+		}
+
+		tcp.SetAllocator(allocator);
+		return ResultStatus::ok;
+	}
+
+
 	// Opens a TCP connection to to (RFC 9293 section 3.10.1, the active OPEN). The socket settings give the connect timeout and the local port; a port of 0
 	// lets the interface choose one (RFC 6056). The connection's SYN goes out at once, or waits for the ARP reply of the next hop (RFC 826). The
 	// refusals are checked in this order: invalidParameter for a port of 0, a connect timeout of 0 or above MaximumTcpIntervalMs, a keep-alive above
-	// it, or a destination that is broadcast, multicast, zero, loopback or class E (RFC 1122 section 3.2.1.3); notReady without an address;
-	// invalidParameter for our own address; networkIsUnreachable
-	// for a destination off the subnet when there is no gateway; addressAlreadyInUse for a given port that a connection holds with the same remote
-	// end; busy when every connection is open. A stale handle is refused by every call on it with notExist.
+	// it, or a destination that is broadcast, multicast, zero, loopback or class E (RFC 1122 section 3.2.1.3); a ring size that is not 0 without
+	// TcpBuffersFromAllocator gives notSupported, and one outside 536 to 65535 gives invalidParameter; notReady without an address, or without an
+	// allocator when TcpBuffersFromAllocator is built; invalidParameter for our own address; networkIsUnreachable for a destination off the subnet when
+	// there is no gateway; addressAlreadyInUse for a given port that a connection holds with the same remote end; busy when every connection is open;
+	// outOfMemory when the allocator gives no block for the rings, and then no slot is taken and nothing is sent. A stale handle is refused by every
+	// call on it with notExist.
 	Result<TcpSocket> ConnectTcp(Endpoint to, const TcpSocketSettings& socketSettings = {}) requires (tcpEnabled) {
 		if (socketSettings.connectTimeoutMs == 0U || socketSettings.connectTimeoutMs > MaximumTcpIntervalMs || socketSettings.keepAliveMs > MaximumTcpIntervalMs ||
 			to.port == 0U || IsBadSourceAddress(to.address)) {
 			return ResultStatus::invalidParameter;
 		}
 
+		ResultStatus sized = CheckTcpBufferBytes(socketSettings.sendBytes, socketSettings.receiveBytes);
+		if (sized != ResultStatus::ok) {
+			return sized;
+		}
+
 		if (!hasAddress) {
 			return ResultStatus::notReady;
+		}
+
+		if constexpr (tcpBuffersFromAllocator) {
+			if (!tcp.HasAllocator()) {
+				return ResultStatus::notReady;
+			}
 		}
 
 		if (to.address == address) {
@@ -577,21 +614,24 @@ public:
 			port = tcp.ChooseLocalPort(address, to);
 		}
 
+		// The rings of this connection: the socket's sizes, or the builder's where the socket gives 0. The segments are sized from them.
+		uint32 sendBytes = socketSettings.sendBytes == 0U ? static_cast<uint32>(tcpSendBytes) : socketSettings.sendBytes;
+		uint32 receiveBytes = socketSettings.receiveBytes == 0U ? static_cast<uint32>(tcpReceiveBytes) : socketSettings.receiveBytes;
 		uint32 announced = 0U;
 		uint32 sending = 0U;
-		if (TcpSegmentSizes(announced, sending) != ResultStatus::ok) {
+		if (TcpSegmentSizes(announced, sending, sendBytes, receiveBytes) != ResultStatus::ok) {
 			return ResultStatus::messageTooLong;
 		}
 
 		uint32 initialSequence = tcp.ChooseInitialSequence(address, port, to, now);
-		TcpSocket handle = tcp.Claim(port, to);
+		Result<TcpSocket> claimed = tcp.Claim(port, to, sendBytes, receiveBytes);
+		if (claimed.IsErr()) {
+			return claimed.Error();
+		}
+
+		TcpSocket handle = claimed.Value();
 		typename TcpTableType::Slot* slot = tcp.Resolve(handle);
-		TcpConnection::TcpLimits limits;
-		limits.minimumRetransmitMs = tcpMinimumRetransmitMs;
-		limits.maximumSegmentLifetimeMs = tcpMaximumSegmentLifetimeMs;
-		limits.giveUpMs = tcpGiveUpMs;
-		limits.maximumSendSegmentBytes = static_cast<uint16>(sending);
-		slot->connection.OpenActive(Endpoint{ address, port }, to, initialSequence, static_cast<uint16>(announced), socketSettings, limits, now);
+		slot->connection.OpenActive(Endpoint{ address, port }, to, initialSequence, static_cast<uint16>(announced), socketSettings, TcpLimitsFor(sending), now);
 		CountTcpStatistic(&TcpStatistics::connectionsOpened);
 		RunSlotOutput(handle.index, now);
 		return handle;
@@ -656,6 +696,7 @@ public:
 			SettleTimeWait(socket.index, now);
 		}
 
+		ReturnFreeTcpBlocks();
 		return ResultStatus::ok;
 	}
 
@@ -675,6 +716,7 @@ public:
 		}
 
 		tcp.Release(socket);
+		ReturnFreeTcpBlocks();
 		return ResultStatus::ok;
 	}
 
@@ -692,11 +734,24 @@ public:
 
 	// Opens a listener on port (RFC 9293 section 3.10.1, the passive OPEN). Port 0 takes a free ephemeral port. The settings are checked first: invalidParameter
 	// for a backlog of 0, a handshake time-out of 0 or above MaximumTcpIntervalMs, and a keep-alive above it. Then addressAlreadyInUse when a listener
-	// holds the port, and busy when every listener is open. A listener needs no address, and it stays through an address change.
+	// holds the port, and busy when every listener is open. A listener needs no address, and it stays through an address change. The ring sizes of the
+	// settings are refused as in ConnectTcp (notSupported without TcpBuffersFromAllocator, invalidParameter out of range), and without an allocator
+	// with TcpBuffersFromAllocator the listener is notReady.
 	Result<TcpListener> ListenTcp(uint16 port, const TcpListenerSettings& listenerSettings = {}) requires (tcpListenersEnabled) {
 		if (listenerSettings.backlog == 0U || listenerSettings.handshakeTimeoutMs == 0U || listenerSettings.handshakeTimeoutMs > MaximumTcpIntervalMs ||
 			listenerSettings.keepAliveMs > MaximumTcpIntervalMs) {
 			return ResultStatus::invalidParameter;
+		}
+
+		ResultStatus sized = CheckTcpBufferBytes(listenerSettings.sendBytes, listenerSettings.receiveBytes);
+		if (sized != ResultStatus::ok) {
+			return sized;
+		}
+
+		if constexpr (tcpBuffersFromAllocator) {
+			if (!tcp.HasAllocator()) {
+				return ResultStatus::notReady;
+			}
 		}
 
 		uint16 localPort = port;
@@ -766,6 +821,7 @@ public:
 		}
 
 		static_cast<void>(listeners.Close(listener));
+		ReturnFreeTcpBlocks();
 		return ResultStatus::ok;
 	}
 
@@ -1036,6 +1092,11 @@ private:
 			}
 
 			HandleFrame(frame, now);
+			// A frame may free a slot that the next frame of this batch claims, so the blocks go back after each frame (ReturnFreeTcpBlocks).
+			if constexpr (tcpEnabled) {
+				ReturnFreeTcpBlocks();
+			}
+
 			if (link.ReleaseFrame(frame) != ResultStatus::ok) {
 				return;
 			}
@@ -1743,6 +1804,32 @@ private:
 				CountTcpFailure(before, index);
 			}
 		}
+
+		ReturnFreeTcpBlocks();
+	}
+
+
+	// Gives back the blocks of the slots that are free and still hold them, when the builder has TcpBuffersFromAllocator. The memory goes back in the
+	// call in which a slot becomes free. A slot becomes free only in a call that releases a handle (CloseTcp, AbortTcp), in CloseTcpListener, in an address
+	// change (FailTcpConnections) and in Poll, which runs the timers and the arrivals of every slot; each of these calls ends with this one. The other
+	// calls keep their slots held, so they cannot free one.
+	void ReturnFreeTcpBlocks() requires (tcpEnabled) {
+		if constexpr (tcpBuffersFromAllocator) {
+			tcp.ReturnFreeBlocks();
+		}
+	}
+
+
+	// Checks the ring sizes of a socket or a listener (TcpSocketSettings, TcpListenerSettings). Without TcpBuffersFromAllocator a size other than 0 is
+	// notSupported, since the rings are the builder's. With it, each size is 0 or 536 to 65535, and anything else is invalidParameter.
+	ResultStatus CheckTcpBufferBytes(uint32 sendBytes, uint32 receiveBytes) const requires (tcpEnabled) {
+		if constexpr (tcpBuffersFromAllocator) {
+			bool sendOk = sendBytes == 0U || (sendBytes >= MinimumTcpRingBytes && sendBytes <= MaximumTcpRingBytes);
+			bool receiveOk = receiveBytes == 0U || (receiveBytes >= MinimumTcpRingBytes && receiveBytes <= MaximumTcpRingBytes);
+			return sendOk && receiveOk ? ResultStatus::ok : ResultStatus::invalidParameter;
+		} else {
+			return sendBytes == 0U && receiveBytes == 0U ? ResultStatus::ok : ResultStatus::notSupported;
+		}
 	}
 
 
@@ -1826,7 +1913,7 @@ private:
 	// control segments, so the call ends even when a segment is refused in a way that makes no progress.
 	void SendSlotOutput(std::size_t index, uint32 now) requires (tcpEnabled) {
 		typename TcpTableType::Slot& slot = tcp.slots[index];
-		std::size_t limit = tcpSendBytes + controlSegmentAllowance;
+		std::size_t limit = static_cast<std::size_t>(slot.connection.SendCapacity()) + controlSegmentAllowance;
 		for (std::size_t attempt = 0U; attempt < limit; ++attempt) {
 			TcpConnection::TcpOutgoing outgoing;
 			if (!slot.connection.NextSegment(now, outgoing)) {
@@ -1927,18 +2014,19 @@ private:
 	}
 
 
-	// The sizes of a connection's segments (RFC 9293 section 3.7.1). We announce the smaller of the link's MTU less the 40 bytes of the two headers and
-	// our receive ring: a frame is read in place in the link, so the transmit buffer does not limit what we receive. We send segments of at most the
-	// smallest of the MTU less 40, the transmit buffer less 54 (the transmit buffer holds the segment's bytes) and half of the send ring. The half
-	// lets two full segments fit into the ring. A peer that acknowledges every second segment then gets two full ones from us, so Nagle (RFC 9293
-	// section 3.7.4) does not hold the second one until the first is acknowledged, which would wait for the peer's delayed ACK. messageTooLong
-	// when either size is below the smallest segment of a connection.
-	ResultStatus TcpSegmentSizes(uint32& announced, uint32& sending) requires (tcpEnabled) {
+	// The sizes of a connection's segments (RFC 9293 section 3.7.1). sendRingBytes and receiveRingBytes are the rings of the connection: the builder's
+	// sizes, or the socket's. We announce the smaller of the link's MTU less the 40 bytes of the two headers and the receive ring: a frame is read in
+	// place in the link, so the transmit buffer does not limit what we receive. We send segments of at most the smallest of the MTU less 40, the
+	// transmit buffer less 54 (the transmit buffer holds the segment's bytes) and half of the send ring. The half lets two full segments fit into the
+	// ring. A peer that acknowledges every second segment then gets two full ones from us, so Nagle (RFC 9293 section 3.7.4) does not hold the second
+	// one until the first is acknowledged, which would wait for the peer's delayed ACK. messageTooLong when either size is below the smallest segment
+	// of a connection.
+	ResultStatus TcpSegmentSizes(uint32& announced, uint32& sending, uint32 sendRingBytes, uint32 receiveRingBytes) requires (tcpEnabled) {
 		uint32 linkSegment = link.GetMtu() > tcpHeaderBytes ? static_cast<uint32>(link.GetMtu()) - tcpHeaderBytes : 0U;
-		announced = linkSegment < tcpReceiveBytes ? linkSegment : static_cast<uint32>(tcpReceiveBytes);
+		announced = linkSegment < receiveRingBytes ? linkSegment : receiveRingBytes;
 		uint32 sendable = static_cast<uint32>(transmitBufferSize - tcpFrameHeaderBytes);
 		uint32 limit = linkSegment < sendable ? linkSegment : sendable;
-		uint32 halfRing = static_cast<uint32>(tcpSendBytes / 2U);
+		uint32 halfRing = sendRingBytes / 2U;
 		sending = limit < halfRing ? limit : halfRing;
 		if (announced < TcpConnection::minimumSegmentBytes || sending < TcpConnection::minimumSegmentBytes) {
 			return ResultStatus::messageTooLong;
@@ -1988,9 +2076,11 @@ private:
 
 		const typename TcpListenerTableType::Entry& entry = listeners.entries[listenerIndex];
 		uint8 listener = static_cast<uint8>(listenerIndex);
+		uint32 sendBytes = entry.settings.sendBytes == 0U ? static_cast<uint32>(tcpSendBytes) : entry.settings.sendBytes;
+		uint32 receiveBytes = entry.settings.receiveBytes == 0U ? static_cast<uint32>(tcpReceiveBytes) : entry.settings.receiveBytes;
 		uint32 announced = 0U;
 		uint32 sending = 0U;
-		if (TcpSegmentSizes(announced, sending) != ResultStatus::ok) {
+		if (TcpSegmentSizes(announced, sending, sendBytes, receiveBytes) != ResultStatus::ok) {
 			return true;
 		}
 
@@ -2006,7 +2096,7 @@ private:
 			}
 		}
 
-		std::size_t index = tcp.ClaimForListener(syn.destinationPort, peer, listener, entry.generation, peerMac);
+		std::size_t index = tcp.ClaimForListener(syn.destinationPort, peer, listener, entry.generation, peerMac, sendBytes, receiveBytes);
 		if (index == TcpTableType::noConnection) {
 			CountTcpStatistic(&TcpStatistics::connectionsDropped);
 			return true;

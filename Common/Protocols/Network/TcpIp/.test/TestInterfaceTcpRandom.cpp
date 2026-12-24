@@ -1,5 +1,6 @@
 #include "FaultLink.h"
 #include "TcpInterfaceTestSupport.h"
+#include "TcpMemoryTestAccess.h"
 #include <Protocols/Network/EthernetLink.h>
 #include <Protocols/Network/TcpIp/EthernetFrame.h>
 #include <Protocols/Network/TcpIp/InternetChecksum.h>
@@ -36,18 +37,22 @@ using namespace InterfaceTest;
 
 // The interface of the run: Tcp(4) with rings of 536 bytes, two listeners, the statistics, and the timers at the least of their ranges, so that a
 // connection that cannot finish ends within seconds of simulated time. Ranges is the count of TcpOutOfOrder, 0 when the option is not chosen.
-template <std::size_t Ranges>
+template <std::size_t Ranges, bool FromAllocator>
 inline constexpr auto BuildRandomHost() {
-	if constexpr (Ranges == 0U) {
+	if constexpr (Ranges == 0U && !FromAllocator) {
 		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpListeners(2U).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
-	} else {
+	} else if constexpr (Ranges == 0U) {
+		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpBuffersFromAllocator().TcpListeners(2U).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
+	} else if constexpr (!FromAllocator) {
 		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpListeners(2U).TcpOutOfOrder(Ranges).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
+	} else {
+		return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Statistics().Tcp(4U, 536U, 536U).TcpBuffersFromAllocator().TcpListeners(2U).TcpOutOfOrder(Ranges).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1000U).TcpGiveUpMs(1000U);
 	}
 }
 
 
-template <std::size_t Ranges>
-using RandomHost = TcpIp::Interface<&BuildRandomHost<Ranges>>;
+template <std::size_t Ranges, bool FromAllocator>
+using RandomHost = TcpIp::Interface<&BuildRandomHost<Ranges, FromAllocator>>;
 
 
 // The bound after which the slot of a released handle must be free. A released connection gives up one give-up time (1 s) after its last
@@ -291,7 +296,7 @@ struct Connection {
 
 // One run of one seed. The links and the hosts are members, so their references stay valid for the whole run.
 // The run of one seed with both hosts built with Ranges ranges of TcpOutOfOrder (0 for none): the two hosts have one type, since Host returns one.
-template <std::size_t Ranges>
+template <std::size_t Ranges, bool FromAllocator>
 class BasicRandomRun {
 public:
 	explicit BasicRandomRun(uint32 seed);
@@ -306,8 +311,10 @@ private:
 	FaultLink faultB;
 	CountingLink countingA;
 	CountingLink countingB;
-	RandomHost<Ranges> hostA;
-	RandomHost<Ranges> hostB;
+	CountingPinnedAllocator memoryA;
+	CountingPinnedAllocator memoryB;
+	RandomHost<Ranges, FromAllocator> hostA;
+	RandomHost<Ranges, FromAllocator> hostB;
 	std::array<Connection, connectionCapacity> connections{};
 	std::array<uint32, 2U> opened{};
 	std::array<bool, 2U> hasAddress{};
@@ -340,6 +347,8 @@ private:
 	void InjectSegment();
 	void InjectIcmp();
 	void ProbeSlots(std::size_t index);
+	void CheckBlocks();
+	bool IsConnectRefusal(ResultStatus status) const;
 	void CheckCounters();
 	void Drain();
 	std::size_t FreeEntry(std::size_t excluded);
@@ -354,14 +363,14 @@ private:
 	uint16 ListenPortOf(std::size_t index) const;
 	uint32 PendingBound(std::size_t index) const;
 	std::size_t FindAwaitingEnd(std::size_t index, Endpoint peer) const;
-	RandomHost<Ranges>& Host(std::size_t index);
+	RandomHost<Ranges, FromAllocator>& Host(std::size_t index);
 	SimulatedLink& Wire(std::size_t index);
 	CountingLink& Counting(std::size_t index);
 };
 
 
-template <std::size_t Ranges>
-BasicRandomRun<Ranges>::BasicRandomRun(uint32 seed) :
+template <std::size_t Ranges, bool FromAllocator>
+BasicRandomRun<Ranges, FromAllocator>::BasicRandomRun(uint32 seed) :
 	random(seed),
 	wireA(macA),
 	wireB(macB),
@@ -373,6 +382,11 @@ BasicRandomRun<Ranges>::BasicRandomRun(uint32 seed) :
 	hostB(countingB) {
 	simulatedNowMs = startMs;
 	SimulatedLink::Connect(wireA, wireB);
+	if constexpr (FromAllocator) {
+		VHAL_CHECK_EQ(hostA.SetTcpAllocator(memoryA), ResultStatus::ok);
+		VHAL_CHECK_EQ(hostB.SetTcpAllocator(memoryB), ResultStatus::ok);
+	}
+
 	FaultRates rates;
 	rates.loss = 30U;
 	rates.duplicate = 20U;
@@ -389,20 +403,34 @@ BasicRandomRun<Ranges>::BasicRandomRun(uint32 seed) :
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::Execute(std::size_t steps) {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::Execute(std::size_t steps) {
 	for (std::size_t step = 0U; step < steps; step++) {
 		Step(step);
+		if constexpr (FromAllocator) {
+			CheckBlocks();
+		}
 	}
 
 	Drain();
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::Step(std::size_t step) {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::Step(std::size_t step) {
 	AdvanceClock();
 	ChangeLinksAndAddresses();
+	if constexpr (FromAllocator) {
+		// Each allocator refuses for a while and then gives again, so that a connect or a SYN meets no memory now and then.
+		if (random.ChancePerThousand(40U)) {
+			memoryA.refusing = !memoryA.refusing;
+		}
+
+		if (random.ChancePerThousand(40U)) {
+			memoryB.refusing = !memoryB.refusing;
+		}
+	}
+
 	uint32 action = random.Below(100U);
 	if (action < 15U) {
 		OpenPair();
@@ -446,8 +474,8 @@ void BasicRandomRun<Ranges>::Step(std::size_t step) {
 
 // The clock moves by 0, 1, 200, 1000 or 60000 ms: most steps are short, and the long jumps end the connections that wait, the ARP entries and
 // the TIME-WAIT periods at once. The start is near the wrap of 2^32, so the run crosses it.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::AdvanceClock() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::AdvanceClock() {
 	uint32 pick = random.Below(1000U);
 	uint32 delta = 60000U;
 	if (pick < 450U) {
@@ -466,8 +494,8 @@ void BasicRandomRun<Ranges>::AdvanceClock() {
 
 // The refusals and the address changes: a wire goes down for a few steps (it refuses every frame and loses its queue), an address is cleared
 // and comes back, the same address is set with another gateway (a next hop that changes), and a different address is set and undone.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::ChangeLinksAndAddresses() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::ChangeLinksAndAddresses() {
 	for (std::size_t index = 0U; index < 2U; index++) {
 		if (linkDownIn[index] > 0U) {
 			linkDownIn[index]--;
@@ -514,16 +542,16 @@ void BasicRandomRun<Ranges>::ChangeLinksAndAddresses() {
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::RestoreAddress(std::size_t index) {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::RestoreAddress(std::size_t index) {
 	Host(index).SetAddress(AddressOf(index), netmask24, AddressOf(1U - index));
 	hasAddress[index] = true;
 }
 
 
 // Each host polls, in a random order, and a host skips its poll now and then, so that a frame waits at the other end for a while.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::PollHosts() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::PollHosts() {
 	bool reverse = random.ChancePerThousand(500U);
 	for (std::size_t position = 0U; position < 2U; position++) {
 		std::size_t index = reverse ? 1U - position : position;
@@ -534,8 +562,8 @@ void BasicRandomRun<Ranges>::PollHosts() {
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::OpenPair() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::OpenPair() {
 	if (!hasAddress[0] || !hasAddress[1]) {
 		return;
 	}
@@ -566,7 +594,7 @@ void BasicRandomRun<Ranges>::OpenPair() {
 	settingsB.localPort = portB;
 	Result<TcpIp::TcpSocket> handleA = Host(0U).ConnectTcp(Endpoint{ addressB, portB }, settingsA);
 	if (handleA.IsErr()) {
-		VHAL_CHECK(handleA.Error() == ResultStatus::busy || handleA.Error() == ResultStatus::addressAlreadyInUse);
+		VHAL_CHECK(IsConnectRefusal(handleA.Error()));
 		return;
 	}
 
@@ -576,7 +604,7 @@ void BasicRandomRun<Ranges>::OpenPair() {
 	uint32 streamB = nextStream + 1U;
 	nextStream += 2U;
 	if (handleB.IsErr()) {
-		VHAL_CHECK(handleB.Error() == ResultStatus::busy || handleB.Error() == ResultStatus::addressAlreadyInUse);
+		VHAL_CHECK(IsConnectRefusal(handleB.Error()));
 		VHAL_CHECK_EQ(Host(0U).AbortTcp(handleA.Value()), ResultStatus::ok);
 		ForgetPartnerOf(first);
 		Record(first, false, 0U, noConnection, handleA.Value(), Endpoint{ addressB, portB }, portA, streamA, streamB);
@@ -595,8 +623,8 @@ void BasicRandomRun<Ranges>::OpenPair() {
 
 // A connection without a partner: to a port of the other host that nothing listens on (it is refused), or off the subnet, where the gateway
 // takes the segments and nothing answers.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::OpenLone() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::OpenLone() {
 	std::size_t index = random.Below(2U);
 	if (!hasAddress[index]) {
 		return;
@@ -630,8 +658,8 @@ void BasicRandomRun<Ranges>::OpenLone() {
 
 
 // A listener of a host is opened on its port, or closed. Once it is closed, its handle is stale: AcceptTcp and CloseTcpListener give notExist.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::ListenerStep() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::ListenerStep() {
 	std::size_t index = random.Below(2U);
 	if (!listening[index]) {
 		if (random.ChancePerThousand(300U)) {
@@ -658,8 +686,8 @@ void BasicRandomRun<Ranges>::ListenerStep() {
 
 // A connection from a host to the listener of the other one. Its end is held by the connecting host, and it has no partner until AcceptOn gives
 // it one: it is a lone end until then, and it receives nothing.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::OpenListenerPair() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::OpenListenerPair() {
 	std::size_t connecting = random.Below(2U);
 	std::size_t target = 1U - connecting;
 	if (!listening[target] || !hasAddress[connecting] || !hasAddress[target] || HeldCount(connecting) >= 2U || HeldCount(target) >= 2U) {
@@ -681,7 +709,7 @@ void BasicRandomRun<Ranges>::OpenListenerPair() {
 	Endpoint remote{ AddressOf(target), ListenPortOf(target) };
 	Result<TcpIp::TcpSocket> handle = Host(connecting).ConnectTcp(remote, settings);
 	if (handle.IsErr()) {
-		VHAL_CHECK(handle.Error() == ResultStatus::busy || handle.Error() == ResultStatus::addressAlreadyInUse);
+		VHAL_CHECK(IsConnectRefusal(handle.Error()));
 		return;
 	}
 
@@ -696,8 +724,8 @@ void BasicRandomRun<Ranges>::OpenListenerPair() {
 
 // The listener of index takes one connection that waits. It becomes the end of the pair whose other end is held by the other host and connected to
 // this listener, with the streams swapped. A connection that matches no such end has no stream to check, so it is let go at once.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::AcceptOn(std::size_t index) {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::AcceptOn(std::size_t index) {
 	if (!listening[index]) {
 		return;
 	}
@@ -726,8 +754,8 @@ void BasicRandomRun<Ranges>::AcceptOn(std::size_t index) {
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::SendOnHeld() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::SendOnHeld() {
 	std::size_t entry = RandomEntry(true);
 	if (entry == noConnection) {
 		return;
@@ -753,8 +781,8 @@ void BasicRandomRun<Ranges>::SendOnHeld() {
 
 // The bytes of a held connection are received and checked against the stream of its partner: each one is the byte at its place, and no more
 // arrive than the partner has sent. A lone connection receives nothing.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::ReceiveOnHeld() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::ReceiveOnHeld() {
 	std::size_t entry = RandomEntry(true);
 	if (entry == noConnection) {
 		return;
@@ -781,8 +809,8 @@ void BasicRandomRun<Ranges>::ReceiveOnHeld() {
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::LetGoHeld() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::LetGoHeld() {
 	std::size_t entry = RandomEntry(true);
 	if (entry == noConnection) {
 		return;
@@ -796,8 +824,8 @@ void BasicRandomRun<Ranges>::LetGoHeld() {
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::ShutdownHeld() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::ShutdownHeld() {
 	std::size_t entry = RandomEntry(true);
 	if (entry == noConnection) {
 		return;
@@ -809,15 +837,15 @@ void BasicRandomRun<Ranges>::ShutdownHeld() {
 
 
 // Every call on a handle that was let go is refused with notExist, whichever function it is, and changes nothing.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::CallStale() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::CallStale() {
 	std::size_t entry = RandomEntry(false);
 	if (entry == noConnection) {
 		return;
 	}
 
 	Connection& connection = connections[entry];
-	RandomHost<Ranges>& host = Host(connection.host);
+	RandomHost<Ranges, FromAllocator>& host = Host(connection.host);
 	std::array<uint8, 4U> bytes{};
 	uint32 choice = random.Below(6U);
 	if (choice == 0U) {
@@ -843,8 +871,8 @@ void BasicRandomRun<Ranges>::CallStale() {
 
 
 // The status of a held handle is read: it is valid, and its counts fit the rings. A stale handle reads notExist.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::CheckStatus() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::CheckStatus() {
 	std::size_t held = RandomEntry(true);
 	if (held != noConnection) {
 		Result<TcpIp::TcpStatus> status = Host(connections[held].host).StatusOf(connections[held].handle);
@@ -864,8 +892,8 @@ void BasicRandomRun<Ranges>::CheckStatus() {
 
 // The offset that a random segment or ICMP error adds to a number of the other host: an edge of the window or of the 16-bit and 32-bit
 // ranges most of the time, and any 32-bit number otherwise.
-template <std::size_t Ranges>
-uint32 BasicRandomRun<Ranges>::EdgeOffset() {
+template <std::size_t Ranges, bool FromAllocator>
+uint32 BasicRandomRun<Ranges, FromAllocator>::EdgeOffset() {
 	static constexpr std::array<uint32, 10U> edges{ 0U, 1U, 0xFFFFFFFFU, 2U, 536U, 537U, 65535U, 65536U, 0x7FFFFFFFU, 0x80000000U };
 	if (random.ChancePerThousand(200U)) {
 		return random.Next();
@@ -877,8 +905,8 @@ uint32 BasicRandomRun<Ranges>::EdgeOffset() {
 
 // A segment from the remote end of a live connection, or from a random remote one, with a valid checksum most of the time. Its flags, window,
 // numbers, data and options are random. The numbers lie near the last ones that the other host sent, at the edges.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::InjectSegment() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::InjectSegment() {
 	std::size_t entry = RandomEntry(true);
 	std::size_t index = 0U;
 	Endpoint remote{ addressB, 5000U };
@@ -931,8 +959,8 @@ void BasicRandomRun<Ranges>::InjectSegment() {
 
 // A Destination Unreachable with a random code and next-hop MTU that quotes a segment of a live connection, the quoted sequence number lying
 // near the last one that the host sent.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::InjectIcmp() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::InjectIcmp() {
 	std::size_t entry = RandomEntry(true);
 	if (entry == noConnection) {
 		return;
@@ -960,12 +988,17 @@ void BasicRandomRun<Ranges>::InjectIcmp() {
 // every slot is held, and each connect that succeeds takes one slot. The connections are aborted, which frees their slots at once (in
 // SYN-SENT no reset is sent). Every slot is then either held by a live handle, or it is free, or it belongs to a handle let go within the
 // bound: so the number of free slots lies between 4 - held - released-within-bound and 4 - held.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::ProbeSlots(std::size_t index) {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::ProbeSlots(std::size_t index) {
 	if (!hasAddress[index]) {
 		return;
 	}
 
+	// The probe counts slots, so the allocators do not refuse during it: a refusal of memory is checked by CheckBlocks, not counted here.
+	bool refusingA = memoryA.refusing;
+	bool refusingB = memoryB.refusing;
+	memoryA.refusing = false;
+	memoryB.refusing = false;
 	std::array<TcpIp::TcpSocket, hostSlotCount + 1U> probes{};
 	std::size_t count = 0U;
 	for (std::size_t attempt = 0U; attempt < hostSlotCount + 1U; attempt++) {
@@ -984,6 +1017,8 @@ void BasicRandomRun<Ranges>::ProbeSlots(std::size_t index) {
 		VHAL_CHECK_EQ(Host(index).AbortTcp(probes[position]), ResultStatus::ok);
 	}
 
+	memoryA.refusing = refusingA;
+	memoryB.refusing = refusingB;
 	std::size_t held = HeldCount(index);
 	std::size_t young = YoungReleasedCount(index);
 	VHAL_CHECK(count + held <= hostSlotCount);
@@ -991,8 +1026,8 @@ void BasicRandomRun<Ranges>::ProbeSlots(std::size_t index) {
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::CheckCounters() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::CheckCounters() {
 	for (std::size_t index = 0U; index < 2U; index++) {
 		TcpIp::TcpStatistics now = Host(index).GetTcpStatistics();
 		// The connections that a listener opened count as well, so the statistics are at least the opens of the connect calls.
@@ -1014,8 +1049,10 @@ void BasicRandomRun<Ranges>::CheckCounters() {
 
 // The end of the run: the wires come up and the addresses are back, every held handle is let go, the clock runs 1200 s so that every bound
 // passes, and every slot must be free.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::Drain() {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::Drain() {
+	memoryA.refusing = false;
+	memoryB.refusing = false;
 	for (std::size_t index = 0U; index < 2U; index++) {
 		if (linkDownIn[index] > 0U) {
 			linkDownIn[index] = 0U;
@@ -1055,12 +1092,15 @@ void BasicRandomRun<Ranges>::Drain() {
 	CheckCounters();
 	VHAL_CHECK_EQ(HeldCount(0U), 0U);
 	VHAL_CHECK_EQ(HeldCount(1U), 0U);
+	VHAL_CHECK_EQ(memoryA.live.size(), 0U);
+	VHAL_CHECK_EQ(memoryB.live.size(), 0U);
+	VHAL_CHECK_EQ(memoryA.invalidReleases + memoryB.invalidReleases, 0U);
 }
 
 
 // A free entry: one that no handle holds and whose handle, if it had one, was let go before the bound.
-template <std::size_t Ranges>
-std::size_t BasicRandomRun<Ranges>::FreeEntry(std::size_t excluded) {
+template <std::size_t Ranges, bool FromAllocator>
+std::size_t BasicRandomRun<Ranges, FromAllocator>::FreeEntry(std::size_t excluded) {
 	std::size_t start = random.Below(connectionCapacity);
 	for (std::size_t offset = 0U; offset < connectionCapacity; offset++) {
 		std::size_t index = (start + offset) % connectionCapacity;
@@ -1080,8 +1120,8 @@ std::size_t BasicRandomRun<Ranges>::FreeEntry(std::size_t excluded) {
 
 // A random entry that is held (wantHeld) or let go, or noConnection after a few tries. A held entry is a pair's end in 4 of 5 calls, so the
 // data goes where it can arrive; the other calls reach a lone connection, which only refuses and resets.
-template <std::size_t Ranges>
-std::size_t BasicRandomRun<Ranges>::RandomEntry(bool wantHeld) {
+template <std::size_t Ranges, bool FromAllocator>
+std::size_t BasicRandomRun<Ranges, FromAllocator>::RandomEntry(bool wantHeld) {
 	bool wantPair = wantHeld && random.ChancePerThousand(800U);
 	for (std::size_t attempt = 0U; attempt < 64U; attempt++) {
 		std::size_t index = random.Below(connectionCapacity);
@@ -1096,8 +1136,8 @@ std::size_t BasicRandomRun<Ranges>::RandomEntry(bool wantHeld) {
 
 
 // The entries that name index as their partner lose the name, since index is given to another connection.
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::ForgetPartnerOf(std::size_t index) {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::ForgetPartnerOf(std::size_t index) {
 	for (Connection& connection : connections) {
 		if (connection.partner == index) {
 			connection.partner = noConnection;
@@ -1106,8 +1146,8 @@ void BasicRandomRun<Ranges>::ForgetPartnerOf(std::size_t index) {
 }
 
 
-template <std::size_t Ranges>
-void BasicRandomRun<Ranges>::Record(std::size_t index, bool lone, std::size_t host, std::size_t partner, const TcpIp::TcpSocket& handle, Endpoint remote, uint16 localPort, uint32 outgoingStream, uint32 incomingStream) {
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::Record(std::size_t index, bool lone, std::size_t host, std::size_t partner, const TcpIp::TcpSocket& handle, Endpoint remote, uint16 localPort, uint32 outgoingStream, uint32 incomingStream) {
 	Connection& connection = connections[index];
 	connection.used = true;
 	connection.held = true;
@@ -1125,8 +1165,8 @@ void BasicRandomRun<Ranges>::Record(std::size_t index, bool lone, std::size_t ho
 }
 
 
-template <std::size_t Ranges>
-std::size_t BasicRandomRun<Ranges>::HeldCount(std::size_t index) const {
+template <std::size_t Ranges, bool FromAllocator>
+std::size_t BasicRandomRun<Ranges, FromAllocator>::HeldCount(std::size_t index) const {
 	std::size_t count = 0U;
 	for (const Connection& connection : connections) {
 		if (connection.used && connection.held && connection.host == index) {
@@ -1139,8 +1179,8 @@ std::size_t BasicRandomRun<Ranges>::HeldCount(std::size_t index) const {
 
 
 // The handles let go of this host that are younger than the bound: their slots may still be busy.
-template <std::size_t Ranges>
-std::size_t BasicRandomRun<Ranges>::YoungReleasedCount(std::size_t index) const {
+template <std::size_t Ranges, bool FromAllocator>
+std::size_t BasicRandomRun<Ranges, FromAllocator>::YoungReleasedCount(std::size_t index) const {
 	std::size_t count = 0U;
 	for (const Connection& connection : connections) {
 		if (connection.used && !connection.held && connection.host == index && !Ticks::Elapsed(simulatedNowMs, connection.releasedMs, probeBoundMs)) {
@@ -1152,35 +1192,35 @@ std::size_t BasicRandomRun<Ranges>::YoungReleasedCount(std::size_t index) const 
 }
 
 
-template <std::size_t Ranges>
-Ipv4Address BasicRandomRun<Ranges>::AddressOf(std::size_t index) const {
+template <std::size_t Ranges, bool FromAllocator>
+Ipv4Address BasicRandomRun<Ranges, FromAllocator>::AddressOf(std::size_t index) const {
 	return index == 0U ? addressA : addressB;
 }
 
 
-template <std::size_t Ranges>
-MacAddress BasicRandomRun<Ranges>::MacOf(std::size_t index) const {
+template <std::size_t Ranges, bool FromAllocator>
+MacAddress BasicRandomRun<Ranges, FromAllocator>::MacOf(std::size_t index) const {
 	return index == 0U ? macA : macB;
 }
 
 
-template <std::size_t Ranges>
-uint16 BasicRandomRun<Ranges>::ListenPortOf(std::size_t index) const {
+template <std::size_t Ranges, bool FromAllocator>
+uint16 BasicRandomRun<Ranges, FromAllocator>::ListenPortOf(std::size_t index) const {
 	return static_cast<uint16>(listenerPortBase + index);
 }
 
 
 // The connections that a listener of the host may hold while nobody has accepted them: the backlog, while the listener is open. A closed listener
 // has none, since its connections were reset.
-template <std::size_t Ranges>
-uint32 BasicRandomRun<Ranges>::PendingBound(std::size_t index) const {
+template <std::size_t Ranges, bool FromAllocator>
+uint32 BasicRandomRun<Ranges, FromAllocator>::PendingBound(std::size_t index) const {
 	return listening[index] ? listenerBacklog : 0U;
 }
 
 
 // The held end of the other host that waits for the listener of index: it has no partner, and it connected from the port that the peer names.
-template <std::size_t Ranges>
-std::size_t BasicRandomRun<Ranges>::FindAwaitingEnd(std::size_t index, Endpoint peer) const {
+template <std::size_t Ranges, bool FromAllocator>
+std::size_t BasicRandomRun<Ranges, FromAllocator>::FindAwaitingEnd(std::size_t index, Endpoint peer) const {
 	Endpoint listened{ AddressOf(index), ListenPortOf(index) };
 	for (std::size_t entry = 0U; entry < connectionCapacity; entry++) {
 		const Connection& connection = connections[entry];
@@ -1193,39 +1233,71 @@ std::size_t BasicRandomRun<Ranges>::FindAwaitingEnd(std::size_t index, Endpoint 
 }
 
 
-template <std::size_t Ranges>
-RandomHost<Ranges>& BasicRandomRun<Ranges>::Host(std::size_t index) {
+template <std::size_t Ranges, bool FromAllocator>
+RandomHost<Ranges, FromAllocator>& BasicRandomRun<Ranges, FromAllocator>::Host(std::size_t index) {
 	return index == 0U ? hostA : hostB;
 }
 
 
-template <std::size_t Ranges>
-SimulatedLink& BasicRandomRun<Ranges>::Wire(std::size_t index) {
+template <std::size_t Ranges, bool FromAllocator>
+SimulatedLink& BasicRandomRun<Ranges, FromAllocator>::Wire(std::size_t index) {
 	return index == 0U ? wireA : wireB;
 }
 
 
-template <std::size_t Ranges>
-CountingLink& BasicRandomRun<Ranges>::Counting(std::size_t index) {
+template <std::size_t Ranges, bool FromAllocator>
+CountingLink& BasicRandomRun<Ranges, FromAllocator>::Counting(std::size_t index) {
 	return index == 0U ? countingA : countingB;
 }
 
 
+// The memory after a step, with the allocators of the run: a free slot holds no blocks, every busy slot holds its two, and each allocator's live
+// blocks are exactly those two per busy slot of its host. A batch of frames is inside one step, so this holds between the steps.
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::CheckBlocks() {
+	std::size_t busy = 0U;
+	std::size_t holding = 0U;
+	std::size_t freeHolding = 0U;
+	TcpIp::TcpMemoryTestAccess::Count(hostA, busy, holding, freeHolding);
+	VHAL_CHECK_EQ(freeHolding, 0U);
+	VHAL_CHECK_EQ(holding, busy);
+	VHAL_CHECK_EQ(memoryA.live.size(), 2U * holding);
+	VHAL_CHECK_EQ(TcpIp::TcpMemoryTestAccess::FreeSlotsWithRings(hostA), 0U);
+
+	TcpIp::TcpMemoryTestAccess::Count(hostB, busy, holding, freeHolding);
+	VHAL_CHECK_EQ(freeHolding, 0U);
+	VHAL_CHECK_EQ(holding, busy);
+	VHAL_CHECK_EQ(memoryB.live.size(), 2U * holding);
+	VHAL_CHECK_EQ(TcpIp::TcpMemoryTestAccess::FreeSlotsWithRings(hostB), 0U);
+}
+
+
+// A connect that the run accepts as refused: no free slot, a port in use, and, when the rings come from an allocator, no memory for them.
+template <std::size_t Ranges, bool FromAllocator>
+bool BasicRandomRun<Ranges, FromAllocator>::IsConnectRefusal(ResultStatus status) const {
+	return status == ResultStatus::busy || status == ResultStatus::addressAlreadyInUse || (FromAllocator && status == ResultStatus::outOfMemory);
+}
+
+
 // One run of one seed, from the start near the wrap of 2^32 ms.
-template <std::size_t Ranges>
+template <std::size_t Ranges, bool FromAllocator>
 static void RunSeed(uint32 seed, std::size_t steps) {
-	BasicRandomRun<Ranges> run(seed);
+	BasicRandomRun<Ranges, FromAllocator> run(seed);
 	run.Execute(steps);
 }
 
 
 // The three seeds without TcpOutOfOrder, and the same three with it at both ends. One end alone is not in this test: both hosts share one type.
+// The last three have the rings from an allocator that refuses now and then, and check the memory after every step (CheckBlocks).
 int main() {
-	RunSeed<0U>(0x1234567U, 60000U);
-	RunSeed<0U>(0x2545F491U, 60000U);
-	RunSeed<0U>(0x9E3779B9U, 60000U);
-	RunSeed<4U>(0x1234567U, 60000U);
-	RunSeed<4U>(0x2545F491U, 60000U);
-	RunSeed<4U>(0x9E3779B9U, 60000U);
+	RunSeed<0U, false>(0x1234567U, 60000U);
+	RunSeed<0U, false>(0x2545F491U, 60000U);
+	RunSeed<0U, false>(0x9E3779B9U, 60000U);
+	RunSeed<4U, false>(0x1234567U, 60000U);
+	RunSeed<4U, false>(0x2545F491U, 60000U);
+	RunSeed<4U, false>(0x9E3779B9U, 60000U);
+	RunSeed<0U, true>(0x1234567U, 60000U);
+	RunSeed<0U, true>(0x9E3779B9U, 60000U);
+	RunSeed<4U, true>(0x2545F491U, 60000U);
 	return VhalCheck::Finish("TestInterfaceTcpRandom");
 }

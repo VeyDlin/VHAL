@@ -8,7 +8,8 @@
 // A dotted IPv4 address needs no resolver. A name needs a resolver given to the port, and without one it is notSupported. A resolver that is
 // busy with another resolution returns busy. A failed resolution is notFound, the status SocketAdapterHost gives. One deadline,
 // connectTimeoutMs, covers the resolution and the connect: the connect gets what is left. timeout when it passes, noConnection when the
-// connection is refused, reset or has no route, busy when the stack has no free connection. After every failure the connection is aborted and
+// connection is refused, reset or has no route, busy when the stack has no free connection or no memory for one (outOfMemory of the stack, which
+// the port reports as busy: the caller may try again when a connection has gone). After every failure the connection is aborted and
 // its slot is free. noDelay is on, as the other ports set it.
 //
 // Who polls. The calls that wait (Open, Resolve, a Read with an I/O timeout, a Write that finds no room) poll the stack through the runner while
@@ -393,7 +394,8 @@ private:
 			return stack.ConnectTcp(peer, settings);
 		});
 		if (opened.IsErr()) {
-			return opened.Error() == ResultStatus::busy ? ResultStatus::busy : ResultStatus::noConnection;
+			bool noRoom = opened.Error() == ResultStatus::busy || opened.Error() == ResultStatus::outOfMemory;
+			return noRoom ? ResultStatus::busy : ResultStatus::noConnection;
 		}
 
 		TcpIp::TcpSocket socket = opened.Value();

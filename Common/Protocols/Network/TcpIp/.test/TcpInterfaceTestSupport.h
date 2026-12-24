@@ -7,6 +7,9 @@
 #include "SimulatedLink.h"
 #include "TcpInterfaceVectors.h"
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Utilities/Memory/IPinnedAllocator.h>
+#include <cstdlib>
+#include <vector>
 #include <Protocols/Network/EthernetLink.h>
 #include <Protocols/Network/TcpIp/EthernetFrame.h>
 #include <Protocols/Network/TcpIp/IcmpPacket.h>
@@ -38,6 +41,58 @@ inline uint32 TcpTestRandom() {
 	tcpRandomCalls++;
 	return 0x11223344U;
 }
+
+
+// Gives each block from malloc and frees it at once. The live blocks are kept in a list. A request above limit is refused, and so is every request
+// while refusing is set, which is how a test makes an allocator that is out of memory. A release of a pointer that is not live frees nothing and is
+// counted in invalidReleases. The sizes and the alignments of the requests are kept, so a test can read what the rings asked for.
+class CountingPinnedAllocator : public Memory::IPinnedAllocator {
+public:
+	std::size_t limit = 1000000U;
+	bool refusing = false;
+	std::size_t refusals = 0U;
+	std::size_t invalidReleases = 0U;
+	std::vector<std::size_t> requestedSizes;
+	std::vector<std::size_t> requestedAlignments;
+	std::vector<void*> live;
+
+
+	void* AllocatePinned(std::size_t size, std::size_t alignment) override {
+		requestedSizes.push_back(size);
+		requestedAlignments.push_back(alignment);
+		if (refusing || live.size() >= limit) {
+			refusals++;
+			return nullptr;
+		}
+
+		void* block = std::malloc(size);
+		if (block == nullptr) {
+			refusals++;
+			return nullptr;
+		}
+
+		live.push_back(block);
+		return block;
+	}
+
+
+	void ReleasePinned(void* data) override {
+		if (data == nullptr) {
+			return;
+		}
+
+		for (std::size_t index = 0U; index < live.size(); index++) {
+			if (live[index] == data) {
+				live[index] = live.back();
+				live.pop_back();
+				std::free(data);
+				return;
+			}
+		}
+
+		invalidReleases++;
+	}
+};
 
 
 // The builders of the TCP tests. Each one is a named function, as the builder of InterfaceTestSupport.h, so the classes below are not built from
