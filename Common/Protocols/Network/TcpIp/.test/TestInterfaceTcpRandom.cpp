@@ -61,6 +61,9 @@ using RandomHost = TcpIp::Interface<&BuildRandomHost<Ranges, FromAllocator>>;
 inline constexpr uint32 probeBoundMs = 600000U;
 // The second of the end of the run from which the wire is silent: the bound and one second more, since a round is one second.
 inline constexpr uint32 quietRound = probeBoundMs / 1000U + 1U;
+// The rounds in which the exchange of the two hosts must end when the clock stands still. The four connections of a host hold at most 536 bytes
+// each way, so an exchange that ends takes a few rounds, also when every segment carries one byte only to be dropped and sent again.
+inline constexpr uint32 silenceRounds = 5000U;
 inline constexpr std::size_t hostSlotCount = 4U;
 inline constexpr std::size_t connectionCapacity = 256U;
 inline constexpr std::size_t noConnection = connectionCapacity;
@@ -353,6 +356,8 @@ private:
 	void ProbeSlots(std::size_t index);
 	void CheckBlocks();
 	bool IsConnectRefusal(ResultStatus status) const;
+	void SetFaults(bool on);
+	void CheckSilence();
 	void CheckCounters();
 	void Drain();
 	std::size_t FreeEntry(std::size_t excluded);
@@ -391,15 +396,7 @@ BasicRandomRun<Ranges, FromAllocator>::BasicRandomRun(uint32 seed) :
 		VHAL_CHECK_EQ(hostB.SetTcpAllocator(memoryB), ResultStatus::ok);
 	}
 
-	FaultRates rates;
-	rates.loss = 30U;
-	rates.duplicate = 20U;
-	rates.reorder = 20U;
-	rates.bitFlip = 10U;
-	faultA.SetSendRates(rates);
-	faultA.SetReceiveRates(rates);
-	faultB.SetSendRates(rates);
-	faultB.SetReceiveRates(rates);
+	SetFaults(true);
 	VHAL_CHECK_EQ(hostA.SetAddress(addressA, netmask24, addressB), ResultStatus::ok);
 	VHAL_CHECK_EQ(hostB.SetAddress(addressB, netmask24, addressA), ResultStatus::ok);
 	hasAddress[0] = true;
@@ -476,6 +473,10 @@ void BasicRandomRun<Ranges, FromAllocator>::Step(std::size_t step) {
 	if (step % 400U == 0U) {
 		ProbeSlots(0U);
 		ProbeSlots(1U);
+	}
+
+	if (step % 50U == 0U) {
+		CheckSilence();
 	}
 
 	if (step % 500U == 0U) {
@@ -1136,6 +1137,45 @@ void BasicRandomRun<Ranges, FromAllocator>::ProbeSlots(std::size_t index) {
 	std::size_t young = YoungReleasedCount(index);
 	VHAL_CHECK(count + held <= hostSlotCount);
 	VHAL_CHECK(count + held + young + PendingBound(index) >= hostSlotCount);
+}
+
+
+// The faults of both wires. A frame passes two fault links, the sender's and the receiver's, and only the first one flips a bit: the checksum
+// notices every single flip, and it misses some pairs of flips, which would put wrong bytes into a stream.
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::SetFaults(bool on) {
+	FaultRates received;
+	if (on) {
+		received.loss = 30U;
+		received.duplicate = 20U;
+		received.reorder = 20U;
+	}
+
+	FaultRates sent = received;
+	sent.bitFlip = on ? 10U : 0U;
+	faultA.SetSendRates(sent);
+	faultA.SetReceiveRates(received);
+	faultB.SetSendRates(sent);
+	faultB.SetReceiveRates(received);
+}
+
+
+// The hosts are polled with the clock stopped, with no call of the application and on wires without faults. No timer fires and no new text comes, so
+// the exchange ends by itself: a round in which neither host sends a segment. Two stacks that answer each other's ACKs would never reach it. A
+// wire that loses frames would end such a chain, and hide it.
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::CheckSilence() {
+	SetFaults(false);
+	bool silent = false;
+	for (uint32 round = 0U; round < silenceRounds && !silent; round++) {
+		std::size_t before = countingA.acceptedTcp + countingB.acceptedTcp;
+		Host(0U).Poll();
+		Host(1U).Poll();
+		silent = countingA.acceptedTcp + countingB.acceptedTcp == before;
+	}
+
+	VHAL_CHECK(silent);
+	SetFaults(true);
 }
 
 
