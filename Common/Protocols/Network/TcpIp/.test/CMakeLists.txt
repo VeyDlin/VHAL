@@ -74,6 +74,7 @@ vhal_declared(Test*.cpp
   TestInterfaceTcpTimeWait.cpp
   TestInterfaceTcpTimeWaitExpiry.cpp
   TestInterfaceTcpAllocator.cpp
+  TestInterfaceDeadline.cpp
   TestTcpAllocators.cpp
   TestTcpTimeWaitMatrix.cpp
   TestTcpFastRetransmit.cpp
@@ -697,6 +698,17 @@ vhal_test(TestInterfaceTcpIcmp.cpp
 # The clock moves by 1 ms at every reading of the interface. Over it: the opening and a transfer both ways, a window of zero and its opening, the
 # keep-alive and the answered probes, the close from each side, TIME-WAIT of 2 MSL, and FIN-WAIT-2 of a released connection.
 vhal_test(TestInterfaceTcpClock.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The deadline of the stack (MillisecondsToDeadline) is exact. Two pairs of stacks run the same scripts: one polled every millisecond, one only when a
+# frame waits, after a call of the application, and at its deadline. Their logs of sent frames must be equal, over the scripts of the liveness
+# tests, four fault mixes and three random runs, with and without TcpOutOfOrder and TcpTimeWait. Each timer alone is checked at its own time, also
+# across the wrap of the clock, and an idle connection costs no poll.
+vhal_test(TestInterfaceDeadline.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
