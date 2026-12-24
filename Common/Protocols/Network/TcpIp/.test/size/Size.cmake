@@ -41,6 +41,8 @@ set(tcpipSizeRows
   "ConfigInterfaceTcpStatistics|Interface with Tcp(1) and Statistics(): the Tcp row, the 16 counters and the 8 TCP counters, three of them read back"
   "ConfigInterfaceTcpListener|Interface with Tcp(1) and TcpListeners(1): listen, accept, receive, send and close, with a peer that connects and sends a FIN"
   "ConfigInterfaceTcpOutOfOrder|Interface with Tcp(1) and TcpOutOfOrder(4): the Tcp row, with four ranges of out-of-order text for the connection"
+  "ConfigInterfaceTcpFourStatic|Interface with Tcp(4) and the rings inside the table: the Tcp row with four slots, each with its two rings of 2048 bytes"
+  "ConfigInterfaceTcpFourAllocator|Interface with Tcp(4) and TcpBuffersFromAllocator(): the Tcp row with four slots, the rings from a Memory::Heap of 8192 bytes, and no ring in a free slot"
   "ConfigDnsCore|Interface with Udp(2) and a DnsClient without a cache: the client's start, poll, literal and answer"
   "ConfigDnsCache|Interface with Udp(2) and a DnsClient with a 4-entry cache: the DnsCore row with the cache"
   "ConfigInterfaceDhcp|Interface with Udp(2) and the DHCP client: Start, a Poll, the state and Release"
@@ -75,6 +77,14 @@ set(tcpipLimitText_ConfigInterfaceTcpListener_cortex-m4 15704)
 set(tcpipLimitRam_ConfigInterfaceTcpListener_cortex-m4 9240)
 set(tcpipLimitText_ConfigInterfaceTcpListener_cortex-m0plus 17644)
 set(tcpipLimitRam_ConfigInterfaceTcpListener_cortex-m0plus 9240)
+set(tcpipLimitText_ConfigInterfaceTcpFourStatic_cortex-m4 14936)
+set(tcpipLimitRam_ConfigInterfaceTcpFourStatic_cortex-m4 22380)
+set(tcpipLimitText_ConfigInterfaceTcpFourStatic_cortex-m0plus 16732)
+set(tcpipLimitRam_ConfigInterfaceTcpFourStatic_cortex-m0plus 22380)
+set(tcpipLimitText_ConfigInterfaceTcpFourAllocator_cortex-m4 16596)
+set(tcpipLimitRam_ConfigInterfaceTcpFourAllocator_cortex-m4 14660)
+set(tcpipLimitText_ConfigInterfaceTcpFourAllocator_cortex-m0plus 18360)
+set(tcpipLimitRam_ConfigInterfaceTcpFourAllocator_cortex-m0plus 14660)
 set(tcpipLimitText_ConfigInterfaceTcpOutOfOrder_cortex-m4 15556)
 set(tcpipLimitRam_ConfigInterfaceTcpOutOfOrder_cortex-m4 9240)
 set(tcpipLimitText_ConfigInterfaceTcpOutOfOrder_cortex-m0plus 17392)
