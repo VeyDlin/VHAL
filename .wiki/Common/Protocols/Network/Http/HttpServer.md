@@ -1,6 +1,6 @@
 # HTTP server: HttpServer
 
-A header-only HTTP/1.0 and HTTP/1.1 server over a `SocketListenerAdapter`. The application calls `Process()` from its loop. The server accepts a connection, reads and parses the request, routes it to a handler, and steps every open connection once. It never waits for input and uses no heap. The client is on the [HttpClient and ServerSentEvents](Readme.md) page.
+A header-only HTTP/1.0 and HTTP/1.1 server over a `SocketListenerAdapter`. The application calls `Process()` from its loop. The server accepts a connection, reads and parses the request, routes it to a handler, and steps every open connection once. It never waits for input and uses no heap. The client is on the [HttpClient and ServerSentEvents](Readme.md) page. Over the TCP/IP stack of VHAL the listener is a [SocketListenerPort](../TcpIp/SocketPorts.md#socketlistenerport), with an example of the server.
 
 Header: `#include <Protocols/Network/Http/HttpServer.h>`
 

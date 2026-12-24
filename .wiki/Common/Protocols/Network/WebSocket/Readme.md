@@ -1,6 +1,6 @@
 # WebSocketClient
 
-Portable WebSocket client (RFC 6455, client side) on top of a [SocketAdapter](../../../../Periphery/Adapter/SocketAdapter.md). `ws://` uses a TCP socket and `wss://` a TLS socket, so the same code runs on an ESP32, an STM32 or a laptop test host. It has no dependency on ESP-IDF.
+Portable WebSocket client (RFC 6455, client side) on top of a [SocketAdapter](../../../../Periphery/Adapter/SocketAdapter.md). `ws://` uses a TCP socket and `wss://` a TLS socket, so the same code runs on an ESP32, an STM32 or a laptop test host. It has no dependency on ESP-IDF. Over the TCP/IP stack of VHAL the socket is a [SocketPort](../TcpIp/SocketPorts.md#socketport); the stack has no TLS, so `wss://` is not available over it.
 
 The client does one job: connect, send and receive WebSocket messages, and close the connection correctly. It does not reconnect, does not follow redirects, and does not negotiate extensions.
 
