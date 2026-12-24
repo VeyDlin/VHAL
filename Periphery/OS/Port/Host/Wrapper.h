@@ -1,6 +1,7 @@
 #pragma once
 #include "../../EventMode.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -26,6 +27,9 @@ using namespace std::chrono_literals;
 // - Ticks are milliseconds by default. VHAL_RTOS_HOST_TICK_HZ sets the tick rate. It must divide 1000, so that a tick is a whole number of
 //   milliseconds. The clock is std::chrono::steady_clock, and a tick count is 32 bits wide, so it wraps. A time-out is cut to whole ticks
 //   as the generic classes cut it, so a wait of 2 ms is no wait at 100 ticks per second.
+// - A time-out of Mutex::waitForEver (and of every other waitForEver) is the largest tick count. The constant goes through milliseconds
+//   and back, and the way back gives the same count for every tick rate that divides 1000, so Lock(waitForEver) waits for ever and not
+//   for a time that was cut. The FreeRTOS port has the same round trip, with portMAX_DELAY, at its tick rate.
 // - A mutex is not recursive, as on FreeRTOS. A second lock by its owner with no time-out is a deadlock: the port prints a message and
 //   aborts. A lock by the owner with a time-out returns false at the time-out, since nothing can release the mutex while its owner waits.
 //   An unlock by a thread that does not own the mutex prints a message and aborts.
@@ -37,7 +41,7 @@ using namespace std::chrono_literals;
 //   and the bits that those waiters wait for are cleared, also when an earlier waiter cleared them. A waiter returns the bits that were
 //   set when it woke, and a time-out returns the bits that are set at that moment. The generic Event masks the result.
 // - A thread suspends only itself. A resume that comes before the suspend releases it, where FreeRTOS would lose the resume of a task that
-//   is not suspended. A new thread runs at once on this port, so a timer's start can reach its thread before the thread suspends.
+//   is not suspended. The host tests can set the FreeRTOS behaviour with SetKeepsEarlyResume(false).
 // - A thread's signals are consumed by the wait that returns them. A thread that VHAL did not create gets a signal store of its own.
 // - The critical section is one process-wide recursive mutex. It does not use System::CriticalSection, which the host tests of other modules
 //   simulate with a counter.
@@ -145,6 +149,16 @@ namespace OS {
 
 		// The flag of RunAsInterrupt. A thread that is not in a test's interrupt is not in a handler.
 		inline static thread_local bool inHandler = false;
+
+
+		// Whether a resume that comes before a suspend is kept. The host tests set it to false to run the FreeRTOS behaviour, in which
+		// such a resume is lost. The default is true.
+		inline static std::atomic<bool> keepsEarlyResume { true };
+
+
+		static inline void SetKeepsEarlyResume(bool keeps) {
+			keepsEarlyResume.store(keeps);
+		}
 
 
 		// Runs the function as an interrupt would run it: the calls that abort on a target abort here too. Only the host tests use it.
@@ -277,6 +291,10 @@ namespace OS {
 			}
 
 			std::unique_lock<std::mutex> lock(taskHandle->mutex);
+			if (!keepsEarlyResume.load()) {
+				taskHandle->resumed = false;
+			}
+
 			taskHandle->changed.wait(lock, [taskHandle]() {
 				return taskHandle->resumed;
 			});

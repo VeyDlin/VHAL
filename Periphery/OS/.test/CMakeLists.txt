@@ -35,6 +35,11 @@ vhal_test(
   INCLUDES ${osHostIncludes}
   LIBS Threads::Threads)
 
+vhal_test(
+  TestHostTimerStates.cpp
+  INCLUDES ${osHostIncludes}
+  LIBS Threads::Threads)
+
 # The tick rate test asks Windows for a 1 ms timer resolution (timeBeginPeriod), which is in winmm.
 set(osTickRateLibs Threads::Threads)
 if(WIN32)
