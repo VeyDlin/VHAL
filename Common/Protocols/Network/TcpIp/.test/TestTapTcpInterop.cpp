@@ -1038,9 +1038,9 @@ inline void AbortResetsKernel(const char* tapName) {
 }
 
 
-// The segments of a stream of 1000 writes of 10 bytes, one per millisecond, with the Nagle algorithm on and off. The bytes arrive complete and
-// in order. Without Nagle every write is its own segment; with it, writes wait for the kernel's acknowledgment and go out together, so the
-// count is lower.
+// The segments of a stream of 1000 writes of 10 bytes, in groups of ten every ten milliseconds, with the Nagle algorithm on and off. The bytes
+// arrive complete and in order. The kernel acknowledges a segment within microseconds, so the writes of a group come without a poll between
+// them: the stack then reads no acknowledgment while the group is written, and Nagle holds all of the group but its first write.
 inline uint32 WriteSmallRecords(const char* tapName, bool noDelay) {
 	CaseRig rig(false);
 	if (!rig.Open(tapName)) {
@@ -1059,6 +1059,7 @@ inline uint32 WriteSmallRecords(const char* tapName, bool noDelay) {
 	static Payloads payloads;
 	constexpr std::size_t records = 1000U;
 	constexpr std::size_t recordBytes = 10U;
+	constexpr std::size_t groupRecords = 10U;
 	FillPosition(std::span<uint8>(payloads.ourOut).first(records * recordBytes), 0x4EU);
 	TcpSocketSettings settings;
 	settings.noDelay = noDelay;
@@ -1075,17 +1076,18 @@ inline uint32 WriteSmallRecords(const char* tapName, bool noDelay) {
 	kernelSide.toTake = std::span<uint8>(payloads.kernelIn).first(records * recordBytes);
 	std::size_t written = 0U;
 	uint32 start = MonotonicMs();
-	while (!Expired(start, transferLimitMs) && (written < records || !kernelSide.TakeDone())) {
+	bool accepting = true;
+	while (accepting && !Expired(start, transferLimitMs) && (written < records || !kernelSide.TakeDone())) {
 		stack.Poll();
 		StepKernel(kernel, kernelSide);
-		if (written < records && MonotonicMs() - start >= written) {
+		bool groupDue = written < records && MonotonicMs() - start >= written;
+		for (std::size_t inGroup = 0U; groupDue && accepting && inGroup < groupRecords; inGroup++) {
 			Result<uint32> accepted = stack.SendTcp(socket, std::span<const uint8>(payloads.ourOut).subspan(written * recordBytes, recordBytes));
-			VHAL_CHECK(accepted.IsOk() && accepted.Value() == recordBytes);
-			if (accepted.IsErr() || accepted.Value() != recordBytes) {
-				break;
+			accepting = accepted.IsOk() && accepted.Value() == recordBytes;
+			VHAL_CHECK(accepting);
+			if (accepting) {
+				written++;
 			}
-
-			written++;
 		}
 
 		stack.Poll();
@@ -1110,14 +1112,16 @@ inline uint32 WriteSmallRecords(const char* tapName, bool noDelay) {
 }
 
 
-// The two counts of the records: with Nagle the stack sends fewer segments than without it.
+// The two counts of the records: without Nagle at least one segment for each write, and with it less than half of that, since a group of ten
+// writes needs two segments.
 inline void NoDelayOnAndOff(const char* tapName) {
 	uint32 withNagle = WriteSmallRecords(tapName, false);
 	uint32 withoutNagle = WriteSmallRecords(tapName, true);
 	std::printf("TestTapTcpInterop: 1000 records of 10 bytes: %u segments with Nagle, %u without (information)\n",
 		static_cast<unsigned>(withNagle), static_cast<unsigned>(withoutNagle));
 	VHAL_CHECK(withNagle > 0U);
-	VHAL_CHECK(withNagle < withoutNagle);
+	VHAL_CHECK(withoutNagle >= 1000U);
+	VHAL_CHECK(withNagle * 2U < withoutNagle);
 }
 
 
