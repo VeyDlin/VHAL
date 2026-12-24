@@ -1,8 +1,8 @@
 # TCP/IP
 
-VHAL's own TCP/IP stack, in `Common/Protocols/Network/TcpIp/`, namespace `TcpIp`. It runs on the [EthernetLink](../EthernetLink.md) contract, so a USB CDC-NCM function, a MAC with a PHY or a Wi-Fi chip that hands frames over can carry it. On top it offers the [SocketAdapter](../../../../../Periphery/Adapter/SocketAdapter.md), `SocketListenerAdapter` and `DatagramAdapter` contracts, so the HTTP, WebSocket and MQTT code runs on it unchanged. It is the step 2 of issue #14.
+VHAL's own TCP/IP stack, in `Common/Protocols/Network/TcpIp/`, namespace `TcpIp`. It runs on the [EthernetLink](../EthernetLink.md) contract, so a USB CDC-NCM function, a MAC with a PHY or a Wi-Fi chip that hands frames over can carry it. On top it offers the `DatagramAdapter` contract (UDP), and the client connections of [TCP Connections](#tcp-connections). The [SocketAdapter](../../../../../Periphery/Adapter/SocketAdapter.md) contract is not on it yet, so the HTTP, WebSocket and MQTT code does not run over it yet. It is the step 2 of issue #14.
 
-This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The codecs are pure functions over bytes: no state, no heap, no sockets. The interface holds its state in one object and allocates nothing.
+This page covers stage 1a, the wire codecs, stage 1b-1, the interface, and stage 2, the TCP connections. The codecs are pure functions over bytes: no state, no heap, no sockets. The interface holds its state in one object and allocates nothing. The TCP connections live in a table of slots that `Tcp()` sizes at compile time.
 
 ## Table of Contents
 
@@ -16,6 +16,8 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 - [ICMP](#icmp)
 - [UDP](#udp)
 - [Interface](#interface)
+- [UDP Sockets](#udp-sockets)
+- [TCP Connections](#tcp-connections)
 - [DNS Client](#dns-client)
 - [DHCP Client](#dhcp-client)
 - [DHCP Server](#dhcp-server)
@@ -33,16 +35,16 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 | 1c-1 | The DHCP client: the codec, the states, the lease timers and the interface hook of [DHCP Client](#dhcp-client). Done |
 | 1c-2 | The DHCP server of [DHCP Server](#dhcp-server). Done |
 | 1c-3 | The DNS client: one query over the UDP sockets, the RFC 5452 acceptance rules, the timers, the answers and the cache. Done |
-| 2 | One TCP connection |
-| 3 | Several connections and the server side |
+| 2 | The TCP client connections of [TCP Connections](#tcp-connections): the segments, the states, the timers, the congestion control, the native API, and several connections at once with `Tcp(connections)`. Done. No listener and no server side yet |
+| 3 | The listener and the server side, the TIME-WAIT table, out-of-order data, the allocator source, and the socket ports `SocketPort` and `SocketListenerPort` |
 
 ## Rules
 
-- **No heap.** Every codec works on caller buffers. A decoded packet holds views into the frame it came from, and it must not outlive that frame. The interface's ARP cache and its pending table are sized at compile time.
+- **No heap.** Every codec works on caller buffers. A decoded packet holds views into the frame it came from, and it must not outlive that frame. The interface's ARP cache, its pending table and its TCP slots with their rings are sized at compile time.
 - **Network byte order.** Every multi-byte field is read and written with `ByteOrderCodec` and `ByteOrder::big`, from `Common/Utilities/Data/ByteOrderCodec.h`. No byte-order helper was added to this folder.
 - **Decode** takes a `std::span<const uint8>` and returns `Result<T>`. A check that fails returns a status and leaves nothing half-filled.
 - **Encode** takes a `std::span<uint8>` and returns `Result<std::size_t>`, the number of bytes written. A packet that does not fit writes nothing and returns `bufferOverflow`.
-- **EncodeHeader** is the in-place form of Encode, for the codecs whose header depends on the payload: Ethernet, IPv4, ICMP and UDP. It writes the header in front of a payload that is already in the buffer, at the offset the payload has in the packet, and leaves the payload alone. The Ethernet one also writes the zero padding after the payload. The UDP and ICMP checksums are computed over the bytes that are in place. Encode is EncodeHeader plus a copy of the payload, so the two give the same bytes; the tests of `TestHeaderEncoders` compare EncodeHeader with the same vectors.
+- **EncodeHeader** is the in-place form of Encode, for the codecs whose header depends on the payload: Ethernet, IPv4, ICMP, UDP and TCP. It writes the header in front of a payload that is already in the buffer, at the offset the payload has in the packet, and leaves the payload alone. The Ethernet one also writes the zero padding after the payload. The UDP and ICMP checksums are computed over the bytes that are in place, and so is the TCP checksum. Encode is EncodeHeader plus a copy of the payload, so the two give the same bytes; the tests of `TestHeaderEncoders` compare EncodeHeader of Ethernet, IPv4, ICMP and UDP with the same vectors, and `TestTcpSegment` does it for TCP.
 - Each codec's header comment cites the RFC section for its rules.
 
 ## Files
@@ -63,10 +65,17 @@ This page covers stage 1a, the wire codecs, and stage 1b-1, the interface. The c
 | `AddressCodec.h` | The reads and writes of MAC and IPv4 addresses that the codecs share |
 | `ArpCacheTable.h` | The ARP cache: lifetime, lookup, the RFC 826 merge, and the replacement of the least recently used entry |
 | `InterfaceBuilder.h` | The consteval builder of the interface, with its options and their compile-time checks |
-| `Interface.h` | The interface: receive and send paths, ARP resolution, the echo responder, the UDP sockets, and the statistics |
+| `Interface.h` | The interface: receive and send paths, ARP resolution, the echo responder, the UDP sockets, the TCP calls and their ICMP errors, and the statistics |
 | `DhcpMessage.h` | The DHCP message of RFC 2131 section 2, its options of RFC 2132, and the option writer |
 | `DhcpClient.h` | The DHCP client of RFC 2131: the states, the lease timers, and the counters |
 | `DhcpServer.h` | The DHCP server of RFC 2131 section 4.3: the pool, the bindings, the answers, and the counters |
+| `TcpSegment.h` | The TCP segment of RFC 9293 section 3.1, its MSS option, the checksum over the pseudo-header, and the reset of a segment with no connection |
+| `TcpSequence.h` | The comparisons of sequence numbers modulo 2^32 (RFC 9293 section 3.4) |
+| `TcpSocket.h` | The handle of a connection, the states of RFC 9293 section 3.3.2, `TcpSocketSettings`, `TcpStatus` and `TcpStatistics` |
+| `TcpRetransmitTimer.h` | The retransmission timeout of RFC 6298, in whole milliseconds |
+| `TcpCongestion.h` | The congestion window of RFC 5681 and the NewReno recovery of RFC 6582 |
+| `TcpConnection.h` | One connection of RFC 9293: its variables, the arrival of a segment, the next segment to send, its timers, and the calls of the application |
+| `TcpConnectionTable.h` | The slots of the connections, their handles and generations, the lookup by remote end, the local port of RFC 6056 and the initial sequence number of RFC 6528 |
 
 ## Internet Checksum
 
@@ -327,13 +336,14 @@ inline ResultStatus UdpRoundTrip() {
 
 ## Interface
 
-`TcpIp::Interface` is one IPv4 address on an `EthernetLink`, with the ARP cache, IPv4 in and out, and the ICMP echo responder. It is built the way the MQTT clients are built: `InterfaceBuilder` in a consteval function, with the options below. It is driven by `Poll()`, which never blocks and has no task of its own. The application's loop calls it.
+`TcpIp::Interface` is one IPv4 address on an `EthernetLink`, with the ARP cache, IPv4 in and out, the ICMP echo responder, and the UDP sockets and TCP connections that the builder adds. It is built the way the MQTT clients are built: `InterfaceBuilder` in a consteval function, with the options below. It is driven by `Poll()`, which never blocks and has no task of its own. The application's loop calls it.
 
 ### Builder Options
 
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `Clock<&fn>()` | required | The millisecond clock that the interface reads. A missing clock is a compile error. |
+| `Random<&fn>()` | required with `Tcp()` | The random words of the TCP connections: the secret of their sequence numbers and ports. See [TCP Connections](#tcp-connections) |
 | `ArpCache(entries)` | 4 | The entries of the ARP cache. At least 1. |
 | `ArpPending(frames)` | 1 | The outgoing packets that may wait for an ARP reply at once. At least 1. |
 | `TransmitBufferSize(bytes)` | `EthernetLink::MaxFrameSize` | The size of the frame buffers. From the 60-byte minimum frame to `EthernetLink::MaxFrameSize`. |
@@ -343,6 +353,10 @@ inline ResultStatus UdpRoundTrip() {
 | `Dhcp()` | off | The hooks of the DHCP client (see [DHCP Client](#dhcp-client)): a socket that the client marks may send from 0.0.0.0 and receive with no address. It needs `Udp()`, and `DhcpClient` needs it. Without it the interface has none of that code. |
 | `DhcpServer()` | off | The hooks of a DHCP server: a socket that the server marks takes a datagram from 0.0.0.0 to the limited broadcast on its port, and the server sends a frame to a MAC address that it gives, with no ARP. It needs `Udp()`. Without it the interface has none of that code. |
 | `IcmpErrorInterval(milliseconds)` | 100 | The least time between two ICMP Port Unreachable messages. |
+| `Tcp(connections, sendBytes, receiveBytes)` | off | The TCP connections, and the size of the send and receive ring of each one: 1 to 32 connections, 536 to 65535 bytes per ring. It needs `Random<&fn>()` and a transmit buffer of at least 590 bytes. See [TCP Connections](#tcp-connections) |
+| `TcpMinimumRetransmitMs(milliseconds)` | 1000 | The smallest retransmission timeout, from 200 to 60000 ms. Used only with `Tcp()` |
+| `TcpMaximumSegmentLifetimeMs(milliseconds)` | 30000 | The maximum segment lifetime, at least 1 ms. TIME-WAIT lasts 2 MSL. Used only with `Tcp()` |
+| `TcpGiveUpMs(milliseconds)` | 100000 | The time without progress after which a connection gives up, at least 1000 ms. Used only with `Tcp()` |
 
 ```cpp
 #include <Adapter/Utilities/NetworkTypes.h>
@@ -377,9 +391,10 @@ inline ResultStatus RunStack(EthernetLink& link) {
 
 ### Methods
 
-- `Poll()` takes every frame that waits on the link, handles it in place, and then runs the ARP timers.
+- `Poll()` takes every frame that waits on the link, handles it in place, runs the ARP timers, and then, with `Tcp()`, runs the timers and the output of each open connection.
 - `SetAddress(address, netmask, gateway)` sets the address and announces it with a gratuitous ARP. It returns `invalidParameter` for an address that is zero or the limited broadcast, a netmask that is not a run of ones, and a gateway outside the subnet. A gateway of 0.0.0.0 means none. The ARP cache is kept. When the link is down the call returns `notReady`, and the address is kept.
 - `ClearAddress()` removes the address, empties the ARP cache and drops the waiting packets. It sends nothing.
+- With `Tcp()`, `SetAddress()` to another address and `ClearAddress()` fail every open connection with `networkDroppedConnection`, and send nothing for them. A `SetAddress()` with the address that is set already fails no connection. See [TCP Connections](#tcp-connections).
 - `HasAddress()`, `GetAddress()`, `GetNetmask()` and `GetGateway()` read the configuration.
 - `GetStatistics()` returns the counters of `InterfaceStatistics`.
 
@@ -402,11 +417,11 @@ A broadcast destination, the limited broadcast or the directed broadcast of the 
 - **ARP sender MAC.** The sender MAC of an ARP packet is not required to equal the Ethernet source MAC, because proxy ARP and bridges may differ. RFC 826 does not require it, so the reply goes to the sender MAC of the packet.
 - **IPv4 (RFC 791, RFC 1122 section 3.2.1.3).** A datagram is accepted for our address, for the limited broadcast and for the directed broadcast of our subnet. A fragment is dropped and counted, whether it is the first one or a later one.
 - **Source (RFC 1122 section 3.2.1.3).** A datagram whose source is the limited broadcast, the directed broadcast of our subnet, 0.0.0.0, multicast (224.0.0.0/4), class E (240.0.0.0/4) or loopback (127.0.0.0/8) is dropped before any protocol sees it, and counted in `framesBadSource`. So a spoofed broadcast source cannot draw a reply from the whole subnet. 0.0.0.0 is refused, with one exception. RFC 1122 permits it only as a source during initialization, when a host learns its own address (section 3.2.1.3 (a)), and a client without an address sends its DHCPDISCOVER and DHCPREQUEST that way (RFC 2131 section 4.1). So with `DhcpServer()`, a UDP datagram from 0.0.0.0 to the limited broadcast is taken, but only by the socket that the server marked, on its port. Any other datagram from 0.0.0.0 is counted in `framesBadSource`, and so is one whose port has no marked socket.
-- **ICMP (RFC 792, RFC 1122 section 3.2.2.6).** An Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our address to the source MAC address of the request's frame. An Echo Request to a broadcast address is not answered, as RFC 1122 section 3.2.2.6 allows, and neither is one from a broadcast or multicast source MAC. An Echo Reply that reaches the host is counted as ignored. Any other ICMP type is counted as ignored.
+- **ICMP (RFC 792, RFC 1122 section 3.2.2.6).** An Echo Request gets an Echo Reply with the same identifier, sequence number and data, sent from our address to the source MAC address of the request's frame. An Echo Request to a broadcast address is not answered, as RFC 1122 section 3.2.2.6 allows, and neither is one from a broadcast or multicast source MAC. An Echo Reply that reaches the host is counted as ignored. With `Tcp()`, a Destination Unreachable that quotes a segment of one of our connections acts on that connection (see [TCP Connections](#tcp-connections)), and is not counted; any other Destination Unreachable, and any other ICMP type, is counted as ignored.
 - **Replies.** A reply is sent at once, with no ARP and no pending slot, so a flood of echo requests from hosts that are not in the cache cannot fill the table where the application's sends wait. The reply adds no cache entry either: RFC 826 defines the cache from ARP packets, and the stack learns from ARP packets only. Many embedded stacks answer to the frame's source MAC in the same way. A reply to a request whose MAC is not known is therefore sent to that MAC without a lookup, and the pending table never sees it.
 - **UDP (RFC 768, RFC 1122 section 4.1.3.4).** With `Udp()`, a datagram whose checksum does not verify is dropped and counted in `datagramsBadChecksum`. A checksum of zero means none was computed, and the datagram is accepted. A datagram goes to the socket bound to its destination port. When no socket holds the port, a Port Unreachable is sent, as described in the UDP Sockets section. When the socket's receive queue has no room, the datagram is dropped and counted in `datagramsDroppedQueueFull`.
 - **Multicast without a socket (RFC 1112 section 6.4).** A multicast datagram for a port with no socket is dropped and counted in `multicastNotJoined`, and no Port Unreachable is sent for it.
-- **Other protocols.** TCP and every other protocol are counted as unsupported and not answered. UDP without `Udp()` is counted the same way.
+- **TCP (RFC 9293).** With `Tcp()`, a TCP segment goes to its connection, or draws a reset when no connection has its ports. A segment to a broadcast or multicast address, or in such a frame, gets no answer. Without `Tcp()`, a TCP segment is counted in `framesUnsupported`, as are UDP without `Udp()` and every other protocol, and none of them is answered. See [TCP Connections](#tcp-connections).
 
 A frame or packet that fails its codec is counted by its cause: a bad checksum, an unsupported variant, or any other malformed input. It is then dropped.
 
@@ -421,6 +436,8 @@ A frame or packet that fails its codec is counted by its cause: a bad checksum, 
 ### Statistics
 
 With `Statistics()`, the interface counts 16 events in an `InterfaceStatistics`: `framesReceived`, `framesNotForUs`, `framesMalformed`, `framesBadChecksum`, `framesFragment`, `framesUnsupported`, `framesBadSource`, `arpRequestsSent`, `arpRepliesSent`, `arpRequestsReceived`, `arpRepliesReceived`, `arpBadSender`, `arpAddressConflicts`, `echoRepliesSent`, `icmpIgnored` and `pendingPacketsDropped`. The gratuitous ARP of `SetAddress()` counts in `arpRequestsSent`.
+
+With `Tcp()`, a TCP segment is counted in the counters of the connections and not in `framesUnsupported`, and a Destination Unreachable that acts on a connection is not counted in `icmpIgnored`. Without `Tcp()`, a TCP segment is counted in `framesUnsupported`. With `Tcp()` and `Statistics()` together, `GetTcpStatistics()` returns the 8 counters of `TcpStatistics`, listed in [TCP Connections](#tcp-connections).
 
 With `Udp()` and `Statistics()` together, `GetUdpStatistics()` returns the 6 counters of `UdpStatistics`: `datagramsReceived`, `datagramsDroppedQueueFull`, `datagramsBadChecksum`, `portUnreachableSent`, `portUnreachableSuppressed` and `multicastNotJoined`. Without either module the function does not exist, and the UDP counters take no RAM.
 
@@ -580,6 +597,362 @@ inline ResultStatus PortExchange(PortExampleInterface& stack) {
 	return port.Close();
 }
 ```
+
+## TCP Connections
+
+`Tcp(connections, sendBytes, receiveBytes)` adds TCP connections to the interface: client connections of RFC 9293, each with its own send ring and receive ring. The application opens a connection with `ConnectTcp()`, moves data with `SendTcp()` and `ReceiveTcp()`, and ends it with `ShutdownTcp()`, `CloseTcp()` or `AbortTcp()`. Nothing waits. `Poll()` drives the connections from the application's loop, and the interface has no thread of its own. Without `Tcp()` the interface has no TCP code and no TCP storage.
+
+The code is in `TcpConnection.h` (one connection), `TcpConnectionTable.h` (the slots and their handles), and `Interface.h` (the calls, and the segments that go in and out).
+
+### What Is There and What Is Not
+
+There is:
+
+- client connections, several at once, each with its own two rings;
+- the states of RFC 9293 section 3.3.2, simultaneous open, and a half close: `ShutdownTcp()` ends the send side, and the connection still receives;
+- retransmission with the RFC 6298 timeout, congestion control of RFC 5681 with the NewReno recovery of RFC 6582, Nagle, delayed acknowledgments, silly window avoidance and zero-window probes;
+- keep-alive (off by default), the connect timeout and the give-up time;
+- the checks of RFC 5961 against blind resets, SYNs and ACKs;
+- the ICMP errors that quote a connection's segment (RFC 1122 section 4.2.3.9, RFC 5927 section 4.1), and the next-hop MTU of RFC 1191.
+
+These are not there yet:
+
+- listening. There is no `Listen()` and no `Accept()`, and no server side. A SYN to a port that no connection holds gets a reset;
+- a TIME-WAIT table. A connection in TIME-WAIT keeps its slot for 2 MSL;
+- out-of-order data. A segment beyond the next byte that is expected is dropped, and the peer sends it again;
+- window scaling, SACK and timestamps. A window is at most 65535 bytes;
+- the `SocketAdapter` contract over the stack. So the HTTP, WebSocket and MQTT code does not run over it yet;
+- IPv6. Urgent data is not sent, and an urgent pointer is ignored.
+
+### Builder Options
+
+| Option | Range | Default | Meaning |
+|--------|-------|---------|---------|
+| `Tcp(connections, sendBytes, receiveBytes)` | connections 1 to 32; each ring 536 to 65535 bytes | `1`, `2048`, `2048` | The connections, and the send and receive ring of each one |
+| `Random<&fn>()` | `uint32 (*)()` | none | The random words of the sequence numbers and the ports. Required with `Tcp()`. See [Random Source](#random-source) |
+| `TcpMinimumRetransmitMs(milliseconds)` | 200 to 60000 | `1000` | The smallest retransmission timeout (RFC 6298 section 2.4) |
+| `TcpMaximumSegmentLifetimeMs(milliseconds)` | at least 1 | `30000` | The maximum segment lifetime. TIME-WAIT lasts 2 MSL, which is 60 seconds by default |
+| `TcpGiveUpMs(milliseconds)` | at least 1000 | `100000` | The time without progress after which a connection gives up (RFC 1122 section 4.2.3.5) |
+
+`Tcp()` needs `Random<&fn>()` and a transmit buffer of at least 590 bytes: 54 bytes of Ethernet, IPv4 and TCP headers, and the 536 bytes that every host must take (RFC 9293 section 3.7.1). Without the random function, or with a smaller buffer, the build fails. The three timing options are accepted without `Tcp()`, and then they have no effect.
+
+A ring holds at most 65535 bytes, the largest window that the 16-bit field of the header carries.
+
+### Memory
+
+The memory of a connection is its two rings and its state. Measured with `sizeof` of the slot, for the defaults, with the ARM GCC 15.2.1 compiler (`arm-none-eabi-g++ -std=c++23 -mthumb -mcpu=cortex-m4 -Os`), a slot is 4380 bytes. Of that, 2048 bytes are the send ring, 2048 bytes the receive ring, and 284 bytes the connection's state with the headers of the rings and the key of the slot. The table adds 24 bytes once, for the secret and the port counter. So the connections add `connections * (sendBytes + receiveBytes + 284) + 24` bytes to the RAM of the interface. A slot of 536 and 4096 bytes measures 4916 bytes, which is the same 284 bytes of overhead.
+
+### Random Source
+
+`Random<&fn>()` takes a function that returns 32 random bits. The interface draws a 16-byte secret from four calls of it, and keeps the secret for its life. The secret keys two SipHash-2-4 hashes (`Utilities/Crypto/SipHash`):
+
+- the initial sequence number of a connection, by RFC 6528 section 3: the interface clock in 4 microsecond ticks, that is 250 ticks per millisecond, plus the hash of the local address, the local port, the remote address and the remote port;
+- the local port of an active open that asks for port 0, by RFC 6056 section 3.3.3 algorithm 3, in 49152 to 65535: the hash of the local address and the remote end, with a counter that the interface keeps.
+
+The four calls come at the first `ConnectTcp()` that passes the checks of the address, the route and the free slot. Not at construction, since a generator may not run yet when the interface is built. A `ConnectTcp()` that is refused before that draws nothing.
+
+A weak source makes the connections guessable. The stack trusts the function. A sequence number that an attacker can predict passes the checks of RFC 5961, since those checks test the number against the window, and a predicted number is in it. A chip with a hardware random number generator should pass that generator. A chip without one may seed a generator from noisy sources, such as ADC readings, its unique ID and a cycle counter at start-up. Such a seed is weaker than a hardware generator, and the sequence numbers and ports of the connections are then only as hard to predict as the seed.
+
+### Functions
+
+All of these exist only with `Tcp()`. Each one that changes a connection runs the connection's timers and sends its output at once, without waiting for `Poll()`.
+
+| Function | Returns | Meaning |
+|----------|---------|---------|
+| `Result<TcpSocket> ConnectTcp(Endpoint to, const TcpSocketSettings& settings = {})` | the handle, or a refusal | Starts an active open (RFC 9293 section 3.10.1). It returns at once. The SYN goes out in the call, or waits for the ARP reply of the next hop. The refusals are checked in this order: `invalidParameter` for a port of 0, a connect timeout of 0, a destination that is zero, broadcast, multicast, loopback or class E, or our own address; `notReady` without an address; `networkIsUnreachable` for a destination off the subnet with no gateway; `addressAlreadyInUse` for a given port that a connection holds with the same remote end; `busy` with no free slot or no free ephemeral port; `messageTooLong` when the link or the transmit buffer is too small for a 64-byte segment |
+| `Result<uint32> SendTcp(TcpSocket, std::span<const uint8>)` | the bytes the ring took | Queues data in the send ring, and sends what the window allows. The ring takes what fits, so a count below the size of the data is normal. `busy` when the ring is full and takes nothing; `connectionClosed` after `ShutdownTcp()` and in the closed state; the stored error after a failure; `notExist` for a stale handle |
+| `Result<uint32> ReceiveTcp(TcpSocket, std::span<uint8>)` | the bytes taken | Takes the bytes of the receive ring. `timeout` when no bytes have come yet; `connectionClosed` after the peer's FIN, once the ring is empty; the stored error after a failure, once the ring is empty; `notExist` for a stale handle. The bytes come first, also after an error |
+| `ResultStatus ShutdownTcp(TcpSocket)` | `ok` | Ends the send side. The FIN follows the queued data and goes out at once. After it, `SendTcp()` gives `connectionClosed`, and `ReceiveTcp()` still takes bytes. In SYN-SENT the connection is deleted at once. Also the stored error, `connectionClosed` in the closed state, and `notExist` |
+| `ResultStatus CloseTcp(TcpSocket)` | `ok`, or `notExist` | The application lets go of the handle, and the handle is stale at once. Queued data still goes out, then the FIN. If received bytes are unread, the connection closes at once and a RST goes to the peer. The slot is free when the connection has closed |
+| `ResultStatus AbortTcp(TcpSocket)` | `ok`, or `notExist` | Ends the connection at once. A RST goes to the peer when the state has a connection to tear down, and the slot is free at once. The RST goes out like any segment: with no ARP entry for the next hop it waits for the reply, and it is lost when the link or the pending table refuses it |
+| `Result<TcpStatus> StatusOf(TcpSocket) const` | the status, or `notExist` | Reads the state, the error, the bytes that `ReceiveTcp()` takes now, and the room that `SendTcp()` has now |
+| `TcpStatistics GetTcpStatistics() const` | the counters | Exists with `Tcp()` and `Statistics()`. See [Statistics](#tcp-statistics) |
+
+`TcpSocketSettings` is the last argument of `ConnectTcp()`. Each field has a default, so `{}` is a valid argument:
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `noDelay` | `false` | Turns off the Nagle algorithm (RFC 1122 section 4.2.3.4) |
+| `connectTimeoutMs` | `180000` | The time the handshake may last before the connection fails with `connectionTimedOut`. A value of 0 is refused by `ConnectTcp()` with `invalidParameter`. RFC 1122 section 4.2.3.5 asks for at least three minutes for a SYN |
+| `keepAliveMs` | `0` | The idle time before the first keep-alive probe (RFC 1122 section 4.2.3.6). 0 turns keep-alive off. Later probes follow every 10 seconds, and when none is answered for the give-up time, the connection fails with `connectionTimedOut` |
+| `localPort` | `0` | The local port that the caller asks for. 0 lets the interface choose one, in the ephemeral range (RFC 6056 section 3.3.3). A port that a connection holds with the same remote end gives `addressAlreadyInUse` |
+
+`TcpStatus` is what `StatusOf()` returns:
+
+| Field | Meaning |
+|-------|---------|
+| `state` | The `TcpState` of the connection |
+| `error` | `ok`, or the status that failed the connection. The connection keeps its slot until `CloseTcp()` |
+| `readable` | The bytes that `ReceiveTcp()` takes now |
+| `writable` | The bytes that `SendTcp()` accepts now. 0 after a failure, after `ShutdownTcp()`, and in the closed state |
+| `peerClosed` | `true` once the peer's FIN has been taken |
+| `peer` | The remote endpoint |
+| `localPort` | The local port, the one the interface chose or the caller gave |
+
+`TcpState` has these values, in the order of RFC 9293 figure 5:
+
+| Value | Meaning |
+|-------|---------|
+| `closed` | No connection. A free slot is closed, and so is a connection that has ended |
+| `synSent` | The SYN is sent, and no answer has come |
+| `synReceived` | A SYN has come in a simultaneous open, and our SYN is sent |
+| `established` | The handshake is done, and data can go both ways |
+| `finWait1` | Our FIN is sent, and it is not yet acknowledged |
+| `finWait2` | Our FIN is acknowledged, and the peer's FIN has not come |
+| `closeWait` | The peer's FIN has come, and our side is still open |
+| `closing` | Both FINs are sent, and our FIN is not yet acknowledged |
+| `lastAck` | The peer's FIN has come, and our FIN is sent and not yet acknowledged |
+| `timeWait` | The connection is closed on our side and waits 2 MSL (RFC 9293 section 3.6.1). It keeps its slot until then |
+
+### How a Connection Lives
+
+`ConnectTcp()` returns at once. The application sees the connection open when `StatusOf()` gives `established`, which happens in a `Poll()` after the SYN-ACK has come. A loop calls `Poll()`, then reads the status, and so the handshake takes as many passes as the link needs.
+
+Data goes out in `SendTcp()`, which takes what the send ring has room for. When the ring is full it returns `busy`, and the application tries again after the next `Poll()` has moved the data out. Data comes in through `Poll()`. `ReceiveTcp()` returns `timeout` until bytes are in the ring. When the peer has sent its FIN and the ring is empty, it returns `connectionClosed`.
+
+The three ways to end the connection differ in what the peer sees:
+
+- `ShutdownTcp()` sends the FIN after the queued data, and the application may still read until the peer's FIN comes. Use it for a half close.
+- `CloseTcp()` lets go of the handle. The queued data goes out, then the FIN. If there are unread bytes, the connection does not wait: it closes at once and sends a RST.
+- `AbortTcp()` sends a RST at once and frees the slot at once. It is for a connection that must end now.
+
+After `CloseTcp()` or `AbortTcp()`, every call on the handle gives `notExist`. A connection that failed keeps its slot and its error until `CloseTcp()` is called on it, so a failed connection cannot be taken over by a new one while the application still holds it.
+
+### What Ends a Connection
+
+| What happens | Status that the application sees |
+|--------------|----------------------------------|
+| No answer to the SYN, or no completed handshake, within `connectTimeoutMs` | `connectionTimedOut`, or the soft error stored before it (see below) |
+| No progress for `TcpGiveUpMs()` (RFC 1122 section 4.2.3.5), or no answer to the keep-alive probes for that long | `connectionTimedOut`, or the stored soft error. A connection that the application had closed sends a RST when it gives up |
+| A RST from the peer | `connectionReset`. The exceptions: a RST with an ACK in SYN-SENT, and a RST in SYN-RECEIVED, give `connectionRefused`. A RST in CLOSING, LAST-ACK or TIME-WAIT closes the connection with no error when the send ring is empty, and with `connectionReset` when text is still in it |
+| An ICMP Destination Unreachable with code 2 or 3 that quotes a segment, while the connection is in SYN-SENT | `connectionRefused` at once |
+| The same ICMP codes in any other state, and ICMP codes 0, 1 and 5 (network, host and source route unreachable) | A soft error: `connectionRefused`, or `networkIsUnreachable`. It is reported only when the connection then gives up, and it is forgotten when new data is acknowledged |
+| `SetAddress()` to another address, or `ClearAddress()` | `networkDroppedConnection`. Nothing is sent for the connection |
+| `AbortTcp()` or `CloseTcp()` by the application | No error. The handle is stale |
+
+An ICMP error acts on a connection only when the segment it quotes is one of the connection's, from our address to its remote end, and its sequence number is in flight, between SND.UNA and the highest number sent (RFC 5927 section 4.1). Any other ICMP error is counted in `icmpIgnored`.
+
+An ICMP Destination Unreachable with code 4 (fragmentation needed) does not end a connection. It lowers the segment size to the next-hop MTU less 40 bytes, and the data is sent again in smaller segments. A next-hop MTU of 0 (a router with no next-hop MTU, RFC 1191 section 5) or below 68 is ignored. A value below 576 is taken as 576, which is the 536-byte segment that every host must take plus 40.
+
+### Poll
+
+`Poll()` takes every waiting frame. Then it runs the ARP timers, and after them the timers and the output of each open connection. The output of a connection sends every segment that it is due, and stops at the first segment that the link refuses. That segment is asked for again in the next pass. A refused reset is the exception: it is sent once, and it is lost when the link refuses it.
+
+Poll as often as the loop allows. The timers have a resolution of 1 millisecond. When `Poll()` runs late, each timer is handled once at that call. A late call retransmits once and doubles the timeout once, and it ends the give-up time or TIME-WAIT when their time has passed. It does not catch up on the missed periods. Frames that wait on the link are taken only by `Poll()`, and a frame the link drops is sent again by the peer.
+
+### Limits
+
+- With `Tcp(1)`, the active closer keeps the only slot in TIME-WAIT for 2 MSL, 60 seconds by default. `ConnectTcp()` returns `busy` until then. Use `Tcp(2)` or more when a connection closes and another one follows at once.
+- An incoming SYN gets a reset, since there is no listener. So only `ConnectTcp()` opens a connection.
+- Every datagram carries DF, since the stack does not fragment (see [IPv4](#ipv4)). A path with an MTU below 576 bytes, or a router that sends no next-hop MTU, makes the segments too large for it, so the connection ends at the give-up time. The stack does not shorten its segments below 536 bytes.
+- A segment that arrives out of order is dropped, and the peer sends it again. A lossy path slows the transfer for that reason.
+- The MSS option that we send is the smaller of the link's MTU less 40 and the receive ring. We send segments of at most the smaller of the MTU less 40 and the transmit buffer less 54, and never more than the peer's MSS option. Without that option the peer's size is 536 bytes. A link or buffer that is too small for 64-byte segments makes `ConnectTcp()` refuse with `messageTooLong`.
+
+### Example
+
+The example is a client. It connects to a peer at 192.168.1.2, port 7, and sends four bytes. It reads the reply until the peer's FIN, and then closes the handle. It has no blocking call: `RunExchange()` calls `Poll()`, and then `StepExchange()`, until the exchange is done or has failed. `StepExchange()` makes the changes that the state allows, and it returns at once. Each status that a call returns is handled, and a failure at any step is returned to the caller.
+
+```cpp
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/Interface.h>
+#include <Protocols/Network/TcpIp/InterfaceBuilder.h>
+#include <Protocols/Network/TcpIp/TcpSocket.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// The application's clock and random function. The random function must not repeat its sequence after a reset.
+uint32 ApplicationNowMs();
+uint32 ApplicationRandom();
+
+
+inline constexpr auto BuildTcpInterface() {
+	return TcpIp::InterfaceBuilder().Clock<&ApplicationNowMs>().Random<&ApplicationRandom>().Tcp(1U);
+}
+
+
+using TcpInterface = TcpIp::Interface<&BuildTcpInterface>;
+
+
+// The steps of the exchange. Each one is taken by a call that does not wait.
+enum class ExchangeStep : uint8 {
+	connecting,
+	sending,
+	receiving,
+	done
+};
+
+
+// One exchange with the peer: the request goes out, and the reply is read up to the peer's FIN.
+struct TcpExchange {
+	TcpIp::TcpSocket socket;
+	ExchangeStep step = ExchangeStep::connecting;
+	std::size_t sent = 0U;
+	std::size_t received = 0U;
+	std::array<uint8, 256U> reply{};
+};
+
+
+inline constexpr std::array<uint8, 4U> exchangeRequest = { 0x50U, 0x49U, 0x4EU, 0x47U };
+
+
+// Sets the address of the interface, and opens the connection to 192.168.1.2, port 7. The SYN goes out in this call, or waits for the reply of
+// the next hop.
+inline ResultStatus StartExchange(TcpInterface& stack, TcpExchange& exchange) {
+	ResultStatus addressed = stack.SetAddress(Ipv4Address(192, 168, 1, 10), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+	if (addressed != ResultStatus::ok) {
+		return addressed;
+	}
+
+	TcpIp::TcpSocketSettings settings;
+	settings.connectTimeoutMs = 10000U;
+	Result<TcpIp::TcpSocket> opened = stack.ConnectTcp(Endpoint{ Ipv4Address(192, 168, 1, 2), 7U }, settings);
+	if (opened.IsErr()) {
+		return opened.Error();
+	}
+
+	exchange.socket = opened.Value();
+	return ResultStatus::ok;
+}
+
+
+// One step of the exchange, called after each Poll(). It makes the change that the state allows, and it returns at once. A failed connection
+// returns its error, and its handle is closed here.
+inline ResultStatus StepExchange(TcpInterface& stack, TcpExchange& exchange) {
+	Result<TcpIp::TcpStatus> status = stack.StatusOf(exchange.socket);
+	if (status.IsErr()) {
+		return status.Error();
+	}
+
+	if (status.Value().error != ResultStatus::ok) {
+		static_cast<void>(stack.CloseTcp(exchange.socket));
+		return status.Value().error;
+	}
+
+	// The handshake is over once the state has left SYN-SENT and SYN-RECEIVED. The peer's data and FIN may have come in the same Poll(), so
+	// the state can already be CLOSE-WAIT here.
+	if (exchange.step == ExchangeStep::connecting) {
+		if (status.Value().state == TcpIp::TcpState::synSent || status.Value().state == TcpIp::TcpState::synReceived) {
+			return ResultStatus::ok;
+		}
+
+		exchange.step = ExchangeStep::sending;
+	}
+
+	if (exchange.step == ExchangeStep::sending) {
+		std::span<const uint8> rest(exchangeRequest.data() + exchange.sent, exchangeRequest.size() - exchange.sent);
+		Result<uint32> accepted = stack.SendTcp(exchange.socket, rest);
+		if (accepted.IsErr()) {
+			if (accepted.Error() == ResultStatus::busy) {
+				return ResultStatus::ok;
+			}
+
+			return accepted.Error();
+		}
+
+		exchange.sent += accepted.Value();
+		if (exchange.sent == exchangeRequest.size()) {
+			exchange.step = ExchangeStep::receiving;
+		}
+
+		return ResultStatus::ok;
+	}
+
+	if (exchange.step == ExchangeStep::receiving) {
+		if (exchange.received == exchange.reply.size()) {
+			static_cast<void>(stack.AbortTcp(exchange.socket));
+			return ResultStatus::messageTooLong;
+		}
+
+		std::span<uint8> room(exchange.reply.data() + exchange.received, exchange.reply.size() - exchange.received);
+		Result<uint32> taken = stack.ReceiveTcp(exchange.socket, room);
+		if (taken.IsOk()) {
+			exchange.received += taken.Value();
+			return ResultStatus::ok;
+		}
+
+		if (taken.Error() == ResultStatus::timeout) {
+			return ResultStatus::ok;
+		}
+
+		if (taken.Error() != ResultStatus::connectionClosed) {
+			return taken.Error();
+		}
+
+		// The peer's FIN came after its last byte, so the reply is complete. The handle is closed, and the FIN follows.
+		ResultStatus closed = stack.CloseTcp(exchange.socket);
+		if (closed != ResultStatus::ok) {
+			return closed;
+		}
+
+		exchange.step = ExchangeStep::done;
+	}
+
+	return ResultStatus::ok;
+}
+
+
+// The application's loop: one Poll() of the interface, then one step of the exchange, until the exchange is done or has failed. The loop waits
+// for nothing itself, so the application may run other work between the calls.
+inline ResultStatus RunExchange(TcpInterface& stack) {
+	TcpExchange exchange;
+	ResultStatus started = StartExchange(stack, exchange);
+	if (started != ResultStatus::ok) {
+		return started;
+	}
+
+	while (exchange.step != ExchangeStep::done) {
+		stack.Poll();
+		ResultStatus stepped = StepExchange(stack, exchange);
+		if (stepped != ResultStatus::ok) {
+			return stepped;
+		}
+	}
+
+	return ResultStatus::ok;
+}
+```
+
+### TCP Statistics
+
+With `Tcp()` and `Statistics()`, `GetTcpStatistics()` returns the 8 counters of `TcpStatistics`. Each counts a segment or an event once:
+
+| Counter | Counts |
+|---------|--------|
+| `connectionsOpened` | Each `ConnectTcp()` that opens a connection |
+| `connectionsFailed` | Each connection whose error goes from `ok` to a status, once, wherever it happens |
+| `segmentsSent` | Each segment that a connection's output gives to the link and the link accepts. A reset of that output is included |
+| `segmentsReceived` | Each segment that decodes, with a good checksum |
+| `segmentsRetransmitted` | Each segment of `segmentsSent` that the connection marks as a retransmission |
+| `segmentsDroppedBadChecksum` | Each segment whose checksum does not verify |
+| `resetsSent` | Each RST that the stack sends, whatever its cause: an answer to a segment with no connection, the RST of `AbortTcp()`, or the RST of a connection's output |
+| `resetsReceived` | Each RST that decodes, whether or not it is accepted |
+
+A reset that answers a segment with no connection, or that comes from `AbortTcp()`, is counted in `resetsSent` only.
+
+### RFCs
+
+The sections are the ones that the code cites in its comments. They were checked against the code, and not against the RFC texts.
+
+| RFC | Sections | Used for |
+|-----|----------|----------|
+| RFC 9293 | 3.1, 3.3.1, 3.3.2, 3.4, 3.4.2, 3.5.2, 3.6, 3.6.1, 3.7.1, 3.7.4, 3.8.6.1, 3.8.6.2.1, 3.8.6.2.2, 3.8.6.3, 3.9.1, 3.10.1 to 3.10.5, 3.10.7 (with 3.10.7.1, 3.10.7.3 and 3.10.7.4) | The segment, the variables, the states, the sequence numbers, the close and the reset, the MSS, Nagle, the windows and the delayed ACK, the calls and the arrival of a segment |
+| RFC 5961 | 3, 4, 5, 7 | The checks against blind resets, SYNs and ACKs, and the challenge ACK limit |
+| RFC 6298 | 2.1, 2.2, 2.4, 2.5, 3, 5.3, 5.5, 5.7 | The retransmission timeout, its minimum and maximum, and Karn's rule |
+| RFC 5681 | 2, 3.1, 3.2, 4.1, 4.2 | The congestion window, the initial window, fast retransmit, and the restart after idle |
+| RFC 6582 | 3.2 | The NewReno fast recovery |
+| RFC 6528 | 3 | The initial sequence number |
+| RFC 6056 | 3.3.3 (algorithm 3) | The ephemeral port |
+| RFC 6335 | 6 | The ephemeral range, 49152 to 65535 |
+| RFC 1122 | 3.2.2, 4.2.2.13, 4.2.3.4, 4.2.3.5, 4.2.3.6, 4.2.3.9 | The ICMP rules, the reset of unread bytes, Nagle, the give-up time, keep-alive, and the soft errors |
+| RFC 1191 | 5, 6.4 | A router with no next-hop MTU, and the lowering of the segment size |
+| RFC 5927 | 4.1 | The check of the quoted sequence number of an ICMP error |
+| RFC 2525 | 2.17 | The reset of a close with unread data |
+| RFC 792 | (codes) | The Destination Unreachable codes |
 
 ## DNS Client
 
@@ -852,12 +1225,12 @@ inline void ServingStep(ApplicationInterface& networkInterface, ApplicationServe
 
 ## Status Values
 
-The codecs use the existing `ResultStatus` values. No value was added.
+The codecs and the TCP calls use the existing `ResultStatus` values. No value was added. The statuses of the TCP calls are listed with their functions in [TCP Connections](#tcp-connections).
 
 | Case | Status |
 |------|--------|
-| A packet or frame shorter than its fixed header, or a field that contradicts the rest of the packet: an IPv4 header length below 5 words or past the data, a total length below the header or past the data, a UDP length below 8 or past the payload, a short ARP packet | `invalidData` |
-| A checksum that does not verify: an IPv4 header, an ICMP message, a UDP datagram with a non-zero checksum | `checksumMismatch` |
+| A packet or frame shorter than its fixed header, or a field that contradicts the rest of the packet: an IPv4 header length below 5 words or past the data, a total length below the header or past the data, a UDP length below 8 or past the payload, a TCP data offset below 5 words or past the segment, a TCP option whose length is malformed, a short ARP packet | `invalidData` |
+| A checksum that does not verify: an IPv4 header, an ICMP message, a UDP datagram with a non-zero checksum, a TCP segment (a TCP segment with a bad checksum is counted in `segmentsDroppedBadChecksum`) | `checksumMismatch` |
 | A variant the codecs do not handle: an ARP hardware or protocol type, length or operation other than the Ethernet/IPv4 request and reply; an IPv4 version other than 4; an EtherType below 0x0600, which is an 802.3 length field, on decode and on encode; IPv4 options on encode | `notSupported` |
 | An encode into a buffer too short for the packet | `bufferOverflow` |
 | An encode of a value out of range: an IPv4 fragment offset above 0x1FFF, an IPv4 or UDP total above 65535 | `outOfRange` |
@@ -980,11 +1353,28 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `TestDhcpServer` | The pool's host-address checks and the start refusals, the OFFER padded to 300 bytes with its options, the destination of each answer, the SELECTING ACK and the refusals, the INIT-REBOOT rules, the decline and release, INFORM, the echo of the client identifier, the binding keys, and the messages that are ignored |
 | `TestDhcpServerLeases` | The choice of an address, the 30-second offer hold, the renewal and its expiry, the infinite lease, a lease across the wrap of the clock, sixty days of renewals, a restart with and without authority, the counters, and the server without `Statistics()` |
 | `TestDhcpClientWithServer` | The DHCP client and this server on the two ends of a simulated wire: the lease, the renewal at T1 and the release, a restart without authority that loses the lease at expiry, and a restart with authority that renews it |
-| `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, a transmit buffer outside its range, `Udp(0)`, `MulticastGroups(0)`, `OpenUdp` without `Udp()`, a `DnsClient` on an interface without `Udp()`, `Dhcp()` without `Udp()`, `DhcpServer()` without `Udp()`, and a `DhcpClient` on an interface without `Dhcp()` |
+| `BuilderErrors` | The compile-time refusals of the builder: no clock, zero cache or pending entries, a transmit buffer outside its range, `Udp(0)`, `MulticastGroups(0)`, `OpenUdp` without `Udp()`, a `DnsClient` on an interface without `Udp()`, `Dhcp()` without `Udp()`, `DhcpServer()` without `Udp()`, a `DhcpClient` on an interface without `Dhcp()`, and `Tcp()` with no connection, a connection count above 32, a ring outside 536 to 65535 bytes, a transmit buffer below 590 bytes, or no `Random<&fn>()`, and the limits of the three TCP timing options |
 | `TestInterfaceSource` | Each forbidden source class (limited and directed broadcast, 0.0.0.0, multicast, class E, loopback) dropped and counted, and a unicast source still answered |
 | `TestInterfaceReplies` | An echo from a host outside the cache answered at once to its MAC, with no ARP and no pending slot, and the replies not displacing the queued sends |
 | `TestInterfaceArpSender` | Each ARP sender drop (group and broadcast MAC, the bad source classes, an address conflict, a probe) with no reply, no learning and one counter, and a valid request still answered and learned |
 | `TestHeaderEncoders` | The `EncodeHeader()` of Ethernet, IPv4, ICMP and UDP against the captured and hand-written vectors, byte-exact, and their refusals that write nothing |
 | `TestFaultLink` | Each fault of `FaultLink` fires alone at the rate of 1000 and is counted, in both directions: loss, duplicate, one flipped bit behind the header, the reorder that follows the next frame or the next poll, and the same seed giving the same faults |
+| `TestTcpSequence` | The comparisons of sequence numbers modulo 2^32: `Before`, `AtOrBefore` and `Later` across the wrap, and equal numbers not before each other |
+| `TestTcpRetransmitTimer` | The RFC 6298 timeout: the first sample, a second one worked by hand, the floor and the ceiling, the doubling of the back-off, a sample that ends it, a sample of zero, and `Reset` |
+| `TestTcpCongestion` | The RFC 5681 initial windows, slow start and avoidance, the time-out and its threshold, three duplicates that do not cover `recover`, the NewReno recovery with partial and full acknowledgments, a time-out inside a recovery, and the idle restart, with the sequence numbers wrapping |
+| `TestTcpSegment` | A SYN with the MSS option and a data segment with an odd length, byte-exact with their checksums worked in the test, the refusals of the size, the data offset and the checksum, the options by kind and length, and `ResetFor` |
+| `TestTcpConnectionHandshake` | The SYN with its MSS option, the SYN,ACK and its ACK, the refused and dropped resets, the simultaneous open, the SYN sent again at 1, 2 and 4 seconds, the connect timeout, and data queued before the handshake |
+| `TestTcpConnectionClose` | The close along each path of the state diagram, the half close, the RST of a released socket with unread or late data, the FIN-WAIT-2 limit, and a whole transfer and close with the sequence numbers past 2^32 |
+| `TestTcpConnectionTransfer` | A transfer with the sequence numbers past 2^31 and 2^32 on both sides |
+| `TestTcpConnectionTimers` | TIME-WAIT, the give-up time, the zero-window probe, keep-alive, and the FIN-WAIT-2 limit of a released socket |
+| `TestTcpConnectionProtection` | The RFC 5961 checks: a RST outside the window, inside it but not exact, and exact; a SYN in a synchronized state; the ACK range; the limit of ten challenge ACKs in five seconds; and the floor of 64 for the peer's MSS option |
+| `TestTcpConnectionPair` | Two connections against each other: a simultaneous open, and 200 KB each way through 2048-byte rings with loss, delay and duplicates in four mixes over eight seeds. The data is identical, both ends close, each fault fires, and the simulated time stays below its bound |
+| `TestTcpConnectionTable` | The claim and release of the slots, the generation that wraps past 65535 without 0, the lookup by remote end and local port, the free rule with a reset waiting, the local port of RFC 6056 algorithm 3, the initial sequence number of RFC 6528 section 3, the quoted sequence number of ICMP, and the settings of `Tcp()` |
+| `TestInterfaceTcpClient` | The life of an active connection with its frames compared byte for byte, the gratuitous ARP and the ARP request, the RST for a closed port, no reset to a broadcast or group address, UDP that sends while TCP waits for the same next hop, and a table without `Tcp()` that counts the segment as unsupported |
+| `TestInterfaceTcpRefusals` | The refusals of `ConnectTcp()` in their order: the parameters, our own address, the route, a given port in use, and a full table |
+| `TestInterfaceTcpSlots` | Four connections at once to one remote end with consecutive ports and `busy` for the fifth, a slot used again with its stale handle, a failed connection that keeps its error until `CloseTcp()`, `CloseTcp()` in each state, `AbortTcp()`, ARP that answers late or never, and an address change |
+| `TestInterfaceTcpWire` | The link refuses a frame in the middle of a burst, and a FIN and a RST: a refused segment is sent again by the next poll, and a refused reset is not sent again |
+| `TestInterfaceTcpPair` | A simultaneous open between two interfaces with given local ports, 20 KB each way through 2048-byte rings, and the close from each side |
+| `TestInterfaceTcpIcmp` | The ICMP errors that quote TCP: each code 0 to 5 of Destination Unreachable, the soft errors, the refusal of an opening connection by codes 2 and 3, the next-hop MTU of code 4 at 0, 67, 68, 575, 576, 1400 and 9000, the quotes out of flight, a quote of UDP, a quote cut short at every length, a quote of another remote end, port or source, and the interface without `Tcp()` |
 | `TestTapInterop` | Over a Linux TAP device named by `VHAL_TAP`: the kernel's ping answered three times, a UDP datagram each way up to 1472 bytes echoed byte for byte, and a closed UDP port refused with `ECONNREFUSED`. Without `VHAL_TAP` it is skipped |
 | `size` | The interface's text and RAM on a Cortex-M4 and a Cortex-M0+, without and with Statistics(), as its cost over a baseline with the same fake link |
