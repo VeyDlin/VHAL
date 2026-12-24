@@ -9,7 +9,7 @@ Portable HTTP/1.0 and HTTP/1.1 client, and a Server-Sent Events (SSE) parser. Bo
 
 Headers: `#include <Protocols/Network/Http/HttpClient.h>` and `#include <Protocols/Network/Http/ServerSentEvents.h>`
 
-`https://` is TLS through the socket port: the client sets `SocketAdapter::Protocol::Tls` and passes `Options::caCertificate`. The socket must be up before `Send()`; see [SocketAdapter](../../../../Periphery/Adapter/SocketAdapter.md).
+`https://` is TLS through the socket port: the client sets `SocketAdapter::Protocol::Tls` and passes `Options::caCertificate`. The socket must be up before `Send()`; see [SocketAdapter](../../../../Periphery/Adapter/SocketAdapter.md). Over the TCP/IP stack of VHAL the socket is a [SocketPort](../TcpIp/SocketPorts.md#socketport), with an example of the client.
 
 ## Scope
 

@@ -10,6 +10,8 @@ Header: `#include <Adapter/SocketAdapter.h>`
 
 The class is not a template, for the same reason as `WiFiAdapter`: an external module with its own TCP/IP stack implements the same interface.
 
+The TCP/IP stack of VHAL is such a module. Its `SocketPort` is the adapter of one client connection, built over the stack's runner (see [SocketPorts](../../Common/Protocols/Network/TcpIp/SocketPorts.md)). The ports of this page are the ESP32 port below, and the PC port `SocketAdapterHost`, which the tests use.
+
 ## Enums
 
 | Enum | Values | Description |

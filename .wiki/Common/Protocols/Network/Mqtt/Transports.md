@@ -63,7 +63,7 @@ The listener frees a slot. The broker calls `Close()` on each connection it is d
 
 ## SocketTransport
 
-`Mqtt::SocketTransport<Adapter>` is a `Transport` over a `SocketAdapter`. The template argument defaults to `SocketAdapter`. The class holds a reference to the adapter and no other state. It does not own the adapter, so the adapter must outlive the transport.
+`Mqtt::SocketTransport<Adapter>` is a `Transport` over a `SocketAdapter`. The template argument defaults to `SocketAdapter`. The class holds a reference to the adapter and no other state. It does not own the adapter, so the adapter must outlive the transport. Over the TCP/IP stack of VHAL the adapter is a [SocketPort](../TcpIp/SocketPorts.md#socketport), and a broker's listener is a [SocketListenerPort](../TcpIp/SocketPorts.md#socketlistenerport).
 
 The application sets the adapter's `Parameters` before `Open()`. This class does not read or change them:
 
