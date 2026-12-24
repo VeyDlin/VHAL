@@ -660,7 +660,10 @@ std::vector<NamedScript> Scripts() {
 }
 
 
-// The fault mixes of the property: no fault, a lost frame in seven, one in three, and a corrupted frame in five.
+// The fault mixes of the property: no fault, a lost frame in seven, one in three, and a corrupted frame in five. The mixes of FaultLink with
+// reordering and duplicates are not run here: this file's link has no delayed delivery, so a frame that a reordering link holds back would come out
+// at a later poll in the deadline run than in the every-millisecond run, and the frames could not be compared as they are. Those mixes stay with
+// TestInterfaceTcpFaults, which checks the bytes and not the times.
 std::array<Mix, 4> Mixes() {
 	return { Mix{ 0U, 0U }, Mix{ 7U, 0U }, Mix{ 3U, 0U }, Mix{ 0U, 5U } };
 }
