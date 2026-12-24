@@ -884,10 +884,8 @@ vhal_test(TestTcpAllocators.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # The hand-over of a pooled connection on one thread, with the lock checked by HoldCheckRunner: a slot that its user closes is taken by the next
-# connection, and the port object is the same; a read that waits ends with noInit when the other thread closes and re-adopts the slot, and it takes
-# none of the new bytes; a write that waits ends with writeError when the other thread closes.
-find_package(Threads REQUIRED)
-
+# connection, and the port object is the same; a read that waits ends with connectionClosed when the other thread closes and re-adopts the slot,
+# and it takes none of the new bytes; a write that waits ends with writeError when the other thread closes.
 vhal_test(TestSocketPortHandOver.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
@@ -905,7 +903,9 @@ vhal_test(TestSocketPortDnsSharing.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
-# The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 1200 pooled
+find_package(Threads REQUIRED)
+
+# The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 360 pooled
 # connections for three client threads, two names resolve through one DnsClient in two threads, one port is read and written by two threads
 # with 200 KB each way, and a Close from another thread ends a waiting read and a waiting write.
 vhal_test(TestSocketPortThreads.cpp

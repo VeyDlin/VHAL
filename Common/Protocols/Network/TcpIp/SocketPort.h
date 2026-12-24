@@ -242,7 +242,7 @@ public:
 		uint32 sent = 0U;
 		while (sent < size) {
 			TcpIp::TcpSocket socket = transfer.socket;
-			Result<uint32> accepted = runner.Call([this, socket, buffer, sent, size](StackType& stack) -> Result<uint32> {
+			Result<uint32> accepted = runner.Call([socket, buffer, sent, size](StackType& stack) -> Result<uint32> {
 				return stack.SendTcp(socket, std::span<const uint8>(buffer + sent, size - sent));
 			});
 			if (accepted.IsOk() && accepted.Value() > 0U) {
@@ -256,7 +256,7 @@ public:
 
 			// A call with no room polls once before it can say timeout, also when the deadline has passed (a zero budget is one poll). A closed
 			// connection ends the wait, and the next send says writeError.
-			bool room = runner.Wait(RemainingMs(start, transfer.limitMs), [this, socket](StackType& stack) -> bool {
+			bool room = runner.Wait(RemainingMs(start, transfer.limitMs), [socket](StackType& stack) -> bool {
 				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().writable > 0U;
 			});
@@ -282,7 +282,7 @@ public:
 		uint32 start = NowMs();
 		for (;;) {
 			TcpIp::TcpSocket socket = transfer.socket;
-			Result<uint32> received = runner.Call([this, socket, buffer, size](StackType& stack) -> Result<uint32> {
+			Result<uint32> received = runner.Call([socket, buffer, size](StackType& stack) -> Result<uint32> {
 				return stack.ReceiveTcp(socket, std::span<uint8>(buffer, size));
 			});
 			if (received.IsOk()) {
@@ -298,7 +298,7 @@ public:
 			}
 
 			// A zero budget is one poll and one question, so a read that has nothing still takes what has come.
-			bool ready = runner.Wait(RemainingMs(start, transfer.limitMs), [this, socket](StackType& stack) -> bool {
+			bool ready = runner.Wait(RemainingMs(start, transfer.limitMs), [socket](StackType& stack) -> bool {
 				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().readable > 0U || status.Value().peerClosed;
 			});
@@ -479,7 +479,7 @@ private:
 		}
 
 		TcpIp::TcpSocket socket = opened.Value();
-		bool settled = runner.Wait(RemainingMs(start, parameters.connectTimeoutMs), [this, socket](StackType& stack) -> bool {
+		bool settled = runner.Wait(RemainingMs(start, parameters.connectTimeoutMs), [socket](StackType& stack) -> bool {
 			Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
 			// The handshake is over when the state is neither SYN-SENT nor SYN-RECEIVED: a simultaneous open is still in SYN-RECEIVED.
 			return status.IsErr() || status.Value().error != ResultStatus::ok || (status.Value().state != TcpIp::TcpState::synSent && status.Value().state != TcpIp::TcpState::synReceived);

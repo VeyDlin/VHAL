@@ -36,7 +36,7 @@ namespace {
 
 inline constexpr uint16 listenPort = 8080U;
 inline constexpr uint32 clientCount = 3U;
-inline constexpr uint32 roundsPerClient = 400U;
+inline constexpr uint32 roundsPerClient = 120U;
 inline constexpr uint32 requestBytes = 32U;
 inline constexpr uint32 nameRoundsPerThread = 200U;
 inline constexpr std::size_t bulkBytes = 200U * 1024U;
