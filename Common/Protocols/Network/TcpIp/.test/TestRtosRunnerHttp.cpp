@@ -6,7 +6,6 @@
 #include <Protocols/Network/Http/HttpServer.h>
 #include <Protocols/Network/TcpIp/RtosRunner.h>
 #include <Protocols/Network/TcpIp/SocketPort.h>
-#include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Heap.h>
 #include <Utilities/Memory/IAllocator.h>
 #include <Utilities/Result/ResultStatus.h>

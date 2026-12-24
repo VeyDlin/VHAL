@@ -2,7 +2,6 @@
 #include <Protocols/Network/TcpIp/RtosRunner.h>
 #include <Protocols/Network/TcpIp/SocketListenerPort.h>
 #include <Protocols/Network/TcpIp/SocketPort.h>
-#include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
