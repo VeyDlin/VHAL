@@ -133,6 +133,44 @@ void ExpectText(SocketAdapter& port, std::string_view text) {
 }
 
 
+// A slot that is used again gives a connection that starts with the default I/O timeout, not with the one of the connection before it. The
+// pool has one slot, so the second accept takes the same slot.
+void TestReusedSlotStartsWithDefaultIoTimeout() {
+	WithPair([](ServerStack& server, ClientStack& client, ServerRunner& serverRunner, ClientRunner& clientRunner) {
+		static_cast<void>(server);
+		static_cast<void>(client);
+		Listener listener(serverRunner);
+		VHAL_CHECK_EQ(listener.SetParameters(ListenParameters(thirdPort, 2U)), ResultStatus::ok);
+		listener.SetAcceptTimeout(1000U);
+
+		ClientPort first(clientRunner);
+		VHAL_CHECK_EQ(ConnectClient(first, thirdPort), ResultStatus::ok);
+		Result<SocketAdapter *> accepted = listener.Accept();
+		VHAL_CHECK(accepted.IsOk());
+		if (accepted.IsErr()) {
+			return;
+		}
+
+		accepted.Value()->SetIoTimeout(0U);
+		VHAL_CHECK_EQ(accepted.Value()->Close(), ResultStatus::ok);
+		VHAL_CHECK_EQ(first.Close(), ResultStatus::ok);
+
+		ClientPort second(clientRunner);
+		VHAL_CHECK_EQ(ConnectClient(second, thirdPort), ResultStatus::ok);
+		Result<SocketAdapter *> reused = listener.Accept();
+		VHAL_CHECK(reused.IsOk());
+		if (reused.IsOk()) {
+			VHAL_CHECK(reused.Value() == accepted.Value());
+			VHAL_CHECK_EQ(reused.Value()->GetIoTimeout(), SocketAdapter::DefaultIoTimeoutMs);
+			VHAL_CHECK_EQ(reused.Value()->Close(), ResultStatus::ok);
+		}
+
+		VHAL_CHECK_EQ(second.Close(), ResultStatus::ok);
+		listener.Deinitialization();
+	});
+}
+
+
 // With no connection pending, Accept gives timeout at once with a limit of 0, and after its limit with a longer one.
 void TestAcceptWithNothingPendingTimesOut() {
 	WithPair([](ServerStack& server, ClientStack& client, ServerRunner& serverRunner, ClientRunner& clientRunner) {
@@ -571,6 +609,7 @@ int main() {
 	TestListenerReportsItsPort();
 	TestConnectAcceptReadWriteAndClose();
 	TestAcceptedPortRefusesOpenAndSlotIsReused();
+	TestReusedSlotStartsWithDefaultIoTimeout();
 	TestPoolFullGivesBusyAndTakesNothing();
 	TestListenerCloseKeepsAcceptedConnections();
 	TestListenerCloseResetsUnacceptedConnection();

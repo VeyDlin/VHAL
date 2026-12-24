@@ -15,6 +15,9 @@ class SocketAdapter : public IAdapter {
 public:
 	enum class Protocol { Tcp, Udp, Tls };
 
+	// The I/O timeout of a new connection, in milliseconds. A pooled connection that a listener hands out again starts with it as well.
+	static constexpr uint32 DefaultIoTimeoutMs = 10000U;
+
 	struct Parameters {
 		Protocol protocol = Protocol::Tcp;
 		// Protocol::Tls only. PEM text of the CA certificate that signs the server; it must stay valid until Open()
@@ -28,7 +31,7 @@ public:
 
 protected:
 	Parameters parameters;
-	uint32 ioTimeout = 10000;
+	uint32 ioTimeout = DefaultIoTimeoutMs;
 
 
 public:
@@ -56,6 +59,12 @@ public:
 	// Parameters::connectTimeoutMs instead.
 	virtual void SetIoTimeout(uint32 val) {
 		ioTimeout = val;
+	}
+
+
+	// The I/O limit that SetIoTimeout() last set, in milliseconds. A new connection has DefaultIoTimeoutMs.
+	uint32 GetIoTimeout() const {
+		return ioTimeout;
 	}
 
 
