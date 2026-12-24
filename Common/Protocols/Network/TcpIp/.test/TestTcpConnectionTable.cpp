@@ -50,8 +50,19 @@ static uint32 TestNow() {
 }
 
 
-using Table = TcpConnectionTable<4U, 64U, 64U, &TestRandom>;
-using OneSlotTable = TcpConnectionTable<1U, 64U, 64U, &TestRandom>;
+// A table with 64-byte rings whose Claim takes the local port and the remote end, as the tests of the slots write it: the handle, or an invalid
+// one when the table is full. The rings of the claim are the table's own, so the sizes are the table's.
+template <std::size_t Slots>
+struct SizedTable : public TcpConnectionTable<Slots, 64U, 64U, &TestRandom> {
+	TcpSocket Claim(uint16 localPort, Endpoint remote) {
+		Result<TcpSocket> claimed = TcpConnectionTable<Slots, 64U, 64U, &TestRandom>::Claim(localPort, remote, 64U, 64U);
+		return claimed.IsOk() ? claimed.Value() : TcpSocket{};
+	}
+};
+
+
+using Table = SizedTable<4U>;
+using OneSlotTable = SizedTable<1U>;
 
 
 // The local address of the tests is 10.200.0.2. The remote ends are 10.200.0.1 and 10.200.0.3, both on port 5001.
@@ -441,7 +452,12 @@ static void BuilderAcceptsItsOwnLimits() {
 
 
 // The table of an interface with TcpListeners(): the slots of a listener keep their owner and their place in the order of AcceptTcp.
-using ListenerTable = TcpConnectionTable<4U, 64U, 64U, &TestRandom, 0U, true>;
+// The listener's table with the same 64-byte rings: ClaimForListener takes the listener's owner and the peer's MAC address, and the table's sizes.
+struct ListenerTable : public TcpConnectionTable<4U, 64U, 64U, &TestRandom, 0U, true> {
+	std::size_t ClaimForListener(uint16 localPort, Endpoint remote, uint8 listener, uint16 listenerGeneration, const MacAddress& peerMac) {
+		return TcpConnectionTable<4U, 64U, 64U, &TestRandom, 0U, true>::ClaimForListener(localPort, remote, listener, listenerGeneration, peerMac, 64U, 64U);
+	}
+};
 
 
 // Claims a slot for the listener and passive-opens it from a SYN of remote, as the interface does. The initial sequence number is 1000. The

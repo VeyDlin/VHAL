@@ -25,6 +25,12 @@
 // SipHash-2-4 (Utilities/Crypto/SipHash/SipHash.h) under one secret of 16 bytes. The secret is drawn from RandomFn at the first call that needs
 // it, and not before. The two inputs differ in length and in their first byte, 01 for the ISN and 02 for the port, so no two of them are equal.
 // Addresses and ports are written in network byte order.
+//
+// With TcpBuffersFromAllocator the table holds no rings. A claimed slot takes two pinned blocks from the allocator that SetAllocator gives, one for
+// its send ring and one for its receive ring, and a block is asked with alignment 1, since the rings hold bytes. The blocks go back to the allocator
+// in ReturnFreeBlocks, which the interface calls in each call in which a slot can become free. A slot that gives its blocks back has its rings bound
+// to empty spans, so that no pointer of the slot reaches a block that is no longer its own. The destructor of the table gives back the blocks that
+// are still held, so an interface that is destroyed returns them.
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/AddressCodec.h>
 #include <Protocols/Network/TcpIp/TcpConnection.h>
@@ -34,6 +40,7 @@
 #include <Utilities/Crypto/SipHash/SipHash.h>
 #include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Memory/IPinnedAllocator.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -72,24 +79,87 @@ struct NoTcpListenerOwnership {
 };
 
 
+// The rings of a slot that the table holds: the memory of the two spans of the connection.
+template <std::size_t SendBytes, std::size_t ReceiveBytes>
+struct InlineRings {
+	std::array<uint8, SendBytes> sendMemory{};
+	std::array<uint8, ReceiveBytes> receiveMemory{};
+};
+
+
+// The rings of a slot when an allocator gives them: the slot holds none, so an interface built that way has no ring memory of its own.
+struct NoInlineRings {
+};
+
+
+// The pinned blocks of the slots when an allocator gives the rings: the two blocks of each slot, and the allocator that gave them. The holder gives
+// back the blocks that it still holds when it is destroyed. The interface's table holds it, so that the destruction of the interface returns them.
+template <std::size_t Connections>
+class TcpPinnedBlocks {
+public:
+	// The two blocks of one slot. A slot without blocks holds nullptr in both.
+	struct Pair {
+		void* sendBlock = nullptr;
+		void* receiveBlock = nullptr;
+	};
+
+
+	Memory::IPinnedAllocator* allocator = nullptr;
+	std::array<Pair, Connections> pairs{};
+
+
+	TcpPinnedBlocks() = default;
+	TcpPinnedBlocks(const TcpPinnedBlocks&) = delete;
+	TcpPinnedBlocks& operator=(const TcpPinnedBlocks&) = delete;
+
+
+	// Gives back every block still held. The allocator outlives the table, and ReleasePinned ignores nullptr.
+	~TcpPinnedBlocks() {
+		if (allocator == nullptr) {
+			return;
+		}
+
+		for (Pair& pair : pairs) {
+			allocator->ReleasePinned(pair.sendBlock);
+			allocator->ReleasePinned(pair.receiveBlock);
+			pair = Pair{};
+		}
+	}
+};
+
+
+// The pinned blocks of a table without TcpBuffersFromAllocator: none, and no destructor, so such an interface has no code for them.
+struct NoTcpPinnedBlocks {
+};
+
+
 // The table of an interface built with Tcp(connections, sendBytes, receiveBytes). Connections is at most 255, since a handle keeps the index of
-// its slot in a byte. SendBytes and ReceiveBytes are the sizes of the rings of each slot. RandomFn is the builder's Random<Fn>().
-// OutOfOrderRanges is the count of the builder's TcpOutOfOrder, 0 when that option is not chosen. WithListeners is true when the builder has
-// TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp. TimeWaitEntries is the count of the
-// builder's TcpTimeWait, 0 when that is off: then no entry exists, and a slot in TIME-WAIT waits for its own time, as it did before the table.
-template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), std::size_t OutOfOrderRanges = 0U, bool WithListeners = false, std::size_t TimeWaitEntries = 0U>
+// its slot in a byte. SendBytes and ReceiveBytes are the sizes of the rings of each slot, and they are the table's own memory unless FromAllocator
+// is set: then the rings are the sizes that each claim asks for, and the blocks come from the allocator that SetAllocator gives. RandomFn is the
+// builder's Random<Fn>(). OutOfOrderRanges is the count of the builder's TcpOutOfOrder, 0 when that option is not chosen. WithListeners is true
+// when the builder has TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp. TimeWaitEntries is the
+// count of the builder's TcpTimeWait, 0 when that is off: then no entry exists, and a slot in TIME-WAIT waits for its own time, as it did before
+// the table.
+template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), std::size_t OutOfOrderRanges = 0U, bool WithListeners = false, std::size_t TimeWaitEntries = 0U, bool FromAllocator = false>
 class TcpConnectionTable {
 	static_assert(Connections >= 1U && Connections <= 255U, "TcpIp: a TCP connection table has 1 to 255 slots, since a handle keeps the index in a byte");
 
 	// The types of the TIME-WAIT table, which exists only with TimeWaitEntries.
 	using TimeWaitType = std::conditional_t<(TimeWaitEntries > 0U), TcpTimeWaitTable<TimeWaitEntries>, NoTcpTimeWaitTable>;
 
+	// The rings of a slot, and the blocks of the table: each exists only in the form that its option chooses.
+	using RingsType = std::conditional_t<FromAllocator, NoInlineRings, InlineRings<SendBytes, ReceiveBytes>>;
+	using PinnedType = std::conditional_t<FromAllocator, TcpPinnedBlocks<Connections>, NoTcpPinnedBlocks>;
+
+	// The alignment that a block is asked with. The rings hold bytes, so a block needs no alignment but that of a byte: 1 is a power of two, and every
+	// allocator takes it. The alignment of a pointer would serve as well, and is not needed.
+	static constexpr std::size_t blockAlignment = 1U;
+
 public:
 	// One connection with the memory of its rings, and its key and handle state.
 	struct Slot {
 		BasicTcpConnection<OutOfOrderRanges> connection;
-		std::array<uint8, SendBytes> sendMemory{};
-		std::array<uint8, ReceiveBytes> receiveMemory{};
+		[[no_unique_address]] RingsType rings{};
 		Endpoint remote;
 		uint16 localPort = 0U;
 		uint16 generation = 0U;
@@ -113,6 +183,9 @@ public:
 	// The four-tuples of the connections that have ended and still answer their peer (TcpTimeWaitTable.h). Empty without TcpTimeWait().
 	[[no_unique_address]] TimeWaitType timeWait{};
 
+	// The allocator and the blocks of the slots. Empty without TcpBuffersFromAllocator.
+	[[no_unique_address]] PinnedType pinned{};
+
 
 private:
 	// The 16-byte secret of the hashes, and whether it has been drawn yet.
@@ -135,13 +208,18 @@ private:
 
 
 public:
-	// Claims the first free slot for a connection with the given local port and remote end, and attaches its rings. The returned handle is
-	// valid until Release. It is invalid when every slot is busy, and then the interface answers busy.
-	TcpSocket Claim(uint16 localPort, Endpoint remote) {
+	// Claims the first free slot for a connection with the given local port and remote end, and attaches its rings: the table's own memory, or two
+	// pinned blocks of sendBytes and receiveBytes bytes (the table's sizes without an allocator, where the arguments are not read). The returned handle
+	// is valid until Release. busy when every slot is busy, and outOfMemory when the allocator gives no block: then no slot is taken, and no block is kept.
+	Result<TcpSocket> Claim(uint16 localPort, Endpoint remote, uint32 sendBytes, uint32 receiveBytes) {
 		for (std::size_t index = 0U; index < Connections; index++) {
 			if (IsFree(index)) {
+				ResultStatus attached = AttachRings(index, sendBytes, receiveBytes);
+				if (attached != ResultStatus::ok) {
+					return attached;
+				}
+
 				Slot& slot = slots[index];
-				slot.connection.Attach(slot.sendMemory, slot.receiveMemory);
 				slot.localPort = localPort;
 				slot.remote = remote;
 				slot.handleHeld = true;
@@ -157,17 +235,21 @@ public:
 			}
 		}
 
-		return TcpSocket{};
+		return ResultStatus::busy;
 	}
 
 
 	// Claims the first free slot for a connection that a listener's SYN opened: the rings are attached and the slot is owned by the listener, with
-	// no handle, so the application sees it only through AcceptTcp. Returns the index of the slot, or noConnection when every slot is busy.
-	std::size_t ClaimForListener(uint16 localPort, Endpoint remote, uint8 listener, uint16 listenerGeneration, const MacAddress& peerMac) {
+	// no handle, so the application sees it only through AcceptTcp. Returns the index of the slot, or noConnection when every slot is busy or the
+	// allocator gives no block for it (a SYN is then dropped, so the peer tries again).
+	std::size_t ClaimForListener(uint16 localPort, Endpoint remote, uint8 listener, uint16 listenerGeneration, const MacAddress& peerMac, uint32 sendBytes, uint32 receiveBytes) {
 		for (std::size_t index = 0U; index < Connections; index++) {
 			if (IsFree(index)) {
+				if (AttachRings(index, sendBytes, receiveBytes) != ResultStatus::ok) {
+					return noConnection;
+				}
+
 				Slot& slot = slots[index];
-				slot.connection.Attach(slot.sendMemory, slot.receiveMemory);
 				slot.localPort = localPort;
 				slot.remote = remote;
 				slot.generation = NextGeneration(slot.generation);
@@ -177,6 +259,43 @@ public:
 		}
 
 		return noConnection;
+	}
+
+
+	// Sets the allocator that gives the rings. The interface calls it only when HoldsMemory is false, so no block is given back to a different
+	// allocator than the one that gave it.
+	void SetAllocator(Memory::IPinnedAllocator& given) requires (FromAllocator) {
+		pinned.allocator = &given;
+	}
+
+
+	// True when an allocator is set, which the interface needs before a connection or a listener.
+	bool HasAllocator() const requires (FromAllocator) {
+		return pinned.allocator != nullptr;
+	}
+
+
+	// True when a slot holds a block of the allocator: a connection or a SYN that was claimed and not yet given back.
+	bool HoldsMemory() const requires (FromAllocator) {
+		for (std::size_t index = 0U; index < Connections; index++) {
+			if (Holds(index)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// Gives back the blocks of every slot that is free and still holds them. The interface calls it in each call in which a slot can become free: in
+	// Poll (the timers and the arrivals of every slot), in CloseTcp and AbortTcp (which release a handle), in CloseTcpListener and in an address change.
+	// A slot whose handle is held is not free, so its blocks stay until the handle goes, and the bytes of a failed connection stay readable meanwhile.
+	void ReturnFreeBlocks() requires (FromAllocator) {
+		for (std::size_t index = 0U; index < Connections; index++) {
+			if (IsFree(index) && Holds(index)) {
+				ReturnBlocks(index);
+			}
+		}
 	}
 
 
@@ -414,6 +533,63 @@ public:
 
 
 private:
+	// Attaches the rings of a slot that is being claimed: the table's own memory, or two blocks from the allocator. A slot that is not claimed is not
+	// touched. Without an allocator the sizes are not read, since the rings have the table's sizes.
+	ResultStatus AttachRings(std::size_t index, uint32 sendBytes, uint32 receiveBytes) {
+		if constexpr (FromAllocator) {
+			return AttachPinned(index, sendBytes, receiveBytes);
+		} else {
+			static_cast<void>(sendBytes);
+			static_cast<void>(receiveBytes);
+			Slot& slot = slots[index];
+			slot.connection.Attach(slot.rings.sendMemory, slot.rings.receiveMemory);
+			return ResultStatus::ok;
+		}
+	}
+
+
+	// Takes two blocks for the rings of a slot: the send block first, then the receive block. When the allocator gives no receive block the send block
+	// goes back at once, so a refusal holds nothing. Without an allocator the refusal is outOfMemory as well: the interface reports notReady first.
+	ResultStatus AttachPinned(std::size_t index, uint32 sendBytes, uint32 receiveBytes) requires (FromAllocator) {
+		if (pinned.allocator == nullptr) {
+			return ResultStatus::outOfMemory;
+		}
+
+		void* sendBlock = pinned.allocator->AllocatePinned(sendBytes, blockAlignment);
+		if (sendBlock == nullptr) {
+			return ResultStatus::outOfMemory;
+		}
+
+		void* receiveBlock = pinned.allocator->AllocatePinned(receiveBytes, blockAlignment);
+		if (receiveBlock == nullptr) {
+			pinned.allocator->ReleasePinned(sendBlock);
+			return ResultStatus::outOfMemory;
+		}
+
+		pinned.pairs[index] = typename TcpPinnedBlocks<Connections>::Pair{ sendBlock, receiveBlock };
+		Slot& slot = slots[index];
+		slot.connection.Attach(std::span<uint8>(static_cast<uint8*>(sendBlock), sendBytes), std::span<uint8>(static_cast<uint8*>(receiveBlock), receiveBytes));
+		return ResultStatus::ok;
+	}
+
+
+	// True when a slot holds one of its blocks.
+	bool Holds(std::size_t index) const requires (FromAllocator) {
+		return pinned.pairs[index].sendBlock != nullptr || pinned.pairs[index].receiveBlock != nullptr;
+	}
+
+
+	// Gives the two blocks of a free slot back, and rebinds its rings to empty spans. Attach clears the rings first, so no element is read after the
+	// block is gone, and the rings hold no pointer into a block afterwards.
+	void ReturnBlocks(std::size_t index) requires (FromAllocator) {
+		typename TcpPinnedBlocks<Connections>::Pair& pair = pinned.pairs[index];
+		pinned.allocator->ReleasePinned(pair.sendBlock);
+		pinned.allocator->ReleasePinned(pair.receiveBlock);
+		pair = typename TcpPinnedBlocks<Connections>::Pair{};
+		slots[index].connection.Attach(std::span<uint8>(), std::span<uint8>());
+	}
+
+
 	// Draws the secret, four random words, the first at the lowest bytes. It is drawn once, at the first connection.
 	void DrawSecret() {
 		if (secretDrawn) {
