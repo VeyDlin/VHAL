@@ -20,7 +20,7 @@
 //
 // The local port of an active open follows RFC 6056 section 3.3.3, algorithm 3: the candidate is 49152 plus (next + offset) mod 16384, where
 // next counts one up for each candidate, and the offset is the keyed hash of the local address, the remote address and the remote port. A
-// candidate is skipped when a slot with the same remote end holds it. The initial sequence number follows RFC 6528 section 3: the 4 microsecond
+// candidate is skipped when a slot or a TIME-WAIT entry with the same remote end holds it. The initial sequence number follows RFC 6528 section 3: the 4 microsecond
 // timer, which is 250 ticks per millisecond, plus the keyed hash of the local address, the remote end and the local port. Both hashes are
 // SipHash-2-4 (Utilities/Crypto/SipHash/SipHash.h) under one secret of 16 bytes. The secret is drawn from RandomFn at the first call that needs
 // it, and not before. The two inputs differ in length and in their first byte, 01 for the ISN and 02 for the port, so no two of them are equal.
@@ -30,6 +30,7 @@
 #include <Protocols/Network/TcpIp/TcpConnection.h>
 #include <Protocols/Network/TcpIp/TcpSequence.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
+#include <Protocols/Network/TcpIp/TcpTimeWaitTable.h>
 #include <Utilities/Crypto/SipHash/SipHash.h>
 #include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/DataTypes.h>
@@ -74,10 +75,14 @@ struct NoTcpListenerOwnership {
 // The table of an interface built with Tcp(connections, sendBytes, receiveBytes). Connections is at most 255, since a handle keeps the index of
 // its slot in a byte. SendBytes and ReceiveBytes are the sizes of the rings of each slot. RandomFn is the builder's Random<Fn>().
 // OutOfOrderRanges is the count of the builder's TcpOutOfOrder, 0 when that option is not chosen. WithListeners is true when the builder has
-// TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp.
-template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), std::size_t OutOfOrderRanges = 0U, bool WithListeners = false>
+// TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp. TimeWaitEntries is the count of the
+// builder's TcpTimeWait, 0 when that is off: then no entry exists, and a slot in TIME-WAIT waits for its own time, as it did before the table.
+template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), std::size_t OutOfOrderRanges = 0U, bool WithListeners = false, std::size_t TimeWaitEntries = 0U>
 class TcpConnectionTable {
 	static_assert(Connections >= 1U && Connections <= 255U, "TcpIp: a TCP connection table has 1 to 255 slots, since a handle keeps the index in a byte");
+
+	// The types of the TIME-WAIT table, which exists only with TimeWaitEntries.
+	using TimeWaitType = std::conditional_t<(TimeWaitEntries > 0U), TcpTimeWaitTable<TimeWaitEntries>, NoTcpTimeWaitTable>;
 
 public:
 	// One connection with the memory of its rings, and its key and handle state.
@@ -99,10 +104,14 @@ public:
 	static constexpr uint16 ephemeralFirst = 49152U;
 	static constexpr uint32 ephemeralCount = 16384U;
 
-	// The search of a local port skips at most one port per connection, so a free port is always found (see SearchEphemeralPort).
-	static_assert(Connections < ephemeralCount, "TcpIp: the connections take fewer ephemeral ports than there are");
+	// The search of a local port skips at most one port per connection and per TIME-WAIT entry, so a free port is always found (see
+	// SearchEphemeralPort).
+	static_assert(Connections + TimeWaitEntries < ephemeralCount, "TcpIp: the connections and the TIME-WAIT entries take fewer ephemeral ports than there are");
 
 	std::array<Slot, Connections> slots{};
+
+	// The four-tuples of the connections that have ended and still answer their peer (TcpTimeWaitTable.h). Empty without TcpTimeWait().
+	[[no_unique_address]] TimeWaitType timeWait{};
 
 
 private:
@@ -266,6 +275,12 @@ public:
 			}
 		}
 
+		if constexpr (TimeWaitEntries > 0U) {
+			if (timeWait.PortUsed(port)) {
+				return true;
+			}
+		}
+
 		return false;
 	}
 
@@ -344,7 +359,14 @@ public:
 
 
 	// True when a busy slot holds the port with the remote end. A port that a busy slot holds with another remote end is free for this one.
+	// A TIME-WAIT entry with the same four-tuple holds it too, so the port is in use for that remote end.
 	bool PortInUse(uint16 port, Endpoint remote) const {
+		if constexpr (TimeWaitEntries > 0U) {
+			if (timeWait.KeyUsed(remote, port)) {
+				return true;
+			}
+		}
+
 		return FindConnection(remote, port) != noConnection;
 	}
 
