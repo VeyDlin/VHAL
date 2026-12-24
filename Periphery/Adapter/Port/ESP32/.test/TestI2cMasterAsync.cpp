@@ -419,8 +419,9 @@ void TestDeinitializationWaitsForTheTransfer() {
 	JoinThread(deinit, __LINE__);
 	I2C_TRUE(state->status == ResultStatus::ok);
 	I2C_TRUE(state->completesAtReturn == 1);
-	I2C_TRUE(CallLogHas("vTaskDelete"));
+	// The worker says that it has ended before it deletes itself, so the call log is read after its thread.
 	JoinThread(worker, __LINE__);
+	I2C_TRUE(CallLogHas("vTaskDelete"));
 }
 
 
@@ -450,8 +451,8 @@ void TestDeinitializationGivesUpAfterTheLimit() {
 	I2cStubHoldTransfers(false);
 	I2C_WAIT(completeCount == 1);
 	I2C_TRUE(adapter.Deinitialization() == ResultStatus::ok);
-	I2C_TRUE(CallLogHas("vTaskDelete"));
 	JoinThread(worker, __LINE__);
+	I2C_TRUE(CallLogHas("vTaskDelete"));
 }
 
 
