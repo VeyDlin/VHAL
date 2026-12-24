@@ -36,6 +36,19 @@ static void ParametersAreCheckedFirst() {
 	noTimeout.connectTimeoutMs = 0U;
 	VHAL_CHECK_EQ(StatusOfConnect(host, Endpoint{ addressB, peerPort }, noTimeout), ResultStatus::invalidParameter);
 
+	// The timers take at most 0x7FFFFFFF ms (Ticks::Elapsed needs a poll before the counter wraps): a longer connect timeout or keep-alive is
+	// refused, and the largest one is taken as it is.
+	TcpIp::TcpSocketSettings tooLongTimeout;
+	tooLongTimeout.connectTimeoutMs = 0x80000000U;
+	VHAL_CHECK_EQ(StatusOfConnect(host, Endpoint{ addressB, peerPort }, tooLongTimeout), ResultStatus::invalidParameter);
+	TcpIp::TcpSocketSettings tooLongKeepAlive;
+	tooLongKeepAlive.keepAliveMs = 0x80000000U;
+	VHAL_CHECK_EQ(StatusOfConnect(host, Endpoint{ addressB, peerPort }, tooLongKeepAlive), ResultStatus::invalidParameter);
+	TcpIp::TcpSocketSettings largest;
+	largest.connectTimeoutMs = 0x7FFFFFFFU;
+	largest.keepAliveMs = 0x7FFFFFFFU;
+	VHAL_CHECK_EQ(StatusOfConnect(host, Endpoint{ addressB, peerPort }, largest), ResultStatus::notReady);
+
 	// Without an address of our own: notReady, for a valid destination.
 	VHAL_CHECK_EQ(StatusOfConnect(host, Endpoint{ addressB, peerPort }, settings), ResultStatus::notReady);
 	VHAL_CHECK_EQ(link.SentCount(), 0U);
