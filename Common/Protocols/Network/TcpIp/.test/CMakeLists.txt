@@ -22,6 +22,9 @@ vhal_declared(Test*.cpp
   TestInterfaceDhcpServer.cpp
   TestUdpSocket.cpp
   TestDatagramPort.cpp
+  TestCooperativeRunner.cpp
+  TestSocketPort.cpp
+  TestSocketPortHttp.cpp
   TestDnsMessage.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
@@ -80,6 +83,9 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSocket.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnection.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpConnectionTable.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/StackRunner.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/CooperativeRunner.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SocketPort.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -236,6 +242,31 @@ vhal_test(TestUdpSocket.cpp
 # The DatagramAdapter port over the UDP sockets: the contract between two interfaces, the non-blocking receive, the timeout on the interface's
 # clock, the statuses around SetParameters() and Close(), and the join on an interface without MulticastGroups().
 vhal_test(TestDatagramPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+# The cooperative runner: Call gives the function the stack and returns its result, a zero-timeout Wait polls once and asks once, the
+# wait polls before it asks, it returns the last answer at the timeout, and its deadline holds across the wrap of the clock.
+vhal_test(TestCooperativeRunner.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+# The socket port over the stack, with a scripted peer on the link: the statuses of Open before any packet, a connection to an address and to a
+# name through the DNS client, the refusal, the silent peer and the deadlines (across the wrap of the clock too), Write with a ring smaller than
+# its data, a peer that does not read, a reset, Read's bytes before the FIN and before a reset, and Close with the ring still full.
+vhal_test(TestSocketPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+# HttpClient over the socket port, against the scripted peer: one GET with the request line and the Host header on the wire, the response
+# in three pieces, and the body read by ReadBody.
+vhal_test(TestSocketPortHttp.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"

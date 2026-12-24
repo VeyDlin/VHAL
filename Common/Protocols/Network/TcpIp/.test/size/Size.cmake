@@ -35,6 +35,7 @@ set(tcpipSizeRows
   "ConfigInterfaceUdp|Interface with Udp(4): the core, and the socket calls of open, send, receive and close"
   "ConfigInterfaceUdpStatistics|Interface with Udp(4) and Statistics(): the Udp row, the 16 counters and the 6 UDP counters"
   "ConfigInterfaceTcp|Interface with Tcp(1): the core, and the calls of connect, send, receive and close, with the peer's SYN,ACK and FIN"
+  "ConfigSocketPort|SocketPort over Tcp(1): open, write, read, close"
   "ConfigInterfaceTcpStatistics|Interface with Tcp(1) and Statistics(): the Tcp row, the 16 counters and the 8 TCP counters, three of them read back"
   "ConfigInterfaceTcpOutOfOrder|Interface with Tcp(1) and TcpOutOfOrder(4): the Tcp row, with four ranges of out-of-order text for the connection"
   "ConfigDnsCore|Interface with Udp(2) and a DnsClient without a cache: the client's start, poll, literal and answer"
@@ -87,6 +88,10 @@ set(tcpipLimitText_ConfigInterfaceDhcpServer_cortex-m4 9596)
 set(tcpipLimitRam_ConfigInterfaceDhcpServer_cortex-m4 6148)
 set(tcpipLimitText_ConfigInterfaceDhcpServer_cortex-m0plus 10732)
 set(tcpipLimitRam_ConfigInterfaceDhcpServer_cortex-m0plus 6148)
+set(tcpipLimitText_ConfigSocketPort_cortex-m4 15702)
+set(tcpipLimitRam_ConfigSocketPort_cortex-m4 9188)
+set(tcpipLimitText_ConfigSocketPort_cortex-m0plus 17510)
+set(tcpipLimitRam_ConfigSocketPort_cortex-m0plus 9188)
 
 set(tcpipSizeFailures 0)
 
