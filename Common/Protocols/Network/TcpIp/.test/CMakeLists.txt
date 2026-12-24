@@ -26,6 +26,12 @@ vhal_declared(Test*.cpp
   TestSocketPort.cpp
   TestSocketPortHttp.cpp
   TestSocketListenerPort.cpp
+  TestHttpOverStack.cpp
+  TestHttpOverStackLoss.cpp
+  TestWebSocketOverStack.cpp
+  TestWebSocketOverStackLoss.cpp
+  TestMqttOverStack.cpp
+  TestMqttOverStackLoss.cpp
   TestDnsMessage.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
@@ -281,6 +287,57 @@ vhal_test(TestSocketPortHttp.cpp
 # timeouts, the busy pool, the reuse of a closed slot, the close of the listener with its connections, the backlog of 0, two listeners, and the
 # deinitialization. Each side's wait polls the other stack (PairRunner.h).
 vhal_test(TestSocketListenerPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The HTTP client and server over two of our stacks on a clean wire: a GET, a POST of 20 KB, a chunked answer, keep-alive, two clients at once,
+# and a client that closes in the middle of its body. Each exchange prints its simulated time.
+vhal_test(TestHttpOverStack.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The same suite with 1 % of the frames lost in each direction.
+vhal_test(TestHttpOverStackLoss.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The WebSocket client against the WebSocket route of HttpServer over two of our stacks: the upgrade, text and a 10 KB binary message both ways,
+# a ping, and the close from each side. Each exchange prints its simulated time.
+vhal_test(TestWebSocketOverStack.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The same suite with 1 % of the frames lost in each direction.
+vhal_test(TestWebSocketOverStackLoss.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The MQTT broker and two clients over two of our stacks: a publish both ways at QoS 0, 1 and 2, a keep-alive window, and a disconnect. Each
+# exchange prints its simulated time.
+vhal_test(TestMqttOverStack.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The same suite with 1 % of the frames lost in each direction.
+vhal_test(TestMqttOverStackLoss.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
