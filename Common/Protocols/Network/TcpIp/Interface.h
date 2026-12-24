@@ -496,15 +496,15 @@ public:
 	}
 
 
-	// Opens a TCP connection to to (RFC 9293 section 3.10.1, the active OPEN). The settings give the connect timeout and the local port; a port of 0
+	// Opens a TCP connection to to (RFC 9293 section 3.10.1, the active OPEN). The socket settings give the connect timeout and the local port; a port of 0
 	// lets the interface choose one (RFC 6056). The connection's SYN goes out at once, or waits for the ARP reply of the next hop (RFC 826). The
 	// refusals are checked in this order: invalidParameter for a port of 0, a connect timeout of 0 or above MaximumTcpIntervalMs, a keep-alive above
 	// it, or a destination that is broadcast, multicast, zero, loopback or class E (RFC 1122 section 3.2.1.3); notReady without an address;
 	// invalidParameter for our own address; networkIsUnreachable
 	// for a destination off the subnet when there is no gateway; addressAlreadyInUse for a given port that a connection holds with the same remote
 	// end; busy when every connection is open, or when no ephemeral port is free. A stale handle is refused by every call on it with notExist.
-	Result<TcpSocket> ConnectTcp(Endpoint to, const TcpSocketSettings& settings = {}) requires (tcpEnabled) {
-		if (settings.connectTimeoutMs == 0U || settings.connectTimeoutMs > MaximumTcpIntervalMs || settings.keepAliveMs > MaximumTcpIntervalMs ||
+	Result<TcpSocket> ConnectTcp(Endpoint to, const TcpSocketSettings& socketSettings = {}) requires (tcpEnabled) {
+		if (socketSettings.connectTimeoutMs == 0U || socketSettings.connectTimeoutMs > MaximumTcpIntervalMs || socketSettings.keepAliveMs > MaximumTcpIntervalMs ||
 			to.port == 0U || IsBadSourceAddress(to.address)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -521,7 +521,7 @@ public:
 			return ResultStatus::networkIsUnreachable;
 		}
 
-		if (settings.localPort != 0U && tcp.PortInUse(settings.localPort, to)) {
+		if (socketSettings.localPort != 0U && tcp.PortInUse(socketSettings.localPort, to)) {
 			return ResultStatus::addressAlreadyInUse;
 		}
 
@@ -530,7 +530,7 @@ public:
 		}
 
 		uint32 now = clockFunction();
-		uint16 port = settings.localPort;
+		uint16 port = socketSettings.localPort;
 		if (port == 0U) {
 			bool found = false;
 			port = tcp.ChooseLocalPort(address, to, found);
@@ -558,7 +558,7 @@ public:
 		limits.maximumSegmentLifetimeMs = tcpMaximumSegmentLifetimeMs;
 		limits.giveUpMs = tcpGiveUpMs;
 		limits.maximumSendSegmentBytes = static_cast<uint16>(sending);
-		slot->connection.OpenActive(Endpoint{ address, port }, to, initialSequence, static_cast<uint16>(announced), settings, limits, now);
+		slot->connection.OpenActive(Endpoint{ address, port }, to, initialSequence, static_cast<uint16>(announced), socketSettings, limits, now);
 		CountTcpStatistic(&TcpStatistics::connectionsOpened);
 		RunSlotOutput(handle.index, now);
 		return handle;
