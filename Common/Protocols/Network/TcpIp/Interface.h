@@ -227,6 +227,11 @@ private:
 	static constexpr bool tcpTimeWaitEnabled = tcpEnabled && tcpTimeWaitEntries > 0U;
 	static constexpr bool tcpBuffersFromAllocator = settings.tcpBuffersFromAllocator;
 
+	// The longest sleep of a thread while output waits for a link that is down: the service handler wakes it when the link comes up, and this bounds
+	// the wait when a handler is not set.
+	static constexpr uint32 tcpLinkDownWakeMs = 100U;
+
+
 	// The time of a TIME-WAIT entry, 2 MSL. The builder keeps the MSL at most MaximumTcpIntervalMs / 2, so this fits in 32 bits.
 	static constexpr uint32 tcpTimeWaitLifetimeMs = 2U * tcpMaximumSegmentLifetimeMs;
 
@@ -316,6 +321,34 @@ public:
 	// True when a frame waits on the link. It takes nothing: the link gives the same view until the frame is released, so Poll() takes it.
 	bool HasFrame() {
 		return !link.PeekFrame().empty();
+	}
+
+
+	// The milliseconds from now to the stack's next deadline, for a thread that sleeps between two passes of Poll(): the least of the ARP retries and
+	// the waiting packets (their due times), and, with Tcp(), the deadline of each busy connection (TcpConnection::MillisecondsToDeadline). A segment
+	// that a link that is up refused in the last pass is still due, and it is due in 1 ms, not now, so that a busy link does not make the thread
+	// spin. A segment that waits for an ARP reply counts with its pending packet, and not with the connection. Output that waits for a link that is
+	// down is not due by a clock: the link's service handler wakes the thread when the link comes up. Nothing is due at any time when the result is
+	// Ticks::NoDeadline. The expiry of an ARP cache entry and of a TIME-WAIT entry is not a deadline: each is checked when it is looked up.
+	// Call it after a pass or a call of the application, so that everything due now has been done.
+	uint32 MillisecondsToDeadline() const {
+		uint32 now = clockFunction();
+		uint32 next = Ticks::NoDeadline;
+		for (const PendingPacket& slot : pending) {
+			if (slot.used) {
+				next = Ticks::Sooner(next, Ticks::UntilReached(now, slot.dueMs));
+			}
+		}
+
+		if constexpr (tcpEnabled) {
+			for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
+				if (!tcp.IsFree(index)) {
+					next = Ticks::Sooner(next, TcpDeadlineOf(index, now));
+				}
+			}
+		}
+
+		return next;
 	}
 
 
@@ -1767,6 +1800,52 @@ private:
 	bool HasFreeTcpSlot() const requires (tcpEnabled) {
 		for (std::size_t index = 0U; index < tcpConnectionCount; ++index) {
 			if (tcp.IsFree(index)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// The deadline of one busy connection, from its own deadline. A result of 0 is a segment that the link refused, since the pass before has sent
+	// every segment that was due and the link took it: it is due in 1 ms. A segment that waits for the ARP reply of its next hop, or for a link
+	// that is down, is not due by the connection: only its timers count. A link that is down sends nothing, and it calls the service handler when it
+	// comes up, and the thread also wakes at least every tcpLinkDownWakeMs while such output waits.
+	uint32 TcpDeadlineOf(std::size_t index, uint32 now) const requires (tcpEnabled) {
+		const typename TcpTableType::Slot& slot = tcp.slots[index];
+		bool linkDown = !link.IsLinkUp();
+		uint32 deadline = slot.connection.MillisecondsToDeadline(now, linkDown || TcpHeldForArp(index));
+		if (linkDown) {
+			TcpConnection::TcpOutgoing outgoing;
+			if (slot.connection.NextSegment(now, outgoing)) {
+				deadline = Ticks::Sooner(deadline, tcpLinkDownWakeMs);
+			}
+		}
+
+		return deadline == 0U ? 1U : deadline;
+	}
+
+
+	// True when the next segment of a connection waits for the ARP reply of its next hop: the next hop has a waiting packet, as TcpWaitsForArp
+	// finds it after a pass. A half-open connection of a listener sends to the MAC of its SYN, with no ARP, so it is never held.
+	bool TcpHeldForArp(std::size_t index) const requires (tcpEnabled) {
+		if constexpr (tcpListenersEnabled) {
+			MacAddress peerMac;
+			if (tcp.HalfOpenPeerMac(index, peerMac)) {
+				return false;
+			}
+		}
+
+		const typename TcpTableType::Slot& slot = tcp.slots[index];
+		Ipv4Address nextHop = SameNetwork(slot.remote.address, address, netmask) ? slot.remote.address : gateway;
+		return HasPendingFor(nextHop);
+	}
+
+
+	bool HasPendingFor(Ipv4Address nextHop) const {
+		for (const PendingPacket& slot : pending) {
+			if (slot.used && slot.nextHop == nextHop) {
 				return true;
 			}
 		}
