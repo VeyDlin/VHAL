@@ -1,6 +1,7 @@
 #include <VhalCheck.h>
 #include <Utilities/Memory/HeapManagerCheck.h>
 #include "CellHeapManager.h"
+#include "ExampleCellHeap.h"
 #include "FirstFitHeapManager.h"
 
 #include <cstddef>
@@ -58,6 +59,13 @@ Memory::HeapManagerFault CheckWithEveryArgument(ManagerType& manager) {
 
 void CellManagerGivesNoFault() {
 	CellHeapManager<> cells;
+	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::none);
+}
+
+
+// The manager of the wiki page, word for word in ExampleCellHeap.h.
+void ExampleCellHeapGivesNoFault() {
+	ExampleCellHeap cells;
 	VHAL_CHECK_EQ(CheckWithEveryArgument(cells), Memory::HeapManagerFault::none);
 }
 
@@ -160,6 +168,7 @@ void FirstFitWithoutMergeGivesMemoryLost() {
 
 int main() {
 	CellManagerGivesNoFault();
+	ExampleCellHeapGivesNoFault();
 	FirstFitManagerGivesNoFault();
 	AlignedNewManagerGivesNoFault();
 	CheckTwiceInARowGivesNoFault();
