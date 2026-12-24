@@ -196,7 +196,9 @@ protected:
 private:
 	// Opens the pool with one SocketPort per index. A SocketPort is not copyable, so each element is built from its own prvalue.
 	template <std::size_t... Index>
-	SocketListenerPort(RunnerType& given, std::index_sequence<Index...>) : runner(given), connections{ (static_cast<void>(Index), ConnectionType(given))... } {
+	SocketListenerPort(RunnerType& given, std::index_sequence<Index...>) :
+		runner(given),
+		connections{ (static_cast<void>(Index), ConnectionType(given))... } {
 	}
 
 

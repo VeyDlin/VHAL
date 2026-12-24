@@ -6,6 +6,7 @@
 //
 // A handle is valid while its entry still holds the generation it was given, so the handle of a closed listener is refused, and a listener opened
 // again on the same port has another generation. The generation is never 0 and moves at each Open and each Close.
+#include <Protocols/Network/TcpIp/SlotGeneration.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Utilities/DataTypes.h>
 #include <array>
@@ -71,7 +72,7 @@ public:
 		entry.localPort = port;
 		entry.settings = settings;
 		entry.open = true;
-		entry.generation = NextGeneration(entry.generation);
+		entry.generation = NextSlotGeneration(entry.generation);
 		TcpListener handle;
 		handle.index = static_cast<uint8>(index);
 		handle.generation = entry.generation;
@@ -102,20 +103,8 @@ public:
 
 		Entry& entry = entries[listener.index];
 		entry.open = false;
-		entry.generation = NextGeneration(entry.generation);
+		entry.generation = NextSlotGeneration(entry.generation);
 		return true;
-	}
-
-
-private:
-	// The next generation: 1 to 65535, and 0 is skipped.
-	static uint16 NextGeneration(uint16 generation) {
-		uint16 next = static_cast<uint16>(generation + 1U);
-		if (next == 0U) {
-			next = 1U;
-		}
-
-		return next;
 	}
 };
 

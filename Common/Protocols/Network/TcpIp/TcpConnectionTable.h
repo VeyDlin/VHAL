@@ -34,6 +34,7 @@
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Protocols/Network/TcpIp/AddressCodec.h>
 #include <Protocols/Network/TcpIp/TcpConnection.h>
+#include <Protocols/Network/TcpIp/SlotGeneration.h>
 #include <Protocols/Network/TcpIp/TcpSequence.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Protocols/Network/TcpIp/TcpTimeWaitTable.h>
@@ -138,9 +139,15 @@ struct NoTcpPinnedBlocks {
 // is set: then the rings are the sizes that each claim asks for, and the blocks come from the allocator that SetAllocator gives. RandomFn is the
 // builder's Random<Fn>(). OutOfOrderRanges is the count of the builder's TcpOutOfOrder, 0 when that option is not chosen. WithListeners is true
 // when the builder has TcpListeners(): only then the slots keep their listener and their place in the order of AcceptTcp. TimeWaitEntries is the
-// count of the builder's TcpTimeWait, 0 when that is off: then no entry exists, and a slot in TIME-WAIT waits for its own time, as it did before
-// the table.
-template <std::size_t Connections, std::size_t SendBytes, std::size_t ReceiveBytes, uint32 (*RandomFn)(), std::size_t OutOfOrderRanges = 0U, bool WithListeners = false, std::size_t TimeWaitEntries = 0U, bool FromAllocator = false>
+// count of the builder's TcpTimeWait, 0 when that is off: then no entry exists, and a slot in TIME-WAIT waits for its own time.
+template <std::size_t Connections,
+	std::size_t SendBytes,
+	std::size_t ReceiveBytes,
+	uint32 (*RandomFn)(),
+	std::size_t OutOfOrderRanges = 0U,
+	bool WithListeners = false,
+	std::size_t TimeWaitEntries = 0U,
+	bool FromAllocator = false>
 class TcpConnectionTable {
 	static_assert(Connections >= 1U && Connections <= 255U, "TcpIp: a TCP connection table has 1 to 255 slots, since a handle keeps the index in a byte");
 
@@ -223,7 +230,7 @@ public:
 				slot.localPort = localPort;
 				slot.remote = remote;
 				slot.handleHeld = true;
-				slot.generation = NextGeneration(slot.generation);
+				slot.generation = NextSlotGeneration(slot.generation);
 				if constexpr (WithListeners) {
 					ownership.owners[index].listener = noTcpListenerOwner;
 				}
@@ -242,7 +249,15 @@ public:
 	// Claims the first free slot for a connection that a listener's SYN opened: the rings are attached and the slot is owned by the listener, with
 	// no handle, so the application sees it only through AcceptTcp. Returns the index of the slot, or noConnection when every slot is busy or the
 	// allocator gives no block for it (a SYN is then dropped, so the peer tries again).
-	std::size_t ClaimForListener(uint16 localPort, Endpoint remote, uint8 listener, uint16 listenerGeneration, const MacAddress& peerMac, uint32 sendBytes, uint32 receiveBytes) {
+	std::size_t ClaimForListener(
+		uint16 localPort,
+		Endpoint remote,
+		uint8 listener,
+		uint16 listenerGeneration,
+		const MacAddress& peerMac,
+		uint32 sendBytes,
+		uint32 receiveBytes)
+	{
 		for (std::size_t index = 0U; index < Connections; index++) {
 			if (IsFree(index)) {
 				if (AttachRings(index, sendBytes, receiveBytes) != ResultStatus::ok) {
@@ -252,7 +267,7 @@ public:
 				Slot& slot = slots[index];
 				slot.localPort = localPort;
 				slot.remote = remote;
-				slot.generation = NextGeneration(slot.generation);
+				slot.generation = NextSlotGeneration(slot.generation);
 				ownership.owners[index] = TcpListenerOwner{ listener, listenerGeneration, 0U, false, peerMac };
 				return index;
 			}
@@ -367,7 +382,7 @@ public:
 	TcpSocket Accept(std::size_t index) {
 		Slot& slot = slots[index];
 		slot.handleHeld = true;
-		slot.generation = NextGeneration(slot.generation);
+		slot.generation = NextSlotGeneration(slot.generation);
 		ownership.owners[index].listener = noTcpListenerOwner;
 		TcpSocket handle;
 		handle.index = static_cast<uint8>(index);
@@ -458,7 +473,7 @@ public:
 		}
 
 		slot->handleHeld = false;
-		slot->generation = NextGeneration(slot->generation);
+		slot->generation = NextSlotGeneration(slot->generation);
 		return true;
 	}
 
@@ -562,7 +577,8 @@ private:
 		}
 
 		// The last line of defence: a free slot that still holds blocks gives them back before it takes new ones, so a claim never overwrites a pair
-		// that is still the allocator's. The interface gives them back after each frame, so this happens only when a path missed that sweep.
+		// that is still the allocator's. The interface gives them back after each call that can free a slot (ReturnFreeTcpBlocks), so this
+		// happens only when a path missed that sweep.
 		if (Holds(index)) {
 			ReturnBlocks(index);
 		}
@@ -630,17 +646,6 @@ private:
 	bool IsWaitingFor(std::size_t index, uint8 listener, uint16 listenerGeneration) const {
 		const TcpListenerOwner& owner = ownership.owners[index];
 		return !slots[index].handleHeld && !IsFree(index) && owner.listener == listener && owner.listenerGeneration == listenerGeneration;
-	}
-
-
-	// The next generation: 1 to 65535, and 0 is skipped.
-	static uint16 NextGeneration(uint16 generation) {
-		uint16 next = static_cast<uint16>(generation + 1U);
-		if (next == 0U) {
-			next = 1U;
-		}
-
-		return next;
 	}
 };
 

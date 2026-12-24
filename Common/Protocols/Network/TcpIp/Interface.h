@@ -1811,8 +1811,8 @@ private:
 
 	// Gives back the blocks of the slots that are free and still hold them, when the builder has TcpBuffersFromAllocator. The memory goes back in the
 	// call in which a slot becomes free. A slot becomes free only in a call that releases a handle (CloseTcp, AbortTcp), in CloseTcpListener, in an address
-	// change (FailTcpConnections) and in Poll, which runs the timers and the arrivals of every slot; each of these calls ends with this one. The other
-	// calls keep their slots held, so they cannot free one.
+	// change (FailTcpConnections), in ReceiveFrames after each frame, and in Poll, which runs the timers and the arrivals of every slot; each of these
+	// calls ends with this one, and ReceiveFrames calls it after each frame. The other calls keep their slots held, so they cannot free one.
 	void ReturnFreeTcpBlocks() requires (tcpEnabled) {
 		if constexpr (tcpBuffersFromAllocator) {
 			tcp.ReturnFreeBlocks();
@@ -2204,9 +2204,9 @@ private:
 	// 5. An acknowledgment number outside (SND.NXT - 65535, SND.NXT] is answered with the ACK. The send window is at most 65535 bytes, since the window
 	//    scale is not used, so that bound is the one that RFC 5961 section 5 gives the connection, with its maximum send window.
 	// 6. Text with new bytes, those at or after RCV.NXT and inside the window, draws a RST and ends the entry, since the application has released the
-	//    connection (RFC 1122 section 4.2.2.13). Old text, which lies before RCV.NXT, is not new: it is answered with the ACK in step 3 or 7.
+	//    connection (RFC 1122 section 4.2.2.13). Old text, which lies before RCV.NXT, is not new: it is answered with the ACK in item 3 or item 7 of this list.
 	// 7. The peer's FIN at RCV.NXT takes the FIN of a released connection in FIN-WAIT-2: the entry goes to TIME-WAIT with 2 MSL from now, and
-	//    acknowledges the FIN. A repeated FIN is not acceptable (step 3) and gets its ACK, but it does not restart the time: a released connection
+	//    acknowledges the FIN. A repeated FIN is not acceptable (item 3) and gets its ACK, but it does not restart the time: a released connection
 	//    does not restart its time (TcpConnection::ArriveSynchronized), so a peer cannot keep an entry for ever. A FIN that arrives after the entry
 	//    has ended finds no entry, and draws a RST from the stack, which ends the peer's LAST-ACK.
 	// Any other segment that is not bare gets the ACK. A bare segment (no SYN, no FIN and no text) is never answered, so two stacks that both hold
@@ -2219,7 +2219,7 @@ private:
 			if (segment.Has(TcpSegment::flagReset)) {
 				if (segment.sequence == entry.receiveNext) {
 					tcp.timeWait.Remove(entryIndex);
-				} else if (TimeWaitAccepts(entry, segment)) {
+				} else if (TcpSequence::Acceptable(entry.receiveNext, TimeWaitWindow(entry), segment.sequence, segment.SequenceLength())) {
 					SendTimeWaitAcknowledgment(entry, sourceMac);
 				}
 
@@ -2234,7 +2234,7 @@ private:
 				}
 			}
 
-			if (!TimeWaitAccepts(entry, segment)) {
+			if (!TcpSequence::Acceptable(entry.receiveNext, TimeWaitWindow(entry), segment.sequence, segment.SequenceLength())) {
 				if (!bare) {
 					SendTimeWaitAcknowledgment(entry, sourceMac);
 				}
@@ -2287,26 +2287,6 @@ private:
 				SendTimeWaitAcknowledgment(entry, sourceMac);
 			}
 		}
-	}
-
-
-	// The sequence check of RFC 9293 section 3.10.7.4 for an entry, as the connection makes it (TcpConnection::Acceptable): with no window only the
-	// exact RCV.NXT is acceptable, and otherwise a segment that starts or ends inside the window [RCV.NXT, edge) is.
-	static bool TimeWaitAccepts(const TcpTimeWaitEntry& entry, const TcpSegment& segment) {
-		uint32 window = TimeWaitWindow(entry);
-		if (window == 0U) {
-			return segment.sequence == entry.receiveNext;
-		}
-
-		uint32 length = segment.SequenceLength();
-		if (length == 0U) {
-			return TcpSequence::AtOrBefore(entry.receiveNext, segment.sequence) && TcpSequence::Before(segment.sequence, entry.receiveEdge);
-		}
-
-		uint32 lastByte = segment.sequence + length - 1U;
-		bool startsInside = TcpSequence::AtOrBefore(entry.receiveNext, segment.sequence) && TcpSequence::Before(segment.sequence, entry.receiveEdge);
-		bool endsInside = TcpSequence::AtOrBefore(entry.receiveNext, lastByte) && TcpSequence::Before(lastByte, entry.receiveEdge);
-		return startsInside || endsInside;
 	}
 
 
