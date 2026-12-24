@@ -24,6 +24,11 @@ vhal_declared(Test*.cpp
   TestUdpSocket.cpp
   TestDatagramPort.cpp
   TestCooperativeRunner.cpp
+  TestRtosRunnerWait.cpp
+  TestRtosRunnerSchedule.cpp
+  TestRtosRunnerTransfer.cpp
+  TestRtosRunnerHttp.cpp
+  TestRtosRunnerTickRate.cpp
   TestSocketPort.cpp
   TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
@@ -636,7 +641,8 @@ vhal_test(TestTcpConnectionTable.cpp
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Readme.md)
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Codecs.md)
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Tcp.md)
-vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/SocketPorts.md)
+vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/SocketPorts.md
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/config")
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Dns.md)
 vhal_check(../../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/TcpIp/Dhcp.md)
 
@@ -869,6 +875,74 @@ vhal_test(TestSocketPortRobustness.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The runner with a thread of its own (RtosRunner) on the host port, with real threads: a wait ends by its event (the latency over 200 events), the
+# time-outs of 0, 1 and 200 ms, more waiters than bits, WaitForActivity, the lost wake-up of two waiters over 300 rounds, and Start and Call. The
+# threads run in parallel, so the thread sanitizer checks the runner (sanitize-thread.sh with this folder).
+find_package(Threads REQUIRED)
+
+vhal_test(TestRtosRunnerWait.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  LIBS Threads::Threads)
+
+# The runner's thread with nothing to do sleeps: two seconds of idle connections make at most a handful of passes, and a flood of frames makes
+# one pass for each event, not a spin. The work function runs once in each pass. A link without a service handler is polled, and a
+# retransmission that a call arms wakes the thread at its time, not at the longest sleep.
+vhal_test(TestRtosRunnerSchedule.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  LIBS Threads::Threads)
+
+# Four socket ports in four threads, and one listener in its own thread that echoes each of four connections. Both ends of the wire have a
+# runner of their own, and every byte of every connection comes back right.
+vhal_test(TestRtosRunnerTransfer.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  LIBS Threads::Threads)
+
+# HttpServer in one thread, with its loop Process() and WaitForActivity(), and three HttpClients in three threads: each one makes its requests
+# over its own connection, and every response is read whole.
+vhal_test(TestRtosRunnerHttp.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  LIBS Threads::Threads)
+
+# The runner's waits at 100 ticks per second: a wait of 2 ms ends at its rounded tick count and does not spin, and a wait for an event still ends
+# by the event.
+vhal_test(TestRtosRunnerTickRate.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  DEFINES VHAL_RTOS_HOST_TICK_HZ=100
+  LIBS Threads::Threads)
+
+# The runner header alone: it includes what it needs, and its OS layer finds VHALConfig.h in the config folder of this folder.
+vhal_headers("${VHAL_ROOT}/Common/Protocols/Network/TcpIp/RtosRunner.h"
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery")
 
 # The rings of the TCP connections from an allocator (TcpBuffersFromAllocator and SetTcpAllocator): the sizes come from the socket and are checked,
 # a connection takes two pinned blocks and gives them back once its slot is free, whatever ends the slot (an abort, a reset, a time-out, the TIME-WAIT

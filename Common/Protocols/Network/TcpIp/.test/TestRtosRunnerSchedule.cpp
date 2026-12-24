@@ -1,0 +1,200 @@
+#include "RtosRunnerSupport.h"
+#include <Protocols/Network/TcpIp/RtosRunner.h>
+#include <Protocols/Network/TcpIp/SocketPort.h>
+#include <Utilities/Callback/Function.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <VhalCheck.h>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+
+// The schedule of the runner's thread. An idle runner with open connections makes a handful of passes in two seconds, so its thread sleeps.
+// A flood of frames makes passes that follow the frames, and the thread does not spin after it. A link without a service handler is polled
+// every pollIntervalMs, and the echo still returns within 20 ms. A retransmission that a call arms wakes the thread at its deadline: the first
+// data frame is lost, and the retransmission comes at its time-out of one second, not at the longest sleep of three seconds.
+using namespace RunnerTest;
+
+
+namespace {
+
+
+constexpr uint32 ioTimeoutMs = 5000U;
+constexpr std::size_t floodBytes = 4000U;
+
+
+std::atomic<uint32> clientPasses{ 0U };
+std::atomic<uint32> serverPasses{ 0U };
+
+
+void CountClientPass() {
+	clientPasses.fetch_add(1U);
+}
+
+
+void CountServerPass() {
+	serverPasses.fetch_add(1U);
+}
+
+
+// Reads floodBytes bytes from the connection, in pieces of up to 256 bytes, and checks their values.
+struct FloodReader {
+	SocketAdapter *connection = nullptr;
+	std::atomic<uint32> received{ 0U };
+	std::atomic<bool> failed{ false };
+};
+
+
+void RunFloodReader(FloodReader *reader) {
+	std::array<uint8, 256U> buffer{};
+	while (reader->received.load() < floodBytes) {
+		Result<uint32> got = reader->connection->ReadByteArray(buffer.data(), static_cast<uint32>(buffer.size()));
+		if (got.IsErr()) {
+			reader->failed.store(true);
+			return;
+		}
+
+		for (uint32 index = 0U; index < got.Value(); index++) {
+			uint32 position = reader->received.load() + index;
+			if (buffer[index] != static_cast<uint8>(position)) {
+				reader->failed.store(true);
+			}
+		}
+
+		reader->received.fetch_add(got.Value());
+	}
+}
+
+
+// Two seconds with the connection open and nothing sent: the client's runner, with a longest sleep of one second, makes at most five passes.
+void IdleRunnerMakesFewPasses() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	pair->clientRunner.SetWork(Callback::Function<void()>(&CountClientPass));
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 1000U;
+	pair->Start(settings);
+
+	ServerListener *listener = ListenOnServicePort(pair->serverRunner);
+	Connected connected = ConnectPair(*pair, *listener, ioTimeoutMs);
+	VHAL_CHECK(connected.client->IsOpen());
+
+	std::this_thread::sleep_for(std::chrono::milliseconds(300));
+	uint32 before = clientPasses.load();
+	std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+	uint32 idlePasses = clientPasses.load() - before;
+	std::printf("idle passes in two seconds: %u\n", idlePasses);
+	VHAL_CHECK(idlePasses <= 5U);
+	VHAL_CHECK(idlePasses >= 1U);
+}
+
+
+// A flood of 4000 bytes, one write for each byte, while a reader takes them. The passes follow the frames. Then the connection is idle for a
+// second, and the thread makes at most five passes: after the work it sleeps, and it does not spin.
+void FloodMakesPassesThenTheThreadSleeps() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	pair->serverRunner.SetWork(Callback::Function<void()>(&CountServerPass));
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 1000U;
+	pair->Start(settings);
+
+	ServerListener *listener = ListenOnServicePort(pair->serverRunner);
+	Connected connected = ConnectPair(*pair, *listener, ioTimeoutMs);
+	VHAL_CHECK(connected.client->IsOpen());
+	VHAL_CHECK(connected.server != nullptr);
+	if (connected.server == nullptr) {
+		return;
+	}
+
+	FloodReader *reader = new FloodReader();
+	reader->connection = connected.server;
+	std::thread(RunFloodReader, reader).detach();
+
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
+	uint32 beforeFlood = serverPasses.load();
+	for (std::size_t index = 0U; index < floodBytes; index++) {
+		uint8 byte = static_cast<uint8>(index);
+		VHAL_CHECK_EQ(connected.client->WriteByteArray(&byte, 1U), ResultStatus::ok);
+	}
+
+	int64 deadlineUs = MicrosecondsNow() + 10000000;
+	while (reader->received.load() < floodBytes && MicrosecondsNow() < deadlineUs) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+
+	VHAL_CHECK(reader->received.load() == floodBytes);
+	VHAL_CHECK(!reader->failed.load());
+	uint32 floodPasses = serverPasses.load() - beforeFlood;
+	std::printf("passes during the flood of %zu bytes: %u\n", floodBytes, floodPasses);
+	VHAL_CHECK(floodPasses <= 2U * floodBytes + 100U);
+
+	std::this_thread::sleep_for(std::chrono::milliseconds(300));
+	uint32 afterFlood = serverPasses.load();
+	std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+	uint32 idlePasses = serverPasses.load() - afterFlood;
+	std::printf("idle passes in one second after the flood: %u\n", idlePasses);
+	VHAL_CHECK(idlePasses <= 5U);
+}
+
+
+// A link without a service handler is polled every pollIntervalMs, so the echo's answer still comes within 20 ms.
+void LinkWithoutServiceHandlerIsPolled() {
+	RunnerPair<> *pair = new RunnerPair<>(false, true);
+	pair->Start();
+
+	ServerListener *listener = ListenOnServicePort(pair->serverRunner);
+	Connected connected = ConnectPair(*pair, *listener, ioTimeoutMs);
+	VHAL_CHECK(connected.client->IsOpen());
+
+	std::vector<int64> latencies = PingPongLatencies(*connected.client, connected.server, 100U);
+	double median = PrintLatencies("polled link, ping-pong", latencies);
+	VHAL_CHECK(median < 20.0);
+}
+
+
+// The first data frame of the client is lost. Its retransmission is due one initial time-out later, which the call that sent the frame arms, so the
+// runner's thread wakes then. The longest sleep is three seconds, so a thread that waited for its sleep would deliver the byte three seconds late.
+void RetransmissionWakesTheThreadAtItsDeadline() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 3000U;
+	pair->Start(settings);
+
+	ServerListener *listener = ListenOnServicePort(pair->serverRunner);
+	Connected connected = ConnectPair(*pair, *listener, ioTimeoutMs);
+	VHAL_CHECK(connected.server != nullptr);
+	if (connected.server == nullptr) {
+		return;
+	}
+
+	pair->clientLink.DropNextSent(1U);
+	uint8 byte = 77U;
+	int64 sentUs = MicrosecondsNow();
+	VHAL_CHECK_EQ(connected.client->WriteByteArray(&byte, 1U), ResultStatus::ok);
+
+	uint8 received = 0U;
+	Result<uint32> read = connected.server->ReadByteArray(&received, 1U);
+	int64 waitedMs = (MicrosecondsNow() - sentUs) / 1000;
+	std::printf("the byte of a lost frame came after %lld ms\n", static_cast<long long>(waitedMs));
+	VHAL_CHECK(read.IsOk());
+	VHAL_CHECK_EQ(received, byte);
+	VHAL_CHECK(waitedMs >= 900);
+	VHAL_CHECK(waitedMs < 2000);
+}
+
+
+}
+
+
+int main() {
+	IdleRunnerMakesFewPasses();
+	FloodMakesPassesThenTheThreadSleeps();
+	LinkWithoutServiceHandlerIsPolled();
+	RetransmissionWakesTheThreadAtItsDeadline();
+
+	VhalCheck::ExitNow("TestRtosRunnerSchedule");
+}
