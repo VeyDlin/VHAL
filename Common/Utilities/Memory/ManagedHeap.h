@@ -22,9 +22,9 @@ namespace Memory {
 //   destructors give the blocks back to it. A block given back after the heap is destroyed is a use after free.
 // - Blocks do not move. There is no defragmentation: a block stays at the address that Take() gave it until Give(). A manager that
 //   fragments its memory refuses requests that a moving heap would meet.
-// - A call from an interrupt is possible when the manager and the lock policy allow it. The heap does not check this. With NoLock,
-//   the manager must itself be safe to call from an interrupt; a lock policy that disables interrupts makes every call safe when the
-//   manager is.
+// - With NoLock, every call comes from one context: the table of the heap is shared, whatever the manager is. A heap that several
+//   tasks use needs a lock policy. A heap that an interrupt uses needs one that disables interrupts, and a manager whose Take() and
+//   Give() are short enough to run with interrupts off. The heap does not check this.
 //
 // What the heap does:
 // - A request for 0 bytes gives a valid handle of size 0. The manager gets 1 byte in Take() and in Give().
@@ -171,8 +171,7 @@ private:
 	}
 
 
-	// True when entry is one of the slots of this table. The check is made on the addresses, so an entry of another heap or of a pool
-	// is refused before its content is read.
+	// True when entry is one of the slots of this table, compared by address: an entry of another heap or of a pool is not.
 	bool InEntryTable(const Entry* entry) const {
 		std::uintptr_t start = reinterpret_cast<std::uintptr_t>(entries);
 		std::uintptr_t address = reinterpret_cast<std::uintptr_t>(entry);
@@ -276,22 +275,18 @@ private:
 			return AllocateLocked(newSize);
 		}
 
-		bool ours = InEntryTable(entry);
-		if (ours && newSize <= entry->size) {
+		if (newSize <= entry->size) {
 			return handle;
 		}
 
-		std::size_t oldSize = handle.Size();
 		Handle fresh = AllocateLocked(newSize);
 		if (!fresh.IsValid()) {
 			return Handle();
 		}
 
-		std::size_t copySize = oldSize < newSize ? oldSize : newSize;
-		std::memcpy(fresh.Data(), handle.Data(), copySize);
-		if (ours) {
-			DeallocateLocked(handle);
-		}
+		// DeallocateLocked leaves a block of another allocator to its owner.
+		std::memcpy(fresh.Data(), entry->data, entry->size);
+		DeallocateLocked(handle);
 		return fresh;
 	}
 };

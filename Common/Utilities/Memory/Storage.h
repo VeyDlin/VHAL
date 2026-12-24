@@ -289,9 +289,9 @@ struct FromHeap {
 };
 
 
-// The elements are a pinned block of the heap. The heap is a static object with AllocatePinned(), ReleasePinned() and IsConstructed(),
-// which are Memory::Heap and Memory::ManagedHeap. The block is taken when the
-// container is constructed and released when it is destroyed. A pinned block does not move, so an interrupt or DMA may use it.
+// The elements are a pinned block of the heap: a static object with AllocatePinned(), ReleasePinned() and IsConstructed(), which is a
+// Memory::Heap or a Memory::ManagedHeap. The block is taken when the container is constructed and released when it is destroyed. A
+// pinned block does not move, so an interrupt or DMA may use it.
 //
 // The heap must be constructed before the container and destroyed after it, because the destructor gives the block back to the
 // heap. A static container in another translation unit may be constructed first,

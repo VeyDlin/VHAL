@@ -22,11 +22,14 @@ vhal_fail(
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/Memory/HeapManager.h"
+  "${VHAL_ROOT}/Common/Utilities/Memory/HeapManagerCheck.h"
   "${VHAL_ROOT}/Common/Utilities/Memory/HeapPolicies.h"
   "${VHAL_ROOT}/Common/Utilities/Memory/ManagedHeap.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
-    "${VHAL_ROOT}/Periphery")
+    "${VHAL_ROOT}/Periphery"
+  OPTIONS
+    -Wconversion)
 
 vhal_size(size/Size.cmake)
 
