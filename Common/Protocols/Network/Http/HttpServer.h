@@ -125,7 +125,7 @@ private:
 
 	SocketListenerAdapter& listener;
 	// The gathering buffer of every exchange. A handler and each run of a deferred step run one at a time, so one buffer serves all.
-	[[no_unique_address]] std::array<uint8, WriteBufferBytes> writeBuffer{};
+	[[no_unique_address]] std::array<uint8, WriteBufferBytes> writeBuffer;
 	std::array<Connection, MaxConnections> connections;
 	uint32 idleTimeoutMs = DefaultTimeoutMs;
 	uint32 requestTimeoutMs = DefaultTimeoutMs;
@@ -434,11 +434,12 @@ private:
 
 		// A complete response may have no FinishBody call, such as a HEAD response or a body of length 0: its gathered bytes are written
 		// here. A failed flush is kept by the writer, and the checks below close the connection for it.
-		if (exchange.ResponseComplete()) {
+		bool complete = exchange.ResponseComplete();
+		if (complete) {
 			exchange.Flush();
 		}
 
-		if (exchange.ResponseFailed() || !exchange.ResponseComplete()) {
+		if (exchange.ResponseFailed() || !complete) {
 			Close(connection);
 			return;
 		}

@@ -551,11 +551,9 @@ public:
 
 		if (state == WriterState::chunkedBody) {
 			state = WriterState::complete;
-			if (!IsHead() && !bodyEndsWithClose) {
-				ResultStatus result = WriteTexts({ "0\r\n\r\n" });
-				if (result != ResultStatus::ok) {
-					return result;
-				}
+			ResultStatus result = (IsHead() || bodyEndsWithClose) ? ResultStatus::ok : WriteTexts({ "0\r\n\r\n" });
+			if (result != ResultStatus::ok) {
+				return result;
 			}
 
 			return FlushGathered();
@@ -836,22 +834,15 @@ private:
 			return failedWrite;
 		}
 
-		if (gatherBuffer.empty()) {
-			return SendBytes(bytes);
-		}
+		if (bytes.size() > gatherBuffer.size() - gatheredBytes) {
+			ResultStatus flushed = FlushGathered();
+			if (flushed != ResultStatus::ok) {
+				return flushed;
+			}
 
-		if (bytes.size() <= gatherBuffer.size() - gatheredBytes) {
-			Gather(bytes);
-			return ResultStatus::ok;
-		}
-
-		ResultStatus flushed = FlushGathered();
-		if (flushed != ResultStatus::ok) {
-			return flushed;
-		}
-
-		if (bytes.size() >= gatherBuffer.size()) {
-			return SendBytes(bytes);
+			if (bytes.size() >= gatherBuffer.size()) {
+				return SendBytes(bytes);
+			}
 		}
 
 		Gather(bytes);
@@ -888,7 +879,7 @@ private:
 	ResultStatus SendBytes(std::span<const uint8> bytes) {
 		if (hasDeadline) {
 			uint32 remainingMs = responseDeadlineTick - System::GetTick32();
-			if (remainingMs == 0U || static_cast<int32>(remainingMs) < 0) {
+			if (static_cast<int32>(remainingMs) <= 0) {
 				failedWrite = ResultStatus::timeout;
 				return failedWrite;
 			}
