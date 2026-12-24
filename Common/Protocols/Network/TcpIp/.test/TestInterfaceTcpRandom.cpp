@@ -20,10 +20,10 @@
 
 
 // A deterministic random run of two interfaces with Tcp(4) and 536-byte rings, with and without TcpOutOfOrder(4) at both ends, on two simulated
-// wires with faults (FaultLink: loss,
-// duplicates, reordering and bit flips) and refusals (a wire that is down refuses every frame; a wire whose other end does not poll refuses
-// the frames once its queue is full). The steps open pairs of connections by simultaneous open, and lone ones, send and receive, close,
-// abort, shut down, call stale handles, inject random segments and ICMP errors, change the address, and move the clock by 0, 1, 200, 1000
+// wires with faults (FaultLink: loss, duplicates, reordering and bit flips) and refusals (a wire that is down refuses every frame; a wire whose
+// other end does not poll refuses the frames once its queue is full). The steps open pairs of connections by simultaneous open, and lone ones,
+// send and receive, close, abort, shut down, call stale handles, inject random segments and ICMP errors, segments for the entries of the
+// TIME-WAIT table and SYNs to the listeners from ports that nobody answers, change the address, and move the clock by 0, 1, 200, 1000
 // and 60000 ms, across the wrap of 2^32. After each step: the bytes received are a prefix of the bytes sent; a stale handle is notExist and a
 // live one is valid; the slot of a handle let go is free within probeBoundMs (the bound is checked at the probes and in full at the end of the run);
 // the counters are monotone, connectionsOpened is the number of connections the run opened, and segmentsSent equals the TCP frames that the link
@@ -59,6 +59,11 @@ using RandomHost = TcpIp::Interface<&BuildRandomHost<Ranges, FromAllocator>>;
 // progress, and each acknowledgment of new data starts that time again (RFC 9293 section 3.8.6.1). The send ring of 536 bytes can take at most
 // 536 such acknowledgments of one byte each, plus the SYN and the FIN, so the bound is 538 give-up times and 2 MSL (2 s), with a margin.
 inline constexpr uint32 probeBoundMs = 600000U;
+// The second of the end of the run from which the wire is silent: the bound and one second more, since a round is one second.
+inline constexpr uint32 quietRound = probeBoundMs / 1000U + 1U;
+// The rounds in which the exchange of the two hosts must end when the clock stands still. The four connections of a host hold at most 536 bytes
+// each way, so an exchange that ends takes a few rounds, also when every segment carries one byte only to be dropped and sent again.
+inline constexpr uint32 silenceRounds = 5000U;
 inline constexpr std::size_t hostSlotCount = 4U;
 inline constexpr std::size_t connectionCapacity = 256U;
 inline constexpr std::size_t noConnection = connectionCapacity;
@@ -72,7 +77,7 @@ inline constexpr uint32 startMs = 0xFFFF0000U;
 // The port of the listener of each host, and the first local port of the connections that connect to a listener. The backlog of each listener.
 inline constexpr uint16 listenerPortBase = 6100U;
 inline constexpr uint16 listenerPairPortBase = 8000U;
-inline constexpr uint32 listenerBacklog = 2U;
+inline constexpr uint32 listenerBacklog = 1U;
 
 
 // The bytes of a stream at a position. A receiver that takes a byte from another place, or from another stream, sees a mismatch.
@@ -345,10 +350,14 @@ private:
 	void CallStale();
 	void CheckStatus();
 	void InjectSegment();
+	void InjectTimeWaitSegment();
+	void InjectListenerSyn();
 	void InjectIcmp();
 	void ProbeSlots(std::size_t index);
 	void CheckBlocks();
 	bool IsConnectRefusal(ResultStatus status) const;
+	void SetFaults(bool on);
+	void CheckSilence();
 	void CheckCounters();
 	void Drain();
 	std::size_t FreeEntry(std::size_t excluded);
@@ -387,15 +396,7 @@ BasicRandomRun<Ranges, FromAllocator>::BasicRandomRun(uint32 seed) :
 		VHAL_CHECK_EQ(hostB.SetTcpAllocator(memoryB), ResultStatus::ok);
 	}
 
-	FaultRates rates;
-	rates.loss = 30U;
-	rates.duplicate = 20U;
-	rates.reorder = 20U;
-	rates.bitFlip = 10U;
-	faultA.SetSendRates(rates);
-	faultA.SetReceiveRates(rates);
-	faultB.SetSendRates(rates);
-	faultB.SetReceiveRates(rates);
+	SetFaults(true);
 	VHAL_CHECK_EQ(hostA.SetAddress(addressA, netmask24, addressB), ResultStatus::ok);
 	VHAL_CHECK_EQ(hostB.SetAddress(addressB, netmask24, addressA), ResultStatus::ok);
 	hasAddress[0] = true;
@@ -431,6 +432,14 @@ void BasicRandomRun<Ranges, FromAllocator>::Step(std::size_t step) {
 		}
 	}
 
+	if (random.ChancePerThousand(200U)) {
+		InjectTimeWaitSegment();
+	}
+
+	if (random.ChancePerThousand(150U)) {
+		InjectListenerSyn();
+	}
+
 	uint32 action = random.Below(100U);
 	if (action < 15U) {
 		OpenPair();
@@ -464,6 +473,10 @@ void BasicRandomRun<Ranges, FromAllocator>::Step(std::size_t step) {
 	if (step % 400U == 0U) {
 		ProbeSlots(0U);
 		ProbeSlots(1U);
+	}
+
+	if (step % 50U == 0U) {
+		CheckSilence();
 	}
 
 	if (step % 500U == 0U) {
@@ -957,6 +970,107 @@ void BasicRandomRun<Ranges, FromAllocator>::InjectSegment() {
 }
 
 
+// A segment for an entry of the TIME-WAIT table, with random flags and its numbers near the edges that the entry checks. For an entry of the
+// listener's port it is a SYN after RCV.NXT, which reopens the four-tuple when the listener has room.
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::InjectTimeWaitSegment() {
+	std::size_t index = random.Below(2U);
+	if (!hasAddress[index]) {
+		return;
+	}
+
+	const auto& entries = TcpIp::TcpMemoryTestAccess::TimeWaitEntries(Host(index));
+	std::size_t chosen = random.Below(static_cast<uint32>(entries.size()));
+	// Half of the injections aim at an entry of the listener's port, where a SYN reopens the four-tuple (RFC 6191). The others take any used entry.
+	bool wantListenerPort = random.ChancePerThousand(500U);
+	for (std::size_t probe = 0U; probe < entries.size(); probe++) {
+		std::size_t candidate = (chosen + probe) % entries.size();
+		if (entries[candidate].used && (!wantListenerPort || entries[candidate].localPort == ListenPortOf(index))) {
+			chosen = candidate;
+			break;
+		}
+	}
+
+	const TcpIp::TcpTimeWaitEntry& entry = entries[chosen];
+	if (!entry.used) {
+		return;
+	}
+
+	Endpoint remote = entry.remote;
+	uint16 localPort = entry.localPort;
+	uint32 receiveNext = entry.receiveNext;
+	uint32 sendNext = entry.sendNext;
+	std::size_t peer = 1U - index;
+	static constexpr std::array<uint32, 7U> sequenceOffsets{ 0xFFFFFFFFU, 0U, 1U, 2U, 535U, 536U, 537U };
+	static constexpr std::array<uint32, 7U> acknowledgmentOffsets{ 0U, 0U, 1U, 0xFFFFFFFFU, 0xFFFF0001U, 0xFFFEFFFFU, 40000U };
+	static constexpr std::array<uint8, 9U> flagChoices{ 0x02U, 0x12U, 0x10U, 0x11U, 0x04U, 0x14U, 0x18U, 0x01U, 0x00U };
+	RawSegment segment;
+	segment.sourcePort = remote.port;
+	segment.destinationPort = localPort;
+	segment.sequence = receiveNext + sequenceOffsets[random.Below(static_cast<uint32>(sequenceOffsets.size()))];
+	segment.acknowledgment = sendNext + acknowledgmentOffsets[random.Below(static_cast<uint32>(acknowledgmentOffsets.size()))];
+	segment.flags = flagChoices[random.Below(static_cast<uint32>(flagChoices.size()))];
+	if (wantListenerPort) {
+		// Accepts first, so that the listener has a place in its backlog for the SYN that reopens the entry.
+		if (localPort == ListenPortOf(index)) {
+			for (std::size_t accepting = 0U; accepting < 4U; accepting++) {
+				AcceptOn(index);
+			}
+		}
+
+		segment.flags = 0x02U;
+		segment.sequence = receiveNext + 1U + random.Below(600U);
+	}
+
+	segment.window = random.ChancePerThousand(500U) ? 536U : 0U;
+	std::array<uint8, maximumDataBytes> dataBytes{};
+	std::size_t dataLength = random.ChancePerThousand(500U) ? 0U : 1U + random.Below(8U);
+	for (std::size_t position = 0U; position < dataLength; position++) {
+		dataBytes[position] = static_cast<uint8>(random.Next());
+	}
+
+	segment.data = std::span<const uint8>(dataBytes.data(), dataLength);
+	segment.optionsLength = 0U;
+	segment.corrupt = false;
+	std::array<uint8, maximumOptionBytes + 20U + maximumDataBytes> tcpBytes{};
+	std::size_t length = EncodeRawSegment(segment, remote.address, AddressOf(index), tcpBytes);
+	TestFrame frame = WrapIpv4(MacOf(peer), MacOf(index), remote.address, AddressOf(index), std::span<const uint8>(tcpBytes.data(), length), static_cast<uint16>(random.Next()));
+	if (frame.length > 0U) {
+		static_cast<void>(Wire(index).Inject(frame.View()));
+	}
+}
+
+
+// A SYN from a new port of the other host to the port of an open listener. Each one takes a place of the backlog while nobody accepts it, so
+// the listener with a backlog of 1 refuses the second one (OpenFromSyn counts it as dropped), and the answer is a SYN,ACK to the new port.
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::InjectListenerSyn() {
+	std::size_t index = random.Below(2U);
+	if (!hasAddress[index] || !listening[index]) {
+		return;
+	}
+
+	std::size_t peer = 1U - index;
+	RawSegment segment;
+	segment.sourcePort = static_cast<uint16>(9000U + random.Below(32U));
+	segment.destinationPort = ListenPortOf(index);
+	segment.sequence = random.Next();
+	segment.acknowledgment = 0U;
+	segment.flags = 0x02U;
+	segment.window = 536U;
+	segment.data = std::span<const uint8>();
+	segment.optionsLength = 0U;
+	segment.corrupt = false;
+	std::array<uint8, maximumOptionBytes + 20U + maximumDataBytes> tcpBytes{};
+	Endpoint remote{ AddressOf(peer), segment.sourcePort };
+	std::size_t length = EncodeRawSegment(segment, remote.address, AddressOf(index), tcpBytes);
+	TestFrame frame = WrapIpv4(MacOf(peer), MacOf(index), remote.address, AddressOf(index), std::span<const uint8>(tcpBytes.data(), length), static_cast<uint16>(random.Next()));
+	if (frame.length > 0U) {
+		static_cast<void>(Wire(index).Inject(frame.View()));
+	}
+}
+
+
 // A Destination Unreachable with a random code and next-hop MTU that quotes a segment of a live connection, the quoted sequence number lying
 // near the last one that the host sent.
 template <std::size_t Ranges, bool FromAllocator>
@@ -1026,6 +1140,45 @@ void BasicRandomRun<Ranges, FromAllocator>::ProbeSlots(std::size_t index) {
 }
 
 
+// The faults of both wires. A frame passes two fault links, the sender's and the receiver's, and only the first one flips a bit: the checksum
+// notices every single flip, and it misses some pairs of flips, which would put wrong bytes into a stream.
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::SetFaults(bool on) {
+	FaultRates received;
+	if (on) {
+		received.loss = 30U;
+		received.duplicate = 20U;
+		received.reorder = 20U;
+	}
+
+	FaultRates sent = received;
+	sent.bitFlip = on ? 10U : 0U;
+	faultA.SetSendRates(sent);
+	faultA.SetReceiveRates(received);
+	faultB.SetSendRates(sent);
+	faultB.SetReceiveRates(received);
+}
+
+
+// The hosts are polled with the clock stopped, with no call of the application and on wires without faults. No timer fires and no new text comes, so
+// the exchange ends by itself: a round in which neither host sends a segment. Two stacks that answer each other's ACKs would never reach it. A
+// wire that loses frames would end such a chain, and hide it.
+template <std::size_t Ranges, bool FromAllocator>
+void BasicRandomRun<Ranges, FromAllocator>::CheckSilence() {
+	SetFaults(false);
+	bool silent = false;
+	for (uint32 round = 0U; round < silenceRounds && !silent; round++) {
+		std::size_t before = countingA.acceptedTcp + countingB.acceptedTcp;
+		Host(0U).Poll();
+		Host(1U).Poll();
+		silent = countingA.acceptedTcp + countingB.acceptedTcp == before;
+	}
+
+	VHAL_CHECK(silent);
+	SetFaults(true);
+}
+
+
 template <std::size_t Ranges, bool FromAllocator>
 void BasicRandomRun<Ranges, FromAllocator>::CheckCounters() {
 	for (std::size_t index = 0U; index < 2U; index++) {
@@ -1048,7 +1201,7 @@ void BasicRandomRun<Ranges, FromAllocator>::CheckCounters() {
 
 
 // The end of the run: the wires come up and the addresses are back, every held handle is let go, the clock runs 1200 s so that every bound
-// passes, and every slot must be free.
+// passes, and every slot must be free. Once the bound has passed no segment goes out any more, so the stacks do not answer each other for ever.
 template <std::size_t Ranges, bool FromAllocator>
 void BasicRandomRun<Ranges, FromAllocator>::Drain() {
 	memoryA.refusing = false;
@@ -1081,12 +1234,19 @@ void BasicRandomRun<Ranges, FromAllocator>::Drain() {
 		}
 	}
 
+	std::array<std::size_t, 2U> sentAtTheBound{};
 	for (uint32 round = 0U; round < 1200U; round++) {
+		if (round == quietRound) {
+			sentAtTheBound = { countingA.acceptedTcp, countingB.acceptedTcp };
+		}
+
 		simulatedNowMs += 1000U;
 		Host(0U).Poll();
 		Host(1U).Poll();
 	}
 
+	VHAL_CHECK_EQ(countingA.acceptedTcp, sentAtTheBound[0U]);
+	VHAL_CHECK_EQ(countingB.acceptedTcp, sentAtTheBound[1U]);
 	ProbeSlots(0U);
 	ProbeSlots(1U);
 	CheckCounters();

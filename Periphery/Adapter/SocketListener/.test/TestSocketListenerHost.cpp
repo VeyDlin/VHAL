@@ -205,8 +205,8 @@ void TestPoolFullGivesBusyThenSlotIsReused() {
 }
 
 
-// A slot that is used again gives a connection that starts with the default I/O timeout, not with the one of the connection before it. The
-// pool has one slot, so the second accept must take the same slot.
+// A slot that is used again gives a connection that starts with the default I/O timeout and the default parameters, not with those of the
+// connection before it. The pool has one slot, so the second accept must take the same slot.
 void TestReusedSlotStartsWithDefaultIoTimeout() {
 	SocketListenerAdapterHost<1> listener;
 	SocketListenerAdapter::Parameters parameters;
@@ -228,6 +228,9 @@ void TestReusedSlotStartsWithDefaultIoTimeout() {
 		return;
 	}
 
+	SocketAdapter::Parameters changed;
+	changed.connectTimeoutMs = 777U;
+	VHAL_CHECK_EQ(accepted.Value()->SetParameters(changed), ResultStatus::ok);
 	accepted.Value()->SetIoTimeout(0U);
 	VHAL_CHECK_EQ(accepted.Value()->Close(), ResultStatus::ok);
 	VHAL_CHECK_EQ(first.Close(), ResultStatus::ok);
@@ -239,6 +242,7 @@ void TestReusedSlotStartsWithDefaultIoTimeout() {
 	if (reused.IsOk()) {
 		VHAL_CHECK(reused.Value() == accepted.Value());
 		VHAL_CHECK_EQ(reused.Value()->GetIoTimeout(), SocketAdapter::DefaultIoTimeoutMs);
+		VHAL_CHECK_EQ(reused.Value()->GetParameters().connectTimeoutMs, SocketAdapter::Parameters().connectTimeoutMs);
 		VHAL_CHECK_EQ(reused.Value()->Close(), ResultStatus::ok);
 	}
 

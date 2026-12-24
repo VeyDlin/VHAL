@@ -272,7 +272,8 @@ static void FinWait2ReleasedResetsPeerText() {
 }
 
 
-// RFC 9293 section 3.10.7.4, TIME-WAIT: a RST with the exact RCV.NXT removes the entry; a RST at any other number is dropped. Neither is answered.
+// RFC 9293 section 3.10.7.4, second step, TIME-WAIT: a RST inside the window that is not at RCV.NXT gets the ACK and leaves the entry; a RST with the
+// exact RCV.NXT removes the entry and is not answered.
 static void TimeWaitResetWithExactSequenceRemoves() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
@@ -289,12 +290,14 @@ static void TimeWaitResetWithExactSequenceRemoves() {
 
 	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, receiveNext + 1U, 0U, tcpRst, 0U)));
 	host.Poll();
-	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK_EQ(SentFlags(link, LastSentTcpIndex(link)), tcpAck);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, LastSentTcpIndex(link)), receiveNext);
 	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::addressAlreadyInUse);
 
 	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, receiveNext, 0U, tcpRst, 0U)));
 	host.Poll();
-	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
 	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::ok);
 }
 
@@ -817,6 +820,57 @@ static void LostAckOfLastTextAfterOurCloseIsAnsweredFromTheTable() {
 }
 
 
+// Both ends open and close at one moment, so each stack holds an entry for the same connection. An old FIN for one of them gets its ACK, and that
+// ACK reaches the entry of the other stack. The two entries must not answer each other: with the clock stopped the wire falls silent.
+static void TwoEntriesOfOneConnectionDoNotAnswerEachOther() {
+	simulatedNowMs = 1000U;
+	SimulatedLink linkA(macA);
+	SimulatedLink linkB(macB);
+	SimulatedLink::Connect(linkA, linkB);
+	TimeWaitOne a(linkA);
+	TimeWaitOne b(linkB);
+	VHAL_CHECK_EQ(a.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK_EQ(b.SetAddress(addressB, netmask24, noAddress), ResultStatus::ok);
+	constexpr Endpoint endA{ addressA, 5001U };
+	constexpr Endpoint endB{ addressB, 5002U };
+	auto poll = [&a, &b](uint32 rounds) -> void {
+		for (uint32 round = 0U; round < rounds; round++) {
+			a.Poll();
+			b.Poll();
+		}
+	};
+	poll(4U);
+
+	TcpIp::TcpSocketSettings settings;
+	settings.localPort = endA.port;
+	Result<TcpIp::TcpSocket> openedA = a.ConnectTcp(endB, settings);
+	settings.localPort = endB.port;
+	Result<TcpIp::TcpSocket> openedB = b.ConnectTcp(endA, settings);
+	VHAL_CHECK(openedA.IsOk());
+	VHAL_CHECK(openedB.IsOk());
+	poll(20U);
+	VHAL_CHECK(a.StatusOf(openedA.Value()).Value().state == TcpIp::TcpState::established);
+
+	VHAL_CHECK_EQ(a.CloseTcp(openedA.Value()), ResultStatus::ok);
+	VHAL_CHECK_EQ(b.CloseTcp(openedB.Value()), ResultStatus::ok);
+	std::size_t finOfB = LastSentTcpIndex(linkB);
+	VHAL_CHECK((SentFlags(linkB, finOfB) & tcpFin) != 0U);
+	TestFrame again;
+	again.length = linkB.SentFrame(finOfB).size();
+	std::ranges::copy(linkB.SentFrame(finOfB), again.bytes.begin());
+	poll(20U);
+	VHAL_CHECK_EQ(ConnectWithPort(a, endA.port, endB), ResultStatus::addressAlreadyInUse);
+	VHAL_CHECK_EQ(ConnectWithPort(b, endB.port, endA), ResultStatus::addressAlreadyInUse);
+
+	std::size_t sentA = CountSentTcp(linkA);
+	std::size_t sentB = CountSentTcp(linkB);
+	VHAL_CHECK(Deliver(linkA, again));
+	poll(100U);
+	VHAL_CHECK_EQ(CountSentTcp(linkA), sentA + 1U);
+	VHAL_CHECK_EQ(CountSentTcp(linkB), sentB);
+}
+
+
 int main() {
 	SlotIsFreeAtOnceAfterOurClose();
 	LastAckIsSentBeforeTheSlotMoves();
@@ -838,5 +892,6 @@ int main() {
 	EntryAnswersInTheOrderOfTheChecksBeforeTheFin();
 	EntryAnswersInTheOrderOfTheChecksInTimeWait();
 	LostAckOfLastTextAfterOurCloseIsAnsweredFromTheTable();
+	TwoEntriesOfOneConnectionDoNotAnswerEachOther();
 	return VhalCheck::Finish("TestInterfaceTcpTimeWait");
 }

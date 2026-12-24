@@ -21,11 +21,14 @@
 // The function is called with an index into keptNames and returns the value of that header of the request. Callback::Ref holds a
 // function object by reference, so the server passes a named lvalue that outlives the exchange. A function pointer is held by value.
 //
-// The writer writes straight to the connection. Its call order is: Begin, any number of AddHeader, then exactly one of StartBody,
-// StartChunked or EndHeaders. The body calls follow: WriteBody, then FinishBody for StartBody and StartChunked. A call in the wrong
-// order returns invalidParameter and writes nothing. A data refusal returns invalidData: a body longer than announced, a body
-// finished short of its length, and any call after TakeOver. A write error of the connection is returned as it is; the server then
-// closes the connection, so the writer does not write again.
+// The writer gathers the parts of the response in writeBuffer, and writes the buffer to the connection with one write when it is full,
+// when the response is complete, in WriteContinue, in TakeOver and at Flush(). A piece of the body that is at least as large as the
+// buffer is written on its own, from the caller's memory. An empty buffer writes every part at once. The call order is: Begin, any number
+// of AddHeader, then exactly one of StartBody, StartChunked or EndHeaders. The body calls follow: WriteBody, then FinishBody for StartBody
+// and StartChunked. A call in the wrong order returns invalidParameter and writes nothing. A data refusal returns invalidData: a body
+// longer than announced, a body finished short of its length, and any call after TakeOver. A write error of the connection is returned
+// as it is, and the writer does not write again; the server then closes the connection. A handler that leaves its response incomplete
+// may lose its last bytes: the gathered bytes are dropped with the connection.
 //
 // A handler may leave its answer to a step with RespondLater. The handler then writes nothing. The server reads the rest of the request
 // body, and runs the step with the writer open until the step has started a response.
@@ -77,6 +80,9 @@ private:
 	uint32 laterWaitMs = 0U;
 	Callback::Function<void(HttpExchange&)> laterStep;
 	Callback::Function<void()> laterAbandoned;
+	// The buffer of the parts that wait for a write, and the number of bytes of it that are gathered. An empty buffer gathers nothing.
+	std::span<uint8> gatherBuffer;
+	std::size_t gatheredBytes = 0U;
 
 
 public:
@@ -89,7 +95,8 @@ public:
 		SocketAdapter& requestConnection,
 		bool pipelined,
 		std::span<const std::string_view> names,
-		Callback::Ref<bool(std::size_t, std::string_view&)> captured)
+		Callback::Ref<bool(std::size_t, std::string_view&)> captured,
+		std::span<uint8> writeBuffer = {})
 		: head(requestHead)
 		, pattern(requestPattern)
 		, path(requestPath)
@@ -98,6 +105,7 @@ public:
 		, hasPipelinedBytes(pipelined)
 		, keptNames(names)
 		, capturedValue(captured)
+		, gatherBuffer(writeBuffer)
 	{
 	}
 
@@ -335,9 +343,14 @@ public:
 	}
 
 
-	// For the server only: writes the interim response 100 Continue. The writer state does not change.
+	// For the server only: writes the interim response 100 Continue, and flushes it. The writer state does not change.
 	ResultStatus WriteContinue() {
-		return WriteTexts({ "HTTP/1.1 100 Continue\r\n\r\n" });
+		ResultStatus result = WriteTexts({ "HTTP/1.1 100 Continue\r\n\r\n" });
+		if (result != ResultStatus::ok) {
+			return result;
+		}
+
+		return FlushGathered();
 	}
 
 
@@ -457,7 +470,8 @@ public:
 	}
 
 
-	// Ends the header block with no framing header and no Connection header. Used for 101 and for responses without a body.
+	// Ends the header block with no framing header and no Connection header, and flushes the head. Used for 101 and for responses without a
+	// body.
 	ResultStatus EndHeaders() {
 		if (state == WriterState::takenOver) {
 			return ResultStatus::invalidData;
@@ -468,7 +482,12 @@ public:
 		}
 
 		state = WriterState::noBody;
-		return WriteTexts({ "\r\n" });
+		ResultStatus result = WriteTexts({ "\r\n" });
+		if (result != ResultStatus::ok) {
+			return result;
+		}
+
+		return FlushGathered();
 	}
 
 
@@ -512,7 +531,8 @@ public:
 	}
 
 
-	// Ends the body: the last chunk after StartChunked, nothing after StartBody. A StartBody body that is not complete is refused.
+	// Ends the body: the last chunk after StartChunked, nothing after StartBody. A StartBody body that is not complete is refused. The
+	// response is complete after this call, and its gathered bytes are written.
 	ResultStatus FinishBody() {
 		if (state == WriterState::takenOver) {
 			return ResultStatus::invalidData;
@@ -524,19 +544,31 @@ public:
 			}
 
 			state = WriterState::complete;
-			return ResultStatus::ok;
+			return FlushGathered();
 		}
 
 		if (state == WriterState::chunkedBody) {
 			state = WriterState::complete;
-			if (IsHead() || bodyEndsWithClose) {
-				return ResultStatus::ok;
+			ResultStatus result = (IsHead() || bodyEndsWithClose) ? ResultStatus::ok : WriteTexts({ "0\r\n\r\n" });
+			if (result != ResultStatus::ok) {
+				return result;
 			}
 
-			return WriteTexts({ "0\r\n\r\n" });
+			return FlushGathered();
 		}
 
 		return ResultStatus::invalidParameter;
+	}
+
+
+	// Writes the gathered bytes now, for a handler that streams within one call. Returns ok when nothing is gathered. Once a write has
+	// failed, it returns that first error, and so does every later call. Invalid after TakeOver.
+	ResultStatus Flush() {
+		if (state == WriterState::takenOver) {
+			return ResultStatus::invalidData;
+		}
+
+		return FlushGathered();
 	}
 
 
@@ -573,8 +605,9 @@ public:
 	}
 
 
-	// Hands the connection to the handler. Valid only after EndHeaders, which is a 101 or any response without a body. A request that
-	// carried bytes after its head cannot be taken over: the call returns invalidData and the writer stays open.
+	// Hands the connection to the handler. Valid only after EndHeaders, which is a 101 or any response without a body. The gathered bytes
+	// are written first: when that write fails, the call returns its error and the writer stays open. A request that carried bytes after
+	// its head cannot be taken over: the call returns invalidData and the writer stays open.
 	ResultStatus TakeOver() {
 		if (state == WriterState::takenOver) {
 			return ResultStatus::invalidData;
@@ -582,6 +615,11 @@ public:
 
 		if (state != WriterState::noBody) {
 			return ResultStatus::invalidParameter;
+		}
+
+		ResultStatus flushed = FlushGathered();
+		if (flushed != ResultStatus::ok) {
+			return flushed;
 		}
 
 		if (hasPipelinedBytes) {
@@ -783,9 +821,8 @@ private:
 	}
 
 
-	// Writes the bytes with the time left before the deadline as the I/O timeout. The difference of two ticks is taken in uint32, so it
-	// is right across the wrap of the tick. A deadline that has passed gives either zero, or a difference whose top bit is set, which is
-	// negative when read as int32. The deadline is never more than 2^31 ms ahead, so the signed reading is exact.
+	// Gathers the bytes when they fit into the free room of the buffer. Otherwise the gathered bytes are flushed first, and then a piece of
+	// the buffer's size or more is written on its own, and a smaller piece is gathered. An empty buffer writes the bytes at once.
 	ResultStatus WriteBytes(std::span<const uint8> bytes) {
 		if (bytes.empty()) {
 			return ResultStatus::ok;
@@ -795,9 +832,52 @@ private:
 			return failedWrite;
 		}
 
+		if (bytes.size() > gatherBuffer.size() - gatheredBytes) {
+			ResultStatus flushed = FlushGathered();
+			if (flushed != ResultStatus::ok) {
+				return flushed;
+			}
+
+			if (bytes.size() >= gatherBuffer.size()) {
+				return SendBytes(bytes);
+			}
+		}
+
+		Gather(bytes);
+		return ResultStatus::ok;
+	}
+
+
+	// Copies the bytes to the end of the gathered bytes. The caller checks that they fit.
+	void Gather(std::span<const uint8> bytes) {
+		for (std::size_t index = 0U; index < bytes.size(); index++) {
+			gatherBuffer[gatheredBytes + index] = bytes[index];
+		}
+
+		gatheredBytes += bytes.size();
+	}
+
+
+	// Writes the gathered bytes with one write, and empties the buffer whatever the result is. With nothing gathered it returns the first
+	// error of the connection, or ok.
+	ResultStatus FlushGathered() {
+		if (gatheredBytes == 0U) {
+			return failedWrite;
+		}
+
+		std::size_t count = gatheredBytes;
+		gatheredBytes = 0U;
+		return SendBytes(gatherBuffer.first(count));
+	}
+
+
+	// Writes the bytes with the time left before the deadline as the I/O timeout. The difference of two ticks is taken in uint32, so it
+	// is right across the wrap of the tick. A deadline that has passed gives either zero, or a difference whose top bit is set, which is
+	// negative when read as int32. The deadline is never more than 2^31 ms ahead, so the signed reading is exact.
+	ResultStatus SendBytes(std::span<const uint8> bytes) {
 		if (hasDeadline) {
 			uint32 remainingMs = responseDeadlineTick - System::GetTick32();
-			if (remainingMs == 0U || static_cast<int32>(remainingMs) < 0) {
+			if (static_cast<int32>(remainingMs) <= 0) {
 				failedWrite = ResultStatus::timeout;
 				return failedWrite;
 			}

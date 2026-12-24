@@ -86,7 +86,8 @@ void TestAcceptedConnectionIsOpenAndRefusesOpen() {
 }
 
 
-// A slot that is used again gives a connection that starts with the default I/O timeout, not with the one of the connection before it.
+// A slot that is used again gives a connection that starts with the default I/O timeout and the default parameters, not with those of the
+// connection before it.
 void TestReusedSlotStartsWithDefaultIoTimeout() {
 	ResetStub();
 	SocketListenerAdapterESP<1> listener;
@@ -99,6 +100,9 @@ void TestReusedSlotStartsWithDefaultIoTimeout() {
 		return;
 	}
 
+	SocketAdapter::Parameters changed;
+	changed.connectTimeoutMs = 777U;
+	VHAL_CHECK_EQ(accepted.Value()->SetParameters(changed), ResultStatus::ok);
 	accepted.Value()->SetIoTimeout(0U);
 	VHAL_CHECK_EQ(accepted.Value()->Close(), ResultStatus::ok);
 	socketStubPendingAccepts.push_back(SocketStubOpen());
@@ -108,6 +112,7 @@ void TestReusedSlotStartsWithDefaultIoTimeout() {
 	if (reused.IsOk()) {
 		VHAL_CHECK(reused.Value() == accepted.Value());
 		VHAL_CHECK_EQ(reused.Value()->GetIoTimeout(), SocketAdapter::DefaultIoTimeoutMs);
+		VHAL_CHECK_EQ(reused.Value()->GetParameters().connectTimeoutMs, SocketAdapter::Parameters().connectTimeoutMs);
 	}
 
 	listener.Deinitialization();

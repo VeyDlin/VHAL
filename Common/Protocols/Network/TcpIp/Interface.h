@@ -2194,12 +2194,13 @@ private:
 
 	// A segment for an entry of the TIME-WAIT table (RFC 9293 section 3.10.7.4 and section 3.6.1). The entry checks the segment in the order of that
 	// section, with the state that it kept: RCV.NXT, the right edge of the window that we advertised last, and SND.NXT.
-	// 1. A RST is taken only at the exact RCV.NXT, and it removes the entry. Any other RST is dropped. A RST is never answered.
+	// 1. A RST at the exact RCV.NXT removes the entry. Another RST inside the window gets the ACK (RFC 5961 section 3), and one outside is dropped.
 	// 2. A SYN after RCV.NXT, without ACK, to a port with a listener reopens the four-tuple (RFC 6191) when a connection has room, and removes the
 	//    entry. With no room the SYN is dropped and the entry stays, so the peer's retry finds it again. Only an entry in TIME-WAIT reopens, not a
 	//    released connection in FIN-WAIT-2. Without a listener the SYN is checked as any other segment.
 	// 3. A segment that does not overlap the window is not acceptable: it is answered with the ACK <SEQ=SND.NXT><ACK=RCV.NXT>, and the entry stays.
-	// 4. A segment without ACK is dropped.
+	// 4. A SYN inside the window gets the ACK (RFC 5961 section 4). A peer that has restarted answers it with a RST at RCV.NXT, which removes the
+	//    entry, and its next SYN opens a new connection. Any other segment without ACK is dropped.
 	// 5. An acknowledgment number outside (SND.NXT - 65535, SND.NXT] is answered with the ACK. The send window is at most 65535 bytes, since the window
 	//    scale is not used, so that bound is the one that RFC 5961 section 5 gives the connection, with its maximum send window.
 	// 6. Text with new bytes, those at or after RCV.NXT and inside the window, draws a RST and ends the entry, since the application has released the
@@ -2216,8 +2217,10 @@ private:
 			TcpTimeWaitEntry entry = tcp.timeWait.entries[entryIndex];
 			bool bare = !segment.Has(TcpSegment::flagSyn) && !segment.Has(TcpSegment::flagFin) && segment.data.empty();
 			if (segment.Has(TcpSegment::flagReset)) {
-				if (TimeWaitAccepts(entry, segment) && segment.sequence == entry.receiveNext) {
+				if (segment.sequence == entry.receiveNext) {
 					tcp.timeWait.Remove(entryIndex);
+				} else if (TimeWaitAccepts(entry, segment)) {
+					SendTimeWaitAcknowledgment(entry, sourceMac);
 				}
 
 				return;
@@ -2239,6 +2242,11 @@ private:
 				return;
 			}
 
+			if (segment.Has(TcpSegment::flagSyn)) {
+				SendTimeWaitAcknowledgment(entry, sourceMac);
+				return;
+			}
+
 			if (!segment.Has(TcpSegment::flagAcknowledge)) {
 				return;
 			}
@@ -2252,9 +2260,8 @@ private:
 				return;
 			}
 
-			uint32 dataStart = segment.sequence + (segment.Has(TcpSegment::flagSyn) ? 1U : 0U);
-			uint32 dataEnd = dataStart + static_cast<uint32>(segment.data.size());
-			uint32 newStart = TcpSequence::Later(dataStart, entry.receiveNext);
+			uint32 dataEnd = segment.sequence + static_cast<uint32>(segment.data.size());
+			uint32 newStart = TcpSequence::Later(segment.sequence, entry.receiveNext);
 			uint32 newLimit = TcpSequence::Before(dataEnd, entry.receiveEdge) ? dataEnd : entry.receiveEdge;
 			if (TcpSequence::Before(newStart, newLimit)) {
 				TcpSegment reset;
@@ -2267,7 +2274,7 @@ private:
 				return;
 			}
 
-			if (entry.peerFinAwaited && segment.Has(TcpSegment::flagFin) && !segment.Has(TcpSegment::flagSyn) && dataEnd == entry.receiveNext) {
+			if (entry.peerFinAwaited && segment.Has(TcpSegment::flagFin) && dataEnd == entry.receiveNext) {
 				entry.receiveNext = entry.receiveNext + 1U;
 				entry.peerFinAwaited = false;
 				entry.startMs = now;

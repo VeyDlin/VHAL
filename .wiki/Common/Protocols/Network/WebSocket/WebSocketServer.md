@@ -1,6 +1,6 @@
 # WebSocketServer
 
-The server side of WebSocket (RFC 6455 4 and 5): the answer to an opening handshake, and the connection that follows it. The two parts are `WebSocketHandshake` and `WebSocketConnection`. Both run over an accepted `SocketAdapter`, so the same code serves a host test, an ESP32 or an STM32 with a TCP/IP stack behind the adapter. The frame rules come from [WebSocketFrame](WebSocketFrame.md).
+The server side of WebSocket (RFC 6455 4 and 5): the answer to an opening handshake, and the connection that follows it. The two parts are `WebSocketHandshake` and `WebSocketConnection`. Both run over an accepted `SocketAdapter`, so the same code serves a host test, an ESP32 or an STM32 with a TCP/IP stack behind the adapter. An accepted [SocketPort](../TcpIp/SocketPorts.md#socketlistenerport) of the TCP/IP stack of VHAL is one such socket. The frame rules come from [WebSocketFrame](WebSocketFrame.md).
 
 Headers:
 

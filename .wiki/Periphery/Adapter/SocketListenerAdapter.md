@@ -12,6 +12,7 @@ The class is not a template, for the same reason as `SocketAdapter`: an external
 |------|-------|--------|
 | ESP32 | `SocketListenerAdapterESP<MaxConnections>` | `Adapter/Port/ESP32/Common/SocketListenerAdapterESP.h` |
 | Host (tests only) | `SocketListenerAdapterHost<MaxConnections>` | `Adapter/Port/Host/SocketListenerAdapterHost.h`, see [Host port](Port/Host/Readme.md) |
+| TCP/IP stack of VHAL | `SocketListenerPort<Runner, PoolSize>` | `Protocols/Network/TcpIp/SocketListenerPort.h`, see [SocketPorts](../../Common/Protocols/Network/TcpIp/SocketPorts.md) |
 
 ## Parameters
 
@@ -62,7 +63,7 @@ The listener holds `MaxConnections` connections. `Accept()` takes a free slot an
 
 ## Timeouts
 
-`SetAcceptTimeout()` limits one `Accept()`. With `0`, `Accept()` only polls: it returns `timeout` at once when nothing is pending. The limit does not apply to the connections: each one has its own I/O timeout, set with `SetIoTimeout()` on that connection. A connection starts with the default `10000` (`SocketAdapter::DefaultIoTimeoutMs`), also when its slot was used before.
+`SetAcceptTimeout()` limits one `Accept()`. With `0`, `Accept()` only polls: it returns `timeout` at once when nothing is pending. The limit does not apply to the connections: each one has its own I/O timeout, set with `SetIoTimeout()` on that connection. A connection starts with the default `10000` (`SocketAdapter::DefaultIoTimeoutMs`) and with the default `SocketAdapter::Parameters`, also when its slot was used before.
 
 `busy` returns at once, without waiting. A loop that calls `Accept()` while every slot is in use spins, so the loop should wait a short time after `busy`.
 

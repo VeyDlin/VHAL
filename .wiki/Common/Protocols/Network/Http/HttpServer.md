@@ -1,6 +1,6 @@
 # HTTP server: HttpServer
 
-A header-only HTTP/1.0 and HTTP/1.1 server over a `SocketListenerAdapter`. The application calls `Process()` from its loop. The server accepts a connection, reads and parses the request, routes it to a handler, and steps every open connection once. It never waits for input and uses no heap. The client is on the [HttpClient and ServerSentEvents](Readme.md) page.
+A header-only HTTP/1.0 and HTTP/1.1 server over a `SocketListenerAdapter`. The application calls `Process()` from its loop. The server accepts a connection, reads and parses the request, routes it to a handler, and steps every open connection once. It never waits for input and uses no heap. The client is on the [HttpClient and ServerSentEvents](Readme.md) page. Over the TCP/IP stack of VHAL the listener is a [SocketListenerPort](../TcpIp/SocketPorts.md#socketlistenerport), with an example of the server.
 
 Header: `#include <Protocols/Network/Http/HttpServer.h>`
 
@@ -22,7 +22,7 @@ Header: `#include <Protocols/Network/Http/HttpServer.h>`
 
 | Type | Header | Role |
 |------|--------|------|
-| `HttpServer<Routes, MaxConnections, LineBytes, CaptureBytes>` | `HttpServer.h` | The server. The application creates one over a listener and calls `Process()` |
+| `HttpServer<Routes, MaxConnections, LineBytes, CaptureBytes, WriteBufferBytes>` | `HttpServer.h` | The server. The application creates one over a listener and calls `Process()`. `WriteBufferBytes` is optional, 256 by default |
 | `HttpRouteSet<Build>` | `HttpRoutes.h` | The route table, built at compile time from a captureless lambda. Provides `Match()` and `KeptHeaders()` |
 | `HttpExchange` | `HttpExchange.h` | One request and its response. The handler receives it and reads the request through it |
 | `HttpRequestParser<LineBytes, CaptureBytes>` | `HttpRequestParser.h` | Reads the request line and the header fields. The server uses it for each connection; the application does not call it |
@@ -90,7 +90,7 @@ void SetDevice(HttpExchange& exchange) {
 
 ## Response writer
 
-The writer writes straight to the connection. The calls must come in this order:
+The writer gathers the parts of a response and writes them with as few socket writes as it can (see Gathering). The calls must come in this order:
 
 1. `Begin(status)`: once, first. It writes the status line with the request's HTTP version.
 2. `AddHeader(name, value)`: zero or more, only between `Begin` and the header block end. The name must not be empty, and neither name nor value may hold CR, LF or NUL.
@@ -109,6 +109,17 @@ A call in the wrong order returns `invalidParameter` and writes nothing. A data 
 
 `BeginWithReason(status, reason)` writes the status line with a reason phrase that the caller gives, for a status of three digits that the table lacks. The WebSocket route answers 426 and 503 with it. The phrase must hold no CR, LF or NUL. The state checks are those of `Begin()`.
 
+### Gathering
+
+The parts of a response wait in a buffer of `WriteBufferBytes` bytes, which the server owns. A part that fits into the free room is copied. A part that does not fit flushes the buffer first. After that, a part of the buffer's size or more is written on its own, from the caller's memory, and a smaller part is copied. So a small answer, head and body, goes out in one socket write, and a large piece of a body is not copied. The gathered bytes are written when the response is complete, at the end of the header block (`EndHeaders()`), before `100 Continue`, before a takeover, and at `Flush()`.
+
+`Flush()` writes the gathered bytes now, for a handler that streams within one call. It returns `ok` when nothing is gathered. After a failed write it returns the first error, as every later write does. It returns `invalidData` after `TakeOver()`.
+
+- `WriteBufferBytes` is the fifth template parameter, 256 by default. 0 writes each part at once, with no buffer.
+- One buffer serves all connections of the server, because a handler, and each run of a deferred step, runs alone inside `Process()`.
+- A response that is left incomplete loses the bytes it has gathered: the connection closes without them (see Completeness).
+- A write error that appears at a flush is the response's error. The connection closes, as for any failed write.
+
 ### Streaming
 
 `StartChunked()` is for a body whose length is not known when the headers are sent.
@@ -124,7 +135,7 @@ A call in the wrong order returns `invalidParameter` and writes nothing. A data 
 - the header block has ended and the body is finished: a fixed body has written its full length, or a chunked body has written its final chunk;
 - or the response has no body: status 1xx other than 101, 204, 304, or any HEAD response. A 101 is complete only by a takeover.
 
-Any other incomplete response closes the connection, even for a keep-alive request. After the handler returns, an unfinished response closes the connection without writing anything more.
+Any other incomplete response closes the connection, even for a keep-alive request. After the handler returns, an unfinished response closes the connection without writing anything more, and the bytes it has gathered are dropped. A header block that has ended (`EndHeaders()`) is written at once, so its head is out even when the response is incomplete.
 
 ## TakeOver
 
@@ -133,6 +144,7 @@ Any other incomplete response closes the connection, even for a keep-alive reque
 - `CanTakeOver()` is false when `TakeOver()` would refuse for the request's bytes, so a handler can answer before it writes a 101.
 - It returns `invalidParameter` when called before `EndHeaders()`.
 - It returns `invalidData`, and the connection stays with the server, when the request carried bytes after its head in the same read, or when the request has a body (a non-zero `Content-Length`). A body that has not arrived yet counts too.
+- The head of the 101 is written before the handover. When that write fails, `TakeOver()` returns the write error, the socket stays with the server, and the connection closes.
 - A refused 101 closes the connection, since the response is then incomplete.
 - When it succeeds, the server stops reading, writing and closing the connection, and forgets its own slot. `Socket()` returns the connection for the new owner. The listener's pool slot is free for `Accept()` again only when the new owner calls `Close()` on the socket.
 
@@ -316,6 +328,7 @@ A WebSocket endpoint is one route of this server: `WebSocketUpgrade<Server>` wit
 | `LineBytes` | Two buffers of `LineBytes + 1` bytes per slot | The line buffer and the copy of the request target |
 | `CaptureBytes` | `CaptureBytes` bytes per slot | Captured header values; each stored value also takes 8 bytes of bookkeeping |
 | Route set | None per slot | The routes, the kept headers and the trie are constants; a builder holds at most 32 routes |
+| `WriteBufferBytes` | `WriteBufferBytes` bytes once per server, and 16 bytes per slot for the buffer span and the gathered count of the slot's exchange | 0 writes each part at once. The 16 bytes per slot stay with 0, because the exchange holds them whatever the size |
 
 Each `Process()` call also uses a 128-byte read buffer on the stack.
 
@@ -323,15 +336,21 @@ The probe below includes the deferred answer: the step, the abandoned callback a
 
 ### Measured size
 
-The probe in `Common/Protocols/Network/Http/.test/size/` builds one server with one GET route on a Cortex-M4 at `-Os`. The sizes are in bytes of the object file.
+The probes in `Common/Protocols/Network/Http/.test/size/` build one server with one GET route, and one with a GET route and a WebSocket route, at `-Os`. The sizes are in bytes of the object file, measured with ARM GCC 15.2.1.
 
 | Build | text | data | bss |
 |-------|------|------|-----|
-| Cortex-M4, `-Os`, one GET route | 6633 | 4 | 1352 |
-| Cortex-M4, `-Os`, one GET route and one WebSocket route | 12212 | 4 | 2544 |
+| Cortex-M4, one GET route, `WriteBufferBytes` 256 (default) | 6853 | 4 | 1640 |
+| Cortex-M4, one GET route, `WriteBufferBytes` 0 | 6821 | 4 | 1384 |
+| Cortex-M4, GET and WebSocket routes, `WriteBufferBytes` 256 | 12466 | 4 | 2832 |
+| Cortex-M4, GET and WebSocket routes, `WriteBufferBytes` 0 | 12432 | 4 | 2576 |
+| Cortex-M0+, one GET route, `WriteBufferBytes` 256 | 7003 | 4 | 1640 |
+| Cortex-M0+, one GET route, `WriteBufferBytes` 0 | 6987 | 4 | 1384 |
+| Cortex-M0+, GET and WebSocket routes, `WriteBufferBytes` 256 | 12786 | 4 | 2832 |
+| Cortex-M0+, GET and WebSocket routes, `WriteBufferBytes` 0 | 12768 | 4 | 2576 |
 
-The probe builds two connection slots (`MaxConnections` 2). The second row is the server with a WebSocket route, which adds the session pool and the upgrade of [WebSocketServer](../WebSocket/WebSocketServer.md). Its link keeps no `__throw_*` helper (the probe's `FORBID abort "__throw_*"`).
+The probes build two connection slots (`MaxConnections` 2). The WebSocket rows are the server with a WebSocket route, which adds the session pool and the upgrade of [WebSocketServer](../WebSocket/WebSocketServer.md). Their link keeps no `__throw_*` helper (the probe's `FORBID abort "__throw_*"`).
 
-`text` is the code, and it includes the read-only data. `bss` is the RAM of the server object. It does not count the buffers that the caller places.
+`text` is the code, and it includes the read-only data. `bss` is the RAM of the server object, and it includes the write buffer of `WriteBufferBytes`. It does not count the buffers that the caller places.
 
 Choose `CaptureBytes` for the largest total of the kept headers of one request, and `LineBytes` for the longest request target the device must accept. Longer requests are answered 414 or 431.
