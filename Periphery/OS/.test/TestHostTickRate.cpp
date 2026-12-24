@@ -15,6 +15,12 @@
 #include <ratio>
 #include <type_traits>
 
+#if defined(_WIN32)
+	#define WIN32_LEAN_AND_MEAN
+	#include <windows.h>
+	#include <timeapi.h>
+#endif
+
 
 using namespace std::chrono_literals;
 using HostTest::HostClock;
@@ -67,7 +73,13 @@ void TestSleepIsCutToTicks() {
 }
 
 
+// Windows wakes a wait at its timer tick, which is 15.6 ms by default. A 1 ms timer resolution is asked for here, so that a wait of one
+// tick (10 ms) and a wait of one millisecond can be told apart. The timer resolution ends with the program.
 int main() {
+#if defined(_WIN32)
+	timeBeginPeriod(1);
+#endif
+
 	TestTimeOutsAreCutToTicks();
 	TestShortWaitIsNoWait();
 	TestWaitEndsAtTheTick();

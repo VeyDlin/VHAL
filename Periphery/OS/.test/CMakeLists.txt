@@ -35,11 +35,17 @@ vhal_test(
   INCLUDES ${osHostIncludes}
   LIBS Threads::Threads)
 
+# The tick rate test asks Windows for a 1 ms timer resolution (timeBeginPeriod), which is in winmm.
+set(osTickRateLibs Threads::Threads)
+if(WIN32)
+  list(APPEND osTickRateLibs winmm)
+endif()
+
 vhal_test(
   TestHostTickRate.cpp
   INCLUDES ${osHostIncludes}
   DEFINES VHAL_RTOS_HOST_TICK_HZ=100
-  LIBS Threads::Threads)
+  LIBS ${osTickRateLibs})
 
 vhal_check(DeathChecks/RunDeath.cmake ARGS SecondLock INCLUDES ${osHostIncludes})
 vhal_check(DeathChecks/RunDeath.cmake ARGS ForeignUnlock INCLUDES ${osHostIncludes})

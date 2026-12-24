@@ -60,6 +60,20 @@ public:
 };
 
 
+// Sleeps five periods of 10 ms from the time it starts, then records that it finished.
+class PeriodicThread: public OS::ThreadStatic<512> {
+public:
+	std::atomic<bool> finished { false };
+
+	void Execute() override {
+		for (int period = 0; period < 5; period++) {
+			SleepUntil(10ms);
+		}
+		finished.store(true);
+	}
+};
+
+
 // Enters a critical section once it starts. The test holds the section on the main thread and checks that this thread does not enter.
 class SectionEnterer: public OS::ThreadStatic<512> {
 public:
@@ -80,6 +94,7 @@ SignalWaiter oneMsWait;
 SignalWaiter foreverWait;
 SignalWaiter maskedWait;
 SectionEnterer sectionEnterer;
+PeriodicThread periodic;
 
 
 void TestThreadRuns() {
@@ -198,6 +213,19 @@ void TestSignalOutsideMask() {
 }
 
 
+// A periodic thread wakes at its period, not after it: five periods of 10 ms take 50 ms. The wake times are whole milliseconds, so the
+// first period may begin up to 1 ms before the thread was created, and the lower bound allows for that.
+void TestSleepUntilPeriods() {
+	periodic.finished.store(false);
+	HostClock::time_point start = HostClock::now();
+	OS::Rtos::CreateThread(periodic, OS::ThreadPriority::normal, "period");
+
+	VHAL_CHECK(HostTest::WaitForFlag(periodic.finished, 2000ms));
+	std::int64_t elapsed = HostTest::MillisecondsSince(start);
+	HOST_CHECK_TIME(elapsed, 49, HostTest::UpperBoundMs(50));
+}
+
+
 // A critical section keeps another thread out until the section ends.
 void TestCriticalSectionExcludes() {
 	{
@@ -224,6 +252,7 @@ int main() {
 	TestOneMsTimeOut();
 	TestForeverWait();
 	TestSignalOutsideMask();
+	TestSleepUntilPeriods();
 	TestCriticalSectionExcludes();
 
 	VhalCheck::ExitNow("TestHostThreads");
