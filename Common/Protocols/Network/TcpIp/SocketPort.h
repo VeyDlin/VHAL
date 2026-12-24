@@ -393,7 +393,8 @@ private:
 		handle = socket;
 		bool settled = runner.Wait(RemainingMs(start, parameters.connectTimeoutMs), [socket](StackType& stack) -> bool {
 			Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
-			return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state != TcpIp::TcpState::synSent;
+			// The handshake is over when the state is neither SYN-SENT nor SYN-RECEIVED: a simultaneous open is still in SYN-RECEIVED.
+			return status.IsErr() || status.Value().error != ResultStatus::ok || (status.Value().state != TcpIp::TcpState::synSent && status.Value().state != TcpIp::TcpState::synReceived);
 		});
 
 		Result<TcpIp::TcpStatus> status = runner.Call([socket](StackType& stack) -> Result<TcpIp::TcpStatus> {

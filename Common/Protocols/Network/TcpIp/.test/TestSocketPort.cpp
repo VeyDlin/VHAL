@@ -68,6 +68,14 @@ void RefuseSynWithReset(ScriptedPeerLink& peer, const TcpIp::TcpSegment& seen) {
 }
 
 
+// A simultaneous open that then stays silent: a bare SYN makes the client go to SYN-RECEIVED, and its SYN,ACK is not answered.
+void SimultaneousOpenThenSilence(ScriptedPeerLink& peer, const TcpIp::TcpSegment& seen) {
+	if (seen.flags == tcpSyn) {
+		peer.Reply(tcpSyn, {});
+	}
+}
+
+
 // Takes the data of each segment into captured, and acknowledges it. The SYN is answered as well.
 void CaptureAndAcknowledge(ScriptedPeerLink& peer, const TcpIp::TcpSegment& seen) {
 	if (seen.flags == tcpSyn) {
@@ -268,6 +276,21 @@ static void SilentPeerTimesOutAtTheConnectTimeoutAndFreesTheSlot() {
 
 	rig.link.SetTcpRule(AnswerSynWithSynAck);
 	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::ok);
+}
+
+
+// The open waits for the end of the handshake, and not for the first state that is not SYN-SENT: after a simultaneous open the connection is in
+// SYN-RECEIVED, which the handshake has not ended, so the open waits to its connect timeout and does not report ok.
+static void OpenWaitsOutASimultaneousOpenUntilItsTimeout() {
+	ResetPeerState();
+	Rig rig;
+	rig.link.SetTcpRule(SimultaneousOpenThenSilence);
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(500U)), ResultStatus::ok);
+
+	uint32 start = tickingNowMs;
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::timeout);
+	VHAL_CHECK(tickingNowMs - start >= 500U);
+	VHAL_CHECK(!rig.plain.IsOpen());
 }
 
 
@@ -700,6 +723,7 @@ int main() {
 	NameWithoutResolverIsNotSupported();
 	RefusedConnectionIsNoConnectionAndFreesTheSlot();
 	SilentPeerTimesOutAtTheConnectTimeoutAndFreesTheSlot();
+	OpenWaitsOutASimultaneousOpenUntilItsTimeout();
 	OpenDeadlineHoldsAcrossTheClockWrap();
 	OpenByNameResolvesThroughTheDnsClient();
 	OpenByUnknownNameIsNotFound();
