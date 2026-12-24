@@ -77,6 +77,10 @@ struct InterfaceSettings {
 	// chosen, so that Check() refuses it without Tcp() whatever the order of the calls. Zero is no table.
 	std::size_t tcpTimeWaitEntries = 4U;
 	bool tcpTimeWaitChosen = false;
+
+	// The rings of the connections come from the IPinnedAllocator given with SetTcpAllocator, not from the table. TcpBuffersFromAllocator() sets it;
+	// it needs Tcp(). Off, the table holds the rings, and the connections have no allocator code.
+	bool tcpBuffersFromAllocator = false;
 };
 
 
@@ -317,6 +321,17 @@ public:
 	}
 
 
+	// The rings of the TCP connections come from an IPinnedAllocator (IPinnedAllocator.h), which the application gives to the interface with
+	// SetTcpAllocator() before the first connection. A connection takes two pinned blocks when it is claimed, one for each ring, and gives them back
+	// when its slot is free. The sizes of the rings are then the socket's settings, or the Tcp() sizes when those are 0. Off unless this is called,
+	// and then the table holds the rings and the interface has no allocator code. It needs Tcp(), which Check() enforces.
+	constexpr InterfaceBuilder TcpBuffersFromAllocator() const {
+		InterfaceBuilder next = *this;
+		next.settings.tcpBuffersFromAllocator = true;
+		return next;
+	}
+
+
 	constexpr InterfaceSettings GetSettings() const {
 		return settings;
 	}
@@ -339,6 +354,8 @@ public:
 			settings.tcpListeners == 0U || settings.tcpConnections > 0U);
 		Require<"TcpIp: TcpTimeWait() needs Tcp(): the entries belong to the connections">(
 			!settings.tcpTimeWaitChosen || settings.tcpConnections > 0U);
+		Require<"TcpIp: TcpBuffersFromAllocator() needs Tcp(): the buffers belong to the connections">(
+			!settings.tcpBuffersFromAllocator || settings.tcpConnections > 0U);
 		return true;
 	}
 };
