@@ -10,7 +10,7 @@
 namespace OS {
 	// A timer runs Execute() on a thread of its own, once per interval. Start, Stop and Restart may be called from another thread or from
 	// an interrupt. The timer must have been created by Rtos::CreateThread before the first call: a call on a timer that was not created
-	// is an error, as a resume was before this rule.
+	// is an error.
 	//
 	// What each call does, by the state the timer is in when the call arrives:
 	//
@@ -101,8 +101,8 @@ namespace OS {
 				} else {
 					SleepInterval();
 
-					if (ReadState() == State::Run) {
-						std::uint32_t countBefore = ReadChangeCount();
+					std::uint32_t countBefore = 0U;
+					if (IsDue(countBefore)) {
 						Execute();
 						EndExecute(countBefore);
 					}
@@ -123,9 +123,12 @@ namespace OS {
 		}
 
 
-		inline std::uint32_t ReadChangeCount() {
+		// True when the timer still runs at the end of its interval. count takes the number of changes at that moment, in the same section, so
+		// every change after it is one that came during Execute().
+		inline bool IsDue(std::uint32_t &count) {
 			CriticalSection section;
-			return changeCount;
+			count = changeCount;
+			return state == State::Run;
 		}
 
 
