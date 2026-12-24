@@ -518,7 +518,7 @@ The application calls `Start()` once and `Step()` in its loop, from one task.
 - The ephemeral search and `ConnectTcp()` with a given port respect the entries: a port held by one is not chosen, and a given one is `addressAlreadyInUse`.
 - An address change empties the table.
 
-The cost is measured by the size test. The table of 4 entries takes 112 bytes of RAM and 1292 bytes of text on a Cortex-M4 (112 bytes and 1404 bytes on a Cortex-M0+). Without the table a slot in TIME-WAIT waits for its own 2 MSL, and `ConnectTcp()` on the same port waits with it.
+The cost is measured by the size test. The table of 4 entries takes 112 bytes of RAM and 1296 bytes of text on a Cortex-M4 (112 bytes and 1404 bytes on a Cortex-M0+). Without the table a slot in TIME-WAIT waits for its own 2 MSL, and `ConnectTcp()` on the same port waits with it.
 
 ## Out-of-Order Text
 
@@ -548,7 +548,7 @@ A slot holds its connection, its key and handle, and its two rings. With the rin
 - With an allocator that refuses a block, `ConnectTcp()` returns `outOfMemory`, and no slot is taken. A SYN that finds no memory for a listener's connection is dropped in silence, and counts in `connectionsDropped`.
 - `sendBytes` and `receiveBytes` of `TcpSocketSettings` and `TcpListenerSettings` are 0 for the builder's size, and 536 to 65535 bytes otherwise, with this option only.
 
-The size test measures the cost of the rings from a heap. With `Tcp(4)`, the rings in the table take 22364 bytes of RAM on a Cortex-M4. The rings from a `Memory::Heap` of 8192 bytes take 14644 bytes, and the 8192 bytes of the heap are in that program's RAM. The text of that program is 16576 bytes, against 14900 for the rings in the table.
+The size test measures the cost of the rings from a heap. With `Tcp(4)`, the rings in the table take 22364 bytes of RAM on a Cortex-M4. The rings from a `Memory::Heap` of 8192 bytes take 14644 bytes, and the 8192 bytes of the heap are in that program's RAM. The text of that program is 16588 bytes, against 14912 for the rings in the table.
 
 ### Example: the Rings from a Heap
 
@@ -648,11 +648,11 @@ For a small client, a small server and four connections:
 
 | Role | Options | Row of the size test | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |------|---------|----------------------|--------:|-------:|---------:|--------:|
-| Small client, native calls | `Tcp(1)` | `ConfigInterfaceTcp` | 14680 | 9200 | 16464 | 9200 |
-| Small client over a socket port | `Tcp(1)`, `SocketPort` | `ConfigSocketPort` | 17034 | 9304 | 18830 | 9304 |
-| Small server over a socket listener port | `Tcp(1)`, `TcpListeners(1)`, `SocketListenerPort` with a pool of 1 | `ConfigSocketListenerPort` | 19864 | 9420 | 21932 | 9420 |
-| Four connections, rings in the table | `Tcp(4)` | `ConfigInterfaceTcpFourStatic` | 14900 | 22364 | 16712 | 22364 |
-| Four connections, rings from a heap | `Tcp(4)`, `TcpBuffersFromAllocator()` | `ConfigInterfaceTcpFourAllocator` | 16576 | 14644 | 18356 | 14644 |
+| Small client, native calls | `Tcp(1)` | `ConfigInterfaceTcp` | 14696 | 9200 | 16480 | 9200 |
+| Small client over a socket port | `Tcp(1)`, `SocketPort` | `ConfigSocketPort` | 17050 | 9304 | 18846 | 9304 |
+| Small server over a socket listener port | `Tcp(1)`, `TcpListeners(1)`, `SocketListenerPort` with a pool of 1 | `ConfigSocketListenerPort` | 19880 | 9420 | 21952 | 9420 |
+| Four connections, rings in the table | `Tcp(4)` | `ConfigInterfaceTcpFourStatic` | 14912 | 22364 | 16728 | 22364 |
+| Four connections, rings from a heap | `Tcp(4)`, `TcpBuffersFromAllocator()` | `ConfigInterfaceTcpFourAllocator` | 16588 | 14644 | 18372 | 14644 |
 
 The size test has no row with a listener and four connections. The two rows with four connections are the nearest measured numbers, and they have no listener.
 
@@ -660,15 +660,15 @@ The cost of each option is measured against `Tcp(1)`:
 
 | Option | Row of the size test | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |--------|----------------------|--------:|-------:|---------:|--------:|
-| `Tcp(1)` with its TIME-WAIT table of 4 entries | `ConfigInterfaceTcp` | 14680 | 9200 | 16464 | 9200 |
-| `Tcp(1)` and `TcpTimeWait(0)` | `ConfigInterfaceTcpNoTimeWait` | 13388 | 9088 | 15060 | 9088 |
-| `Tcp(1)` and `TcpOutOfOrder(4)` | `ConfigInterfaceTcpOutOfOrder` | 15452 | 9244 | 17400 | 9244 |
-| `Tcp(1)` and `Statistics()` | `ConfigInterfaceTcpStatistics` | 15228 | 9304 | 17076 | 9304 |
-| `Tcp(1)` and `TcpListeners(1)`, with a program that listens and accepts | `ConfigInterfaceTcpListener` | 15752 | 9252 | 17576 | 9252 |
+| `Tcp(1)` with its TIME-WAIT table of 4 entries | `ConfigInterfaceTcp` | 14696 | 9200 | 16480 | 9200 |
+| `Tcp(1)` and `TcpTimeWait(0)` | `ConfigInterfaceTcpNoTimeWait` | 13400 | 9088 | 15076 | 9088 |
+| `Tcp(1)` and `TcpOutOfOrder(4)` | `ConfigInterfaceTcpOutOfOrder` | 15468 | 9244 | 17416 | 9244 |
+| `Tcp(1)` and `Statistics()` | `ConfigInterfaceTcpStatistics` | 15240 | 9304 | 17092 | 9304 |
+| `Tcp(1)` and `TcpListeners(1)`, with a program that listens and accepts | `ConfigInterfaceTcpListener` | 15764 | 9252 | 17584 | 9252 |
 
-The TIME-WAIT row is the table's cost: 1292 bytes of text and 112 bytes of RAM on a Cortex-M4. The out-of-order row is 772 bytes of text and 44 bytes of RAM for one connection, which is the program's only connection. The listener row also counts the program's accept, receive and send calls, so it is not the cost of the option alone.
+The TIME-WAIT row is the table's cost: 1296 bytes of text and 112 bytes of RAM on a Cortex-M4. The out-of-order row is 772 bytes of text and 44 bytes of RAM for one connection, which is the program's only connection. The listener row also counts the program's accept, receive and send calls, so it is not the cost of the option alone.
 
-To pick the options: a client that opens one connection at a time needs `Tcp(1)`. `TcpTimeWait(0)` saves 1292 bytes of text and 112 bytes of RAM on a Cortex-M4, and the price is that a slot in TIME-WAIT waits for 2 MSL after each close. A server needs `TcpListeners()`, and enough connections for its backlog and for the sessions that it serves at once. Out-of-order text pays on a lossy path, and it costs 44 bytes of RAM for each connection that has it. Each ring in the table is 2048 bytes of RAM for the default size. With `TcpBuffersFromAllocator()` the rings come from memory that the application sets aside, and the table keeps two pointers for each slot.
+To pick the options: a client that opens one connection at a time needs `Tcp(1)`. `TcpTimeWait(0)` saves 1296 bytes of text and 112 bytes of RAM on a Cortex-M4, and the price is that a slot in TIME-WAIT waits for 2 MSL after each close. A server needs `TcpListeners()`, and enough connections for its backlog and for the sessions that it serves at once. Out-of-order text pays on a lossy path, and it costs 44 bytes of RAM for each connection that has it. Each ring in the table is 2048 bytes of RAM for the default size. With `TcpBuffersFromAllocator()` the rings come from memory that the application sets aside, and the table keeps two pointers for each slot.
 
 ## TCP Statistics
 

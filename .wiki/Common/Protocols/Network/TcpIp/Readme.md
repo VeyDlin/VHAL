@@ -329,8 +329,8 @@ With `Tcp(1)`, the interface holds one connection with its two rings of 2048 byt
 
 | Target | Interface with `Tcp(1)` | `Tcp(1)` with `Statistics()` |
 |--------|-------------------------|------------------------------|
-| Cortex-M4 (`.test/size/Size.cmake`) | RAM 9200 bytes, text 14680 bytes | RAM 9304 bytes, text 15228 bytes |
-| Cortex-M0+ (`.test/size/Size.cmake`) | RAM 9200 bytes, text 16464 bytes | RAM 9304 bytes, text 17076 bytes |
+| Cortex-M4 (`.test/size/Size.cmake`) | RAM 9200 bytes, text 14696 bytes | RAM 9304 bytes, text 15240 bytes |
+| Cortex-M0+ (`.test/size/Size.cmake`) | RAM 9200 bytes, text 16480 bytes | RAM 9304 bytes, text 17092 bytes |
 
 ## UDP Sockets
 
@@ -505,4 +505,18 @@ The expected bytes are written out by hand in `.test/Vectors.h`: a captured echo
 | `TestInterfaceTcpFaults` | Two interfaces on a simulated wire, each end's frames through a `FaultLink`: 300 KB each way at once, under eight seeds and four mixes (loss, reorder and duplicates at 5 %, and all three with 1 % bit errors). The data is identical, each fault of the mix fires, both ends close, and the slots are free after 2 MSL. Each run is made without `TcpOutOfOrder`, with it at one end, and with it at both ends, and the simulated time of each run is printed. One run more of the first mix has a listener on the second end, which accepts the connection after two seconds; it is made without the option and with it at both ends |
 | `TestInterfaceTcpRandom` | Two interfaces with `Tcp(4)` and 536-byte rings, each with two listeners, a random sequence of opens, sends, receives, closes, aborts, stale handles, injected segments and ICMP errors, address changes and clock jumps across the wrap of 2^32, over faulty wires, three seeds without `TcpOutOfOrder` and the same three with it at both ends. The bytes are a prefix of the stream, the counters are monotone and exact, and every slot is free at the end. Three more runs have the rings from an allocator that refuses now and then: after every step a free slot holds no block and its rings are empty, each busy slot holds two blocks, and the allocator's live blocks are exactly those, and at the end the allocators are empty |
 | `TestInterfaceTcpAllocator` | The rings from an allocator: the socket's sizes checked (536 to 65535 bytes, the odd ones carried through a transfer) and asked with alignment 1; `notReady` without an allocator, `notSupported` for a size without the option, and `outOfMemory` with one block given back when the other is refused; `SetTcpAllocator()` returns `busy` while blocks are held; the interface's destructor gives back what it holds; each way that a slot frees its blocks, at once or at the next `Poll()` (abort, reset, handshake time-out, the TIME-WAIT table, the last ACK, a closed listener, an address change), a held handle keeping them until it goes; a RST and a SYN in one `Poll()`, and a TIME-WAIT entry and a SYN in one `Poll()`, with room for one connection; a SYN without memory dropped and counted; `Memory::Heap`, `PoolAllocator` and `ManagedHeap` over cells; `SocketPort` reporting no memory as `busy`; and 50 clients one after another |
+| `TestTcpTimeWaitMatrix` | Fourteen kinds of segment to a TIME-WAIT entry and to a released connection in FIN-WAIT-2, against RFC 9293 section 3.10.7.4, and the SYN that reopens the four-tuple with and without a listener and a free slot |
+| `TestInterfaceTcpTimeWaitExpiry` | A frame for an entry whose time has passed, before a poll has removed it |
+| `TestTcpFastRetransmit` | One lost segment of ten is sent again on the third duplicate ACK, with no timer, against a scripted receiver and between two stacks |
+| `TestTcpPassiveSynInSynReceived` | Another SYN to a half-open connection of a listener returns it to LISTEN |
+| `TestTcpPassiveOutOfOrderClose` | An accepted connection closed while a gap is open and the peer's FIN waits behind it |
+| `TestTcpAddressChangeStates` | Another address, no address and another gateway in six states of a server's connection |
+| `TestTcpServerLiveness` | A server for a long simulated time against ten kinds of peer and four kinds of application, with and without keep-alive, with both sources of the rings: every slot, backlog place, entry and block is free at the time that the settings give |
+| `TestTcpServerLimits` | The largest settings across the wrap of the clock: 16 listeners, a backlog of 255, 255 TIME-WAIT entries, 16 out-of-order ranges, and rings of 536 and 65535 bytes |
+| `TestTcpListenerCalls` | The calls of a listener and its connections in every order of three, with a client between any two of them |
+| `TestTcpAllocators` | The rings from a heap that is defragmented during a transfer, from blocks at odd addresses between guard bytes, and from a `ManagedHeap`; exhaustion and recovery |
+| `TestSocketPortRobustness` | `SocketPort` with more data than both rings hold, destroyed with bytes in its ring, at the timeouts 0, 1 and the largest, and across the wrap of the clock |
+| `TestSocketPortRunners` | `SocketPort` over runners that poll at random moments or not at all, while the peer resets, closes, sends or falls silent between two calls |
+| `TestSocketListenerPortOrders` | `SocketListenerPort` in every order of three calls, and a pooled connection that is used again: nothing of the old one shows in the new one |
+| `TestSocketListenerUsers` | What the servers rely on: a full pool, a reset before `Accept()`, the peer of a closed connection, and the bytes before the peer's FIN |
 | `size` | The interface's text and RAM on a Cortex-M4 and a Cortex-M0+, without and with Statistics(), as its cost over a baseline with the same fake link, and the socket and TCP rows of [Choosing Sizes](Tcp.md#choosing-sizes) |
