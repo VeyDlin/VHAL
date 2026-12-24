@@ -398,6 +398,48 @@ static void SettingsAndCountersOfTheSocketModule() {
 }
 
 
+// A slot that is free holds no port: once its handle is let go and its connection closed, the same local port with the same remote end is free
+// again, for PortInUse and for the lookup (the rule of a free slot in TcpConnectionTable.h).
+static void FreeSlotDoesNotHoldItsPort() {
+	Table table;
+	TcpSocket handle = table.Claim(50000U, remoteOne);
+	VHAL_CHECK(table.PortInUse(50000U, remoteOne));
+	VHAL_CHECK(table.Release(handle));
+	VHAL_CHECK(!table.PortInUse(50000U, remoteOne));
+	VHAL_CHECK_EQ(table.FindConnection(remoteOne, 50000U), Table::noConnection);
+	TcpSocket again = table.Claim(50000U, remoteOne);
+	VHAL_CHECK(again.IsValid());
+	VHAL_CHECK(table.PortInUse(50000U, remoteOne));
+}
+
+
+// The builder accepts each limit of Tcp() and of the TCP timing settings at its end: 32 connections, rings of 536 and of 65535 bytes, a transmit
+// buffer of 590 bytes, a retransmission time-out of 200 and of 60000 ms, a lifetime of 1 ms, and a give-up time of the largest interval. A value
+// past a limit is refused at compile time (BuilderErrors), so each of these is a constant expression that the build checks.
+static constexpr InterfaceBuilder mostConnections = InterfaceBuilder().Clock<&TestNow>().Random<&TestRandom>().Tcp(32U, 536U, 536U).TransmitBufferSize(590U);
+static constexpr InterfaceBuilder largestRings = InterfaceBuilder().Clock<&TestNow>().Random<&TestRandom>().Tcp(1U, 65535U, 65535U).TransmitBufferSize(590U);
+static constexpr InterfaceBuilder shortestTimes = InterfaceBuilder().Clock<&TestNow>().Random<&TestRandom>().Tcp().TransmitBufferSize(590U).TcpMinimumRetransmitMs(200U).TcpMaximumSegmentLifetimeMs(1U).TcpGiveUpMs(1000U);
+static constexpr InterfaceBuilder longestTimes = InterfaceBuilder().Clock<&TestNow>().Random<&TestRandom>().Tcp().TransmitBufferSize(590U).TcpMinimumRetransmitMs(60000U).TcpGiveUpMs(TcpIp::MaximumTcpIntervalMs);
+static_assert(mostConnections.Check() && mostConnections.GetSettings().tcpConnections == 32U);
+static_assert(largestRings.Check() && largestRings.GetSettings().tcpSendBytes == 65535U && largestRings.GetSettings().tcpReceiveBytes == 65535U);
+static_assert(shortestTimes.Check() && shortestTimes.GetSettings().tcpMinimumRetransmitMs == 200U);
+static_assert(shortestTimes.GetSettings().tcpMaximumSegmentLifetimeMs == 1U && shortestTimes.GetSettings().tcpGiveUpMs == 1000U);
+static_assert(longestTimes.Check() && longestTimes.GetSettings().tcpMinimumRetransmitMs == 60000U);
+static_assert(longestTimes.GetSettings().tcpGiveUpMs == TcpIp::MaximumTcpIntervalMs);
+
+
+static void BuilderAcceptsItsOwnLimits() {
+	VHAL_CHECK(mostConnections.Check());
+	VHAL_CHECK(largestRings.Check());
+	VHAL_CHECK(shortestTimes.Check());
+	VHAL_CHECK(longestTimes.Check());
+	VHAL_CHECK_EQ(mostConnections.GetSettings().tcpSendBytes, 536U);
+	VHAL_CHECK_EQ(largestRings.GetSettings().tcpReceiveBytes, 65535U);
+	VHAL_CHECK_EQ(shortestTimes.GetSettings().tcpMaximumSegmentLifetimeMs, 1U);
+	VHAL_CHECK_EQ(longestTimes.GetSettings().tcpGiveUpMs, 0x7FFFFFFFU);
+}
+
+
 int main() {
 	FirstPortIsChosenAfterTheSecretIsDrawn();
 	SecretIsDrawnOnlyOnce();
@@ -421,5 +463,7 @@ int main() {
 	QuotedSequenceIsInFlightOnly();
 	BuilderKeepsTheTcpSettings();
 	SettingsAndCountersOfTheSocketModule();
+	FreeSlotDoesNotHoldItsPort();
+	BuilderAcceptsItsOwnLimits();
 	return VhalCheck::Finish("TestTcpConnectionTable");
 }
