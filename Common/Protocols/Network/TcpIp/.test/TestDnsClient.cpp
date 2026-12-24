@@ -742,6 +742,54 @@ void ResolveBlocksUntilTheAnswerOrTheTimeout() {
 }
 
 
+// A cancelled resolution is over: its socket is closed, so the port it used is free again, the state is idle and no result is held, and a
+// second cancel does nothing. The first resolution takes id 0x1234 and port 49152 + 0x0ABC, which is 51900.
+void CancelEndsTheResolutionAndClosesItsSocket() {
+	ClientHarness harness;
+	VHAL_CHECK_EQ(harness.dns.Start("example.com"), ResultStatus::ok);
+	VHAL_CHECK(harness.dns.GetState() == DnsState::resolving);
+	VHAL_CHECK(harness.stack.OpenUdp(51900U).Error() == ResultStatus::addressAlreadyInUse);
+
+	harness.dns.Cancel();
+	VHAL_CHECK(harness.dns.GetState() == DnsState::idle);
+	VHAL_CHECK(harness.dns.GetResult().Error() == ResultStatus::notReady);
+	Result<TcpIp::UdpSocket> reopened = harness.stack.OpenUdp(51900U);
+	VHAL_CHECK(reopened.IsOk());
+	VHAL_CHECK_EQ(harness.stack.CloseUdp(reopened.Value()), ResultStatus::ok);
+
+	harness.dns.Cancel();
+	VHAL_CHECK(harness.dns.GetState() == DnsState::idle);
+	VHAL_CHECK_EQ(harness.dns.Start("example.com"), ResultStatus::ok);
+	VHAL_CHECK(harness.dns.GetState() == DnsState::resolving);
+}
+
+
+// The answer to a cancelled query arrives at a port that is closed, so the second resolution does not take it. The second resolution takes id
+// 0x5678 and port 49152 + 0x0DEF, and its own answer is the one that finishes it.
+void LateAnswerToACancelledQueryIsNotTaken() {
+	ClientHarness harness;
+	VHAL_CHECK_EQ(harness.dns.Start("example.com"), ResultStatus::ok);
+	uint16 firstId = QueryIdOf(LastSent(harness.link));
+	uint16 firstPort = QueryPortOf(LastSent(harness.link));
+	harness.dns.Cancel();
+
+	VHAL_CHECK_EQ(harness.dns.Start("example.com"), ResultStatus::ok);
+	uint16 secondId = QueryIdOf(LastSent(harness.link));
+	uint16 secondPort = QueryPortOf(LastSent(harness.link));
+	VHAL_CHECK(secondId == 0x5678U);
+	VHAL_CHECK(secondPort == static_cast<uint16>(49152U + 0x0DEFU));
+
+	InjectDatagram(harness.link, primaryMac, primaryAddress, dnsPort, firstPort, AnswerReply(firstId, 0x8180U, "example.com", 300U));
+	harness.Step();
+	VHAL_CHECK(harness.dns.GetState() == DnsState::resolving);
+
+	InjectDatagram(harness.link, primaryMac, primaryAddress, dnsPort, secondPort, AnswerReply(secondId, 0x8180U, "example.com", 300U));
+	harness.Step();
+	VHAL_CHECK(harness.dns.GetState() == DnsState::finished);
+	VHAL_CHECK(harness.dns.GetResult().Value() == answerAddress);
+}
+
+
 // The sizes of the client: a client with no cache costs nothing for its MaxCachedNameLength, and a cache of four entries costs more.
 void CacheEntriesZeroCostsNothing() {
 	using NoCacheShortNames = TcpIp::DnsClient<DnsStack, 0U, 10U, true>;
@@ -769,5 +817,7 @@ int main() {
 	CacheCapsTheTtlAtOneHourAndSkipsLongNames();
 	ResolveBlocksUntilTheAnswerOrTheTimeout();
 	CacheEntriesZeroCostsNothing();
+	CancelEndsTheResolutionAndClosesItsSocket();
+	LateAnswerToACancelledQueryIsNotTaken();
 	return VhalCheck::Finish("TestDnsClient");
 }

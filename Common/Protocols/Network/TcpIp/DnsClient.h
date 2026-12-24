@@ -296,6 +296,16 @@ public:
 	}
 
 
+	// Ends the resolution that runs, without a result: its socket is closed, and the state is idle again, so a new Start() is accepted. The
+	// counters are not changed, since the caller gave up and the server did not fail. With no resolution running it does nothing. A caller that
+	// starts a resolution and stops polling it must cancel it, since nothing else moves a running resolution on.
+	void Cancel() {
+		if (state == DnsState::resolving) {
+			Abandon();
+		}
+	}
+
+
 private:
 	// Sends the query for transmissionCount: the primary for an even count, and the secondary for an odd one when it is set. The wait after this
 	// send is the next entry of waitsMs, and the count moves on whether or not the send was accepted, so a refused send is retried at the next due.
