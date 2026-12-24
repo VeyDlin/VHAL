@@ -24,6 +24,7 @@ vhal_declared(Test*.cpp
   TestDatagramPort.cpp
   TestCooperativeRunner.cpp
   TestSocketPort.cpp
+  TestSocketPortHttp.cpp
   TestDnsMessage.cpp
   TestDnsClient.cpp
   TestDhcpMessage.cpp
@@ -257,6 +258,14 @@ vhal_test(TestCooperativeRunner.cpp
 # name through the DNS client, the refusal, the silent peer and the deadlines (across the wrap of the clock too), Write with a ring smaller than
 # its data, a peer that does not read, a reset, Read's bytes before the FIN and before a reset, and Close with the ring still full.
 vhal_test(TestSocketPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+# HttpClient over the socket port, against the scripted peer: one GET with the request line and the Host header on the wire, the response
+# in three pieces, and the body read by ReadBody.
+vhal_test(TestSocketPortHttp.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
