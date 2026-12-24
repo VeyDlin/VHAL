@@ -349,8 +349,6 @@ The probes in `Common/Protocols/Network/Http/.test/size/` build one server with 
 | Cortex-M0+, GET and WebSocket routes, `WriteBufferBytes` 256 | 12786 | 4 | 2832 |
 | Cortex-M0+, GET and WebSocket routes, `WriteBufferBytes` 0 | 12768 | 4 | 2576 |
 
-Before the gathering, the same probes measured 6653 text and 1352 bss for one GET route on Cortex-M4, and 12232 and 2544 with the WebSocket route. On Cortex-M0+ they measured 6805 and 1352, and 12562 and 2544.
-
 The probes build two connection slots (`MaxConnections` 2). The WebSocket rows are the server with a WebSocket route, which adds the session pool and the upgrade of [WebSocketServer](../WebSocket/WebSocketServer.md). Their link keeps no `__throw_*` helper (the probe's `FORBID abort "__throw_*"`).
 
 `text` is the code, and it includes the read-only data. `bss` is the RAM of the server object, and it includes the write buffer of `WriteBufferBytes`. It does not count the buffers that the caller places.

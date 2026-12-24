@@ -436,7 +436,7 @@ private:
 		// here. A failed flush is kept by the writer, and the checks below close the connection for it.
 		bool complete = exchange.ResponseComplete();
 		if (complete) {
-			exchange.Flush();
+			static_cast<void>(exchange.Flush());
 		}
 
 		if (exchange.ResponseFailed() || !complete) {
