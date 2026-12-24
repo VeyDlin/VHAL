@@ -486,11 +486,105 @@ static void SendRingHoldsTheBuildersSize() {
 }
 
 
+// The builder of the ARP tests: three connections, and two places in the pending table, as the frames waiting for ARP take.
+inline constexpr auto BuildThreeConnectionsTwoPending() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(3U).ArpPending(2U);
+}
+
+
+using TcpThreeConnectionsInterface = TcpIp::Interface<&BuildThreeConnectionsTwoPending>;
+
+
+// The builder of the gateway test: two connections, a UDP socket, and two places in the pending table.
+inline constexpr auto BuildConnectionsUdpTwoPending() {
+	return TcpIp::InterfaceBuilder().Clock<&SimulatedNowMs>().Random<&TcpTestRandom>().Tcp(2U).Udp(1U).ArpPending(2U);
+}
+
+
+using TcpConnectionsUdpInterface = TcpIp::Interface<&BuildConnectionsUdpTwoPending>;
+
+
+// A peer off the subnet is resolved at the gateway: the ARP request asks for the gateway's address (RFC 1122 section 3.3.1). The first SYN takes
+// the first place of the pending table. A second connection's SYN to another peer off the subnet takes no place while that one waits (decided
+// point 3 of the TCP plan), so the second place is free for a UDP datagram to the same gateway, whose send is ok. The waiting SYNs and the datagram
+// go out once the gateway's reply comes.
+static void SynWaitingForTheGatewayTakesNoSecondPlace() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpConnectionsUdpInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, addressX), ResultStatus::ok);
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ Ipv4Address(10, 0, 0, 1), peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(link.SentCount(), 2U);
+	std::span<const uint8> request = link.SentFrame(1U);
+	VHAL_CHECK_EQ(static_cast<uint32>(request[38]), 192U);
+	VHAL_CHECK_EQ(static_cast<uint32>(request[41]), 50U);
+
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ Ipv4Address(10, 0, 0, 2), peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(link.SentCount(), 2U);
+	Result<TcpIp::UdpSocket> socket = host.OpenUdp(0U);
+	VHAL_CHECK(socket.IsOk());
+	std::array<uint8, 4> data{ 'u', 'd', 'p', '!' };
+	VHAL_CHECK(host.SendTo(socket.Value(), Endpoint{ Ipv4Address(10, 0, 0, 3), 9U }, data) == ResultStatus::ok);
+
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macX, addressX, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), 2U);
+	VHAL_CHECK_EQ(link.SentCount(), 5U);
+}
+
+
+// A live entry of the ARP cache is used at once: after the peer's reply at 1800 ms, a connection at 2000 ms sends its SYN in the connect, and the
+// use renews the entry for 300 s from 2000 ms. At 301999 ms the entry is still live, so a connection sends its SYN at once too.
+static void LiveCacheEntryIsUsedAtOnce() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpThreeConnectionsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	simulatedNowMs = 1800U;
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), 1U);
+
+	simulatedNowMs = 2000U;
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, 81U }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(CountSentTcp(link), 2U);
+
+	simulatedNowMs = 301999U;
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, 82U }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(CountSentTcp(link), 3U);
+}
+
+
+// An entry that has lived its lifetime is not used: 300 s after the reply at 1800 ms, at 302001 ms, a connection's SYN waits for a new reply, and
+// only the ARP request goes out.
+static void ExpiredCacheEntryIsNotUsed() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpThreeConnectionsInterface host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{}).IsOk());
+	simulatedNowMs = 1800U;
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	VHAL_CHECK_EQ(CountSentTcp(link), 1U);
+
+	simulatedNowMs = 302001U;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, 81U }, TcpIp::TcpSocketSettings{}).IsOk());
+	VHAL_CHECK_EQ(CountSentTcp(link), 1U);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+}
+
+
 int main() {
 	ClearedAddressFailsOpenConnectionsAndKeepsOthers();
 	ShutdownSendsTheFinAtOnce();
 	ReceiveSendsTheWindowUpdateAtOnce();
 	SendRingHoldsTheBuildersSize();
+	SynWaitingForTheGatewayTakesNoSecondPlace();
+	LiveCacheEntryIsUsedAtOnce();
+	ExpiredCacheEntryIsNotUsed();
 	AbortInCloseWaitResetsAtSndNxt();
 	AbortInFinWait1ResetsAfterOurFin();
 	OutOfRangeHandlesAreNotExist();
