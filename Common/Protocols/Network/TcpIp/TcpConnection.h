@@ -932,9 +932,12 @@ private:
 			return false;
 		}
 
-		// The SYN in a synchronized state is answered with a challenge ACK (RFC 5961 section 4), and the segment is dropped.
+		// The SYN (RFC 9293 section 3.10.7.4, fourth step). A passive open in SYN-RECEIVED goes back to LISTEN: the connection ends, nobody is told and
+		// nothing is sent, and the peer's retry opens a new one. In the other states the SYN is answered with a challenge ACK (RFC 5961 section 4).
 		if (segment.Has(TcpSegment::flagSyn)) {
-			if (AllowChallengeAck(now)) {
+			if (state == TcpState::synReceived && passiveOpen) {
+				Close();
+			} else if (AllowChallengeAck(now)) {
 				ackPending = true;
 			}
 

@@ -272,7 +272,8 @@ static void FinWait2ReleasedResetsPeerText() {
 }
 
 
-// RFC 9293 section 3.10.7.4, TIME-WAIT: a RST with the exact RCV.NXT removes the entry; a RST at any other number is dropped. Neither is answered.
+// RFC 9293 section 3.10.7.4, second step, TIME-WAIT: a RST inside the window that is not at RCV.NXT gets the ACK and leaves the entry; a RST with the
+// exact RCV.NXT removes the entry and is not answered.
 static void TimeWaitResetWithExactSequenceRemoves() {
 	simulatedNowMs = 1000U;
 	SimulatedLink link(macA);
@@ -289,12 +290,14 @@ static void TimeWaitResetWithExactSequenceRemoves() {
 
 	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, receiveNext + 1U, 0U, tcpRst, 0U)));
 	host.Poll();
-	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	VHAL_CHECK_EQ(SentFlags(link, LastSentTcpIndex(link)), tcpAck);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, LastSentTcpIndex(link)), receiveNext);
 	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::addressAlreadyInUse);
 
 	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, receiveNext, 0U, tcpRst, 0U)));
 	host.Poll();
-	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
 	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::ok);
 }
 
