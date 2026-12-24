@@ -102,7 +102,7 @@ The contract does not drive the hardware. A link with a task of its own needs no
 
 ## Service
 
-`SetServiceHandler()` installs a `Callback::Delegate<void()>` that the link calls when its thread has work: a received frame waits, or the link's own driver call has work. A link with a task of its own needs none of this; a link that is driven by `Process()` (USB CDC-NCM) calls the handler at each event that `Process()` must act on. The base class answers `notSupported`, so a link without a service handler compiles and runs as before, and an empty delegate removes the handler.
+`SetServiceHandler()` installs a `Callback::Delegate<void()>` that the link calls when the thread that uses it has work: a received frame waits, the link has come up, or the link's own driver call has work. A link that is driven by `Process()` (USB CDC-NCM) calls the handler at each event that `Process()` must act on. The base class answers `notSupported`, so a link without a service handler compiles and runs as before, and its thread polls it. An empty delegate removes the handler.
 
 The handler runs in any context, an interrupt included, and inside `SendFrame()`. It only signals a thread: it calls nothing of the link and nothing of the stack. It may run more often than needed, and one call may stand for several events. It never runs too seldom: when the thread has made its pass (the driver call, then taking every frame) and sleeps, the next event calls it.
 

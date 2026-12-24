@@ -250,6 +250,13 @@ void TestLinkChangeCallsService() {
 	uint32 before = counter.calls;
 	fixture.function.SetLinkUp(false);
 	SIM_EXPECT(counter.calls > before);
+
+	// The link comes back before a pass has told the host that it was down. The host has nothing to hear, and the thread still has: frames
+	// that waited for the link can go out.
+	before = counter.calls;
+	fixture.function.SetLinkUp(true);
+	SIM_EXPECT(fixture.function.IsLinkUp());
+	SIM_EXPECT(counter.calls > before);
 }
 
 

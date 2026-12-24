@@ -45,8 +45,7 @@ On the other pages:
 | 1c-3 | The DNS client of [Dns](Dns.md): one query over the UDP sockets, the RFC 5452 acceptance rules, the timers, the answers and the cache | Done |
 | 2 | The TCP client connections of [Tcp](Tcp.md): the segments, the states, the timers, the congestion control, the native API, and several connections at once with `Tcp(connections)` | Done |
 | 3 | The server side of [Tcp](Tcp.md): the listeners, the TIME-WAIT table, out-of-order text and the memory from an allocator; the socket ports of [SocketPorts](SocketPorts.md), and HTTP, WebSocket and MQTT over them in host tests (with 1 % loss too); the interop with `curl` and `python3` over a TAP device, when `VHAL_TAP` names one | Done. Host tests only |
-| 4a | The link's service handler: `Interface::SetServiceHandler()` passes it on, `Interface::HasFrame()` says whether a frame waits, and the USB NCM link calls the handler at each event its `Process()` must act on (see [EthernetLink](../EthernetLink.md#service)) | Done |
-| 4 | An RTOS runner: a runner with a lock and an event in place of `CooperativeRunner`, the socket ports unchanged | Open |
+| 4 | An RTOS runner: a runner with a lock and an event in place of `CooperativeRunner`, the socket ports unchanged. The link's [service handler](../EthernetLink.md#service), which wakes its thread, is there: `Interface::SetServiceHandler()` passes it on, and `Interface::HasFrame()` says whether a frame waits | Open |
 | 5 | A demo and a board: the stack and the protocols on a board, with the interop checks run on the board | Open |
 
 The stack has not run on a board yet. Every test of steps 1 to 3 runs on the PC.

@@ -159,7 +159,7 @@ The function calls the service handler when a pass of its thread has work, and a
 | `SendFrame()` that queues a frame | The frame is packed into the next IN block |
 | A notification that ends, or a notification halt that clears | The speed change or the connection state that waits is started |
 | The data path opens or closes (alternate setting, bus reset, deconfiguration, configuration) | The session change is applied, and the notifications it needs are started |
-| `SetLinkUp()` changes the state the host must hear of | The NETWORK_CONNECTION that waits is started |
+| `SetLinkUp()` changes `IsLinkUp()`, or the state the host must hear of | The NETWORK_CONNECTION that waits is started, and frames that waited for the link can go out |
 
 A start that the endpoint refuses is retried by the event that frees the endpoint, which is one of these. The handler of an event runs in the call that caused it: in interrupt context for the endpoint events and the alternate settings, inside `SendFrame()` and `SetLinkUp()` for the thread's calls.
 

@@ -75,8 +75,9 @@
 //     queue, so it calls at every end, whether or not a frame waits.
 //   SendFrame() that queues a frame.
 //   a notification that ends, and a notification halt that clears: the speed change or the connection state that waits is started.
-//   the data path opening or closing (alternate setting, bus reset, deconfiguration or configuration), or SetLinkUp() changing the state
-//     the host must hear of: the session change is applied, and the notifications it needs are started.
+//   the data path opening or closing (alternate setting, bus reset, deconfiguration or configuration), or SetLinkUp() changing IsLinkUp()
+//     or the state the host must hear of: the session change is applied, the notifications it needs are started, and frames that waited for
+//     the link can go out.
 // A start that the endpoint refuses is retried by the event that frees the endpoint, which is one of the above.
 //
 // Requests (on the communication interface; anything else is stalled):
@@ -473,14 +474,14 @@ public:
 		linkUp = up;
 		linkChangePending = dataPathActive && HostWillSeeUp() != up;
 		bool nowUp = dataPathActive && linkUp;
-		bool notifyNeeded = linkChangePending;
+		bool serviceNeeded = linkChangePending || nowUp != wasUp;
 		LinkStateDelegate handler = linkStateHandler;
 		System::CriticalSection(false);
 		if (nowUp != wasUp && handler) {
 			handler(nowUp);
 		}
 
-		if (notifyNeeded) {
+		if (serviceNeeded) {
 			RequestService();
 		}
 	}

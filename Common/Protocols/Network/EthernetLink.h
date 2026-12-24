@@ -22,9 +22,10 @@
 // the link. The same rule holds for a link that reports from its interrupt: it may record events, change the state and call the
 // handler, and nothing else: it must not deliver frames, copy frames, or call the application in any other way.
 //
-// Service. A link with work for its thread (a received frame waits, or its own driver call has work) calls the handler installed with
-// SetServiceHandler(). The handler may run in any context, an interrupt included, and inside SendFrame(), so it only signals a thread:
-// it calls nothing of the link and nothing of the stack. It may run more often than needed, and one call may stand for several events.
+// Service. A link with work for the thread that uses it (a received frame waits, the link has come up, or its own driver call has work)
+// calls the handler installed with SetServiceHandler(). The handler may run in any context, an interrupt included, and inside SendFrame(),
+// so it only signals a thread: it calls nothing of the link and nothing of the stack. It may run more often than needed, and one call may
+// stand for several events.
 // It never runs too seldom: when the thread has made its pass (the driver call, then taking every frame) and sleeps, the next event
 // calls it. Work that waits when the handler is installed is not announced, so the caller makes one pass after installing.
 //
@@ -57,8 +58,8 @@ public:
 	// Installs the state handler. Call it before the link starts; a link that is already running may refuse with busy.
 	virtual ResultStatus SetLinkStateHandler(LinkStateDelegate handler) = 0;
 
-	// Installs the service handler, or removes it with an empty delegate. The rules are those of SetLinkStateHandler(). A link without
-	// a thread of its own answers notSupported, which is this base's answer.
+	// Installs the service handler, or removes it with an empty delegate. The rules are those of SetLinkStateHandler(). A link that does
+	// not have it answers notSupported, which is this base's answer, and the thread that uses the link polls it.
 	virtual ResultStatus SetServiceHandler(ServiceDelegate) {
 		return ResultStatus::notSupported;
 	}

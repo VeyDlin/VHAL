@@ -60,7 +60,8 @@ public:
 	}
 
 
-	// Brings the link up or down. Going down loses the queued frames. Each change runs the state handler, if one is set.
+	// Brings the link up or down. Going down loses the queued frames. Each change runs the state handler, if one is set, and the service handler
+	// when the link comes up.
 	void SetUp(bool state) {
 		up = state;
 		if (!state) {
@@ -69,6 +70,10 @@ public:
 
 		if (stateHandler) {
 			stateHandler(state);
+		}
+
+		if (state && serviceHandler) {
+			serviceHandler();
 		}
 	}
 
