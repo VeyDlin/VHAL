@@ -110,29 +110,6 @@ The heap never gives a block that it did not take, so `Give` does not need to ch
 
 ## ManagedHeap
 
-```cpp
-#include <Utilities/Memory/ManagedHeap.h>
-#include <cstddef>
-
-class OneBlockManager {
-public:
-	void* Take(std::size_t, std::size_t) {
-		return nullptr;
-	}
-
-
-	void Give(void*, std::size_t) {
-	}
-};
-
-void Declare() {
-	OneBlockManager manager;
-	Memory::ManagedHeap<OneBlockManager, 4> heap(manager);
-	Memory::Handle block = heap.Allocate(16);
-	heap.Deallocate(block);
-}
-```
-
 `template <HeapManager ManagerType, std::size_t BlockCount, typename LockPolicy = NoLock, typename OomPolicy = NoOom> class ManagedHeap`:
 
 | Parameter | Meaning |
