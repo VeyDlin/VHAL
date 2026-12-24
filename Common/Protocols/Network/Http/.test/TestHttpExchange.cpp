@@ -10,8 +10,10 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/TextNumber/TextNumber.h>
+#include <array>
 #include <cstddef>
 #include <cstdio>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -57,8 +59,15 @@ HttpRequestHead MakeHead(HttpRequestMethod method, HttpVersion version, std::str
 }
 
 
-// The exchange of a request to pattern /items/{id}. The path is given by the caller, as the server gives it.
-HttpExchange MakeExchange(const HttpRequestHead& head, std::string_view path, SocketAdapter& connection, bool pipelined) {
+// The exchange of a request to pattern /items/{id}. The path is given by the caller, as the server gives it. The writer gathers into
+// writeBuffer; an empty buffer writes every part straight to the connection.
+HttpExchange MakeExchange(
+	const HttpRequestHead& head,
+	std::string_view path,
+	SocketAdapter& connection,
+	bool pipelined,
+	std::span<uint8> writeBuffer = {})
+{
 	return HttpExchange(
 		head,
 		"/items/{id}",
@@ -66,7 +75,8 @@ HttpExchange MakeExchange(const HttpRequestHead& head, std::string_view path, So
 		connection,
 		pipelined,
 		KeptNames,
-		CapturedValue);
+		CapturedValue,
+		writeBuffer);
 }
 
 
@@ -74,6 +84,27 @@ HttpExchange MakeExchange(const HttpRequestHead& head, std::string_view path, So
 HttpExchange MakeGet(SocketAdapter& connection) {
 	HttpRequestHead head = MakeHead(HttpRequestMethod::Get, HttpVersion::Http11, "/items/42", true);
 	return MakeExchange(head, "/items/42", connection, false);
+}
+
+
+// The same keep-alive HTTP/1.1 GET, with its writer gathering into buffer.
+HttpExchange MakeGathering(SocketAdapter& connection, std::span<uint8> buffer) {
+	HttpRequestHead head = MakeHead(HttpRequestMethod::Get, HttpVersion::Http11, "/items/42", true);
+	return MakeExchange(head, "/items/42", connection, false, buffer);
+}
+
+
+// Checks the sizes of the writes that reached the socket, in order.
+void CheckWriteSizes(const FakeSocket& socket, std::initializer_list<std::size_t> sizes) {
+	VHAL_CHECK_EQ(socket.writeSizes.size(), sizes.size());
+	std::size_t index = 0U;
+	for (std::size_t size : sizes) {
+		if (index < socket.writeSizes.size()) {
+			VHAL_CHECK_EQ(static_cast<std::size_t>(socket.writeSizes[index]), size);
+		}
+
+		index++;
+	}
 }
 
 
@@ -808,6 +839,245 @@ void ExchangeLaterRefusals() {
 }
 
 
+// A small answer with two headers and a body is one socket write, and its bytes are those of the unbuffered writer.
+void GatherSmallAnswerIsOneWrite() {
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.AddHeader("Content-Type", "text/plain") == ResultStatus::ok);
+	VHAL_CHECK(exchange.AddHeader("X-Unit", "one") == ResultStatus::ok);
+	VHAL_CHECK(exchange.StartBody(2U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("ok")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.FinishBody() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(socket.written, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Unit: one\r\nContent-Length: 2\r\n\r\nok");
+}
+
+
+// The head of a HEAD answer is one write, and the body is not written.
+void GatherHeadAnswerIsOneWrite() {
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpRequestHead head = MakeHead(HttpRequestMethod::Head, HttpVersion::Http11, "/items/42", true);
+	HttpExchange exchange = MakeExchange(head, "/items/42", socket, false, buffer);
+	VHAL_CHECK(exchange.Respond(200U, "ok") == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(socket.written, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n");
+}
+
+
+// An answer with no body ends its header block in one write.
+void GatherEndHeadersIsOneWrite() {
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	VHAL_CHECK(exchange.Begin(204U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.EndHeaders() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(socket.written, "HTTP/1.1 204 No Content\r\n\r\n");
+}
+
+
+// Small chunk parts are gathered; a piece of the buffer's size or more is written on its own, from the caller's pointer; an empty piece
+// writes nothing. The head with the first chunk is one write, the big piece is the second, and the rest is the third.
+void GatherChunkedWithLargePiece() {
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	const std::string big(300U, 'x');
+	VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.StartChunked() == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("hello")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes(big)) == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("end")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.FinishBody() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 3U);
+	if (socket.writeSizes.size() == 3U) {
+		VHAL_CHECK_EQ(socket.writeSizes[1], 300U);
+		VHAL_CHECK(socket.writePointers[1] == reinterpret_cast<const uint8 *>(big.data()));
+	}
+
+	VHAL_CHECK_EQ(
+		socket.written,
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n12c\r\n" + big + "\r\n3\r\nend\r\n0\r\n\r\n");
+}
+
+
+// With a 128-byte buffer and a 40-byte head, a body of 100 bytes in two pieces. The piece that ends exactly at the end of the buffer is
+// copied and not flushed; the piece one byte short of it is copied as well; the piece one byte past it flushes the head first.
+void GatherPiecesAroundTheBufferEnd() {
+	struct Split {
+		std::size_t first;
+		std::size_t writesAfterFirstPiece;
+		std::size_t firstWrite;
+		std::size_t secondWrite;
+	};
+	const Split splits[] = {
+		{ 88U, 0U, 128U, 12U },
+		{ 87U, 0U, 127U, 13U },
+		{ 89U, 1U, 40U, 100U },
+	};
+	const std::string body(100U, 'b');
+	const std::string_view bodyView(body);
+	for (const Split& split : splits) {
+		FakeSocket socket;
+		std::array<uint8, 128> buffer{};
+		HttpExchange exchange = MakeGathering(socket, buffer);
+		VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+		VHAL_CHECK(exchange.StartBody(100U) == ResultStatus::ok);
+		VHAL_CHECK(exchange.WriteBody(Bytes(bodyView.substr(0U, split.first))) == ResultStatus::ok);
+		VHAL_CHECK_EQ(socket.writeSizes.size(), split.writesAfterFirstPiece);
+		VHAL_CHECK(exchange.WriteBody(Bytes(bodyView.substr(split.first))) == ResultStatus::ok);
+		VHAL_CHECK(exchange.FinishBody() == ResultStatus::ok);
+		CheckWriteSizes(socket, { split.firstWrite, split.secondWrite });
+		VHAL_CHECK_EQ(socket.written, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" + body);
+	}
+}
+
+
+// A one-byte buffer: every piece is at least as large as the buffer, so each is written on its own. The bytes are still the same.
+void GatherOneByteBufferKeepsTheBytes() {
+	FakeSocket socket;
+	std::array<uint8, 1> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.StartChunked() == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("ab")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("c")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.FinishBody() == ResultStatus::ok);
+	VHAL_CHECK(exchange.ResponseComplete());
+	VHAL_CHECK_EQ(socket.written, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n1\r\nc\r\n0\r\n\r\n");
+}
+
+
+// Flush writes the gathered bytes at once. With nothing gathered it writes nothing and returns ok. A handler that streams in one call
+// uses it between its pieces.
+void GatherFlushWritesNow() {
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.StartChunked() == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("hello")) == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 0U);
+	VHAL_CHECK(exchange.Flush() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(socket.written, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n");
+
+	VHAL_CHECK(exchange.Flush() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+	VHAL_CHECK(exchange.WriteBody(Bytes("world")) == ResultStatus::ok);
+	VHAL_CHECK(exchange.FinishBody() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 2U);
+	VHAL_CHECK_EQ(
+		socket.written,
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n5\r\nworld\r\n0\r\n\r\n");
+}
+
+
+// The socket accepts writesAllowed writes and fails the next one. The call that meets the failure returns writeError, every later call
+// returns it too, and no write reaches the socket after the failure.
+void GatherFailureAtEachWrite() {
+	const std::size_t allowedWrites[] = { 0U, 1U, 2U };
+	const ResultStatus pieceStatus[] = { ResultStatus::writeError, ResultStatus::writeError, ResultStatus::ok };
+	const std::string big(300U, 'x');
+	for (std::size_t index = 0U; index < 3U; index++) {
+		FakeSocket socket;
+		socket.writesAllowed = allowedWrites[index];
+		std::array<uint8, 256> buffer{};
+		HttpExchange exchange = MakeGathering(socket, buffer);
+		VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+		VHAL_CHECK(exchange.StartChunked() == ResultStatus::ok);
+		VHAL_CHECK(exchange.WriteBody(Bytes("hello")) == ResultStatus::ok);
+		VHAL_CHECK(exchange.WriteBody(Bytes(big)) == pieceStatus[index]);
+		VHAL_CHECK(exchange.FinishBody() == ResultStatus::writeError);
+		VHAL_CHECK(exchange.ResponseFailed());
+		VHAL_CHECK_EQ(socket.writeSizes.size(), allowedWrites[index]);
+		VHAL_CHECK(exchange.Flush() == ResultStatus::writeError);
+		VHAL_CHECK_EQ(socket.writeSizes.size(), allowedWrites[index]);
+	}
+}
+
+
+// The take-over flushes the 101 head before the socket changes its owner. A flush that fails is the take-over's error: it does not look
+// like a success, and the exchange stays open.
+void GatherTakeOverFlushesTheHead() {
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	VHAL_CHECK(exchange.Begin(101U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.AddHeader("Upgrade", "websocket") == ResultStatus::ok);
+	VHAL_CHECK(exchange.AddHeader("Connection", "Upgrade") == ResultStatus::ok);
+	VHAL_CHECK(exchange.EndHeaders() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+	VHAL_CHECK(exchange.TakeOver() == ResultStatus::ok);
+	VHAL_CHECK(exchange.TakenOver());
+	VHAL_CHECK(exchange.Flush() == ResultStatus::invalidData);
+	VHAL_CHECK_EQ(socket.written, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+}
+
+
+void GatherTakeOverReportsFailedHead() {
+	FakeSocket socket;
+	socket.writesAllowed = 0U;
+	std::array<uint8, 256> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	VHAL_CHECK(exchange.Begin(101U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.AddHeader("Upgrade", "websocket") == ResultStatus::ok);
+	VHAL_CHECK(exchange.EndHeaders() == ResultStatus::writeError);
+	VHAL_CHECK(exchange.TakeOver() == ResultStatus::writeError);
+	VHAL_CHECK(!exchange.TakenOver());
+	VHAL_CHECK(exchange.ResponseFailed());
+	VHAL_CHECK(socket.writeSizes.empty());
+}
+
+
+// The deadline is taken at each flush. Bytes gathered at 1000 ms are written at 1060 ms with 40 ms left, and a flush at the deadline or
+// after it fails with timeout and writes nothing.
+void GatherDeadlineIsTakenAtTheFlush() {
+	VhalSim::SetMs(1000U);
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	exchange.SetDeadline(1100U);
+	VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.StartChunked() == ResultStatus::ok);
+	VHAL_CHECK(exchange.WriteBody(Bytes("ab")) == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 0U);
+
+	VhalSim::AdvanceMs(60U);
+	VHAL_CHECK(exchange.Flush() == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+	VHAL_CHECK_EQ(socket.writeTimeouts.back(), 40U);
+
+	VhalSim::AdvanceMs(40U);
+	std::array<uint8, 300> big{};
+	VHAL_CHECK(exchange.WriteBody(std::span<const uint8>(big)) == ResultStatus::timeout);
+	VHAL_CHECK(exchange.ResponseFailed());
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 1U);
+}
+
+
+// An answer that is left incomplete keeps its gathered bytes in the exchange, so the next exchange on the same buffer sends only its own.
+void GatherIncompleteAnswerBytesAreNotSentByNextExchange() {
+	FakeSocket socket;
+	std::array<uint8, 256> buffer{};
+	HttpExchange first = MakeGathering(socket, buffer);
+	VHAL_CHECK(first.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(first.StartBody(10U) == ResultStatus::ok);
+	VHAL_CHECK(first.WriteBody(Bytes("abcd")) == ResultStatus::ok);
+	VHAL_CHECK(!first.ResponseComplete());
+	VHAL_CHECK_EQ(socket.writeSizes.size(), 0U);
+
+	HttpExchange second = MakeGathering(socket, buffer);
+	VHAL_CHECK(second.Respond(200U, "ok") == ResultStatus::ok);
+	VHAL_CHECK_EQ(socket.written, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+}
+
+
 int main() {
 	const struct TestCase {
 		const char *name;
@@ -855,6 +1125,18 @@ int main() {
 		{ "http-exchange-response-complete-head-has-no-body", ExchangeResponseCompleteHeadHasNoBody },
 		{ "http-exchange-response-complete-respond", ExchangeResponseCompleteRespond },
 		{ "http-exchange-later-refusals", ExchangeLaterRefusals },
+		{ "http-exchange-gather-small-answer-one-write", GatherSmallAnswerIsOneWrite },
+		{ "http-exchange-gather-head-answer-one-write", GatherHeadAnswerIsOneWrite },
+		{ "http-exchange-gather-end-headers-one-write", GatherEndHeadersIsOneWrite },
+		{ "http-exchange-gather-chunked-large-piece", GatherChunkedWithLargePiece },
+		{ "http-exchange-gather-pieces-around-buffer-end", GatherPiecesAroundTheBufferEnd },
+		{ "http-exchange-gather-one-byte-buffer", GatherOneByteBufferKeepsTheBytes },
+		{ "http-exchange-gather-flush", GatherFlushWritesNow },
+		{ "http-exchange-gather-failure-at-each-write", GatherFailureAtEachWrite },
+		{ "http-exchange-gather-take-over-flushes-head", GatherTakeOverFlushesTheHead },
+		{ "http-exchange-gather-take-over-failed-head", GatherTakeOverReportsFailedHead },
+		{ "http-exchange-gather-deadline-at-flush", GatherDeadlineIsTakenAtTheFlush },
+		{ "http-exchange-gather-incomplete-not-sent-next", GatherIncompleteAnswerBytesAreNotSentByNextExchange },
 	};
 
 	for (const TestCase &testCase : cases) {
