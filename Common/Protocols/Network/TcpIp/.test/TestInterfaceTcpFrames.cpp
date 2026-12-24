@@ -158,9 +158,52 @@ static void SegmentSizesForEachPeerMss() {
 }
 
 
+// The broadcast MAC address, the destination of a frame that every host takes (IEEE 802.3).
+static constexpr MacAddress broadcastFrameMac{ { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } };
+
+
+// A segment to a closed port, in a frame to the broadcast MAC address or to a group MAC address, gets no answer: RFC 9293 MUST-57 leaves a broadcast
+// or multicast segment unanswered. Each frame is counted in framesNotForUs.
+static void BroadcastAndMulticastSegmentsGetNoAnswer() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSegment segment = MakeSegment(80U, 9999U, 5000U, 0U, tcpSyn, 1024U);
+	std::size_t before = link.SentCount();
+	Receive(host, link, PeerSegment(macB, broadcastFrameMac, addressB, addressA, segment, 1U));
+	Receive(host, link, PeerSegment(macB, groupMac, addressB, addressA, segment, 2U));
+	VHAL_CHECK_EQ(link.SentCount(), before);
+	VHAL_CHECK_EQ(host.GetStatistics().framesNotForUs, 2U);
+	VHAL_CHECK_EQ(host.GetTcpStatistics().resetsSent, 0U);
+}
+
+
+// Two segments to a closed port in one Poll get two resets: a reset is not rate-limited, since RFC 9293 section 3.10.7.1 names no limit for the
+// reset of a segment that has no connection. The acknowledgment of each is its sequence number plus one, as the SYN takes one.
+static void TwoSegmentsToAClosedPortGetTwoResets() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSegment first = MakeSegment(80U, 9999U, 5000U, 0U, tcpSyn, 1024U);
+	TcpIp::TcpSegment second = MakeSegment(80U, 9999U, 6000U, 0U, tcpSyn, 1024U);
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, first, 1U)));
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, second, 2U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetTcpStatistics().resetsSent, 2U);
+	VHAL_CHECK_EQ(link.SentCount(), before + 2U);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, before), 5001U);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, before + 1U), 6001U);
+}
+
+
 int main() {
 	FramesCutAtEveryLengthDrawResetsOnlyWhenComplete();
 	SynWithIpv4OptionsAndPadding();
 	SegmentSizesForEachPeerMss();
+	BroadcastAndMulticastSegmentsGetNoAnswer();
+	TwoSegmentsToAClosedPortGetTwoResets();
 	return VhalCheck::Finish("TestInterfaceTcpFrames");
 }
