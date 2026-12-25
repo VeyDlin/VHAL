@@ -1,5 +1,6 @@
 #pragma once
 #include "../../EventMode.h"
+#include <Utilities/Result/Result.h>
 
 #include <atomic>
 #include <chrono>
@@ -332,6 +333,12 @@ namespace OS {
 				taskHandle->resumed = true;
 			}
 			taskHandle->changed.notify_all();
+		}
+
+
+		// The host threads run on the host's own stacks, which the port does not measure, so the count is not given on any thread.
+		inline static Result<uint32> wGetUnusedStackBytes([[maybe_unused]] tTaskHandle const &taskHandle) {
+			return ResultStatus::notSupported;
 		}
 
 

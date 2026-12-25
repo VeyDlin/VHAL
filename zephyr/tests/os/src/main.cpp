@@ -114,6 +114,21 @@ public:
 };
 
 
+// Uses 1 KB of its 2 KB stack, as a local array that is written, so the use is in the stack and not in a register.
+class StackUserThread: public OS::ThreadStatic<512> {
+public:
+	volatile bool finished = false;
+
+	void Execute() override {
+		volatile uint8 buffer[1024];
+		for (uint32 index = 0U; index < 1024U; index = index + 1U) {
+			buffer[index] = static_cast<uint8>(index);
+		}
+		finished = true;
+	}
+};
+
+
 // Waits on a shared event with its own bits and time-out. The test reads the result and the time of the wait after the thread ends.
 class EventWaiterThread: public OS::ThreadStatic<512> {
 public:
@@ -186,6 +201,10 @@ K_TIMER_DEFINE(counterTimer, CounterExpiry, nullptr);
 
 FlagThread flagThread;
 MinimalThread minimalThread;
+StackUserThread stackUserThread;
+IdleThread stackIdleThread;
+IdleThread notCreatedThread;
+IdleThread boundsThread;
 OrderThread highOrder;
 OrderThread lowOrder;
 PeriodThread periodThread;
@@ -228,6 +247,39 @@ ZTEST(vhal_os, test_static_thread_minimal_stack) {
 
 	zassert_true(minimalThread.ran, "the thread with the minimal stack did not run to its end");
 }
+
+
+// A thread that was not created has no count: noInit. Every created thread's count is at most its stack, on every platform.
+ZTEST(vhal_os, test_unused_stack_bounds) {
+	OS::Rtos::CreateThread(boundsThread, OS::ThreadPriority::normal, "bounds");
+	k_msleep(10);
+
+	Result<uint32> bounded = boundsThread.GetUnusedStackBytes();
+	zassert_true(bounded.IsOk(), "GetUnusedStackBytes failed for a created thread");
+	zassert_true(bounded.Value() <= 2048U, "the thread has %u unused bytes of a 2048-byte stack", bounded.Value());
+
+	Result<uint32> none = notCreatedThread.GetUnusedStackBytes();
+	zassert_true(none.IsErr() && none.Error() == ResultStatus::noInit, "a thread that was not created did not give noInit");
+}
+
+
+// The thread that used 1 KB of its stack has at least 900 bytes less unused than the idle one. native_sim runs each thread on a host
+// pthread stack, not on the Zephyr stack that this count reads, so the test runs on the other platforms only (the board of testcase.yaml).
+#ifndef CONFIG_ARCH_POSIX
+ZTEST(vhal_os, test_unused_stack_counts_use) {
+	stackUserThread.finished = false;
+	OS::Rtos::CreateThread(stackUserThread, OS::ThreadPriority::normal, "stack-user");
+	OS::Rtos::CreateThread(stackIdleThread, OS::ThreadPriority::normal, "stack-idle");
+	k_msleep(10);
+
+	zassert_true(stackUserThread.finished, "the thread that uses its stack did not finish");
+
+	Result<uint32> user = stackUserThread.GetUnusedStackBytes();
+	Result<uint32> idle = stackIdleThread.GetUnusedStackBytes();
+	zassert_true(user.IsOk() && idle.IsOk(), "GetUnusedStackBytes failed for a created thread");
+	zassert_true(idle.Value() >= user.Value() + 900U, "unused stack: idle %u, user %u", idle.Value(), user.Value());
+}
+#endif
 
 
 ZTEST(vhal_os, test_priority_order) {

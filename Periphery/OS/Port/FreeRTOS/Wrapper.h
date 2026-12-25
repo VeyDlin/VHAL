@@ -1,5 +1,6 @@
 #pragma once
 #include "../../EventMode.h"
+#include <Utilities/Result/Result.h>
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -190,6 +191,21 @@ namespace OS {
 			} else {
 				vTaskResume(taskHandle);
 			}
+		}
+
+
+		// The kernel's high-water mark is in words, so it is scaled to bytes here. A null handle means the calling task to FreeRTOS, so a thread
+		// that was not created is refused before the kernel is asked. The kernel gives the mark when INCLUDE_uxTaskGetStackHighWaterMark is 1.
+		inline static Result<uint32> wGetUnusedStackBytes([[maybe_unused]] tTaskHandle const &taskHandle) {
+#if (INCLUDE_uxTaskGetStackHighWaterMark == 1)
+			if (taskHandle == nullptr) {
+				return ResultStatus::noInit;
+			}
+
+			return static_cast<uint32>(uxTaskGetStackHighWaterMark(taskHandle) * sizeof(tStack));
+#else
+			return ResultStatus::notSupported;
+#endif
 		}
 
 
