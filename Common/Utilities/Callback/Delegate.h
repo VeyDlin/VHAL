@@ -87,4 +87,50 @@ public:
 	}
 };
 
+
+// The class and the signature of a pointer to a non-static member function, for BindMember. Every other argument has no
+// entry, so it is refused.
+template<typename Method>
+struct MemberFunctionTraits {
+	static_assert(sizeof(Method) == 0, "BindMember takes a pointer to a non-static member function (&Class::Method)");
+};
+
+
+template<typename Class, typename Ret, typename... Args>
+struct MemberFunctionTraits<Ret (Class::*)(Args...)> {
+	using ClassType = Class;
+	using Signature = Ret(Args...);
+};
+
+
+template<typename Class, typename Ret, typename... Args>
+struct MemberFunctionTraits<Ret (Class::*)(Args...) const> {
+	using ClassType = Class;
+	using Signature = Ret(Args...);
+};
+
+
+template<typename Class, typename Ret, typename... Args>
+struct MemberFunctionTraits<Ret (Class::*)(Args...) noexcept> {
+	using ClassType = Class;
+	using Signature = Ret(Args...);
+};
+
+
+template<typename Class, typename Ret, typename... Args>
+struct MemberFunctionTraits<Ret (Class::*)(Args...) const noexcept> {
+	using ClassType = Class;
+	using Signature = Ret(Args...);
+};
+
+
+// The delegate of a member function, with the signature taken from the member: BindMember<&EventLog::OnEvent>(&log). It is the
+// same delegate as Delegate::Bind<EventLog, &EventLog::OnEvent>(&log). An overloaded name cannot be deduced; give the member's
+// type with a cast, as in BindMember<static_cast<void (EventLog::*)(int)>(&EventLog::OnEvent)>(&log).
+template<auto Method, typename Object>
+Delegate<typename MemberFunctionTraits<decltype(Method)>::Signature> BindMember(Object* object) {
+	using Traits = MemberFunctionTraits<decltype(Method)>;
+	return Delegate<typename Traits::Signature>::template Bind<typename Traits::ClassType, Method>(object);
+}
+
 }
