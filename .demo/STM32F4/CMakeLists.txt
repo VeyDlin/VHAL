@@ -109,3 +109,31 @@ vhal_target(VubPsramF411
 
 target_compile_definitions(VubPsramF411 PRIVATE VHAL_DEMO_VUB_PSRAM VHAL_STM32_F4_SPI VHAL_STM32_F4_DMA)
 target_link_options(VubPsramF411 PRIVATE -Wl,--no-warn-rwx-segments)
+
+# --- USB network target (FreeRTOS) ---
+# A CDC-NCM network adapter for the PC with the TCP/IP stack in a FreeRTOS thread: a web page and a status page on port 80, the echo, discard
+# and character streams on ports 7, 9 and 19. FreeRTOS is for this target only. vhal_freertos() sets the kernel's sources for this folder, and
+# the FREERTOS keyword adds them to this target; the other targets do not compile or link it. The target's own FreeRTOSConfig.h and VHALConfig.h
+# are in Application/DemoUsbNetwork/Config, which is the first include folder, so they take the place of the Bsp's VHALConfig.h here.
+# The demo's own sources are built with -Werror; -fstack-usage writes a .su file per object for the stack estimate.
+vhal_freertos(PORT ARM_CM4F HEAP none)
+
+vhal_target(UsbNetworkF411 FREERTOS
+    SOURCES
+        main.cpp
+        Bsp
+        Application/Application.cpp
+        Application/DemoUsbNetwork
+    INCLUDES
+        Application/DemoUsbNetwork/Config
+        Bsp
+        Application
+        ${TOOL_COMMON_DIR}
+)
+
+file(GLOB_RECURSE USB_NETWORK_OWN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Application/DemoUsbNetwork/*.cpp)
+set_source_files_properties(${USB_NETWORK_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Werror")
+
+target_compile_definitions(UsbNetworkF411 PRIVATE VHAL_DEMO_USB_NETWORK)
+target_compile_options(UsbNetworkF411 PRIVATE -fstack-usage)
+target_link_options(UsbNetworkF411 PRIVATE -Wl,--no-warn-rwx-segments)

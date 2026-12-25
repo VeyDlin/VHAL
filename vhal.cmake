@@ -142,32 +142,44 @@ if(VHAL_PORT STREQUAL "Nordic")
     )
 endif()
 
-# --- FreeRTOS (if VHAL_FREERTOS_PORT is set) ---
+# --- FreeRTOS ---
+# vhal_freertos(PORT <port> HEAP <heap>) sets the kernel's sources and include folders in the caller's scope. HEAP none adds no heap file, for a
+# build with configSUPPORT_DYNAMIC_ALLOCATION 0. The sources are then used by the targets that ask for them (vhal_target FREERTOS), or by all
+# targets when VHAL_FREERTOS_PORT is set, as before.
 set(_VHAL_FREERTOS_SOURCES "")
 set(_VHAL_FREERTOS_INCLUDES "")
 
-if(DEFINED VHAL_FREERTOS_PORT)
+function(vhal_freertos)
+    cmake_parse_arguments(_FR "" "PORT;HEAP" "" ${ARGN})
     set(_FREERTOS_DIR ${VHAL_DIR}/Periphery/OS/Port/FreeRTOS/Kernel)
 
-    if(NOT DEFINED VHAL_FREERTOS_HEAP)
-        set(VHAL_FREERTOS_HEAP heap_4)
-    endif()
-
-    set(_VHAL_FREERTOS_SOURCES
+    set(_SOURCES
         ${_FREERTOS_DIR}/tasks.c
         ${_FREERTOS_DIR}/queue.c
         ${_FREERTOS_DIR}/list.c
         ${_FREERTOS_DIR}/timers.c
         ${_FREERTOS_DIR}/event_groups.c
         ${_FREERTOS_DIR}/stream_buffer.c
-        ${_FREERTOS_DIR}/portable/GCC/${VHAL_FREERTOS_PORT}/port.c
-        ${_FREERTOS_DIR}/portable/MemMang/${VHAL_FREERTOS_HEAP}.c
+        ${_FREERTOS_DIR}/portable/GCC/${_FR_PORT}/port.c
+    )
+    if(NOT _FR_HEAP STREQUAL "none")
+        list(APPEND _SOURCES ${_FREERTOS_DIR}/portable/MemMang/${_FR_HEAP}.c)
+    endif()
+
+    set(_INCLUDES
+        ${_FREERTOS_DIR}/include
+        ${_FREERTOS_DIR}/portable/GCC/${_FR_PORT}
     )
 
-    set(_VHAL_FREERTOS_INCLUDES
-        ${_FREERTOS_DIR}/include
-        ${_FREERTOS_DIR}/portable/GCC/${VHAL_FREERTOS_PORT}
-    )
+    set(_VHAL_FREERTOS_SOURCES ${_SOURCES} PARENT_SCOPE)
+    set(_VHAL_FREERTOS_INCLUDES ${_INCLUDES} PARENT_SCOPE)
+endfunction()
+
+if(DEFINED VHAL_FREERTOS_PORT)
+    if(NOT DEFINED VHAL_FREERTOS_HEAP)
+        set(VHAL_FREERTOS_HEAP heap_4)
+    endif()
+    vhal_freertos(PORT ${VHAL_FREERTOS_PORT} HEAP ${VHAL_FREERTOS_HEAP})
 endif()
 
 # --- VHAL system sources ---
@@ -236,9 +248,10 @@ function(vhal_collect_includes OUT_VAR)
 endfunction()
 
 # --- Main function: create target with VHAL ---
-# vhal_target(MyApp SOURCES src_dir1 src_dir2 ... INCLUDES inc_dir1 inc_dir2 ...)
+# vhal_target(MyApp [FREERTOS] SOURCES src_dir1 src_dir2 ... INCLUDES inc_dir1 inc_dir2 ...)
+# FREERTOS adds the kernel that vhal_freertos() set for this directory. Without it the target has FreeRTOS only when VHAL_FREERTOS_PORT is set.
 function(vhal_target TARGET_NAME)
-    cmake_parse_arguments(_VT "" "" "SOURCES;INCLUDES" ${ARGN})
+    cmake_parse_arguments(_VT "FREERTOS" "" "SOURCES;INCLUDES" ${ARGN})
 
     # Collect sources from directories
     vhal_collect_sources(_USER_SOURCES ${_VT_SOURCES})
@@ -246,17 +259,27 @@ function(vhal_target TARGET_NAME)
     # Collect includes from directories
     vhal_collect_includes(_USER_INCLUDES ${_VT_INCLUDES})
 
+    set(_TARGET_FREERTOS_SOURCES "")
+    set(_TARGET_FREERTOS_INCLUDES "")
+    if(_VT_FREERTOS OR DEFINED VHAL_FREERTOS_PORT)
+        if(NOT _VHAL_FREERTOS_SOURCES)
+            message(FATAL_ERROR "VHAL: ${TARGET_NAME} asks for FreeRTOS, and vhal_freertos() has not set its sources in this directory")
+        endif()
+        set(_TARGET_FREERTOS_SOURCES ${_VHAL_FREERTOS_SOURCES})
+        set(_TARGET_FREERTOS_INCLUDES ${_VHAL_FREERTOS_INCLUDES})
+    endif()
+
     add_executable(${TARGET_NAME}
         ${_USER_SOURCES}
         ${VHAL_SOURCES}
         ${_VHAL_DRIVER_SOURCES}
-        ${_VHAL_FREERTOS_SOURCES}
+        ${_TARGET_FREERTOS_SOURCES}
     )
     target_include_directories(${TARGET_NAME} PRIVATE
         ${VHAL_INCLUDE_DIRS}
         ${_USER_INCLUDES}
         ${_VHAL_DRIVER_INCLUDES}
-        ${_VHAL_FREERTOS_INCLUDES}
+        ${_TARGET_FREERTOS_INCLUDES}
     )
     target_compile_definitions(${TARGET_NAME} PRIVATE
         $<$<CONFIG:Debug>:DEBUG>

@@ -145,10 +145,27 @@ void Bsp::InitPins() {
 }
 
 
-// The USB interrupt is served at priority 1 and SysTick at priority 3, so the USB event handling is not delayed by the tick.
+// The USB interrupt is served at priority 1 and SysTick at priority 3, so the USB event handling is not delayed by the tick. With FreeRTOS
+// the USB interrupt is at 6, which may call xTaskNotifyFromISR: the kernel allows a FromISR call from a level of 5 or below in urgency, and
+// configMAX_SYSCALL_INTERRUPT_PRIORITY is 5 (Application/DemoUsbNetwork/Config/FreeRTOSConfig.h). The path from this interrupt to the call,
+// with the lines that show it (paths from the VHAL root, or from .demo/STM32F4):
+//   .demo/STM32F4/Bsp/Irq/DeviceIrq.cpp:7                     OTG_FS_IRQHandler calls Bsp::usbAdapter.IrqHandler()
+//   Periphery/Adapter/Port/STM32/Common/UsbDwc2.h:1462,1496   the end of an OUT or an IN transfer calls CallTransferComplete
+//   Periphery/Adapter/Port/STM32/Common/UsbDwc2.h:428-430     CallTransferComplete calls onTransferComplete
+//   Common/Protocols/Usb/Device/UsbDevice.h:448               the device calls the owner's OnTransferComplete
+//   Common/Protocols/Usb/Class/Cdc/NcmFunction.h:642,651      OnTransferComplete calls RequestService
+//   Common/Protocols/Usb/Class/Cdc/NcmFunction.h:1200-1202    RequestService calls the service handler
+//   Common/Protocols/Network/TcpIp/RtosRunner.h:183,222-223   the handler is Kick, which signals the worker
+//   Periphery/OS/Port/FreeRTOS/Wrapper.h:160-163              wSignal in an interrupt calls xTaskNotifyFromISR
+// The kernel checks the level in xTaskGenericNotifyFromISR (Periphery/OS/Port/FreeRTOS/Kernel/tasks.c:5071). The port sets PendSV and SysTick
+// to its lowest level when the scheduler starts (Periphery/OS/Port/FreeRTOS/Kernel/portable/GCC/ARM_CM4F/port.c:390-391).
 void Bsp::InitInterrupts() {
 	NVIC_SetPriority(SysTick_IRQn, 3);
+#ifdef VHAL_RTOS
+	NVIC_SetPriority(OTG_FS_IRQn, 6);
+#else
 	NVIC_SetPriority(OTG_FS_IRQn, 1);
+#endif
 	NVIC_EnableIRQ(OTG_FS_IRQn);
 }
 

@@ -3,6 +3,9 @@
 #ifdef VHAL_DEMO_VUB_PSRAM
 #include <DemoVubPsram/DemoVubPsram.h>
 #endif
+#ifdef VHAL_DEMO_USB_NETWORK
+#include <DemoUsbNetwork/DemoUsbNetwork.h>
+#endif
 
 
 void Application::Init() {
@@ -12,7 +15,9 @@ void Application::Init() {
 		while (true) {}
 	}
 
-#ifdef VHAL_DEMO_VUB_PSRAM
+#if defined(VHAL_DEMO_USB_NETWORK)
+	DemoUsbNetwork::Run();
+#elif defined(VHAL_DEMO_VUB_PSRAM)
 	DemoVubPsram::Run();
 #else
 	DemoUsbCdc::Run();

@@ -110,6 +110,9 @@ struct DemoProducts {
 	static constexpr std::uint32_t NetworkDeviceAddress = 0xC0A80701;
 	static constexpr std::uint32_t NetworkLeasedAddress = 0xC0A80702;
 	static constexpr std::uint32_t NetworkNetmask = 0xFFFFFF00;
+	// The network demo on the STM32F411 (DemoUsbNetwork in .demo/STM32F4): the same CDC-NCM function with the TCP/IP stack in a thread, and
+	// its own product name, so Windows keeps its descriptors apart from the network demo above. The demo's NetworkDescriptors.h asserts this value.
+	static constexpr std::uint16_t NetworkF411ProductId = 0x000C;
 
 
 	// The audio demo (DemoUsbAudio): a USB Audio 1.0 device with a mono microphone and a stereo speaker, both at AudioSampleRate. While
