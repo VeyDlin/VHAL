@@ -392,11 +392,11 @@ private:
 			}
 
 			OS::tTaskEventMask bits = worker.WaitForSignal(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(limitMs - (now - passStart))), AllBits);
+			// The kick is kept before the turn is looked at: one wait can return both, and the kick must not be lost.
+			kicked = kicked || (bits & KickBit) != 0U;
 			if ((bits & TurnBit) != 0U) {
 				break;
 			}
-
-			kicked = kicked || (bits & KickBit) != 0U;
 		}
 
 		{
