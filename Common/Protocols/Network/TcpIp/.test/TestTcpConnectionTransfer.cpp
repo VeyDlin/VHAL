@@ -1280,7 +1280,26 @@ void WindowUpdateAtTheSynSequenceUsesTheHandshakeAcknowledgment() {
 }
 
 
+// A lowered segment size scales the congestion window with it (TcpCongestion::SegmentSizeChanged, RFC 5681 section 3.1): the initial window of
+// four segments of 536 bytes, 2144 bytes, becomes four segments of 64 bytes, 256 bytes, so a burst of 1000 bytes sends 256 bytes and waits.
+void LoweredSegmentSizeScalesTheCongestionWindow() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	harness.connection.LowerSegmentSize(64U);
+	VHAL_CHECK(harness.Write(std::string(1000U, 'x')).IsOk());
+	std::size_t sentData = 0U;
+	for (const TcpConnectionTest::Taken& item : harness.Take()) {
+		sentData += item.data.size();
+	}
+
+	VHAL_CHECK_EQ(sentData, 256U);
+}
+
+
 int main() {
+	LoweredSegmentSizeScalesTheCongestionWindow();
 	LoweredSegmentSizeHasTheFloorOf64();
 	WindowUpdateAtTheSynSequenceUsesTheHandshakeAcknowledgment();
 	SendOfMoreThanTheRingTakesWhatFits();
