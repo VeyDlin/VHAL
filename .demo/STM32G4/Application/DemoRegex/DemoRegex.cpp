@@ -36,12 +36,12 @@ struct BoardRow {
 
 
 // The patterns of the board check. They are the fixture patterns, so the board and the host read the same text.
-using StatusLine = Regex<+[] {
+using StatusLine = Regex<[] {
 	return RegexBuilder(BoardStatusPattern);
 }>;
 
 
-using Url = Regex<+[] {
+using Url = Regex<[] {
 	return RegexBuilder(BoardUrlPattern).IgnoreCase().StackLimit(3072);
 }>;
 

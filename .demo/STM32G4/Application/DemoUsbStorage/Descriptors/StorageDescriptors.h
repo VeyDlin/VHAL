@@ -11,7 +11,7 @@
 //
 // The order of the calls sets the string indexes: manufacturer 1, product 2, the serial number 3 (filled in at run time by
 // UsbDevice::SetSerialNumber() from the MCU's unique ID) and the interface name 4.
-using StorageUsb = UsbDescriptors<+[] {
+inline constexpr UsbDeviceBuilder BuildStorageUsb() {
 	return UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(DemoProducts::StorageProductId)
@@ -25,7 +25,10 @@ using StorageUsb = UsbDescriptors<+[] {
 				.Name("Mass storage")
 				.BulkIn(0x81)
 				.BulkOut(0x02)));
-}>;
+}
+
+
+using StorageUsb = UsbDescriptors<&BuildStorageUsb>;
 
 
 // Offsets in the configuration: the header is 9 bytes, then the interface (9 bytes) and two endpoints (7 bytes each). The interface is

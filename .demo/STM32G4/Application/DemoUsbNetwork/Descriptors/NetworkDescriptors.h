@@ -12,7 +12,7 @@
 //
 // The order of the calls sets the string indexes: manufacturer 1, product 2, the serial number 3 (filled in at run time from the MCU's
 // unique ID), the communication interface's name 4, and the run-time MAC string 5 (iMACAddress, given by SetRuntimeString()).
-using NetworkUsb = UsbDescriptors<+[] {
+inline constexpr UsbDeviceBuilder BuildNetworkUsb() {
 	return UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(DemoProducts::NetworkProductId)
@@ -27,7 +27,10 @@ using NetworkUsb = UsbDescriptors<+[] {
 				.NotificationIn(0x83)
 				.BulkIn(0x81)
 				.BulkOut(0x02)));
-}>;
+}
+
+
+using NetworkUsb = UsbDescriptors<&BuildNetworkUsb>;
 
 
 // The device descriptor's identity and the configuration's size and endpoints, checked against the shared IDs and the NCM 1.0 layout.

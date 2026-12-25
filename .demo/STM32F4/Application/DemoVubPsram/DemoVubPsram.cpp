@@ -183,7 +183,7 @@ namespace DemoVubPsram {
 
 	// The chain of the vendor bulk interface: the transfers over the requests layer, with no delivery layer, and a two-byte length prefix. The
 	// options are those of the PC's bulk chain (vubcheck --link bulk --target f411), so the two ends agree on the part size and the CRC engine.
-	using BulkStack = Vub::Stack<+[] {
+	using BulkStack = Vub::Stack<[] {
 		return Vub::Builder()
 			.Layer<Vub::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(Vub::CrcEngine::table).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
 			.Framing<Vub::LengthPrefix<2>>()
@@ -261,7 +261,7 @@ namespace DemoVubPsram {
 
 
 	// The led group: led on and led off.
-	using LedCommandSet = CommandSet<+[] {
+	using LedCommandSet = CommandSet<[] {
 		return CommandSetBuilder()
 			.Command("on", "lights the LED", &LedOn)
 			.Command("off", "turns the LED off", &LedOff);
@@ -270,7 +270,7 @@ namespace DemoVubPsram {
 
 	// The commands. help is the Help module's, listed with the console. The set has no Default(), so the console prints the library's
 	// standard text for the events.
-	using DemoCommandSet = CommandSet<+[] {
+	using DemoCommandSet = CommandSet<[] {
 		return CommandSetBuilder()
 			.Group<LedCommandSet>("led", "the LED: led on, led off")
 			.Command("key", "prints the key state", &KeyCommand)

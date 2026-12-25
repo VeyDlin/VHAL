@@ -62,7 +62,7 @@ namespace DemoUsbComposite {
 
 
 		// The command words are the ones the PC tool sends (DemoProducts.h).
-		using CommandSetType = CommandSet<+[] {
+		using CommandSetType = CommandSet<[] {
 			return CommandSetBuilder()
 				.Command(CompositeCommands::Help, "lists the commands", &HelpCommand)
 				.Command(CompositeCommands::Type, "types the text on a US keyboard", &TypeCommand, Argument<String<TypeCapacity>>("text"))

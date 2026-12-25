@@ -44,7 +44,7 @@ uint16 levelValue = 0x2233;
 std::array<uint8, 4> blockValue{ 0xA0, 0xA1, 0xA2, 0xA3 };
 
 
-using Registers = RegisterMap<+[] {
+using Registers = RegisterMap<[] {
 	return RegisterMapBuilder()
 		.Entry<Register::flag>(Variable(&flagValue)).I2c(0x00)
 		.Entry<Register::level>(Variable(&levelValue)).I2c(0x01)

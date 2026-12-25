@@ -41,7 +41,7 @@ namespace DemoUsbStorage {
 
 	// The volume: the label, and two files that say what the device is. The root directory has 32 entries (2 sectors), which keeps the
 	// root small: the label and the two files take three of them, and the rest are free for the host to create files in.
-	using StorageImage = Fat12Image<+[] {
+	inline constexpr Fat12ImageBuilder BuildStorageImage() {
 		return Fat12ImageBuilder()
 			.Sectors(StorageBlockCount)
 			.VolumeLabel(DemoProducts::StorageVolumeLabel)
@@ -53,5 +53,8 @@ namespace DemoUsbStorage {
 				"Vendor: VHAL\r\n"
 				"Product: RAM Disk Demo\r\n"
 				"Serial number: the MCU unique ID, in hex\r\n");
-	}>;
+	}
+
+
+	using StorageImage = Fat12Image<&BuildStorageImage>;
 }

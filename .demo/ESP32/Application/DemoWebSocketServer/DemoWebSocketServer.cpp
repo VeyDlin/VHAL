@@ -124,7 +124,7 @@ void OnMessage(WebSocketSessionId id, std::span<const uint8> piece, bool text, b
 }
 
 
-using Routes = HttpRouteSet<+[]() {
+using Routes = HttpRouteSet<[]() {
 	return KeepWebSocketHandshakeHeaders(HttpRouteBuilder()
 		.Get("/hello", &Hello)
 		.Get("/ws", &WebSocketUpgrade<sessions>));

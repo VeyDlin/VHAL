@@ -113,7 +113,7 @@ static void EnableCycleCounter() {
 
 // The view: holding 0x0000 (one register, read and write, refuses 0xFFFF), holding 0x0001 to 0x0003 (a block, read and write), input
 // 0x0010 (the good-frame count), coils 0x0000 to 0x0007 (read and write) and discrete inputs 0x0000 to 0x0003 (derived from the coils).
-using DemoView = RegisterView<+[] {
+using DemoView = RegisterView<[] {
 	return RegisterViewBuilder()
 		.HoldingRegisters(0x0000, Variable(&holdingValue, &CheckHoldingValue))
 		.HoldingRegisters(0x0001, Variable(&holdingBlock))
@@ -124,14 +124,14 @@ using DemoView = RegisterView<+[] {
 
 
 // The RTU transport over USART1 without RS-485 pins. The turnaround is two characters after the transmit completes.
-using Link = RtuTransport<AUart, AGpio, +[] {
+using Link = RtuTransport<AUart, AGpio, [] {
 	return RtuBuilder()
 		.Turnaround(2)
 		.Clock<&MicrosecondClock>();
 }>;
 
 
-using Server = ModbusServer<Link, RtuFramer, DemoView, +[] {
+using Server = ModbusServer<Link, RtuFramer, DemoView, [] {
 	return ServerBuilder()
 		.SlaveAddress(LineSlaveAddress);
 }>;

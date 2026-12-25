@@ -32,7 +32,7 @@ void Hello(HttpExchange& exchange) {
 }
 
 
-using Routes = HttpRouteSet<+[]() {
+using Routes = HttpRouteSet<[]() {
 	return HttpRouteBuilder().Get("/hello", &Hello);
 }>;
 

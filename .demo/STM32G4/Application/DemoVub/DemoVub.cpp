@@ -229,7 +229,7 @@ namespace DemoVub {
 	using HidLinkType = Vub::HidLink<VendorHid, 64>;
 
 
-	using UartStack = Vub::Stack<+[] {
+	using UartStack = Vub::Stack<[] {
 		return Vub::Builder()
 			.CountDrops()
 			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
@@ -244,7 +244,7 @@ namespace DemoVub {
 	}>;
 
 
-	using CdcStack = Vub::Stack<+[] {
+	using CdcStack = Vub::Stack<[] {
 		return Vub::Builder()
 			.CountDrops()
 			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
@@ -258,7 +258,7 @@ namespace DemoVub {
 	}>;
 
 
-	using BulkStack = Vub::Stack<+[] {
+	using BulkStack = Vub::Stack<[] {
 		return Vub::Builder()
 			.CountDrops()
 			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
@@ -272,7 +272,7 @@ namespace DemoVub {
 	}>;
 
 
-	using HidStack = Vub::Stack<+[] {
+	using HidStack = Vub::Stack<[] {
 		return Vub::Builder()
 			.CountDrops()
 			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)

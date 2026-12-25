@@ -11,7 +11,12 @@
 
 
 // The report descriptor of the vendor HID interface: usage page 0xFF00, a 64-byte input report and a 64-byte output report, no report IDs.
-using VubHidReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::VendorRaw(64); }>;
+inline constexpr UsbHidReportBuilder BuildVubHidReport() {
+	return UsbHidReportBuilder::VendorRaw(64);
+}
+
+
+using VubHidReport = UsbHidReportDescriptor<&BuildVubHidReport>;
 
 
 // The VUB demo device: a CDC-ACM serial port (interfaces 0 and 1), a vendor bulk interface with WinUSB (interface 2) and a vendor HID
@@ -19,7 +24,7 @@ using VubHidReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::Ve
 // number per endpoint, so IN and OUT never share a number. Seven endpoints take numbers 1 to 7, which is the EndpointNumberLimit(7).
 //
 // The string indexes are: manufacturer 1, product 2, the serial number 3 (filled in at run time) and the function names 4 to 6.
-using VubUsb = UsbDescriptors<+[] {
+inline constexpr UsbDeviceBuilder BuildVubUsb() {
 	return UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(DemoProducts::VubProductId)
@@ -40,7 +45,10 @@ using VubUsb = UsbDescriptors<+[] {
 				.Name("Vendor HID")
 				.Report(VubHidReport::Info)
 				.OutEndpoint()));
-}>;
+}
+
+
+using VubUsb = UsbDescriptors<&BuildVubUsb>;
 
 
 // Offsets in the configuration: the header is 9 bytes, then the functions in order. CDC-ACM: interface association 9, communication

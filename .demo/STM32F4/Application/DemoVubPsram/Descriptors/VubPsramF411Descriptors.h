@@ -14,7 +14,7 @@
 // number 2 and IN number 3 are numbers the CDC endpoints do not use in that direction.
 //
 // The string indexes are: manufacturer 1, product 2, the serial number 3 (filled in at run time) and the function names 4 to 5.
-using VubPsramF411Usb = UsbDescriptors<+[] {
+inline constexpr UsbDeviceBuilder BuildVubPsramF411Usb() {
 	return UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(DemoProducts::VubPsramF411ProductId)
@@ -33,7 +33,10 @@ using VubPsramF411Usb = UsbDescriptors<+[] {
 				.BulkIn(DemoProducts::VubPsramF411VendorBulkInAddress)
 				.BulkOut(DemoProducts::VubPsramF411VendorBulkOutAddress)
 				.WinUsb(DemoProducts::VubPsramF411InterfaceGuid)));
-}>;
+}
+
+
+using VubPsramF411Usb = UsbDescriptors<&BuildVubPsramF411Usb>;
 
 
 // Offsets in the configuration: the header is 9 bytes, then the functions in order. CDC-ACM: interface association 9, communication

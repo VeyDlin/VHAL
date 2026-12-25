@@ -12,8 +12,18 @@
 
 // The report descriptors of the boot keyboard and the boot mouse. The HID functions take the same Info as their descriptors, so the bytes
 // the host reads and the bytes the functions answer with come from one object.
-using CompositeKeyboardReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::BootKeyboard(); }>;
-using CompositeMouseReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::BootMouse(); }>;
+inline constexpr UsbHidReportBuilder BuildCompositeKeyboardReport() {
+	return UsbHidReportBuilder::BootKeyboard();
+}
+
+
+inline constexpr UsbHidReportBuilder BuildCompositeMouseReport() {
+	return UsbHidReportBuilder::BootMouse();
+}
+
+
+using CompositeKeyboardReport = UsbHidReportDescriptor<&BuildCompositeKeyboardReport>;
+using CompositeMouseReport = UsbHidReportDescriptor<&BuildCompositeMouseReport>;
 
 
 // The composite device: a keyboard, a mouse, a serial port (CDC-ACM) and a vendor raw channel, in that order. The functions take their
@@ -22,7 +32,7 @@ using CompositeMouseReport = UsbHidReportDescriptor<+[] { return UsbHidReportBui
 // The map is in DemoProducts.h and the static asserts below check it.
 //
 // The string indexes are: manufacturer 1, product 2, the serial number 3 (filled in at run time) and the function names 4 to 7.
-using CompositeUsb = UsbDescriptors<+[] {
+inline constexpr UsbDeviceBuilder BuildCompositeUsb() {
 	return UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(DemoProducts::CompositeProductId)
@@ -47,7 +57,10 @@ using CompositeUsb = UsbDescriptors<+[] {
 			.Function(UsbVendorBuilder()
 				.Name("Vendor raw")
 				.WinUsb(DemoProducts::CompositeInterfaceGuid)));
-}>;
+}
+
+
+using CompositeUsb = UsbDescriptors<&BuildCompositeUsb>;
 
 
 // Offsets in the configuration: the header is 9 bytes, then the functions in order. Keyboard: interface 9 (bInterfaceNumber at 11),

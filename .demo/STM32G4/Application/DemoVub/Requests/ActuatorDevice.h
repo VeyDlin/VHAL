@@ -409,7 +409,7 @@ using DeviceHandlersOf = Vub::Handlers<
 // largest packet of the command set. The layer answers the pings of the PC.
 template<typename LinkType>
 struct UartActuatorStack {
-	using Type = Vub::Stack<+[]() {
+	using Type = Vub::Stack<[] {
 		return Vub::Builder()
 			.Layer<Vub::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<UartStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
 			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
@@ -427,7 +427,7 @@ struct UartActuatorStack {
 // The chain of the device's CDC-ACM serial port: the requests over Reliable, then COBS. The layer answers the pings of the PC.
 template<typename LinkType>
 struct CdcActuatorStack {
-	using Type = Vub::Stack<+[]() {
+	using Type = Vub::Stack<[] {
 		return Vub::Builder()
 			.Layer<Vub::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<CdcStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
 			.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)

@@ -18,7 +18,7 @@
 // HighSpeed() adds the high-speed forms: the configuration with 512-byte bulk endpoints, the other-speed form and the device qualifier. The
 // port answers with them when the host enumerates the device at high speed, and with the full-speed forms otherwise, so the same device works
 // on a full-speed hub.
-using VubSdP4Usb = UsbDescriptors<+[] {
+inline constexpr UsbDeviceBuilder BuildVubSdP4Usb() {
 	return UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(DemoProducts::P4StorageProductId)
@@ -36,7 +36,10 @@ using VubSdP4Usb = UsbDescriptors<+[] {
 				.BulkIn(DemoProducts::P4StorageVendorBulkInAddress)
 				.BulkOut(DemoProducts::P4StorageVendorBulkOutAddress)
 				.WinUsb(DemoProducts::P4StorageInterfaceGuid)));
-}>;
+}
+
+
+using VubSdP4Usb = UsbDescriptors<&BuildVubSdP4Usb>;
 
 
 // Offsets in the configuration: the header is 9 bytes, then the vendor function. The interface descriptor is 9 bytes at 9 (number at 11),

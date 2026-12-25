@@ -117,7 +117,7 @@ namespace DemoUsbCdc {
 
 
 	// The led group: led on and led off.
-	using LedCommandSet = CommandSet<+[] {
+	using LedCommandSet = CommandSet<[] {
 		return CommandSetBuilder()
 			.Command("on", "lights the LED", &LedOn)
 			.Command("off", "turns the LED off", &LedOff);
@@ -127,7 +127,7 @@ namespace DemoUsbCdc {
 	// The commands. help is the Help module's, listed with the console, so it is not a command here. The set has no Default(), so the
 	// console prints the library's standard text for the events: the banner, unknown commands, a group without a subcommand, argument
 	// errors, Ctrl+C and lost input.
-	using DemoCommandSet = CommandSet<+[] {
+	using DemoCommandSet = CommandSet<[] {
 		return CommandSetBuilder()
 			.Group<LedCommandSet>("led", "the LED: led on, led off")
 			.Command("key", "prints the key state", &KeyCommand)

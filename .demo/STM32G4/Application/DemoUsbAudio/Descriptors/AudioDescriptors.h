@@ -13,7 +13,7 @@
 // The order of the calls sets the string indexes: manufacturer 1, product 2, the serial number 3 (filled in at run time from the MCU's
 // unique ID), and then the names of the function and its streams. The product string contains "VHAL", so the device is easy to find
 // in the sound settings; the exact name the host shows is checked on the board, not assumed here.
-using AudioUsb = UsbDescriptors<+[] {
+inline constexpr UsbDeviceBuilder BuildAudioUsb() {
 	return UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(DemoProducts::AudioProductId)
@@ -35,7 +35,10 @@ using AudioUsb = UsbDescriptors<+[] {
 				.SpeakerName("VHAL speaker")
 				.SpeakerVolume()
 				.SpeakerMute()));
-}>;
+}
+
+
+using AudioUsb = UsbDescriptors<&BuildAudioUsb>;
 
 
 // The device's identity, checked against the shared IDs. Offsets: idVendor 8, idProduct 10, bcdDevice 12 in the device descriptor.
