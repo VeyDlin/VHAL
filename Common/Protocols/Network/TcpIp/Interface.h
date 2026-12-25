@@ -1809,7 +1809,7 @@ private:
 	// nothing, and it calls the service handler when it comes up.
 	uint32 TcpDeadlineOf(std::size_t index, uint32 now) const requires (tcpEnabled) {
 		const typename TcpTableType::Slot& slot = tcp.slots[index];
-		bool outputHeld = !link.IsLinkUp() || TcpHeldForArp(index);
+		bool outputHeld = !link.IsLinkUp() || TcpHeldForArp(index, now);
 		uint32 deadline = slot.connection.MillisecondsToDeadline(now, outputHeld);
 		return deadline == 0U ? 1U : deadline;
 	}
@@ -1819,7 +1819,7 @@ private:
 	// no gateway, so the route refuses it; or its next hop has no ARP entry, and either a packet already waits for that hop (TcpWaitsForArp), or no
 	// pending place is left (SendIpv4InPlace answers busy). A half-open connection of a listener sends to the MAC of its SYN, with no ARP, so it is
 	// never held.
-	bool TcpHeldForArp(std::size_t index) const requires (tcpEnabled) {
+	bool TcpHeldForArp(std::size_t index, uint32 now) const requires (tcpEnabled) {
 		if constexpr (tcpListenersEnabled) {
 			MacAddress peerMac;
 			if (tcp.HalfOpenPeerMac(index, peerMac)) {
@@ -1834,7 +1834,7 @@ private:
 		}
 
 		Ipv4Address nextHop = onSubnet ? slot.remote.address : gateway;
-		if (arpCache.Contains(nextHop, clockFunction())) {
+		if (arpCache.Contains(nextHop, now)) {
 			return false;
 		}
 
