@@ -63,6 +63,22 @@ Rtos::Sleep(100ms);
 
 This is a static method — you can call it from anywhere. Inside a thread, prefer the instance method `Sleep()` inherited from `IThread` (same effect, but clearer intent).
 
+## Rounding a Wait
+
+`Event`, `Mutex` and `Rtos::Sleep` cut a time to whole ticks. A wait of 2 ms at 100 ticks per second is then no wait at all, so a loop that waits for a short time spins. `Rtos::WaitRoundedUp(time)` gives the time to pass to such a wait instead. The wait is never shorter than the time asked, and never shorter than one tick. The rounding is up to whole ticks and then one tick more:
+
+| Time asked | 100 ticks per second | 1000 ticks per second |
+|------------|----------------------|-----------------------|
+| 2 ms | 20 ms | 3 ms |
+| 100 ms | 110 ms | 101 ms |
+
+A time too long for the tick counter gives `waitForEver`. `RtosRunner` rounds every wait and sleep with it.
+
+```cpp
+// Waits for an event for at least 2 ms, however fast the ticks are.
+bool ready = event.WaitFor(Rtos::WaitRoundedUp(std::chrono::milliseconds(2))) != 0U;
+```
+
 ## Scheduler State
 
 ```cpp
@@ -95,7 +111,7 @@ extern "C" void SysTick_Handler() {
 
 `SysTick_Handler` must call both — `System::TickHandler()` for VHAL's delay/tick infrastructure and `Rtos::HandleSysTickInterrupt()` for FreeRTOS scheduling.
 
-History: `RTOS::HandleSvcInterrupt()` and `RTOS::HandlePendSvInterrupt()` were removed in issue #112. A C++ handler that calls the kernel's PendSV handler corrupts the task context at -O0 on Cortex-M4F, because the call with `bl` overwrites the saved EXC_RETURN in r14.
+There are no C++ wrappers `RTOS::HandleSvcInterrupt()` or `RTOS::HandlePendSvInterrupt()`. A C++ handler that calls the kernel's PendSV handler corrupts the task context at -O0 on Cortex-M4F, because the call with `bl` overwrites the saved EXC_RETURN in r14.
 
 > **Note:** Set SysTick and PendSV to the lowest interrupt priority in your BSP init, otherwise FreeRTOS assertions may fire:
 > ```cpp
