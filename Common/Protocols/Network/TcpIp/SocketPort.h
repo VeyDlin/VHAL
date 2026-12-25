@@ -379,14 +379,20 @@ private:
 	ResultStatus StartResolution(std::string_view host, bool& answered, Result<Ipv4Address>& outcome) {
 		return runner.Call([this, host, &answered, &outcome](StackType& stack) -> ResultStatus {
 			static_cast<void>(stack);
-			ResultStatus started = resolver->Start(host);
-			answered = started == ResultStatus::ok && resolver->GetState() == TcpIp::DnsState::finished;
-			if (answered) {
-				outcome = resolver->GetResult();
-			}
-
-			return started;
+			return TryStart(host, answered, outcome);
 		});
+	}
+
+
+	// Starts the resolution in the resolver. The caller holds the stack.
+	ResultStatus TryStart(std::string_view host, bool& answered, Result<Ipv4Address>& outcome) {
+		ResultStatus started = resolver->Start(host);
+		answered = started == ResultStatus::ok && resolver->GetState() == TcpIp::DnsState::finished;
+		if (answered) {
+			outcome = resolver->GetResult();
+		}
+
+		return started;
 	}
 
 
@@ -398,16 +404,15 @@ private:
 		ResultStatus started = StartResolution(host, answered, outcome);
 		if constexpr (RunnerType::HasOwnThread) {
 			while (started == ResultStatus::busy) {
-				bool available = runner.Wait(RemainingMs(start, limitMs), [this](StackType& stack) -> bool {
+				bool available = runner.Wait(RemainingMs(start, limitMs), [this, host, &answered, &outcome, &started](StackType& stack) -> bool {
 					static_cast<void>(stack);
-					return resolver->GetState() != TcpIp::DnsState::resolving;
+					started = TryStart(host, answered, outcome);
+					return started != ResultStatus::busy;
 				});
 				if (!available) {
 					// The resolution in the resolver is another port's, so it is not cancelled.
 					return ResultStatus::timeout;
 				}
-
-				started = StartResolution(host, answered, outcome);
 			}
 		}
 
