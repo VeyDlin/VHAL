@@ -45,6 +45,13 @@ vhal_test(
   LIBS $<$<PLATFORM_ID:Windows>:winmm>
   THREADS)
 
+# The model of the slow wake-up of a waiter (VHAL_RTOS_HOST_MUTEX_WAKE_US): a hog that locks again at once keeps a waiter out for many rounds.
+vhal_test(
+  TestHostMutexWakeUp.cpp
+  INCLUDES ${osHostIncludes}
+  DEFINES VHAL_RTOS_HOST_MUTEX_WAKE_US=50
+  THREADS)
+
 vhal_check(DeathChecks/RunDeath.cmake ARGS SecondLock INCLUDES ${osHostIncludes})
 vhal_check(DeathChecks/RunDeath.cmake ARGS ForeignUnlock INCLUDES ${osHostIncludes})
 vhal_check(DeathChecks/RunDeath.cmake ARGS WaitInInterrupt INCLUDES ${osHostIncludes})
