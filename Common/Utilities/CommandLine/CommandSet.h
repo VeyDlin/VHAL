@@ -1,5 +1,6 @@
 #pragma once
 #include "CommandArgument.h"
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include "CommandLevel.h"
 #include "CommandNameTree.h"
@@ -307,7 +308,7 @@ void CommandVisitChild(const Item&, std::size_t, std::size_t&, const uint16*, st
 }
 
 
-template<auto (*Make)()>
+template<auto Make> requires BuilderFunction<Make>
 class CommandSet {
 public:
 	using Builder = decltype(Make());
