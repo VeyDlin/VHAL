@@ -38,10 +38,7 @@ void StartKeyboard() {
 		hostReady = subscribed;
 	};
 
-	BleAdapter::Parameters parameters;
-	parameters.appearance = HidAdvertising::appearanceKeyboard;
-	parameters.bonding = true;
-	ble.SetParameters(parameters);
+	ble.SetParameters({ .appearance = HidAdvertising::appearanceKeyboard, .bonding = true });
 
 	std::array<uint8, BleAdapter::maxLegacyDataSize> advertisingStorage = {};
 	AdvertisingDataBuilder advertising(advertisingStorage);
