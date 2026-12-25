@@ -26,8 +26,8 @@ namespace DemoUsbNetwork {
 	}>;
 
 
-	// Two connections of the HTTP server, 256 bytes for a request line and 128 for the captured headers, and a 256-byte gathering buffer.
-	using WebServer = HttpServer<WebRoutes, 2, 256, 128>;
+	// Two connections of the HTTP server, 256 bytes for a request line and 128 for the captured headers, and the gathering buffer of the board.
+	using WebServer = HttpServer<WebRoutes, 2, 256, 128, Board::HttpWriteBufferBytes>;
 
 
 	// The HTTP server's thread. It opens port 80 when the link is up, then serves for the life of the program.

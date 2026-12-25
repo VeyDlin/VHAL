@@ -20,7 +20,8 @@
 //   StartScheduler()    starts the kernel, after the threads are created; nothing where the board runs no kernel of the demo's own
 //
 // The constants: ChipName and RandomSourceNote (the text of the pages), UniqueIdSize, the stack depths of the threads in words
-// (OS::StackWords() turns them into the kernel's unit), the TCP sizes, the NCM queue sizes and ProductId (the USB product of the board).
+// (OS::StackWords() turns them into the kernel's unit), the TCP sizes, the pieces that the services write (a piece smaller than a segment
+// of 1460 bytes is a packet of its own, and small packets cost the rate), the NCM queue sizes and ProductId (the USB product of the board).
 template<typename BoardType>
 concept UsbNetworkBoard = requires(std::span<uint8, BoardType::UniqueIdSize> uniqueId) {
 	{ BoardType::UsbAdapter() } -> std::convertible_to<UsbDeviceAdapter&>;
@@ -37,6 +38,8 @@ concept UsbNetworkBoard = requires(std::span<uint8, BoardType::UniqueIdSize> uni
 	BoardType::StreamStackWords;
 	BoardType::TcpConnections;
 	BoardType::TcpRingBytes;
+	BoardType::StreamBufferBytes;
+	BoardType::HttpWriteBufferBytes;
 	BoardType::NcmInNtbBytes;
 	BoardType::NcmOutNtbBytes;
 	BoardType::NcmTxFrames;

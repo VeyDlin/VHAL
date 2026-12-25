@@ -25,6 +25,9 @@ public:
 	// 5 TCP connections of 4096-byte rings each way: 40 KB of the 256 KB of RAM. The 4096 is twice the F411's ring, since the RAM allows it.
 	static constexpr uint32 TcpConnections = 5U;
 	static constexpr uint32 TcpRingBytes = 4096U;
+	// 40 lines of the character service, two full segments. With 512 bytes the board sent 1.7 Mbit/s, with this 3.7.
+	static constexpr std::size_t StreamBufferBytes = 2960U;
+	static constexpr std::size_t HttpWriteBufferBytes = 1460U;
 	// The NCM queues: an NTB of 4096 bytes each way is 64 full-speed packets, so one transfer carries about two full frames of 1514 bytes, and
 	// the per-transfer cost is paid half as often as with 2048. Eight frames each way let the next NTB wait in the queue while one is in
 	// flight. The queues take about 32 KB of RAM. These are the choices of the design; the rate is measured on the board.
