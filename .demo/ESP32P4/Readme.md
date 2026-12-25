@@ -251,19 +251,19 @@ serial number repeats the six bytes. The chip's `OPTIONAL_UNIQUE_ID` (`esp_efuse
 chips without a radio, and the generator's secondary source (`random.rst` in the ESP-IDF documentation). `/status` gives `entropySamples: null`.
 
 **Stacks and buffers.** The stacks are in words: 1024 for the runner and the web thread, 768 for each stream service. After a load of all services the
-runner had used 1,076 bytes, the web thread 1,552 and a stream service 936. TCP: 5 connections, rings of 16384 bytes each way, in internal RAM.
+runner had used 1,080 bytes, the web thread 1,696 and a stream service 1,104. TCP: 5 connections, rings of 16384 bytes each way, in internal RAM.
 NCM: NTBs of 16384 bytes each way and 16 frames each way. The stream buffers and the HTTP write buffer hold 4 segments of 1460 bytes.
 
 **Rates**, measured with a Windows 11 PC, every byte checked where it comes back:
 
 | What | Rate or time |
 |------|-------------:|
-| PC to board (discard) | 37 Mbit/s |
-| Board to PC (characters) | 41 Mbit/s |
+| PC to board (discard) | 37 to 43 Mbit/s |
+| Board to PC (characters) | 61 Mbit/s |
 | Echo, each way at the same time | 22 Mbit/s |
-| HTTP, `/bytes` of 1,000,000 bytes | 44 Mbit/s |
-| Echo of 1 byte | median 0.7 ms, 99 % within 0.9 ms |
-| Echo of 1000 bytes | median 1.0 ms, 99 % within 1.9 ms |
+| HTTP, `/bytes` of 1,000,000 bytes | 42 to 45 Mbit/s |
+| Echo of 1 byte | median 0.4 ms, 99 % within 1.8 ms |
+| Echo of 1000 bytes | median 0.8 ms, 99 % within 2.1 ms |
 
 **Buffer DMA.** The NCM buffers are members of the library's `NcmFunction` (`Common/Protocols/Usb/Class/Cdc/NcmFunction.h`), in a static object of
 `DemoUsbNetwork.cpp`. The core moves a span without a copy only when it is aligned: an OUT span must start on a 64-byte cache line and be a
