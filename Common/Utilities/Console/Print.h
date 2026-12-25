@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <Utilities/TextNumber/TextNumber.h>
 #include <span>
 #include <string_view>
@@ -92,6 +93,18 @@ public:
     }
 
 
+    // A status is written as its number, the same as static_cast<uint32> of it, so it shares the 32-bit instantiation.
+    size_t Write(ResultStatus status, Format format = Format::Dec) {
+        return Write(static_cast<uint32>(status), format);
+    }
+
+
+    size_t WriteLine(ResultStatus status, Format format = Format::Dec) {
+        auto len = Write(status, format);
+        return len + Line();
+    }
+
+
     size_t Write(uint8* buffer, size_t size) {
         WriteRaw(reinterpret_cast<const char*>(buffer), size);
         return size;
@@ -124,6 +137,11 @@ public:
 
 
     // Writes the number into buffer, truncated to fit and always terminated with NUL. Returns the length without the NUL.
+    static size_t NumberToString(char* buffer, size_t bufferSize, ResultStatus status, Format format = Format::Dec) {
+        return NumberToString(buffer, bufferSize, static_cast<uint32>(status), format);
+    }
+
+
     template <typename T>
     static std::enable_if_t<std::is_integral_v<T>, size_t>
     NumberToString(char* buffer, size_t bufferSize, T number, Format format = Format::Dec) {
