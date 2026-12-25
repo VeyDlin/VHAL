@@ -152,10 +152,7 @@ using ApplicationServer = TcpIp::DhcpServer<ApplicationInterface, 4U>;
 
 // The interface has its address already. The server starts on four addresses from 192.168.7.100 with a one-hour lease.
 inline ResultStatus StartServer(ApplicationServer& server) {
-	TcpIp::DhcpServerSettings settings;
-	settings.firstAddress = Ipv4Address(192U, 168U, 7U, 100U);
-	settings.leaseSeconds = 3600U;
-	return server.Start(settings);
+	return server.Start({ .firstAddress = "192.168.7.100", .leaseSeconds = 3600U });
 }
 
 

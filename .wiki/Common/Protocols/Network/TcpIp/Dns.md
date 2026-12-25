@@ -5,7 +5,7 @@
 ## API
 
 - `DnsClient(InterfaceType& stack, uint32 (*randomFunction)())` takes the random function that gives the query id and the source port.
-- `SetServers(Ipv4Address primary, std::optional<Ipv4Address> secondary)` sets the servers. A resolution that runs keeps them, and a change applies from its next transmission.
+- `SetServers(Ipv4Address primary, std::optional<Ipv4Address> secondary = std::nullopt)` sets the servers. A resolution that runs keeps them, and a change applies from its next transmission.
 - `Start(hostname)` begins one resolution. It returns `ok` when the resolution has begun or has finished at once (an IPv4 literal, or a cached name), `busy` while one runs, `notReady` when no primary server is set, and the status that refused the query otherwise.
 - `Poll()` takes the waiting responses and runs the timers. It does not poll the interface: the caller polls the interface and the client from one task, as for `DatagramPort`.
 - `GetState()` gives `DnsState::idle`, `resolving` or `finished`. `GetResult()` gives `Result<Ipv4Address>` once the state is `finished`, and `notReady` before.
@@ -99,7 +99,7 @@ using DnsExampleInterface = TcpIp::Interface<&BuildDnsExample>;
 // Resolves example.com through the primary server 192.168.1.1, blocking for at most 5 seconds, and returns its address or the status that ended it.
 inline Result<Ipv4Address> ResolveExample(DnsExampleInterface& stack) {
 	TcpIp::DnsClient<DnsExampleInterface> dns(stack, &RandomValue);
-	dns.SetServers(Ipv4Address(192, 168, 1, 1), std::nullopt);
+	dns.SetServers("192.168.1.1");
 	return dns.Resolve("example.com", 5000U);
 }
 ```

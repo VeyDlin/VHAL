@@ -200,14 +200,12 @@ inline constexpr std::array<uint8, 4U> exchangeRequest = { 0x50U, 0x49U, 0x4EU, 
 // Sets the address of the interface, and opens the connection to 192.168.1.2, port 7. The SYN goes out in this call, or waits for the reply of
 // the next hop.
 inline ResultStatus StartExchange(TcpInterface& stack, TcpExchange& exchange) {
-	ResultStatus addressed = stack.SetAddress(Ipv4Address(192, 168, 1, 10), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+	ResultStatus addressed = stack.SetAddress("192.168.1.10", "255.255.255.0", "192.168.1.1");
 	if (addressed != ResultStatus::ok) {
 		return addressed;
 	}
 
-	TcpIp::TcpSocketSettings settings;
-	settings.connectTimeoutMs = 10000U;
-	Result<TcpIp::TcpSocket> opened = stack.ConnectTcp(Endpoint{ Ipv4Address(192, 168, 1, 2), 7U }, settings);
+	Result<TcpIp::TcpSocket> opened = stack.ConnectTcp(Endpoint{ "192.168.1.2", 7U }, { .connectTimeoutMs = 10000U });
 	if (opened.IsErr()) {
 		return opened.Error();
 	}
@@ -403,16 +401,12 @@ public:
 
 	// Sets the address of the interface, and opens the listener on port 7. A peer that is not accepted after its SYN waits in the backlog.
 	ResultStatus Start() {
-		ResultStatus addressed = stack.SetAddress(Ipv4Address(192, 168, 1, 10), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+		ResultStatus addressed = stack.SetAddress("192.168.1.10", "255.255.255.0", "192.168.1.1");
 		if (addressed != ResultStatus::ok) {
 			return addressed;
 		}
 
-		TcpIp::TcpListenerSettings settings;
-		settings.backlog = 2U;
-		settings.noDelay = true;
-		settings.keepAliveMs = 60000U;
-		Result<TcpIp::TcpListener> opened = stack.ListenTcp(7U, settings);
+		Result<TcpIp::TcpListener> opened = stack.ListenTcp(7U, { .noDelay = true, .keepAliveMs = 60000U });
 		if (opened.IsErr()) {
 			return opened.Error();
 		}
@@ -597,10 +591,7 @@ public:
 			return given;
 		}
 
-		TcpIp::TcpSocketSettings settings;
-		settings.sendBytes = 1024U;
-		settings.receiveBytes = 1024U;
-		Result<TcpIp::TcpSocket> opened = stack.ConnectTcp(peer, settings);
+		Result<TcpIp::TcpSocket> opened = stack.ConnectTcp(peer, { .sendBytes = 1024U, .receiveBytes = 1024U });
 		if (opened.IsErr()) {
 			return opened.Error();
 		}
