@@ -170,6 +170,13 @@ public:
 	}
 
 
+	// Start() with the default parameters: four endpoint numbers, no start-of-frame events, full speed. Every port has at least four
+	// endpoint numbers and enumerates at full speed unless highSpeed is set, so the defaults fit every port.
+	ResultStatus Start() {
+		return Start(UsbDeviceAdapter::Parameters());
+	}
+
+
 	// Supplies the complete string descriptor of iSerialNumber at run time, for a serial number known only on the device, such as
 	// the MCU's unique ID (MakeUsbSerialNumberDescriptor() builds it). Thread context, before Start(). The span is kept, not
 	// copied, so its array must have static storage. busy once the device is started. invalidParameter unless the set reserves
