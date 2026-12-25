@@ -232,8 +232,7 @@ public:
 	}
 
 
-	ResultStatus OnConfigured(UsbDeviceContext& context) override {
-		(void)context;
+	ResultStatus OnConfigured(UsbDeviceContext&) override {
 		return ResultStatus::ok;
 	}
 
