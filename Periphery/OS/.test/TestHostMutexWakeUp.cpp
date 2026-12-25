@@ -1,11 +1,15 @@
-// The model of the wake-up of a waiter on another core (VHAL_RTOS_HOST_MUTEX_WAKE_US, set to 50 by the CMake file of this folder), with no gate:
-// two plain threads and one mutex. The hog locks again at once after each unlock. The waiter waits for the mutex, and the model lets it look
-// again only after its wake-up time, so the hog keeps it out for many rounds. The test counts the rounds of the hog before the waiter takes the
-// mutex. The program ends with std::_Exit, because its threads are detached.
+// The model of the wake-up of a waiter on another core (VHAL_RTOS_HOST_MUTEX_WAKE_US, 20000 by the CMake file of this folder). An unlock wakes one
+// waiter, and the woken waiter runs on without the port's lock for the model's time before it looks at the mutex again. A thread that locks in
+// that time takes the mutex, as it does on FreeRTOS, where the mutex is not handed over. The checks are deterministic: a waiter is started and
+// given time to block, the owner unlocks and locks again at once, and the times of the waiter are compared with the model's time.
+// - A waiter without a time-out: the owner's lock at once succeeds. The waiter does not get the mutex while the owner keeps it for 60 ms, and it
+//   gets it not before the model's time after the owner's last unlock.
+// - A waiter with a time-out of 40 ms: it loses the mutex in its wake-up in the same way, and returns false at its time-out, not before 40 ms
+//   and no more than 30 ms later.
+// The program ends with std::_Exit, because its threads are detached.
 
 #include <Utilities/DataTypes.h>
 #include <OS/Mutex.h>
-#include <OS/Rtos.h>
 
 #include <VhalCheck.h>
 #include <atomic>
@@ -18,36 +22,120 @@
 namespace {
 
 
-constexpr std::uint64_t startRounds = 100U;
-constexpr std::uint64_t roundLimit = 2000000U;
-// Measured on Windows over three runs: 7669, 22424 and 30372 rounds; under the sanitizers 149 and 283. A control run with the macro at 0 in the
-// container gave 1084 to 2607 rounds, the same size as with 50 (852 to 6893): the test shows that a hog keeps a waiter out, and it does not
-// show the model. The bound is a count that the sanitizers pass.
-constexpr std::uint64_t minimumRoundsBeforeTheWaiter = 100U;
+static_assert(VHAL_RTOS_HOST_MUTEX_WAKE_US == 20000, "The checks of this file are made for a wake-up of 20000 microseconds");
+
+
+constexpr std::chrono::milliseconds startWaitMs { 50 };
+// The timed waiter must block before the owner unlocks, and its time-out must still be running at the unlock.
+constexpr std::chrono::milliseconds timedStartWaitMs { 10 };
+constexpr std::chrono::milliseconds heldMs { 60 };
+constexpr std::chrono::milliseconds timeOutMs { 40 };
+constexpr std::int64_t wakeUpUs = 20000;
+constexpr std::int64_t slackUs = 30000;
 constexpr std::chrono::seconds timeLimit { 20 };
 
 
+// The mutex of one check, and what its waiter records. The waiter writes its times and its result, and sets finished last.
 struct Contest {
 	OS::Mutex mutex;
-	std::atomic<std::uint64_t> rounds { 0U };
-	std::atomic<bool> taken { false };
-	std::uint64_t roundsWhenTaken = 0U;
+	std::atomic<std::int64_t> startUs { 0 };
+	std::atomic<std::int64_t> endUs { 0 };
+	std::atomic<bool> lockResult { false };
+	std::atomic<bool> finished { false };
 };
 
 
-void Hog(Contest *contest) {
-	while (!contest->taken.load() && contest->rounds.load() < roundLimit) {
-		contest->mutex.Lock(OS::Mutex::waitForEver);
-		contest->rounds++;
+// The time on the steady clock, in microseconds.
+std::int64_t NowUs() {
+	return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+
+// A waiter without a time-out.
+void WaitForEver(Contest *contest) {
+	contest->startUs.store(NowUs());
+	bool got = contest->mutex.Lock(OS::Mutex::waitForEver);
+	contest->endUs.store(NowUs());
+	contest->lockResult.store(got);
+	contest->finished.store(true);
+	contest->mutex.UnLock();
+}
+
+
+// A waiter with a time-out of timeOutMs. It returns false when the time-out ends first.
+void WaitWithTimeOut(Contest *contest) {
+	contest->startUs.store(NowUs());
+	bool got = contest->mutex.Lock(timeOutMs);
+	contest->endUs.store(NowUs());
+	contest->lockResult.store(got);
+	contest->finished.store(true);
+	if (got) {
 		contest->mutex.UnLock();
 	}
 }
 
 
-void Waiter(Contest *contest) {
-	contest->mutex.Lock(OS::Mutex::waitForEver);
-	contest->roundsWhenTaken = contest->rounds.load();
-	contest->taken.store(true);
+// Waits until the waiter has finished, or the time limit has passed.
+bool AwaitFinished(Contest *contest) {
+	std::chrono::steady_clock::time_point limit = std::chrono::steady_clock::now() + timeLimit;
+	while (!contest->finished.load() && std::chrono::steady_clock::now() < limit) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+
+	return contest->finished.load();
+}
+
+
+// The owner holds the mutex, a waiter without a time-out waits for it, and the owner unlocks and locks at once. The waiter is in its wake-up, so
+// the owner's lock succeeds. The owner keeps the mutex for heldMs, and then unlocks for good: the waiter gets it after the model's time.
+void CheckAWaiterLosesItsWakeUp() {
+	Contest *contest = new Contest();
+	VHAL_CHECK(contest->mutex.Lock(OS::Mutex::notWait));
+
+	std::thread waiter(WaitForEver, contest);
+	waiter.detach();
+	std::this_thread::sleep_for(startWaitMs);
+	VHAL_CHECK(!contest->finished.load());
+
+	contest->mutex.UnLock();
+	bool relocked = contest->mutex.Lock(OS::Mutex::notWait);
+	VHAL_CHECK(relocked);
+	std::this_thread::sleep_for(heldMs);
+	VHAL_CHECK(!contest->finished.load());
+
+	std::int64_t freedUs = NowUs();
+	contest->mutex.UnLock();
+	VHAL_CHECK(AwaitFinished(contest));
+	VHAL_CHECK(contest->lockResult.load());
+	std::int64_t gotUs = contest->endUs.load();
+	std::printf("the waiter got the mutex %lld us after the owner's last unlock; the model gives %lld us\n",
+		static_cast<long long>(gotUs - freedUs), static_cast<long long>(wakeUpUs));
+	VHAL_CHECK(gotUs - freedUs >= wakeUpUs);
+}
+
+
+// The owner holds the mutex, a waiter with a time-out of timeOutMs waits for it, and the owner unlocks and locks again at once. The waiter loses the
+// mutex in its wake-up, and the owner keeps the mutex for heldMs, which is longer than the time-out. The waiter returns false at its time-out.
+void CheckAWaiterWithATimeOutLosesItsWakeUp() {
+	Contest *contest = new Contest();
+	VHAL_CHECK(contest->mutex.Lock(OS::Mutex::notWait));
+
+	std::thread waiter(WaitWithTimeOut, contest);
+	waiter.detach();
+	std::this_thread::sleep_for(timedStartWaitMs);
+	VHAL_CHECK(!contest->finished.load());
+
+	contest->mutex.UnLock();
+	bool relocked = contest->mutex.Lock(OS::Mutex::notWait);
+	VHAL_CHECK(relocked);
+	std::this_thread::sleep_for(heldMs);
+
+	VHAL_CHECK(AwaitFinished(contest));
+	VHAL_CHECK(!contest->lockResult.load());
+	std::int64_t elapsedUs = contest->endUs.load() - contest->startUs.load();
+	std::printf("the waiter with a time-out of 40 ms returned after %lld us\n", static_cast<long long>(elapsedUs));
+	VHAL_CHECK(elapsedUs >= static_cast<std::int64_t>(timeOutMs.count()) * 1000);
+	VHAL_CHECK(elapsedUs <= static_cast<std::int64_t>(timeOutMs.count()) * 1000 + slackUs);
 	contest->mutex.UnLock();
 }
 
@@ -56,25 +144,7 @@ void Waiter(Contest *contest) {
 
 
 int main() {
-	Contest *contest = new Contest();
-	std::thread hog(Hog, contest);
-	hog.detach();
-	while (contest->rounds.load() < startRounds) {
-		std::this_thread::yield();
-	}
-
-	std::thread waiter(Waiter, contest);
-	waiter.detach();
-
-	std::chrono::steady_clock::time_point limit = std::chrono::steady_clock::now() + timeLimit;
-	while (!contest->taken.load() && std::chrono::steady_clock::now() < limit) {
-		std::this_thread::yield();
-	}
-
-	VHAL_CHECK(contest->taken.load());
-	std::uint64_t before = contest->roundsWhenTaken - startRounds;
-	std::printf("the waiter took the mutex after %llu rounds of the hog\n", static_cast<unsigned long long>(before));
-	VHAL_CHECK(before >= minimumRoundsBeforeTheWaiter);
-
+	CheckAWaiterLosesItsWakeUp();
+	CheckAWaiterWithATimeOutLosesItsWakeUp();
 	VhalCheck::ExitNow("TestHostMutexWakeUp");
 }
