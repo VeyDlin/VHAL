@@ -23,9 +23,7 @@ The user names the part. The driver does not guess it from the chip, and `Init` 
 template<typename Adapter>
 ResultStatus StartErase(Adapter& spi) {
 	SpiFlashBus<Adapter> bus(spi);
-	SpiNor<Address3>::Config config;
-	config.part = &SpiNorIC::W25Q128JV;
-	SpiNor<Address3> flash(bus, config);
+	SpiNor<Address3> flash(bus, { .part = &SpiNorIC::W25Q128JV });
 
 	ResultStatus status = flash.Init();
 	if (status != ResultStatus::ok) {
@@ -82,10 +80,7 @@ ResultStatus StartDiscovered(Adapter& spi, SpiNorChip& chip) {
 		return status;
 	}
 
-	SpiNor<Address3>::Config config;
-	config.part = &chip;
-	config.busyTimeoutMs = 100;
-	SpiNor<Address3> flash(bus, config);
+	SpiNor<Address3> flash(bus, { .busyTimeoutMs = 100, .part = &chip });
 	return flash.Init();
 }
 ```

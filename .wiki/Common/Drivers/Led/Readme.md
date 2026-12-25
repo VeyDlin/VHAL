@@ -22,10 +22,7 @@ The 3-bit code cannot meet the WS2812B-V5 or SK6812 windows at any clock. For WS
 #include <Adapter/Port/ESP32/Adapter/RmtAdapter.h>
 
 void Blink(RmtAdapter& pulses) {
-	RmtAdapter::Parameters parameters;
-	parameters.pin = 18;
-	parameters.timing = RmtLedTransport<RmtAdapter>::Timing();
-	pulses.SetParameters(parameters);
+	pulses.SetParameters({ .pin = 18, .timing = RmtLedTransport<RmtAdapter>::Timing() });
 
 	RmtLedTransport<RmtAdapter> transport(pulses);
 	WS2812B<8U, LedOrder::Grb, RmtLedTransport<RmtAdapter>> strip(transport);
