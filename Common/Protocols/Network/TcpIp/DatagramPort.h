@@ -10,8 +10,9 @@
 //
 // Threads. One thread calls SetParameters, SetIoTimeout, GetLocalPort, JoinMulticast, LeaveMulticast and the destructor. ReceiveFrom and SendTo
 // may run in two threads at the same time: one receives while the other sends. Close() may come from any thread at any time: it ends a
-// ReceiveFrom that waits, which then returns noConnection, and a SendTo that follows it returns noConnection too. The socket is read only inside
-// a Call, so a call of the other thread never sees a half-closed socket. The port must not be destroyed while another thread is in one of its calls.
+// ReceiveFrom that waits, which then returns noConnection, and a SendTo that follows it returns noConnection too. Close() wakes the runner's
+// thread, so the receive ends at once. The socket is read only inside a Call, so a call of the other thread never sees a half-closed socket.
+// The port must not be destroyed while another thread is in one of its calls.
 //
 // The template takes the runner by reference, so the port holds no copy of the stack. The interface must have Udp(), and for JoinMulticast
 // and LeaveMulticast, MulticastGroups() too; without it those two calls return notSupported.
@@ -164,7 +165,7 @@ public:
 
 	// Closes the socket. Until the next SetParameters() the send and the receive return noConnection. Closing a closed socket is ok.
 	ResultStatus Close() override {
-		return runner.Call([this](StackType& stack) -> ResultStatus {
+		ResultStatus status = runner.Call([this](StackType& stack) -> ResultStatus {
 			if (!socketOpen) {
 				return ResultStatus::ok;
 			}
@@ -172,6 +173,11 @@ public:
 			socketOpen = false;
 			return stack.CloseUdp(socket);
 		});
+		if constexpr (RunnerType::HasOwnThread) {
+			runner.Wake();
+		}
+
+		return status;
 	}
 
 

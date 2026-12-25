@@ -499,7 +499,7 @@ void TestThreadModeNeedsHold() {
 }
 
 
-// An adapter error ends the write that is being received, and no stop follows it (ruling 35). The write's whole uint16 is in its bytes,
+// An adapter error ends the write that is being received, and no stop follows it. The write's whole uint16 is in its bytes,
 // so only the drop keeps it from committing. The next address match is a probe, which must not finish the aborted write.
 void TestAdapterErrorDropsOpenWrite() {
 	ResetRegisters();

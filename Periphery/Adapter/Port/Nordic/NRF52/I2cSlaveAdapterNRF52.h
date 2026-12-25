@@ -158,7 +158,7 @@ public:
 
 	// Checks the parameters before any register is written, then keeps them as the current ones. On any status other than ok the previous
 	// Parameters are kept, so they match the registers that were left unchanged. Refused with busy while the listen is on, or while a hold
-	// or a replay is pending (ruling 36): the caller stops the listen first, so the parameters never change under a transfer.
+	// or a replay is pending: the caller stops the listen first, so the parameters never change under a transfer.
 	virtual ResultStatus SetParameters(Parameters val) override {
 		if (sequence.Busy()) {
 			return ResultStatus::busy;
@@ -386,7 +386,7 @@ protected:
 			return ResultStatus::noInit;
 		}
 
-		// A replay that another task runs (ReleaseSlave) finishes first, so no callback runs after this returns (ruling 34). The replay of the
+		// A replay that another task runs (ReleaseSlave) finishes first, so no callback runs after this returns. The replay of the
 		// caller's own task is not waited for: its callback stops the listen, and the replay ends when the callback returns. An interrupt does
 		// not wait. The check and the disable are one critical section, so a replay cannot start between them.
 		const void *caller = CurrentTask();

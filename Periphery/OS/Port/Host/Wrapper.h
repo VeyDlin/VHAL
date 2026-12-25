@@ -1,5 +1,6 @@
 #pragma once
 #include "../../EventMode.h"
+#include <Utilities/Result/Result.h>
 
 #include <atomic>
 #include <chrono>
@@ -160,6 +161,11 @@ namespace OS {
 
 		static constexpr std::size_t StackLength(std::size_t depth) {
 			return depth;
+		}
+
+		// The depth of a stack of 32-bit words: a depth is in words on this port.
+		static constexpr std::size_t DepthOfWords(std::size_t words) {
+			return words;
 		}
 
 
@@ -332,6 +338,12 @@ namespace OS {
 				taskHandle->resumed = true;
 			}
 			taskHandle->changed.notify_all();
+		}
+
+
+		// The host threads run on the host's own stacks, which the port does not measure, so the count is not given on any thread.
+		inline static Result<uint32> wGetUnusedStackBytes([[maybe_unused]] tTaskHandle const &taskHandle) {
+			return ResultStatus::notSupported;
 		}
 
 

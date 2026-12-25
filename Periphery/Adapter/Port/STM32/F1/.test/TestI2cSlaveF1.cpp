@@ -687,7 +687,7 @@ void TestSetParametersRefusedDuringHold() {
 	// ReleaseSlave leaves the match pending until the interrupt serves it, so the parameters wait for that interrupt too.
 	EXPECT(adapter.ReleaseSlave() == ResultStatus::ok);
 	Interrupt(adapter, I2C_SR1_ADDR);
-	// The listen is still armed, so the parameters wait for StopSlaveListen (ruling 36).
+	// The listen is still armed, so the parameters wait for StopSlaveListen.
 	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
 	EXPECT(adapter.StopSlaveListen() == ResultStatus::ok);
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
@@ -710,7 +710,7 @@ void TestSetParametersRefusedWhileReplayPending() {
 
 	Interrupt(adapter, I2C_SR1_ADDR);
 	EXPECT_EQ(addressMatches.size(), 2);
-	// The listen is still armed, so the parameters wait for StopSlaveListen (ruling 36).
+	// The listen is still armed, so the parameters wait for StopSlaveListen.
 	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
 	EXPECT(adapter.StopSlaveListen() == ResultStatus::ok);
 	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);

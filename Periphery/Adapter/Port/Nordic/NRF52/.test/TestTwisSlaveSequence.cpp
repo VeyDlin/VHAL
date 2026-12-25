@@ -223,8 +223,8 @@ void TestReceivePastBufferEndsWriteWithOverUnderRun() {
 	RecordingSink sink;
 	SC_EQ(sequence.OnWriteEvent(0, sink) == Sequence::Action::prepareReceive, true);
 
-	// The master sends past the two-byte buffer: the overflow error comes while the write is open. The error ends the write (ruling
-	// 35), so the STOPPED event that follows delivers nothing and gives no Stop or EndTransfer.
+	// The master sends past the two-byte buffer: the overflow error comes while the write is open. The error ends the write,
+	// so the STOPPED event that follows delivers nothing and gives no Stop or EndTransfer.
 	SC_EQ(sequence.OnErrorEvent(true, sink) == Sequence::Action::none, true);
 	receive = { 0x01, 0x02 };
 	SC_EQ(sequence.OnStoppedEvent(5, sink) == Sequence::Action::none, true);
@@ -369,7 +369,7 @@ void TestErrorDuringHoldEndsHoldWithoutReplay() {
 	SC_TRUE(!sequence.TakeHold(wasRead));
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, overflowError });
 
-	// The error ended the transfer (ruling 35): its STOPPED gives no Stop, no EndTransfer and no second match.
+	// The error ended the transfer: its STOPPED gives no Stop, no EndTransfer and no second match.
 	SC_EQ(sequence.OnStoppedEvent(0, sink) == Sequence::Action::none, true);
 	SC_EVENTS(sink.events, std::vector<Event>{ writeMatch, overflowError });
 }
@@ -481,7 +481,7 @@ void TestBuffersCannotChangeWhileListening() {
 }
 
 
-// A replay that another task runs is in progress until EndReplay: a stop from another task waits for it (ruling 34), and the owner does not.
+// A replay that another task runs is in progress until EndReplay: a stop from another task waits for it, and the owner does not.
 void TestReplayOfAnotherTaskMakesStopWait() {
 	bool wasRead = false;
 	char ownerTask = 0;
@@ -541,7 +541,7 @@ void TestStopInsideOwnReplayDoesNotWait() {
 }
 
 
-// Busy covers the listen and the hold: SetParameters and the buffers are refused while it is true (ruling 36).
+// Busy covers the listen and the hold: SetParameters and the buffers are refused while it is true.
 void TestBusyWhileListenOrHold() {
 	bool wasRead = false;
 	Buffers buffers;
@@ -596,7 +596,7 @@ void TestStopBeforeArmPreparesNothing() {
 }
 
 
-// A stop inside a Write of the fill ends the fill there: no later Write runs and nothing is prepared (ruling 34).
+// A stop inside a Write of the fill ends the fill there: no later Write runs and nothing is prepared.
 void TestStopInsideFillEndsIt() {
 	Buffers buffers;
 	Sequence sequence;
@@ -617,7 +617,7 @@ void TestStopInsideFillEndsIt() {
 }
 
 
-// A stop inside a Read of the delivery ends it there: no later Read, and no Stop or EndTransfer (ruling 34).
+// A stop inside a Read of the delivery ends it there: no later Read, and no Stop or EndTransfer.
 void TestStopInsideDeliveryEndsIt() {
 	Buffers buffers;
 	Sequence sequence;
@@ -636,7 +636,7 @@ void TestStopInsideDeliveryEndsIt() {
 }
 
 
-// A stop inside a Read of the write before a repeated START ends there: no later Read and no match for the read (ruling 34).
+// A stop inside a Read of the write before a repeated START ends there: no later Read and no match for the read.
 void TestStopInsideRepeatedStartDeliveryEndsIt() {
 	Buffers buffers;
 	Sequence sequence;
@@ -655,7 +655,7 @@ void TestStopInsideRepeatedStartDeliveryEndsIt() {
 }
 
 
-// An error event after the stop calls nothing (ruling 34).
+// An error event after the stop calls nothing.
 void TestErrorAfterStopCallsNothing() {
 	Buffers buffers;
 	Sequence sequence;

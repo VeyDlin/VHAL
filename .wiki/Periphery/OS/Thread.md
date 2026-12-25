@@ -9,7 +9,7 @@ Base class for RTOS tasks. Inherit from `ThreadStatic<StackSize>` and override `
 | `ThreadStatic<N>` | Static (`std::array` on the object) | Most tasks — no heap, no fragmentation |
 | `Thread<N>` | Dynamic (allocated by FreeRTOS) | When task storage should be allocated by the RTOS; `N` is still a compile-time size |
 
-`N` is the stack size in **words** (not bytes). On a 32-bit MCU, 128 words = 512 bytes.
+`N` is the stack size in the kernel's own unit: **words** in FreeRTOS and Zephyr (128 words = 512 bytes on a 32-bit MCU), and **bytes** in the FreeRTOS of ESP-IDF. Code that runs on more than one of them writes `ThreadStatic<OS::StackWords(512)>`, which is a stack of 512 words on every port. The table below is in words.
 
 | `N` | Enum | Typical use |
 |-----|------|-------------|
@@ -122,6 +122,30 @@ task.Resume();  // resumes from where it was suspended
 ```
 
 `Resume()` is ISR-safe — it uses `xTaskResumeFromISR` when called from an interrupt handler.
+
+## Unused stack
+
+`GetUnusedStackBytes()` gives the bytes of the thread's stack that have never been used, as a `Result<uint32>`. It is the stack's high-water mark: the lowest the free part of the stack has been since the thread started.
+
+```cpp
+Result<uint32> unused = blinkTask.GetUnusedStackBytes();
+if (unused.IsOk() && unused.Value() < 256U) {
+    // less than 256 bytes were free at the deepest point: raise the depth
+}
+```
+
+| Result | Meaning |
+|--------|---------|
+| `ok` with the count | The bytes that have never been used. Each port's count is described below |
+| `noInit` | The thread was not created, so it has no stack |
+| `notSupported` | The port or its configuration does not measure stacks |
+| `error` | The kernel refused the count (Zephyr) |
+
+- **FreeRTOS** gives `uxTaskGetStackHighWaterMark` in words, times the size of a word. It needs `INCLUDE_uxTaskGetStackHighWaterMark` set to 1 in `FreeRTOSConfig.h`; otherwise the result is `notSupported`. The kernel fills a stack with a pattern when the task is made, so the mark is exact.
+- **Zephyr** gives `k_thread_stack_space_get`. It needs `CONFIG_THREAD_STACK_INFO`, which `VHAL_RTOS` selects. The count reads the stack's fill pattern, so it is exact only with `CONFIG_INIT_STACKS=y`. On `native_sim` the threads run on host stacks and the count does not follow the Zephyr stack, so it does not show the use of a thread there.
+- **Host** gives `notSupported` for every thread: the threads run on the host's own stacks, which the port does not measure.
+
+A count is a measurement of the past, not a bound: a path that was not run is not in it. Measure after the device has run its load, and keep the margin the load needs.
 
 ## Complete Example
 

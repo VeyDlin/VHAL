@@ -42,7 +42,7 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 - `SetSlaveListen(false)` on a port that is not listening touches nothing and returns `ok`.
 - Every stop in slave mode resets PE, as in [Slave Hold](#slave-hold). PE = 0 clears the pending STOPF and RXNE and the ADDR, so an RXDR byte not yet read cannot keep SCL stretched, and a master cannot clock on into a slave that no longer services RXNE. A stop from a thread mid-write therefore cuts the transfer with no Stop and no EndTransfer.
 - A stop inside `onSlaveAddressMatch` leaves nothing armed: the PE reset runs inside the callback, and the match step enables nothing after it. No later interrupt calls a callback, so `onSlaveRead`, `onSlaveWrite`, `onSlaveStop` and `onSlaveEndTransfer` stay silent until the listen is started again.
-- A transfer is open from its address match until its Stop or an error ends it. An error ends it with no Stop and no EndTransfer. A STOPF that follows an error only clears its flag (ruling 35).
+- A transfer is open from its address match until its Stop or an error ends it. An error ends it with no Stop and no EndTransfer. A STOPF that follows an error only clears its flag.
 - While the listen is armed, `SetParameters` returns `busy`, and every master call returns `busy` in slave mode. The rules are in the [contract](../../../I2cAdapter.md#contract).
 
 ## Deinitialization

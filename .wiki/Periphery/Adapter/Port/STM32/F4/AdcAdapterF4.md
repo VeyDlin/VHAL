@@ -9,6 +9,7 @@ Class: `AdcAdapterF4`. Alias: `AAdc`. The constructor takes the ADC handle (`ADC
 The BSP does the following before the first `SetParameters()`:
 
 - Enables the ADC clock and sets the input pins to analog mode.
+- Sets the common registers, which all ADCs share: the prescaler (`ADCPRE` in `CCR`) and the temperature sensor and `VREFINT` path (`TSVREFE`). `SetParameters()` keeps a prescaler that the BSP has set. When it finds the reset value, a division by 2, it sets a division by 4.
 - Enables the ADC interrupt in the NVIC and calls `IrqHandler()` from it, when the asynchronous calls are used.
 
 ## What works

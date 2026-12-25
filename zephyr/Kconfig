@@ -20,6 +20,8 @@ config VHAL_RTOS
 	depends on MULTITHREADING
 	# The OS layer's Event and signal waits use k_event, which Zephyr builds only with CONFIG_EVENTS.
 	select EVENTS
+	# The unused stack of a thread (IThread::GetUnusedStackBytes) is read with k_thread_stack_space_get.
+	select THREAD_STACK_INFO
 	help
 	  Selects VHAL's thread, mutex, event and mailbox wrappers on the Zephyr kernel (VHAL_RTOS_ZEPHYR).
 

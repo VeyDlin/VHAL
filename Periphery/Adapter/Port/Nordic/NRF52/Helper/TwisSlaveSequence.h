@@ -114,7 +114,7 @@ public:
 
 
 	// True while the listen is on, or a hold or a replay is pending. The adapter refuses SetParameters and the buffers with busy then
-	// (ruling 36): a change of the parameters would stop a listen that the caller has not stopped.
+	//: a change of the parameters would stop a listen that the caller has not stopped.
 	bool Busy() const {
 		return listening || holdPending || replayPending;
 	}
@@ -207,7 +207,7 @@ public:
 			DeliverReceived(receivedCount, sink);
 		}
 
-		// A stop inside a Read of the delivery ends the transfer with no Stop or EndTransfer (ruling 34).
+		// A stop inside a Read of the delivery ends the transfer with no Stop or EndTransfer.
 		if (listening && (writeOpen || readOpen)) {
 			sink.Stop(readOpen);
 			sink.EndTransfer();
@@ -220,7 +220,7 @@ public:
 
 
 	// The event of an error. An overflow (a received byte past the buffer) is reported as OverUnderRun and ends the transfer, so its
-	// STOPPED gives no bytes, Stop or EndTransfer (ruling 35); after a stop it calls nothing (ruling 34). The overread of a long read is
+	// STOPPED gives no bytes, Stop or EndTransfer; after a stop it calls nothing. The overread of a long read is
 	// the normal end and is passed as overflowed false. Any error ends a hold, and then the adapter stops the transfer: the held match is
 	// dropped, not replayed.
 	template<typename Sink>
@@ -269,7 +269,7 @@ private:
 			DeliverReceived(receivedCount, sink);
 		}
 
-		// A stop inside a Read of the delivery ends here: the new match is not reported (ruling 34).
+		// A stop inside a Read of the delivery ends here: the new match is not reported.
 		if (!listening) {
 			return Action::none;
 		}
@@ -302,7 +302,7 @@ private:
 		}
 
 		if (isRead) {
-			// A stop inside a Write ends the fill there, and nothing is prepared (ruling 34).
+			// A stop inside a Write ends the fill there, and nothing is prepared.
 			for (uint8& byte : transmitBuffer) {
 				byte = sink.Write();
 				if (!listening) {

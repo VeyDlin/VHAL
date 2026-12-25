@@ -139,7 +139,7 @@ public:
 
 
 	// Contract: a port returns busy while a slave listen is armed, or a hold or a replay is pending. The listen owns the port until it
-	// stops (ruling 36).
+	// stops.
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
 		ResultStatus status = Initialization();
@@ -164,21 +164,9 @@ public:
 		}
 
 		// TODO: [VHAL] [I2C] [ADAPTER] [ADD] add slave listen
-		bool done = WaitFor(
-			[this]() -> bool {
-				return state == ResultStatus::ready || state == ResultStatus::error;
-			},
-			timeout
-		);
-
-		if (!done) {
-			return ResultStatus::timeout;
-		}
-
-		if (state == ResultStatus::ready) {
-			return ResultStatus::ok;
-		}
-		return ResultStatus::error;
+		return AwaitState([this]() -> ResultStatus {
+			return state;
+		});
 	}
 
 
@@ -210,7 +198,7 @@ public:
 
 	// Valid only inside onSlaveAddressMatch. The port acknowledges the address, keeps SCL low after the callback returns, and does
 	// not go on with the transfer until ReleaseSlave. Outside the callback it returns busy. A port with no hold returns notSupported
-	// both inside the callback and outside it (ruling 40).
+	// both inside the callback and outside it.
 	virtual ResultStatus HoldSlave() {
 		return ResultStatus::notSupported;
 	}
@@ -227,7 +215,7 @@ public:
 
 
 	// Contract: every master call (blocking and asynchronous, probe and scan) returns busy while the port is in slave mode, and
-	// touches no register (ruling 37).
+	// touches no register.
 	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat = 1) = 0;
 	virtual ResultStatus CheckDeviceAsync(uint8 deviceAddress, uint16 repeat = 1) = 0;
 
@@ -366,7 +354,7 @@ protected:
 		return ResultStatus::notSupported;
 	}
 
-	// Contract for a port that listens (rulings 34, 35, 39):
+	// Contract for a port that listens:
 	//   - After StopSlaveListen returns, no slave callback is called.
 	//   - A transfer it cuts (open, held or deferred) gets no Stop and no EndTransfer.
 	//   - StopSlaveListen on a port that is not listening touches nothing and returns ok.
@@ -374,6 +362,27 @@ protected:
 	//     before it returns.
 	virtual ResultStatus StopSlaveListen() {
 		return ResultStatus::notSupported;
+	}
+
+
+	// Waits until readState gives ready or error, for at most the timeout. A port whose transfer ends in a task and not in an interrupt gives a
+	// readState that locks, since the task may run on another core, where a volatile does not order the received bytes before the state.
+	template <typename ReadState>
+	ResultStatus AwaitState(ReadState readState) {
+		ResultStatus ended = ResultStatus::busy;
+		bool done = WaitFor(
+			[&ended, &readState]() -> bool {
+				ended = readState();
+				return ended == ResultStatus::ready || ended == ResultStatus::error;
+			},
+			timeout
+		);
+
+		if (!done) {
+			return ResultStatus::timeout;
+		}
+
+		return ended == ResultStatus::ready ? ResultStatus::ok : ResultStatus::error;
 	}
 
 
@@ -414,7 +423,7 @@ protected:
 
 
 
-	// Contract (ruling 35): onError ends the current transfer, and no Stop or EndTransfer follows for it.
+	// Contract: onError ends the current transfer, and no Stop or EndTransfer follows for it.
 	virtual inline void CallError(Error errorType) {
 		if(onError != nullptr) {
 			onError(errorType);

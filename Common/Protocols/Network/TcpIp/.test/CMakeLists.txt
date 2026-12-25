@@ -31,6 +31,7 @@ vhal_declared(Test*.cpp
   TestRtosRunnerTickRate.cpp
   TestRtosRunnerBatch.cpp
   TestRtosRunnerGate.cpp
+  TestRtosRunnerStack.cpp
   TestSocketPort.cpp
   TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
@@ -95,7 +96,8 @@ vhal_declared(Test*.cpp
   TestTcpListenerCalls.cpp
   TestSocketPortHandOver.cpp
   TestSocketPortDnsSharing.cpp
-  TestSocketPortThreads.cpp)
+  TestSocketPortThreads.cpp
+  TestSocketPortPaths.cpp)
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/AddressCodec.h"
@@ -1016,10 +1018,33 @@ vhal_test(TestRtosRunnerGate.cpp
   DEFINES VHAL_RTOS_HOST_MUTEX_WAKE_US=50
   THREADS)
 
+# The unused stack of the runner's thread: the host port answers notSupported before the start and after it.
+vhal_test(TestRtosRunnerStack.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  THREADS)
+
 # The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 360 pooled
 # connections for three client threads, two names resolve through one DnsClient in two threads, one port is read and written by two threads
 # with 200 KB each way, and a Close from another thread ends a waiting read and a waiting write.
 vhal_test(TestSocketPortThreads.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  THREADS)
+
+# The paths of the socket ports under threads: an Open that is refused, has no route, waits for a silent neighbour, or is closed from another
+# thread; a DatagramPort with two threads and a Close from a third; three ports on one DnsClient in three threads; a refused resolver start that
+# is not spun on; a resolution that another port's time-out does not cancel; HttpServer with its time-outs, a deferred answer from another thread,
+# its wait limit and a client that leaves; a pooled connection that the peer closes until its owner closes it.
+vhal_test(TestSocketPortPaths.cpp
   INCLUDES
     "${CMAKE_CURRENT_SOURCE_DIR}/config"
     "${VHAL_ROOT}/Common"
