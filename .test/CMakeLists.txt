@@ -80,8 +80,10 @@ if(VHAL_SANITIZE OR VHAL_SANITIZE_THREAD)
   if(NOT vhalProbeBuild OR NOT vhalProbeRun EQUAL 0)
     message(FATAL_ERROR
       "${vhalSanitizerOption}: the compiler \"${CMAKE_CXX_COMPILER}\" cannot build and run a program with -fsanitize=${vhalSanitizerKind}. "
-      "Its sanitizer runtime is missing (the MinGW toolchain has none). Run ./test.cmd without the sanitizer option, or set CXX to a GCC 14 "
-      "or newer compiler with the runtime, as on the Linux runner.")
+      "The cause is either a missing sanitizer runtime (the MinGW toolchain has none) or a run that the kernel stops, such as "
+      "\"unexpected memory mapping\" with a high vm.mmap_rnd_bits (the thread sanitizer; see the wiki's Sanitizers section). "
+      "Run ./test.cmd without the sanitizer option, set CXX to a GCC 14 or newer compiler with the runtime, or lower the entropy. "
+      "The probe output follows.\n${vhalProbeCompileOutput}${vhalProbeRunOutput}")
   endif()
 endif()
 
