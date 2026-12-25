@@ -141,7 +141,7 @@ void GateFloodJob(void* argument) {
 	std::array<uint8, frameBytes> frame{};
 	while (!gateWindow.stop.load()) {
 		if (rig.gateLink.Inject(frame) == ResultStatus::busy) {
-			OS::Rtos::Sleep(std::chrono::milliseconds(1));
+			OS::Rtos::Sleep(1ms);
 		}
 	}
 }

@@ -24,7 +24,7 @@ uint32 failCount = 0U;
 void Halt(const char* step) {
 	Out() << "set-up failed: " << step << Console::endl;
 	for (;;) {
-		OS::Rtos::Sleep(std::chrono::milliseconds(1000));
+		OS::Rtos::Sleep(1000ms);
 	}
 }
 
