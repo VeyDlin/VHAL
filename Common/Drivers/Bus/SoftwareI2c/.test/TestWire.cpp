@@ -65,8 +65,11 @@ void AddressSizeAboveTwoIsRejected() {
 	SIM_EQ(AttachPins(bus), ResultStatus::ok);
 
 	uint8 data = 0x55;
-	ResultStatus status = bus.Write<uint8, uint32>(0x48, 0x12345678u, data);
-	SIM_EQ(status, ResultStatus::invalidParameter);
+	// The typed calls take an address of one or two bytes only, so the size reaches the bus through the call with a count.
+	ResultStatus threeBytes = bus.WriteByteArray(0x48, 0x1234, 3, &data, 1);
+	ResultStatus fourBytes = bus.ReadByteArray(0x48, 0x1234, 4, &data, 1);
+	SIM_EQ(threeBytes, ResultStatus::invalidParameter);
+	SIM_EQ(fourBytes, ResultStatus::invalidParameter);
 	SIM_TEXT(TraceText(), "");
 }
 
