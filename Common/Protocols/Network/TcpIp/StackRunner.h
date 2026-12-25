@@ -5,7 +5,8 @@
 //   and it must not keep a reference to the stack or to anything in it past its return.
 // - Wait(timeoutMs, condition) polls the stack, asks condition(stack) and repeats until the condition answers true or timeoutMs has passed on the
 //   stack's clock. It returns the last answer of the condition. A timeout of 0 is one poll and one question. The condition runs with the stack
-//   held, like a function of Call, and it returns bool.
+//   held, like a function of Call, and it may change the stack, as a function of Call may: a socket port sends or receives in it. A runner may ask
+//   the condition again after a poll, so a condition that moves data answers true at once, and one that moves nothing answers false.
 // A port keeps no reference into the stack. It keeps the runner, and it reaches the stack only through Call and Wait, so a runner that takes a
 // lock around each call, and waits on an event between polls, can take the place of the cooperative one without a change of the port.
 // HasOwnThread is a static bool: true when the runner runs the stack in a thread of its own (RtosRunner), false when the caller's task does

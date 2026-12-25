@@ -22,7 +22,7 @@
 // Close() wakes the runner. A connection that Accept() has taken from the stack when the Close() comes is still handed out. Accept, Close and
 // GetLocalPort read and write the listener only inside a call of the runner, with the stack call that goes with it. An accepted connection has an
 // owner, the thread that uses it, and a Close() of that connection may come from any thread, as SocketPort says. A free slot is found and adopted
-// inside the runner's lock: the accepting thread checks that the slot is free, waits for the connection, and then adopts it in one call, so the
+// inside the runner's lock: the accepting thread checks that the slot is free, and adopts the connection in the call that takes it from the stack, so the
 // owner of a connection that it has closed makes no call on it after Close() returns. SetParameters and Deinitialization close every pooled
 // connection, so they are not called while the owners use them.
 #include <Adapter/SocketListenerAdapter.h>
@@ -107,26 +107,30 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		TcpIp::TcpListener current = runner.Call([this](StackType& stack) -> TcpIp::TcpListener {
+		// The listener and a free slot are read in one call. The slot is checked before the stack is asked, so with every slot in use the connection
+		// stays in the stack.
+		TcpIp::TcpListener current{};
+		ConnectionType *slot = nullptr;
+		runner.Call([this, &current, &slot](StackType& stack) {
 			static_cast<void>(stack);
-			return listener;
+			current = listener;
+			slot = FreeConnection();
 		});
 		if (!current.IsValid()) {
 			return ResultStatus::noConnection;
 		}
 
-		// The slot is checked before the stack is asked, so with every slot in use the connection stays in the stack.
-		ConnectionType *slot = FindFreeConnection();
 		if (slot == nullptr) {
 			return ResultStatus::busy;
 		}
 
-		TcpIp::TcpSocket accepted{};
+		// The connection is adopted in the call that takes it from the stack, so no other call comes between the two.
 		ResultStatus outcome = ResultStatus::timeout;
-		runner.Wait(acceptTimeout, [current, &accepted, &outcome](StackType& stack) -> bool {
+		runner.Wait(acceptTimeout, [current, slot, &outcome](StackType& stack) -> bool {
 			Result<TcpIp::TcpSocket> result = stack.AcceptTcp(current);
 			if (result.IsOk()) {
-				accepted = result.Value();
+				slot->Adopt(result.Value());
+				outcome = ResultStatus::ok;
 				return true;
 			}
 
@@ -134,14 +138,10 @@ public:
 			return outcome != ResultStatus::timeout;
 		});
 
-		if (!accepted.IsValid()) {
+		if (outcome != ResultStatus::ok) {
 			return outcome == ResultStatus::timeout ? ResultStatus::timeout : ResultStatus::noConnection;
 		}
 
-		runner.Call([slot, accepted](StackType& stack) {
-			static_cast<void>(stack);
-			slot->Adopt(accepted);
-		});
 		SocketAdapter *connection = slot;
 		return connection;
 	}
@@ -222,9 +222,10 @@ private:
 	}
 
 
-	ConnectionType *FindFreeConnection() {
+	// The first pooled connection that holds no connection, or nullptr. Called with the stack held.
+	ConnectionType *FreeConnection() {
 		for (ConnectionType& connection : connections) {
-			if (!connection.IsOpen()) {
+			if (!connection.handle.IsValid()) {
 				return &connection;
 			}
 		}

@@ -211,7 +211,8 @@ public:
 
 
 	// Asks condition with the stack held until it answers true or timeoutMs has passed on the stack's clock, and returns its last answer. A zero
-	// timeout asks once. The wait does not poll the stack: the thread does.
+	// timeout asks once. The condition may change the stack, as a function of Call may, and it is asked again after each pass of the thread, so a
+	// condition that moves data answers true at once. The wait does not poll the stack: the thread does.
 	template <typename Condition>
 	bool Wait(uint32 timeoutMs, Condition condition) {
 		return Await(timeoutMs, [this, &condition]() -> bool {

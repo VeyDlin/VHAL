@@ -33,6 +33,7 @@ vhal_declared(Test*.cpp
   TestRtosRunnerGate.cpp
   TestRtosRunnerStack.cpp
   TestSocketPort.cpp
+  TestSocketPortCalls.cpp
   TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
   TestSocketListenerPort.cpp
@@ -311,6 +312,13 @@ vhal_test(TestCooperativeRunner.cpp
 # name through the DNS client, the refusal, the silent peer and the deadlines (across the wrap of the clock too), Write with a ring smaller than
 # its data, a peer that does not read, a reset, Read's bytes before the FIN and before a reset, and Close with the ring still full.
 vhal_test(TestSocketPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+# The calls of the socket port through a counting runner: a write with room is one call, and a read that times out is one call and one wait.
+vhal_test(TestSocketPortCalls.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
