@@ -64,7 +64,7 @@ int main() {
 
 	TwoMillisecondWaitsDoNotSpin();
 	EventsStillWakeTheWaitAtOnce();
-	CheckCallerGetsItsTurnInAFlood("100 Hz");
+	CheckCallerAndThreadGoOnInAFlood("100 Hz");
 
 	VhalCheck::ExitNow("TestRtosRunnerTickRate");
 }

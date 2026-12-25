@@ -349,7 +349,8 @@ int main() {
 
 	EveryFrameIsSeenBeforeTheTimeOut();
 	MegabyteOverBlockedLinkAtTheRateOfTheRunner();
-	CheckCallerGetsItsTurnInAFlood("1000 Hz");
+	CheckCallerAndThreadGoOnInAFlood("1000 Hz");
+	CheckThreadMakesItsPassesAgainstATightCaller("1000 Hz");
 
 	VhalCheck::ExitNow("TestRtosRunnerBatch");
 }
