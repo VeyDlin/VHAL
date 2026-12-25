@@ -880,6 +880,140 @@ void PeerClosedPooledConnectionHoldsItsSlotUntilItsOwnerCloses() {
 }
 
 
+// A Close() from another thread while the Open() waits for the answer of a silent name server. The Open() ends at once with noConnection, not at its
+// connect timeout, and the resolver is free: the name answers for the owner's next Resolve(). The port's next Open() works.
+void CloseDuringResolutionEndsTheOpen() {
+	PathPair& pair = *new PathPair();
+	PathListener listener(pair.serverRunner);
+	SocketListenerAdapter::Parameters parameters;
+	parameters.port = servicePort;
+	parameters.backlog = 2U;
+	VHAL_CHECK_EQ(listener.SetParameters(parameters), ResultStatus::ok);
+
+	NameServer *server = StartNameServer(pair);
+	server->serving.store(false);
+	NameResolver resolver(pair.client, ThreadSafeRandom);
+	resolver.SetServers(addressServer, std::nullopt);
+	SocketAdapter::Parameters longParameters;
+	longParameters.connectTimeoutMs = 5000U;
+	NamePort port(pair.clientRunner, resolver);
+	VHAL_CHECK_EQ(port.SetParameters(longParameters), ResultStatus::ok);
+
+	ResultStatus outcome = ResultStatus::ok;
+	int64 startUs = MicrosecondsNow();
+	std::thread opener([&port, &outcome]() {
+		outcome = port.Open("alpha.example", servicePort);
+	});
+	std::this_thread::sleep_for(200ms);
+	VHAL_CHECK_EQ(port.Close(), ResultStatus::ok);
+	opener.join();
+	VHAL_CHECK_EQ(outcome, ResultStatus::noConnection);
+	VHAL_CHECK(ElapsedMs(startUs) < 4000);
+	VHAL_CHECK(!port.IsOpen());
+
+	server->serving.store(true);
+	Result<Ipv4Address> free = port.Resolve("beta.example");
+	VHAL_CHECK(free.IsOk());
+	VHAL_CHECK(free.IsOk() && free.Value() == Ipv4Address(10, 1, 1, 2));
+	VHAL_CHECK_EQ(port.Open("192.168.1.10", servicePort), ResultStatus::ok);
+	VHAL_CHECK(AcceptFrom(listener) != nullptr);
+	VHAL_CHECK_EQ(port.Close(), ResultStatus::ok);
+}
+
+
+// A port waits for the resolver while another port's resolution runs, and a Close() from another thread ends that wait. The other port's
+// resolution is not cancelled: its query is answered at the retransmission, and it gets its address. The resolver is then free for the next name.
+void CloseWhileWaitingForAnotherPortsResolutionEndsTheOpen() {
+	PathPair& pair = *new PathPair();
+	PathListener listener(pair.serverRunner);
+	SocketListenerAdapter::Parameters parameters;
+	parameters.port = servicePort;
+	parameters.backlog = 2U;
+	VHAL_CHECK_EQ(listener.SetParameters(parameters), ResultStatus::ok);
+
+	NameServer *server = StartNameServer(pair);
+	server->serving.store(false);
+	NameResolver resolver(pair.client, ThreadSafeRandom);
+	resolver.SetServers(addressServer, std::nullopt);
+	SocketAdapter::Parameters longParameters;
+	longParameters.connectTimeoutMs = 5000U;
+	NamePort other(pair.clientRunner, resolver);
+	NamePort port(pair.clientRunner, resolver);
+	VHAL_CHECK_EQ(other.SetParameters(longParameters), ResultStatus::ok);
+	VHAL_CHECK_EQ(port.SetParameters(longParameters), ResultStatus::ok);
+
+	Result<Ipv4Address> otherAnswer = ResultStatus::notReady;
+	std::thread otherThread([&other, &otherAnswer]() {
+		otherAnswer = other.Resolve("alpha.example");
+	});
+	std::this_thread::sleep_for(100ms);
+
+	ResultStatus outcome = ResultStatus::ok;
+	int64 startUs = MicrosecondsNow();
+	std::thread opener([&port, &outcome]() {
+		outcome = port.Open("beta.example", servicePort);
+	});
+	std::this_thread::sleep_for(200ms);
+	VHAL_CHECK_EQ(port.Close(), ResultStatus::ok);
+	opener.join();
+	VHAL_CHECK_EQ(outcome, ResultStatus::noConnection);
+	VHAL_CHECK(ElapsedMs(startUs) < 4000);
+	VHAL_CHECK(!port.IsOpen());
+
+	server->serving.store(true);
+	otherThread.join();
+	VHAL_CHECK(otherAnswer.IsOk());
+	VHAL_CHECK(otherAnswer.IsOk() && otherAnswer.Value() == Ipv4Address(10, 1, 1, 1));
+
+	Result<Ipv4Address> free = port.Resolve("beta.example");
+	VHAL_CHECK(free.IsOk() && free.Value() == Ipv4Address(10, 1, 1, 2));
+	VHAL_CHECK_EQ(port.Open("192.168.1.10", servicePort), ResultStatus::ok);
+	VHAL_CHECK(AcceptFrom(listener) != nullptr);
+	VHAL_CHECK_EQ(port.Close(), ResultStatus::ok);
+}
+
+
+// Closes that come before an Open() and two in a row do not end a later Open(): a Close() before the call is not counted for it. Two Close() calls
+// during the connect of an Open() end it once, with noConnection, and the port opens again afterwards.
+void CloseBeforeOpenDoesNotEndIt() {
+	PathPair& pair = *new PathPair();
+	PathListener listener(pair.serverRunner);
+	SocketListenerAdapter::Parameters parameters;
+	parameters.port = servicePort;
+	parameters.backlog = 2U;
+	VHAL_CHECK_EQ(listener.SetParameters(parameters), ResultStatus::ok);
+
+	PathPort *port = MakePathPort(pair.clientRunner, longConnectMs, ioLimitMs);
+	VHAL_CHECK_EQ(port->Close(), ResultStatus::ok);
+	VHAL_CHECK_EQ(port->Close(), ResultStatus::ok);
+	VHAL_CHECK_EQ(port->Open("192.168.1.10", servicePort), ResultStatus::ok);
+	SocketAdapter *first = AcceptFrom(listener);
+	VHAL_CHECK(first != nullptr);
+	VHAL_CHECK_EQ(port->Close(), ResultStatus::ok);
+	// The pool holds one connection, and the owner frees its slot by closing it.
+	VHAL_CHECK_EQ(first->Close(), ResultStatus::ok);
+
+	ResultStatus outcome = ResultStatus::ok;
+	std::thread opener([port, &outcome]() {
+		outcome = port->Open("192.168.1.77", servicePort);
+	});
+	int64 waitStartUs = MicrosecondsNow();
+	while (!port->IsOpen() && ElapsedMs(waitStartUs) < 5000) {
+		std::this_thread::sleep_for(1ms);
+	}
+
+	VHAL_CHECK_EQ(port->Close(), ResultStatus::ok);
+	VHAL_CHECK_EQ(port->Close(), ResultStatus::ok);
+	opener.join();
+	VHAL_CHECK_EQ(outcome, ResultStatus::noConnection);
+	VHAL_CHECK(!port->IsOpen());
+
+	VHAL_CHECK_EQ(port->Open("192.168.1.10", servicePort), ResultStatus::ok);
+	VHAL_CHECK(AcceptFrom(listener) != nullptr);
+	VHAL_CHECK_EQ(port->Close(), ResultStatus::ok);
+}
+
+
 }
 
 
@@ -898,5 +1032,8 @@ int main() {
 	DeferredAnswerAtItsWaitLimitIsAbandonedOnce();
 	ClientLeavingDuringTheWaitFreesTheSlot();
 	PeerClosedPooledConnectionHoldsItsSlotUntilItsOwnerCloses();
+	CloseDuringResolutionEndsTheOpen();
+	CloseWhileWaitingForAnotherPortsResolutionEndsTheOpen();
+	CloseBeforeOpenDoesNotEndIt();
 	VhalCheck::ExitNow("TestSocketPortPaths");
 }
