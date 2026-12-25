@@ -47,7 +47,7 @@ void Application::InitSystemHandle() {
 	// For use System::DelayMs() in RTOS
 	System::rtosDelayMsHandle = [](auto delay) {
 		if (Rtos::IsSchedulerRun()) {
-			Rtos::Sleep(std::chrono::milliseconds(delay));
+			Rtos::Sleep(1ms * delay);
 			return true;
 		}
 		return false;
