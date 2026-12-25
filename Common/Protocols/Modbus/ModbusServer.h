@@ -14,6 +14,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <array>
 #include <cstddef>
@@ -83,7 +84,8 @@ constexpr bool ModbusViewHasTable(RegisterTable table) {
 // the entries before it stay written.
 //
 // Broadcasts (address 0) run the write codes only and get no reply. A frame for another slave gets no reply.
-template<typename Transport, typename Framer, typename View, auto (*Make)()>
+template<typename Transport, typename Framer, typename View, auto Make>
+requires BuilderFunction<Make>
 class ModbusServer {
 public:
 	static constexpr ServerBuilder settings = Make();

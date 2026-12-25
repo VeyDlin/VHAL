@@ -13,6 +13,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Time/Ticks.h>
 #include <array>
@@ -100,7 +101,8 @@ public:
 //
 // Read functions fill the caller's values. With a std::array the quantity is checked at compile time; with a span it is checked
 // when the call runs. The client is not reentrant unless it is locked.
-template<typename Transport, typename Framer, auto (*Make)(), typename LockType = ModbusNoLock>
+template<typename Transport, typename Framer, auto Make, typename LockType = ModbusNoLock>
+requires BuilderFunction<Make>
 class ModbusClient {
 public:
 	static constexpr ClientBuilder settings = Make();

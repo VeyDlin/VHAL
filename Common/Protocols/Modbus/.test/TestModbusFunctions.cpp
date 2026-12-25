@@ -26,6 +26,19 @@ using PlcNoRetry = ModbusClient<ScriptedLink, RtuFramer, +[] {
 		.Retries(0);
 }>;
 
+// The same client with the lambda alone as the template argument: its settings are the ones of Plc.
+using PlcBare = ModbusClient<ScriptedLink, RtuFramer, [] {
+	return ClientBuilder()
+		.SlaveAddress(1)
+		.Timeout(20)
+		.Retries(2);
+}>;
+
+static_assert(PlcBare::settings.slaveAddress == 1);
+static_assert(PlcBare::settings.timeoutMs == 20);
+static_assert(PlcBare::settings.retries == 2);
+static_assert(sizeof(PlcBare) == sizeof(Plc));
+
 
 struct CountingLock {
 	int locks = 0;
