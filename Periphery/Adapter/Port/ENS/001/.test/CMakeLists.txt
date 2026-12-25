@@ -11,5 +11,4 @@ vhal_test(
     -O2
     -pthread
   LIBS
-    -pthread
-  THREADS)
+    -pthread)

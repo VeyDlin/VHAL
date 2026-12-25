@@ -2,7 +2,22 @@
 # header VHAL.h and the peripheral headers, and comes first, then Periphery, then Common.
 
 vhal_test(
-  GLOB Test*.cpp
+  GLOB Test*.cpp EXCEPT TestI2cAdapterF4.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
+# The I2C test starts a thread that stands in for the interrupt.
+vhal_test(
+  TestI2cAdapterF4.cpp
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery"

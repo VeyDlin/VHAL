@@ -2,7 +2,19 @@
 # their messages.
 
 vhal_test(
-  GLOB Test*.cpp
+  GLOB Test*.cpp EXCEPT TestSourceThreads.cpp
+  INCLUDES
+    "${VHAL_ROOT}/.test/shim"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery"
+  OPTIONS
+    -pthread
+  LIBS
+    -pthread)
+
+# The source test starts two writer threads.
+vhal_test(
+  TestSourceThreads.cpp
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"
@@ -22,8 +34,7 @@ vhal_test(
   OPTIONS
     -pthread
   LIBS
-    -pthread
-  THREADS)
+    -pthread)
 
 vhal_fail(
   BuilderErrors

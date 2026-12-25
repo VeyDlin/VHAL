@@ -10,8 +10,9 @@
 #     The include directories are searched in the order given, relative to the module folder. The default is Common. The frame
 #     adds .test/include and .test/shim after them, to every host test. A host test that prints the VHAL_SKIP: marker is reported
 #     as skipped, with its reason. With --sanitize or --thread-sanitize the test is built and run with the sanitizers (see the root project).
-# vhal_test(GLOB <pattern> [INCLUDES dirs] ...)
-#     the same for each file of the module folder that matches the pattern, with the same options.
+# vhal_test(GLOB <pattern> [EXCEPT files...] [INCLUDES dirs] ...)
+#     the same for each file of the module folder that matches the pattern, with the same options. EXCEPT leaves out the named files,
+#     which the module declares on their own (with THREADS, for example); each name must match the pattern.
 # vhal_fail(<dir> [INCLUDES dirs] [OPTIONS flags])
 #     one test per *.cpp file of the folder. Each snippet must fail to compile with -fsyntax-only. Its first line is
 #     "// expect: <text>", and its diagnostic must contain that text. A second line "// one error" asks for exactly one error line,
@@ -100,11 +101,39 @@ function(vhal_test first)
     set(restArgs ${ARGN})
     list(POP_FRONT restArgs pattern)
 
+    # EXCEPT names the files of the pattern that the module declares on their own, for example with THREADS, so that each file is
+    # declared once. The names end where the next keyword of vhal_test begins.
+    set(vhalKeywords INCLUDES DEFINES LIBS OPTIONS ARGS SOURCES RESOURCE_LOCK THREADS)
+    set(excluded "")
+    set(keptArgs "")
+    set(inExcept OFF)
+    foreach(restArg IN LISTS restArgs)
+      if(restArg STREQUAL "EXCEPT")
+        set(inExcept ON)
+      elseif(restArg IN_LIST vhalKeywords)
+        set(inExcept OFF)
+        list(APPEND keptArgs "${restArg}")
+      elseif(inExcept)
+        list(APPEND excluded "${restArg}")
+      else()
+        list(APPEND keptArgs "${restArg}")
+      endif()
+    endforeach()
+
     file(GLOB sources RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/${pattern}")
     list(SORT sources)
+    foreach(excludedFile IN LISTS excluded)
+      if(NOT excludedFile IN_LIST sources)
+        message(FATAL_ERROR "vhal_test(GLOB ${pattern}) in ${CMAKE_CURRENT_SOURCE_DIR}: EXCEPT names ${excludedFile}, which the pattern does not match")
+      endif()
+    endforeach()
+
     foreach(source IN LISTS sources)
+      if(source IN_LIST excluded)
+        continue()
+      endif()
       get_filename_component(stem "${source}" NAME_WE)
-      vhalAddHostTest("${source}" "${stem}" ${restArgs})
+      vhalAddHostTest("${source}" "${stem}" ${keptArgs})
     endforeach()
   else()
     get_filename_component(stem "${first}" NAME_WE)

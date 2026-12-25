@@ -4,7 +4,24 @@
 # register model are shared with the F4 port, from the Common folder of the STM32 adapters. The USB tests use the shared rules and
 # the scripted host of the USB device stack (Common/Protocols/Usb/.test), with the F1 register model in shim/.
 vhal_test(
-  GLOB Test*.cpp
+  GLOB Test*.cpp EXCEPT TestI2cAdapterF1.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery/Adapter/.test"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test"
+    "${VHAL_ROOT}/Common/Protocols/Usb/.test"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
+# The I2C test starts a thread that stands in for the interrupt.
+vhal_test(
+  TestI2cAdapterF1.cpp
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery"
