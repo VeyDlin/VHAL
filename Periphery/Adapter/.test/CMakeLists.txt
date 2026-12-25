@@ -19,3 +19,11 @@ vhal_test(TestI2cAdapter.cpp
   OPTIONS -O2 -pthread
   LIBS pthread
   THREADS)
+
+# A literal of type int given as a width, or a width the type does not allow, must not compile, with the named refusal.
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
