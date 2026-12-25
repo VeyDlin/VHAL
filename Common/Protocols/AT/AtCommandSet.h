@@ -8,6 +8,7 @@
 #include "Modules/AtDataMode.h"
 #include <Utilities/CommandLine/CommandNameTree.h>
 #include <Utilities/CommandLine/CommandPack.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/DataTypes.h>
 #include <algorithm>
 #include <array>
@@ -1241,7 +1242,7 @@ AtCommandSetBuilder() -> AtCommandSetBuilder<AtNoCommand>;
 
 // The set of a chain. Make is the captureless lambda that returns the builder chain. The chain is evaluated here, so every rule of the
 // builder is checked when the set is named.
-template<auto (*Make)()>
+template<auto Make> requires BuilderFunction<Make>
 class AtCommandSet {
 public:
 	using Built = decltype(Make().Close());
