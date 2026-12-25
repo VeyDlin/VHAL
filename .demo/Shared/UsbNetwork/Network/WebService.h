@@ -18,12 +18,17 @@ namespace DemoUsbNetwork {
 	void BytesPage(HttpExchange& exchange);
 
 
-	using WebRoutes = HttpRouteSet<+[]() {
+	// The routes are named by a function: this header is included by several files, and a lambda written here would be a
+	// different type in each of them (see the CompileTime page of the wiki, "Builder arguments").
+	inline constexpr HttpRouteBuilder BuildWebRoutes() {
 		return HttpRouteBuilder()
 			.Get("/", &IndexPage)
 			.Get("/status", &StatusPage)
 			.Get("/bytes", &BytesPage);
-	}>;
+	}
+
+
+	using WebRoutes = HttpRouteSet<&BuildWebRoutes>;
 
 
 	// Two connections of the HTTP server, 256 bytes for a request line and 128 for the captured headers, and the gathering buffer of the board.
