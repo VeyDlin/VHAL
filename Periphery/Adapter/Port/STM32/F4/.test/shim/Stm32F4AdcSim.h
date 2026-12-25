@@ -51,7 +51,7 @@ struct ADC_Common_TypeDef {
 inline ADC_Common_TypeDef simAdcCommon;
 
 #define ADC (&simAdcCommon)
-#define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
+#define __LL_ADC_COMMON_INSTANCE(adc)  (&simAdcCommon)
 
 
 // Register bits. Each has the vendor's name and its bit position in the F4 device header (stm32f411xe.h).
@@ -186,7 +186,7 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_CHANNEL_16                      0U
 #define LL_ADC_CHANNEL_17                      0U
 #define LL_ADC_CHANNEL_18                      0U
-#define LL_ADC_CLOCK_SYNC_PCLK_DIV4            0U
+#define LL_ADC_CLOCK_SYNC_PCLK_DIV4            (1U << 16)
 #define LL_ADC_DATA_ALIGN_LEFT                 0U
 #define LL_ADC_DATA_ALIGN_RIGHT                0U
 #define LL_ADC_INJ_TRIG_INDEPENDENT            0U
@@ -285,7 +285,11 @@ struct LL_ADC_REG_InitTypeDef {
 
 
 inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
-inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
+// The vendor's LL_ADC_CommonInit writes the prescaler bits of CCR and nothing else of the common registers.
+inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *common, LL_ADC_CommonInitTypeDef *init) {
+	common->CCR = (common->CCR & ~ADC_CCR_ADCPRE) | init->CommonClock;
+	return SUCCESS;
+}
 // The real LL_ADC_REG_Init (stm32f4xx_ll_adc.c lines 680 to 761, CR2 MODIFY_REG at line 734) uses EXTSEL and EXTEN in the mask and writes the source's
 // EXTSEL bits, so EXTEN is cleared and the regular trigger is left off until an external start arms it.
 inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *adc, LL_ADC_REG_InitTypeDef *init) {

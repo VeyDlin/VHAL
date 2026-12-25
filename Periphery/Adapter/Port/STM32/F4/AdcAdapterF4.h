@@ -19,7 +19,6 @@ class AdcAdapterF4: public AdcAdapter<ADC_TypeDef> {
 #endif
 protected:
 	constexpr static uint32 stabilizationTime = 3;
-	constexpr static uint32 tempSensorStabilizationTime = 3;
 
 	constexpr static uint16 watchdogThresholdMax = 0xFFF;
 
@@ -465,20 +464,7 @@ protected:
 		}
 
 
-		LL_ADC_CommonInitTypeDef initCommon = {
-			.CommonClock = LL_ADC_CLOCK_SYNC_PCLK_DIV4, // TODO: CommonClock!
-
-			#if defined(ADC_MULTIMODE_SUPPORT)
-				.Multimode = LL_ADC_MULTI_INDEPENDENT, // TODO: Multimode!
-				.MultiDMATransfer = LL_ADC_MULTI_REG_DMA_EACH_ADC,
-				.MultiTwoSamplingDelay = LL_ADC_MULTI_TWOSMP_DELAY_5CYCLES // TODO: MultiTwoSamplingDelay!
-			#endif
-		};
-		if(LL_ADC_CommonInit(__LL_ADC_COMMON_INSTANCE(adcHandle), &initCommon) != ErrorStatus::SUCCESS) {
-			return ResultStatus::error;
-		}
-
-
+		// The common registers (the prescaler and the internal path in CCR) belong to the BSP, as the header of the port says.
 		return AfterInitialization();
 	}
 

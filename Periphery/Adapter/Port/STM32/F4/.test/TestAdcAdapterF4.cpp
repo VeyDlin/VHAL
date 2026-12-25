@@ -481,6 +481,19 @@ void TestSetSamplingEventRefusedOnF4() {
 }
 
 
+// The common registers belong to the BSP: the clock prescaler and the internal path are set there, shared by all ADCs. SetParameters
+// writes the instance's registers only, so a prescaler set before it stays.
+void TestSetParametersLeavesCommonRegistersAlone() {
+	ResetCase();
+	simAdcCommon.CCR = ADC_CCR_TSVREFE | ADC_CCR_ADCPRE;
+	AdcAdapterF4 adapter(&regs);
+
+	static_cast<void>(adapter.SetParameters(AdcAdapterF4::Parameters()));
+
+	EXPECT(simAdcCommon.CCR == (ADC_CCR_TSVREFE | ADC_CCR_ADCPRE));
+}
+
+
 
 class ResolutionAdapterF4 : public AdcAdapterF4 {
 public:
@@ -750,6 +763,7 @@ int main() {
 	TestWatchdogEightBitThresholdsAreResultUnits();
 	TestWatchdogRefusesThresholdAboveResolution();
 	TestAbortWatchDogLeavesOverrunInterrupt();
+	TestSetParametersLeavesCommonRegistersAlone();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
