@@ -69,16 +69,20 @@ struct Parameters {
 | `WriteArray<DataType, AddressType>(uint8 device, AddressType address, DataType* buffer, uint32 size)` | `ResultStatus` | Write a typed array to a register |
 | `WriteArray<AddressType>(uint8 device, AddressType address, std::span<const uint8> bytes)` | `ResultStatus` | Write the bytes of a `std::array`, a C array or a span to a register. A span longer than 32 bits returns `outOfRange` |
 | `Read<DataType, AddressType>(uint8 device, AddressType address)` | `Result<DataType>` | Read one typed value from a register. Use `ReadArray` for more than one. The address is `uint8` or `uint16` |
-| `ReadArray<DataType, AddressType>(uint8 device, AddressType address, DataType* buffer, uint32 size = 1)` | `ResultStatus` | Read a typed array from a register |
+| `ReadArray<AddressType>(uint8 device, AddressType address, DataType* buffer)` | `ResultStatus` | Read one value through a pointer, as `ReadArray(device, address, buffer, 1)` does |
+| `ReadArray<DataType, AddressType>(uint8 device, AddressType address, DataType* buffer, uint32 size)` | `ResultStatus` | Read `size` values of `DataType` from a register |
 | `ReadArray<AddressType>(uint8 device, AddressType address, std::span<uint8> bytes)` | `ResultStatus` | Read `bytes.size()` bytes from a register. A span longer than 32 bits returns `outOfRange` |
 | `WriteAsync<DataType, AddressType>(uint8 device, AddressType address, DataType& data)` | `ResultStatus` | Start an async typed write of one value. `data` is a non-const lvalue: a temporary does not compile |
 | `WriteArrayAsync<DataType, AddressType>(uint8 device, AddressType address, DataType* buffer, uint32 size)` | `ResultStatus` | Start an async typed array write |
 | `WriteArrayAsync<AddressType>(uint8 device, AddressType address, std::span<const uint8> bytes)` | `ResultStatus` | Start an async write of the bytes. A span longer than 32 bits returns `outOfRange` |
 | `ReadAsync<DataType, AddressType>(uint8 device, AddressType address, DataType& data)` | `ResultStatus` | Start an async read of one value into `data`. A temporary does not compile. Use `ReadArrayAsync` for more than one |
-| `ReadArrayAsync<DataType, AddressType>(uint8 device, AddressType address, DataType* buffer, uint32 size = 1)` | `ResultStatus` | Start an async typed array read |
+| `ReadArrayAsync<AddressType>(uint8 device, AddressType address, DataType* buffer)` | `ResultStatus` | Start an async read of one value through a pointer, as `ReadArrayAsync(device, address, buffer, 1)` does |
+| `ReadArrayAsync<DataType, AddressType>(uint8 device, AddressType address, DataType* buffer, uint32 size)` | `ResultStatus` | Start an async read of `size` values |
 | `ReadArrayAsync<AddressType>(uint8 device, AddressType address, std::span<uint8> bytes)` | `ResultStatus` | Start an async read into the bytes. A span longer than 32 bits returns `outOfRange` |
 
 **The buffer must live until the transfer ends.** The port keeps the address of the buffer and moves the bytes after the call has returned, in the interrupt. The caller keeps every buffer of the call (for `WriteAsync` and `ReadAsync`, the variable `data`) unchanged and alive until the transfer has ended: the complete or error callback. A variable that is local to a function that returns before the transfer ends is a fault. The data of `WriteAsync` and `ReadAsync` is not copied.
+
+A C array needs its count, because the count decides the number of bytes: `ReadArray(device, address, std::span(buffer))` reads the whole array, and `ReadArray(device, address, buffer, 1)` reads one element. `ReadArray(device, address, buffer)` with a C array does not compile. The asynchronous `ReadArrayAsync` follows the same rule.
 | `WriteByteArray(uint8 device, uint16 addr, uint8 addrSize, uint8* data, uint32 size)` | `ResultStatus` | Write to device register |
 | `ReadByteArray(uint8 device, uint16 addr, uint8 addrSize, uint8* data, uint32 size)` | `ResultStatus` | Read from device register |
 | `WriteByteArrayAsync(...)` | `ResultStatus` | Async write |

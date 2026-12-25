@@ -73,7 +73,11 @@ The receive mask follows `dataBits` only. The parity bit is never returned in a 
 | `WriteString(std::string_view text)` | `ResultStatus` | Send the characters of `text`, without a terminating zero. A text longer than 32 bits returns `outOfRange` |
 | `Read<DataType>()` | `Result<DataType>` | Read one value of `DataType` (`sizeof(DataType)` bytes). For several values use `ReadArray()` |
 | `ReadArray(std::span<uint8> bytes)` | `ResultStatus` | Receive `bytes.size()` bytes. A span longer than 32 bits returns `outOfRange` |
+| `ReadArray(DataType* buffer)` | `ResultStatus` | Receive one value of `DataType` through a pointer, as `ReadArray(buffer, 1)` does |
 | `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Receive `size` values of `DataType` |
+
+A C array needs its count, because the count decides the number of bytes: `ReadArray(std::span(buffer))` reads the whole array, and `ReadArray(buffer, 1)` reads one element. `ReadArray(buffer)` with a C array does not compile.
+
 
 ## Asynchronous API
 
@@ -85,7 +89,10 @@ The receive mask follows `dataBits` only. The parity bit is never returned in a 
 | `WriteStringAsync(std::string_view text)` | `ResultStatus` | Non-blocking send of the characters of `text` |
 | `ReadAsync(DataType& data)` | `ResultStatus` | Non-blocking read of one value into `data` (`sizeof(DataType)` bytes) |
 | `ReadArrayAsync(std::span<uint8> bytes)` | `ResultStatus` | Non-blocking receive into the bytes |
+| `ReadArrayAsync(DataType* buffer)` | `ResultStatus` | Non-blocking receive of one value through a pointer, as `ReadArrayAsync(buffer, 1)` does |
 | `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking receive of `size` values |
+
+As for `ReadArray`, a C array needs its count: `ReadArrayAsync(std::span(buffer))` or `ReadArrayAsync(buffer, n)`. Without a count the call does not compile.
 
 Every asynchronous call returns `invalidParameter` for a size of 0 (a `WriteStringAsync("")` included), and sends or receives nothing. The synchronous calls keep their behaviour.
 

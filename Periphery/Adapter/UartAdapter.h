@@ -4,6 +4,7 @@
 #include <chrono>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 #define VHAL_UART_ADAPTER
 
@@ -164,13 +165,32 @@ public:
 	}
 
 
+	// Receives one value through a pointer, as ReadArray(buffer, 1) does. Only a pointer binds here: a C array is refused below.
+	template <typename Pointer>
+	requires std::is_pointer_v<std::remove_cvref_t<Pointer>>
+	ResultStatus ReadArray(Pointer&& buffer) {
+		return ReadArray(buffer, 1U);
+	}
+
+
+	// Receives size values of DataType through a pointer.
 	template <typename DataType>
-	ResultStatus ReadArray(DataType* buffer, uint32 size = 1) {
+	ResultStatus ReadArray(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
 		return ReadByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+	}
+
+
+	// A C array needs its count, so that the number of bytes is written: ReadArray(std::span(buffer)) reads the whole array, and
+	// ReadArray(buffer, 1) reads one element. The call is refused at compile time.
+	template <typename Array>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	ResultStatus ReadArray(Array&&) {
+		static_assert(std::is_same_v<Array, void>, "UartAdapter::ReadArray: a C array needs its count. Write ReadArray(std::span(buffer)) for the whole array, or ReadArray(buffer, 1) for one element");
+		return ResultStatus::invalidParameter;
 	}
 
 
@@ -290,13 +310,30 @@ public:
 	}
 
 
+	// Starts receiving one value through a pointer, as ReadArrayAsync(buffer, 1) does. A C array is refused below.
+	template <typename Pointer>
+	requires std::is_pointer_v<std::remove_cvref_t<Pointer>>
+	inline ResultStatus ReadArrayAsync(Pointer&& buffer) {
+		return ReadArrayAsync(buffer, 1U);
+	}
+
+
 	template <typename DataType>
-	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size = 1) {
+	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
 		return StartReadAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+	}
+
+
+	// A C array needs its count: ReadArrayAsync(std::span(buffer)) starts the whole array, and ReadArrayAsync(buffer, 1) one element.
+	template <typename Array>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	inline ResultStatus ReadArrayAsync(Array&&) {
+		static_assert(std::is_same_v<Array, void>, "UartAdapter::ReadArrayAsync: a C array needs its count. Write ReadArrayAsync(std::span(buffer)) for the whole array, or ReadArrayAsync(buffer, 1) for one element");
+		return ResultStatus::invalidParameter;
 	}
 
 

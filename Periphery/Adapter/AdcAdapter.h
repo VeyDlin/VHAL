@@ -3,6 +3,7 @@
 #include <Utilities/Callback/Function.h>
 #include <chrono>
 #include <span>
+#include <type_traits>
 
 #define VHAL_ADC_ADAPTER
 
@@ -134,9 +135,17 @@ public:
 
 
 
+	// Receives one value through a pointer, as ReadArray(buffer, 1) does. A C array is refused below.
+	template <typename Pointer>
+	requires std::is_pointer_v<std::remove_cvref_t<Pointer>>
+	ResultStatus ReadArray(Pointer&& buffer) {
+		return ReadArray(buffer, 1U);
+	}
+
+
 	// A read longer than the 16-bit byte count of the ports is refused with outOfRange, and nothing is read.
 	template <typename DataType>
-	ResultStatus ReadArray(DataType* buffer, uint32 size = 1) {
+	ResultStatus ReadArray(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
@@ -147,6 +156,16 @@ public:
 		}
 
 		return ReadByteArray(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(bytes));
+	}
+
+
+	// A C array needs its count, so that the number of values is written: ReadArray(buffer, n) reads n values, and ReadArray(buffer, 1)
+	// reads one. The call without a count is refused at compile time.
+	template <typename Array>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	ResultStatus ReadArray(Array&&) {
+		static_assert(std::is_same_v<Array, void>, "AdcAdapter::ReadArray: a C array needs its count. Write ReadArray(buffer, 1) for one value, or ReadArray(buffer, n) for n values");
+		return ResultStatus::invalidParameter;
 	}
 
 
@@ -172,9 +191,17 @@ public:
 
 
 
-	// A read longer than the 16-bit byte count of the ports is refused with outOfRange, and nothing is read.
+	// Starts receiving one value through a pointer, as ReadArrayAsync(buffer, 1) does. A C array is refused below.
+	template <typename Pointer>
+	requires std::is_pointer_v<std::remove_cvref_t<Pointer>>
+	inline ResultStatus ReadArrayAsync(Pointer&& buffer) {
+		return ReadArrayAsync(buffer, 1U);
+	}
+
+
+	// A read longer than the 16-bit byte count of the ports is refused with outOfRange, and nothing is started.
 	template <typename DataType>
-	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size = 1) {
+	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
@@ -185,6 +212,15 @@ public:
 		}
 
 		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(bytes));
+	}
+
+
+	// A C array needs its count, so that the number of values is written: ReadArrayAsync(buffer, n) starts n values.
+	template <typename Array>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	inline ResultStatus ReadArrayAsync(Array&&) {
+		static_assert(std::is_same_v<Array, void>, "AdcAdapter::ReadArrayAsync: a C array needs its count. Write ReadArrayAsync(buffer, 1) for one value, or ReadArrayAsync(buffer, n) for n values");
+		return ResultStatus::invalidParameter;
 	}
 
 

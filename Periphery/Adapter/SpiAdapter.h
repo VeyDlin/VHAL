@@ -4,6 +4,7 @@
 #include <Utilities/Callback/Function.h>
 #include <chrono>
 #include <span>
+#include <type_traits>
 
 #define VHAL_SPI_ADAPTER
 
@@ -219,6 +220,16 @@ public:
 	}
 
 
+	// A C array needs its count, so that the number of bytes is written: ReadArray(std::span(buffer)) reads the whole array, and
+	// ReadArray(buffer, 1) reads one element. The call is refused at compile time.
+	template <typename Array>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	ResultStatus ReadArray(Array&&) {
+		static_assert(std::is_same_v<Array, void>, "SpiAdapter::ReadArray: a C array needs its count. Write ReadArray(std::span(buffer)) for the whole array, or ReadArray(buffer, 1) for one element");
+		return ResultStatus::invalidParameter;
+	}
+
+
 	template <typename DataType>
 	inline ResultStatus ReadArray(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
@@ -373,6 +384,15 @@ public:
 
 		ChipSelect(true);
 		return ReadByteArrayAsync(buffer.data(), static_cast<uint32>(buffer.size()));
+	}
+
+
+	// A C array needs its count: ReadArrayAsync(std::span(buffer)) starts the whole array, and ReadArrayAsync(buffer, 1) one element.
+	template <typename Array>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	inline ResultStatus ReadArrayAsync(Array&&) {
+		static_assert(std::is_same_v<Array, void>, "SpiAdapter::ReadArrayAsync: a C array needs its count. Write ReadArrayAsync(std::span(buffer)) for the whole array, or ReadArrayAsync(buffer, 1) for one element");
+		return ResultStatus::invalidParameter;
 	}
 
 

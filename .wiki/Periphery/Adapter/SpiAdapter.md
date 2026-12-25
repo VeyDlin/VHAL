@@ -56,6 +56,8 @@ struct Parameters {
 | `Read()` | `Result<DataType>` | Read a single value (auto CS; clocks 0xFF on MOSI) |
 | `ReadArray(std::span<uint8> bytes)` | `ResultStatus` | Read `bytes.size()` bytes (auto CS; clocks 0xFF on MOSI) |
 | `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Read an array (auto CS; clocks 0xFF on MOSI) |
+
+A C array needs its count, because the count decides the number of bytes: `ReadArray(std::span(buffer))` reads the whole array, and `ReadArray(buffer, 1)` reads one element. `ReadArray(buffer)` with a C array does not compile.
 | `WriteRead(DataType data)` | `Result<DataType>` | Full-duplex single value (auto CS) |
 | `WriteReadArray(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Full-duplex array (auto CS) |
 
@@ -70,7 +72,7 @@ A read clocks the bus with MOSI held high: every byte received is accompanied by
 | `WriteArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array write |
 | `ReadAsync(DataType* buffer)` | `ResultStatus` | Non-blocking read |
 | `ReadArrayAsync(std::span<uint8> bytes)` | `ResultStatus` | Non-blocking read into the bytes |
-| `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array read |
+| `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array read. As for `ReadArray`, a C array needs its count: `ReadArrayAsync(std::span(buffer))` or `ReadArrayAsync(buffer, n)` |
 | `WriteReadAsync(DataType* tx, DataType* rx)` | `ResultStatus` | Non-blocking full-duplex |
 | `WriteReadArrayAsync(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Non-blocking full-duplex array |
 

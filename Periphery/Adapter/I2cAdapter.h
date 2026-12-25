@@ -4,6 +4,7 @@
 #include <Utilities/Time/WaitFor.h>
 #include <chrono>
 #include <span>
+#include <type_traits>
 
 #define VHAL_I2C_ADAPTER
 
@@ -312,13 +313,31 @@ public:
 	}
 
 
+	// Receives one value through a pointer, as ReadArray(device, address, buffer, 1) does. A C array is refused below.
+	template <typename Pointer, AddressWidthIsSpelledOut AddressType>
+	requires std::is_pointer_v<std::remove_cvref_t<Pointer>>
+	inline ResultStatus ReadArray(uint8 device, AddressType address, Pointer&& buffer) {
+		return ReadArray(device, address, buffer, 1U);
+	}
+
+
 	template <typename DataType, AddressWidthIsSpelledOut AddressType>
-	inline ResultStatus ReadArray(uint8 device, AddressType address, DataType* buffer, uint32 size = 1) {
+	inline ResultStatus ReadArray(uint8 device, AddressType address, DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
 		return ReadByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+	}
+
+
+	// A C array needs its count, so that the number of bytes is written: ReadArray(device, address, std::span(buffer)) reads the whole
+	// array, and ReadArray(device, address, buffer, 1) reads one element. The call is refused at compile time.
+	template <typename Array, AddressWidthIsSpelledOut AddressType>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	inline ResultStatus ReadArray(uint8 device, AddressType address, Array&&) {
+		static_assert(std::is_same_v<Array, void>, "I2cAdapter::ReadArray: a C array needs its count. Write ReadArray(device, address, std::span(buffer)) for the whole array, or ReadArray(device, address, buffer, 1) for one element");
+		return ResultStatus::invalidParameter;
 	}
 
 
@@ -407,13 +426,31 @@ public:
 	}
 
 
+	// Starts receiving one value through a pointer, as ReadArrayAsync(device, address, buffer, 1) does. A C array is refused below.
+	template <typename Pointer, AddressWidthIsSpelledOut AddressType>
+	requires std::is_pointer_v<std::remove_cvref_t<Pointer>>
+	inline ResultStatus ReadArrayAsync(uint8 device, AddressType address, Pointer&& buffer) {
+		return ReadArrayAsync(device, address, buffer, 1U);
+	}
+
+
 	template <typename DataType, AddressWidthIsSpelledOut AddressType>
-	inline ResultStatus ReadArrayAsync(uint8 device, AddressType address, DataType* buffer, uint32 size = 1) {
+	inline ResultStatus ReadArrayAsync(uint8 device, AddressType address, DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
 		return ReadByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+	}
+
+
+	// A C array needs its count: ReadArrayAsync(device, address, std::span(buffer)) starts the whole array, and ReadArrayAsync(device,
+	// address, buffer, 1) one element. The call is refused at compile time.
+	template <typename Array, AddressWidthIsSpelledOut AddressType>
+	requires std::is_array_v<std::remove_reference_t<Array>>
+	inline ResultStatus ReadArrayAsync(uint8 device, AddressType address, Array&&) {
+		static_assert(std::is_same_v<Array, void>, "I2cAdapter::ReadArrayAsync: a C array needs its count. Write ReadArrayAsync(device, address, std::span(buffer)) for the whole array, or ReadArrayAsync(device, address, buffer, 1) for one element");
+		return ResultStatus::invalidParameter;
 	}
 
 

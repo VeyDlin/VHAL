@@ -78,11 +78,14 @@ struct InjecteChannel {
 | `DisableWatchdog(uint8 number)` | `ResultStatus` | Disables one analog watchdog and its interrupt (`notSupported` in the base) |
 | `SetSamplingEvent(bool enable)` | `ResultStatus` | Enables or disables the end-of-sampling interrupt, which calls `onInterrupt(Irq::Sampling, 0)` (`notSupported` in the base) |
 | `Read<DataType>()` | `Result<DataType>` | Synchronous single conversion |
-| `ReadArray<DataType>(DataType* buffer, uint32 size)` | `ResultStatus` | Synchronous multi-channel read |
+| `ReadArray<DataType>(DataType* buffer)` | `ResultStatus` | Synchronous read of one value through a pointer, as `ReadArray(buffer, 1)` does |
+| `ReadArray<DataType>(DataType* buffer, uint32 size)` | `ResultStatus` | Synchronous multi-channel read. A C array needs its count: `ReadArray(buffer)` with a C array does not compile |
 | `ReadAsync<DataType>(DataType& data)` | `ResultStatus` | Start async conversion |
-| `ReadArrayAsync<DataType>(DataType* buffer, uint32 size)` | `ResultStatus` | Start async multi-channel read |
+| `ReadArrayAsync<DataType>(DataType* buffer)` | `ResultStatus` | Start an async read of one value through a pointer, as `ReadArrayAsync(buffer, 1)` does |
+| `ReadArrayAsync<DataType>(DataType* buffer, uint32 size)` | `ResultStatus` | Start async multi-channel read. A C array needs its count, as for `ReadArray` |
 | `Calibration()` | `ResultStatus` | Run ADC self-calibration |
 | `SetTimeout(uint32 val)` | `void` | Set conversion timeout (ms) |
+| `SetTimeout(std::chrono::milliseconds)` | `ResultStatus` | The same in a duration. A negative duration, or one above 2^32 - 1 ms, returns `invalidParameter` and the timeout stays as it was |
 | `SetDma(DmaHandleType* dma)` | `void` | Attach DMA adapter for transfers |
 | `IrqHandler()` | `void` | Call from ADC IRQ |
 | `AbortRegular()` | `void` | Abort regular group conversion |

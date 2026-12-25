@@ -313,6 +313,64 @@ void TestI2cArrays() {
 }
 
 
+// The read forms that keep their meaning: a pointer to one value, a pointer variable, a pointer with a count, and the async forms.
+void TestReadForms() {
+	FakeUart uart;
+	FakeSpi spi;
+	FakeI2c i2c;
+	FakeAdc adc;
+	uint8 raw[4] = { 0, 0, 0, 0 };
+	uint8 *pointerVariable = raw;
+	uint16 half = 0;
+	uint16 wide[2] = { 0, 0 };
+
+	BW_EQ(uart.ReadArray(&sharedByte), ResultStatus::ok);
+	BW_EQ(uart.lastSize, 1);
+
+	BW_EQ(uart.ReadArray(pointerVariable), ResultStatus::ok);
+	BW_EQ(uart.lastSize, 1);
+
+	BW_EQ(uart.ReadArray(&half), ResultStatus::ok);
+	BW_EQ(uart.lastSize, 2);
+
+	BW_EQ(uart.ReadArray(raw, 3), ResultStatus::ok);
+	BW_EQ(uart.lastSize, 3);
+
+	BW_EQ(uart.ReadArrayAsync(&sharedByte), ResultStatus::ok);
+	BW_EQ(uart.lastSize, 1);
+
+	BW_EQ(uart.ReadArrayAsync(raw, 2), ResultStatus::ok);
+	BW_EQ(uart.lastSize, 2);
+
+	BW_EQ(spi.ReadArray(raw, 3), ResultStatus::ok);
+	BW_EQ(spi.lastSize, 3);
+
+	BW_EQ(spi.ReadArrayAsync(raw, 2), ResultStatus::ok);
+	BW_EQ(spi.lastSize, 2);
+
+	BW_EQ(i2c.ReadArray(0x50, uint8{0x10}, &sharedByte), ResultStatus::ok);
+	BW_EQ(i2c.lastDataSize, 1);
+
+	BW_EQ(i2c.ReadArray(0x50, uint8{0x10}, raw, 2), ResultStatus::ok);
+	BW_EQ(i2c.lastDataSize, 2);
+
+	BW_EQ(i2c.ReadArrayAsync(0x50, uint8{0x10}, &sharedByte), ResultStatus::ok);
+	BW_EQ(i2c.lastDataSize, 1);
+
+	BW_EQ(i2c.ReadArrayAsync(0x50, uint8{0x10}, raw, 3), ResultStatus::ok);
+	BW_EQ(i2c.lastDataSize, 3);
+
+	BW_EQ(adc.ReadArray(&half), ResultStatus::ok);
+	BW_EQ(adc.lastSize, 2);
+
+	BW_EQ(adc.ReadArray(wide, 2), ResultStatus::ok);
+	BW_EQ(adc.lastSize, 4);
+
+	BW_EQ(adc.ReadArrayAsync(&half), ResultStatus::ok);
+	BW_EQ(adc.lastSize, 2);
+}
+
+
 void TestDmaSpanCount() {
 	FakeDma dma(nullptr, 0);
 	std::array<uint16, 4> source = { 1, 2, 3, 4 };
@@ -388,6 +446,7 @@ int main() {
 	TestI2cAddressWidths();
 	TestI2cArrays();
 	TestI2cTimeout();
+	TestReadForms();
 	TestDmaSpanCount();
 	TestAdcReadCount();
 
