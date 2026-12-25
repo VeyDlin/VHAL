@@ -2,7 +2,7 @@
 #include <Bsp.h>
 
 
-#if defined(VHAL_BENCH_USB) || defined(VHAL_RING_STORE_DOWNLOAD)
+#if defined(VHAL_BENCH_USB) || defined(VHAL_RING_STORE_DOWNLOAD) || defined(VHAL_USB_NETWORK)
 // The USB device controller's interrupt. The adapter serves every USBD event in IrqHandler(), and the USB demos enable this line in
 // Bsp::InitUsb(). The NOR test and the ring store do not contain this file's handlers.
 extern "C" void USBD_IRQHandler(void) {

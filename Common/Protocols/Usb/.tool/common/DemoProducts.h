@@ -113,6 +113,9 @@ struct DemoProducts {
 	// The network demo on the STM32F411 (DemoUsbNetwork in .demo/STM32F4): the same CDC-NCM function with the TCP/IP stack in a thread, and
 	// its own product name, so Windows keeps its descriptors apart from the network demo above. The demo's NetworkDescriptors.h asserts this value.
 	static constexpr std::uint16_t NetworkF411ProductId = 0x000C;
+	// The network demo on the nRF52840 (DemoUsbNetwork in .demo/NRF52840): the same CDC-NCM function and TCP/IP stack, with its own product
+	// ID, so Windows keeps its descriptors apart from the F411's.
+	static constexpr std::uint16_t NetworkNrf52ProductId = 0x000D;
 
 
 	// The audio demo (DemoUsbAudio): a USB Audio 1.0 device with a mono microphone and a stereo speaker, both at AudioSampleRate. While

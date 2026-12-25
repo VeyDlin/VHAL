@@ -4,8 +4,11 @@
 #include <Protocols/Network/TcpIp/TcpConnection.h>
 #include <Protocols/Network/TcpIp/TcpConnectionTable.h>
 #include <Protocols/Network/TcpIp/TcpSegment.h>
+#include <Protocols/Network/TcpIp/TcpListenerTable.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
+#include <Protocols/Network/TcpIp/TcpTimeWaitTable.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Memory/IPinnedAllocator.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
@@ -417,6 +420,7 @@ static void FreeSlotDoesNotHoldItsPort() {
 	VHAL_CHECK(table.PortInUse(50000U, remoteOne));
 	VHAL_CHECK(table.Release(handle));
 	VHAL_CHECK(!table.PortInUse(50000U, remoteOne));
+	VHAL_CHECK(!table.PortUsed(50000U));
 	VHAL_CHECK_EQ(table.FindConnection(remoteOne, 50000U), Table::noConnection);
 	TcpSocket again = table.Claim(50000U, remoteOne);
 	VHAL_CHECK(again.IsValid());
@@ -524,7 +528,200 @@ static void AcceptOrderIsTheOrderOfEstablishing() {
 }
 
 
+// A connection that is established gets its place once: a later arrival does not move it behind the ones established after it.
+static void NoteEstablishedKeepsTheFirstPlace() {
+	ListenerTable table;
+	std::size_t first = OpenWaiting(table, remoteOne);
+	std::size_t second = OpenWaiting(table, remoteTwo);
+	CompleteHandshake(table, first);
+	CompleteHandshake(table, second);
+	table.NoteEstablished(first);
+	VHAL_CHECK_EQ(table.FindAccepted(0U, 1U), first);
+}
+
+
+// A waiting slot that is established is not half open, so its segments take the ordinary route, which asks ARP (HalfOpenPeerMac).
+static void EstablishedWaitingSlotIsNotHalfOpen() {
+	ListenerTable table;
+	std::size_t index = OpenWaiting(table, remoteOne);
+	MacAddress halfOpenMac;
+	VHAL_CHECK(table.HalfOpenPeerMac(index, halfOpenMac));
+	CompleteHandshake(table, index);
+	VHAL_CHECK(!table.HalfOpenPeerMac(index, halfOpenMac));
+}
+
+
+// A slot that an active open claims loses the owner of the listener that freed it, so no half-open answer goes to the old peer's MAC address
+// (Claim gives a slot no listener). The owner is set, and the slot is free until its connection opens.
+static void ClaimedSlotHasNoListenerOwner() {
+	ListenerTable table;
+	MacAddress peerMac;
+	std::size_t index = table.ClaimForListener(80U, remoteOne, 0U, 1U, peerMac);
+	VHAL_CHECK(index != ListenerTable::noConnection);
+	Result<TcpSocket> claimed = table.Claim(81U, remoteTwo, 64U, 64U);
+	VHAL_CHECK(claimed.IsOk());
+	VHAL_CHECK_EQ(static_cast<std::size_t>(claimed.Value().index), index);
+
+	Peer peer;
+	TcpSegment reset;
+	TcpConnection& connection = table.slots[index].connection;
+	connection.OpenActive(Endpoint{ localAddress, 81U }, remoteTwo, 1000U, 1460U, TcpSocketSettings(), TcpConnection::TcpLimits(), 0U);
+	VHAL_CHECK(!connection.Arrive(peer.Segment(TcpSegment::flagSyn, 5000U, 0U, "", 8192U, 1460U), 0U, reset));
+	VHAL_CHECK(connection.State() == TcpState::synReceived);
+	MacAddress halfOpenMac;
+	VHAL_CHECK(!table.HalfOpenPeerMac(index, halfOpenMac));
+}
+
+
+// Claim gives busy when every slot is busy (TcpConnectionTable::Claim): the fifth claim of a table of four slots is refused with busy.
+static void ClaimOfAFullTableIsBusy() {
+	ListenerTable table;
+	for (uint16 port = 60000U; port < 60004U; port++) {
+		VHAL_CHECK(table.Claim(port, remoteOne, 64U, 64U).IsOk());
+	}
+
+	Result<TcpSocket> refused = table.Claim(60004U, remoteOne, 64U, 64U);
+	VHAL_CHECK(refused.IsErr());
+	VHAL_CHECK(refused.Error() == ResultStatus::busy);
+}
+
+
+// An allocator that counts the blocks it gives and takes back. The blocks come from a pool of the test, so nothing is freed for real.
+class CountingAllocator : public Memory::IPinnedAllocator {
+public:
+	std::size_t given = 0U;
+	std::size_t released = 0U;
+
+	void* AllocatePinned(std::size_t size, std::size_t alignment) override {
+		static_cast<void>(alignment);
+		if (used + size > pool.size()) {
+			return nullptr;
+		}
+
+		void* block = pool.data() + used;
+		used += size;
+		given++;
+		return block;
+	}
+
+	void ReleasePinned(void* data) override {
+		if (data != nullptr) {
+			released++;
+		}
+	}
+
+private:
+	std::array<uint8, 4096U> pool{};
+	std::size_t used = 0U;
+};
+
+
+using PinnedTable = TcpConnectionTable<2U, 64U, 64U, &TestRandom, 0U, false, 0U, true>;
+
+
+// A free slot that still holds its blocks gives them back before a claim takes new ones (TcpConnectionTable::AttachPinned). The release of the
+// handle frees the slot without a sweep, so the next claim of the same slot returns the two blocks of the first claim.
+static void ClaimReturnsTheBlocksOfAFreeSlot() {
+	CountingAllocator allocator;
+	PinnedTable table;
+	table.SetAllocator(allocator);
+	Result<TcpSocket> first = table.Claim(60000U, remoteOne, 64U, 64U);
+	VHAL_CHECK(first.IsOk());
+	VHAL_CHECK(table.Release(first.Value()));
+	VHAL_CHECK_EQ(allocator.released, 0U);
+
+	VHAL_CHECK(table.Claim(60001U, remoteOne, 64U, 64U).IsOk());
+	VHAL_CHECK_EQ(allocator.released, 2U);
+	VHAL_CHECK_EQ(allocator.given, 4U);
+}
+
+
+// A table with blocks and no allocator refuses a claim with outOfMemory (AttachPinned), so no block is asked from nothing.
+static void ClaimWithoutAnAllocatorIsOutOfMemory() {
+	PinnedTable table;
+	Result<TcpSocket> refused = table.Claim(60000U, remoteOne, 64U, 64U);
+	VHAL_CHECK(refused.IsErr());
+	VHAL_CHECK(refused.Error() == ResultStatus::outOfMemory);
+}
+
+
+// The TIME-WAIT entries of the table (TcpTimeWaitTable): an entry given unused is stored as used, an entry with the key of a stored one replaces
+// it, and a removed entry holds no port. The port of an entry is in use for PortUsed, which the choice of a listener's port asks.
+static void TimeWaitEntriesHoldTheirKeyAndPort() {
+	using TimeWaitTable = TcpConnectionTable<2U, 64U, 64U, &TestRandom, 0U, false, 4U>;
+	TimeWaitTable table;
+	TcpIp::TcpTimeWaitEntry entry;
+	entry.remote = remoteOne;
+	entry.localPort = 50100U;
+	entry.sendNext = 10U;
+	entry.used = false;
+	table.timeWait.Insert(entry, 0U);
+	VHAL_CHECK(table.timeWait.KeyUsed(remoteOne, 50100U));
+	VHAL_CHECK(table.PortUsed(50100U));
+
+	entry.sendNext = 77U;
+	entry.used = true;
+	table.timeWait.Insert(entry, 0U);
+	std::size_t used = 0U;
+	std::size_t usedIndex = 0U;
+	for (std::size_t index = 0U; index < 4U; index++) {
+		if (table.timeWait.entries[index].used) {
+			used++;
+			usedIndex = index;
+		}
+	}
+
+	VHAL_CHECK_EQ(used, 1U);
+	VHAL_CHECK_EQ(table.timeWait.entries[usedIndex].sendNext, 77U);
+	table.timeWait.Remove(usedIndex);
+	VHAL_CHECK(!table.PortUsed(50100U));
+}
+
+
+// Close of a listener handle (TcpListenerTable::Close): a live handle closes and returns true, and a stale one returns false and changes nothing,
+// so the entry that now holds the port stays open.
+static void ListenerCloseRefusesStaleHandles() {
+	TcpIp::TcpListenerTable<2U> listeners;
+	TcpIp::TcpListenerSettings settings;
+	TcpIp::TcpListener first = listeners.Open(0U, 80U, settings);
+	VHAL_CHECK(listeners.Close(first));
+	TcpIp::TcpListener second = listeners.Open(0U, 81U, settings);
+	VHAL_CHECK(!listeners.Close(first));
+	VHAL_CHECK(listeners.Resolve(second) != nullptr);
+	VHAL_CHECK(listeners.Close(second));
+}
+
+
+// Resolve refuses an index equal to the count of the table (TcpListenerTable::Resolve). The entry that follows the table in the holder is open
+// with the handle's generation, so a read past the table would find it.
+struct ListenerHolder {
+	TcpIp::TcpListenerTable<2U> table;
+	TcpIp::TcpListenerTable<2U>::Entry after;
+};
+
+
+static void ListenerResolveRefusesTheCount() {
+	ListenerHolder holder;
+	holder.after.localPort = 82U;
+	holder.after.open = true;
+	holder.after.generation = 5U;
+	TcpIp::TcpListener beyond;
+	beyond.index = 2U;
+	beyond.generation = 5U;
+	VHAL_CHECK(holder.table.Resolve(beyond) == nullptr);
+}
+
+
 int main() {
+	NoteEstablishedKeepsTheFirstPlace();
+	EstablishedWaitingSlotIsNotHalfOpen();
+	ClaimedSlotHasNoListenerOwner();
+	ClaimOfAFullTableIsBusy();
+	ClaimReturnsTheBlocksOfAFreeSlot();
+	ClaimWithoutAnAllocatorIsOutOfMemory();
+	TimeWaitEntriesHoldTheirKeyAndPort();
+	ListenerCloseRefusesStaleHandles();
+	ListenerResolveRefusesTheCount();
 	AcceptOrderIsTheOrderOfEstablishing();
 	FirstPortIsChosenAfterTheSecretIsDrawn();
 	SecretIsDrawnOnlyOnce();

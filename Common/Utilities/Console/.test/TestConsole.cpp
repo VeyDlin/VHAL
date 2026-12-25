@@ -146,6 +146,64 @@ void HexOctBinManipulators() {
 }
 
 
+enum class OtherStatus : uint8 {
+	first
+};
+
+
+template<typename Value>
+concept Printable = requires(Console& console, Value value) {
+	console << value;
+};
+
+
+static_assert(!Printable<OtherStatus>, "an enum class without an overload is not printable");
+static_assert(Printable<ResultStatus>, "ResultStatus is printable");
+
+
+void ResultStatusPrintsItsNumber() {
+	Capture capture;
+	capture.console << ResultStatus::ok << " " << ResultStatus::busy << " " << ResultStatus::connectionReset << Console::endl;
+	VHAL_CHECK_EQ(capture.out, std::string("0 8 " + std::to_string(static_cast<unsigned>(lastResultStatus)) + "\r\n"));
+}
+
+
+void ResultStatusStreamsLikeTheCast() {
+	Capture castCase;
+	castCase.console << static_cast<uint32>(ResultStatus::busy) << " " << Console::bin(static_cast<uint32>(ResultStatus::busy));
+	Capture statusCase;
+	statusCase.console << ResultStatus::busy << " " << Console::bin(ResultStatus::busy);
+	VHAL_CHECK_EQ(statusCase.out, castCase.out);
+}
+
+
+void ResultStatusWritesAsItsNumber() {
+	Capture capture;
+	capture.console.Write(ResultStatus::notFound);
+	capture.console.WriteLine(ResultStatus::notFound);
+	VHAL_CHECK_EQ(capture.out, std::string("2020\r\n"));
+}
+
+
+void ResultStatusManipulatorsTreatItAsANumber() {
+	Capture numberCase;
+	numberCase.console << Console::hex(static_cast<uint32>(ResultStatus::notFound)) << " " << Console::dec(ResultStatus::notFound);
+	Capture statusCase;
+	statusCase.console << Console::hex(ResultStatus::notFound) << " " << Console::dec(ResultStatus::notFound);
+	VHAL_CHECK_EQ(statusCase.out, numberCase.out);
+	VHAL_CHECK_EQ(statusCase.out, std::string("14 20"));
+}
+
+
+void ResultStatusNumberToString() {
+	char buffer[8] = {};
+	VHAL_CHECK_EQ(Print::NumberToString(buffer, sizeof(buffer), ResultStatus::notFound), static_cast<size_t>(2));
+	VHAL_CHECK_EQ(std::string(buffer), std::string("20"));
+	VHAL_CHECK_EQ(Print::NumberToString(buffer, sizeof(buffer), ResultStatus::notFound, Print::Format::Hex), static_cast<size_t>(2));
+	VHAL_CHECK_EQ(std::string(buffer), std::string("14"));
+}
+
+
 void HexDumpOfBuffer() {
 	Capture capture;
 	uint8 buffer[3] = { 0xDE, 0x0A, 0xFF };
@@ -531,6 +589,11 @@ int main() {
 	DecimalZeroNegativeAndExtremes();
 	Int64MaxAndUint64Max();
 	HexOctBinManipulators();
+	ResultStatusPrintsItsNumber();
+	ResultStatusStreamsLikeTheCast();
+	ResultStatusWritesAsItsNumber();
+	ResultStatusManipulatorsTreatItAsANumber();
+	ResultStatusNumberToString();
 	HexDumpOfBuffer();
 	FloatFormatting();
 	FloatRoundsToRequestedPrecision();

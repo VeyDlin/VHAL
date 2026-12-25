@@ -1,0 +1,15 @@
+# Selects the network loop self-test on the ESP32, with the chip's own target. Pass it after sdkconfig.defaults of the demo, for example
+# idf.py -D SDKCONFIG_DEFAULTS="<demo defaults>;<this file>". The watchdogs of the idle tasks are off: the gate case keeps one core busy for a
+# while, which the watchdog would take for a stuck idle task. The task watchdog itself stays on, since the demo's watchdog adapter calls it.
+# The panic text and the watchpoint at the end of each stack are on, so that a thread whose stack is too small is named and does not only
+# restart the chip. The optimization is the one for speed, and the flash runs at 80 MHz: the code is fetched from it, and at 40 MHz the rates are
+# a quarter lower. A module whose flash cannot do 80 MHz does not start: then set CONFIG_ESPTOOLPY_FLASHFREQ_40M=y.
+CONFIG_IDF_TARGET="esp32"
+CONFIG_VHAL_DEMO_NETWORK_LOOP=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y

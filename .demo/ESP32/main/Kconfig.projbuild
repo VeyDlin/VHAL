@@ -43,3 +43,14 @@ menu "VHAL demo: LED strip"
 		help
 			GPIO18 of the ESP32-C3 is a line of its USB port, so the default there is another pin.
 endmenu
+
+menu "VHAL demo: network loop self-test"
+	config VHAL_DEMO_NETWORK_LOOP
+		bool "Run the network loop self-test instead of the blink demo"
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_PARTITION_STORE && !VHAL_DEMO_LED_STRIP
+		default n
+		help
+			Two TCP/IP stacks in the chip, joined by a wire in memory, each with a runner thread, and the cases of the self-test on the console:
+			echo, transfers with and without a lost frame, four connections, HTTP, the gate of the runner on two cores, and the close of a wait from
+			another thread. It needs no network. Its sources are in .demo/Shared/NetworkLoop; the board part is Application/DemoNetworkLoop.
+endmenu

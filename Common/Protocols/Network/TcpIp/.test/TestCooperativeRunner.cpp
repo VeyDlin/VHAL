@@ -140,7 +140,37 @@ static void WaitDeadlineHoldsAcrossTheClockWrap() {
 }
 
 
+// A stack whose clock moves 1 ms at each poll, and which counts its polls.
+struct PollingStack {
+	uint32 now = 0U;
+	uint32 polls = 0U;
+
+	uint32 Now() const {
+		return now;
+	}
+
+	void Poll() {
+		now++;
+		polls++;
+	}
+};
+
+
+// A wait of 5 ms on a stack that moves 1 ms per poll polls five times and ends at the timeout, not one poll after it (Wait, the Elapsed check).
+static void WaitEndsAtItsTimeoutAndNotAfter() {
+	PollingStack stack;
+	CooperativeRunner<PollingStack> runner(stack);
+	bool answer = runner.Wait(5U, [](PollingStack& given) -> bool {
+		static_cast<void>(given);
+		return false;
+	});
+	VHAL_CHECK(!answer);
+	VHAL_CHECK_EQ(stack.polls, 5U);
+}
+
+
 int main() {
+	WaitEndsAtItsTimeoutAndNotAfter();
 	CallRunsTheFunctionOnTheStackAndReturnsItsResult();
 	WaitWithZeroTimeoutAsksOnceAndReturnsItsAnswer();
 	WaitPollsTheStackBeforeItAsks();

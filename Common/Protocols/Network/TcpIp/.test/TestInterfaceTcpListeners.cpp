@@ -1035,7 +1035,48 @@ static void PassiveOpenUsesThePeerMss() {
 }
 
 
+// A half-open connection answers at once, even while a packet waits for the ARP reply of its peer: its SYN,ACK goes to the MAC address of the
+// frame, which needs no reply, and it takes no place of the pending table (SendSlotOutput). The packet that waits is the SYN of a connect to
+// the same peer address, so the next hop is the same.
+static void HalfOpenAnswersWhileAPacketWaitsForItsPeer() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	VHAL_CHECK(host.ListenTcp(listenPort).IsOk());
+	VHAL_CHECK(host.ConnectTcp(Endpoint{ addressB, 9U }).IsOk());
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, SynFromMac(macB, peerFirst, addressA, listenPort, 1000U)));
+	host.Poll();
+	std::size_t synAck = LastSentTcpIndex(link);
+	VHAL_CHECK(synAck >= before);
+	VHAL_CHECK_EQ(SentFlags(link, synAck), static_cast<uint8>(tcpSyn | tcpAck));
+	VHAL_CHECK(DestinationOf(link.SentFrame(synAck)) == macB);
+}
+
+
+// CloseTcpListener aborts the connection that nobody accepted, and the abort is the failure of that connection: it is counted once
+// (CountTcpFailure in CloseTcpListener).
+static void CloseOfAListenerCountsItsWaitingConnection() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceListeners host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(listenPort);
+	VHAL_CHECK(listener.IsOk());
+	LearnPeer(host, link, peerFirst, macB);
+	VHAL_CHECK(Deliver(link, SynFrom(peerFirst, 1000U, addressA, listenPort)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetTcpStatistics().connectionsFailed, 0U);
+
+	VHAL_CHECK_EQ(host.CloseTcpListener(listener.Value()), ResultStatus::ok);
+	VHAL_CHECK_EQ(host.GetTcpStatistics().connectionsFailed, 1U);
+}
+
+
 int main() {
+	HalfOpenAnswersWhileAPacketWaitsForItsPeer();
+	CloseOfAListenerCountsItsWaitingConnection();
 	PassiveOpenUsesThePeerMss();
 	SynFromPortZeroGetsNoAnswer();
 	SynWithResetOrAckIsNotAnOpen();

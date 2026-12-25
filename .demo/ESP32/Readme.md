@@ -123,3 +123,22 @@ The option "Run the LED strip demo instead of the blink demo" (`CONFIG_VHAL_DEMO
 - The demo drives four WS2812B or SK6812 pixels through `RmtLedTransport`, and moves one lit pixel along the strip every 200 ms.
 - `CONFIG_VHAL_DEMO_LED_STRIP_PIN` is the pin of the strip's data input: GPIO10 on the ESP32-C3, where GPIO18 is a line of the USB port, and GPIO18 on the other chips.
 - The chip must have the RMT peripheral. The wiki page of `RmtAdapter` lists the chips and their limits, and the page of the driver gives the input level that each LED part needs from a 3.3 V output.
+
+
+## Network Loop Self-Test
+
+The option "Run the network loop self-test instead of the blink demo" (`CONFIG_VHAL_DEMO_NETWORK_LOOP`, menuconfig → "VHAL demo: network loop self-test") replaces the blink task with `DemoNetworkLoop::Run()` (`Application/DemoNetworkLoop/`). The platform-independent part is in `.demo/Shared/NetworkLoop/`, which includes only VHAL headers. It excludes the other demos.
+
+- Two complete TCP/IP stacks in the chip, joined by a wire in memory. Each has an `RtosRunner` thread, and the clients, servers and gate threads of the cases are threads of their own. No network and no PC are needed: the output is UART0 at 115200 baud.
+- The defaults of the demo do not select it. Build it with the defaults file that selects it, `sdkconfig.network-loop`:
+
+```sh
+cd .demo/ESP32
+idf.py -D IDF_TARGET=esp32 -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.network-loop" build
+idf.py -p PORT -b 115200 flash monitor
+```
+
+- `sdkconfig.network-loop` selects the chip (`esp32`), the option, the optimization for speed, the flash at 80 MHz, the panic text on UART0 with a watchpoint at the end of each stack, and the idle-task watchdogs off, since the gate case keeps one core busy. The kernel is the one of ESP-IDF, as in the other demos. It pins a task only when the task is created, so the gate case leaves the choice of the cores to the scheduler. With the Amazon SMP kernel (`CONFIG_FREERTOS_SMP`) it pins its two threads to one core each.
+- The cases are in the order of the round: echo of one byte, 1000 round trips; transfer of 1 MB each way with every byte checked; the same with one frame lost; four connections in four threads; 100 HTTP requests; the gate in both directions; the control of the gate; three closes of a waiting call from another thread; the unused stacks.
+- Each case prints its numbers and then `PASS name` or `FAIL name: reason`. A round ends with `RESULT n passed, m failed`, and the next round starts 30 seconds after the start of this one, with its number. The control prints numbers with no verdict.
+- Measured on an ESP32 (two cores, 160 MHz, ESP-IDF 5.5.2, optimized for speed): five rounds with 11 of 11 passed, 100 HTTP requests in 0.37 s, and the same free heap (167,152 bytes) after each round. A transfer runs at 1.61 Mbit/s each way at once through both stacks with the flash at 80 MHz, and at 1.22 Mbit/s with 40 MHz: the code is fetched from the flash, so its speed counts as much as the core's. The image is 315 KB. The deepest stack is the HTTP server's: 2,304 of its bytes were used in a debug build and 1,792 in this one, so a thread that serves HTTP on the ESP32 needs 4 KB.

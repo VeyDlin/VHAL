@@ -94,6 +94,12 @@ private:
 
 
 public:
+	// The speed of the last injected bus reset (Full before the first one).
+	UsbSpeed BusSpeed() const {
+		return busSpeed;
+	}
+
+
 	// Injections: the bus or the host does something, and the events it causes run before the call returns.
 	void InjectBusReset(UsbSpeed speed = UsbSpeed::Full) {
 		for (Slot& slot : slots) {
