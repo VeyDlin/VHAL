@@ -25,6 +25,10 @@ using HostTest::HostClock;
 namespace {
 
 
+// A depth is in words on this port, so the conversion keeps the number.
+static_assert(OS::StackWords(512U) == 512U);
+
+
 class FlagThread: public OS::ThreadStatic<512> {
 public:
 	std::atomic<bool> ran { false };

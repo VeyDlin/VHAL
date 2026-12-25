@@ -16,6 +16,13 @@ namespace OS {
 	};
 
 
+	// The depth that gives a stack of the same number of 32-bit words on every port. A depth is in the kernel's own unit: words in FreeRTOS and
+	// Zephyr, bytes in the FreeRTOS of ESP-IDF. Code that runs on more than one of them writes ThreadStatic<StackWords(512)>.
+	constexpr std::size_t StackWords(std::size_t words) {
+		return RtosWrapper::DepthOfWords(words);
+	}
+
+
 	class IThread {
 	public:
 		friend class Rtos;

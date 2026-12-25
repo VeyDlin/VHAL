@@ -9,7 +9,7 @@ Base class for RTOS tasks. Inherit from `ThreadStatic<StackSize>` and override `
 | `ThreadStatic<N>` | Static (`std::array` on the object) | Most tasks — no heap, no fragmentation |
 | `Thread<N>` | Dynamic (allocated by FreeRTOS) | When task storage should be allocated by the RTOS; `N` is still a compile-time size |
 
-`N` is the stack size in **words** (not bytes). On a 32-bit MCU, 128 words = 512 bytes.
+`N` is the stack size in the kernel's own unit: **words** in FreeRTOS and Zephyr (128 words = 512 bytes on a 32-bit MCU), and **bytes** in the FreeRTOS of ESP-IDF. Code that runs on more than one of them writes `ThreadStatic<OS::StackWords(512)>`, which is a stack of 512 words on every port. The table below is in words.
 
 | `N` | Enum | Typical use |
 |-----|------|-------------|

@@ -75,6 +75,12 @@ namespace OS {
 			return depth;
 		}
 
+		// The depth of a stack of 32-bit words, in the kernel's unit. StackType_t is a word in the kernel's own ports and a byte in the FreeRTOS
+		// of ESP-IDF, where a depth is a number of bytes.
+		static constexpr std::size_t DepthOfWords(std::size_t words) {
+			return (words * sizeof(std::uint32_t) + sizeof(StackType_t) - 1U) / sizeof(StackType_t);
+		}
+
 		static inline bool wInHandlerMode() {
 			return System::IsInterrupt();
 		}

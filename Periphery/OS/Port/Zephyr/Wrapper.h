@@ -86,6 +86,11 @@ namespace OS {
 			return (K_KERNEL_STACK_LEN(depth * sizeof(tStack)) + sizeof(tStack) - 1U) / sizeof(tStack);
 		}
 
+		// The depth of a stack of 32-bit words: a depth is in words on this port.
+		static constexpr std::size_t DepthOfWords(std::size_t words) {
+			return words;
+		}
+
 
 		static inline bool wInHandlerMode() {
 			return System::IsInterrupt();

@@ -163,6 +163,11 @@ namespace OS {
 			return depth;
 		}
 
+		// The depth of a stack of 32-bit words: a depth is in words on this port.
+		static constexpr std::size_t DepthOfWords(std::size_t words) {
+			return words;
+		}
+
 
 		// The flag of RunAsInterrupt. A thread that is not in a test's interrupt is not in a handler.
 		inline static thread_local bool inHandler = false;

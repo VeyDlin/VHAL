@@ -98,7 +98,7 @@ private:
 
 
 	// The thread of the runner. Its Execute runs the loop of the owner.
-	class Worker : public OS::ThreadStatic<StackDepth> {
+	class Worker : public OS::ThreadStatic<OS::StackWords(StackDepth)> {
 	public:
 		explicit Worker(RtosRunner& given) : owner(given) {
 		}
