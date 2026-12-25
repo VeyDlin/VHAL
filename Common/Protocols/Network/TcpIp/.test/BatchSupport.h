@@ -107,7 +107,11 @@ inline void CheckCallerGetsItsTurnInAFlood(const char *label) {
 		mostPassesDuringACall = std::max(mostPassesDuringACall, duringCall);
 		callsWithMoreThanTwoPasses += duringCall > 2U ? 1U : 0U;
 		acquired++;
-		std::this_thread::sleep_for(std::chrono::microseconds(200));
+		// The pause is a yield loop: a sleep of 200 microseconds lasts about 15 ms on Windows, where the tests run under the test command.
+		int64 pauseUntilUs = MicrosecondsNow() + 200;
+		while (MicrosecondsNow() < pauseUntilUs) {
+			std::this_thread::yield();
+		}
 	}
 
 	uint32 rounds = floodRounds.load() - roundsBefore;
