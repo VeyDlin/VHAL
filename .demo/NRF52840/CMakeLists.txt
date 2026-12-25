@@ -280,3 +280,46 @@ target_compile_definitions(NRF52840I2cSlave PRIVATE
 target_link_options(NRF52840I2cSlave PRIVATE -Wl,--no-warn-rwx-segments)
 
 set_target_properties(NRF52840I2cSlave PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
+
+# --- USB network (FreeRTOS) ---
+# The CDC-NCM network of the STM32F411 demo over the USBD port: a web page and a status page on port 80, the echo, discard and character
+# streams on ports 7, 9 and 19. The demo's code is in .demo/Shared/UsbNetwork, and Application/DemoUsbNetwork has the chip's part (Board.h,
+# the kernel's configuration and hooks, and the RTT status line). FreeRTOS is for this target only: vhal_freertos() sets the kernel's sources
+# for this folder, and the FREERTOS keyword adds them to this target. The image is NRF52840UsbNetwork.elf, .hex and .bin in the build folder.
+# It uses no flash and no rail; its pins are the USB connector's. The UICR is not changed: ENABLE_APPROTECT, CONFIG_GPIO_AS_PINRESET and
+# CONFIG_NFCT_PINS_AS_GPIOS are not defined here or in the other targets.
+vhal_freertos(PORT ARM_CM4F HEAP none)
+
+get_filename_component(USB_NETWORK_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Shared" ABSOLUTE)
+
+vhal_target(NRF52840UsbNetwork FREERTOS
+    SOURCES
+        main.cpp
+        Bsp
+        Application/Application.cpp
+        Application/DemoUsbNetwork
+        ${USB_NETWORK_SHARED_DIR}/UsbNetwork
+    INCLUDES
+        Application/DemoUsbNetwork/Config
+        Application/DemoUsbNetwork
+        Bsp
+        Application
+        ${TOOL_COMMON_DIR}
+        ${USB_NETWORK_SHARED_DIR}
+)
+
+# The demo's own sources, the shared ones included, are built with -Werror, as the F411 target's are.
+file(GLOB_RECURSE USB_NETWORK_OWN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Application/DemoUsbNetwork/*.cpp ${USB_NETWORK_SHARED_DIR}/UsbNetwork/*.cpp)
+set_source_files_properties(${USB_NETWORK_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Werror")
+
+# VHAL_USB_NETWORK selects the network in Application.cpp and keeps the flash and the rail out of Bsp. VHAL_NRF52_USBD_PPI_CHAIN gives the
+# USB adapter its IN chain on PPI channel 0, as the ring store download has it.
+target_compile_definitions(NRF52840UsbNetwork PRIVATE
+    VHAL_USB_NETWORK
+    VHAL_NRF52_USBD_PPI_CHAIN
+)
+
+target_compile_options(NRF52840UsbNetwork PRIVATE -fstack-usage)
+target_link_options(NRF52840UsbNetwork PRIVATE -Wl,--no-warn-rwx-segments)
+
+set_target_properties(NRF52840UsbNetwork PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/NRF52840_APP.ld)
