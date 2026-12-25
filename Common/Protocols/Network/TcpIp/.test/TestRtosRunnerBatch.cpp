@@ -28,7 +28,7 @@
 
 // Blocks of frames, as USB CDC-NCM delivers them: two stacks over BatchLink, each runner calls its link's Process() in its work function. A
 // megabyte goes from the client to the server over one connection, and the rate is checked against one frame per poll interval. A caller that
-// shares the runner of a flood gets its turn in each pass.
+// shares the runner of a flood gets the lock between two passes, and a caller in a tight loop does not stop the passes.
 using namespace RunnerTest;
 
 
