@@ -13,9 +13,7 @@ Header:
 
 // The part must be initialised first; Attach reads its geometry and sets the block count.
 ResultStatus MountFlash(IRawFlash& flash) {
-	RawFlashBlockDevice::Config config;
-	config.blockSize = 512;
-	RawFlashBlockDevice disk(flash, config);
+	RawFlashBlockDevice disk(flash, { .blockSize = 512 });
 	return disk.Attach();
 }
 ```

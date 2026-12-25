@@ -62,7 +62,7 @@ public:
 		AlphaMode fgAlphaMode = AlphaMode::NoChange;
 		uint32 fgAlphaValue = 0;
 
-		Color fgFixColor;
+		Color fgFixColor = {};
 	};
 
 	struct SrmConfig {

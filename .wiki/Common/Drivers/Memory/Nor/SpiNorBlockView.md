@@ -18,9 +18,7 @@ Header:
 template<typename Adapter>
 ResultStatus EraseFirstBlock(Adapter& spi) {
 	SpiFlashBus<Adapter> bus(spi);
-	SpiNor<Address3>::Config config;
-	config.part = &SpiNorIC::W25Q128JV;
-	SpiNor<Address3> flash(bus, config);
+	SpiNor<Address3> flash(bus, { .part = &SpiNorIC::W25Q128JV });
 
 	ResultStatus status = flash.Init();
 	if (status != ResultStatus::ok) {

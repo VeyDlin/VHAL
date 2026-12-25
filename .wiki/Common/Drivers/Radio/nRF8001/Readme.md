@@ -11,9 +11,7 @@ BatteryService battery(adapter);
 
 battery.Register();
 
-BleAdapter::Parameters parameters;
-parameters.deviceName = "Battery sensor";
-adapter.SetParameters(parameters);
+adapter.SetParameters({ .deviceName = "Battery sensor" });
 
 BleAdapter::AdvertisingConfig advertising;
 adapter.StartAdvertising(advertising);

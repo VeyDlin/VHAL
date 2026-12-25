@@ -22,13 +22,13 @@ Header-only Base64 encoding and decoding library for embedded and general C++ pr
 
 // Encode a string
 std::array<char, 64> encoded{};
-size_t len = Base64::Encode(std::span(encoded), "Hello World");
+size_t len = Base64::Encode(encoded, "Hello World");
 // encoded[0..len) now contains "SGVsbG8gV29ybGQ="
 
 // Decode back
 std::array<uint8, 64> decoded{};
 size_t decodedLen = 0;
-bool ok = Base64::Decode("SGVsbG8gV29ybGQ=", std::span(decoded), decodedLen);
+bool ok = Base64::Decode("SGVsbG8gV29ybGQ=", decoded, decodedLen);
 // ok = true, decoded[0..decodedLen) == "Hello World"
 ```
 
@@ -75,7 +75,7 @@ Encodes raw binary data into standard Base64 text with `=` padding. Returns the 
 ```cpp
 std::array<uint8, 4> data = {0xDE, 0xAD, 0xBE, 0xEF};
 std::array<char, 8> out{};
-size_t len = Base64::Encode(std::span(out), std::span(data));
+size_t len = Base64::Encode(out, data);
 // out contains "3q2+7w==", len == 8
 ```
 
@@ -89,7 +89,7 @@ Convenience overload that encodes a string (treated as raw bytes). Same return v
 
 ```cpp
 std::array<char, 100> out{};
-size_t len = Base64::Encode(std::span(out), "{\"alg\":\"HS256\"}");
+size_t len = Base64::Encode(out, "{\"alg\":\"HS256\"}");
 ```
 
 ### Decode
@@ -109,7 +109,7 @@ Decodes standard Base64 into a binary buffer. The input may be any length; only 
 ```cpp
 std::array<uint8, 64> buf{};
 size_t len = 0;
-if (Base64::Decode("SGVsbG8=", std::span(buf), len)) {
+if (Base64::Decode("SGVsbG8=", buf, len)) {
     // buf[0..len) contains {0x48, 0x65, 0x6C, 0x6C, 0x6F} == "Hello"
 }
 ```
@@ -125,7 +125,7 @@ Decodes Base64 into a `char` buffer instead of `uint8`. Useful when the encoded 
 ```cpp
 std::array<char, 100> text{};
 size_t textLen = 0;
-if (Base64::DecodeToBuffer("SGVsbG8gV29ybGQ=", std::span(text), textLen)) {
+if (Base64::DecodeToBuffer("SGVsbG8gV29ybGQ=", text, textLen)) {
     // text[0..textLen) == "Hello World"
 }
 ```

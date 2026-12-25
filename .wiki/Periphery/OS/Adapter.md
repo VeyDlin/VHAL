@@ -4,7 +4,7 @@ Aggregate include header for the OS module. Automatically includes all enabled O
 
 ## Always included
 
-- `RTOS` — scheduler control, thread creation
+- `Rtos` — scheduler control, thread creation
 - `Thread` — base classes for tasks (`ThreadStatic`, `Thread`)
 
 ## Conditionally included

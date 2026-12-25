@@ -4,7 +4,7 @@
 #include <DemoVubPsram/DemoVubPsram.h>
 #endif
 #ifdef VHAL_DEMO_USB_NETWORK
-#include <DemoUsbNetwork/DemoUsbNetwork.h>
+#include <UsbNetwork/DemoUsbNetwork.h>
 #endif
 
 

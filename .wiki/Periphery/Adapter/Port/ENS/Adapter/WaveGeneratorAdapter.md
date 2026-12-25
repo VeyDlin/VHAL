@@ -35,7 +35,7 @@ struct Parameters {
     uint16 delayLimit = 0;               // Initial delay (clocks)
     uint8 negScale = 0;                  // Negative side scale
     uint8 negOffset = 0;                 // Negative side offset
-    CurrentSelectOption currentSelect;    // Current source (3 bits)
+    CurrentSelectOption currentSelect = {};    // Current source (3 bits)
     uint8 switchConfig = 0;              // Electrode switch bitmask
 };
 ```

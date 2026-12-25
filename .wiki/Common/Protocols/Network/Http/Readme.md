@@ -155,8 +155,9 @@ POST a JSON body with `"stream": true` and print each `choices[0].delta.content`
 // Prints the answer as it arrives. Returns the status of the request.
 ResultStatus StreamChat(SocketAdapter& socket, const char *apiKey) {
     static Memory::Heap<> heap(8192);
+    Memory::AllocatorOf memory(heap);
 
-    HttpClient client(socket, heap);
+    HttpClient client(socket, memory);
     client.options.timeoutMs = 15000;
     client.options.caCertificate = nullptr;  // built-in bundle of the port
 
@@ -188,7 +189,7 @@ ResultStatus StreamChat(SocketAdapter& socket, const char *apiKey) {
     }
 
     // The callbacks run during Feed(); onEvent gets one SSE data payload per call.
-    ServerSentEvents events(heap, 4096);
+    ServerSentEvents events(memory, 4096);
     events.onEvent = [](std::string_view type, std::string_view data, std::string_view id) -> void {
         (void)type;
         (void)id;

@@ -25,6 +25,8 @@ anim.Update(GetCurrentTimeMs());
 ### IQ Fixed-Point (no FPU required)
 
 ```cpp
+using namespace std::chrono_literals;
+
 using iq = IQ<16>;
 
 Animation<iq> anim;
@@ -41,6 +43,8 @@ anim.Tween(iq(1), 500ms);
 Time-based interpolation from start to end value with configurable easing and duration.
 
 ```cpp
+using namespace std::chrono_literals;
+
 Animation<float> anim;
 anim.SetEasing(Easing<float>::Curve::EaseOut);
 
@@ -177,12 +181,14 @@ The internal timer thread is **started automatically** when an animation begins 
 ```cpp
 #include <Utilities/Animation/AnimationRtos.h>
 
+using namespace std::chrono_literals;
+
 // Template parameters: value type, Rtos thread stack size
 AnimationRtos<float, 256> anim;
 
 // Set update rate
 anim.SetFps(60);                        // 60 FPS (16 ms interval, whole milliseconds); clamped to 1..1000 fps
-anim.SetInterval(std::chrono::milliseconds(10));  // or explicit interval
+anim.SetInterval(10ms);  // or explicit interval
 
 // Use like regular Animation — timer starts/stops automatically
 anim.onUpdateValue = [](float val) { SetBrightness(val); };
@@ -209,6 +215,8 @@ Animates `Colors::FRgb` color values (from `Utilities/Data/Colors/Colors.h`, thr
 ```cpp
 #include <Utilities/Animation/RgbAnimation.h>
 
+using namespace std::chrono_literals;
+
 // Without Rtos — call Update() manually
 RgbAnimation<float> anim;
 
@@ -229,6 +237,8 @@ Pass `AnimationRtos` as the second template parameter:
 ```cpp
 #include <Utilities/Animation/AnimationRtos.h>
 #include <Utilities/Animation/RgbAnimation.h>
+
+using namespace std::chrono_literals;
 
 RgbAnimation<float, AnimationRtos<float, 128>> anim;
 

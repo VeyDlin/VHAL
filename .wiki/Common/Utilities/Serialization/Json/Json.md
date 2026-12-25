@@ -35,7 +35,7 @@ Lightweight JSON serializer and parser for embedded systems with zero dynamic me
 #include <Utilities/Serialization/Json/Json.h>
 
 std::array<char, 256> buffer{};
-Json::Writer writer{std::span(buffer)};
+Json::Writer writer{buffer};
 
 writer.StartObject()
       .KeyValue("name", "John")
@@ -58,10 +58,10 @@ Json::GetNumber(json, "temperature", temp);  // temp = 25.5
 
 std::array<char, 16> unitBuf{};
 size_t unitLen = 0;
-Json::GetString(json, "unit", std::span(unitBuf), unitLen);  // unitBuf = "C"
+Json::GetString(json, "unit", unitBuf, unitLen);  // unitBuf = "C"
 ```
 
-Declare the writer with braces (`JSON::Writer writer{std::span(buffer)};`). The parenthesised form `JSON::Writer writer(std::span(buffer));` is parsed as a function declaration and does not compile.
+Declare the writer with braces (`JSON::Writer writer{buffer};`). The parenthesised form `JSON::Writer writer(std::span(buffer));` is parsed as a function declaration and does not compile.
 
 ## Writer
 
@@ -71,7 +71,7 @@ Declare the writer with braces (`JSON::Writer writer{std::span(buffer)};`). The 
 
 ```cpp
 std::array<char, 128> buffer{};
-Json::Writer w{std::span(buffer)};
+Json::Writer w{buffer};
 
 w.StartObject()
  .KeyValue("device_id", "sensor-01")
@@ -91,7 +91,7 @@ size_t length = w.GetLength();
 
 ```cpp
 std::array<char, 512> buffer{};
-Json::Writer w{std::span(buffer)};
+Json::Writer w{buffer};
 
 w.StartObject()
  .Key("user").StartObject()
@@ -134,7 +134,7 @@ w.String("a\"b\\c\n");               // "a\"b\\c\n"
 ### Number Formatting
 
 ```cpp
-Json::Writer w{std::span(buffer)};
+Json::Writer w{buffer};
 
 w.StartObject()
  .Key("int_val").Number(static_cast<int64>(-42))
@@ -161,7 +161,7 @@ When `HasError()` is `true`, `GetResult()` is incomplete JSON. Check `HasError()
 
 ```cpp
 std::array<char, 10> smallBuffer{};
-Json::Writer w{std::span(smallBuffer)};
+Json::Writer w{smallBuffer};
 
 w.StartObject()
  .KeyValue("long_key_name", "long_value")
@@ -184,7 +184,7 @@ Json::Parser parser(json);
 
 std::array<char, 64> buf{};
 size_t len = 0;
-if (parser.ParseString(std::span(buf), len)) {
+if (parser.ParseString(buf, len)) {
     // buf contains "hello world", len = 11
 }
 ```
@@ -271,13 +271,13 @@ std::string_view json = R"({"status":"ok","code":200,"flag":true})";
 Json::Parser parser(json);
 
 std::array<char, 64> valueBuf{};
-std::string_view val = parser.FindValue("status", std::span(valueBuf));
+std::string_view val = parser.FindValue("status", valueBuf);
 // val == "ok"
 
-val = parser.FindValue("code", std::span(valueBuf));
+val = parser.FindValue("code", valueBuf);
 // val == "200"
 
-val = parser.FindValue("flag", std::span(valueBuf));
+val = parser.FindValue("flag", valueBuf);
 // val == "true"
 ```
 
@@ -294,7 +294,7 @@ std::string_view json = R"({"device":"sensor01","location":"room1"})";
 
 std::array<char, 32> deviceBuf{};
 size_t deviceLen = 0;
-bool found = Json::GetString(json, "device", std::span(deviceBuf), deviceLen);
+bool found = Json::GetString(json, "device", deviceBuf, deviceLen);
 // found = true, deviceBuf = "sensor01", deviceLen = 8
 ```
 

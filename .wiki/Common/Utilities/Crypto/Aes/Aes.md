@@ -93,11 +93,11 @@ aes2.SetIV(iv);
 
 // Encrypt 48 bytes (3 blocks) in-place
 std::array<uint8, 48> data = { /* ... */ };
-aes.EncryptCbc(std::span(data));
+aes.EncryptCbc(data);
 
 // Decrypt in-place (must reset IV to same value before decrypting)
 aes.SetIV(iv);
-aes.DecryptCbc(std::span(data));
+aes.DecryptCbc(data);
 ```
 
 ### CTR Mode (Counter)
@@ -110,11 +110,11 @@ Aes256 aes(key256, nonce);
 
 // Encrypt arbitrary-length data in-place
 std::array<uint8, 100> data = { /* ... */ };
-aes.EncryptCtr(std::span(data));
+aes.EncryptCtr(data);
 
 // Decrypt (reset nonce, then call either EncryptCtr or DecryptCtr)
 aes.SetIV(nonce);
-aes.DecryptCtr(std::span(data));
+aes.DecryptCtr(data);
 ```
 
 ## Generic Encrypt/Decrypt
@@ -164,7 +164,7 @@ std::array<uint8, 32> buffer{};
 std::copy_n(source, 20, buffer.begin());
 
 // Pad to block boundary: 20 -> 32 (12 padding bytes of value 0x0C)
-size_t paddedSize = Aes128::AddPkcs7Padding(std::span(buffer), 20);
+size_t paddedSize = Aes128::AddPkcs7Padding(buffer, 20);
 // paddedSize == 32
 ```
 
@@ -190,7 +190,7 @@ std::array<uint8, 32> buffer{};
 std::copy(original.begin(), original.end(), buffer.begin());
 
 // Pad
-size_t paddedSize = Aes256::AddPkcs7Padding(std::span(buffer), original.size());
+size_t paddedSize = Aes256::AddPkcs7Padding(buffer, original.size());
 
 // Encrypt the padded data
 aes.EncryptCbc(std::span(buffer.data(), paddedSize));

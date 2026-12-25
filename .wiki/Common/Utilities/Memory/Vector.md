@@ -26,7 +26,7 @@ class Vector;
 
 alignas(8) std::uint8_t arena[512];
 Memory::Heap<> heap{arena, sizeof(arena)};
-Memory::AllocatorOf<Memory::Heap<>> allocator(heap);
+Memory::AllocatorOf allocator(heap);
 int memory[8] = {};
 
 void Build() {

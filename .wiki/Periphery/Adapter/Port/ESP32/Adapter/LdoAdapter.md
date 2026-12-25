@@ -23,7 +23,7 @@ Header: `#include <Adapter/Port/ESP32/Adapter/LdoAdapter.h>`
 struct Parameters {
     uint8 channelId = 0;
     uint32 voltageMv = 0;
-    FlagOption flags;
+    FlagOption flags = {};
 };
 ```
 
@@ -53,7 +53,6 @@ struct Parameters {
 Bsp::ldo.SetParameters({
     .channelId = 3,
     .voltageMv = 2500,
-    .flags = {},
 });
 
 // Adjustable LDO

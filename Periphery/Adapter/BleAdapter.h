@@ -2,6 +2,7 @@
 #include "IAdapter.h"
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Utilities/Callback/Function.h>
+#include <Utilities/CompileTime/Require.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/TextNumber/Digits.h>
 #include <cstring>
@@ -52,6 +53,18 @@ public:
 		}
 
 
+		// A text literal: 32 hex digits for a 128-bit UUID, or exactly 4 for a 16-bit one. Dashes are ignored anywhere and letter
+		// case does not matter. A text of another form is a compile error, so the constructor takes only a literal. A text that is
+		// known only at run time goes through FromString(), which gives an empty UUID instead.
+		template<std::size_t Size>
+		consteval Uuid(const char (&text)[Size]) {
+			int digits = ReadDigits(text, Size - 1, bytes);
+			Require<"BLE: a UUID text holds a character that is neither a hex digit nor a dash">(digits >= 0);
+			Require<"BLE: a UUID text has 32 hex digits, or 4 for a 16-bit UUID">(digits == maxSize * 2 || digits == 4);
+			size = digits == maxSize * 2 ? maxSize : 2;
+		}
+
+
 		// Accepts 32 hex digits, dashes anywhere are ignored and letter case does not matter.
 		// Anything else gives an empty UUID.
 		static constexpr Uuid FromString(const char *text) {
@@ -60,28 +73,12 @@ public:
 				return result;
 			}
 
-			uint8 digits = 0;
-			for (uint16 i = 0; text[i] != '\0'; i++) {
-				if (text[i] == '-') {
-					continue;
-				}
-
-				int value = DigitValue(text[i], 16);
-				if (value < 0 || digits == maxSize * 2) {
-					return Uuid();
-				}
-
-				uint8 index = digits / 2;
-				if ((digits % 2) == 0) {
-					result.bytes[index] = static_cast<uint8>(value << 4);
-				} else {
-					result.bytes[index] = static_cast<uint8>(result.bytes[index] | value);
-				}
-
-				digits++;
+			std::size_t length = 0;
+			while (text[length] != '\0') {
+				length++;
 			}
 
-			if (digits != maxSize * 2) {
+			if (ReadDigits(text, length, result.bytes) != maxSize * 2) {
 				return Uuid();
 			}
 
@@ -111,6 +108,37 @@ public:
 
 		constexpr bool operator!=(const Uuid& other) const noexcept {
 			return !(*this == other);
+		}
+
+
+	private:
+		// Reads the hex digits of text into target, two to a byte with the first digit high. Dashes are skipped. Returns the number
+		// of digits, or -1 at a character that is neither a dash nor a hex digit. Digits past the 32nd are counted and not stored.
+		static constexpr int ReadDigits(const char *text, std::size_t length, uint8 (&target)[maxSize]) {
+			int digits = 0;
+			for (std::size_t i = 0; i < length; i++) {
+				if (text[i] == '-') {
+					continue;
+				}
+
+				int value = DigitValue(text[i], 16);
+				if (value < 0) {
+					return -1;
+				}
+
+				if (digits < maxSize * 2) {
+					uint8 index = static_cast<uint8>(digits / 2);
+					if ((digits % 2) == 0) {
+						target[index] = static_cast<uint8>(value << 4);
+					} else {
+						target[index] = static_cast<uint8>(target[index] | value);
+					}
+				}
+
+				digits++;
+			}
+
+			return digits;
 		}
 	};
 
@@ -422,11 +450,11 @@ public:
 
 		// Raw advertising data, sent as given. It holds at most maxLegacyDataSize bytes. When it is not empty, includeName,
 		// serviceUuids and manufacturerData are ignored, because the caller has built the whole structure.
-		std::span<const uint8> advertisingData;
+		std::span<const uint8> advertisingData = {};
 
 		// Raw scan response data, sent as given, at most maxLegacyDataSize bytes. Empty sends no scan response. When it is not
 		// empty, it replaces the response the port builds from the name.
-		std::span<const uint8> scanResponseData;
+		std::span<const uint8> scanResponseData = {};
 	};
 
 

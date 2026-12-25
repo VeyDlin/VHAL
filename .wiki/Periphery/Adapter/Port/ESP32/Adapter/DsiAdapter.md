@@ -31,11 +31,11 @@ struct Parameters {
     ColorFormatOption colorFormat;
     VideoTiming timing;
     uint32 pixelClockKHz = 0;
-    ClockSourceOption clockSource;
+    ClockSourceOption clockSource = {};
     Polarity hsPolarity = Polarity::Low;
     Polarity vsPolarity = Polarity::Low;
     Polarity dePolarity = Polarity::Low;
-    FrameBufferCountOption frameBufferCount;
+    FrameBufferCountOption frameBufferCount = {};
 };
 ```
 
@@ -110,8 +110,6 @@ Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(
 
 ```cpp
 Bsp::display.SetParameters({
-    .mode = ADsi::Mode::Video,
-    .laneCount = 2,
     .laneBitRateMbps = 1000,
     .colorFormat = ADsi::ColorFormat::RGB888,
     .timing = {

@@ -50,10 +50,14 @@ struct Parameters {
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `Write(DataType data)` | `ResultStatus` | Write a single value (auto CS) |
+| `Write(DataType data)` | `ResultStatus` | Write a single value (auto CS). The width is the type: a bare `int` is refused at compile time, so write `uint8{0x41}`, a variable of the type, or `Write<int32>(value)` |
+| `WriteArray(std::span<const uint8> bytes)` | `ResultStatus` | Write the bytes of a `std::array`, a C array or a span (auto CS). A span longer than 32 bits returns `outOfRange` |
 | `WriteArray(DataType* buffer, uint32 size)` | `ResultStatus` | Write an array (auto CS) |
 | `Read()` | `Result<DataType>` | Read a single value (auto CS; clocks 0xFF on MOSI) |
+| `ReadArray(std::span<uint8> bytes)` | `ResultStatus` | Read `bytes.size()` bytes (auto CS; clocks 0xFF on MOSI) |
 | `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Read an array (auto CS; clocks 0xFF on MOSI) |
+
+A C array needs its count, because the count decides the number of bytes: `ReadArray(std::span(buffer))` reads the whole array, and `ReadArray(buffer, 1)` reads one element. `ReadArray(buffer)` with a C array does not compile.
 | `WriteRead(DataType data)` | `Result<DataType>` | Full-duplex single value (auto CS) |
 | `WriteReadArray(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Full-duplex array (auto CS) |
 
@@ -63,12 +67,16 @@ A read clocks the bus with MOSI held high: every byte received is accompanied by
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `WriteAsync(DataType& data)` | `ResultStatus` | Non-blocking write (CS asserted, release manually) |
+| `WriteAsync(DataType& data)` | `ResultStatus` | Non-blocking write of one value (CS asserted, release manually). `data` is a non-const lvalue: a temporary does not compile |
+| `WriteArrayAsync(std::span<const uint8> bytes)` | `ResultStatus` | Non-blocking write of the bytes (CS asserted, release manually) |
 | `WriteArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array write |
 | `ReadAsync(DataType* buffer)` | `ResultStatus` | Non-blocking read |
-| `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array read |
+| `ReadArrayAsync(std::span<uint8> bytes)` | `ResultStatus` | Non-blocking read into the bytes |
+| `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array read. As for `ReadArray`, a C array needs its count: `ReadArrayAsync(std::span(buffer))` or `ReadArrayAsync(buffer, n)` |
 | `WriteReadAsync(DataType* tx, DataType* rx)` | `ResultStatus` | Non-blocking full-duplex |
 | `WriteReadArrayAsync(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Non-blocking full-duplex array |
+
+**The buffer must live until the transfer ends.** The port keeps the address of the buffer and moves the bytes after the call has returned, in the interrupt or by DMA. The caller keeps every buffer of the call (for `WriteAsync` and `ReadAsync`, the variable `data` or `buffer`) unchanged and alive until the transfer has ended: the complete or error callback. A variable that is local to a function that returns before the transfer ends is a fault.
 
 The asynchronous array calls take at most `SpiAdapter<HandleType>::maxCountedTransferSize` bytes, which is 65535. The ports that run them on interrupts or DMA count the transfer in 16 bits, and the DMA counter is 16 bits too. A longer transfer returns `outOfRange` before anything is started: no chip select, no interrupt enable and no DMA start. The caller splits a longer transfer into several calls, one after another, each waiting for the previous one to finish. The synchronous calls (`WriteArray`, `ReadArray`, `WriteReadArray`) of the STM32 F1, F4 and ENS ports also refuse a longer transfer with `outOfRange`, before the chip select is asserted, and the caller splits it the same way. The ESP32, G0 and G4 synchronous calls take any size.
 
@@ -103,6 +111,7 @@ Rules for a caller:
 | `SetClock(uint32 maxSpeedHz)` | `Result<uint32>` | Sets the fastest clock at or below `maxSpeedHz`, with the other parameters unchanged. Returns the clock it set, which can be above the limit when the port reaches no lower one. A `SpiFlashBus` uses it for a transaction's clock limit |
 | `ClockHz()` | `uint32` | The clock the last successful `SetParameters` or `SetClock` installed, in hertz. Zero until one has succeeded |
 | `SetTimeout(uint32 val)` | `void` | Set timeout for sync operations (ms) |
+| `SetTimeout(std::chrono::milliseconds)` | `ResultStatus` | The same in a duration, for example `SetTimeout(200ms)`. A negative duration, or one above 2^32 - 1 ms, returns `invalidParameter` and the timeout stays as it was |
 | `Continuous(bool enable)` | `void` | Holds one chip-select window across `WriteArray`, `ReadArray` and `WriteReadArray` until `Continuous(false)`; `BeginWriteBytes` and the asynchronous calls return `busy` inside the window |
 | `ChipSelect(bool isSelect)` | `void` | Manually assert/release CS |
 | `IrqHandler()` | `void` | Must be called from SPI IRQ handler |
@@ -235,12 +244,8 @@ void SPI1_IRQHandler() {
 ```cpp
 // Configure with software chip select
 Bsp::spi1.SetParameters({
-    .mode = ASpi::Mode::Master,
-    .clockPolarity = ASpi::ClockPolarity::Low,
-    .clockPhase = ASpi::ClockPhase::Edge1,
     .maxSpeedHz = 1000000,
-    .chipSelectPin = &Bsp::spiCS,
-    .chipSelect = ASpi::ChipSelect::Low
+    .chipSelectPin = &Bsp::spiCS
 });
 
 // Write-read (CS auto-managed)

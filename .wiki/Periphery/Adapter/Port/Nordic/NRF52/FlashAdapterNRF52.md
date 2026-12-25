@@ -8,10 +8,10 @@ Class: `FlashAdapterNRF52`. Alias: `AFlash`. The constructor takes no arguments;
 
 ```cpp
 FlashAdapterNRF52 flash;
-FlashAdapterNRF52::Parameters parameters;
-parameters.startAddress = 0xEA000U;
-parameters.endAddress = 0xEC000U;   // exclusive
-flash.SetParameters(parameters);
+flash.SetParameters({
+    .startAddress = 0xEA000U,
+    .endAddress = 0xEC000U   // exclusive
+});
 ```
 
 ## The region rule

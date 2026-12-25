@@ -32,9 +32,11 @@ public:
 	std::atomic<OS::tEventBits> result { 0U };
 	std::atomic<std::int64_t> waitedMs { -1 };
 	std::atomic<bool> finished { false };
+	std::atomic<bool> entered { false };
 
 	void Execute() override {
 		HostClock::time_point start = HostClock::now();
+		entered.store(true);
 		OS::tEventBits bits = target->WaitFor(waitTime, waitBits, mode);
 		waitedMs.store(HostTest::MillisecondsSince(start));
 		result.store(bits);
@@ -188,17 +190,25 @@ void TestOneSignalWakesBothWaiters() {
 	sharedWaiterTwo.waitBits = 0b11U;
 	sharedWaiterTwo.waitTime = 2000ms;
 	sharedWaiterTwo.finished.store(false);
+	sharedWaiterOne.entered.store(false);
+	sharedWaiterTwo.entered.store(false);
 	OS::Rtos::CreateThread(sharedWaiterOne, OS::ThreadPriority::normal, "one");
 	OS::Rtos::CreateThread(sharedWaiterTwo, OS::ThreadPriority::normal, "two");
-	OS::Rtos::Sleep(20ms);
 
+	// Both must wait before the signal: the first one clears the bit, so a second one that comes later would wait in vain. The flag is set just
+	// before the wait, and the sleep covers the step between the two.
+	VHAL_CHECK(HostTest::WaitForFlag(sharedWaiterOne.entered, 10000ms));
+	VHAL_CHECK(HostTest::WaitForFlag(sharedWaiterTwo.entered, 10000ms));
+	OS::Rtos::Sleep(200ms);
+
+	HostClock::time_point signalAt = HostClock::now();
 	shared.Signal(0b01U);
 	VHAL_CHECK(HostTest::WaitForFlag(sharedWaiterOne.finished, 2000ms));
 	VHAL_CHECK(HostTest::WaitForFlag(sharedWaiterTwo.finished, 2000ms));
 
 	VHAL_CHECK_EQ(sharedWaiterOne.result.load(), 0b01U);
 	VHAL_CHECK_EQ(sharedWaiterTwo.result.load(), 0b01U);
-	HOST_CHECK_TIME(sharedWaiterTwo.waitedMs.load(), 0, HostTest::UpperBoundMs(20));
+	HOST_CHECK_TIME(HostTest::MillisecondsSince(signalAt), 0, HostTest::UpperBoundMs(20));
 }
 
 

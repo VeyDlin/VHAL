@@ -38,11 +38,7 @@ using Ebdb::Database;
 using Ebdb::TreeKind;
 
 ResultStatus Store(IFileSystem& fileSystem, std::span<uint8> arena) {
-	Config config;
-	config.maximumKeyBytes = 16U;
-	config.maximumInlineValueBytes = 80U;
-
-	Result<Database> database = Database::Create(fileSystem, "DB", config, 0x1234U, arena);
+	Result<Database> database = Database::Create(fileSystem, "DB", { .maximumKeyBytes = 16U, .maximumInlineValueBytes = 80U }, 0x1234U, arena);
 	if (!database.IsOk()) {
 		return database.Error();
 	}

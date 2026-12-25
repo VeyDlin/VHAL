@@ -1,5 +1,6 @@
 #pragma once
-#include <DemoUsbNetwork/Network/NetworkStack.h>
+#include <Board.h>
+#include <UsbNetwork/Network/NetworkStack.h>
 #include <Adapter/SocketAdapter.h>
 #include <OS/Thread.h>
 #include <Utilities/DataTypes.h>
@@ -20,7 +21,7 @@ namespace DemoUsbNetwork {
 	};
 
 
-	class StreamService : public OS::ThreadStatic<384U> {
+	class StreamService : public OS::ThreadStatic<OS::StackWords(Board::StreamStackWords)> {
 	public:
 		StreamService(StreamKind given, uint16 servicePort, Runner& runner);
 		StreamService(const StreamService&) = delete;
@@ -44,7 +45,7 @@ namespace DemoUsbNetwork {
 		uint16 port;
 		StreamListener listener;
 		// The buffer of a read or a write, one per service object, so the thread's stack stays small.
-		std::array<uint8, 512> buffer{};
+		std::array<uint8, Board::StreamBufferBytes> buffer{};
 		// The offset of the first character of the next line in the printable ring of RFC 864.
 		uint32 nextCharacter = 0U;
 	};

@@ -50,11 +50,12 @@ struct Uuid {
 |--------|-------------|
 | `Uuid()` | Empty UUID, `size` `0` |
 | `Uuid(uint16 shortUuid)` | 16-bit UUID, `size` `2`. `bytes[0]` holds the high byte |
-| `static FromString(const char *text)` | `constexpr`. Takes 32 hex digits. Dashes are ignored anywhere, and letter case does not matter. Any other input, including `nullptr` or a wrong digit count, gives an empty UUID. A valid string gives `size` `16` |
+| `Uuid(const char (&text)[N])` | Implicit and `consteval`: a text literal. Takes 32 hex digits for a 128-bit UUID, or exactly 4 for a 16-bit one, such as `"2A6E"`. Dashes are ignored anywhere, and letter case does not matter. Any other literal, such as a wrong digit or length or an empty text, is a compile error. A literal is read by the compiler, so the text is not in the image |
+| `static FromString(const char *text)` | `constexpr`. For a text known only at run time. Takes 32 hex digits. Dashes are ignored anywhere, and letter case does not matter. Any other input, including `nullptr`, a 4-digit text or a wrong digit count, gives an empty UUID. A valid string gives `size` `16` |
 | `IsValid()` | `true` when `size` is `2` or `16` |
 | `operator==`, `operator!=` | Compare `size` and the bytes |
 
-Byte order: `bytes` holds the UUID in the order it is written. `Uuid::FromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")` gives `bytes[0]` = `0x6E`. The ESP32 port converts to the byte order NimBLE uses, so the application always works in the written order.
+Byte order: `bytes` holds the UUID in the order it is written. The literal `"6E400001-B5A3-F393-E0A9-E50E24DCCA9E"` gives `bytes[0]` = `0x6E`, and so does `Uuid::FromString()` on the same text. The ESP32 port converts to the byte order NimBLE uses, so the application always works in the written order.
 
 ### Address
 
@@ -161,7 +162,7 @@ public:
 Same as `Characteristic`, but the buffer of `Capacity` bytes is part of the object. The object must still outlive the radio, so keep it static or in a long-lived object.
 
 ```cpp
-static BleAdapter::CharacteristicStatic<4> level(BleAdapter::Uuid(0x2A6F), { .read = true, .notify = true });
+static ABle::CharacteristicStatic<4> level(ABle::Uuid(0x2A6F), { .read = true, .notify = true });
 ```
 
 ### Descriptor
@@ -196,7 +197,7 @@ The second constructor makes a constant descriptor, with the same rules as a con
 
 ```cpp
 static uint8 userDescription[16];
-static BleAdapter::Descriptor description(BleAdapter::Uuid(0x2901), { .read = true, .write = true }, userDescription, sizeof(userDescription));
+static ABle::Descriptor description(ABle::Uuid(0x2901), { .read = true, .write = true }, userDescription, sizeof(userDescription));
 
 level.AddDescriptor(description);
 ```
@@ -254,8 +255,8 @@ struct AdvertisingConfig {
     uint8 serviceUuidCount = 0;
     const uint8 *manufacturerData = nullptr;
     uint8 manufacturerDataSize = 0;
-    std::span<const uint8> advertisingData;
-    std::span<const uint8> scanResponseData;
+    std::span<const uint8> advertisingData = {};
+    std::span<const uint8> scanResponseData = {};
 };
 ```
 
@@ -277,9 +278,7 @@ The raw fields are for an application that builds its own advertising structures
 
 ```cpp
 const uint8 advertisement[] = { 0x02, 0x01, 0x06, 0x03, 0x03, 0x0F, 0x18 };
-BleAdapter::AdvertisingConfig config;
-config.advertisingData = advertisement;
-ble.StartAdvertising(config);
+ble.StartAdvertising({ .advertisingData = advertisement });
 ```
 
 ### ScanConfig
@@ -654,15 +653,15 @@ A peripheral with one service. The service has a readable and notifying characte
 class PeripheralTask : public ThreadStatic<4096> {
 public:
     void Execute() override {
-        static BleAdapter::Uuid serviceUuid = BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
+        static ABle::Uuid serviceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
 
         // Readable and notifying: the application sets the value, peers subscribe to it.
-        static BleAdapter::CharacteristicStatic<1> level(BleAdapter::Uuid(0x2A6F), { .read = true, .notify = true });
+        static ABle::CharacteristicStatic<1> level(ABle::Uuid(0x2A6F), { .read = true, .notify = true });
 
         // Writable: a peer writes into it. Read it with command.Get<uint8>().
-        static BleAdapter::CharacteristicStatic<1> command(BleAdapter::Uuid(0x2A70), { .write = true });
+        static ABle::CharacteristicStatic<1> command(ABle::Uuid(0x2A70), { .write = true });
 
-        static BleAdapter::Service service(serviceUuid);
+        static ABle::Service service(serviceUuid);
         service.AddCharacteristic(level);
         service.AddCharacteristic(command);
 
@@ -674,13 +673,10 @@ public:
             return;
         }
 
-        BleAdapter::AdvertisingConfig advertising = {
-            .connectable = true,
+        if (Bsp::ble.StartAdvertising({
             .serviceUuids = &serviceUuid,
-            .serviceUuidCount = 1,
-        };
-
-        if (Bsp::ble.StartAdvertising(advertising) != ResultStatus::ok) {
+            .serviceUuidCount = 1
+        }) != ResultStatus::ok) {
             return;
         }
 
@@ -695,7 +691,7 @@ public:
 };
 ```
 
-Create the task in the application's `Init()`, with the task object as a global, as in the Wi-Fi example: `RTOS::CreateThread(peripheralTask, ThreadPriority::normal, "ble");`. `SetParameters()` can block for up to 5 seconds while the host syncs, so it is called from the task, not from `Init()`.
+Create the task in the application's `Init()`, with the task object as a global, as in the Wi-Fi example: `Rtos::CreateThread(peripheralTask, ThreadPriority::normal, "ble");`. `SetParameters()` can block for up to 5 seconds while the host syncs, so it is called from the task, not from `Init()`.
 
 ### Central
 
@@ -709,14 +705,14 @@ Connect to a peer, find its Battery service (`0x180F`), read the level (`0x2A19`
 
 class BatteryClient {
 public:
-    static void Start(const BleAdapter::Address& peer);
-    static void OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandle connection);
-    static void OnLevel(BleAdapter::ConnectionHandle connection, std::span<const uint8> value, bool indication);
+    static void Start(const ABle::Address& peer);
+    static void OnEvent(ABle::Event event, ABle::ConnectionHandle connection);
+    static void OnLevel(ABle::ConnectionHandle connection, std::span<const uint8> value, bool indication);
 
 private:
-    static inline BleAdapter::ConnectionHandle link = BleAdapter::invalidConnection;
-    static inline BleAdapter::RemoteService service;
-    static inline BleAdapter::RemoteCharacteristic level;
+    static inline ABle::ConnectionHandle link = ABle::invalidConnection;
+    static inline ABle::RemoteService service;
+    static inline ABle::RemoteCharacteristic level;
     static inline uint8 levelBytes[1] = {};
 };
 ```
@@ -727,22 +723,20 @@ private:
 #include <cstdio>
 
 
-void BatteryClient::Start(const BleAdapter::Address& peer) {
+void BatteryClient::Start(const ABle::Address& peer) {
     // The radio must be started, see the Peripheral example.
-    BleAdapter::ConnectConfig config;
-    config.timeoutMs = 5000;
     Bsp::ble.onEvent = OnEvent;
-    Bsp::ble.Connect(peer, config);
+    Bsp::ble.Connect(peer, { .timeoutMs = 5000 });
 }
 
 
-void BatteryClient::OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandle connection) {
-    if (event != BleAdapter::Event::Connected) {
+void BatteryClient::OnEvent(ABle::Event event, ABle::ConnectionHandle connection) {
+    if (event != ABle::Event::Connected) {
         return;
     }
 
     link = connection;
-    Bsp::ble.DiscoverService(link, BleAdapter::Uuid(0x180F), std::span(&service, 1), [](ResultStatus status, uint16 count) {
+    Bsp::ble.DiscoverService(link, ABle::Uuid(0x180F), std::span(&service, 1), [](ResultStatus status, uint16 count) {
         if (status != ResultStatus::ok || count != 1) {
             return;
         }
@@ -768,7 +762,7 @@ void BatteryClient::OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandl
 }
 
 
-void BatteryClient::OnLevel(BleAdapter::ConnectionHandle /*connection*/, std::span<const uint8> value, bool /*indication*/) {
+void BatteryClient::OnLevel(ABle::ConnectionHandle /*connection*/, std::span<const uint8> value, bool /*indication*/) {
     printf("Battery %d%%\n", value[0]);
 }
 ```
@@ -793,15 +787,13 @@ public:
             return;
         }
 
-        BleAdapter::ScanConfig scan = { .active = true };
-
-        ResultStatus status = Bsp::ble.StartScan(scan, [](const BleAdapter::ScanResult& result) {
+        ResultStatus status = Bsp::ble.StartScan({ .active = true }, [](const ABle::ScanResult& result) {
             // Runs in the BLE host task: keep it short.
             const uint8 *name = nullptr;
             uint8 nameSize = 0;
 
-            if (!BleAdapter::FindAdvertisingField(result.data, result.dataSize, BleAdapter::fieldCompleteName, name, nameSize) &&
-                !BleAdapter::FindAdvertisingField(result.data, result.dataSize, BleAdapter::fieldShortName, name, nameSize)) {
+            if (!ABle::FindAdvertisingField(result.data, result.dataSize, ABle::fieldCompleteName, name, nameSize) &&
+                !ABle::FindAdvertisingField(result.data, result.dataSize, ABle::fieldShortName, name, nameSize)) {
                 return;
             }
 

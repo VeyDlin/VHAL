@@ -335,17 +335,12 @@ Join a network from a `ThreadStatic` task, then scan. `Connect()` blocks, so it 
 class WifiTask : public ThreadStatic<4096> {
 public:
     void Execute() override {
-        Bsp::wifi.SetParameters({
-            .powerSave = AWifi::PowerSave::Minimum,
-            .hostname = "sensor-1"
-        });
+        Bsp::wifi.SetParameters({ .hostname = "sensor-1" });
 
-        AWifi::StationConfig config = {
+        if (Bsp::wifi.Connect({
             .ssid = "HomeNet",
             .password = "correct-horse-battery"
-        };
-
-        if (Bsp::wifi.Connect(config) != ResultStatus::ok) {
+        }) != ResultStatus::ok) {
             // Check Bsp::wifi.GetLastDisconnectReason() and retry later
             return;
         }

@@ -18,6 +18,9 @@ public:
 #ifdef CONFIG_VHAL_DEMO_LED_STRIP
 	static class LedStripTask ledStrip;
 #endif
+#ifdef CONFIG_VHAL_DEMO_NETWORK_LOOP
+	static class NetworkLoopTask networkLoop;
+#endif
 
 
 private:

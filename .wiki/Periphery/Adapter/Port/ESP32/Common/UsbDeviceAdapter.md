@@ -116,7 +116,7 @@ int main() {
 	Bsp::Init();
 	SetUniqueSerialNumber();
 
-	ResultStatus status = device.Start(UsbDeviceAdapter::Parameters());
+	ResultStatus status = device.Start();
 	if (status != ResultStatus::ok) {
 		System::CriticalError("USB start failed");
 	}

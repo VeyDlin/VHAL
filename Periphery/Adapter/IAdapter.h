@@ -2,8 +2,25 @@
 #include <System/System.h>
 #include <Adapter/Utilities/IOption.h>
 #include <Utilities/Callback/Function.h>
+#include <concepts>
 #include <initializer_list>
 #include <cassert>
+#include <type_traits>
+
+
+// The width of a transferred value is its type. A literal such as 0x41 has type int, which is four bytes, so a width given as
+// a bare int is refused. Spell the width: uint8{0x41}, a variable of the type, 'A', or Write<int32>(value) for an int32.
+template <typename DataType>
+concept WidthIsSpelledOut = !std::same_as<DataType, int>;
+
+
+// An I2C register address is one byte or two. A literal such as 0x75 has type int, so it is refused: write uint8{0x75}.
+template <typename AddressType>
+concept AddressWidthIsSpelledOut = std::same_as<AddressType, uint8> || std::same_as<AddressType, uint16>;
+
+
+// The byte counts of the buses are 32-bit. A longer buffer or text is refused with outOfRange and nothing is sent: it is never cut.
+inline constexpr uint64 maxUint32Value = 0xFFFFFFFFU;
 
 
 class IAdapter {

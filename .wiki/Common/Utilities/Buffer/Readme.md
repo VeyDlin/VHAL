@@ -196,7 +196,7 @@ RingBuffer<uint8, CapacityFromSpan, Memory::External> ring{std::span<uint8>(memo
 // ring.MaxSize() is 100
 
 std::array<uint8, 200> larger = {};
-ring.Rebind(std::span<uint8>(larger)); // ok while the ring holds no elements and no marked reads
+ring.Rebind(larger); // ok while the ring holds no elements and no marked reads
 // ring.MaxSize() is 200
 ```
 
@@ -214,8 +214,8 @@ RingBuffer<uint8, 8> ring;
 const std::array<uint8, 2> later = {0xD0, 0xD1};
 const std::array<uint8, 3> earlier = {0xA0, 0xA1, 0xA2};
 
-ring.WriteAhead(3, std::span<const uint8>(later));   // returns 2: the places 3 and 4
-ring.WriteAhead(0, std::span<const uint8>(earlier)); // returns 3: the places 0 to 2
+ring.WriteAhead(3, later);                          // returns 2: the places 3 and 4
+ring.WriteAhead(0, earlier);                        // returns 3: the places 0 to 2
 ring.PublishAhead(5);                                 // returns 5: the ring holds A0 A1 A2 D0 D1
 ```
 
@@ -421,7 +421,7 @@ A queue of `Slots` packets. Each packet is at most `SlotBytes` bytes long, and e
 PacketQueue<64, 8> packets; // up to 8 packets of 64 bytes
 
 const uint8 command[] = {0x01, 0x02, 0x03};
-packets.Push(std::span<const uint8>(command), 0x00); // the flags byte of the packet
+packets.Push(command, 0x00); // the flags byte of the packet
 
 std::span<const uint8> packet;
 uint8 flags = 0;
@@ -451,8 +451,8 @@ PacketQueue<64, 8, Memory::Inside, RingAccess::locked> queue;
 
 const uint8 urgent[] = {0xEE};
 const uint8 normal[] = {0x11};
-queue.Push(std::span<const uint8>(urgent), 0x01);
-queue.Push(std::span<const uint8>(normal), 0x00);
+queue.Push(urgent, 0x01);
+queue.Push(normal, 0x00);
 
 uint16 dropped = queue.DropFlagged(0x01); // the urgent packet is dropped, the normal one stays
 ```
@@ -492,7 +492,7 @@ VariableRecordQueue<Sender, 256> queue; // 256 bytes of records
 
 const Sender sender{{192, 168, 1, 7}, 5353};
 const uint8 command[] = {0x01, 0x02, 0x03};
-queue.Push(sender, std::span<const uint8>(command));
+queue.Push(sender, command);
 
 Sender from;
 std::span<const uint8> data;

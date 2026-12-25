@@ -3,7 +3,7 @@
 
 AUart Bsp::consoleSerial = { USART1 };
 AIwdg Bsp::mcuWatchDog  = { IWDG, 32000 };
-AGpio Bsp::ledPin        = { GPIOC, 6, true }; // inversion logic = true (OpenDrain)
+AGpio Bsp::ledPin        = { GPIOC, 6, true }; // inversion logic = true; the open drain mode is set in InitIO()
 
 
 

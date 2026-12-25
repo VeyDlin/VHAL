@@ -64,8 +64,7 @@ ABoost Bsp::boost = { CMSDK_ANAC };
 
 ```cpp
 Bsp::boost.SetParameters({
-    .voltage = ABoost::VoltageSelect::V26,
-    .externalMode = false
+    .voltage = ABoost::VoltageSelect::V26
 });
 
 Bsp::boost.Enable();

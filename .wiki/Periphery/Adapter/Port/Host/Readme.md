@@ -50,9 +50,7 @@ A PC program that accepts one connection on a free port and echoes one line:
 
 int main() {
     SocketListenerAdapterHost<4> listener;
-    SocketListenerAdapter::Parameters parameters;
-    parameters.port = 8080;
-    if (listener.SetParameters(parameters) != ResultStatus::ok) {
+    if (listener.SetParameters({ .port = 8080 }) != ResultStatus::ok) {
         return 1;
     }
 

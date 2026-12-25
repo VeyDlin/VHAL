@@ -35,13 +35,13 @@ Platform-specific options defined via the `IOption`/`IOptionDouble` pattern:
 
 ```cpp
 struct Parameters {
-    ClockDivisionOption division;
+    ClockDivisionOption division = {};
     uint16 prescaler = 0;
     uint32 period = 1;
-    CounterOption mode;
+    CounterOption mode = {};
     uint16 repetitionCounter = 0;
-    OutputTriggerOption outputTrigger;
-    OutputTriggerOption2 outputTrigger2;
+    OutputTriggerOption outputTrigger = {};
+    OutputTriggerOption2 outputTrigger2 = {};
 };
 ```
 
@@ -63,9 +63,9 @@ struct OutputCompareParameters {
 ```cpp
 struct InputCaptureParameters {
     ChannelOption channel;
-    InputPrescalerOption prescaler;
-    InputRemappingOption remapping;
-    InputFilterOption filter;
+    InputPrescalerOption prescaler = {};
+    InputRemappingOption remapping = {};
+    InputFilterOption filter = {};
     InputPolarity polarity = InputPolarity::Rising;
     InputSelection selection = InputSelection::Direct;
 };
@@ -173,17 +173,16 @@ struct BreakAndDeadTimeParameters {
 
 ```cpp
 void ConfigureBreak(TimAdapterG4 &timer) {
-    TimAdapterG4::BreakAndDeadTimeParameters breakParameters;
-    breakParameters.deadTimeNs = 500;
-    breakParameters.breakEnable = true;
-    breakParameters.breakFilter = 4;
-    breakParameters.automaticOutput = true;
-    breakParameters.offStateIdle = true;
-    breakParameters.offStateRun = true;
-    breakParameters.lockLevel = TimAdapterG4::LockLevel::Level1;
-    breakParameters.mainOutput = true;
-
-    if(timer.ConfigBreakAndDeadTimeParameters(breakParameters) == ResultStatus::ok) {
+    if(timer.ConfigBreakAndDeadTimeParameters({
+        .deadTimeNs = 500,
+        .breakEnable = true,
+        .breakFilter = 4,
+        .automaticOutput = true,
+        .offStateIdle = true,
+        .offStateRun = true,
+        .lockLevel = TimAdapterG4::LockLevel::Level1,
+        .mainOutput = true
+    }) == ResultStatus::ok) {
         uint32 keptDeadTimeNs = timer.GetDeadTimeNs();
         (void)keptDeadTimeNs;
     }
@@ -254,7 +253,6 @@ void TIM1_CC_IRQHandler() {
 
 ```cpp
 Bsp::timer1.SetParameters({
-    .prescaler = 0,
     .period = 1000,
     .mode = ATim::Counter::Up
 });
@@ -264,8 +262,7 @@ Bsp::timer1.ConfigOutputCompareParameters({
         .channel = ATim::Channel::Ch1,
         .mode = ATim::OutputCompare::PWM1,
         .compare = 500, // 50% duty cycle
-        .channelSelect = ATim::ChannelSelect::Positive,
-        .positive = { .polarity = ATim::Polarity::High, .state = ATim::State::Enable }
+        .positive = { .state = ATim::State::Enable }
     }
 });
 

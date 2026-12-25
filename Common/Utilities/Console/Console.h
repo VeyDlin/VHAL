@@ -159,6 +159,12 @@ public:
     }
 
 
+    Console& operator<<(ResultStatus status) {
+        Write(status, consoleFormat);
+        return *this;
+    }
+
+
     Console& operator<<(const std::string_view& value) {
         Write(value);
         return *this;

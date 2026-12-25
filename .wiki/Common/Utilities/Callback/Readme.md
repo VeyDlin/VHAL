@@ -21,14 +21,21 @@ struct EventLog {
 
 EventLog log;
 Callback::Delegate<void(std::string_view, std::string_view, std::string_view)> onEvent;
-onEvent = Callback::Delegate<void(std::string_view, std::string_view, std::string_view)>::Bind<EventLog, &EventLog::OnEvent>(&log);
+onEvent = Callback::BindMember<&EventLog::OnEvent>(&log);
 ```
 
 Ways to make a Delegate:
 
 - `Bind<&FreeFunction>()` for a free function with the signature of the Delegate.
 - `Bind<T, &T::Method>(object)` for a member function, with a pointer to the object. A `const` member function takes a `const` object pointer.
+- `BindMember<&T::Method>(object)` for a member function, with the signature taken from the member, so it is not written twice. It gives the same Delegate as `Bind`.
 - `FromRaw(stub, context)` for a function that takes the context pointer as its first argument. The context is passed to the stub unchanged.
+
+```cpp
+auto onEvent = Callback::BindMember<&EventLog::OnEvent>(&log);
+```
+
+`BindMember` accepts `const` and `noexcept` members. An overloaded member name cannot be deduced: give the member's type with a cast, `BindMember<static_cast<void (EventLog::*)(std::string_view, std::string_view, std::string_view)>(&EventLog::OnEvent)>(&log)`.
 
 A Delegate has no captures. A callback that needs state takes an object as its context. A lambda with captures does not fit.
 
@@ -47,6 +54,7 @@ ResultStatus ReadBodyTo(std::span<uint8> buffer, uint32& size) {
 	size = 0;
 	return ReadBody([&buffer, &size](std::span<const uint8> piece) -> ResultStatus {
 		/* copy piece into buffer, count it in size */
+		return ResultStatus::ok;
 	});
 }
 ```
@@ -74,7 +82,7 @@ public:
 		if (onPress) {
 			return onPress();
 		}
-		return ResultStatus::Ok;
+		return ResultStatus::ok;
 	}
 };
 
@@ -82,7 +90,7 @@ Button button;
 int presses = 0;
 button.onPress = [&presses]() -> ResultStatus {
 	presses++;
-	return ResultStatus::Ok;
+	return ResultStatus::ok;
 };
 ```
 

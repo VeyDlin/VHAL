@@ -125,7 +125,7 @@ card.SetParameters({
 });
 
 uint8 block[512];
-card.Read(0, std::span<uint8>(block));
+card.Read(0, block);
 ```
 
 ## Tests

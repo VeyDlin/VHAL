@@ -117,8 +117,7 @@ pwm.SetParameters({
 
 pwm.AddChannel({
     .channel = ALedc::Channel::C0,
-    .pin = 18,
-    .duty = 0
+    .pin = 18
 });
 
 // Set brightness to 50%

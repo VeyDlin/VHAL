@@ -8,9 +8,9 @@
 
 ```cpp
 char buffer[32] = {};
-size_t length = FormatFixedPoint(std::span<char>(buffer), -0.0004, 6);   // "-0.000400"
-size_t none = FormatFixedPoint(std::span<char>(buffer), -0.0004, 3);     // "0.000": a rounded zero has no sign
-size_t refused = FormatFixedPoint(std::span<char>(buffer), 1e10, 9);     // 0: 1e10 * 10^9 reaches 9.0e18
+size_t length = FormatFixedPoint(buffer, -0.0004, 6);   // "-0.000400"
+size_t none = FormatFixedPoint(buffer, -0.0004, 3);     // "0.000": a rounded zero has no sign
+size_t refused = FormatFixedPoint(buffer, 1e10, 9);     // 0: 1e10 * 10^9 reaches 9.0e18
 ```
 
 ---
@@ -33,7 +33,7 @@ The function is `constexpr`. It needs no libm call: the rounding is written out 
 ```cpp
 constexpr bool FixedIs() {
     char buffer[16] = {};
-    size_t length = FormatFixedPoint(std::span<char>(buffer), 2.5, 0);
+    size_t length = FormatFixedPoint(buffer, 2.5, 0);
     return std::string_view(buffer, length) == "3";
 }
 static_assert(FixedIs());

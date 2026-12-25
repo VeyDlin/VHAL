@@ -80,7 +80,7 @@ written order. The builder allocates nothing: it writes into the buffer the call
 `IBeacon::Build()` and the `EddystoneFrame::Build...()` functions clear the builder and write the whole frame, flags included:
 
 ```cpp
-const BleAdapter::Uuid proximity = BleAdapter::Uuid::FromString("E2C56DB5-DFFB-48D2-B060-D0F5A71096E0");
+const BleAdapter::Uuid proximity = "E2C56DB5-DFFB-48D2-B060-D0F5A71096E0";
 IBeacon::Build(advertising, proximity, 1, 2, -59);
 ```
 
