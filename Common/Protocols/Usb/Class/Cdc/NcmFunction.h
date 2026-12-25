@@ -168,6 +168,9 @@ private:
 	uint32 sessionEpoch = 0;
 	uint32 inputSize = InNtbSize;
 	uint16 inputDatagrams = 0;
+	// The bulk packet size at the speed the device enumerated at (USB 2.0 section 5.8.3): 512 bytes at high speed, 64 at full speed. It is set when
+	// the data endpoints open, which take it, and a block that is a whole number of these packets is followed by a zero-length packet.
+	uint16 packetSize = UsbCdcNcmBuilder::BulkPacketSize;
 	uint32 packetFilter = 0;
 	// The notification endpoint. One notification is in flight at a time, in notifyBuffer. hostUp is the link state the host last took, from
 	// its last completed connection notification. notifyUp is the state of the connection in flight, valid while one is. The speed change
@@ -807,10 +810,11 @@ private:
 			CloseDataPath(context);
 		}
 
+		packetSize = context.Speed() == UsbSpeed::High ? UsbCdcNcmBuilder::HighSpeedBulkPacketSize : UsbCdcNcmBuilder::BulkPacketSize;
 		UsbDeviceAdapter::EndpointConfig inConfig;
 		inConfig.address = inAddress;
 		inConfig.type = UsbEndpointType::Bulk;
-		inConfig.maxPacketSize = SessionPacketSize(context);
+		inConfig.maxPacketSize = packetSize;
 		inConfig.doubleBuffer = false;
 		ResultStatus status = context.OpenEndpoint(inConfig);
 		if (status != ResultStatus::ok) {
@@ -820,7 +824,7 @@ private:
 		UsbDeviceAdapter::EndpointConfig outConfig;
 		outConfig.address = outAddress;
 		outConfig.type = UsbEndpointType::Bulk;
-		outConfig.maxPacketSize = SessionPacketSize(context);
+		outConfig.maxPacketSize = packetSize;
 		outConfig.doubleBuffer = false;
 		status = context.OpenEndpoint(outConfig);
 		if (status != ResultStatus::ok) {
@@ -921,19 +925,6 @@ private:
 	}
 
 
-	// The bulk packet size of the speed the device enumerated at (USB 2.0 section 5.8.3): 512 bytes at high speed, 64 at full speed. The two
-	// data endpoints are opened with it, and a block that is a whole number of them is followed by a zero-length packet.
-	static uint16 SessionPacketSize(UsbDeviceContext& context) {
-		return context.Speed() == UsbSpeed::High ? UsbCdcNcmBuilder::HighSpeedBulkPacketSize : UsbCdcNcmBuilder::BulkPacketSize;
-	}
-
-
-	// The line rate CONNECTION_SPEED_CHANGE reports, at the speed the device enumerated at.
-	static uint32 SessionBitRate(UsbDeviceContext& context) {
-		return context.Speed() == UsbSpeed::High ? HighSpeedLinkBitRate : LinkBitRate;
-	}
-
-
 	// Interrupt context, or inside a section. True when a block of the given size and frame count fits the host's current input size and
 	// datagram limit. The limits are read by the interrupt too, so the caller checks them inside a section.
 	bool BlockFits(uint32 length, uint32 frames) const {
@@ -960,7 +951,7 @@ private:
 		}
 
 		if (speedPending) {
-			const uint32 bitRate = SessionBitRate(context);
+			const uint32 bitRate = packetSize == UsbCdcNcmBuilder::HighSpeedBulkPacketSize ? HighSpeedLinkBitRate : LinkBitRate;
 			notifyBuffer = MakeUsbCdcConnectionSpeedChangeNotification(CommunicationInterface(), bitRate, bitRate);
 			speedPending = false;
 			notifyInFlight = true;
@@ -1017,7 +1008,7 @@ private:
 			return false;
 		}
 
-		bool zeroLength = (inNtbLength & (SessionPacketSize(context) - 1U)) == 0 && inNtbLength < inputSize;
+		bool zeroLength = (inNtbLength & (packetSize - 1U)) == 0 && inNtbLength < inputSize;
 		inFlight = true;
 		inReady = false;
 		std::span<const uint8> block = std::span<const uint8>(inBuffer).first(inNtbLength);
