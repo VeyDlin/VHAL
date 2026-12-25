@@ -62,7 +62,7 @@ if(DEFINED VHAL_LINKER_SCRIPT)
         set(VHAL_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/${VHAL_LINKER_SCRIPT})
     endif()
     set(CMAKE_EXE_LINKER_FLAGS
-        "${VHAL_CPU_FLAGS} -T${VHAL_LINKER_SCRIPT} -Wl,--gc-sections -specs=nano.specs -specs=nosys.specs -Wl,-Map=${PROJECT_NAME}.map -Wl,--print-memory-usage"
+        "${VHAL_CPU_FLAGS} -T${VHAL_LINKER_SCRIPT} -Wl,--gc-sections -specs=nano.specs -specs=nosys.specs -Wl,--print-memory-usage"
         CACHE String "" FORCE
     )
 endif()
@@ -284,5 +284,7 @@ function(vhal_target TARGET_NAME)
     target_compile_definitions(${TARGET_NAME} PRIVATE
         $<$<CONFIG:Debug>:DEBUG>
     )
+    # The map file is named after the target, so the targets of one project do not overwrite each other's map.
+    target_link_options(${TARGET_NAME} PRIVATE -Wl,-Map=${TARGET_NAME}.map)
     vhal_post_build(${TARGET_NAME})
 endfunction()
