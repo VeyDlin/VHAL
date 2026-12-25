@@ -5,6 +5,8 @@
 #include <DemoRingStore/DemoRingStore.h>
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 #include <DemoRingStoreDownload/DemoRingStoreDownload.h>
+#elif defined(VHAL_USB_NETWORK)
+#include <UsbNetwork/DemoUsbNetwork.h>
 #elif defined(VHAL_TIMING_TEST)
 #include <DemoTimingTest/DemoTimingTest.h>
 #elif defined(VHAL_ANALOG_TEST)
@@ -34,6 +36,14 @@ void Application::Init() {
 #elif defined(VHAL_RING_STORE_DOWNLOAD)
 	// The ring store download runs until the board is reset.
 	DemoRingStoreDownload::Run();
+#elif defined(VHAL_USB_NETWORK)
+	// The USB adapter is started before the demo, as the download does. The network runs until the board is reset. An adapter that does
+	// not start stops the board here, as a clock that does not start does.
+	if (Bsp::InitUsb() != ResultStatus::ok) {
+		while (true) {}
+	}
+
+	DemoUsbNetwork::Run();
 #elif defined(VHAL_TIMING_TEST)
 	// The timing self-test runs once. With VHAL_TIMING_TEST_WDT it ends in a watchdog reset.
 	DemoTimingTest::Run();

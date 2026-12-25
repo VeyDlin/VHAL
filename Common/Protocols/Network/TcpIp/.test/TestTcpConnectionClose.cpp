@@ -836,7 +836,89 @@ void GiveUpOfReleasedConnectionWhileProbingCarriesSndNxt() {
 }
 
 
+// The first soft error is the one that a connection gives up with: the time-out reports it instead of the later one (TcpConnection::SoftError,
+// TimeoutFailure). Our data is unacknowledged from time 0, so the give-up time of 100 s passes at 100000 ms.
+void SoftErrorKeepsTheFirstOne() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK_EQ(harness.Write("abc").Value(), 3U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	harness.connection.SoftError(ResultStatus::networkIsUnreachable);
+	harness.connection.SoftError(ResultStatus::connectionRefused);
+
+	harness.now = 100000U;
+	static_cast<void>(harness.Take());
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::networkIsUnreachable);
+}
+
+
+// The release of a connection that a reset has closed sends nothing. The unread bytes stay readable, and the RST that the peer sent was the
+// last segment (TcpConnection::Release, RFC 1122 section 4.2.2.13 for the RST that a release with unread bytes gives).
+void ReleaseOfAResetConnectionSendsNothing() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1001U, "xy"), reset));
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagReset, 5003U, 0U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+	VHAL_CHECK(harness.connection.Status().error == ResultStatus::connectionReset);
+
+	harness.connection.Release(harness.now);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(harness.Read(8) == "xy");
+}
+
+
+// A released socket in TIME-WAIT keeps the time of the FIN that it took: the peer's repeated FIN gets its ACK, and it does not start the two
+// MSL again (TcpConnection::ArriveSynchronized, the TIME-WAIT paragraph of RFC 9293 section 3.10.7.4 with our rule for a released socket).
+void RepeatedFinOfAReleasedSocketDoesNotRestartTimeWait() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	harness.connection.Release(harness.now);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 1002U), reset));
+
+	harness.now = 10000U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::timeWait);
+	harness.Take();
+
+	harness.now = 20000U;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsFinAck, 5001U, 1002U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	// Two MSL (60 s) from the taken FIN at 10 s, which is 70 s.
+	harness.now = 70000U;
+	harness.connection.RunTimers(harness.now);
+	VHAL_CHECK(harness.connection.State() == TcpState::closed);
+}
+
+
+// The status of a connection that has asked for its FIN has no room to write: Send refuses, and so does a writer that waits (Status).
+void WritableIsZeroAfterTheFin() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer, 1000U, 5000U);
+
+	VHAL_CHECK(harness.connection.Status().writable > 0U);
+	VHAL_CHECK(harness.connection.ShutdownSend() == ResultStatus::ok);
+	VHAL_CHECK_EQ(harness.connection.Status().writable, 0U);
+}
+
+
 int main() {
+	SoftErrorKeepsTheFirstOne();
+	ReleaseOfAResetConnectionSendsNothing();
+	RepeatedFinOfAReleasedSocketDoesNotRestartTimeWait();
+	WritableIsZeroAfterTheFin();
 	AbortAfterRefusedRetransmissionCarriesTheHighestSent();
 	TextForReleasedSocketAfterRefusedRetransmissionCarriesTheHighestSent();
 	ReleaseWithUnreadBytesAfterRefusedRetransmissionCarriesTheHighestSent();

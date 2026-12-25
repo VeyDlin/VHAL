@@ -10,6 +10,16 @@ endif()
 if(CONFIG_VHAL_DEMO_LED_STRIP)
     list(APPEND demoSources "../Application/DemoLedStrip/DemoLedStrip.cpp")
 endif()
+if(CONFIG_VHAL_DEMO_NETWORK_LOOP)
+    list(APPEND demoSources
+        "../Application/DemoNetworkLoop/DemoNetworkLoop.cpp"
+        "../../Shared/NetworkLoop/NetworkLoop.cpp"
+        "../../Shared/NetworkLoop/NetworkLoopClose.cpp"
+        "../../Shared/NetworkLoop/NetworkLoopGate.cpp"
+        "../../Shared/NetworkLoop/NetworkLoopHttp.cpp"
+        "../../Shared/NetworkLoop/NetworkLoopJobs.cpp"
+        "../../Shared/NetworkLoop/NetworkLoopTransfer.cpp")
+endif()
 
 idf_component_register(
     SRCS
@@ -20,7 +30,7 @@ idf_component_register(
         "${VHAL_DIR}/Periphery/Adapter/Port/ESP32/System.cpp"
         ${demoSources}
     INCLUDE_DIRS
-        "../Bsp" "../Application"
+        "../Bsp" "../Application" "../Application/DemoNetworkLoop" "../../Shared/NetworkLoop"
         "${VHAL_DIR}/Periphery" "${VHAL_DIR}/Common"
     # The Wi-Fi access point and the lwIP sockets of the WebSocket server demo (see the wiki of WiFiAdapter and SocketAdapter). The partition
     # table and the SPI flash of the partition store demo, which the class PartitionFlashESP includes directly.

@@ -1,4 +1,5 @@
 #pragma once
+#include <Board.h>
 #include <OS/Thread.h>
 #include <Protocols/Network/TcpIp/DhcpServer.h>
 #include <Protocols/Network/TcpIp/Interface.h>
@@ -18,32 +19,32 @@
 // 192.168.7.100 on. The lease has no router and no DNS server, so the PC keeps the default route and the DNS of its own network: the
 // device is a second network on the PC, not a gateway for it.
 namespace DemoUsbNetwork {
-	// The clock of the stack in milliseconds, and the random words of its TCP module (Entropy.h).
+	// The clock of the stack in milliseconds, and the random words of its TCP module.
 	uint32 StackNowMs();
 	uint32 StackRandomWord();
 
 
-	// UDP for the DHCP server, TCP with 5 connections of 2048-byte rings each way (20 KB of the F411's RAM), 4 TCP listeners (the HTTP
-	// server and the three stream services) and the statistics of the stack for the status page.
+	// UDP for the DHCP server, TCP with the board's connections and rings each way, 4 TCP listeners (the HTTP server and the three stream
+	// services) and the statistics of the stack for the status page.
 	inline constexpr auto BuildStack() {
 		return TcpIp::InterfaceBuilder()
 			.Clock<&StackNowMs>()
 			.Random<&StackRandomWord>()
 			.Udp(1U)
 			.DhcpServer()
-			.Tcp(5U, 2048U, 2048U)
+			.Tcp(Board::TcpConnections, Board::TcpRingBytes, Board::TcpRingBytes)
 			.TcpListeners(4U)
 			.Statistics();
 	}
 
 
 	using Stack = TcpIp::Interface<&BuildStack>;
-	// The runner's thread has 512 words of stack, as the plan of the demo says; it is measured on the board.
-	using Runner = RtosRunner<Stack, 512U>;
+	// The runner's thread has the board's stack depth, in words; it is measured on the board.
+	using Runner = RtosRunner<Stack, Board::RunnerStackWords>;
 	using WebListener = SocketListenerPort<Runner, 2U>;
 	using StreamListener = SocketListenerPort<Runner, 1U>;
 	using DhcpServerType = TcpIp::DhcpServer<Stack, 4U>;
-	using NetworkNcm = NcmFunction<2048, 2048, 4, 4>;
+	using NetworkNcm = NcmFunction<Board::NcmInNtbBytes, Board::NcmOutNtbBytes, Board::NcmTxFrames, Board::NcmRxFrames>;
 
 
 	// A thread of the demo and its name, for the status page, which reads its unused stack.

@@ -74,7 +74,7 @@ void TestEmptyUuidListWritesNothing() {
 void TestUuid128IsReversed() {
 	std::array<uint8, 31> storage = {};
 	AdvertisingDataBuilder builder(storage);
-	const std::array<BleAdapter::Uuid, 1> uuids = { BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E") };
+	const std::array<BleAdapter::Uuid, 1> uuids = { "6E400001-B5A3-F393-E0A9-E50E24DCCA9E" };
 	const std::array<uint8, 18> expected = {
 		0x11, 0x07,
 		0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0,

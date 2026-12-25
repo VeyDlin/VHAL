@@ -23,7 +23,7 @@ namespace {
 void TestIBeaconFrame() {
 	std::array<uint8, 31> storage = {};
 	AdvertisingDataBuilder builder(storage);
-	const BleAdapter::Uuid uuid = BleAdapter::Uuid::FromString("E2C56DB5-DFFB-48D2-B060-D0F5A71096E0");
+	const BleAdapter::Uuid uuid = "E2C56DB5-DFFB-48D2-B060-D0F5A71096E0";
 	const std::array<uint8, 30> expected = {
 		0x02, 0x01, 0x06,
 		0x1A, 0xFF, 0x4C, 0x00, 0x02, 0x15,

@@ -1,6 +1,5 @@
-#include <DemoUsbNetwork/Network/WebService.h>
-#include <DemoUsbNetwork/DemoUsbNetwork.h>
-#include <DemoUsbNetwork/Network/Entropy.h>
+#include <UsbNetwork/Network/WebService.h>
+#include <Board.h>
 #include <OS/Rtos.h>
 #include <System/System.h>
 #include <Utilities/Result/Result.h>
@@ -9,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 
@@ -30,16 +30,17 @@ namespace {
 	constexpr uint32 ActivityWaitMs = 100U;
 
 
-	const char IndexText[] =
-		"<!DOCTYPE html>\n"
+	// The index page is written in parts: the chip and the note on the random words come from the board, the rest is text.
+	constexpr std::string_view IndexHead = "<!DOCTYPE html>\n"
 		"<html><head><meta charset=\"utf-8\"><title>NCM TCP/IP demo</title></head>\n"
 		"<body><h1>NCM TCP/IP demo</h1>\n"
-		"<p>A TCP/IP stack in a thread of an STM32F411, over USB CDC-NCM.</p>\n"
+		"<p>A TCP/IP stack in a thread of the chip ";
+	constexpr std::string_view IndexMiddle = ", over USB CDC-NCM.</p>\n"
 		"<ul><li><a href=\"/status\">/status</a>: uptime, unused stacks, counters (JSON)</li>\n"
 		"<li><a href=\"/bytes?count=65536\">/bytes?count=N</a>: N bytes of a pattern, up to 1048576</li>\n"
 		"<li>Echo on port 7, discard on port 9, characters on port 19 (RFC 862, 863, 864)</li></ul>\n"
-		"<p>The random words come from ADC noise, the unique ID and the cycle counter. They are weaker than a hardware generator.</p>\n"
-		"</body></html>\n";
+		"<p>";
+	constexpr std::string_view IndexTail = "</p>\n</body></html>\n";
 
 
 	std::span<const uint8> AsBytes(std::string_view text) {
@@ -47,8 +48,13 @@ namespace {
 	}
 
 
-	// Sends a complete response with a body of known size.
-	ResultStatus SendFixed(HttpExchange& exchange, std::string_view contentType, std::span<const uint8> body) {
+	// Sends a complete response with a body of known size, given as parts that are written one after another.
+	ResultStatus SendParts(HttpExchange& exchange, std::string_view contentType, std::initializer_list<std::string_view> parts) {
+		std::size_t total = 0U;
+		for (std::string_view part : parts) {
+			total += part.size();
+		}
+
 		ResultStatus status = exchange.Begin(200U);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -59,14 +65,16 @@ namespace {
 			return status;
 		}
 
-		status = exchange.StartBody(body.size());
+		status = exchange.StartBody(total);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = exchange.WriteBody(body);
-		if (status != ResultStatus::ok) {
-			return status;
+		for (std::string_view part : parts) {
+			status = exchange.WriteBody(AsBytes(part));
+			if (status != ResultStatus::ok) {
+				return status;
+			}
 		}
 
 		return exchange.FinishBody();
@@ -114,7 +122,7 @@ namespace {
 
 
 void IndexPage(HttpExchange& exchange) {
-	static_cast<void>(SendFixed(exchange, "text/html; charset=utf-8", AsBytes(std::string_view(IndexText, sizeof(IndexText) - 1U))));
+	static_cast<void>(SendParts(exchange, "text/html; charset=utf-8", { IndexHead, Board::ChipName, IndexMiddle, Board::RandomSourceNote, IndexTail }));
 }
 
 
@@ -130,8 +138,10 @@ void StatusPage(HttpExchange& exchange) {
 
 	Append(text, length, "{\"uptimeMs\":");
 	AppendNumber(text, length, System::GetMs());
-	Append(text, length, ",\"entropySamples\":");
-	AppendCount(text, length, Entropy::GoodSamples());
+	Append(text, length, ",\"chip\":\"");
+	Append(text, length, Board::ChipName);
+	Append(text, length, "\",\"entropySamples\":");
+	AppendCount(text, length, Board::RandomSamples());
 
 	Append(text, length, ",\"threads\":[{\"name\":\"tcpip\",\"unusedStackBytes\":");
 	AppendCount(text, length, GetRunner().GetUnusedStackBytes());
@@ -177,7 +187,7 @@ void StatusPage(HttpExchange& exchange) {
 	AppendNumber(text, length, stackCounts.pendingPacketsDropped);
 	Append(text, length, "}}\n");
 
-	static_cast<void>(SendFixed(exchange, "application/json", std::span<const uint8>(reinterpret_cast<const uint8*>(text.data()), length)));
+	static_cast<void>(SendParts(exchange, "application/json", { std::string_view(text.data(), length) }));
 }
 
 

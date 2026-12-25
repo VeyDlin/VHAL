@@ -19,3 +19,12 @@ vhal_test(TestI2cAdapter.cpp
   OPTIONS -O2 -pthread
   LIBS pthread
   THREADS)
+
+# The text of a BLE UUID is a literal, checked while it compiles: each snippet is a wrong text.
+vhal_fail(BuilderErrors INCLUDES
+  shim
+  "${VHAL_ROOT}/Periphery"
+  "${VHAL_ROOT}/Common")
+
+# The literal forms of a UUID leave no text in the object: only the bytes of the value remain.
+vhal_check(check/UuidLiteralObject.cmake)

@@ -331,7 +331,41 @@ void SimultaneousOpenThenCloseReachesTimeWait() {
 }
 
 
+// LowerSegmentSize is for an established connection (RFC 1191 section 6.4): before the handshake it changes nothing. The SYN is not sent again,
+// and the connection stays in SYN-SENT.
+void LowerSegmentSizeBeforeTheHandshakeChangesNothing() {
+	TcpConnectionTest::Harness harness;
+	harness.Open(1000U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	harness.connection.LowerSegmentSize(200U);
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+	VHAL_CHECK(harness.connection.State() == TcpState::synSent);
+}
+
+
+// The window of the SYN is the first send window and it sets MAX.SND.WND (RFC 9293 section 3.10.7.2 and 3.10.7.4). Our SND.UNA is 100001 after
+// the handshake. MAX.SND.WND is 8000 (the SYN's window), so an ACK of 98001 is acceptable (RFC 5961 section 5) and gets no answer. With only
+// the window of the handshake ACK (1000) it would not be acceptable, and the connection would answer it.
+void PassiveOpenCountsTheWindowOfTheSynForTheAckRange() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	TcpSegment reset;
+	harness.OpenPassive(peer.Segment(TcpSegment::flagSyn, 5000U, 0U, "", 8000U), 100000U);
+	VHAL_CHECK_EQ(harness.Take().size(), 1U);
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 100001U, "", 1000U), reset));
+	VHAL_CHECK(harness.connection.State() == TcpState::established);
+	static_cast<void>(harness.Take());
+
+	VHAL_CHECK(!harness.Deliver(peer.Segment(TcpSegment::flagAcknowledge, 5001U, 98001U, "", 1000U), reset));
+	VHAL_CHECK_EQ(harness.Take().size(), 0U);
+}
+
+
 int main() {
+	LowerSegmentSizeBeforeTheHandshakeChangesNothing();
+	PassiveOpenCountsTheWindowOfTheSynForTheAckRange();
 	AckEqualToIssGetsReset();
 	SimultaneousOpenThenCloseReachesTimeWait();
 	ResetInSynReceivedAfterAnActiveOpenIsRefused();

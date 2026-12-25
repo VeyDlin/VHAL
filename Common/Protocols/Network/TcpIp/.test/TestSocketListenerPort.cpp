@@ -604,7 +604,105 @@ void TestClientCloseGivesConnectionClosedOnServer() {
 }
 
 
+// A pooled slot that a listener hands out after the listener was deinitialized and set up again is initialized, as an accepted port is
+// (SocketPort::Adopt): the connection it takes can be read and written.
+void TestAcceptedPortAfterListenerRestartIsUsable() {
+	WithPair([](ServerStack& server, ClientStack& client, ServerRunner& serverRunner, ClientRunner& clientRunner) {
+		static_cast<void>(server);
+		static_cast<void>(client);
+		Listener listener(serverRunner);
+		VHAL_CHECK_EQ(listener.SetParameters(ListenParameters(firstPort, 2U)), ResultStatus::ok);
+		listener.SetAcceptTimeout(1000U);
+		ClientPort first(clientRunner);
+		VHAL_CHECK_EQ(ConnectClient(first, firstPort), ResultStatus::ok);
+		SocketAdapter *accepted = AcceptWaiting(listener);
+		VHAL_CHECK(accepted != nullptr);
+		if (accepted == nullptr) {
+			return;
+		}
+		VHAL_CHECK_EQ(listener.Deinitialization(), ResultStatus::ok);
+		VHAL_CHECK_EQ(listener.SetParameters(ListenParameters(firstPort, 2U)), ResultStatus::ok);
+
+		ClientPort second(clientRunner);
+		VHAL_CHECK_EQ(ConnectClient(second, firstPort), ResultStatus::ok);
+		SocketAdapter *again = AcceptWaiting(listener);
+		VHAL_CHECK(again != nullptr);
+		if (again == nullptr) {
+			return;
+		}
+		VHAL_CHECK_EQ(second.WriteString("ping"), ResultStatus::ok);
+		ExpectText(*again, "ping");
+		VHAL_CHECK_EQ(again->Close(), ResultStatus::ok);
+		VHAL_CHECK_EQ(second.Close(), ResultStatus::ok);
+		static_cast<void>(listener.Deinitialization());
+	});
+}
+
+
+// A listener that the stack cannot give a place to is refused with busy, which the port passes on (SocketListenerPort::OpenFailure). The
+// server stack has two listeners.
+void TestListenerRefusedForLackOfAStackListenerIsBusy() {
+	WithPair([](ServerStack& server, ClientStack& client, ServerRunner& serverRunner, ClientRunner& clientRunner) {
+		static_cast<void>(server);
+		static_cast<void>(client);
+		static_cast<void>(clientRunner);
+		Listener first(serverRunner);
+		Listener second(serverRunner);
+		Listener third(serverRunner);
+		VHAL_CHECK_EQ(first.SetParameters(ListenParameters(firstPort, 2U)), ResultStatus::ok);
+		VHAL_CHECK_EQ(second.SetParameters(ListenParameters(secondPort, 2U)), ResultStatus::ok);
+		VHAL_CHECK_EQ(third.SetParameters(ListenParameters(thirdPort, 2U)), ResultStatus::busy);
+	});
+}
+
+
+// Accept after the listener is closed gives noConnection, even when every pooled slot holds an accepted connection (SocketListenerPort::Accept):
+// the closed listener is refused before the slots are looked at.
+void TestAcceptAfterCloseIsNoConnectionWithAFullPool() {
+	WithPair([](ServerStack& server, ClientStack& client, ServerRunner& serverRunner, ClientRunner& clientRunner) {
+		static_cast<void>(server);
+		static_cast<void>(client);
+		Listener listener(serverRunner);
+		VHAL_CHECK_EQ(listener.SetParameters(ListenParameters(firstPort, 2U)), ResultStatus::ok);
+		listener.SetAcceptTimeout(1000U);
+		ClientPort one(clientRunner);
+		VHAL_CHECK_EQ(ConnectClient(one, firstPort), ResultStatus::ok);
+		VHAL_CHECK(AcceptWaiting(listener) != nullptr);
+		ClientPort two(clientRunner);
+		VHAL_CHECK_EQ(ConnectClient(two, firstPort), ResultStatus::ok);
+		VHAL_CHECK(AcceptWaiting(listener) != nullptr);
+
+		VHAL_CHECK_EQ(listener.Close(), ResultStatus::ok);
+		VHAL_CHECK_EQ(StatusOfAccept(listener), ResultStatus::noConnection);
+	});
+}
+
+
+// A listener whose set-up failed after the stack opened its listener still frees the port when it is destroyed (SocketListenerPort destructor):
+// the next listener takes the same port.
+void TestDestroyedListenerFreesItsPortAfterAFailedSetUp() {
+	WithPair([](ServerStack& server, ClientStack& client, ServerRunner& serverRunner, ClientRunner& clientRunner) {
+		static_cast<void>(server);
+		static_cast<void>(client);
+		static_cast<void>(clientRunner);
+		{
+			Listener failing(serverRunner);
+			failing.afterPeripheryInitialization = []() -> ResultStatus {
+				return ResultStatus::notSupported;
+			};
+			VHAL_CHECK(failing.SetParameters(ListenParameters(firstPort, 2U)) != ResultStatus::ok);
+		}
+		Listener later(serverRunner);
+		VHAL_CHECK_EQ(later.SetParameters(ListenParameters(firstPort, 2U)), ResultStatus::ok);
+	});
+}
+
+
 int main() {
+	TestAcceptedPortAfterListenerRestartIsUsable();
+	TestListenerRefusedForLackOfAStackListenerIsBusy();
+	TestAcceptAfterCloseIsNoConnectionWithAFullPool();
+	TestDestroyedListenerFreesItsPortAfterAFailedSetUp();
 	TestAcceptWithNothingPendingTimesOut();
 	TestListenerReportsItsPort();
 	TestConnectAcceptReadWriteAndClose();

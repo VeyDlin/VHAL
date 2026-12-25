@@ -287,7 +287,33 @@ static void RefusedAbortResetIsNotCounted() {
 }
 
 
+// A connection that a peer's RST has failed is counted once, also when a later segment of the peer arrives for it while the handle is still held:
+// the arrival finds the connection closed, and the failure is not new (CountTcpFailure in HandleTcp).
+static void ArrivalAtAFailedConnectionCountsNothing() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceStatistics host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, Endpoint{ addressB, peerPort }, macB, 20480U, 65535U, 0U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+
+	VHAL_CHECK(Deliver(link, PeerFrame(Endpoint{ addressB, peerPort }, macB, macA, addressA, localPort, 20481U, 0U, tcpRst, 0U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetTcpStatistics().connectionsFailed, 1U);
+
+	VHAL_CHECK(Deliver(link, PeerFrame(Endpoint{ addressB, peerPort }, macB, macA, addressA, localPort, 20481U, localSequence + 1U, tcpAck, 4096U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.GetTcpStatistics().connectionsFailed, 1U);
+	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().error == ResultStatus::connectionReset);
+}
+
+
 int main() {
+	ArrivalAtAFailedConnectionCountsNothing();
 	ResetAnswerIsCountedAsSegment();
 	AbortResetIsCountedAsSegment();
 	OutputResetIsCountedAsSegment();

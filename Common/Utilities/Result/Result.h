@@ -177,3 +177,53 @@ private:
         }
     }
 };
+
+
+namespace Detail {
+
+
+// Calls a step with the context: a member function pointer through the object, anything else as a call with the context as argument.
+template<typename Step, typename Context>
+[[gnu::always_inline]] inline ResultStatus CallStep(Step step, Context& context) {
+    if constexpr (std::is_member_function_pointer_v<Step>) {
+        return (context.*step)();
+    } else {
+        return step(context);
+    }
+}
+
+
+template<typename Step>
+[[gnu::always_inline]] inline ResultStatus CallStep(Step step) {
+    return step();
+}
+
+
+}
+
+
+// Runs the steps in order and returns the first status that is not ok. The steps after a failing one do not run. A step is a
+// member function pointer, a free function or a lambda that takes the context, or, in the form without a context, a callable
+// without arguments. Every step must return ResultStatus. A sequence with a context has at least one step; one without a
+// context and without steps gives ok. The machine code is the same as a chain of "if (status != ResultStatus::ok) { return
+// status; }". Example: RunSteps(*this, &Driver::Reset, &Driver::Configure).
+template<typename Context, typename... Steps>
+    requires(sizeof...(Steps) > 0 && (std::is_invocable_v<Steps, Context&> && ...))
+ResultStatus RunSteps(Context& context, Steps... steps) {
+    static_assert((std::is_same_v<std::invoke_result_t<Steps, Context&>, ResultStatus> && ...),
+        "RunSteps: every step must return ResultStatus");
+    ResultStatus status = ResultStatus::ok;
+    static_cast<void>((... && ((status = Detail::CallStep(steps, context)) == ResultStatus::ok)));
+    return status;
+}
+
+
+template<typename... Steps>
+    requires(std::is_invocable_v<Steps> && ...)
+ResultStatus RunSteps(Steps... steps) {
+    static_assert((std::is_same_v<std::invoke_result_t<Steps>, ResultStatus> && ...),
+        "RunSteps: every step must return ResultStatus");
+    ResultStatus status = ResultStatus::ok;
+    static_cast<void>((... && ((status = Detail::CallStep(steps)) == ResultStatus::ok)));
+    return status;
+}
