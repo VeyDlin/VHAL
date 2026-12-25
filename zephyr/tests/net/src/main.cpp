@@ -36,21 +36,19 @@
 // has a thread of its own. The tests run sockets, a listener and an HTTP server in threads of their own.
 //
 // Simulated time. The kernel's clock is the time of this suite. It moves only when no thread is ready to run, so a thread that computes holds it
-// still, and a sleep returns at its exact millisecond. The first test measures both: a sleep of 1000 ms costs the host far less than a second, and
-// a sleep of 10 ms beside a job that computes for 200 ms of host time still lasts exactly 10 ms of simulated time. The times in the tests are
-// simulated milliseconds, and the assertions compare them with exact values.
+// still. The first test measures this: a sleep of 1000 ms costs the host about 20 ms and lasts 1001 ms of simulated time, and a sleep of 10 ms
+// beside a job that computes for 200 ms of host time lasts 11 ms of simulated time. The times in the tests are simulated milliseconds. Most
+// assertions compare them with the value measured on this port; the 200 ms time-out is checked against a bound of 200 to 202 ms.
 //
 // Waits and sleeps on this port. Zephyr's relative time-out is "at least N ticks": kernel/timeout.c:216-218 adds one tick when the call is not
 // made on a tick edge. So k_msleep(1000) lasts 1001 ms, and a time-out of N ticks ends after N + 1. The runner's OS::Rtos::WaitRoundedUp adds
 // one more tick (a wait of t ms is WaitRoundedUp(t) = t + 1 ms at 1000 Hz), so a runner's wait of t ms ends after t + 2 ms: a 1 ms time-out
-// at 3 ms, one of 200 ms at 202 ms, a retransmission timer of 1000 ms fires at 1002 ms. An idle runner with maximumSleepMs of 1000 makes one pass
-// per 1002 ms, a link without a service handler is polled every 4 ms (pollIntervalMs of 2), and a waiter with no free bit asks again after 4 ms.
-// On FreeRTOS, where the time-out is not extended, the same waits end one tick earlier; the extra tick is a platform difference (see the report
-// of the port), and the assertions here are the values measured on this port.
+// at 3 ms, a retransmission timer of 1000 ms fires at 1002 ms. An idle runner with maximumSleepMs of 1000 makes one pass per 1002 ms, a link
+// without a service handler is polled every 4 ms (pollIntervalMs of 2), and a waiter with no free bit asks again after 4 ms. A wait is never
+// shorter than asked, and it may be one tick longer.
 //
-// Stack sizes. The runners' threads, the HTTP server's thread and the job threads have 1024 words. The last test prints the stack in use of each
-// named thread. These numbers come from native_sim, a 64-bit host, where pointers take 8 bytes; on a 32-bit target the same code uses less stack,
-// so the numbers here are an upper bound for the target, and the target measures its own.
+// Stack sizes. The runners' threads, the HTTP server's thread and the job threads have 1024 words. native_sim runs each thread on a host stack,
+// so this suite says nothing about the depth of a thread's stack; the depth has to be measured on a target.
 //
 // The wire. WireLink is a class of this suite with the semantics of the host helper ThreadedLink. Its queue is guarded by an OS mutex, and a
 // service handler is called outside that mutex. Under native_sim one thread runs at a time and switches only inside a kernel call, so the
@@ -826,20 +824,6 @@ void RunHttpClient(void* argument) {
 }
 
 
-void PrintStackUse(const struct k_thread* thread, [[maybe_unused]] void* userData) {
-	struct k_thread* handle = const_cast<struct k_thread*>(thread);
-	const char* name = k_thread_name_get(handle);
-	size_t unused = 0U;
-	if (k_thread_stack_space_get(handle, &unused) != 0) {
-		return;
-	}
-
-	size_t size = handle->stack_info.size;
-	printk("stack %s: %u bytes, used %u, unused %u\n", name != nullptr ? name : "(unnamed)", static_cast<unsigned int>(size),
-		static_cast<unsigned int>(size - unused), static_cast<unsigned int>(unused));
-}
-
-
 }
 
 
@@ -1369,14 +1353,6 @@ ZTEST(vhal_net, test_tight_loop_caller_keeps_passes) {
 	zassert_false(echoArgument.failed, "the echo failed");
 	zassert_equal(static_cast<int>(callerArgument.completed), 2000, "the tight loop completed %u of 2000 calls",
 		static_cast<unsigned int>(callerArgument.completed));
-}
-
-
-// The stack figures of each thread, from the kernel, after all the tests above. They are printed, and they are not a measure of the stack's use:
-// the POSIX arch of native_sim runs each Zephyr thread on a host pthread (arch/posix/core/thread.c:59-72), so the figures show the host's
-// stack, not the one the code of the runner uses. The depth is measured on a target instead.
-ZTEST(vhal_net, test_stack_use_of_threads) {
-	k_thread_foreach(PrintStackUse, nullptr);
 }
 
 
