@@ -591,7 +591,7 @@ struct SensorlessSmo : ModuleTag<Role::angleSource, SensorlessSmo> {
 		T errorLimit = T(0);
 		T emfCoefficient = T(0);
 		uint32 speedRatio = 1;
-		SmoTransferTable<T> table;
+		SmoTransferTable<T> table = {};
 	};
 
 

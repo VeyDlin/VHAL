@@ -66,10 +66,7 @@ the default).
 template<typename Adapter>
 ResultStatus ReadPattern(Adapter& spi, std::span<uint8> data) {
 	SpiFlashBus<Adapter> bus(spi);
-	SpiPsram::Config config;
-	config.part = &SpiPsramIC::APS6404L;
-	config.clockHz = 25'000'000;
-	SpiPsram psram(bus, config);
+	SpiPsram psram(bus, { .part = &SpiPsramIC::APS6404L, .clockHz = 25'000'000 });
 
 	ResultStatus status = psram.Init();
 	if (status != ResultStatus::ok) {
@@ -118,11 +115,7 @@ five unread bytes 0. Identify fills all eight.
 // the wire, so at 25 MHz it needs ceMaxUs = 8; Init's seven-byte window fits the default 3 us.
 template<typename Bus>
 ResultStatus CheckPart(Bus& bus) {
-	SpiPsram::Config config;
-	config.part = &SpiPsramIC::APS6404L;
-	config.clockHz = 25'000'000;
-	config.ceMaxUs = 8;
-	SpiPsram psram(bus, config);
+	SpiPsram psram(bus, { .part = &SpiPsramIC::APS6404L, .clockHz = 25'000'000, .ceMaxUs = 8 });
 
 	SpiPsramIdentity identity;
 	return psram.Identify(identity);

@@ -50,7 +50,7 @@ auto digest = hasher.Finalize(); // std::array<uint8, 20>
 std::array<uint8, 1000> data = { /* ... */ };
 
 Sha1Hasher hasher;
-hasher.Update(std::span(data));
+hasher.Update(data);
 std::array<uint8, 20> digest = hasher.Finalize();
 ```
 

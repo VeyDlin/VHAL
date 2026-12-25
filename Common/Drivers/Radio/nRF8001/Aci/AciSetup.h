@@ -46,7 +46,7 @@ public:
 
 		// The service UUID of the advertising element, or empty for none. The UUID must be a service of the table; the caller
 		// checks that. The element is the one the old driver writes when it has advertisement data (nRF8001.h:280 to :305).
-		BleAdapter::Uuid advertisingServiceUuid;
+		BleAdapter::Uuid advertisingServiceUuid = {};
 	};
 
 

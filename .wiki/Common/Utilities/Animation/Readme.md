@@ -188,7 +188,7 @@ AnimationRtos<float, 256> anim;
 
 // Set update rate
 anim.SetFps(60);                        // 60 FPS (16 ms interval, whole milliseconds); clamped to 1..1000 fps
-anim.SetInterval(std::chrono::milliseconds(10));  // or explicit interval
+anim.SetInterval(10ms);  // or explicit interval
 
 // Use like regular Animation — timer starts/stops automatically
 anim.onUpdateValue = [](float val) { SetBrightness(val); };

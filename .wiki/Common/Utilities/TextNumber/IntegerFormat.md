@@ -8,10 +8,10 @@
 
 ```cpp
 char buffer[66] = {};
-size_t length = FormatInteger<int8_t>(std::span<char>(buffer), static_cast<int8_t>(-1), NumberBase::Hexadecimal);
+size_t length = FormatInteger<int8_t>(buffer, static_cast<int8_t>(-1), NumberBase::Hexadecimal);
 // length 2, buffer "FF"
 
-size_t binaryLength = FormatInteger<uint8_t>(std::span<char>(buffer), 5, NumberBase::Binary);
+size_t binaryLength = FormatInteger<uint8_t>(buffer, 5, NumberBase::Binary);
 // "00000101": binary always shows every bit of the type
 ```
 
@@ -43,7 +43,7 @@ The whole function is `constexpr`, so a constexpr helper can check the text at c
 ```cpp
 constexpr bool HexIsFF() {
     char buffer[8] = {};
-    size_t length = FormatInteger<int8_t>(std::span<char>(buffer), static_cast<int8_t>(-1), NumberBase::Hexadecimal);
+    size_t length = FormatInteger<int8_t>(buffer, static_cast<int8_t>(-1), NumberBase::Hexadecimal);
     return std::string_view(buffer, length) == "FF";
 }
 static_assert(HexIsFF());

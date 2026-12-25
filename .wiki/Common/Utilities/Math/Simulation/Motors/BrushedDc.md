@@ -24,12 +24,7 @@ The self-checks of this block: with the rotor held at standstill the current ris
 #include <Utilities/Math/Simulation/Motors/BrushedDc.h>
 
 void Run() {
-	Simulation::BrushedDc<double>::Parameters parameters;
-	parameters.resistance = 1.0;
-	parameters.inductance = 1.0e-3;
-	parameters.torqueConstant = 0.05;
-
-	Simulation::BrushedDc<double> motor(parameters);
+	Simulation::BrushedDc<double> motor({ .resistance = 1.0, .inductance = 1.0e-3, .torqueConstant = 0.05 });
 }
 ```
 

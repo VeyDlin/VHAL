@@ -22,14 +22,7 @@ command of the block, or the voltage that an [Inverter](../Electrical/Inverter.m
 #include <Utilities/Math/Simulation/Motors/Pmsm.h>
 
 void Run() {
-	Simulation::Pmsm<double>::Parameters parameters;
-	parameters.resistance = 0.5;
-	parameters.ld = 2.0e-3;
-	parameters.lq = 3.0e-3;
-	parameters.psi = 0.01;
-	parameters.polePairs = 4;
-
-	Simulation::Pmsm<double> motor(parameters);
+	Simulation::Pmsm<double> motor({ .resistance = 0.5, .ld = 2.0e-3, .lq = 3.0e-3, .psi = 0.01, .polePairs = 4 });
 }
 ```
 

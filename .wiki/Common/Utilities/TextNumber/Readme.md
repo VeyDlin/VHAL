@@ -42,7 +42,7 @@ uint8_t value = parser.Finish().value;
 
 // Text out of a value; the buffer is never touched when the text does not fit
 char buffer[32] = {};
-size_t length = FormatInteger<int32_t>(std::span<char>(buffer), -42, NumberBase::Decimal);
+size_t length = FormatInteger<int32_t>(buffer, -42, NumberBase::Decimal);
 ```
 
 Parsing and formatting need only the standard library. Include `TextNumber.h` for everything, or only the headers you use: a file that needs integers alone includes `IntegerParser.h` and `IntegerFormat.h` and stays free of float code.

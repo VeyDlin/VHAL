@@ -26,7 +26,7 @@ class String;
 
 alignas(8) std::uint8_t arena[512];
 Memory::Heap<> heap{arena, sizeof(arena)};
-Memory::AllocatorOf<Memory::Heap<>> allocator(heap);
+Memory::AllocatorOf allocator(heap);
 char memory[17] = {};
 
 void Build() {
