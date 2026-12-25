@@ -940,8 +940,14 @@ vhal_test(TestRtosRunnerTickRate.cpp
   DEFINES VHAL_RTOS_HOST_TICK_HZ=100
   LIBS Threads::Threads)
 
-# Blocks of frames, as USB CDC-NCM delivers them: a megabyte over a link whose work function moves each block, checked against the rate of one frame
-# per poll interval, and a caller that gets its turn in a flood of blocks.
+# Blocks of frames, as USB CDC-NCM delivers them: 2000 frames at random distances, each seen by a server that waits for activity, a megabyte over a
+# link whose work function moves each block, checked against the rate of one frame per poll interval, and a caller that gets its turn in a flood of
+# blocks. The program asks Windows for a 1 ms timer resolution (timeBeginPeriod), which is in winmm.
+set(tcpipBatchLibs Threads::Threads)
+if(WIN32)
+  list(APPEND tcpipBatchLibs winmm)
+endif()
+
 vhal_test(TestRtosRunnerBatch.cpp
   INCLUDES
     "${CMAKE_CURRENT_SOURCE_DIR}/config"
@@ -949,7 +955,7 @@ vhal_test(TestRtosRunnerBatch.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-  LIBS Threads::Threads)
+  LIBS ${tcpipBatchLibs})
 
 # The runner header alone: it includes what it needs, and its OS layer finds VHALConfig.h in the config folder of this folder.
 vhal_headers("${VHAL_ROOT}/Common/Protocols/Network/TcpIp/RtosRunner.h"

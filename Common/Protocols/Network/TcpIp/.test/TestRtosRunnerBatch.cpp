@@ -16,6 +16,15 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+	#define WIN32_LEAN_AND_MEAN
+	#ifndef NOMINMAX
+		#define NOMINMAX
+	#endif
+	#include <windows.h>
+	#include <timeapi.h>
+#endif
+
 
 // Blocks of frames, as USB CDC-NCM delivers them: two stacks over BatchLink, each runner calls its link's Process() in its work function. A
 // megabyte goes from the client to the server over one connection, and the rate is checked against one frame per poll interval. A caller that
@@ -232,7 +241,10 @@ public:
 
 
 constexpr std::size_t seenFrames = 2000U;
-constexpr int64 seenLimitUs = 20000;
+// The bounds of the time from a frame to the server's look at it. The thread polls every 2 ms, so half of the frames are seen within a few
+// milliseconds. The largest one allows for a busy PC, and it lies far below the server's time-out of one second.
+constexpr double seenMedianLimitMs = 20.0;
+constexpr int64 seenLimitUs = 250000;
 constexpr int64 injectLimitUs = 15000000;
 
 
@@ -272,8 +284,8 @@ void RunSeenServer(SeenServer *server) {
 
 
 // Frames arrive at random distances of 0 to 2 ms. A frame that is taken by a pass which the server's wait does not count is seen only at the
-// server's time-out of one second. The distances are spun, since a sleep of 2 ms lasts about 15 ms on Windows.
-void EveryFrameIsSeenWithin20Ms() {
+// server's time-out of one second. The distances are spun, since a sleep is not exact enough for them.
+void EveryFrameIsSeenBeforeTheTimeOut() {
 	NoServiceBatchLink *link = new NoServiceBatchLink(macServer);
 	seenServerLink = link;
 	BatchServerStack& stack = *new BatchServerStack(*link);
@@ -323,12 +335,17 @@ void EveryFrameIsSeenWithin20Ms() {
 	double median = PrintLatencies("frames from a link with no service handler, seen by the server", latencies);
 	std::sort(latencies.begin(), latencies.end());
 	VHAL_CHECK(latencies.back() < seenLimitUs);
-	VHAL_CHECK(median < 20.0);
+	VHAL_CHECK(median < seenMedianLimitMs);
 }
 
 
+// Windows wakes a wait at its timer tick, which is 15.6 ms by default. A resolution of 1 ms is asked for, so that the thread's poll every 2 ms is one.
 int main() {
-	EveryFrameIsSeenWithin20Ms();
+#if defined(_WIN32)
+	timeBeginPeriod(1);
+#endif
+
+	EveryFrameIsSeenBeforeTheTimeOut();
 	MegabyteOverBlockedLinkAtTheRateOfTheRunner();
 	CheckCallerGetsItsTurnInAFlood("1000 Hz");
 

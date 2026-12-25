@@ -315,9 +315,8 @@ private:
 	}
 
 
-	// Waits for the caller's turn, for pollIntervalMs after passStart at most. A kick does not end the wait, since a flood kicks all the time:
-		// it is kept
-	// and returned, and the wait goes on up to the limit. True when a kick came in the wait.
+	// Waits for the caller's turn, for pollIntervalMs after passStart at most. A kick does not end the wait, since a flood kicks all the time: it is
+	// kept, and the wait goes on up to the limit. True when a kick came in the wait.
 	bool WaitForTurn(uint32 passStart) {
 		uint32 limitMs = Shorter(settings.pollIntervalMs, LongestSleepMs);
 		bool kicked = false;
