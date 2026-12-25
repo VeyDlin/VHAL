@@ -183,6 +183,10 @@ public:
 			closeCount++;
 			CloseHandle(stack);
 		});
+		if constexpr (RunnerType::HasOwnThread) {
+			runner.Wake();
+		}
+
 		return ResultStatus::ok;
 	}
 

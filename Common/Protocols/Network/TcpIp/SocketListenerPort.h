@@ -59,6 +59,7 @@ public:
 private:
 	RunnerType& runner;
 	std::array<ConnectionType, PoolSize> connections;
+	// Read and written only inside a call of the runner, with the stack call that goes with it, so a Close() from another thread is safe.
 	TcpIp::TcpListener listener{};
 
 
@@ -104,7 +105,11 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if (!IsListening()) {
+		TcpIp::TcpListener current = runner.Call([this](StackType& stack) -> TcpIp::TcpListener {
+			static_cast<void>(stack);
+			return listener;
+		});
+		if (!current.IsValid()) {
 			return ResultStatus::noConnection;
 		}
 
@@ -114,7 +119,6 @@ public:
 			return ResultStatus::busy;
 		}
 
-		TcpIp::TcpListener current = listener;
 		TcpIp::TcpSocket accepted{};
 		ResultStatus outcome = ResultStatus::timeout;
 		runner.Wait(acceptTimeout, [current, &accepted, &outcome](StackType& stack) -> bool {
@@ -146,13 +150,12 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if (!IsListening()) {
-			return ResultStatus::noConnection;
-		}
+		Result<uint16> port = runner.Call([this](StackType& stack) -> Result<uint16> {
+			if (!listener.IsValid()) {
+				return ResultStatus::noConnection;
+			}
 
-		TcpIp::TcpListener current = listener;
-		Result<uint16> port = runner.Call([current](StackType& stack) -> Result<uint16> {
-			return stack.LocalPortOf(current);
+			return stack.LocalPortOf(listener);
 		});
 		if (port.IsErr()) {
 			return ResultStatus::noConnection;
@@ -164,15 +167,16 @@ public:
 
 	// Stops listening: the connections that nobody accepted are reset, and the port is freed. The accepted connections stay open.
 	ResultStatus Close() override {
-		if (!IsListening()) {
-			return ResultStatus::ok;
+		runner.Call([this](StackType& stack) {
+			if (listener.IsValid()) {
+				static_cast<void>(stack.CloseTcpListener(listener));
+				listener = TcpIp::TcpListener{};
+			}
+		});
+		if constexpr (RunnerType::HasOwnThread) {
+			runner.Wake();
 		}
 
-		TcpIp::TcpListener current = listener;
-		listener = TcpIp::TcpListener{};
-		static_cast<void>(runner.Call([current](StackType& stack) -> ResultStatus {
-			return stack.CloseTcpListener(current);
-		}));
 		return ResultStatus::ok;
 	}
 
@@ -191,14 +195,18 @@ protected:
 		settings.backlog = static_cast<uint8>(parameters.backlog == 0U ? 1U : parameters.backlog);
 		settings.noDelay = true;
 		uint16 port = parameters.port;
-		Result<TcpIp::TcpListener> opened = runner.Call([port, settings](StackType& stack) -> Result<TcpIp::TcpListener> {
-			return stack.ListenTcp(port, settings);
+		Result<TcpIp::TcpListener> opened = runner.Call([this, port, settings](StackType& stack) -> Result<TcpIp::TcpListener> {
+			Result<TcpIp::TcpListener> result = stack.ListenTcp(port, settings);
+			if (result.IsOk()) {
+				listener = result.Value();
+			}
+
+			return result;
 		});
 		if (opened.IsErr()) {
 			return OpenFailure(opened.Error());
 		}
 
-		listener = opened.Value();
 		return AfterInitialization();
 	}
 
@@ -209,11 +217,6 @@ private:
 	SocketListenerPort(RunnerType& given, std::index_sequence<Index...>) :
 		runner(given),
 		connections{ (static_cast<void>(Index), ConnectionType(given))... } {
-	}
-
-
-	bool IsListening() const {
-		return listener.IsValid();
 	}
 
 

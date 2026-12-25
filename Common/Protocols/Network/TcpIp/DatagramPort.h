@@ -164,7 +164,7 @@ public:
 
 	// Closes the socket. Until the next SetParameters() the send and the receive return noConnection. Closing a closed socket is ok.
 	ResultStatus Close() override {
-		return runner.Call([this](StackType& stack) -> ResultStatus {
+		ResultStatus status = runner.Call([this](StackType& stack) -> ResultStatus {
 			if (!socketOpen) {
 				return ResultStatus::ok;
 			}
@@ -172,6 +172,11 @@ public:
 			socketOpen = false;
 			return stack.CloseUdp(socket);
 		});
+		if constexpr (RunnerType::HasOwnThread) {
+			runner.Wake();
+		}
+
+		return status;
 	}
 
 
