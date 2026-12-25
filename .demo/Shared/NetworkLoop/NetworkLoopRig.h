@@ -118,7 +118,7 @@ using HttpListener = SocketListenerPort<ServerRunner, 2U>;
 using DatagramClient = DatagramPort<ClientRunner>;
 
 
-// One client connection of the four-lane case: its port, its buffers, and whether its bytes came back as they went out.
+// One client connection of the four-lane case: its port, its buffers, the answer to its Open(), and whether its bytes came back as they went out.
 class Lane {
 public:
 	explicit Lane(ClientRunner& runner) : port(runner) {
@@ -129,6 +129,7 @@ public:
 	uint8 writeBuffer[pieceBytes]{};
 	uint8 readBuffer[pieceBytes]{};
 	uint32 seed = 0U;
+	std::atomic<ResultStatus> opened{ ResultStatus::noInit };
 	std::atomic<bool> matched{ false };
 };
 

@@ -51,10 +51,16 @@ uint32 FreeHeapBytes() {
 
 
 void SetCoreAffinity(const char* threadName, uint32 coreMask) {
+#if defined(configUSE_CORE_AFFINITY) && (configUSE_CORE_AFFINITY == 1)
 	TaskHandle_t handle = xTaskGetHandle(threadName);
 	if (handle != nullptr) {
 		vTaskCoreAffinitySet(handle, static_cast<UBaseType_t>(coreMask));
 	}
+#else
+	// The kernel of ESP-IDF pins a task only when it is created. Its scheduler puts two busy threads on the two cores by itself.
+	static_cast<void>(threadName);
+	static_cast<void>(coreMask);
+#endif
 }
 
 

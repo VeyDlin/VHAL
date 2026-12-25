@@ -121,9 +121,10 @@ void RunHttpCase() {
 	}
 
 	bool finished = WaitForJob(httpClientWorker, httpLimitMs);
+	// The client keeps its connection for the next request. It is one of the connections of the client's stack, and the next round needs them all.
+	static_cast<void>(rig.httpPort.Close());
 	Out() << "  " << httpRun.answered << " of " << httpRequests << " answered 200 with hello, " << httpRun.totalMs << " ms in all" << Console::endl;
 	if (!finished) {
-		static_cast<void>(rig.httpPort.Close());
 		Fail(httpCaseName, "the client did not finish its requests");
 		return;
 	}

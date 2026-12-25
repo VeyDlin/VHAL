@@ -196,7 +196,8 @@ void TransferReadJob(void* argument) {
 void LaneJob(void* argument) {
 	Lane* lane = static_cast<Lane*>(argument);
 	lane->matched.store(false);
-	if (lane->port.Open(serverHost, echoServicePort) != ResultStatus::ok) {
+	lane->opened.store(lane->port.Open(serverHost, echoServicePort));
+	if (lane->opened.load() != ResultStatus::ok) {
 		return;
 	}
 
@@ -446,6 +447,8 @@ void RunFourConnectionsCase() {
 		static_cast<void>(WaitForJob(index, laneLimitMs));
 		if (rig.lanes[index].matched.load()) {
 			matched++;
+		} else {
+			Out() << "  connection " << index << ": Open() gave " << static_cast<uint32>(rig.lanes[index].opened.load()) << Console::endl;
 		}
 	}
 

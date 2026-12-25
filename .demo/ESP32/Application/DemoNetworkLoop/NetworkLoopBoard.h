@@ -33,7 +33,7 @@ inline constexpr uint32 allCoresMask = coreZeroMask | coreOneMask;
 
 
 inline constexpr std::size_t runnerStackWords = 768U;
-inline constexpr std::size_t workerStackWords = 512U;
+inline constexpr std::size_t workerStackWords = 1024U;
 inline constexpr std::size_t testerStackWords = 1024U;
 
 
