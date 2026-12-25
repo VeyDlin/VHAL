@@ -75,6 +75,13 @@ using Numeric = AtCommandSet<+[] {
 }>;
 
 
+// The same kind of set with the lambda alone as the template argument.
+using Bare = AtCommandSet<[] {
+	return AtCommandSetBuilder()
+		.Command<"+GMI">().Run();
+}>;
+
+
 using CmeText3 = AtCmeTextItem<3, "operation not allowed">;
 
 
@@ -121,6 +128,8 @@ static_assert(Sensor::commands[5].options.finalCount == 1);
 
 static_assert(Sensor::CommandCount == 8);
 static_assert(Sensor::UrcCount == 2);
+static_assert(Bare::CommandCount == 1);
+static_assert(Bare::CommandOf<"+GMI">::CountOf<AtFormKind::run>() == 1);
 static_assert(Sensor::Index<"+TEMP">() == 0);
 static_assert(Sensor::Index<"+CIPSEND">() == 5);
 static_assert(Sensor::Index<"Z">() == 6);

@@ -24,6 +24,19 @@ void CheckRollRangeNotStartingAtZero() {
 }
 
 
+// The same controller with the lambda alone as the template argument, without the plus, gives the same output.
+void CheckBareLambdaController() {
+	using PidController = Pid::Controller<[] {
+		return Pid::Builder<float>().Proportional(1.0f).CyclicInput(10.0f, 20.0f).FixedRate(1000);
+	}>;
+
+	PidController pid;
+	pid.SetReference(10.0f).SetFeedback(19.0f).Resolve();
+
+	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-4);
+}
+
+
 // One sample on the cyclic range [10, 370] (span 360) with a dead zone that does not go through the connection. Each zone is a type of its
 // own, because the zone is a module of the configuration.
 template<typename PidController>
@@ -137,6 +150,7 @@ void CheckZeroFrequencyKeepsOutput() {
 
 int main() {
 	CheckRollRangeNotStartingAtZero();
+	CheckBareLambdaController();
 	CheckRollDeadZoneUpperWrapRange();
 	CheckRollDeadZoneLowerWrapRange();
 	CheckRollDeadZoneSmallPositiveError();

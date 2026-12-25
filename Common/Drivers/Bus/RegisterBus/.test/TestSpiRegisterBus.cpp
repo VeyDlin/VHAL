@@ -23,6 +23,22 @@ using SixBitBus = SpiRegisterBus<FakeSpiAdapter, +[] {
 	return SpiFramingBuilder().AddressBits(6);
 }>;
 
+// The LSB-first framing with the lambda alone as the template argument: it sends what LsbBus sends.
+using BareLsbBus = SpiRegisterBus<FakeSpiAdapter, [] {
+	return SpiFramingBuilder().BitOrder(SpiBitOrder::LsbFirst);
+}>;
+
+
+// The write command 0x3B reversed is 0xDC, as in TestWriteLsbFirst.
+void TestBareLambdaFraming() {
+	FakeSpiAdapter spi;
+	BareLsbBus bus(spi);
+
+	SimCheck(Write<Setpoint>(bus, 0x0000) == ResultStatus::ok);
+	SimCheck(spi.events[1].bytes[0] == 0xDC);
+	SimCheck(sizeof(BareLsbBus) == sizeof(LsbBus));
+}
+
 
 // A read is one window: select, the command byte (read flag set), the data, release.
 void TestReadDefaultFraming() {
@@ -118,6 +134,7 @@ int main() {
 	TestWriteDefaultFraming();
 	TestReadLsbFirst();
 	TestWriteLsbFirst();
+	TestBareLambdaFraming();
 	TestSixAddressBits();
 	TestTwoByteAddressRejected();
 

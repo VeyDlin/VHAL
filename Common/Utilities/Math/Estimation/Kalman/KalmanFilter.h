@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/Math/Estimation/Kalman/KalmanBuilder.h>
 #include <Utilities/Math/Matrix/Cholesky.h>
@@ -84,7 +85,8 @@ struct KalmanRunning {
 
 
 // A Kalman filter whose configuration is the builder returned by Make. Predict and Update are the two steps of one tick.
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class Kalman {
 	using Config = decltype(Make());
 	using Type = typename Config::Type;

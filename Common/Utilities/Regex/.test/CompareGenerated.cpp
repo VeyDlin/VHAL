@@ -57,7 +57,8 @@ void Mismatch(int index, const char* pattern, const std::string& text, const cha
 }
 
 
-template<RegexBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, RegexBuilder>
 void RunPattern(int index, const char* pattern, int mode) {
 	using Pattern = Regex<Make>;
 	std::regex expression;

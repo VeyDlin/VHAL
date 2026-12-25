@@ -4,6 +4,7 @@
 #include <Protocols/Vub/LinkState.h>
 #include <Protocols/Vub/LinkTraits.h>
 #include <Protocols/Vub/Meta.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TypeList.h>
@@ -425,7 +426,7 @@ concept BuildablePolicy = requires {
 //
 // The block of a port: the function that makes the port's hop. The stack reads make to type the port's state (Hop.h), and Hop is the chain
 // that make returns, so the builder checks the hop without a second call.
-template<auto (*Make)()>
+template<auto Make> requires BuilderFunction<Make>
 struct PortMake {
 	static constexpr auto make = Make;
 	using Hop = decltype(Make());
@@ -504,7 +505,7 @@ public:
 
 	// One port of a chain with an address: one hop, which is the chain that Make returns (design 2.3). A port holds hop blocks only, and
 	// the chain has an address above its ports. The entry records Make (PortMake), so the stack types the port's state from it.
-	template<auto (*Make)()>
+	template<auto Make> requires BuilderFunction<Make>
 	constexpr Builder<Policy, Entries..., BlockEntry<BlockKind::port, PortMake<Make>, None>> Port() const {
 		using Hop = decltype(Make());
 		Require<"VUB: a port needs an address above it: add Address<...>() before the ports">(AddressCount() == 1);

@@ -43,11 +43,23 @@ using NoBlockStack = Vub::Stack<+[] {
 }>;
 
 
+// The same chain with the lambda alone as the template argument: the stack is the same size as the one with the plus.
+using BareStack = Vub::Stack<[] {
+	return Vub::Builder()
+		.Link<PacketEnd>()
+		.MaxPayload(40)
+		.ReceiveQueue(3)
+		.OnReceive<&TestReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
 static_assert(std::is_empty_v<NoBlockStack::Storage>);
 
 
 void TestNoBlockStorageTakesNoRoom() {
 	SIM_EXPECT(sizeof(NoBlockStack) == 392);
+	SIM_EXPECT(sizeof(BareStack) == 392);
 }
 
 

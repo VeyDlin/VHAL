@@ -73,6 +73,10 @@ Common/Utilities/CompileTime/Require.h:52:62: error: call to non-'constexpr' fun
 
 A check that runs at run time does nothing: its condition is not tested, and no message is printed. Before #167 such a check failed at link time, or aborted on the host. Now a builder that is evaluated only at run time runs no checks, and the library does not evaluate builders at run time. No host definitions of the error functions are needed.
 
+## Builder arguments
+
+A builder takes a function that returns the builder, written as the lambda itself: `CommandSet<[] { return ...; }>`. The `+` in front of the lambda, which turns it into a function pointer, is optional. Inside a `.cpp` file, or inside a class or a function, write the lambda in place. In a header at namespace scope that several files include, the lambda gives each file its own type: a class with external linkage that holds it then has a field of internal linkage, and g++ warns with `-Wsubobject-linkage` (the warning appears with the `+` form too, on g++ 15 and on GCC 14.2 for RISC-V). There, name the function instead: `inline constexpr` function, as in `using Routes = HttpRouteSet<&BuildRoutes>;`, or an inline variable that holds the lambda, as in `inline constexpr auto buildRoutes = [] { ... };` with `HttpRouteSet<buildRoutes>`. Both give one type in every file, and the two compilers print no warning for either.
+
 ## Module prefixes
 
 The prefixes in use in the tree, from the `Require<"...">` and `RequireValue<"...">` calls:

@@ -381,6 +381,31 @@ void CheckCustomPacketAndInterval() {
 }
 
 
+// The custom mouse with the lambda alone as the template argument: the same device, byte for byte.
+using BareMouseUsb = UsbDescriptors<[] {
+	return UsbDeviceBuilder()
+		.VendorId(0x1209)
+		.ProductId(0x0001)
+		.DeviceRelease(0x0100)
+		.Manufacturer("Sim")
+		.Product("Custom mouse")
+		.SerialNumber("1")
+		.Configuration(UsbConfigurationBuilder()
+			.MaxPowerMilliamps(100)
+			.Function(UsbHidBuilder().BootMouse().Report(HidTest::MouseReport::Info).PacketSize(8).IntervalMs(10).In(0x82)));
+}>;
+
+
+// The boot keyboard report descriptor with the lambda alone as the template argument.
+using BareKeyboardReport = UsbHidReportDescriptor<[] { return UsbHidReportBuilder::BootKeyboard(); }>;
+
+
+void CheckBareLambdaBuilders() {
+	SIM_EXPECT_BYTES(BareMouseUsb::Configuration, CustomMouseUsb::Configuration);
+	SIM_EXPECT_BYTES(BareKeyboardReport::Bytes, KeyboardReportBytes);
+}
+
+
 // Without In() and Out() the configuration builder assigns the addresses: IN 0x81 (the first free number), then OUT 0x02, the
 // next number unused in either direction. The result is the configuration with Out(0x02) byte for byte.
 using AutoAddressUsb = UsbDescriptors<+[] {
@@ -438,6 +463,7 @@ int main() {
 	CheckDeviceClass();
 	CheckLayouts();
 	CheckCustomPacketAndInterval();
+	CheckBareLambdaBuilders();
 	CheckAutoAddressesAndName();
 	return SimTest::Finish("TestHidDescriptors");
 }

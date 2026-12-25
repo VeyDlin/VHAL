@@ -125,3 +125,9 @@ using SimCommands = CommandSet<+[] {
 using SimOnlyDefault = CommandSet<+[] {
 	return CommandSetBuilder().Default(&SimOnEvent);
 }>;
+
+
+// The same kind of set without the plus: the lambda is the template argument.
+using SimBare = CommandSet<[] {
+	return CommandSetBuilder().Command("key", "press a key", &SimKey, Argument<uint8>("code"));
+}>;

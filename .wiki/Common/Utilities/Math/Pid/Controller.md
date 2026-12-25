@@ -5,7 +5,7 @@ template<auto (*Make)()>
 class Pid::Controller;
 ```
 
-`Make` is a function (usually a captureless lambda with `+`) that returns a `PID::Builder`. The controller has a member, or a setter, only
+`Make` is a function (usually a captureless lambda, with or without the `+` in front; for a header that several files include, see [CompileTime](../../CompileTime/Readme.md#builder-arguments)) that returns a `PID::Builder`. The controller has a member, or a setter, only
 for the modules of that builder.
 
 ## Per-step calls

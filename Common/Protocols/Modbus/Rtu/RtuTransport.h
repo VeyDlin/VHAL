@@ -5,6 +5,7 @@
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Time/Ticks.h>
@@ -70,7 +71,8 @@ public:
 // The user owns the UART and its interrupt vector. Begin installs the receive callbacks on the adapter, so the vector calls the
 // port's existing handler. The receive callback stores each byte and its frame flags in the ring. Send and Receive run in the main
 // loop.
-template<typename Uart, typename Pin, auto (*Make)(), uint16 RxBufferSize = 256>
+template<typename Uart, typename Pin, auto Make, uint16 RxBufferSize = 256>
+requires BuilderFunction<Make>
 class RtuTransport {
 public:
 	static constexpr RtuBuilder settings = Make();

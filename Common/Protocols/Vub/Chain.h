@@ -3,6 +3,7 @@
 #include <Protocols/Vub/Builder.h>
 #include <Protocols/Vub/LinkTraits.h>
 #include <Protocols/Vub/Meta.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
@@ -112,7 +113,7 @@ namespace Detail {
 
 // The types and constants of a chain that its stack and its hop derive from Make. Make is a captureless lambda that returns the Builder of
 // the chain. Each name here is the name the stack gives it, with the same value.
-template<auto (*Make)()>
+template<auto Make> requires BuilderFunction<Make>
 struct ChainOf {
 	using Builder = decltype(Make());
 	using Tuple = typename Builder::Tuple;

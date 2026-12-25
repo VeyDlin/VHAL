@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Math/Pid/Controller.h>
 #include <cstddef>
 #include <type_traits>
@@ -36,7 +37,7 @@ template<typename Node, std::size_t Index>
 struct LevelOf;
 
 
-template<auto (*Make)(), std::size_t Index>
+template<auto Make, std::size_t Index>
 struct LevelOf<Controller<Make>, Index> {
 	static_assert(Index == 0, "PID: the cascade has no level with this index");
 	using type = Controller<Make>;

@@ -110,7 +110,15 @@ using I2cRepeatedDescription = RegisterMapDescription<+[] {
 static_assert(I2cRepeatedDescription::Find<Value::setpoint>().i2c.address == 0x0020U);
 
 
+// The same kind of description with the lambda alone as the template argument.
+using BareDescription = RegisterMapDescription<[] {
+	return RegisterMapBuilder()
+		.Entry<Value::setpoint, uint16>().Modbus(RegisterTable::Holding, 0x0010);
+}>;
+
+
 int main() {
+	SimCheck(BareDescription::Find<Value::setpoint>().modbus.address == 0x0010);
 	SimCheck(MotorDescription::Find<Value::counter>().modbus.address == 0x0030);
 	SimCheck(MotorDescription::Find<Value::rampMs>().range.min == 100);
 	SimCheck(I2cDescription::Find<Value::setpoint>().i2c.address == 0x0010);

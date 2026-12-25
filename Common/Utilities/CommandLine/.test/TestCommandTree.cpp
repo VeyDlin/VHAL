@@ -61,9 +61,15 @@ static_assert(SimOnlyDefault::MaxValueBytes == 0);
 static_assert(SimCommands::Level.nodes.size() == 22 + 9);
 // The motor level: root, s-p-e-e-d, s-t-o-p (s shared), and p-i-d from the root on its own.
 static_assert(SimMotor::Level.nodes.size() == 12);
+// A set built from a bare lambda has the same tree as the one built from the plus form.
+static_assert(SimBare::CommandCount == 1);
+static_assert(SimBare::Level.nodes.size() == 1 + 3);
 
 
 int main() {
+	CommandExpect(EntryOf<SimBare>("key") == 0);
+	CommandExpect(EntryOf<SimBare>("ke") == CommandNoNode);
+
 	// Every name of the top set is found, and leads to its entry.
 	CommandExpect(EntryOf<SimCommands>("key") == 0);
 	CommandExpect(EntryOf<SimCommands>("move") == 1);

@@ -1,6 +1,7 @@
 #pragma once
 #include <System/System.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
@@ -178,7 +179,8 @@ constexpr auto RegisterMapMerge(const Sources& sources) {
 
 // A bound map: the values of Shape, each with the source that Bind gives. Shape is a description; Bind returns the sources as a chain
 // of entries, one per value, built with BindingBuilder (shared form) or with the device entries (RegisterMap).
-template<typename Shape, auto (*Bind)()>
+template<typename Shape, auto Bind>
+requires BuilderFunction<Bind>
 struct RegisterMapBinding {
 	using Description = Shape;
 	using Sources = decltype(Bind());
@@ -376,7 +378,8 @@ concept BoundRegisterMap = DescribedRegisterMap<Map> && Map::isBound && requires
 
 
 // The device form: the sources are declared inline, and the description is the same entries with the sources kept out of its shared part.
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 using RegisterMap = RegisterMapBinding<RegisterMapDescription<Make>, Make>;
 
 

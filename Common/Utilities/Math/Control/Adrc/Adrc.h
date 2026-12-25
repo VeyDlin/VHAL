@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Math/Control/Adrc/AdrcBuilder.h>
 #include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Setters.h>
@@ -38,7 +39,8 @@
 namespace Control {
 
 
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class Adrc {
 public:
 	using Config = decltype(Make());

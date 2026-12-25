@@ -1,5 +1,6 @@
 #pragma once
 #include <Protocols/Vub/Bytes.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TypeList.h>
 #include <Protocols/Vub/Requests/Body.h>
@@ -704,7 +705,7 @@ struct ItemByKey {
 
 
 // The set of commands and events described by a builder chain. The argument is a builder lambda, as for CommandSet in CommandLine.
-template<auto (*Make)()>
+template<auto Make> requires BuilderFunction<Make>
 class CommandSet {
 public:
 	static constexpr auto built = Make().Close();

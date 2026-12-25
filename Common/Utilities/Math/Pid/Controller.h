@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/Callback/Delegate.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Math/Foc/RampController.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/MathUtilities.h>
@@ -142,7 +143,8 @@ Type ScheduledGain(const Table<Type, Rows>& table, Type x, GainColumn column) {
 }
 
 
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class Controller {
 public:
 	using Config = decltype(Make());

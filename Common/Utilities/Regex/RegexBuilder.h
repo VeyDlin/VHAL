@@ -1,6 +1,7 @@
 #pragma once
 #include "RegexError.h"
 #include "RegexProgram.h"
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/TextNumber/Digits.h>
 #include <algorithm>
@@ -1057,7 +1058,8 @@ consteval RegexSummary RegexSummarize(const RegexBuilder& builder) {
 
 // The second pass: the arrays of the counted sizes, padded to one element when the count is zero. A parse failure here is not repeated,
 // since the first pass has reported it.
-template<RegexBuilder (*Make)(), std::size_t InstructionCount, std::size_t ClassCount>
+template<auto Make, std::size_t InstructionCount, std::size_t ClassCount>
+requires BuilderFunctionOf<Make, RegexBuilder>
 consteval RegexImage<(InstructionCount > 0 ? InstructionCount : 1), (ClassCount > 0 ? ClassCount : 1)> RegexFill() {
 	using Image = RegexImage<(InstructionCount > 0 ? InstructionCount : 1), (ClassCount > 0 ? ClassCount : 1)>;
 	Image image{};
@@ -1085,7 +1087,8 @@ constexpr RegexSummary RegexChecked() {
 
 // The compiled program of a pattern. Every member is a compile-time constant. A pattern that breaks a rule is a compile error at the
 // first member that is used, and the error names the message and the value.
-template<RegexBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, RegexBuilder>
 class RegexCompiled {
 public:
 	static constexpr RegexSummary Summary = RegexSummarize(Make());

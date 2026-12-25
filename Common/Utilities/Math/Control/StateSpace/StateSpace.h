@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Control/StateSpace/StateSpaceBuilder.h>
 #include <Utilities/Math/Matrix/Matrix.h>
@@ -28,7 +29,8 @@ constexpr Field InitialField(const Value& value) {
 }
 
 
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class StateSpace {
 public:
 	using Config = decltype(Make());
