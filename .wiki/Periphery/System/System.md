@@ -128,7 +128,7 @@ When `VHAL_SYSTEM_CONSOLE` is defined, `System` provides a `Console` instance an
 
 ```cpp
 System::SetWriteHandler([](const char* str, size_t size) {
-    Bsp::consoleSerial.WriteArray((uint8*)str, size);
+    Bsp::consoleSerial.WriteString(std::string_view(str, size));
 });
 
 // Now printf works:

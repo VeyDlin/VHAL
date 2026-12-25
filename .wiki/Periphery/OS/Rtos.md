@@ -1,6 +1,6 @@
 # RTOS
 
-Static class that controls the FreeRTOS scheduler — creates threads, starts execution, and provides system-level sleep.
+Static class `OS::Rtos` that controls the FreeRTOS scheduler — creates threads, starts execution, and provides system-level sleep. The examples use `Rtos::` with `using namespace OS;`.
 
 ## Starting the Scheduler
 
@@ -76,7 +76,7 @@ A time too long for the tick counter gives `waitForEver`. `RtosRunner` rounds ev
 
 ```cpp
 // Waits for an event for at least 2 ms, however fast the ticks are.
-bool ready = event.WaitFor(Rtos::WaitRoundedUp(std::chrono::milliseconds(2))) != 0U;
+bool ready = event.WaitFor(Rtos::WaitRoundedUp(2ms)) != 0U;
 ```
 
 ## Scheduler State
