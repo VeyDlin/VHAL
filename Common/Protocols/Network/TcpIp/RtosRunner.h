@@ -5,8 +5,9 @@
 // Who calls what. Call, Wait and WaitForActivity may be called from any thread but the runner's own, and not from the work function, a handler
 // of the stack, or a function given to Call or Wait: those run with the lock held, and a second lock of it deadlocks on FreeRTOS and stops on the
 // host. SetWork() and Start() are called once, from one thread, before the other threads use the runner. A link's service handler only signals
-// the thread, so it may run in an interrupt or inside a call of the stack. The clock function is called from several threads at a time: by the
-// thread while it waits, without the lock, and by its passes and the callers, with it. It must be safe for that.
+// the thread, so it may run in an interrupt or inside a call of the stack. Wake() is the same signal for everyone else: it takes no lock, so it may
+// be called from any thread, from an interrupt and from inside a call of the stack. Before Start() it does nothing. The clock function is called from
+// several threads at a time: by the thread while it waits, without the lock, and by its passes and the callers, with it. It must be safe for that.
 //
 // Life. Start() creates the thread, which runs as long as the program does: the OS layer cannot end a thread, so there is no Stop(), and the
 // runner must outlive every thread that uses it.
@@ -180,7 +181,7 @@ public:
 		settings = given;
 		started = true;
 		OS::Rtos::CreateThread(worker, settings.priority, settings.name);
-		serviced = stack.SetServiceHandler(EthernetLink::ServiceDelegate::Bind<RtosRunner, &RtosRunner::Kick>(this)) == ResultStatus::ok;
+		serviced = stack.SetServiceHandler(EthernetLink::ServiceDelegate::Bind<RtosRunner, &RtosRunner::Wake>(this)) == ResultStatus::ok;
 		worker.Signal(StartBit);
 		return ResultStatus::ok;
 	}
@@ -218,12 +219,19 @@ public:
 	}
 
 
-private:
-	void Kick() {
+	// Makes the thread's pass now, and every waiting call asks its condition again after it. A port's Close() calls it, so a waiting call ends
+	// at once and does not wait for the next pass. The link's service handler is this function too. A pass that Wake() causes counts for
+	// WaitForActivity, as a kick does. Before Start() it does nothing.
+	void Wake() {
+		if (!started) {
+			return;
+		}
+
 		worker.Signal(KickBit);
 	}
 
 
+private:
 	// Takes the gate, then the lock, and gives the gate back once the lock is held. See the gate in the header comment.
 	void AcquireLock() {
 		gate.Lock(OS::Mutex::waitForEver);

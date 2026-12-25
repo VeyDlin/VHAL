@@ -10,7 +10,9 @@
 // lock around each call, and waits on an event between polls, can take the place of the cooperative one without a change of the port.
 // HasOwnThread is a static bool: true when the runner runs the stack in a thread of its own (RtosRunner), false when the caller's task does
 // it (CooperativeRunner). A port reads it where the two differ, such as a name that another thread is resolving. With HasOwnThread, Wait
-// asks its condition and the runner's thread polls the stack, so the polls of Wait are the thread's.
+// asks its condition and the runner's thread polls the stack, so the polls of Wait are the thread's. A runner with HasOwnThread true also has
+// Wake(): it makes the thread's pass now, so that every waiting call asks its condition again. A port calls Wake() after a Close(), so the
+// wait ends at once and not at the next pass of the thread.
 #include <Utilities/DataTypes.h>
 #include <concepts>
 
@@ -27,4 +29,6 @@ concept StackRunner = requires(RunnerType& runner) {
 		static_cast<void>(stack);
 		return true;
 	});
-};
+} && (!RunnerType::HasOwnThread || requires(RunnerType& runner) {
+	runner.Wake();
+});

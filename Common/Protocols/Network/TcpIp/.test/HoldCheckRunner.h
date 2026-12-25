@@ -77,6 +77,11 @@ public:
 	}
 
 
+	// There is no thread to wake: the other side steps at each call and each poll of a wait, so a waiting call sees the change at its next poll.
+	void Wake() {
+	}
+
+
 private:
 	void Step() {
 		if (stepping) {

@@ -33,12 +33,16 @@
 // port is declared after them, and a port is not destroyed while another thread is in one of its calls.
 //
 // Threads. One thread at a time makes the calls of a port, with two exceptions. Close() may come from another thread at any time: a Read or a
-// Write that waits in the port then ends, as Read and Write say above. And a Read and a Write may run in two threads at the same time, one reading
-// while the other writes. Open, SetParameters, SetIoTimeout, Resolve, Deinitialization and GetPeer are the owner's calls, and they do not run
-// while another thread calls the port.
+// Write that waits in the port then ends, as Read and Write say above, and Close() wakes the runner's thread (RunnerType::HasOwnThread), so the
+// wait ends at once and not at the runner's next pass. A Read and a Write may run in two threads at the same time, one reading while the other
+// writes. Open, SetParameters, SetIoTimeout, Resolve, Deinitialization and GetPeer are the owner's calls, and they do not run
+// while another thread calls the port. A Close() from another thread during an Open() ends that Open(), with noConnection, whether it waits for
+// the resolution or for the connect: no connection is left open after the Close() has returned. Resolve() called alone is the owner's call and has
+// no open to end, so a Close() does not end it.
 //
-// Who touches which member, and when. handle is read and written only inside a call of the runner, and the runner's lock orders the calls: Close,
-// the start and the steps of Read and Write, the connect, the abort, IsOpen() and the adoption. accepted is written by the adoption and read by
+// Who touches which member, and when. handle and closeCount are read and written only inside a call of the runner, and the runner's lock orders
+// the calls: Close, the start and the steps of Read and Write, the connect, the abort, IsOpen() and the adoption. closeCount counts the Close() calls,
+// and an Open() ends when it has changed since the Open() took it. accepted is written by the adoption and read by
 // Open(). peripheryState, parameters and ioTimeout belong to the owner of the port. The owner is the thread that opens the port, or the thread that
 // Accept() hands a pooled connection to, and it uses them outside a call. A pooled connection changes hands in this order: the owner calls Close(),
 // which clears handle inside the lock; the accepting thread finds the slot free and adopts the next connection into it in one call of the runner,
@@ -61,6 +65,7 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -99,6 +104,8 @@ private:
 	RunnerType& runner;
 	ResolverType* resolver = nullptr;
 	TcpIp::TcpSocket handle{};
+	// The number of Close() calls. An Open() takes it, and it ends when the count has changed. Guarded by the runner's lock.
+	uint32 closeCount = 0U;
 	// Set for a connection that a listener accepted. It is already open, so Open() refuses it.
 	bool accepted = false;
 
@@ -152,7 +159,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		static_cast<void>(Close());
+		uint32 generation = ReleaseOldConnection();
 		if (parameters.protocol != SocketAdapter::Protocol::Tcp) {
 			return ResultStatus::notSupported;
 		}
@@ -162,23 +169,25 @@ public:
 		}
 
 		uint32 start = NowMs();
-		Result<Ipv4Address> address = ResolveName(std::string_view(host), start, parameters.connectTimeoutMs);
+		Result<Ipv4Address> address = ResolveName(std::string_view(host), start, parameters.connectTimeoutMs, generation);
 		if (address.IsErr()) {
 			return address.Error();
 		}
 
-		return Connect(address.Value(), port, start);
+		return Connect(address.Value(), port, start, generation);
 	}
 
 
 	// Lets the connection go, and frees the port. A Read or a Write that waits for this connection ends, and a call that follows finds no connection.
 	ResultStatus Close() override {
 		runner.Call([this](StackType& stack) {
-			if (handle.IsValid()) {
-				static_cast<void>(stack.CloseTcp(handle));
-				handle = TcpIp::TcpSocket{};
-			}
+			closeCount++;
+			CloseHandle(stack);
 		});
+		if constexpr (RunnerType::HasOwnThread) {
+			runner.Wake();
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -200,7 +209,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		return ResolveName(std::string_view(host), NowMs(), parameters.connectTimeoutMs);
+		return ResolveName(std::string_view(host), NowMs(), parameters.connectTimeoutMs, std::nullopt);
 	}
 
 
@@ -358,16 +367,64 @@ private:
 	}
 
 
+	// Releases the connection of the handle, without counting it as a Close(), and returns the count of the Close() calls at that moment. An Open()
+	// takes this count, so a Close() that comes later ends it, and one that came before does not.
+	uint32 ReleaseOldConnection() {
+		return runner.Call([this](StackType& stack) -> uint32 {
+			CloseHandle(stack);
+			return closeCount;
+		});
+	}
+
+
+	// Releases the connection of the handle. Called inside a call of the runner.
+	void CloseHandle(StackType& stack) {
+		if (handle.IsValid()) {
+			static_cast<void>(stack.CloseTcp(handle));
+			handle = TcpIp::TcpSocket{};
+		}
+	}
+
+
+	// True when an Open() that took generation has been ended by a Close(). Called inside a call of the runner, or inside a wait.
+	bool Ended(std::optional<uint32> generation) const {
+		return generation.has_value() && generation.value() != closeCount;
+	}
+
+
+	// Ended, read in a call of the runner of its own, for the places that are outside a call.
+	bool EndedNow(std::optional<uint32> generation) {
+		return runner.Call([this, generation](StackType& stack) -> bool {
+			static_cast<void>(stack);
+			return Ended(generation);
+		});
+	}
+
+
+	// Ends an Open() that a Close() has ended during its resolution. owned tells whether this port started the resolution that runs: only then it is
+	// cancelled, since nothing else starts one while it runs. The call returns noConnection, as a Close() during the connect does.
+	Result<Ipv4Address> EndedResolution(bool owned) {
+		if (owned) {
+			runner.Call([this](StackType& stack) {
+				static_cast<void>(stack);
+				resolver->Cancel();
+			});
+		}
+
+		return ResultStatus::noConnection;
+	}
+
+
 	// A literal is answered at once. A name goes to the resolver, which is given the time left of limitMs since start. A port without a resolver
-	// refuses a name with notSupported.
-	Result<Ipv4Address> ResolveName(std::string_view host, uint32 start, uint32 limitMs) {
+	// refuses a name with notSupported. generation is the count that an Open() took; Resolve() gives none, and then nothing ends it.
+	Result<Ipv4Address> ResolveName(std::string_view host, uint32 start, uint32 limitMs, std::optional<uint32> generation) {
 		Ipv4Address literal;
 		if (TcpIp::AddressCodec::ParseIpv4Literal(host, literal)) {
 			return literal;
 		}
 
 		if constexpr (resolverBuilt) {
-			return ResolveWithResolver(host, start, limitMs);
+			return ResolveWithResolver(host, start, limitMs, generation);
 		} else {
 			return ResultStatus::notSupported;
 		}
@@ -379,36 +436,53 @@ private:
 	ResultStatus StartResolution(std::string_view host, bool& answered, Result<Ipv4Address>& outcome) {
 		return runner.Call([this, host, &answered, &outcome](StackType& stack) -> ResultStatus {
 			static_cast<void>(stack);
-			ResultStatus started = resolver->Start(host);
-			answered = started == ResultStatus::ok && resolver->GetState() == TcpIp::DnsState::finished;
-			if (answered) {
-				outcome = resolver->GetResult();
-			}
-
-			return started;
+			return TryStart(host, answered, outcome);
 		});
+	}
+
+
+	// Starts the resolution in the resolver. The caller holds the stack.
+	ResultStatus TryStart(std::string_view host, bool& answered, Result<Ipv4Address>& outcome) {
+		ResultStatus started = resolver->Start(host);
+		answered = started == ResultStatus::ok && resolver->GetState() == TcpIp::DnsState::finished;
+		if (answered) {
+			outcome = resolver->GetResult();
+		}
+
+		return started;
 	}
 
 
 	// The resolver runs through its Start, and its Poll and state inside the runner's wait. A runner with a thread of its own waits for the resolver
 	// while another port's resolution runs, until this port's deadline. Without one the port answers busy at once.
-	Result<Ipv4Address> ResolveWithResolver(std::string_view host, uint32 start, uint32 limitMs) {
+	Result<Ipv4Address> ResolveWithResolver(std::string_view host, uint32 start, uint32 limitMs, std::optional<uint32> generation) {
 		bool answered = false;
 		Result<Ipv4Address> outcome = ResultStatus::notReady;
 		ResultStatus started = StartResolution(host, answered, outcome);
 		if constexpr (RunnerType::HasOwnThread) {
 			while (started == ResultStatus::busy) {
-				bool available = runner.Wait(RemainingMs(start, limitMs), [this](StackType& stack) -> bool {
+				bool available = runner.Wait(RemainingMs(start, limitMs), [this, host, generation, &answered, &outcome, &started](StackType& stack) -> bool {
 					static_cast<void>(stack);
-					return resolver->GetState() != TcpIp::DnsState::resolving;
+					if (Ended(generation)) {
+						return true;
+					}
+
+					started = TryStart(host, answered, outcome);
+					return started != ResultStatus::busy;
 				});
 				if (!available) {
 					// The resolution in the resolver is another port's, so it is not cancelled.
 					return ResultStatus::timeout;
 				}
 
-				started = StartResolution(host, answered, outcome);
+				if (EndedNow(generation)) {
+					return EndedResolution(started == ResultStatus::ok && !answered);
+				}
 			}
+		}
+
+		if (EndedNow(generation)) {
+			return EndedResolution(started == ResultStatus::ok && !answered);
 		}
 
 		if (started == ResultStatus::busy) {
@@ -420,22 +494,24 @@ private:
 		}
 
 		if (!answered) {
-			bool finished = runner.Wait(RemainingMs(start, limitMs), [this, &outcome](StackType& stack) -> bool {
+			runner.Wait(RemainingMs(start, limitMs), [this, generation, &answered, &outcome](StackType& stack) -> bool {
 				static_cast<void>(stack);
 				resolver->Poll();
-				if (resolver->GetState() != TcpIp::DnsState::finished) {
-					return false;
+				if (resolver->GetState() == TcpIp::DnsState::finished) {
+					outcome = resolver->GetResult();
+					answered = true;
+					return true;
 				}
 
-				outcome = resolver->GetResult();
-				return true;
+				return Ended(generation);
 			});
-			if (!finished) {
+			if (!answered) {
+				// Nothing else starts a resolution while this one runs, so the resolver still holds this port's, and Cancel ends only that.
 				runner.Call([this](StackType& stack) {
 					static_cast<void>(stack);
 					resolver->Cancel();
 				});
-				return ResultStatus::timeout;
+				return EndedNow(generation) ? ResultStatus::noConnection : ResultStatus::timeout;
 			}
 		}
 
@@ -448,7 +524,7 @@ private:
 
 
 	// Opens the connection to address and port, with the time left of the connect timeout since start, and waits for the handshake.
-	ResultStatus Connect(Ipv4Address address, uint16 port, uint32 start) {
+	ResultStatus Connect(Ipv4Address address, uint16 port, uint32 start, uint32 generation) {
 		uint32 remaining = RemainingMs(start, parameters.connectTimeoutMs);
 		if (remaining == 0U) {
 			return ResultStatus::timeout;
@@ -458,7 +534,12 @@ private:
 		settings.noDelay = true;
 		settings.connectTimeoutMs = remaining;
 		Endpoint peer{ address, port };
-		Result<TcpIp::TcpSocket> opened = runner.Call([this, peer, settings](StackType& stack) -> Result<TcpIp::TcpSocket> {
+		// The check and the connect are in one call, and handle is stored in it too, so a Close() cannot come between them.
+		Result<TcpIp::TcpSocket> opened = runner.Call([this, peer, settings, generation](StackType& stack) -> Result<TcpIp::TcpSocket> {
+			if (closeCount != generation) {
+				return ResultStatus::noConnection;
+			}
+
 			Result<TcpIp::TcpSocket> result = stack.ConnectTcp(peer, settings);
 			if (result.IsOk()) {
 				handle = result.Value();
