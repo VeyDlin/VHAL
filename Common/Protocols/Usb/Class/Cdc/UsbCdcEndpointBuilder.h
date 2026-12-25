@@ -12,14 +12,18 @@
 //
 // The endpoint order is the one the functions read: endpoint 0 is the notification IN (interrupt), endpoint 1 the bulk IN and endpoint 2
 // the bulk OUT. An address left out is assigned by the configuration builder, in that order and so the numbers the other endpoints of the
-// device do not use. The notification packet is 16 bytes in both functions, and the bulk packets are 64 bytes (full speed).
+// device do not use. The notification packet is 16 bytes in both functions. The descriptors name the full-speed bulk packets (64 bytes);
+// the high-speed configuration is derived from them with UsbHighSpeedConfiguration(), which makes each bulk packet 512 bytes, so a
+// function that runs at high speed opens its data endpoints with HighSpeedBulkPacketSize.
 template<typename TBuilder>
 class UsbCdcEndpointBuilder {
 public:
 	// The notification packet size. The descriptor and the function must agree on it, so it is a constant, not an option.
 	static constexpr uint16 NotificationPacketSize = 16;
-	// The bulk packet size of both data endpoints (full speed).
+	// The bulk packet size of both data endpoints at full speed (USB 2.0 section 5.8.3).
 	static constexpr uint16 BulkPacketSize = 64;
+	// The bulk packet size of both data endpoints at high speed (USB 2.0 section 5.8.3).
+	static constexpr uint16 HighSpeedBulkPacketSize = 512;
 	// The interval of the notification endpoint when IntervalMs() is not called.
 	static constexpr uint8 DefaultIntervalMs = 16;
 

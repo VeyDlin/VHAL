@@ -19,7 +19,7 @@ Headers:
 | Interface | Descriptors, in order |
 |-----------|-----------------------|
 | 0, communication (class 0x02, subclass 0x0D, protocol 0x00) | Header (bcdCDC 0x0110), Union (control 0, subordinate 1), Ethernet Networking (iMACAddress is a run-time string), NCM (bcdNcmVersion 1.00, bmNetworkCapabilities 0x21), then the notification endpoint |
-| 1, data (class 0x0A, protocol 0x01, NTB) | Alternate 0 with no endpoints (no traffic), then alternate 1 with the bulk IN and bulk OUT endpoints, 64 bytes each |
+| 1, data (class 0x0A, protocol 0x01, NTB) | Alternate 0 with no endpoints (no traffic), then alternate 1 with the bulk IN and bulk OUT endpoints, 64 bytes each at full speed, and 512 bytes each at high speed when the device is built with `HighSpeed()` (see [High Speed](#high-speed)) |
 
 The endpoint order is the one `NcmFunction` reads, and the one `Function(i).endpoints` gives: notification IN (interrupt, 16 bytes), bulk IN, bulk OUT.
 
@@ -123,7 +123,7 @@ Multicast filters, statistics, net address, CRC mode and the maximum datagram si
 
 | Alternate | Effect |
 |-----------|--------|
-| 1 | Opens the bulk pair and starts a session: the NTB sequence restarts at 0, the queued frames are dropped, and the OUT endpoint is armed. The NTB input size, the datagram limit and the packet filter keep the values the host set. The notification endpoint sends CONNECTION_SPEED_CHANGE (12 Mbit/s both ways), then NETWORK_CONNECTION(1), or NETWORK_CONNECTION(0) when the link is down |
+| 1 | Opens the bulk pair and starts a session: the NTB sequence restarts at 0, the queued frames are dropped, and the OUT endpoint is armed. The NTB input size, the datagram limit and the packet filter keep the values the host set. The notification endpoint sends CONNECTION_SPEED_CHANGE (12 Mbit/s both ways at full speed, 480 Mbit/s at high speed), then NETWORK_CONNECTION(1), or NETWORK_CONNECTION(0) when the link is down |
 | 0 | Closes the bulk pair and drops the queued frames. Sends NETWORK_CONNECTION(0) only when the host holds the link up: the state of the last connection notification the host took, or of a connection in flight that says up. A notification the session queued and the host never took is dropped. The NTB input size and datagram limit go back to `InNtbSize` and no limit, and the packet filter to 0 |
 
 The host sets the NTB input size on alternate 0 before it selects alternate 1 (Linux `cdc_ncm` does), so alternate 1 keeps the value.
@@ -134,7 +134,7 @@ A bus reset and a deconfiguration end the session the same way, without the noti
 
 Receive. The host's NTB is taken into the OUT buffer. `Process()` checks it and queues its frames, then arms the OUT endpoint again. The endpoint NAKs the host until the buffer is parsed. An arm the endpoint refuses (busy, or halted) is tried again by every `Process()` until it takes. A block with any broken rule delivers nothing, and is counted by its rule (`GetMalformedCount()`). A frame that does not fit the receive queue is dropped and counted. A block the host sent in a session that has ended (alternate 0, a bus reset, a deconfiguration, or a new alternate 1 before `Process()`) is dropped and counted as dropped stale (`ntbsDroppedStale`), not as received. The frames a block queued before its session ended are counted as dropped on receive. The OUT endpoint is armed again in the new session at once.
 
-Send. `Process()` packs the queued frames into one IN block, no larger than the host's NTB input size, and starts it when the IN endpoint is idle. Frames queued while a block is in flight wait for the next block, so they batch naturally. A block that is a whole number of 64-byte packets and smaller than the host's input size ends with a zero-length packet. A block of exactly the host's input size gets none: the host reads up to that size, so its read ends with the block. The block's sequence number counts from 0 in each session. The NCM block rule is kept as it is; the bulk pair of the other classes uses the rule of the [Vendor page](../Vendor/Readme.md#packets-and-transfers).
+Send. `Process()` packs the queued frames into one IN block, no larger than the host's NTB input size, and starts it when the IN endpoint is idle. Frames queued while a block is in flight wait for the next block, so they batch naturally. A block that is a whole number of bulk packets (64 bytes at full speed, 512 at high speed) and smaller than the host's input size ends with a zero-length packet. A block of exactly the host's input size gets none: the host reads up to that size, so its read ends with the block. The block's sequence number counts from 0 in each session. The NCM block rule is kept as it is; the bulk pair of the other classes uses the rule of the [Vendor page](../Vendor/Readme.md#packets-and-transfers).
 
 A block is built in `Process()`, not in the interrupt. Its frames leave the queue when the block is committed, and the input size and datagram limit are read with the session together, so a change of either during the build is seen. The block is committed only if the session is the same and the block fits the limits the host holds at that moment. A committed block that the endpoint has not taken yet (its endpoint halted, or the start was refused) is checked again before it starts. If the host lowered its input size under it, it is withdrawn: its frames are counted in `framesDroppedSend`, and its sequence number is given back. A block withdrawn by the end of a session is counted the same way, and so is a block the session ends while it is in flight: the endpoint abandons it with no completion, so the host never takes it.
 
@@ -147,6 +147,19 @@ Context:
 | `OnTransferComplete`, `OnEndpointHaltChanged`, `OnSetInterface`, `OnConfigured`, `OnDeconfigured`, `OnBusReset`, `OnControlRequest`, `OnControlDataReceived` | Interrupt | Short. They start transfers and set flags. They never parse, pack or copy frames |
 | `SendFrame()`, `ReceiveFrame()`, `NextFrameLength()`, `PeekFrame()`, `ReleaseFrame()`, `SetLinkUp()`, `Process()` | Thread | The queues are touched by the thread only. The interrupt asks for a session reset with a flag, and the thread applies it before it reads a queue. The frame calls return `busy`, 0 or an empty span when called from interrupt context (`System::IsInterrupt()`), so a handler that calls them by mistake changes nothing |
 | The state the interrupt reads | Both | Read and written inside `System::CriticalSection` when the thread side changes it. The blocks are built outside the sections |
+
+### High Speed
+
+One object serves both speeds. The speed is the one the device context reports, which is the speed of the last bus reset. A bus reset ends the session, so a device that is reset at the other speed opens its endpoints with the other packet size. The device is built with `HighSpeed()` in its chain and started with `highSpeed` set on a port that enumerates at high speed:
+
+| Part | Full speed | High speed |
+|------|------------|------------|
+| Bulk IN and OUT in the configuration | 64 bytes | 512 bytes (the high-speed configuration, derived from the full-speed one by `UsbHighSpeedConfiguration()`, USB 2.0 section 9.2.6.6) |
+| Notification endpoint | 16 bytes, bInterval 16 (16 ms) | 16 bytes, bInterval 8 (2^7 microframes, 16 ms, section 9.6.6) |
+| Bulk packet of the data endpoints, the zero-length packet rule | 64 bytes | 512 bytes (USB 2.0 section 5.8.3) |
+| CONNECTION_SPEED_CHANGE rate | 12 Mbit/s | 480 Mbit/s |
+
+The other-speed configuration and the device qualifier are built from the same chain, so the host reads each speed's form on either speed. A device without `HighSpeed()` has none of these bytes and enumerates at full speed only, so its function opens 64-byte packets. The block sizes are the template's at both speeds: the default of 2048 bytes is four 512-byte packets.
 
 ### Service
 
@@ -169,7 +182,7 @@ Limits and choices:
 - A block received before the path closed is dropped, even when its parse had not yet run. Each session has a generation, and a block belongs to the one it arrived in.
 - A session end clears the queued frames of both directions at the next thread call, and counts them (`framesDroppedSend`, `framesDroppedReceive`). No thread call reads a queue while a session change is pending, so a frame queued in one session is never sent in the next.
 - A block that the host's lowered input size no longer fits, while the IN endpoint is halted, is withdrawn by the first `Process()` after the halt clears, not while the halt lasts. Its frames are counted as dropped on send. They left the queue when the block was committed. That is the rule, not a leak; the counts show it.
-- The link bit rate in CONNECTION_SPEED_CHANGE is 12 Mbit/s in both directions. The host shows the speed; it does not pace the data.
+- The link bit rate in CONNECTION_SPEED_CHANGE is 12 Mbit/s in both directions at full speed, and 480 Mbit/s at high speed. The host shows the speed; it does not pace the data.
 - A block holds at most 128 frames (the builder's table, `MaxDatagramsPerNtb`).
 
 ### Host Support
@@ -190,4 +203,6 @@ The host tests are in `.test` and run with `./test.cmd USB`. The serial port's t
 - `TestNcmContract.cpp`: the `EthernetLink` half: the MAC and MTU, the link state and its handler across the data path and the application's state, the receive view and the release (including a foreign span and a session end), the send path through the base, and the frame calls from interrupt context.
 - `TestNcmNtb16.cpp`: the NTB-16 codec on its own: the parameter structure, the parser's rules (including the blocks of 12 to 15 bytes, which have no room for an NDP), the builder's layout and padding, and round trips.
 - `TestNcmService.cpp`: the service handler. Each event of the Service list calls it, in the call that causes it, and the handler is not called when it is removed, or without one. A random run with resets, halts, alternate settings, a lost link and full queues, three seeds: a thread that calls `Process()` only when the handler has run sees the same frames, in the same order and with the same counts, as one that calls it at every step, and no frame waits at the end.
+- `TestNcmHighSpeed.cpp`: the device with `HighSpeed()` on the scripted host, whose adapter refuses a bulk packet size that does not match the speed of the bus (USB 2.0 section 5.8.3). The configuration, the other-speed configuration and the qualifier at each speed, byte by byte; enumeration at both speeds; the full-speed bulk pair opened with 64 bytes; the speed change at 12 Mbit/s; 200 frames each way at full speed; a bus reset that changes the speed and the descriptors with it. The high-speed data path is not run here: two 512-byte bulk endpoints and the notification endpoint do not fit the simulator's 1 KB of packet memory, which models the G431 full-speed core.
+- `Periphery/Adapter/Port/ESP32/.test/TestNcmHighSpeedP4.cpp`: the same device on the ESP32-P4 register model, through the device core, on the slave adapter and on the buffer DMA adapter (`AusbBufferDma`). Enumeration at high speed and at full speed, the packet size each endpoint has in the register model, the speed change at 480 Mbit/s and 12 Mbit/s, blocks of exactly 512 and 1024 bytes each way with the zero-length packet, 60 frames each way at high speed, and a bus reset that changes the speed (high, full, high) with a block at each.
 - `BuilderErrors/ncm_*.cpp`: the compile errors of the NCM builder, each with the message it must give.
