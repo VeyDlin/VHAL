@@ -33,6 +33,8 @@ public:
 	static constexpr std::size_t NcmTxFrames = 4U;
 	static constexpr std::size_t NcmRxFrames = 4U;
 	static constexpr uint16 ProductId = DemoProducts::NetworkF411ProductId;
+	// The OTG FS port runs at full speed only.
+	static constexpr bool HighSpeed = false;
 
 
 public:

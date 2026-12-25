@@ -20,3 +20,12 @@ config VHAL_DEMO_WIFI_SSID
 config VHAL_DEMO_WIFI_PASSWORD
 	string "Access point password to join in the WebSocket client test"
 	default "vhal-ws-test-1234"
+
+config VHAL_DEMO_USB_NETWORK
+	bool "Run the USB network demo instead of the VUB demo"
+	depends on !VHAL_DEMO_WEBSOCKET_CLIENT
+	default n
+	help
+		The chip is a network adapter for the PC over the high-speed connector: one CDC-NCM function at high speed, with the TCP/IP stack,
+		the web page and the three stream services of .demo/Shared/UsbNetwork. The console stays on the FS connector. The board's part is
+		Application/DemoUsbNetwork. Set it in sdkconfig.usb-network, which also sets the optimization and the panic output.

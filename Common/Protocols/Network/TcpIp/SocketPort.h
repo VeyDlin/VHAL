@@ -447,7 +447,7 @@ private:
 	// refuses a name with notSupported. generation is the count that an Open() took; Resolve() gives none, and then nothing ends it.
 	Result<Ipv4Address> ResolveName(std::string_view host, uint32 start, uint32 limitMs, std::optional<uint32> generation) {
 		Ipv4Address literal;
-		if (TcpIp::AddressCodec::ParseIpv4Literal(host, literal)) {
+		if (Ipv4Address::TryParse(host, literal)) {
 			return literal;
 		}
 

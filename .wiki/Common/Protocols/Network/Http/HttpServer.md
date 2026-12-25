@@ -103,6 +103,8 @@ The writer gathers the parts of a response and writes them with as few socket wr
 
 `StartBody` adds a `Connection` header from the request: `close` for a request that is not keep-alive, `keep-alive` for an HTTP/1.0 keep-alive request, and nothing for an HTTP/1.1 keep-alive request. `StartChunked` adds the same header on HTTP/1.1, and `Connection: close` on HTTP/1.0 (see Streaming).
 
+A 1xx and a 204 have no body. `Respond(204U)` and `StartBody(0)` leave out `Content-Length` for them, as RFC 9110 section 8.6 asks. `StartBody()` with a length and `StartChunked()` return `invalidParameter`.
+
 A call in the wrong order returns `invalidParameter` and writes nothing. A data refusal returns `invalidData`: a body longer than the announced length, a body finished before its length, and any call after `TakeOver()`.
 
 `Begin()` accepts only the statuses that have a reason phrase: 100, 101, 200, 201, 204, 304, 400, 404, 405, 408, 414, 431, 500, 501 and 505. Any other status returns `invalidParameter`.
@@ -111,7 +113,7 @@ A call in the wrong order returns `invalidParameter` and writes nothing. A data 
 
 ### Gathering
 
-The parts of a response wait in a buffer of `WriteBufferBytes` bytes, which the server owns. A part that fits into the free room is copied. A part that does not fit flushes the buffer first. After that, a part of the buffer's size or more is written on its own, from the caller's memory, and a smaller part is copied. So a small answer, head and body, goes out in one socket write, and a large piece of a body is not copied. The gathered bytes are written when the response is complete, at the end of the header block (`EndHeaders()`), before `100 Continue`, before a takeover, and at `Flush()`.
+The parts of a response wait in a buffer of `WriteBufferBytes` bytes, which the server owns. A part that fits into the free room is copied. A smaller part than the buffer that does not fit fills it, the buffer is written, and the rest of the part is copied. A part of the buffer's size or more is written on its own, from the caller's memory, after the bytes that wait. So a small answer, head and body, goes out in one socket write, a body that comes in small pieces goes out in writes of the whole buffer, and a large piece of a body is not copied. A buffer of 1460 bytes gives whole segments on Ethernet. The gathered bytes are written when the response is complete, at the end of the header block (`EndHeaders()`), before `100 Continue`, before a takeover, and at `Flush()`.
 
 `Flush()` writes the gathered bytes now, for a handler that streams within one call. It returns `ok` when nothing is gathered. After a failed write it returns the first error, as every later write does. It returns `invalidData` after `TakeOver()`.
 

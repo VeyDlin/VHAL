@@ -22,6 +22,8 @@
 // The constants: ChipName and RandomSourceNote (the text of the pages), UniqueIdSize, the stack depths of the threads in words
 // (OS::StackWords() turns them into the kernel's unit), the TCP sizes, the pieces that the services write (a piece smaller than a segment
 // of 1460 bytes is a packet of its own, and small packets cost the rate), the NCM queue sizes and ProductId (the USB product of the board).
+// HighSpeed is true on a board whose USB device runs at high speed: its descriptors then have the high-speed forms, and the port is asked
+// for highSpeed. A full-speed board gives false.
 template<typename BoardType>
 concept UsbNetworkBoard = requires(std::span<uint8, BoardType::UniqueIdSize> uniqueId) {
 	{ BoardType::UsbAdapter() } -> std::convertible_to<UsbDeviceAdapter&>;
@@ -45,4 +47,5 @@ concept UsbNetworkBoard = requires(std::span<uint8, BoardType::UniqueIdSize> uni
 	BoardType::NcmTxFrames;
 	BoardType::NcmRxFrames;
 	BoardType::ProductId;
+	BoardType::HighSpeed;
 };

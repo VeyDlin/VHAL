@@ -1,0 +1,8 @@
+# Selects the USB network demo on the ESP32-P4. Pass it after sdkconfig.defaults of the demo, for example
+# idf.py -D SDKCONFIG_DEFAULTS="<demo defaults>;<this file>". The console stays on the USB Serial/JTAG connector (sdkconfig.defaults).
+# The optimization is the one for speed, and the panic text is printed on the console, then the chip restarts. The watchpoint at the end of each
+# stack names a thread whose stack is too small, instead of only restarting the chip.
+CONFIG_VHAL_DEMO_USB_NETWORK=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y

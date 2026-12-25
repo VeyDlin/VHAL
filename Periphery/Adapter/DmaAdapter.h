@@ -1,6 +1,7 @@
 #pragma once
 #include "IAdapter.h"
 #include <Utilities/Callback/Function.h>
+#include <span>
 
 #define VHAL_DMA_ADAPTER
 
@@ -189,6 +190,26 @@ public:
 
 		return channelEnabled ? ResultStatus::busy : ResultStatus::stop;
 	}
+
+	// The count is the number of items of to. The span is not a template argument, so an array converts to it. A transfer longer
+	// than 32 bits is refused with outOfRange, and nothing starts.
+	template <typename T>
+	ResultStatus Start(const T* from, std::type_identity_t<std::span<T>> to) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if(to.size() > maxUint32Value / sizeof(T)) {
+			return ResultStatus::outOfRange;
+		}
+
+		return StartTransfer(
+			reinterpret_cast<const uint8*>(from),
+			reinterpret_cast<uint8*>(to.data()),
+			static_cast<uint32>(sizeof(T) * to.size())
+		);
+	}
+
 
 	template <typename T>
 	ResultStatus Start(const T* from, T* to, uint32 count) {

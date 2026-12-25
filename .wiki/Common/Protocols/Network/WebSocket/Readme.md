@@ -185,7 +185,8 @@ Rules for the application:
 
 ```cpp
 Memory::Heap<Memory::IncrementalDefrag<2>> heap(32768);
-WebSocketClient client(socket, heap);
+Memory::AllocatorOf memory(heap);
+WebSocketClient client(socket, memory);
 ```
 
 `PoolAllocator` works too, with a block size of at least `maxMessageSize`. Its `Reallocate` cannot grow past one block, so a message larger than a block returns `outOfMemory`.
@@ -207,7 +208,8 @@ Connects to a streaming speech-to-text endpoint with a bearer token, sends 100 m
 
 static ASocket channelSocket;
 static Memory::Heap<Memory::IncrementalDefrag<2>> channelHeap(32768);
-static WebSocketClient channel(channelSocket, channelHeap);
+static Memory::AllocatorOf channelMemory(channelHeap);
+static WebSocketClient channel(channelSocket, channelMemory);
 static constexpr size_t kFrameBytes = 3200; // 100 ms of 16 kHz PCM16 mono
 
 

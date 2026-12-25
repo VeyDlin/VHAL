@@ -49,6 +49,7 @@ void ExpectAllOperationsRefused(I2cAdapterF4& i2c) {
 	uint8 data = 0x55;
 	uint8 buffer[2] = { 0, 0 };
 	uint8 list[2] = { 0, 0 };
+	uint8 received = 0;
 
 	EXPECT(i2c.Write(device, address, data) == ResultStatus::noInit);
 	EXPECT(i2c.WriteArray(device, address, buffer, 2) == ResultStatus::noInit);
@@ -57,7 +58,7 @@ void ExpectAllOperationsRefused(I2cAdapterF4& i2c) {
 	EXPECT(i2c.WriteAsync(device, address, data) == ResultStatus::noInit);
 	EXPECT(i2c.WriteArrayAsync(device, address, buffer, 2) == ResultStatus::noInit);
 	EXPECT(i2c.ReadArrayAsync(device, address, buffer, 2) == ResultStatus::noInit);
-	EXPECT(i2c.ReadAsync<uint8>(device, address).Error() == ResultStatus::noInit);
+	EXPECT(i2c.ReadAsync(device, address, received) == ResultStatus::noInit);
 	EXPECT(i2c.Await() == ResultStatus::noInit);
 	EXPECT(i2c.SetSlaveListen(true) == ResultStatus::noInit);
 	EXPECT(i2c.CheckDevice(device, 1) == ResultStatus::noInit);

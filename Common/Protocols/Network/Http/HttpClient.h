@@ -37,17 +37,17 @@ public:
 
 	struct Request {
 		Method method = Method::Get;
-		std::string_view url;
-		std::span<const Header> headers;
-		std::span<const uint8> body;
+		std::string_view url = {};
+		std::span<const Header> headers = {};
+		std::span<const uint8> body = {};
 	};
 
 	struct UrlParts {
 		Scheme scheme = Scheme::Http;
-		std::string_view host;
+		std::string_view host = {};
 		uint16 port = 80;
 		// Path and query as they go into the request line. Empty means "/".
-		std::string_view target;
+		std::string_view target = {};
 	};
 
 	struct Options {

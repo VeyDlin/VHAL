@@ -14,7 +14,7 @@ if (sharedMutex.Lock(100ms)) {
 }
 
 // In thread B:
-if (sharedMutex.Lock(Mutex::waitForEver)) {
+if (sharedMutex.Lock(OS::Mutex::waitForEver)) {
     // Will block until thread A releases
     sharedMutex.UnLock();
 }
@@ -35,8 +35,8 @@ Always pair `Lock()` with `UnLock()`. If a thread that holds the mutex is delete
 
 | Constant | Description |
 |----------|-------------|
-| `Mutex::waitForEver` | Block indefinitely until the mutex becomes available |
-| `Mutex::notWait` | Return immediately — `Lock()` returns `false` if already held |
+| `OS::Mutex::waitForEver` | Block indefinitely until the mutex becomes available |
+| `OS::Mutex::notWait` | Return immediately — `Lock()` returns `false` if already held |
 
 ## ISR Safety
 
@@ -58,7 +58,7 @@ OS::Mutex spiBusMutex;
 class SensorTask: public OS::ThreadStatic<256> {
     void Execute() override {
         while (true) {
-            if (spiBusMutex.Lock(Mutex::waitForEver)) {
+            if (spiBusMutex.Lock(OS::Mutex::waitForEver)) {
                 Bsp::spi.WriteArray(cmd, sizeof(cmd));
                 Bsp::spi.ReadArray(data, sizeof(data));
                 spiBusMutex.UnLock();
@@ -71,7 +71,7 @@ class SensorTask: public OS::ThreadStatic<256> {
 class DisplayTask: public OS::ThreadStatic<256> {
     void Execute() override {
         while (true) {
-            if (spiBusMutex.Lock(Mutex::waitForEver)) {
+            if (spiBusMutex.Lock(OS::Mutex::waitForEver)) {
                 Bsp::spi.WriteArray(frameBuffer, sizeof(frameBuffer));
                 spiBusMutex.UnLock();
             }

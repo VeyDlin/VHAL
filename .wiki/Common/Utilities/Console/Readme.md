@@ -162,6 +162,10 @@ console << "Temperature: " << 23.5f << " C" << Console::endl;
 // Booleans
 console << "Active: " << true << Console::endl;
 
+// A ResultStatus prints its number, as static_cast<uint32> of it does: 20 for notFound
+console << "Status: " << ResultStatus::notFound << Console::endl;      // "Status: 20\r\n"
+console << Console::hex(ResultStatus::notFound) << Console::endl;      // "14\r\n"
+
 // Set default integer format for subsequent integers
 console << Print::Format::Hex << 255 << Console::endl;      // "FF\r\n"
 console << Print::Format::Dec << 255 << Console::endl;      // "255\r\n"

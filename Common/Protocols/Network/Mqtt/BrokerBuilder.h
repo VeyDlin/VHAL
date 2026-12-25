@@ -21,6 +21,7 @@
 //
 // A later module is added the same way: one flag in BrokerSettings or one type, one
 // builder method here that sets it, and an if constexpr in the broker that reads it. A module that is not chosen is not built in.
+#include <Protocols/Network/MillisecondClock.h>
 #include <Protocols/Network/Mqtt/BrokerAuthentication.h>
 #include <Protocols/Network/Mqtt/BrokerSessionStore.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
@@ -162,10 +163,11 @@ public:
 	}
 
 
-	// The clock: a function that returns milliseconds as uint32. The broker takes wrap-safe differences of its values (Ticks.h). Required.
-	template <uint32 (*Fn)()>
-	constexpr BrokerBuilder<ListenerKind, Fn, RetainedKind, AuthenticatorKind, AuthorizerKind, SessionStoreKind> Clock() const {
-		return BrokerBuilder<ListenerKind, Fn, RetainedKind, AuthenticatorKind, AuthorizerKind, SessionStoreKind>(settings);
+	// The clock: a function that returns milliseconds as uint32 or uint64, for example System::GetMs. Required. A uint64 clock is cut to its
+	// low 32 bits (Protocols/Network/MillisecondClock.h); the broker takes wrap-safe differences of its values (Ticks.h).
+	template <auto (*Fn)()>
+	constexpr BrokerBuilder<ListenerKind, MillisecondClock<Fn>(), RetainedKind, AuthenticatorKind, AuthorizerKind, SessionStoreKind> Clock() const {
+		return BrokerBuilder<ListenerKind, MillisecondClock<Fn>(), RetainedKind, AuthenticatorKind, AuthorizerKind, SessionStoreKind>(settings);
 	}
 
 

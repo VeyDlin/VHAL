@@ -21,6 +21,7 @@ The device keeps copies of the descriptor spans, not the bytes. The arrays behin
 | Method | Context | Returns | Description |
 |--------|---------|---------|-------------|
 | `Start(const UsbDeviceAdapter::Parameters&)` | Thread | `ResultStatus` | Checks the set and the functions, applies the parameters, subscribes to the adapter events and connects |
+| `Start()` | Thread | `ResultStatus` | The same with the default parameters: four endpoint numbers, no start-of-frame events, full speed |
 | `SetSerialNumber(std::span<const uint8>)` | Thread, before `Start()` | `ResultStatus` | Gives the string at iSerialNumber at run time. Refused unless the set reserves it (`SerialNumberAtRuntime()`). See [Serial Number](#serial-number) |
 | `SetRuntimeString(uint8, std::span<const uint8>)` | Thread, before `Start()` | `ResultStatus` | Gives the descriptor of a run-time string the set reserves, such as a MAC address. See [Run-Time Strings](#run-time-strings) |
 | `Stop()` | Thread, in a critical section | none | Deconfigures, closes the endpoints and detaches. Does nothing when not started |
