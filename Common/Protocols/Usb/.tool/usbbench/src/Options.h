@@ -36,8 +36,8 @@ struct Options {
 	std::uint64_t bytes = 0;
 	std::uint64_t reconnectMs = 0;
 	// The source named by "source ram|flash", or by "--source" on in. Empty when neither is given.
-	std::optional<BenchProtocol::Source> source;
-	std::string serial;
+	std::optional<BenchProtocol::Source> source{};
+	std::string serial{};
 	bool allDevices = false;
 };
 

@@ -34,9 +34,9 @@ public:
 		// Offered in Sec-WebSocket-Protocol, most preferred first. The server must pick one of them, or none.
 		std::span<const std::string_view> subprotocols{};
 		// Required. Returns 32 random bits per call. The handshake key and every frame mask come from it.
-		Callback::Function<uint32()> randomSource;
+		Callback::Function<uint32()> randomSource{};
 		// Required. Milliseconds from a monotonic clock, for example esp_timer_get_time() / 1000.
-		Callback::Function<uint32()> clockMs;
+		Callback::Function<uint32()> clockMs{};
 		// Limit for the TCP connect and the TLS handshake, passed to the SocketAdapter's connect timeout. Must be above 0.
 		uint32 connectTimeoutMs = 10000;
 		// Limit for the whole handshake, from the request to the end of a rejected body. Reads and the request write

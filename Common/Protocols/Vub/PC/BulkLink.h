@@ -62,8 +62,8 @@ public:
 	// The device to open. Windows uses interfaceGuid, serial, inEndpoint and outEndpoint. Linux uses vendorId, productId,
 	// interfaceNumber, serial, inEndpoint and outEndpoint. serial is optional: an empty one matches any device.
 	struct Settings {
-		std::string interfaceGuid;
-		std::string serial;
+		std::string interfaceGuid{};
+		std::string serial{};
 		std::uint16_t vendorId = 0;
 		std::uint16_t productId = 0;
 		std::uint8_t interfaceNumber = 0;

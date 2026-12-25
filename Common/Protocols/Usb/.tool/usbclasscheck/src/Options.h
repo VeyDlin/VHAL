@@ -30,9 +30,9 @@ enum class ParseResult : std::uint8_t {
 struct Options {
 	Command command = Command::None;
 	CompositeCheck compositeCheck = CompositeCheck::All;
-	std::string serial;
-	std::string dfuUtil;
-	std::string console;
+	std::string serial{};
+	std::string dfuUtil{};
+	std::string console{};
 };
 
 ParseResult ParseOptions(int argc, char** argv, Options& options, std::string& error);

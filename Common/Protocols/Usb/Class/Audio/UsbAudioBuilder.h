@@ -187,7 +187,7 @@ private:
 		bool volume = false;
 		bool mute = false;
 		uint8 address = 0;
-		std::string_view name;
+		std::string_view name{};
 	};
 
 
