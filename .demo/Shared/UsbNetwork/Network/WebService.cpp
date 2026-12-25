@@ -249,8 +249,9 @@ void WebThread::Execute() {
 
 	uint32 seen = 0U;
 	while (true) {
-		server.Process();
-		seen = runner.WaitForActivity(seen, ActivityWaitMs);
+		if (!server.Process()) {
+			seen = runner.WaitForActivity(seen, ActivityWaitMs);
+		}
 	}
 }
 }

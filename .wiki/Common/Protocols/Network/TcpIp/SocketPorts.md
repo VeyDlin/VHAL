@@ -205,8 +205,9 @@ public:
 	void Execute() override {
 		uint32 seen = 0U;
 		for (;;) {
-			server.Process();
-			seen = stackRunner.WaitForActivity(seen, 100U);
+			if (!server.Process()) {
+				seen = stackRunner.WaitForActivity(seen, 100U);
+			}
 		}
 	}
 

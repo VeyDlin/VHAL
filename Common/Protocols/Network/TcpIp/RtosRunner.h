@@ -59,7 +59,8 @@
 // never hidden by the cap.
 //
 // WaitForActivity returns the count at once when it differs from the count it was given, so a server loop
-// `server.Process(); seen = runner.WaitForActivity(seen, 100U);` misses nothing that happens between the two calls.
+// `if (!server.Process()) { seen = runner.WaitForActivity(seen, 100U); }` misses nothing that happens between the two calls. It waits only after a
+// pass of the server that did nothing: a pass takes a part of what has come, and the rest makes no new activity.
 #include <Utilities/DataTypes.h>
 #include <OS/Event.h>
 #include <OS/Mutex.h>

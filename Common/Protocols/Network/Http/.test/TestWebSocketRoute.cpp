@@ -710,6 +710,52 @@ void SlotReturnLetsUpgradeAtListenerLimit() {
 }
 
 
+// The passes of the sessions up to the first one that did nothing, which is not counted. The clock stands still, so the bytes that wait in the
+// socket are the only reason for a pass to return true.
+std::size_t PassesThatDidSomething() {
+	std::size_t passes = 0U;
+	while (passes < MaximumRounds && chatServer.Process()) {
+		passes++;
+	}
+
+	return passes;
+}
+
+
+// The pool tells whether a session did something: false for a quiet session, true while the pieces of a long message wait, and true when the
+// session ends.
+void ProcessTellsWhenWorkMayBeLeft() {
+	ResetState();
+	ServerFixture fixture;
+	VHAL_CHECK_EQ(fixture.Start(), ResultStatus::ok);
+	SocketAdapterHost client;
+	VHAL_CHECK(Connect(fixture, client));
+	std::string received;
+	VHAL_CHECK(Upgrade(fixture, client, received, ""));
+	VHAL_CHECK_EQ(PassesThatDidSomething(), std::size_t(0U));
+
+	const std::string text(100U, 'a');
+	VHAL_CHECK_EQ(Send(client, MaskedFrame(0x81U, text)), ResultStatus::ok);
+	std::size_t passes = 0U;
+	for (std::size_t roundIndex = 0U; roundIndex < MaximumRounds && passes == 0U; roundIndex++) {
+		passes = PassesThatDidSomething();
+	}
+
+	VHAL_CHECK(passes > 0U);
+	SendsExpectedServerBytes(fixture, client, ServerFrame(0x81U, text));
+
+	VHAL_CHECK_EQ(Send(client, MaskedFrame(0x88U, CodeBytes(1000U))), ResultStatus::ok);
+	passes = 0U;
+	for (std::size_t roundIndex = 0U; roundIndex < MaximumRounds && passes == 0U; roundIndex++) {
+		passes = PassesThatDidSomething();
+	}
+
+	VHAL_CHECK(passes > 0U);
+	VHAL_CHECK_EQ(closeCount, std::size_t(1U));
+	VHAL_CHECK_EQ(PassesThatDidSomething(), std::size_t(0U));
+}
+
+
 int main() {
 	const struct TestCase {
 		const char *name;
@@ -727,6 +773,7 @@ int main() {
 		{ "websocket-route-close-from-server", CloseFromServerEndsWithPeerReply },
 		{ "websocket-route-stalled-peer-write-timeout", PeerThatStopsReadingFailsWithinWriteTimeoutAndLoopGoesOn },
 		{ "websocket-route-slot-return-at-listener-limit", SlotReturnLetsUpgradeAtListenerLimit },
+		{ "websocket-route-process-tells-when-work-is-left", ProcessTellsWhenWorkMayBeLeft },
 	};
 
 	for (const TestCase &testCase : cases) {

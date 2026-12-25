@@ -1948,6 +1948,78 @@ void ServerLaterAnswerOnThirdRunAfterContinue() {
 	VHAL_CHECK_EQ(fixture.listener.socket.written, std::string(continueLine) + std::string(answer));
 }
 
+
+// The passes of the server up to the first one that did nothing, which is not counted.
+std::size_t PassesThatDidSomething(FakeServerFixture& fixture) {
+	std::size_t passes = 0U;
+	while (passes < MaximumRounds && fixture.server.Process()) {
+		passes++;
+	}
+
+	return passes;
+}
+
+
+// A loop that sleeps after a pass that returned false leaves nothing in the socket: the whole request has come, it is longer than one read of the
+// server, and it is answered before the first false.
+void ServerProcessReturnsTrueWhileBytesWait() {
+	ResetState();
+	FakeServerFixture fixture;
+	fixture.listener.socket.endStatus = ResultStatus::timeout;
+	VHAL_CHECK(!fixture.server.Process());
+
+	std::string request = "GET /hello HTTP/1.1\r\nHost: test\r\n";
+	for (std::size_t line = 0U; line < 10U; line++) {
+		request += "X-Note: 0123456789012345678901234567890123456789\r\n";
+	}
+
+	fixture.listener.socket.slices.push_back(request + "\r\n");
+	fixture.listener.pending = true;
+	VHAL_CHECK(PassesThatDidSomething(fixture) > 1U);
+	VHAL_CHECK_EQ(fixture.listener.socket.written, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+}
+
+
+// A step that has not answered is no progress, and its answer is, since the next request may wait in the socket already.
+void ServerProcessReturnsFalseWhileTheStepWaits() {
+	ResetState();
+	laterAnswerOnRun = 3U;
+	FakeServerFixture fixture;
+	fixture.listener.socket.endStatus = ResultStatus::timeout;
+	fixture.listener.socket.slices.push_back("GET /later-count HTTP/1.1\r\nHost: test\r\n\r\n");
+	fixture.listener.socket.slices.push_back("GET /ok HTTP/1.1\r\nHost: test\r\n\r\n");
+	fixture.listener.pending = true;
+
+	VHAL_CHECK(fixture.server.Process());
+	VHAL_CHECK_EQ(laterRuns, 1U);
+	VHAL_CHECK(!fixture.server.Process());
+	VHAL_CHECK_EQ(laterRuns, 2U);
+	VHAL_CHECK(fixture.server.Process());
+	VHAL_CHECK_EQ(laterRuns, 3U);
+	VHAL_CHECK_EQ(PassesThatDidSomething(fixture), 1U);
+	VHAL_CHECK(fixture.listener.socket.written.ends_with(OkResponse));
+}
+
+
+// A connection that is closed gives its slot back, so the pass that closes it returns true: by the idle time-out, and by the peer.
+void ServerProcessReturnsTrueForAClose() {
+	ResetState();
+	FakeServerFixture fixture;
+	fixture.server.SetTimeouts(100U, 5000U);
+	fixture.listener.socket.endStatus = ResultStatus::timeout;
+	fixture.listener.pending = true;
+	VHAL_CHECK_EQ(PassesThatDidSomething(fixture), 1U);
+	VhalSim::AdvanceMs(100U);
+	VHAL_CHECK_EQ(PassesThatDidSomething(fixture), 1U);
+	VHAL_CHECK(!fixture.listener.socket.IsOpen());
+
+	fixture.listener.pending = true;
+	VHAL_CHECK_EQ(PassesThatDidSomething(fixture), 1U);
+	fixture.listener.socket.endStatus = ResultStatus::connectionClosed;
+	VHAL_CHECK_EQ(PassesThatDidSomething(fixture), 1U);
+	VHAL_CHECK(!fixture.listener.socket.IsOpen());
+}
+
 }
 
 
@@ -2018,6 +2090,9 @@ int main() {
 		{ "http-server-incomplete-bytes-stay-with-connection", ServerIncompleteAnswerBytesStayWithItsConnection },
 		{ "http-server-without-write-buffer", ServerWithoutWriteBufferWritesEachPart },
 		{ "http-server-later-third-run-after-continue", ServerLaterAnswerOnThirdRunAfterContinue },
+		{ "http-server-process-true-while-bytes-wait", ServerProcessReturnsTrueWhileBytesWait },
+		{ "http-server-process-false-while-step-waits", ServerProcessReturnsFalseWhileTheStepWaits },
+		{ "http-server-process-true-for-a-close", ServerProcessReturnsTrueForAClose },
 	};
 
 	for (const TestCase &testCase : cases) {

@@ -96,8 +96,9 @@ void HttpClientJob(void* argument) {
 void HttpServerThread::Execute() {
 	uint32 seen = 0U;
 	for (;;) {
-		Server().Process();
-		seen = rig.serverRunner.WaitForActivity(seen, activityWaitMs);
+		if (!Server().Process()) {
+			seen = rig.serverRunner.WaitForActivity(seen, activityWaitMs);
+		}
 	}
 }
 

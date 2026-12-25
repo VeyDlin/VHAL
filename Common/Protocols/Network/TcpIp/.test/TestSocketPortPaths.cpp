@@ -688,8 +688,9 @@ void RunServer(ServerThread *thread) {
 	uint32 seen = 0U;
 	while (!thread->stop.load()) {
 		VhalSim::SetMs(SteadyNowMs());
-		thread->server->Process();
-		seen = thread->runner->WaitForActivity(seen, 10U);
+		if (!thread->server->Process()) {
+			seen = thread->runner->WaitForActivity(seen, 10U);
+		}
 	}
 }
 

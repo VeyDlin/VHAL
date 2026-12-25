@@ -170,13 +170,19 @@ public:
 	}
 
 
-	// Accepts at most one connection while a slot is free, then steps every open connection once.
-	void Process() {
+	// Accepts at most one connection while a slot is free, then steps every open connection once. Returns true when it did something: it took a
+	// connection or bytes, gave an answer that was waited for, or closed a connection. More may be left then, since a step reads at most
+	// ReadChunkBytes, so a loop that sleeps between its calls sleeps only after a call that returned false.
+	bool Process() {
 		uint32 now = System::GetTick32();
-		AcceptOne(now);
+		bool progress = AcceptOne(now);
 		for (Connection& connection : connections) {
-			StepConnection(connection, now);
+			if (StepConnection(connection, now)) {
+				progress = true;
+			}
 		}
+
+		return progress;
 	}
 
 
@@ -258,18 +264,20 @@ private:
 	}
 
 
-	void AcceptOne(uint32 now) {
+	// Returns true when a connection was taken.
+	bool AcceptOne(uint32 now) {
 		Connection *slot = FindFreeSlot();
 		if (slot == nullptr) {
-			return;
+			return false;
 		}
 
 		Result<SocketAdapter *> accepted = listener.Accept();
 		if (accepted.IsErr()) {
-			return;
+			return false;
 		}
 
 		Attach(*slot, *accepted.Value(), now);
+		return true;
 	}
 
 
@@ -284,39 +292,42 @@ private:
 	}
 
 
-	void StepConnection(Connection& connection, uint32 now) {
+	// Returns true when the connection took bytes, got its answer or was closed.
+	bool StepConnection(Connection& connection, uint32 now) {
 		if (connection.socket == nullptr) {
-			return;
+			return false;
 		}
 
 		if (connection.awaitingStep) {
-			WaitForStep(connection, now);
-			return;
+			return WaitForStep(connection, now);
 		}
 
 		// The upload limit is checked before the read: a piece read in the round in which the limit passes does not save the request.
 		if (UploadLimitPassed(connection, now)) {
 			TimeOut(connection);
-			return;
+			return true;
 		}
 
-		ReadAndFeed(connection, now);
-		if (connection.socket != nullptr && !connection.awaitingStep) {
-			CheckTimeouts(connection, now);
+		bool progress = ReadAndFeed(connection, now);
+		if (connection.socket != nullptr && !connection.awaitingStep && CheckTimeouts(connection, now)) {
+			progress = true;
 		}
+
+		return progress;
 	}
 
 
-	// One read of at most ReadChunkBytes. A read that ends the connection closes it; a read with no bytes does nothing.
-	void ReadAndFeed(Connection& connection, uint32 now) {
+	// One read of at most ReadChunkBytes. A read that ends the connection closes it; a read with no bytes does nothing and returns false.
+	bool ReadAndFeed(Connection& connection, uint32 now) {
 		std::array<uint8, ReadChunkBytes> buffer{};
 		Result<uint32> read = connection.socket->ReadByteArray(buffer.data(), ReadChunkBytes);
 		if (read.IsErr()) {
-			if (read.Error() != ResultStatus::timeout) {
-				Close(connection);
+			if (read.Error() == ResultStatus::timeout) {
+				return false;
 			}
 
-			return;
+			Close(connection);
+			return true;
 		}
 
 		if (!connection.requestActive) {
@@ -327,6 +338,7 @@ private:
 
 		std::span<const uint8> input(buffer.data(), static_cast<std::size_t>(read.Value()));
 		FeedInput(connection, input, now);
+		return true;
 	}
 
 
@@ -512,8 +524,9 @@ private:
 
 
 	// A deferred request whose step has not answered: the step runs again. When the wait limit has passed, the server answers 500 through
-	// AnswerWithoutStep. A request that ends this way goes on to the next request when the connection is kept alive.
-	void WaitForStep(Connection& connection, uint32 now) {
+	// AnswerWithoutStep. A request that ends this way goes on to the next request when the connection is kept alive. Returns false while the
+	// step has not answered.
+	bool WaitForStep(Connection& connection, uint32 now) {
 		if (!StepOnce(connection)) {
 			uint32 limitMs = connection.exchange->LaterWaitMs();
 			if (limitMs == 0U) {
@@ -521,7 +534,7 @@ private:
 			}
 
 			if (now - connection.waitStartMs < limitMs) {
-				return;
+				return false;
 			}
 
 			AnswerWithoutStep(connection, 500U);
@@ -530,6 +543,8 @@ private:
 		if (connection.socket != nullptr) {
 			CompleteRequest(connection, now, false);
 		}
+
+		return true;
 	}
 
 
@@ -576,21 +591,24 @@ private:
 	}
 
 
-	// An idle connection closes without a response. A request that runs past its timeout gets 408, unless a response has started.
-	void CheckTimeouts(Connection& connection, uint32 now) {
+	// An idle connection closes without a response. A request that runs past its timeout gets 408, unless a response has started. Returns true
+	// when the connection was closed.
+	bool CheckTimeouts(Connection& connection, uint32 now) {
 		if (!connection.requestActive) {
-			if (now - connection.idleStartMs >= idleTimeoutMs) {
-				Close(connection);
+			if (now - connection.idleStartMs < idleTimeoutMs) {
+				return false;
 			}
 
-			return;
+			Close(connection);
+			return true;
 		}
 
 		if (now - connection.requestStartMs < requestTimeoutMs) {
-			return;
+			return false;
 		}
 
 		TimeOut(connection);
+		return true;
 	}
 
 

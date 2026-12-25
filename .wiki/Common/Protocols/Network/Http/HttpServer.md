@@ -311,6 +311,7 @@ Generated responses (404, 405, 408, 414, 431, 501, 505, and parser 400) have no 
 - No pipelined takeover: `TakeOver()` refuses a request that has bytes after its head, or a body.
 - No heap. Every slot, parser, buffer and exchange is part of the `HttpServer` object.
 - `Process()` never waits for input. A handler that blocks stalls every connection until it returns.
+- `Process()` reads at most 128 bytes of each connection and takes one new connection. It returns true when it did something, and more may be left then. A loop that sleeps or waits between its calls does so only after a call that returned false: `if (!server.Process()) { seen = runner.WaitForActivity(seen, 100U); }`. Otherwise the rest of a longer request waits for the end of the sleep.
 - Writes can wait during a response, each for at most the time left before the response deadline (2000 ms by default), because a write has no non-blocking form.
 - A 408 closes the connection without reading the bytes still in the receive buffer. The client may then see a connection reset instead of the 408.
 - The listener's pool must not hold more connections than `MaxConnections`.

@@ -20,9 +20,11 @@
 #include <thread>
 
 
-// HttpServer in one thread, on the listener of the server stack, with the loop of the runner's thread: Process(), then WaitForActivity(). Three
-// HttpClients run in three threads, each over its own connection, and each makes two requests of /hello and one of /chunked on it. Every body is
-// read whole and compared with what the route sends. The threads record their results in atomics, and the test's own thread makes the checks.
+// HttpServer in one thread, on the listener of the server stack, with the loop of the runner's thread: Process(), then WaitForActivity() when the
+// pass did nothing. Three HttpClients run in three threads, each over its own connection, and each makes two requests of /hello and one of
+// /chunked on it. Every body is read whole and compared with what the route sends. Each request is longer than one read of the server, and the
+// server's wait is longer than the client's time-out: a server thread that slept with a part of a request in the socket would fail the exchange.
+// The threads record their results in atomics, and the test's own thread makes the checks.
 using namespace RunnerTest;
 
 
@@ -33,6 +35,8 @@ constexpr std::size_t clientCount = 3U;
 constexpr uint32 ioTimeoutMs = 5000U;
 constexpr uint32 heapBytes = 65536U;
 constexpr int64 limitUs = 20000000;
+// Longer than ioTimeoutMs, so that only activity wakes the server's thread in time.
+constexpr uint32 serverWaitMs = 60000U;
 
 
 std::span<const uint8> Bytes(std::string_view text) {
@@ -71,12 +75,13 @@ struct ServerThread {
 };
 
 
-// The loop of the server's thread: the server takes what has come, then the thread waits for the next activity of the stack.
+// The loop of the server's thread: the server takes what has come, and the thread waits for the next activity of the stack once nothing is left.
 void RunServer(ServerThread *thread) {
 	uint32 seen = 0U;
 	for (;;) {
-		thread->server->Process();
-		seen = thread->runner->WaitForActivity(seen, 100U);
+		if (!thread->server->Process()) {
+			seen = thread->runner->WaitForActivity(seen, serverWaitMs);
+		}
 	}
 }
 
@@ -101,9 +106,12 @@ bool ReadWhole(HttpClient& client, std::string& body) {
 
 // One request over the client, whose status and body are compared with the expected ones.
 bool Exchange(HttpClient& client, const char *url, uint16 expectedStatus, const std::string& expectedBody, Client *state) {
-	HttpClient::Request request;
-	request.url = url;
-	if (client.Send(request) != ResultStatus::ok) {
+	const std::array<HttpClient::Header, 3U> headers{ {
+		{ "X-First", "01234567890123456789012345678901234567890123456789" },
+		{ "X-Second", "01234567890123456789012345678901234567890123456789" },
+		{ "X-Third", "01234567890123456789012345678901234567890123456789" },
+	} };
+	if (client.Send({ .url = url, .headers = headers }) != ResultStatus::ok) {
 		return false;
 	}
 

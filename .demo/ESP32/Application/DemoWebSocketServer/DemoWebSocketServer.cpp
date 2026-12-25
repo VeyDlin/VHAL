@@ -178,9 +178,10 @@ void Run() {
 	Out() << "access point " << CONFIG_VHAL_DEMO_WIFI_SSID << " up, listening on port " << static_cast<uint32>(httpPort) << Console::endl;
 
 	while (true) {
-		server.Process();
-		sessions.Process();
-		System::DelayMs(pollDelayMs);
+		bool served = server.Process();
+		if (!sessions.Process() && !served) {
+			System::DelayMs(pollDelayMs);
+		}
 	}
 }
 }

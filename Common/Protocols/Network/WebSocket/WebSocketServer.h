@@ -142,18 +142,27 @@ public:
 	}
 
 
-	// Steps every open session once, and frees the slot of each session that has ended. Reads never wait.
-	void Process() {
+	// Steps every open session once, and frees the slot of each session that has ended. Reads never wait. Returns true when a session took bytes
+	// or ended. More may be left then, since a step reads once, so a loop that sleeps between its calls sleeps only after a call that returned
+	// false.
+	bool Process() {
+		bool progress = false;
 		for (Session& session : sessions) {
 			if (!session.connection) {
 				continue;
 			}
 
-			session.connection->Process();
+			if (session.connection->Process() == ResultStatus::ok) {
+				progress = true;
+			}
+
 			if (session.connection->GetCloseCode() != 0U) {
 				session.connection.reset();
+				progress = true;
 			}
 		}
+
+		return progress;
 	}
 
 

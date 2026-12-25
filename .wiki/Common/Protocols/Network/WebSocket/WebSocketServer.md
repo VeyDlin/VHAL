@@ -142,7 +142,7 @@ The 400 and 426 answers use the handshake's checks (`WebSocketHandshake::Validat
 | `SetTimeouts(closeMs, writeMs)` | The wait for the peer's close frame (5000 ms by default) and the wait of each write (1000 ms by default) |
 | `HasFreeSession()` | True when an upgrade would find a slot. A session that has ended counts as free |
 | `Adopt(socket, protocol)` | Puts an open, taken-over socket into a free slot and runs `onOpen`. `busy` when no slot is free. The route calls it |
-| `Process()` | Steps every open session once, and frees the slot of each session that has ended |
+| `Process()` | Steps every open session once, and frees the slot of each session that has ended. Returns true when a session took bytes or ended: more may be left then |
 | `SendText(id, text)`, `SendBinary(id, data)` | Sends to one session. `invalidParameter` for an id that is not that of a live session |
 | `Close(id, code)` | Starts the close handshake of one session |
 | `IsOpen(id)` | True when the id is that of a live session whose connection is open |
@@ -231,10 +231,10 @@ using Routes = HttpRouteSet<[]() {
 using Server = HttpServer<Routes, 3U, 128U, 128U>;
 
 
-// One pass of the device loop: the HTTP connections, then the sessions.
-void Loop(Server& server) {
-	server.Process();
-	sessions.Process();
+// One pass of the device loop: the HTTP connections, then the sessions. False when both had nothing to do, so the loop may sleep.
+bool Loop(Server& server) {
+	bool served = server.Process();
+	return sessions.Process() || served;
 }
 ```
 
