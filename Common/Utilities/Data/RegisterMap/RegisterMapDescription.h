@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TypeList.h>
@@ -510,7 +511,8 @@ constexpr auto RegisterMapDropSources(const Chain& chain) {
 
 
 // The description built by Make. Its values are the entries of the builder, and its type is the list of them, with no sources.
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 struct RegisterMapDescription {
 	using Chain = decltype(RegisterMapDropSources(Make()));
 	using ListType = typename Chain::ListType;

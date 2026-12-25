@@ -1,5 +1,6 @@
 #pragma once
 #include <Protocols/Modbus/ModbusView.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
@@ -109,5 +110,6 @@ constexpr RegisterViewChain<Entries...> RegisterViewWrap(const RegisterMapChain<
 // whole, or a range that wraps past 0xFFFF), accessError (a read-only entry), or invalidData (a check rejected a value); nothing
 // is written then. An array entry may be covered in part. A set function that fails during the write returns error, and the entries
 // before it stay written.
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 using RegisterView = ModbusView<RegisterMap<Make>>;
