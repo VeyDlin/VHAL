@@ -250,8 +250,7 @@ namespace DemoVubSd {
 
 	// An upload of the size the ticket declares, written from offset 0 of the card. The refusals are those of OnDownload, and the size must fit
 	// the card.
-	static void OnUpload(UploadTicket ticket, const Actuator::SizeBody& body) {
-		(void)body;
+	static void OnUpload(UploadTicket ticket, const Actuator::SizeBody&) {
 		if (transfers.upload.Open()) {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::busy));
 			return;
@@ -295,8 +294,7 @@ namespace DemoVubSd {
 
 
 	// The payloads the requests layer does not take. The transfer check sends none, so they are dropped.
-	static void OnPayload(const Vub::Meta&, std::span<const uint8> payload) {
-		(void)payload;
+	static void OnPayload(const Vub::Meta&, std::span<const uint8>) {
 	}
 
 
@@ -377,9 +375,7 @@ namespace DemoVubSd {
 		ResultStatus status = SetMacSerialNumber();
 		if (status == ResultStatus::ok) {
 			// The HS Type-C enumerates at high speed. A full-speed host or hub gives a full-speed enumeration, which the same descriptor set answers.
-			UsbDeviceAdapter::Parameters parameters;
-			parameters.highSpeed = true;
-			status = usbDevice.Start(parameters);
+			status = usbDevice.Start({ .highSpeed = true });
 		}
 
 		usbStartStatus = status;
@@ -396,7 +392,7 @@ namespace DemoVubSd {
 			// RTOS, so the sleep is the RTOS one. An interrupt-driven wait is a later change.
 			uint64 nowMilliseconds = System::GetMs();
 			if (!TransferOpen() || nowMilliseconds - lastSleepMilliseconds >= BusySleepIntervalMilliseconds) {
-				OS::Rtos::Sleep(std::chrono::milliseconds(1));
+				OS::Rtos::Sleep(1ms);
 				lastSleepMilliseconds = System::GetMs();
 			}
 		}
