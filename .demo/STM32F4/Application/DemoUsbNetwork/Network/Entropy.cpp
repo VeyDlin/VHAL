@@ -7,10 +7,12 @@
 
 namespace DemoUsbNetwork {
 namespace {
-	// The temperature sensor and VREFINT are on channels 16 and 17 of ADC1 (the F411 reference manual, the ADC channel table).
+	// The temperature sensor and VREFINT are on channels 16 and 17 of ADC1. These numbers are from the author's knowledge of the F4 and were not
+	// checked against the reference manual in this build; the board check confirms them with a read that is not constant.
 	constexpr uint32 AdcTemperatureChannel = 16U;
 	constexpr uint32 AdcVrefintChannel = 17U;
-	// The sample time of 480 cycles: the longest, which the temperature sensor needs (the datasheet's electrical characteristics).
+	// The longest sample time (the field value 7). It is chosen for the temperature sensor's slow settling; the value was not checked against
+	// the datasheet in this build.
 	constexpr uint32 AdcLongestSampleTime = 7U;
 	constexpr uint32 AdcWaitPasses = 100000U;
 	// The fixed key of the hash. It only fixes the function: the entropy is the input, and the key does not need to be secret.
@@ -87,8 +89,8 @@ void Entropy::Seed() {
 }
 
 
-// The ADC is set once: the Adc clock divided by four (the F411 takes at most 36 MHz, and APB2 runs at 96 MHz), the temperature sensor and
-// VREFINT switched on, and a long sample time for both channels. A conversion is started in software and polled, with a pass limit so a
+// The ADC is set once: its clock divided by four (APB2 runs at 96 MHz, so this is 24 MHz; the limit of the ADC clock was not checked against the
+// datasheet in this build), the temperature sensor and VREFINT switched on, and a long sample time for both channels. A conversion is started in software and polled, with a pass limit so a
 // stopped Adc cannot hold the thread.
 void Entropy::EnableAdc() {
 	RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
