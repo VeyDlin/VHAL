@@ -103,6 +103,8 @@ The writer gathers the parts of a response and writes them with as few socket wr
 
 `StartBody` adds a `Connection` header from the request: `close` for a request that is not keep-alive, `keep-alive` for an HTTP/1.0 keep-alive request, and nothing for an HTTP/1.1 keep-alive request. `StartChunked` adds the same header on HTTP/1.1, and `Connection: close` on HTTP/1.0 (see Streaming).
 
+A 1xx and a 204 have no body. `Respond(204U)` and `StartBody(0)` leave out `Content-Length` for them, as RFC 9110 section 8.6 asks. `StartBody()` with a length and `StartChunked()` return `invalidParameter`.
+
 A call in the wrong order returns `invalidParameter` and writes nothing. A data refusal returns `invalidData`: a body longer than the announced length, a body finished before its length, and any call after `TakeOver()`.
 
 `Begin()` accepts only the statuses that have a reason phrase: 100, 101, 200, 201, 204, 304, 400, 404, 405, 408, 414, 431, 500, 501 and 505. Any other status returns `invalidParameter`.

@@ -1,6 +1,7 @@
 #pragma once
 #include <System/System.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/TextNumber/Digits.h>
 #include <array>
 #include <cstddef>
 #include <string_view>
@@ -72,8 +73,8 @@ private:
 
 		for (uint8 index = 0; index < size; index++) {
 			std::size_t position = 3U * index;
-			int high = HexValue(text[position]);
-			int low = HexValue(text[position + 1U]);
+			int high = DigitValue(text[position], 16U);
+			int low = DigitValue(text[position + 1U], 16U);
 			if (high < 0 || low < 0) {
 				return false;
 			}
@@ -86,24 +87,6 @@ private:
 		}
 
 		return true;
-	}
-
-
-	// The value of one hexadecimal digit, or -1 when the character is not one.
-	static constexpr int HexValue(char digit) noexcept {
-		if (digit >= '0' && digit <= '9') {
-			return digit - '0';
-		}
-
-		if (digit >= 'a' && digit <= 'f') {
-			return digit - 'a' + 10;
-		}
-
-		if (digit >= 'A' && digit <= 'F') {
-			return digit - 'A' + 10;
-		}
-
-		return -1;
 	}
 };
 
