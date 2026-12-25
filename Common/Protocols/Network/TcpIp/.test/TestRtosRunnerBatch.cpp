@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <random>
 #include <thread>
@@ -98,6 +99,55 @@ void RunClient(Transfer *transfer) {
 }
 
 
+constexpr std::size_t callCount = 10000U;
+
+
+// The times of Call from one thread: when each call started and how long it took, in microseconds.
+struct CallSamples {
+	std::vector<int64> startUs;
+	std::vector<int64> durationUs;
+	std::atomic<bool> done{ false };
+};
+
+
+void RunCalls(BatchClientRunner *runner, CallSamples *samples) {
+	samples->startUs.reserve(callCount);
+	samples->durationUs.reserve(callCount);
+	for (std::size_t index = 0U; index < callCount; index++) {
+		int64 start = MicrosecondsNow();
+		static_cast<void>(runner->Call([](BatchClientStack& given) -> uint32 {
+			static_cast<void>(given);
+			return 0U;
+		}));
+		int64 end = MicrosecondsNow();
+		samples->startUs.push_back(start);
+		samples->durationUs.push_back(end - start);
+	}
+
+	samples->done.store(true);
+}
+
+
+// Prints the median and the largest duration of the calls that started from fromUs up to toUs.
+void PrintCalls(const char *label, const CallSamples& samples, int64 fromUs, int64 toUs) {
+	std::vector<int64> durations;
+	for (std::size_t index = 0U; index < samples.startUs.size(); index++) {
+		if (samples.startUs[index] >= fromUs && samples.startUs[index] < toUs) {
+			durations.push_back(samples.durationUs[index]);
+		}
+	}
+
+	if (durations.empty()) {
+		std::printf("%s: no calls\n", label);
+		return;
+	}
+
+	std::sort(durations.begin(), durations.end());
+	std::printf("%s: %zu calls, median %lld us, largest %lld us\n", label, durations.size(), static_cast<long long>(durations[durations.size() / 2U]),
+		static_cast<long long>(durations.back()));
+}
+
+
 void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
 	BatchLink *serverLink = new BatchLink(macServer);
 	BatchLink *clientLink = new BatchLink(macClient);
@@ -127,6 +177,12 @@ void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
 	VHAL_CHECK_EQ(transfer->port->SetParameters(SocketAdapter::Parameters()), ResultStatus::ok);
 	transfer->port->SetIoTimeout(ioTimeoutMs);
 
+	CallSamples *idleCalls = new CallSamples();
+	RunCalls(&clientRunner, idleCalls);
+	PrintCalls("Call with the runner idle", *idleCalls, 0, INT64_MAX);
+
+	CallSamples *transferCalls = new CallSamples();
+	std::thread(RunCalls, &clientRunner, transferCalls).detach();
 	std::thread(RunServer, transfer).detach();
 	std::thread(RunClient, transfer).detach();
 
@@ -142,6 +198,13 @@ void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
 		return;
 	}
 
+	int64 callsLimitUs = MicrosecondsNow() + 60000000;
+	while (!transferCalls->done.load() && MicrosecondsNow() < callsLimitUs) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+
+	VHAL_CHECK(transferCalls->done.load());
+	PrintCalls("Call during the transfer", *transferCalls, transfer->startUs.load(), transfer->endUs.load());
 	double seconds = static_cast<double>(transfer->endUs.load() - transfer->startUs.load()) / 1000000.0;
 	double rate = static_cast<double>(transferBytes) / seconds;
 	double oneFramePerPoll = static_cast<double>(framePayloadBytes) * 1000.0 / static_cast<double>(pollIntervalMs);
