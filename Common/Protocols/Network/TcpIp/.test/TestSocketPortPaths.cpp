@@ -128,7 +128,7 @@ public:
 	PathRunner clientRunner;
 
 
-	PathPair() :
+	explicit PathPair(const RtosRunnerSettings& settings = {}) :
 		serverLink(macServer, true),
 		clientLink(macClient, true),
 		server(serverLink),
@@ -138,8 +138,8 @@ public:
 		ThreadedLink::Connect(serverLink, clientLink);
 		VHAL_CHECK_EQ(server.SetAddress(addressServer, netmask24, noAddress), ResultStatus::ok);
 		VHAL_CHECK_EQ(client.SetAddress(addressClient, netmask24, noAddress), ResultStatus::ok);
-		VHAL_CHECK_EQ(serverRunner.Start(), ResultStatus::ok);
-		VHAL_CHECK_EQ(clientRunner.Start(), ResultStatus::ok);
+		VHAL_CHECK_EQ(serverRunner.Start(settings), ResultStatus::ok);
+		VHAL_CHECK_EQ(clientRunner.Start(settings), ResultStatus::ok);
 	}
 
 
@@ -1017,7 +1017,173 @@ void CloseBeforeOpenDoesNotEndIt() {
 }
 
 
+// The runner of these tests sleeps for up to 20 s between its passes, so a wait ends at once only when the Close() wakes the runner's thread.
+RtosRunnerSettings LongSleepSettings() {
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 20000U;
+	return settings;
+}
+
+
+// A thread waits in Accept() with a time-out of 15 s, and the test's own thread closes the listener. The wait ends with noConnection in well
+// under 5 s.
+void AcceptEndsByCloseFromAnotherThread() {
+	PathPair& pair = *new PathPair(LongSleepSettings());
+	PathListener& listener = *new PathListener(pair.serverRunner);
+	SocketListenerAdapter::Parameters parameters;
+	parameters.port = servicePort;
+	parameters.backlog = 2U;
+	VHAL_CHECK_EQ(listener.SetParameters(parameters), ResultStatus::ok);
+	listener.SetAcceptTimeout(15000U);
+
+	ResultStatus outcome = ResultStatus::ok;
+	std::thread acceptor([&listener, &outcome]() {
+		Result<SocketAdapter *> accepted = listener.Accept();
+		outcome = accepted.IsOk() ? ResultStatus::ok : accepted.Error();
+	});
+	std::this_thread::sleep_for(200ms);
+	int64 closeStartUs = MicrosecondsNow();
+	VHAL_CHECK_EQ(listener.Close(), ResultStatus::ok);
+	acceptor.join();
+	VHAL_CHECK_EQ(outcome, ResultStatus::noConnection);
+	VHAL_CHECK(ElapsedMs(closeStartUs) < 5000);
+}
+
+
+// A thread waits in the receive of a DatagramPort with a time-out of 15 s, and the test's own thread closes the port. The receive ends with
+// noConnection in well under 5 s.
+void DatagramReceiveEndsByCloseFromAnotherThread() {
+	PathPair& pair = *new PathPair(LongSleepSettings());
+	DatagramPort<PathRunner>& port = *new DatagramPort<PathRunner>(pair.clientRunner);
+	DatagramAdapter::Parameters parameters;
+	parameters.localPort = 9000U;
+	VHAL_CHECK_EQ(port.SetParameters(parameters), ResultStatus::ok);
+	port.SetIoTimeout(15000U);
+
+	ResultStatus outcome = ResultStatus::ok;
+	std::thread receiver([&port, &outcome]() {
+		std::array<uint8, 16U> buffer{};
+		Result<DatagramAdapter::Datagram> received = port.ReceiveFrom(std::span<uint8>(buffer));
+		outcome = received.IsOk() ? ResultStatus::ok : received.Error();
+	});
+	std::this_thread::sleep_for(200ms);
+	int64 closeStartUs = MicrosecondsNow();
+	VHAL_CHECK_EQ(port.Close(), ResultStatus::ok);
+	receiver.join();
+	VHAL_CHECK_EQ(outcome, ResultStatus::noConnection);
+	VHAL_CHECK(ElapsedMs(closeStartUs) < 5000);
+}
+
+
+// A thread reads from an open connection with an I/O time-out of 15 s, and the test's own thread closes the port. The peer is silent from the
+// accept on, since its frames are dropped, so nothing but the Close() can end the read in time. The read ends with connectionClosed.
+void ReadEndsByCloseFromAnotherThread() {
+	PathPair& pair = *new PathPair(LongSleepSettings());
+	PathListener listener(pair.serverRunner);
+	SocketListenerAdapter::Parameters parameters;
+	parameters.port = servicePort;
+	parameters.backlog = 2U;
+	VHAL_CHECK_EQ(listener.SetParameters(parameters), ResultStatus::ok);
+
+	PathPort *client = MakePathPort(pair.clientRunner, longConnectMs, 15000U);
+	VHAL_CHECK_EQ(client->Open("192.168.1.10", servicePort), ResultStatus::ok);
+	VHAL_CHECK(AcceptFrom(listener) != nullptr);
+	pair.serverLink.DropNextSent(100000U);
+
+	ResultStatus outcome = ResultStatus::ok;
+	std::thread reader([client, &outcome]() {
+		uint8 byte = 0U;
+		Result<uint32> received = client->ReadByteArray(&byte, 1U);
+		outcome = received.IsOk() ? ResultStatus::ok : received.Error();
+	});
+	std::this_thread::sleep_for(200ms);
+	int64 closeStartUs = MicrosecondsNow();
+	VHAL_CHECK_EQ(client->Close(), ResultStatus::ok);
+	reader.join();
+	VHAL_CHECK_EQ(outcome, ResultStatus::connectionClosed);
+	VHAL_CHECK(ElapsedMs(closeStartUs) < 5000);
+}
+
+
+// A thread opens a port by a name whose name server never answers, with a connect time-out of 15 s. The resolver sends its query at 0, 1, 3 and
+// 7 s, and gives up at 11 s with timeout. The test's own thread closes the port at 8 s, after the last send and before that give-up, so no
+// resolver timer is due before the Close: the Open must end with noConnection in well under 5 s, and not with the resolver's timeout.
+void OpenByNameEndsByCloseFromAnotherThread() {
+	PathPair& pair = *new PathPair(LongSleepSettings());
+	NameServer *server = StartNameServer(pair);
+	server->serving.store(false);
+	NameResolver resolver(pair.client, ThreadSafeRandom);
+	resolver.SetServers(addressServer, std::nullopt);
+	SocketAdapter::Parameters longParameters;
+	longParameters.connectTimeoutMs = 15000U;
+	NamePort& port = *new NamePort(pair.clientRunner, resolver);
+	VHAL_CHECK_EQ(port.SetParameters(longParameters), ResultStatus::ok);
+
+	ResultStatus outcome = ResultStatus::ok;
+	std::thread opener([&port, &outcome]() {
+		outcome = port.Open("alpha.example", servicePort);
+	});
+	std::this_thread::sleep_for(8000ms);
+	int64 closeStartUs = MicrosecondsNow();
+	VHAL_CHECK_EQ(port.Close(), ResultStatus::ok);
+	opener.join();
+	VHAL_CHECK_EQ(outcome, ResultStatus::noConnection);
+	VHAL_CHECK(ElapsedMs(closeStartUs) < 5000);
+	VHAL_CHECK(!port.IsOpen());
+}
+
+
+// The accepting thread listens again in each round and accepts, while the test's own thread closes the listener and opens and closes a client
+// port on it. The listener is closed from another thread in the middle of the accepts, so each Accept() ends with a connection, noConnection or
+// timeout, and the next round listens again. No round fails, and the listener is left closed.
+void ListenerClosedFromAnotherThreadListensAgain() {
+	constexpr uint32 rounds = 40U;
+	PathPair& pair = *new PathPair(LongSleepSettings());
+	PathListener& listener = *new PathListener(pair.serverRunner);
+	listener.SetAcceptTimeout(200U);
+	SocketListenerAdapter::Parameters parameters;
+	parameters.port = servicePort;
+	parameters.backlog = 2U;
+
+	std::atomic<uint32> listenFailures{ 0U };
+	std::atomic<uint32> unexpected{ 0U };
+	std::atomic<uint32> accepted{ 0U };
+	std::thread acceptor([&listener, &parameters, &listenFailures, &unexpected, &accepted]() {
+		for (uint32 round = 0U; round < rounds; round++) {
+			if (listener.SetParameters(parameters) != ResultStatus::ok) {
+				listenFailures++;
+			}
+
+			Result<SocketAdapter *> connection = listener.Accept();
+			if (connection.IsOk()) {
+				accepted++;
+				static_cast<void>(connection.Value()->Close());
+			} else if (connection.Error() != ResultStatus::noConnection && connection.Error() != ResultStatus::timeout && connection.Error() != ResultStatus::busy) {
+				unexpected++;
+			}
+		}
+	});
+
+	PathPort *client = MakePathPort(pair.clientRunner, 2000U, 2000U);
+	for (uint32 round = 0U; round < rounds; round++) {
+		static_cast<void>(client->Open("192.168.1.10", servicePort));
+		static_cast<void>(client->Close());
+		static_cast<void>(listener.Close());
+	}
+
+	acceptor.join();
+	VHAL_CHECK_EQ(listenFailures.load(), 0U);
+	VHAL_CHECK_EQ(unexpected.load(), 0U);
+	VHAL_CHECK_EQ(listener.Close(), ResultStatus::ok);
+}
+
+
 int main() {
+	AcceptEndsByCloseFromAnotherThread();
+	DatagramReceiveEndsByCloseFromAnotherThread();
+	ReadEndsByCloseFromAnotherThread();
+	OpenByNameEndsByCloseFromAnotherThread();
+	ListenerClosedFromAnotherThreadListensAgain();
 	OpenRefusedInThreadsFreesTheSlot();
 	OpenWithoutRouteIsNoConnectionAtOnce();
 	SilentNeighbourTimesOutAndFreesTheSlot();
