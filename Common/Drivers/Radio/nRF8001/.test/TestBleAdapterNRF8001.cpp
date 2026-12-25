@@ -482,7 +482,7 @@ void TestSetupWithoutElementHasNoUuid() {
 void TestAdvertisingUuidRestartsChipOnce() {
 	FakeNrf8001 chip;
 	Table table;
-	BleAdapter::Service custom(BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BleAdapter::Service custom("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E");
 	BleAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
 	adapter.AddService(table.service);
 	adapter.AddService(custom);
@@ -542,7 +542,7 @@ void TestAdvertisingWithoutUuidSendsNoSetup() {
 void TestAdvertisingUuidRefusalsKeepTheChip() {
 	FakeNrf8001 chip;
 	Table table;
-	BleAdapter::Service custom(BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BleAdapter::Service custom("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E");
 	BleAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
 	adapter.AddService(table.service);
 	adapter.AddService(custom);
@@ -904,7 +904,7 @@ void TestReadyLineInterruptCallsHandler() {
 void TestReadyLineInterruptKeptAcrossRestart() {
 	FakeNrf8001 chip;
 	Table table;
-	BleAdapter::Service custom(BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BleAdapter::Service custom("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E");
 	BleAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
 	adapter.AddService(table.service);
 	adapter.AddService(custom);

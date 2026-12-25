@@ -277,7 +277,7 @@ void TestWithoutAdvertisingElementTheBaseRowsStay() {
 void TestAdvertisingElementService128() {
 	Collected collected;
 	std::vector<AciSetup::Binding> bindings;
-	BuildSample(collected, bindings, false, BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BuildSample(collected, bindings, false, "6E400001-B5A3-F393-E0A9-EB0E24DCCA9E");
 
 	SETUP_BYTES(collected.frames[2], (std::vector<uint8>{
 		0x1F, 0x06, 0x10, 0x1C, 0x00, 0x00, 0x00, 0x00,
