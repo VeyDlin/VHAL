@@ -95,8 +95,7 @@ using StartTicket = Vub::Ticket<MotorCommands, MotorCommand::start>;
 using StopTicket = Vub::Ticket<MotorCommands, MotorCommand::stop>;
 
 
-void OnStart(StartTicket ticket, const MotorStart& body) {
-	(void)body;
+void OnStart(StartTicket ticket, const MotorStart&) {
 	(void)ticket.Interim(MotorStatus::warming);
 	MotorReport report{};
 	(void)ticket.Finish(MotorStatus::started, report);
@@ -154,18 +153,15 @@ using DeviceLink = Vub::Stack<+[]() {
 
 
 // --- snippet: Layer/Requests.md, the requester ---
-void OnStartFinal(const Vub::Final<Motor::MotorStatus, Motor::MotorReport>& reply) {
-	(void)reply;
+void OnStartFinal(const Vub::Final<Motor::MotorStatus, Motor::MotorReport>&) {
 }
 
 
-void OnStartInterim(const Vub::Progress<Motor::MotorStatus>& progress) {
-	(void)progress;
+void OnStartInterim(const Vub::Progress<Motor::MotorStatus>&) {
 }
 
 
-void OnStopFinal(const Vub::Final<Motor::MotorStatus, Vub::NoBody>& reply) {
-	(void)reply;
+void OnStopFinal(const Vub::Final<Motor::MotorStatus, Vub::NoBody>&) {
 }
 
 
@@ -291,8 +287,7 @@ using BootHandlers = Vub::Handlers<Vub::On<BootCommand::write, &OnWrite>>;
 inline Vub::MemorySource imageSource(imageFlash, 0U, imageCapacity, 0x1234U);
 
 
-void OnImageFinal(const Vub::Final<BootStatus, Vub::NoBody>& reply) {
-	(void)reply;
+void OnImageFinal(const Vub::Final<BootStatus, Vub::NoBody>&) {
 }
 
 

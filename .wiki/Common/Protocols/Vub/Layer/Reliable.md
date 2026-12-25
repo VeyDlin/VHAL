@@ -13,8 +13,7 @@ A chain with the layer, the packet link of a board, and a handler for each outco
 struct BoardLink {
 	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().Framed().MaxPacket(64).FullDuplex();
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 };
@@ -25,15 +24,13 @@ uint32 BoardClockUs() {
 }
 
 // Called once for each packet sent with delivery. The payload is valid only during the call.
-void OnBoardOutcome(const Vub::Outcome& outcome) {
-	(void)outcome;
+void OnBoardOutcome(const Vub::Outcome&) {
 }
 
 void OnBoardRestart() {
 }
 
-void OnBoardPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnBoardPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using Board = Vub::Stack<+[] {
@@ -52,7 +49,7 @@ Board board(boardLink);
 
 void BoardSend() {
 	std::array<uint8, 3> hello = {1, 2, 3};
-	board.Send(std::span<const uint8>(hello.data(), hello.size()));
+	board.Send(hello);
 	board.Process();
 }
 ```

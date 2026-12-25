@@ -52,8 +52,7 @@ class.
 // The device's vendor bulk function: a 512-byte TX ring, a 256-byte RX ring and 128-byte transfers.
 using VendorFunction = VendorBulkFunction<512, 256, 2>;
 
-void OnVendorPayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnVendorPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using HostVendor = Vub::Stack<+[] {

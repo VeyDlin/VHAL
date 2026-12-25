@@ -100,8 +100,7 @@ vendor headers are not in the host tree. On the G431 they are the real names.
 AUart uart(USART1);
 Vub::UartLink<AUart> uartLink(uart);
 
-void OnConsolePayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnConsolePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // A byte stream with COBS framing. The link is the last block, as every link is.

@@ -115,15 +115,13 @@ struct BoardUart {
 	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().Framed().MaxPacket(64).FullDuplex();
 
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 };
 
 
-void OnBoardPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnBoardPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
@@ -151,7 +149,7 @@ Board board(boardUart);
 
 void BoardLoop() {
 	std::array<uint8, 2> hello = {0x31, 0x32};
-	(void)board.Send(std::span<const uint8>(hello.data(), hello.size()));
+	(void)board.Send(hello);
 	board.Process();
 }
 ```

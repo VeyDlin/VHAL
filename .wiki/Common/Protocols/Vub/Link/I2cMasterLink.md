@@ -243,23 +243,15 @@ Vub::I2cMasterBus<FakeI2cMasterPort> masterBus(masterI2c);
 // One link for each slave address on the bus. The first keeps the default settings. The second raises the deadline of a transfer to 200 ms.
 using I2cLink = Vub::I2cMasterLink<FakeI2cMasterPort, 64>;
 
-Vub::I2cMasterLinkSettings SlowSettings() {
-	Vub::I2cMasterLinkSettings settings;
-	settings.transferTimeoutMs = 200;
-	return settings;
-}
-
 I2cLink linkToSlaveA(masterBus, 0x42);
-I2cLink linkToSlaveB(masterBus, 0x43, SlowSettings());
+I2cLink linkToSlaveB(masterBus, 0x43, { .transferTimeoutMs = 200 });
 
 // The router has a port on each link. Each port holds one slave, and the router reaches a slave by its address.
 uint32 I2cRouterClock() {
 	return static_cast<uint32>(System::GetMs() * 1000U);
 }
 
-void OnRouterPayload(const Vub::AddressMeta& meta, std::span<const uint8> payload) {
-	(void)meta;
-	(void)payload;
+void OnRouterPayload(const Vub::AddressMeta&, std::span<const uint8>) {
 }
 
 using Router = Vub::Stack<+[] {

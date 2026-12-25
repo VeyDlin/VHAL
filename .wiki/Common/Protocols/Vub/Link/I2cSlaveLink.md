@@ -128,8 +128,7 @@ slave port of the I2C adapter of the chip.
 // The port is the slave of the device's I2C bus. Its mode and its address are set before the stack is built.
 FakeI2cSlavePort slaveI2c;
 
-void OnSlavePayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnSlavePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // No framing: the I2C link is a packet link, and each packet is one write or one read. The receive queue holds 4.

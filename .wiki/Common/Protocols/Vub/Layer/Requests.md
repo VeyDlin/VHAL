@@ -96,8 +96,7 @@ using StartTicket = Vub::Ticket<MotorCommands, MotorCommand::start>;
 using StopTicket = Vub::Ticket<MotorCommands, MotorCommand::stop>;
 
 
-void OnStart(StartTicket ticket, const MotorStart& body) {
-	(void)body;
+void OnStart(StartTicket ticket, const MotorStart&) {
 	(void)ticket.Interim(MotorStatus::warming);
 	MotorReport report{};
 	(void)ticket.Finish(MotorStatus::started, report);
@@ -157,18 +156,15 @@ The requester has the same command set, with no handlers of its own. It has two 
 have open at once. Its link is the same, and its calls are below. The snippet is compiled by the same test.
 
 ```cpp
-void OnStartFinal(const Vub::Final<Motor::MotorStatus, Motor::MotorReport>& reply) {
-	(void)reply;
+void OnStartFinal(const Vub::Final<Motor::MotorStatus, Motor::MotorReport>&) {
 }
 
 
-void OnStartInterim(const Vub::Progress<Motor::MotorStatus>& progress) {
-	(void)progress;
+void OnStartInterim(const Vub::Progress<Motor::MotorStatus>&) {
 }
 
 
-void OnStopFinal(const Vub::Final<Motor::MotorStatus, Vub::NoBody>& reply) {
-	(void)reply;
+void OnStopFinal(const Vub::Final<Motor::MotorStatus, Vub::NoBody>&) {
 }
 
 
@@ -458,8 +454,7 @@ using DeviceEvents = Vub::CommandSet<+[]() {
 }>;
 
 
-void OnFault(const Motor::MotorFault& fault) {
-	(void)fault;
+void OnFault(const Motor::MotorFault&) {
 }
 
 
@@ -548,9 +543,7 @@ using PingLink = Vub::Stack<+[]() {
 
 
 // The handler of a ping: the result, and the round trip in microseconds (0 unless the result is ok).
-void OnPingDone(ResultStatus result, uint32 roundTripUs) {
-	(void)result;
-	(void)roundTripUs;
+void OnPingDone(ResultStatus, uint32) {
 }
 
 
@@ -669,8 +662,7 @@ using HealthAsker = Vub::Stack<+[]() {
 
 
 // The handler of the report: the result, the responder's counters, and its user body.
-void OnHealthReport(const Vub::HealthReport<HealthCheck::HealthBody>& report) {
-	(void)report;
+void OnHealthReport(const Vub::HealthReport<HealthCheck::HealthBody>&) {
 }
 
 
@@ -985,8 +977,7 @@ using BootHandlers = Vub::Handlers<Vub::On<BootCommand::write, &OnWrite>>;
 inline Vub::MemorySource imageSource(imageFlash, 0U, imageCapacity, 0x1234U);
 
 
-void OnImageFinal(const Vub::Final<BootStatus, Vub::NoBody>& reply) {
-	(void)reply;
+void OnImageFinal(const Vub::Final<BootStatus, Vub::NoBody>&) {
 }
 
 
