@@ -15,7 +15,7 @@ public:
 	struct Parameters {
 		uint8 channelId = 0;
 		uint32 voltageMv = 0;
-		FlagOption flags;
+		FlagOption flags = {};
 	};
 
 

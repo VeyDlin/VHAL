@@ -32,11 +32,11 @@ public:
 
 	struct Parameters {
 		Mode mode = Mode::Follower;
-		InputPlusOption inputPlus;
+		InputPlusOption inputPlus = {};
 		// Used in Standalone and in ProgrammableGain with an external filter; ignored in Follower.
-		InputMinusOption inputMinus;
+		InputMinusOption inputMinus = {};
 		// Used in ProgrammableGain only.
-		GainOption gain;
+		GainOption gain = {};
 		// Route the output to the ADC inside the chip instead of (or as well as, where the port can) the output pin.
 		bool internalOutput = false;
 		// Higher bandwidth and slew rate at a higher supply current, where the port has it.

@@ -12,7 +12,7 @@ public:
 	};
 
 	struct Parameters {
-		VoltageSelectOption voltage;
+		VoltageSelectOption voltage = {};
 		bool externalMode = false;
 	};
 

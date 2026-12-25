@@ -24,10 +24,10 @@ public:
 	};
 
 	struct Parameters {
-		NegativeInputOption negativeInput;
-		PositiveInputOption positiveInput;
-		GainOption gain;
-		OutputOption output;
+		NegativeInputOption negativeInput = {};
+		PositiveInputOption positiveInput = {};
+		GainOption gain = {};
+		OutputOption output = {};
 	};
 
 

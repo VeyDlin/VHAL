@@ -36,13 +36,13 @@ public:
 
 
 	struct RegularParameters {
-		TriggerSourceOption triggerSource;
+		TriggerSourceOption triggerSource = {};
 		ContinuousMode continuousMode = ContinuousMode::Single;
 	};
 
 
 	struct InjectedParameters {
-		TriggerSourceOption triggerSource;
+		TriggerSourceOption triggerSource = {};
 		ContinuousMode continuousMode = ContinuousMode::Single;
 	};
 

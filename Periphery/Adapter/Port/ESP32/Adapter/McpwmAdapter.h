@@ -13,7 +13,7 @@ public:
 	struct Parameters {
 		uint32 resolutionHz = 1000000;
 		uint32 periodTicks = 20000;
-		CountModeOption countMode;
+		CountModeOption countMode = {};
 	};
 
 	struct GeneratorConfig {
