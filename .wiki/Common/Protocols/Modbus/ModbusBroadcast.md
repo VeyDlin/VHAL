@@ -22,7 +22,7 @@ no retry. The next request waits t3.5 of silence as usual, so a broadcast never 
 
 A broadcast read does not compile:
 
-```cpp
+```text
 plc.Broadcast().ReadHoldingRegisters(0x0000, values);   // error: has no member named 'ReadHoldingRegisters'
 ```
 
