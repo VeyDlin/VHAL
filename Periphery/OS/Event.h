@@ -2,11 +2,15 @@
 #include "Port/Wrapper.h"
 #include "EventMode.h"
 #include <chrono>
+#include <cstddef>
 
 
 namespace OS {
 	class Event {
 	public:
+		// The bits of an event group that the user may set. A port keeps the others for itself: FreeRTOS keeps control bits in its group
+		// (8 usable bits with 16-bit ticks, 24 with 32-bit ticks). A user of the group must not go above this count.
+		static constexpr std::size_t BitCount = RtosWrapper::eventBitCount;
 		static constexpr tEventBits defaultMask = { 0b11111111 };
 
 	public:

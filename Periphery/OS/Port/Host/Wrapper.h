@@ -138,6 +138,8 @@ namespace OS {
 	struct RtosWrapper {
 		static constexpr TicksPerSecond waitForEver = TicksPerSecond(std::numeric_limits<tTime>::max());
 		static constexpr TicksPerSecond notWait = TicksPerSecond(0U);
+		// The bits of an event group that the user may set: the host's group has all 32 of its bits.
+		static constexpr std::size_t eventBitCount = 32U;
 
 		// A static thread's stack is an array of tStack of the depth it is given. The host port does not run on it.
 		static constexpr std::size_t stackAlignment = alignof(tStack);

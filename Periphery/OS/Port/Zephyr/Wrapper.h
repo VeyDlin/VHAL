@@ -67,6 +67,8 @@ namespace OS {
 	struct RtosWrapper {
 		static constexpr std::chrono::milliseconds waitForEver = std::chrono::milliseconds(std::numeric_limits<std::int32_t>::max());
 		static constexpr std::chrono::milliseconds notWait = std::chrono::milliseconds(0);
+		// The bits of an event group that the user may set: Zephyr's k_event has 32 bits, and none is kept for the kernel.
+		static constexpr std::size_t eventBitCount = 32U;
 
 		// A static thread's stack is an array of tStack that starts on the alignment Zephyr gives its stack objects.
 		static constexpr std::size_t stackAlignment = Z_KERNEL_STACK_OBJ_ALIGN;
