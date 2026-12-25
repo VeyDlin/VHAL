@@ -20,7 +20,8 @@
 // 991 to 993). The woken waiter takes the mutex only when it runs again, in the loop of xQueueSemaphoreTake (line 1725): it takes it if it is
 // still free (lines 1735 to 1742), and otherwise it blocks again (line 1829 on SMP, where queueUSE_LOCKS is 0, and line 1896 on one core). So a
 // waiter that was woken loses the mutex to a task that was faster. A switch to the woken waiter is asked for only when its priority is above
-// the caller's (lines 993 to 999). The gate is therefore a fairness of the port, not a guarantee, and the tests measure it.
+// the caller's (lines 993 to 999). The gate is therefore not a strict queue: a task that still waits for the gate can be overtaken a few times.
+// TestRtosRunnerGate measures it.
 //
 // Priorities. The thread's priority is for latency on one core: a woken thread of higher priority runs at once, and does not wait until the
 // caller that woke it has unlocked and gone on. The gate does not need it: a thread of equal priority is correct too.

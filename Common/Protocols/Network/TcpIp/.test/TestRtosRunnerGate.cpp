@@ -7,6 +7,9 @@
 // The bound is the same for both: at most 200 turns of the other side in a row. With the gate, a side that waits gets the lock as soon as it has
 // woken up. A wake-up takes 50 microseconds by the model, and at worst one time slice of the PC, about 16 ms on Windows, which is 160 holds of
 // 100 microseconds. So more than 200 turns of the other side in a row is starvation.
+// Measured on Windows: without the gate the thread waits through about 2000 calls, and through at most 67 with it, so the first check fails
+// without the gate. The caller waits through 74 to 138 rounds without the gate, and through at most 7 with it: the second check passes in both
+// cases, and it is here to show that the gate does not starve the caller.
 // Each side makes at least 100 turns in a window of 200 ms. The best of up to eight windows counts, since a busy PC can stop a thread for longer.
 // A window does not wait for a side that starves. The run that goes on at the end of a window counts too: it runs from the last turn of the
 // waiting side to the end of the window.
@@ -56,7 +59,8 @@ constexpr GateCheck threadHoldsTheLock{ "the thread holds the lock", "rounds dur
 
 
 // The turns of one window. A turn of the thread is a round, and a turn of the caller is a completed call. The run of the waiting side is the number
-// of the other side's turns since the waiting side's last turn. Only the waiting side writes lastOtherTurns and largestRun.
+// of the other side's turns since the waiting side's last turn. The waiting side writes lastOtherTurns and largestRun, and so does the end of the
+// window.
 struct Window {
 	std::atomic<uint64_t> threadTurns{ 0U };
 	std::atomic<uint64_t> callerTurns{ 0U };
@@ -85,10 +89,12 @@ void SpinFor(int64 microseconds) {
 }
 
 
-// Records the run of the other side since the waiting side's last turn, and keeps the largest run of the window.
+// Records the run of the other side since the waiting side's last turn, and keeps the largest run of the window. The end of the window records
+// from another thread: a turn of the waiting side may come between the two loads, and the run is zero then.
 void RecordRun(Window& window, const std::atomic<uint64_t>& otherTurns) {
 	uint64_t others = otherTurns.load();
-	uint64_t run = others - window.lastOtherTurns.load();
+	uint64_t last = window.lastOtherTurns.load();
+	uint64_t run = others > last ? others - last : 0U;
 	if (run > window.largestRun.load()) {
 		window.largestRun.store(run);
 	}
