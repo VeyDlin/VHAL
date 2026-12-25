@@ -250,9 +250,20 @@ serial number repeats the six bytes. The chip's `OPTIONAL_UNIQUE_ID` (`esp_efuse
 **Random source.** `esp_random()`. The chip has no radio, so the entropy is the SAR ADC noise, which ESP-IDF keeps enabled after the start on
 chips without a radio, and the generator's secondary source (`random.rst` in the ESP-IDF documentation). `/status` gives `entropySamples: null`.
 
-**Stacks and buffers.** The stacks are in words: 1024 for the runner and the web thread, 768 for each stream service. These are not measured on
-the board yet. TCP: 5 connections, rings of 16384 bytes each way, in internal RAM. NCM: NTBs of 16384 bytes each way and 16 frames each way.
-Stream buffers: 4 segments of 1460 bytes. The HTTP write buffer is one segment.
+**Stacks and buffers.** The stacks are in words: 1024 for the runner and the web thread, 768 for each stream service. After a load of all services the
+runner had used 1,076 bytes, the web thread 1,552 and a stream service 936. TCP: 5 connections, rings of 16384 bytes each way, in internal RAM.
+NCM: NTBs of 16384 bytes each way and 16 frames each way. The stream buffers and the HTTP write buffer hold 4 segments of 1460 bytes.
+
+**Rates**, measured with a Windows 11 PC, every byte checked where it comes back:
+
+| What | Rate or time |
+|------|-------------:|
+| PC to board (discard) | 37 Mbit/s |
+| Board to PC (characters) | 41 Mbit/s |
+| Echo, each way at the same time | 22 Mbit/s |
+| HTTP, `/bytes` of 1,000,000 bytes | 44 Mbit/s |
+| Echo of 1 byte | median 0.7 ms, 99 % within 0.9 ms |
+| Echo of 1000 bytes | median 1.0 ms, 99 % within 1.9 ms |
 
 **Buffer DMA.** The NCM buffers are members of the library's `NcmFunction` (`Common/Protocols/Usb/Class/Cdc/NcmFunction.h`), in a static object of
 `DemoUsbNetwork.cpp`. The core moves a span without a copy only when it is aligned: an OUT span must start on a 64-byte cache line and be a
@@ -276,9 +287,10 @@ The internal RAM is `sram_low` (183,248 B) and `sram_high` (393,216 B) in the ma
 the low part and at `0x4ff7e910` in the high part (`_heap_start_low` and `_heap_start_high`), which leaves about 180 KB for the heap and the
 thread stacks at link time. That is the link-time figure: the free heap at run time is not measured.
 
-**Not checked** (no board yet): the enumeration on the HS connector and its speed, the lease and the PC's default route, every service, the rates,
-the stack depths, the free heap at run time and the NCM copy cost. The `-Wsubobject-linkage` warning of the shared `WebService.h` (the lambda
-route set in a header) is printed by this toolchain only.
+**Checked on the board** (Windows 11): the enumeration at 480 Mbit/s without a driver; the lease `192.168.7.100`, with the PC's default route unchanged;
+every service, and all of them at once, with no wrong byte and no dropped frame.
+
+**Not checked:** a replug of the cable, the PC's sleep and wake, a full-speed host, Linux and macOS, the free heap at run time and the NCM copy cost.
 
 
 ## Layout
