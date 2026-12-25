@@ -27,9 +27,9 @@ class ByteStreamService {
 	static_assert(MaxValueSize > 0, "ByteStreamService: a value needs at least one byte");
 
 public:
-	static constexpr BleAdapter::Uuid serviceUuid = BleAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
-	static constexpr BleAdapter::Uuid receiveUuid = BleAdapter::Uuid::FromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E");
-	static constexpr BleAdapter::Uuid transmitUuid = BleAdapter::Uuid::FromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E");
+	static constexpr BleAdapter::Uuid serviceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
+	static constexpr BleAdapter::Uuid receiveUuid = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
+	static constexpr BleAdapter::Uuid transmitUuid = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
 
 	static constexpr uint16 defaultMtu = 23;
 	static constexpr uint16 attributeHeaderSize = 3;

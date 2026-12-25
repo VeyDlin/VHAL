@@ -82,6 +82,16 @@ void TestNewCharacteristicHoldsZero() {
 }
 
 
+// The UUID of a helper takes a literal, and a 16-bit literal is the same UUID as the number form.
+void TestUuidTakesALiteral() {
+	TypedCharacteristic<uint16> characteristic("2A6E", { .read = true });
+	VHAL_CHECK(characteristic.uuid == BleAdapter::Uuid(0x2A6E));
+
+	TypedCharacteristic<uint16> full("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", { .read = true });
+	VHAL_CHECK(full.uuid == BleAdapter::Uuid::FromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E"));
+}
+
+
 // A stored length that is not the size of T is invalidData, and the value is not read.
 void TestGetRefusesWrongLength() {
 	TypedCharacteristic<uint16> characteristic(BleAdapter::Uuid(0x2A6E), { .read = true, .write = true });
@@ -102,6 +112,7 @@ int main() {
 	TestStructIsMemoryLayout();
 	TestNewCharacteristicHoldsZero();
 	TestGetRefusesWrongLength();
+	TestUuidTakesALiteral();
 
 	return VhalCheck::Finish("TestBLETypedCharacteristic");
 }
