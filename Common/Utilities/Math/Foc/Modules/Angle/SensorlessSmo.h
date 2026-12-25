@@ -585,7 +585,7 @@ struct SensorlessSmo : ModuleTag<Role::angleSource, SensorlessSmo> {
 	// and the transfer table.
 	template<RealType T>
 	struct Config {
-		typename SlidingModeObserver<T>::MotorParameters motor = {};
+		typename SlidingModeObserver<T>::MotorParameters motor;
 		T slidingGain = T(0);
 		T filterGain = T(0);
 		T errorLimit = T(0);
