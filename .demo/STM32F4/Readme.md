@@ -181,9 +181,9 @@ The measured runs are in the board check's wiki page (`.wiki/Common/Protocols/Vu
 A fourth target, `UsbNetworkF411`, makes the board a network adapter for the PC. The device is one CDC-NCM function (Windows 10 2004 and
 later, Linux `cdc_ncm` and macOS bind to it, with no driver). Its TCP/IP stack is the library's, and it runs in a FreeRTOS thread with the
 HTTP server and the three stream services in threads of their own. The code of the demo is shared with the nRF52840 network target: it is
-in `.demo/Shared/UsbNetwork/` (the contract a board gives is in its `BoardContract.h`), and this folder gives the F411's part. Nothing here has run on a board yet: the build,
-the sizes and the stack estimates below are measured or derived from the build, and the checks in the last part of this section are still
-to do.
+in `.demo/Shared/UsbNetwork/` (the contract a board gives is in its `BoardContract.h`), and this folder gives the F411's part. The shared code
+runs on the nRF52840 board (its Readme has the measured rates). This target has not run on a board yet: the sizes and the stack estimates below
+come from the build, and the checks in the last part of this section are still to do.
 
 The demo is named by its chip. The product ID is `1209:000C` (a test value for this demo only), and the product string is "NCM TCP/IP
 Demo". The MAC addresses come from the unique ID, locally administered: the host's (the adapter the PC shows) and the device's. `/` and
@@ -227,11 +227,9 @@ folder; `arm-none-eabi-size -A`):
 
 | Build | text | data | bss | Used RAM of 128 KB | Used flash of 512 KB |
 |-------|-----:|-----:|----:|-------------------:|---------------------:|
-| Release (MinSizeRel) | 69,740 B | 24 B | 63,420 B | 63,444 B (48.4 %) | 69,764 B (13.3 %) |
+| Release (MinSizeRel) | 69,740 B | 24 B | 68,036 B | 68,060 B (51.9 %) | 69,764 B (13.3 %) |
 
-Before the move (the same target, the build before the shared folder): text 69,676 B, data 24 B, bss 63,420 B. The 64 B of text are the
-index page, which is now sent in parts with the chip name. The other targets of this folder are unchanged to the byte. The FreeRTOS heap is
-none (`HEAP none`), so the bss holds all the kernel's memory. The per-part breakdown of the RAM is not kept here: the map file of the
+The other targets of this folder are unchanged to the byte. The FreeRTOS heap is none (`HEAP none`), so the bss holds all the kernel's memory. The per-part breakdown of the RAM is not kept here: the map file of the
 target, `build/Release/UsbNetworkF411.map`, gives it for the build at hand.
 
 **Random source.** The seed is read from the ADC: the temperature sensor (channel 18 on the F411) and VREFINT (channel 17), on ADC1 at
@@ -240,14 +238,14 @@ into the pool. A read that fails or times out adds nothing and is not counted. `
 that gave a result, out of 32, or `null` before the first connection, when the seed is taken. The temperature sensor is given 10 µs to
 start after its path is set (`LL_ADC_DELAY_TEMPSENSOR_STAB_US`), which the BSP waits before the first read.
 
-**Thread stacks.** The sizes are the plan's: 512 words for the runner and the HTTP server, 384 for each stream service. The estimates
+**Thread stacks.** 512 words for the runner, 640 for the HTTP server and 384 for each stream service. The estimates
 below are the depth along the deepest path that the `-fstack-usage` files show (`build/Release/CMakeFiles/UsbNetworkF411.dir`), with the
 frames of the functions that are not inlined and an exception frame with the FPU's registers. They are estimates, not measurements:
 
 | Thread | Stack | Estimated depth | Path |
 |--------|------:|----------------:|------|
 | Runner (`aboveNormal`) | 512 words | about 220 words | `Loop`, then the work function's DHCP path (`ReceiveMessages`, `HandleDiscover`, `Deliver`, `SendReply`, `WriteOptions`) and the send |
-| HTTP server (`normal`) | 512 words | about 290 words | `Process`, then `WriteGenerated`, `WriteBytes`, `SocketPort::WriteByteArray`, the runner's `Wait` |
+| HTTP server (`normal`) | 640 words | about 290 words (the nRF52840 used 401) | `Process`, then `WriteGenerated`, `WriteBytes`, `SocketPort::WriteByteArray`, the runner's `Wait` |
 | Each stream service (`belowNormal`) | 384 words | about 120 words | `Serve`, then `ReadByteArray` or `WriteByteArray` and the runner's `Wait` |
 
 These are for the board check to measure with `GetUnusedStackBytes()`: the `/status` page, after load, lists each thread and the runner's

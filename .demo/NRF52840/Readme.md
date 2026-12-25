@@ -64,7 +64,6 @@ The target `NRF52840UsbNetwork` makes the board a network adapter for the PC, wi
 demo: one CDC-NCM function, `192.168.7.1/24` with a DHCP lease from `192.168.7.100` and no router and no DNS server in it, HTTP on port 80
 (`/`, `/status`, `/bytes?count=N`), echo on 7, discard on 9 and characters on 19. The commands for the PC are in the F411 demo's Readme. The
 product ID is `1209:000D` (a test value for this demo only). The code is in `.demo/Shared/UsbNetwork/`; this folder gives the board's part.
-Nothing here has run on a board yet.
 
 **Pins.** The image drives no pin but the USB connector's. It has no flash and no rail: `VHAL_USB_NETWORK` leaves out the flash and rail
 objects of the BSP, so P0.02, P1.11, P1.13, P1.15, P0.13, P0.18, P0.09 and P0.10 are not touched, and the SPI driver is not in the image.
@@ -101,10 +100,10 @@ here.
 
 | Part | Size | Share |
 |------|-----:|------:|
-| text | 67,620 B | 8.3 % of the 815,104 B of application flash (`0x26000` to `0xED000`) |
+| text | 67,636 B | 8.3 % of the 815,104 B of application flash (`0x26000` to `0xED000`) |
 | data | 1,240 B | |
-| bss | 101,720 B | |
-| data and bss together | 102,960 B | 39.3 % of 256 KB |
+| bss | 110,776 B | |
+| data and bss together | 112,016 B | 42.7 % of 256 KB |
 | main stack (MDK `__STACK_SIZE`) | 8,192 B | 3.1 % of RAM |
 
 The other nRF targets are unchanged to the byte by this change. The per-part breakdown is in the map file, `build/MinSizeRel/NRF52840UsbNetwork.map`.
@@ -112,14 +111,27 @@ The other nRF targets are unchanged to the byte by this change. The per-part bre
 **Buffers and rates.** The TCP rings are 4096 bytes each way for five connections (40 KB). The NCM queues take an NTB of 4096 bytes each way,
 which is 64 full-speed packets, so one transfer carries about two full frames and the per-transfer cost is paid half as often as with 2048;
 eight frames each way let the next NTB wait while one is in flight. The IN side uses the PPI chain on channel 0, as the ring store
-download does. These are the design's choices; the rates are not measured yet, and the board check measures them.
+download does. The services write whole segments (`StreamBufferBytes`, two of them, and `HttpWriteBufferBytes`, one).
+
+Measured on the board with a Windows 11 PC, the MinSizeRel build, each figure over 5 to 6 seconds and every byte checked where it comes back:
+
+| What | Rate or time |
+|------|-------------:|
+| PC to board (discard) | 2.4 Mbit/s |
+| Board to PC (characters) | 3.5 Mbit/s |
+| Echo, each way at the same time | 2.0 Mbit/s |
+| HTTP, `/bytes` of 1,000,000 bytes | 2.5 to 2.9 Mbit/s |
+| Echo of 1 byte | median 2.0 ms, 99 % within 3.5 ms |
+| Echo of 1000 bytes | median 7.6 ms, 99 % within 9.3 ms |
+
+The core is about 95 % busy at these rates, and about 40 % of its time is the interrupt of the USB driver. An `-O2` build gives 5 to 25 % more.
 
 **Status line.** Once a second, over RTT (channel 0, 1 KB up): one line `status ms ... rx ... tx ... dropRx ... dropTx ... stackFrames ...
 stackMalformed ... stack tcpip <bytes> web <bytes> echo <bytes> discard <bytes> characters <bytes> status <bytes>`. The stack figures are the
 unused stack of each thread in bytes, `-` where the port gives none. The status thread runs at `belowNormal`, and it is not in its own list.
 
-**Stacks.** The thread depths are the F411's, in words: 512 for the runner and the web thread, 384 for each stream service, 256 for the
-status thread. None is measured yet; the board check reads them with `/status` and the status line.
+**Stacks.** The thread depths are the F411's, in words: 512 for the runner, 640 for the web thread, 384 for each stream service, 256 for the
+status thread. After 20 minutes of all services at once the web thread had used 1,604 bytes, the runner 1,248 and a stream service 740.
 
 **Build.** From this folder:
 
@@ -135,7 +147,8 @@ constants, the start of FreeRTOS); `Config/` the target's `VHALConfig.h` and `Fr
 stack overflow hook and the idle and timer memory; `Status/StatusThread.h/.cpp` the status line. In `Bsp/`, `VHAL_USB_NETWORK` keeps the
 flash and the rail out, and `VHAL_RTOS_FREERTOS` gives the USB levels above.
 
-**Not run on a board.** Everything in this section. Still to check on the board: the enumeration and the NCM link; the lease and the PC's
-default route (unchanged); `ping`; `/` and `/status`; echo and discard; both rates in Mbit/s next to the 12 Mbit/s bus; the stacks after the
-load; an hour of traffic; a replug (the POWER_CLOCK path, which the image needs for USBREMOVED); the PC's sleep and wake; the RNG's first
-connection.
+**Checked on the board** (Windows 11): the enumeration without a driver; the lease `192.168.7.100`, with the PC's default route unchanged; `ping`
+under 1 ms; every service; 20 minutes of all of them at once with 13,566 HTTP answers and 145 connections, every echoed byte right and no frame
+dropped; a restart of the board, after which the PC reaches it again in about 1.5 seconds.
+
+**Not checked:** a replug of the cable (the POWER_CLOCK path, which the image needs for USBREMOVED), the PC's sleep and wake, and Linux or macOS.

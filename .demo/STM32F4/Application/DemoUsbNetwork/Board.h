@@ -17,10 +17,9 @@ public:
 	static constexpr std::string_view RandomSourceNote = "The random words come from ADC noise, the unique ID and the cycle counter. "
 		"They are weaker than a hardware generator.";
 	static constexpr std::size_t UniqueIdSize = Bsp::UniqueIdSize;
-	// The stack depths of the threads, in words, as the demo measured them. The runner's and the web thread's are 512 words, the stream
-	// services' 384.
+	// The stack depths of the threads, in words. The web thread's is the largest: a page is built and sent from one call.
 	static constexpr uint32 RunnerStackWords = 512U;
-	static constexpr uint32 WebStackWords = 512U;
+	static constexpr uint32 WebStackWords = 640U;
 	static constexpr uint32 StreamStackWords = 384U;
 	// 5 TCP connections of 2048-byte rings each way: 20 KB of the F411's 128 KB of RAM.
 	static constexpr uint32 TcpConnections = 5U;

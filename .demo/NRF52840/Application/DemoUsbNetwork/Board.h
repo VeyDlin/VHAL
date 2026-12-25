@@ -18,9 +18,9 @@ public:
 		"bias correction on.";
 	// The FICR's two DEVICEID words and the low word of DEVICEADDR: 12 bytes, as the other boards give.
 	static constexpr std::size_t UniqueIdSize = 12U;
-	// The stack depths of the threads, in words. The runner and the web thread have 512 words, the stream services 384 (as on the F411).
+	// The stack depths of the threads, in words. The web thread's is the largest: a page is built and sent from one call (401 words used).
 	static constexpr uint32 RunnerStackWords = 512U;
-	static constexpr uint32 WebStackWords = 512U;
+	static constexpr uint32 WebStackWords = 640U;
 	static constexpr uint32 StreamStackWords = 384U;
 	// 5 TCP connections of 4096-byte rings each way: 40 KB of the 256 KB of RAM. The 4096 is twice the F411's ring, since the RAM allows it.
 	static constexpr uint32 TcpConnections = 5U;

@@ -125,8 +125,11 @@ void Run() {
 		Halt("address");
 	}
 
+	// The board is the only server on this wire. After a restart it answers the PC, which asks for its old address, at once. Without this the PC
+	// asks in vain for about 25 seconds before it starts anew.
 	TcpIp::DhcpServerSettings leases;
 	leases.firstAddress = Ipv4Address(192, 168, 7, 100);
+	leases.authoritative = true;
 	if (dhcp.Start(leases) != ResultStatus::ok) {
 		Halt("dhcp");
 	}
