@@ -57,7 +57,8 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery"
-    "${VHAL_ROOT}/Common")
+    "${VHAL_ROOT}/Common"
+  THREADS)
 
 vhal_test(
   TestRingOverwrite.cpp
@@ -78,7 +79,8 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery"
-    "${VHAL_ROOT}/Common")
+    "${VHAL_ROOT}/Common"
+  THREADS)
 
 vhal_test(
   TestPacketQueue.cpp

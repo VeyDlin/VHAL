@@ -1,5 +1,6 @@
 .vs/
 .test-build/
 .test-build-sanitize/
+.test-build-thread-sanitize/
 
 !.gitkeep

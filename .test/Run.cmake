@@ -1,12 +1,14 @@
 # Runs the VHAL tests. test.cmd calls this script with cmake -P and passes its own arguments after the --.
 #
-# Usage: test.cmd [module labels] [-L kind] [-R regex] [-j N] [-V] [--list] [--sanitize]
+# Usage: test.cmd [module labels] [-L kind] [-R regex] [-j N] [-V] [--list] [--sanitize | --thread-sanitize]
 #   A word that does not start with '-' names modules: each one is a label, and the tests with any of the labels run.
 #   -R may be given more than once: the expressions are joined with '|' and CTest receives one of them, so a choice of tests needs
 #   no quoting of the '|' (cmd splits an unquoted '|'). Anything else that starts with '-' goes to CTest as it is.
 #   --list prints the tests and runs nothing.
 #   --sanitize builds the host tests with the address and undefined-behaviour sanitizers, in .test-build-sanitize, and makes a
 #   sanitizer report fail its test. The configure stops when the compiler cannot build and run a sanitized program.
+#   --thread-sanitize builds the tests marked THREADS with the thread sanitizer, in .test-build-thread-sanitize, and runs only them
+#   unless -R names tests: a test that is not marked is not built. It cannot be given with --sanitize.
 #
 # The compiler is CXX when it is set, otherwise g++. It must be GCC 14 or newer. The build folder .test-build (or
 # .test-build-sanitize) is configured once (Ninja when it is found). The executables of the selected host tests are built with -k
@@ -66,6 +68,7 @@ set(vhalRegexes "")
 set(vhalJobs "")
 set(vhalList OFF)
 set(vhalSanitize OFF)
+set(vhalThreadSanitize OFF)
 set(vhalPendingOption "")
 set(vhalValueOptions -j -L -E -I -O --timeout)
 
@@ -87,6 +90,8 @@ while(vhalIndex LESS_EQUAL vhalLastIndex)
     set(vhalList ON)
   elseif(vhalArg STREQUAL "--sanitize")
     set(vhalSanitize ON)
+  elseif(vhalArg STREQUAL "--thread-sanitize")
+    set(vhalThreadSanitize ON)
   elseif(vhalArg STREQUAL "-R")
     set(vhalPendingOption "-R")
   elseif(vhalArg MATCHES "^-j([0-9]+)$")
@@ -108,6 +113,10 @@ if(vhalPendingOption)
   message(FATAL_ERROR "test.cmd: ${vhalPendingOption} needs a value")
 endif()
 
+if(vhalSanitize AND vhalThreadSanitize)
+  message(FATAL_ERROR "test.cmd: --sanitize and --thread-sanitize cannot be given together. The address and undefined-behaviour sanitizers and the thread sanitizer do not run in one program: give one of them, and run the other in a second command.")
+endif()
+
 if(vhalRegexes)
   string(REPLACE ";" "|" vhalRegexPattern "${vhalRegexes}")
   list(APPEND vhalCtestArgs -R "${vhalRegexPattern}")
@@ -118,9 +127,16 @@ if(vhalModules)
   list(APPEND vhalCtestArgs -L "^(${vhalModulePattern})$")
 endif()
 
-# The sanitizer build has its own folder, so a switch between the two never rebuilds the other one.
+# The thread sanitizer runs the tests marked THREADS only, unless -R names the tests to run.
+if(vhalThreadSanitize AND NOT vhalRegexes)
+  list(APPEND vhalCtestArgs -L "^threads$")
+endif()
+
+# Each sanitizer build has its own folder, so a switch between them never rebuilds another one.
 if(vhalSanitize)
   set(vhalBuildDir "${vhalRoot}/.test-build-sanitize")
+elseif(vhalThreadSanitize)
+  set(vhalBuildDir "${vhalRoot}/.test-build-thread-sanitize")
 else()
   set(vhalBuildDir "${vhalRoot}/.test-build")
 endif()
@@ -147,6 +163,7 @@ execute_process(
     "-DVHAL_ARM_SIZE=${vhalArmSize}"
     "-DVHAL_ARM_NM=${vhalArmNm}"
     "-DVHAL_SANITIZE=${vhalSanitize}"
+    "-DVHAL_SANITIZE_THREAD=${vhalThreadSanitize}"
   RESULT_VARIABLE vhalConfigureResult)
 
 if(NOT vhalConfigureResult EQUAL 0)
