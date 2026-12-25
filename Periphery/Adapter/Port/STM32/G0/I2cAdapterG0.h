@@ -42,7 +42,7 @@
 //     through a second onSlaveAddressMatch. An error ends a hold. Holding needs clock stretching (SupportsSlaveHold() is
 //     clockStretching). Stopping the listen ends a hold: PE is cleared and set again (see StopSlaveListen).
 //   - onError(...) on bus error, arbitration loss and overrun. The listen state stays armed,
-//     so the next transaction is served normally. onError ends the transfer: no Stop or EndTransfer follows for it (ruling 35).
+//     so the next transaction is served normally. onError ends the transfer: no Stop or EndTransfer follows for it.
 //
 // Timing: TIMINGR is computed from the kernel clock, the speed, the analog filter and the digital filter (I2cTimingG0.h,
 // RM0444 section 32.4.5 and 32.4.9). SetParameters returns ResultStatus::notSupported for FastPlus, and when no TIMINGR value
@@ -102,7 +102,7 @@ private:
 	volatile bool slaveListening = false;
 	// StopSlaveListen ran inside onSlaveAddressMatch. The match step then enables nothing.
 	volatile bool slaveListenStoppedInCallback = false;
-	// A slave transfer is open from its address match until its Stop or an error ends it (ruling 35). A STOPF with no open transfer
+	// A slave transfer is open from its address match until its Stop or an error ends it. A STOPF with no open transfer
 	// reports nothing. The interrupt and StopSlaveListen both change it.
 	volatile bool slaveTransferOpen = false;
 	MasterPhase masterPhase = MasterPhase::Write;
@@ -267,7 +267,7 @@ public:
 		slaveTransferOpen = false;
 		System::CriticalSection(false);
 
-		// In slave mode every stop resets PE, held or not. Master calls are refused in slave mode (ruling 37), so no master transfer
+		// In slave mode every stop resets PE, held or not. Master calls are refused in slave mode, so no master transfer
 		// runs here. PE = 0 releases SCL and SDA, clears the pending STOPF and RXNE, and resets the status bits (LL_I2C_Disable note,
 		// stm32g0xx_ll_i2c.h:438), so an RXDR not yet read cannot keep SCL stretched and the master cannot clock on into a slave that
 		// no longer services RXNE. The reset is this adapter's own sequence, not ST's: clear PE, read it back until it reads 0, then
@@ -624,7 +624,7 @@ private:
 		LL_I2C_ClearFlag_TXE(i2cHandle);
 		LL_I2C_ClearFlag_STOP(i2cHandle);
 
-		// A STOP with no open transfer is the STOP of a transfer an error already ended (ruling 35): it reports nothing.
+		// A STOP with no open transfer is the STOP of a transfer an error already ended: it reports nothing.
 		if(!slaveTransferOpen) {
 			return;
 		}
@@ -640,7 +640,7 @@ private:
 		LL_I2C_DisableIT_TX(i2cHandle);
 		LL_I2C_DisableIT_RX(i2cHandle);
 		LL_I2C_ClearFlag_TXE(i2cHandle);
-		// The error ends the transfer: its Stop and EndTransfer are not reported (ruling 35).
+		// The error ends the transfer: its Stop and EndTransfer are not reported.
 		slaveTransferOpen = false;
 		slaveTransferIsRead = false;
 

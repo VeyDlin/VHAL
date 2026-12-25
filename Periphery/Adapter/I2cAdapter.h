@@ -139,7 +139,7 @@ public:
 
 
 	// Contract: a port returns busy while a slave listen is armed, or a hold or a replay is pending. The listen owns the port until it
-	// stops (ruling 36).
+	// stops.
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
 		ResultStatus status = Initialization();
@@ -198,7 +198,7 @@ public:
 
 	// Valid only inside onSlaveAddressMatch. The port acknowledges the address, keeps SCL low after the callback returns, and does
 	// not go on with the transfer until ReleaseSlave. Outside the callback it returns busy. A port with no hold returns notSupported
-	// both inside the callback and outside it (ruling 40).
+	// both inside the callback and outside it.
 	virtual ResultStatus HoldSlave() {
 		return ResultStatus::notSupported;
 	}
@@ -215,7 +215,7 @@ public:
 
 
 	// Contract: every master call (blocking and asynchronous, probe and scan) returns busy while the port is in slave mode, and
-	// touches no register (ruling 37).
+	// touches no register.
 	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat = 1) = 0;
 	virtual ResultStatus CheckDeviceAsync(uint8 deviceAddress, uint16 repeat = 1) = 0;
 

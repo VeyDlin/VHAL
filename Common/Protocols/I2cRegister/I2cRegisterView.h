@@ -355,7 +355,7 @@ private:
 	}
 
 
-	// An adapter error ends the transfer it is in, and no stop or end of transfer follows it (ruling 35, I2cAdapter.h). The write being
+	// An adapter error ends the transfer it is in, and no stop or end of transfer follows it (see I2cAdapter.h). The write being
 	// received is dropped here, so the next address match does not finish it and commit its bytes. The user's hook runs last.
 	void OnSlaveError(typename Adapter::Error errorType) {
 		if (writeInProgress) {

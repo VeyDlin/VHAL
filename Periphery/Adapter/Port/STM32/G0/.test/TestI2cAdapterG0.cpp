@@ -463,7 +463,7 @@ void TestErrorDuringHoldDoesNotReplayMatch() {
 }
 
 
-// A plain stop of the listen, with no hold, still resets PE in slave mode (ruling 46): PE is cleared and set again, so a read not yet
+// A plain stop of the listen, with no hold, still resets PE in slave mode: PE is cleared and set again, so a read not yet
 // taken from RXDR cannot keep SCL stretched. Master calls are refused in slave mode, so no master transfer is cut.
 void TestStopListenWithoutHoldResetsPe() {
 	ResetCase();
@@ -688,7 +688,7 @@ void TestSetParametersBusyWhileReplayIsPending() {
 }
 
 
-// A BERR in the middle of a write ends the transfer with onError. The STOPF that follows it reports nothing (ruling 35).
+// A BERR in the middle of a write ends the transfer with onError. The STOPF that follows it reports nothing.
 void TestBusErrorDuringWriteThenStopGivesErrorOnly() {
 	ResetCase();
 	I2cAdapterG0 adapter(&regs, 16000000);

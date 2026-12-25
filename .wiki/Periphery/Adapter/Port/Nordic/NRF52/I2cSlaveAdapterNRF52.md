@@ -34,7 +34,7 @@ The base addresses are `nrf52840.h` lines 3003 and 3009. An instance runs one of
 | `addressingMode` | `B7` only. `B10` returns `notSupported` |
 | `dutyCycle`, the input filters | Not supported (`notSupported`) |
 
-`SetParameters()` is refused with `busy` while the listen is on, or while a hold or a replay is pending (ruling 36). The caller calls `SetSlaveListen(false)` first. A refused call keeps the previous parameters, and a call that is accepted disables the TWIS and writes the new registers.
+`SetParameters()` is refused with `busy` while the listen is on, or while a hold or a replay is pending. The caller calls `SetSlaveListen(false)` first. A refused call keeps the previous parameters, and a call that is accepted disables the TWIS and writes the new registers.
 
 ## Buffers
 
@@ -83,14 +83,14 @@ The received bytes are delivered at the end of the transfer, not as they arrive.
 The TWIS stretches SCL after a write or a read event until the slave triggers `PREPARERX` or `PREPARETX`. The nRF52840 product specification (TWIS chapter, "TWI slave responding to a read command" and the write section) states this: the clock is stretched until the PREPARE task. A hold is therefore the missing PREPARE: `HoldSlave()` inside `onSlaveAddressMatch` leaves the task out, and `ReleaseSlave()` replays the match, so `onSlaveAddressMatch` runs a second time for it and that call serves the transfer. The hold uses no SUSPEND or RESUME task.
 
 - A stop of the listen during a hold (`SetSlaveListen(false)`) disables the TWIS (`ENABLE` Disabled, `nrf_twis.h` line 810), which releases the bus. The nrfx TWIS driver uses the same disable when it uninitializes (`nrfx_twis.c` lines 88 to 93).
-- An error during a hold ends the hold without a replay. The adapter triggers `TASKS_STOP` ("Stop TWI transaction", `nrf52840_bitfields.h` line 16108), and the STOPPED event that follows calls nothing: the error ended the transfer (ruling 35).
+- An error during a hold ends the hold without a replay. The adapter triggers `TASKS_STOP` ("Stop TWI transaction", `nrf52840_bitfields.h` line 16108), and the STOPPED event that follows calls nothing: the error ended the transfer.
 - A stop inside `onSlaveAddressMatch` arms nothing, and a `HoldSlave()` after it returns `notSupported`.
-- **No callback runs after `SetSlaveListen(false)` returns** (ruling 34). A stop from a thread waits for a `ReleaseSlave()` replay that runs in another task to finish, and the check and the disable are one critical section, so the replay cannot start between them. The replay's owner is the task that calls `ReleaseSlave()`. A stop from the replay's own callback does not wait, since that callback is the owner's, and the replay ends when it returns; after such a stop nothing more is called (the sequence checks the listen before each call and prepares nothing).
+- **No callback runs after `SetSlaveListen(false)` returns**. A stop from a thread waits for a `ReleaseSlave()` replay that runs in another task to finish, and the check and the disable are one critical section, so the replay cannot start between them. The replay's owner is the task that calls `ReleaseSlave()`. A stop from the replay's own callback does not wait, since that callback is the owner's, and the replay ends when it returns; after such a stop nothing more is called (the sequence checks the listen before each call and prepares nothing).
 - The owner comes from `I2cSlaveAdapterNRF52::SetCurrentTaskHook()`. The port has no task scheduler, so without a hook every call has the same owner and a stop never waits. A port with a scheduler sets the hook to its current task handle. An interrupt never waits.
 
 ## Errors
 
-- `OVERFLOW` (`ERRORSRC` bit 0, "RX buffer overflow detected, and prevented"): a byte past `receive` is NACKed and dropped, and it is reported through `onError(Error::OverUnderRun)`. The error ends the write (ruling 35): the bytes the buffer holds are not delivered, and no `onSlaveStop` or `onSlaveEndTransfer` follows.
+- `OVERFLOW` (`ERRORSRC` bit 0, "RX buffer overflow detected, and prevented"): a byte past `receive` is NACKed and dropped, and it is reported through `onError(Error::OverUnderRun)`. The error ends the write: the bytes the buffer holds are not delivered, and no `onSlaveStop` or `onSlaveEndTransfer` follows.
 - `OVERREAD` (bit 3, "TX buffer over-read detected, and prevented"): a master that reads past `transmit` gets the ORC byte, which is 0xFF here. This is the normal end of a long read, and it is not reported.
 - `DNACK` (bit 2, "NACK sent after receiving a data byte"): cleared with the other flags. The overflow that causes it is the error that is reported.
 

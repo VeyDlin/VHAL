@@ -370,7 +370,7 @@ void TestSecondWriteWhileDeferredIsDropped() {
 
 
 // A write longer than the deferred buffer cannot be held. It ends with the error, and the transfer is ended with no Stop and no EndTransfer
-// (ruling 35).
+//.
 void TestOversizeHeldWriteIsDropped() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
@@ -531,7 +531,7 @@ void TestStopInsideFillKeepsDeviceAndEmptyFifo() {
 }
 
 
-// A stop while a write is deferred discards it with no Stop and no EndTransfer (ruling 34): the write's match was reported, and nothing
+// A stop while a write is deferred discards it with no Stop and no EndTransfer: the write's match was reported, and nothing
 // after the stop is called.
 void TestStopDuringHeldWriteDropsItSilently() {
 	ResetStub();
@@ -548,7 +548,7 @@ void TestStopDuringHeldWriteDropsItSilently() {
 }
 
 
-// A stop inside the write's own address match: the bytes are not delivered, and no Stop or EndTransfer follows (ruling 34).
+// A stop inside the write's own address match: the bytes are not delivered, and no Stop or EndTransfer follows.
 void TestStopInsideWriteMatchDropsItSilently() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
@@ -563,7 +563,7 @@ void TestStopInsideWriteMatchDropsItSilently() {
 }
 
 
-// SetParameters is refused with busy while the listen is on, and while a hold is pending (ruling 36). The parameters change after the stop.
+// SetParameters is refused with busy while the listen is on, and while a hold is pending. The parameters change after the stop.
 void TestSetParametersRefusedWhileListening() {
 	ResetStub();
 	I2cAdapterESP adapter(I2C_NUM_0, 4, 5);
