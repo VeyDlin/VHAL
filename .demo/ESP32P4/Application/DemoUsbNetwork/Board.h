@@ -33,7 +33,7 @@ public:
 	static constexpr uint32 TcpRingBytes = 16384U;
 	// Four full segments of 1460 bytes for each stream service, so a service writes whole segments.
 	static constexpr std::size_t StreamBufferBytes = 4U * 1460U;
-	static constexpr std::size_t HttpWriteBufferBytes = 1460U;
+	static constexpr std::size_t HttpWriteBufferBytes = 4U * 1460U;
 	// The NCM queues: an NTB of 16384 bytes each way, and 16 frames queued each way. The NCM buffers are internal RAM (see the function object
 	// of DemoUsbNetwork.cpp), and their alignment decides whether the core moves them without a copy (see the Readme of this demo).
 	static constexpr uint16 NcmInNtbBytes = 16384U;
