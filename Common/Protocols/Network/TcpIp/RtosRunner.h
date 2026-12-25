@@ -13,10 +13,12 @@
 // Life. Start() creates the thread, which runs as long as the program does: the OS layer cannot end a thread, so there is no Stop(), and the
 // runner must outlive every thread that uses it.
 //
-// The gate. There are two mutexes: the gate and the lock of the stack. Whoever wants the lock takes the gate first, and gives the gate back as
-// soon as it holds the lock. The thread does this at the start of each pass, and each caller at each of its calls. What the gate gives: a
-// thread that has the gate and waits for the lock makes every other caller wait at the gate, so no caller takes the lock twice in a row while
-// that thread waits. A waiter that still waits for the gate is not yet protected: it gets the gate by the rule below.
+// The gate. There are two mutexes: the gate and the lock of the stack. A caller that finds the lock free, with nobody queued, takes the lock alone,
+// which is one mutex operation. Otherwise it takes the gate, sets queued, waits for the lock with the gate held, clears queued, and gives the gate
+// back. The thread takes the lock in the same way at the start of each pass. What the gate gives: while a caller waits for the lock with the gate
+// held, queued is set, so every other caller goes to the gate and waits behind it. Only a caller that read queued before it was set may take the
+// lock once ahead of that caller. A waiter that still waits for the gate is not yet protected: it gets the gate by the rule below, and a caller
+// that finds the gate free may take it before the woken waiter runs.
 //
 // The rule, from FreeRTOS-Kernel queue.c of ESP-IDF v5.5.2. xQueueGenericSend puts the mutex back and readies the first waiter (lines 964 and
 // 991 to 993). The woken waiter takes the mutex only when it runs again, in the loop of xQueueSemaphoreTake (line 1725): it takes it if it is
@@ -28,7 +30,7 @@
 // Priorities. The thread's priority is for latency on one core: a woken thread of higher priority runs at once, and does not wait until the
 // caller that woke it has unlocked and gone on. The gate does not need it: a thread of equal priority is correct too.
 //
-// The pass. The thread takes the gate and the lock, then in up to four rounds it polls the stack and runs the work function, while a frame still
+// The pass. The thread takes the lock as a caller does, then in up to four rounds it polls the stack and runs the work function, while a frame still
 // waits. It reads the next deadline, counts the pass for WaitForActivity if a kick, a due deadline or a frame caused it, and releases the lock.
 // Then it signals the waiters. A pass with frames still waiting goes on at once. Otherwise the thread sleeps until a kick, the next deadline, or
 // the longest sleep: maximumSleepMs, cut to pollIntervalMs when the link has no service handler.
@@ -65,6 +67,7 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 
@@ -141,6 +144,9 @@ private:
 	InterfaceType& stack;
 	OS::Mutex gate;
 	OS::Mutex lock;
+	// True while a caller holds the gate and waits for the lock. Written only by the gate's holder, and read by each caller before it tries the lock
+	// alone. Only load and store are used, since a Cortex-M0 has no read-modify-write.
+	std::atomic<bool> queued{ false };
 	// The waiters' bits. The thread signals the claimed ones after each pass.
 	OS::Event waiterEvent{ std::chrono::milliseconds(LongestSleepMs), OS::Event::defaultMask };
 	Worker worker{ *this };
@@ -241,10 +247,17 @@ public:
 
 
 private:
-	// Takes the gate, then the lock, and gives the gate back once the lock is held. See the gate in the header comment.
+	// Takes the lock. A caller takes it at once when nobody is queued and the lock is free. Otherwise it takes the gate, is queued while it waits for
+	// the lock, and gives the gate back once the lock is held. See the gate in the header comment.
 	void AcquireLock() {
+		if (!queued.load() && lock.Lock(OS::Mutex::notWait)) {
+			return;
+		}
+
 		gate.Lock(OS::Mutex::waitForEver);
+		queued.store(true);
 		lock.Lock(OS::Mutex::waitForEver);
+		queued.store(false);
 		gate.UnLock();
 	}
 
