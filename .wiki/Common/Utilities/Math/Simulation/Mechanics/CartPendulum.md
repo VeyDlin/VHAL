@@ -20,12 +20,7 @@ force has the eigenvalues 0 (twice) and `+/- sqrt((M + m) g / (M l))`.
 #include <Utilities/Math/Simulation/Mechanics/CartPendulum.h>
 
 void Run() {
-	Simulation::CartPendulum<double>::Parameters parameters;
-	parameters.cartMass = 1.0;
-	parameters.poleMass = 0.1;
-	parameters.length = 0.5;
-
-	Simulation::CartPendulum<double> cart(parameters);
+	Simulation::CartPendulum<double> cart({ .cartMass = 1.0, .poleMass = 0.1, .length = 0.5 });
 }
 ```
 

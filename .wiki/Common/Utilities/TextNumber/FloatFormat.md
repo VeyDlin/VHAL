@@ -8,8 +8,8 @@
 
 ```cpp
 char buffer[64] = {};
-size_t length = FormatFloat<double>(std::span<char>(buffer), 2.675, 2);   // "2.67": exact binary value, half away from zero
-size_t big = FormatFloat<double>(std::span<char>(buffer), 1e20, 2);        // "1.00e+20"
+size_t length = FormatFloat<double>(buffer, 2.675, 2);   // "2.67": exact binary value, half away from zero
+size_t big = FormatFloat<double>(buffer, 1e20, 2);        // "1.00e+20"
 ```
 
 The value may be a `float` or a `double`. The precision is the number of digits after the point, at most 40 (larger values are clamped). The default is 2.

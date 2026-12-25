@@ -67,7 +67,7 @@ Both have `Ready()`, which is false when the storage has no memory, and `Data()`
 
 alignas(8) uint8_t arena[256];
 Memory::Heap<> heap{arena, sizeof(arena)};
-Memory::AllocatorOf<Memory::Heap<>> allocator(heap);
+Memory::AllocatorOf allocator(heap);
 
 void Fill() {
 	Memory::FromHeap<>::ContainerStorage<int, 4> storage(&allocator);

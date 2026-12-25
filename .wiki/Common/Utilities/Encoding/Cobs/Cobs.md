@@ -32,7 +32,7 @@ std::array<uint8, 4> packet = { 0x11, 0x22, 0x00, 0x33 };
 std::array<uint8, Cobs::EncodedSize(4)> frame {};
 
 // Encode: the frame is frame[0 .. length), its last byte is the zero delimiter
-Result<std::size_t> encoded = Cobs::Encode(std::span<const uint8>(packet), std::span<uint8>(frame));
+Result<std::size_t> encoded = Cobs::Encode(packet, frame);
 if (encoded.IsOk()) {
 	// Send frame[0 .. encoded.Value())
 }
@@ -85,7 +85,7 @@ std::array<uint8, 4> packet = { 0x11, 0x22, 0x00, 0x33 };
 std::array<uint8, Cobs::EncodedSize(4)> frame {};
 
 // frame[0 .. length) is 03 11 22 02 33 00
-std::size_t length = Cobs::EncodeUnchecked(std::span<const uint8>(packet), std::span<uint8>(frame));
+std::size_t length = Cobs::EncodeUnchecked(packet, frame);
 ```
 
 ### Decode
@@ -104,7 +104,7 @@ const std::array<uint8, 6> frame = { 0x03, 0x11, 0x22, 0x02, 0x33, 0x00 };
 std::array<uint8, 4> packet {};
 
 // packet is 11 22 00 33, and decoded.Value() is 4
-Result<std::size_t> decoded = Cobs::Decode(std::span<const uint8>(frame), std::span<uint8>(packet));
+Result<std::size_t> decoded = Cobs::Decode(frame, packet);
 ```
 
 ### Decoder
@@ -133,7 +133,7 @@ Cobs::Decoder decoder;
 std::array<uint8, 8> packet {};
 std::size_t length = 0;
 
-decoder.Push(0x05, std::span<uint8>(packet), length); // a block of four bytes is open
+decoder.Push(0x05, packet, length); // a block of four bytes is open
 decoder.Reset();                                      // the partial frame is dropped
 ```
 
@@ -143,7 +143,7 @@ std::array<uint8, 32> packet {};
 std::size_t length = 0;
 
 for (uint8 byte : received) {
-	if (decoder.Push(byte, std::span<uint8>(packet), length) == Cobs::Status::packet) {
+	if (decoder.Push(byte, packet, length) == Cobs::Status::packet) {
 		// packet[0 .. length) is a complete packet
 	}
 }

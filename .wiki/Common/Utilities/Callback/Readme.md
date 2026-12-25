@@ -21,7 +21,7 @@ struct EventLog {
 
 EventLog log;
 Callback::Delegate<void(std::string_view, std::string_view, std::string_view)> onEvent;
-onEvent = Callback::Delegate<void(std::string_view, std::string_view, std::string_view)>::Bind<EventLog, &EventLog::OnEvent>(&log);
+onEvent = Callback::BindMember<&EventLog::OnEvent>(&log);
 ```
 
 Ways to make a Delegate:

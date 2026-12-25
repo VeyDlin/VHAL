@@ -27,7 +27,7 @@ uint8_t buffer[4096];
 Memory::Heap<> heap{buffer, sizeof(buffer)};           // external buffer
 Memory::Heap<> owned(4096);                            // internal buffer, from operator new[]
 
-Memory::AllocatorOf<Memory::Heap<>> adapter(heap);     // the same heap as an IAllocator, for containers
+Memory::AllocatorOf adapter(heap);                    // the same heap as an IAllocator, for containers
 
 void Use() {
 	Memory::Handle block = heap.Allocate(64);
@@ -167,7 +167,7 @@ A program can write its own heap algorithm: a class with two functions, `Take` a
 
 uint8_t arena[512];
 Memory::Heap<> heap{arena, sizeof(arena)};
-Memory::AllocatorOf<Memory::Heap<>> allocator(heap);
+Memory::AllocatorOf allocator(heap);
 
 Memory::Vector<int, 8> fixed;                                  // a static vector
 Memory::Vector<int, 8, Memory::FromHeap<>> grown(&allocator);  // a heap vector, grows past 8

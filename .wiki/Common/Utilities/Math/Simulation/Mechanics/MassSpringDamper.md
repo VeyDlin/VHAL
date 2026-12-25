@@ -17,12 +17,7 @@ other block. It is used by the filter and observer tests as a second mechanical 
 #include <Utilities/Math/Simulation/Mechanics/MassSpringDamper.h>
 
 void Run() {
-	Simulation::MassSpringDamper<double>::Parameters parameters;
-	parameters.mass = 1.0;
-	parameters.stiffness = 100.0;
-	parameters.damping = 2.0;
-
-	Simulation::MassSpringDamper<double> oscillator(parameters);
+	Simulation::MassSpringDamper<double> oscillator({ .mass = 1.0, .stiffness = 100.0, .damping = 2.0 });
 }
 ```
 
