@@ -48,12 +48,21 @@ inline void ProcessServerBlock() {
 }
 
 
-// A flood: a runner whose work moves one block of its link for each round, and counts the round. The work captures the link and the counter,
+// What a flood counts: its rounds, the time of the last round, and the longest gap between two rounds. A gap is a time in which the thread made
+// no pass while frames waited, so it is the longest time the thread waited for the lock.
+struct FloodCounters {
+	std::atomic<uint32> rounds{ 0U };
+	std::atomic<int64> lastUs{ 0 };
+	std::atomic<int64> largestGapUs{ 0 };
+};
+
+
+// A flood: a runner whose work moves one block of its link for each round, and counts the round. The work captures the link and the counters,
 // so each flood has its own, and a flood that is still running after its test does not read the globals of a later one.
 struct FloodRig {
 	BatchServerRunner *runner = nullptr;
 	std::atomic<bool> *stop = nullptr;
-	std::atomic<uint32> *rounds = nullptr;
+	FloodCounters *counters = nullptr;
 };
 
 
@@ -71,10 +80,18 @@ inline FloodRig StartFlood() {
 	BatchLink *link = new BatchLink(macServer);
 	BatchServerStack& stack = *new BatchServerStack(*link);
 	BatchServerRunner *runner = new BatchServerRunner(stack);
-	std::atomic<uint32> *rounds = new std::atomic<uint32>(0U);
-	runner->SetWork(Callback::Function<void()>([link, rounds]() {
+	FloodCounters *counters = new FloodCounters();
+	counters->lastUs.store(MicrosecondsNow());
+	runner->SetWork(Callback::Function<void()>([link, counters]() {
 		link->Process();
-		rounds->fetch_add(1U);
+		int64 now = MicrosecondsNow();
+		int64 gap = now - counters->lastUs.load();
+		if (gap > counters->largestGapUs.load()) {
+			counters->largestGapUs.store(gap);
+		}
+
+		counters->lastUs.store(now);
+		counters->rounds.fetch_add(1U);
 	}));
 	VHAL_CHECK_EQ(runner->Start(), ResultStatus::ok);
 
@@ -90,7 +107,7 @@ inline FloodRig StartFlood() {
 	driver.detach();
 
 	std::this_thread::sleep_for(std::chrono::milliseconds(20));
-	return FloodRig{ runner, stop, rounds };
+	return FloodRig{ runner, stop, counters };
 }
 
 
@@ -98,21 +115,21 @@ inline FloodRig StartFlood() {
 // four rounds each is counted as slow.
 inline FloodWindow MeasureFloodWindow(const FloodRig& rig) {
 	FloodWindow window;
-	uint32 roundsBefore = rig.rounds->load();
+	uint32 roundsBefore = rig.counters->rounds.load();
 	int64 startUs = MicrosecondsNow();
 	while (MicrosecondsNow() - startUs < 200000) {
-		uint32 roundsAtCall = rig.rounds->load();
+		uint32 roundsAtCall = rig.counters->rounds.load();
 		static_cast<void>(rig.runner->Call([](BatchServerStack& given) -> uint32 {
 			static_cast<void>(given);
 			return 0U;
 		}));
-		uint32 duringCall = rig.rounds->load() - roundsAtCall;
+		uint32 duringCall = rig.counters->rounds.load() - roundsAtCall;
 		window.mostRoundsDuringACall = std::max(window.mostRoundsDuringACall, duringCall);
 		window.callsWithMoreThanTwoPasses += duringCall > 8U ? 1U : 0U;
 		window.acquired++;
 	}
 
-	window.rounds = rig.rounds->load() - roundsBefore;
+	window.rounds = rig.counters->rounds.load() - roundsBefore;
 	return window;
 }
 
@@ -146,7 +163,8 @@ inline void CheckThreadMakesItsPassesAgainstATightCaller(const char *label) {
 	FloodRig rig = StartFlood();
 	FloodWindow window = MeasureFloodWindow(rig);
 	rig.stop->store(true);
-	std::printf("%s: %u rounds in 200 ms against a caller in a tight loop of %u calls\n", label, window.rounds, window.acquired);
+	std::printf("%s: %u rounds in 200 ms against a caller in a tight loop of %u calls; the longest gap between rounds %lld us\n", label, window.rounds,
+		window.acquired, static_cast<long long>(rig.counters->largestGapUs.load()));
 	VHAL_CHECK(window.rounds >= 100U);
 }
 
