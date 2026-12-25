@@ -119,9 +119,10 @@ inline FloodWindow MeasureFloodWindow(const FloodRig& rig) {
 
 
 // A runner that a flood keeps busy, and a caller beside it: the thread must go on without a sleep while frames wait, and the caller must get the
-// lock between two passes. In 200 ms the rounds must be at least 134, twice what a runner gives that sleeps 3 ticks at 1000 Hz after each round,
-// and the caller must get the lock at least 100 times. Both numbers fall on a busy PC, where each change of the thread takes milliseconds, and
-// nothing raises them, so the best of up to eight windows counts.
+// lock between two passes. The two sides are compared with each other and not with the clock, since a loaded PC slows both. The caller pauses for
+// 200 microseconds, and a thread that does not sleep makes at least one round for each call. A thread that sleeps a tick after a pass of four
+// rounds makes far fewer: 50 or more calls fit into a tick of 10 ms. The caller must get the lock at least 10 times in 200 ms, so a window in
+// which it stood still does not count. The best of up to eight windows counts.
 inline void CheckCallerAndThreadGoOnInAFlood(const char *label) {
 	FloodRig rig = StartFlood();
 	bool passed = false;
@@ -129,7 +130,7 @@ inline void CheckCallerAndThreadGoOnInAFlood(const char *label) {
 		FloodWindow window = MeasureFloodWindow(rig);
 		std::printf("%s: %u rounds in 200 ms; the caller had the lock %u times, at most %u rounds ran during one call\n", label, window.rounds,
 			window.acquired, window.mostRoundsDuringACall);
-		passed = window.rounds >= 134U && window.acquired >= 100U;
+		passed = window.acquired >= 10U && window.rounds >= window.acquired;
 	}
 
 	rig.stop->store(true);

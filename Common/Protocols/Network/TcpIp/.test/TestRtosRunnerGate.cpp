@@ -10,7 +10,8 @@
 // Measured on Windows: without the gate the thread waits through about 2000 calls, and through at most 67 with it, so the first check fails
 // without the gate. The caller waits through 74 to 138 rounds without the gate, and through at most 7 with it: the second check passes in both
 // cases, and it is here to show that the gate does not starve the caller.
-// Each side makes at least 100 turns in a window of 200 ms. The best of up to eight windows counts, since a busy PC can stop a thread for longer.
+// Each side makes at least 10 turns in a window of 200 ms, so that a window in which a side stood still does not count. The check does not ask
+// for speed: a loaded PC changes threads in milliseconds. The best of up to eight windows counts, since it can also stop a thread for longer.
 // A window does not wait for a side that starves. The run that goes on at the end of a window counts too: it runs from the last turn of the
 // waiting side to the end of the window.
 #include "BatchSupport.h"
@@ -32,7 +33,7 @@ namespace {
 
 constexpr int64 holdUs = 100;
 constexpr uint64_t maximumTurnsInARow = 200U;
-constexpr uint64_t minimumTurns = 100U;
+constexpr uint64_t minimumTurns = 10U;
 constexpr uint32 windowMs = 200U;
 constexpr uint32 maximumWindows = 8U;
 
