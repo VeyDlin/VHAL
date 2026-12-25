@@ -217,9 +217,11 @@ void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
 	double seconds = static_cast<double>(transfer->endUs.load() - transfer->startUs.load()) / 1000000.0;
 	double rate = static_cast<double>(transferBytes) / seconds;
 	double oneFramePerPoll = static_cast<double>(framePayloadBytes) * 1000.0 / static_cast<double>(pollIntervalMs);
-	std::printf("1 MB over the block link: %.3f s, %.2f MB/s; one frame per poll interval gives %.2f MB/s (ten times is %.2f MB/s)\n",
-		seconds, rate / 1000000.0, oneFramePerPoll / 1000000.0, 10.0 * oneFramePerPoll / 1000000.0);
-	VHAL_CHECK(rate >= 10.0 * oneFramePerPoll);
+	// A runner that sleeps after each pass gives about twice the rate of one frame per poll interval. The bound of four times lies above that, and far
+	// below what this runner gives, so that a busy PC does not fail it.
+	std::printf("1 MB over the block link: %.3f s, %.2f MB/s; one frame per poll interval gives %.2f MB/s (four times is %.2f MB/s)\n",
+		seconds, rate / 1000000.0, oneFramePerPoll / 1000000.0, 4.0 * oneFramePerPoll / 1000000.0);
+	VHAL_CHECK(rate >= 4.0 * oneFramePerPoll);
 }
 
 

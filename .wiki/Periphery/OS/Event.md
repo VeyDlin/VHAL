@@ -60,6 +60,10 @@ Event(std::chrono::milliseconds delay, tEventBits maskBits);
 
 A waiter whose condition holds when a signal sets bits wakes, even when another waiter clears its bits first. The bits that a woken waiter waits for are cleared, and a timeout clears nothing.
 
+## Time-outs
+
+`Wait()` uses the time-out of the object, and `WaitFor()` its own, so two threads can wait on one event with different time-outs. A time-out is cut to whole ticks, as on [Rtos](Rtos.md#rounding-a-wait): a short time-out must go through `Rtos::WaitRoundedUp()` to be a wait at all. The time-out `waitForEver` waits until a signal comes.
+
 ## Wait Modes
 
 | Mode | Description |
