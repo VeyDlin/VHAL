@@ -1,8 +1,8 @@
 # Ethernet Link Contract
 
-`EthernetLink` is the contract for a part that moves whole Ethernet frames: a MAC with its PHY, a Wi-Fi chip that hands frames over, or USB CDC-NCM. Code written against `EthernetLink&` sends and receives frames, reads the link state and its MAC, and runs over any of them. The TCP/IP stack of #14 step 2 sits on this contract; the socket contract (`SocketAdapter`) is for parts that run their own stack.
+`EthernetLink` is the contract for a part that moves whole Ethernet frames: a MAC with its PHY, a Wi-Fi chip that hands frames over, or USB CDC-NCM. Code written against `EthernetLink&` sends and receives frames, reads the link state and its MAC, and runs over any of them. The TCP/IP stack sits on this contract; the socket contract (`SocketAdapter`) is for parts that run their own stack.
 
-Header: `#include <Protocols/Network/EthernetLink.h>`. `MacAddress` is the one of [NetworkTypes.h](../../../Periphery/Adapter/Utilities/NetworkTypes.h).
+Header: `#include <Protocols/Network/EthernetLink.h>`. `MacAddress` is the one of [NetworkTypes.h](../../../../Periphery/Adapter/Utilities/NetworkTypes.h).
 
 ## Frames
 
@@ -106,9 +106,143 @@ The contract does not drive the hardware. A link with a task of its own needs no
 
 The handler runs in any context, an interrupt included, and inside `SendFrame()`. It only signals a thread: it calls nothing of the link and nothing of the stack. It may run more often than needed, and one call may stand for several events. It never runs too seldom: when the thread has made its pass (the driver call, then taking every frame) and sleeps, the next event calls it.
 
-Installing follows `SetLinkStateHandler()`: before the link starts, and `busy` from the link once it runs. Work that waits when the handler is installed is not announced, so the caller makes one pass after installing.
+Installing follows `SetLinkStateHandler()`: before the link starts. A link that is running may answer `busy`; NCM does so once the function is configured. Work that waits when the handler is installed is not announced, so the caller makes one pass after installing.
 
 `Interface::SetServiceHandler()` passes the handler to the link, and `Interface::HasFrame()` says whether a frame waits, without taking it. The [TCP/IP interface](TcpIp/Readme.md) does not call the handler itself.
+
+## Writing a Link That Serves a Thread
+
+A thread that uses a link sleeps when it has no work, so the link must wake it. The link does that with the service handler and nothing else. The rules are these:
+
+- The handler is called after the link has recorded the event: the thread reads what the event recorded, so the record comes first.
+- An interrupt records the event, and may call the handler. It does not read, copy or release a frame, and it does not call the link. The thread takes the frame in `PeekFrame()` and gives it back in `ReleaseFrame()`.
+- The handler may run more often than needed. Each event must call it at least once, so a link never leaves a frame waiting with no call.
+- A link with no service handler still works: its thread polls it every `pollIntervalMs`. Nothing else changes.
+
+The example is a MAC with a receive interrupt. The DMA writes a frame into `rxBuffer`. The interrupt stores the length and calls the handler. The thread then sees the frame in `PeekFrame()`. The register code of the driver is not shown; the three helpers are its own.
+
+```cpp
+#include <Protocols/Network/EthernetLink.h>
+#include <Utilities/DataTypes.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <span>
+
+
+// A MAC with a receive interrupt. The DMA writes a received frame into rxBuffer, and the interrupt only records its length and signals the
+// thread.
+class MacLink : public EthernetLink {
+public:
+	// Called from the receive interrupt of the MAC. It records the length, then calls the handler, so the thread sees the length when it wakes.
+	void OnReceiveInterrupt() {
+		rxLength.store(ReceivedLength());
+		if (serviceHandler) {
+			serviceHandler();
+		}
+	}
+
+
+	MacAddress GetMacAddress() const override {
+		return mac;
+	}
+
+
+	uint16 GetMtu() const override {
+		return EthernetLink::DefaultMtu;
+	}
+
+
+	bool IsLinkUp() const override {
+		return linkUp;
+	}
+
+
+	ResultStatus SetLinkStateHandler(LinkStateDelegate handler) override {
+		if (started) {
+			return ResultStatus::busy;
+		}
+
+		linkStateHandler = handler;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus SetServiceHandler(ServiceDelegate handler) override {
+		if (started) {
+			return ResultStatus::busy;
+		}
+
+		serviceHandler = handler;
+		return ResultStatus::ok;
+	}
+
+
+	// Starts the MAC: the service handler must be installed before this call.
+	void Start() {
+		started = true;
+		EnableReceiveInterrupt();
+	}
+
+
+	ResultStatus SendFrame(std::span<const uint8> frame) override {
+		if (!linkUp) {
+			return ResultStatus::notReady;
+		}
+
+		if (frame.size() < MinFrameSize || frame.size() > MaxFrameSize) {
+			return ResultStatus::invalidParameter;
+		}
+
+		std::copy(frame.begin(), frame.end(), txBuffer.begin());
+		StartTransmit(frame.size());
+		return ResultStatus::ok;
+	}
+
+
+	// The frame that the interrupt recorded. It is valid until ReleaseFrame() gives it back.
+	std::span<const uint8> PeekFrame() override {
+		return std::span<const uint8>(rxBuffer.data(), rxLength.load());
+	}
+
+
+	ResultStatus ReleaseFrame(std::span<const uint8> frame) override {
+		std::size_t length = rxLength.load();
+		if (length == 0U) {
+			return ResultStatus::notFound;
+		}
+
+		if (frame.data() != rxBuffer.data() || frame.size() != length) {
+			return ResultStatus::invalidParameter;
+		}
+
+		rxLength.store(0U);
+		ReturnBufferToDma();
+		return ResultStatus::ok;
+	}
+
+
+private:
+	// The driver's register code, not shown here.
+	std::size_t ReceivedLength() const;
+	void EnableReceiveInterrupt();
+	void StartTransmit(std::size_t length);
+	void ReturnBufferToDma();
+
+
+	MacAddress mac{};
+	bool linkUp = false;
+	bool started = false;
+	LinkStateDelegate linkStateHandler{};
+	ServiceDelegate serviceHandler{};
+	std::array<uint8, EthernetLink::MaxFrameSize> rxBuffer{};
+	std::array<uint8, EthernetLink::MaxFrameSize> txBuffer{};
+	std::atomic<std::size_t> rxLength{ 0U };
+};
+```
+
+The thread that uses the link is the one that polls it: in the TCP/IP stack that is the runner's thread, which calls `Poll()` and takes every frame that waits.
 
 ## Implementations
 

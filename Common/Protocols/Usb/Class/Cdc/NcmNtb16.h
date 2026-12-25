@@ -439,11 +439,11 @@ public:
 		std::copy(usbNcmNth16Signature.begin(), usbNcmNth16Signature.end(), buffer.begin());
 		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 4, usbNcmNthHeaderLength);
 		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 6, sequence);
-		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 8, blockSize);
-		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 10, ndpOffset);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 8, static_cast<uint16>(blockSize));
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 10, static_cast<uint16>(ndpOffset));
 
 		std::copy(usbNcmNdp16Signature.begin(), usbNcmNdp16Signature.end(), buffer.begin() + ndpOffset);
-		ByteConverter::Put<uint16, ByteOrder::little>(buffer, ndpOffset + 4, ndpSize);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, ndpOffset + 4, static_cast<uint16>(ndpSize));
 		ByteConverter::Put<uint16, ByteOrder::little>(buffer, ndpOffset + 6, 0);
 		for (uint32 index = 0; index < datagramCount; index++) {
 			uint32 entryOffset = ndpOffset + usbNcmNdp16HeaderSize + index * usbNcmNdp16EntrySize;
