@@ -1804,20 +1804,22 @@ private:
 
 
 	// The deadline of one busy connection, from its own deadline. A result of 0 is a segment that the link refused, since the pass before has sent
-	// every segment that was due and the link took it: it is due in 1 ms. A segment that waits for the ARP reply of its next hop, or for a link
-	// that is down, is not due by the connection: only its timers count. A link that is down sends nothing, and it calls the service handler when it
-	// comes up.
+	// every segment that was due and the link took it: it is due in 1 ms. A segment that waits for the ARP reply of its next hop, for a free pending
+	// place or for a route, or for a link that is down, is not due by the connection: only its timers count (TcpHeldForArp). A link that is down sends
+	// nothing, and it calls the service handler when it comes up.
 	uint32 TcpDeadlineOf(std::size_t index, uint32 now) const requires (tcpEnabled) {
 		const typename TcpTableType::Slot& slot = tcp.slots[index];
-		bool outputHeld = !link.IsLinkUp() || TcpHeldForArp(index);
+		bool outputHeld = !link.IsLinkUp() || TcpHeldForArp(index, now);
 		uint32 deadline = slot.connection.MillisecondsToDeadline(now, outputHeld);
 		return deadline == 0U ? 1U : deadline;
 	}
 
 
-	// True when the next segment of a connection waits for the ARP reply of its next hop: the next hop has a waiting packet, as TcpWaitsForArp
-	// finds it after a pass. A half-open connection of a listener sends to the MAC of its SYN, with no ARP, so it is never held.
-	bool TcpHeldForArp(std::size_t index) const requires (tcpEnabled) {
+	// True when the next segment of a connection cannot leave until something outside its timers changes: the peer is off the subnet and there is
+	// no gateway, so the route refuses it; or its next hop has no ARP entry, and either a packet already waits for that hop (TcpWaitsForArp), or no
+	// pending place is left (SendIpv4InPlace answers busy). A half-open connection of a listener sends to the MAC of its SYN, with no ARP, so it is
+	// never held.
+	bool TcpHeldForArp(std::size_t index, uint32 now) const requires (tcpEnabled) {
 		if constexpr (tcpListenersEnabled) {
 			MacAddress peerMac;
 			if (tcp.HalfOpenPeerMac(index, peerMac)) {
@@ -1826,8 +1828,27 @@ private:
 		}
 
 		const typename TcpTableType::Slot& slot = tcp.slots[index];
-		Ipv4Address nextHop = SameNetwork(slot.remote.address, address, netmask) ? slot.remote.address : gateway;
-		return HasPendingFor(nextHop);
+		bool onSubnet = SameNetwork(slot.remote.address, address, netmask);
+		if (!onSubnet && gateway.IsZero()) {
+			return true;
+		}
+
+		Ipv4Address nextHop = onSubnet ? slot.remote.address : gateway;
+		if (arpCache.Contains(nextHop, now)) {
+			return false;
+		}
+
+		if (HasPendingFor(nextHop)) {
+			return true;
+		}
+
+		for (const PendingPacket& pendingSlot : pending) {
+			if (!pendingSlot.used) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 
