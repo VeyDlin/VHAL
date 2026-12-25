@@ -37,6 +37,11 @@ using namespace std::chrono_literals;
 //   A lock aborts there even with no time-out, where the FreeRTOS port takes the mutex without waiting. The signal, the event signal and
 //   the mail box put and get do not wait, so they are allowed in an interrupt, as on the other ports. RunAsInterrupt runs a function as an
 //   interrupt does, for the host tests.
+// - A mutex is not handed over, as on FreeRTOS: an unlock wakes one waiter, and the waiter takes the mutex only when it runs again, if no
+//   other thread took it first (FreeRTOS queue.c, xQueueGenericSend and xQueueSemaphoreTake). VHAL_RTOS_HOST_MUTEX_WAKE_US models the time
+//   that a woken waiter takes to run on another core: a waiter that was woken lets that time pass without the port's lock, and then looks at
+//   the mutex again, and a thread that locks in that time takes the mutex. A lock that finds the mutex free takes it at once. A time-out
+//   still ends the wait at its time. The default, 0, is the plain host wait, which the host's own scheduler decides.
 // - Events have the semantics of the FreeRTOS and Zephyr ports. A signal wakes every waiter whose condition holds after the bits are set,
 //   and the bits that those waiters wait for are cleared, also when an earlier waiter cleared them. A waiter returns the bits that were
 //   set when it woke, and a time-out returns the bits that are set at that moment. The generic Event masks the result.
@@ -48,6 +53,13 @@ using namespace std::chrono_literals;
 // - A mail box copies its items into the buffer that the caller gives, as the other ports do.
 #ifndef VHAL_RTOS_HOST_TICK_HZ
 	#define VHAL_RTOS_HOST_TICK_HZ 1000
+#endif
+
+// The time, in microseconds, that a thread woken for a mutex takes before it looks at the mutex again. It models the wake-up of a thread on
+// another core under FreeRTOS, where an unlock does not hand the mutex over: the waiter takes it when it runs, if nobody took it first. 0 keeps
+// the wait as it was, with no cost. Above 0, the time is spun, not slept: a sleep of 50 microseconds lasts about 15 ms on Windows.
+#ifndef VHAL_RTOS_HOST_MUTEX_WAKE_US
+	#define VHAL_RTOS_HOST_MUTEX_WAKE_US 0
 #endif
 
 static_assert(VHAL_RTOS_HOST_TICK_HZ > 0 && 1000 % VHAL_RTOS_HOST_TICK_HZ == 0, "VHAL: VHAL_RTOS_HOST_TICK_HZ must divide 1000, so a tick is a whole number of milliseconds");
@@ -138,6 +150,8 @@ namespace OS {
 	struct RtosWrapper {
 		static constexpr TicksPerSecond waitForEver = TicksPerSecond(std::numeric_limits<tTime>::max());
 		static constexpr TicksPerSecond notWait = TicksPerSecond(0U);
+		// The bits of an event group that the user may set: the host's group has all 32 of its bits.
+		static constexpr std::size_t eventBitCount = 32U;
 
 		// A static thread's stack is an array of tStack of the depth it is given. The host port does not run on it.
 		static constexpr std::size_t stackAlignment = alignof(tStack);
@@ -412,10 +426,35 @@ namespace OS {
 				return false;
 			}
 
-			if (!WaitUntil(handle->released, lock, timeOut, [handle]() {
-				return !handle->locked;
-			})) {
-				return false;
+			if (handle->locked) {
+				if (timeOut == 0U) {
+					return false;
+				}
+
+				// The deadline is taken once, so a waiter that waits again after a wake-up keeps the time-out it was given.
+				const bool timed = timeOut != waitForEverTicks;
+				const std::chrono::steady_clock::time_point end = timed ? Deadline(timeOut) : std::chrono::steady_clock::time_point();
+				for (;;) {
+					if (!AwaitFree(handle, lock, timed, end)) {
+						return false;
+					}
+
+#if VHAL_RTOS_HOST_MUTEX_WAKE_US > 0
+					// The woken waiter runs on without the port's lock for the model's time, and then it looks at the mutex again.
+					lock.unlock();
+					const auto wakeEnd = std::chrono::steady_clock::now() + std::chrono::microseconds(VHAL_RTOS_HOST_MUTEX_WAKE_US);
+					while (std::chrono::steady_clock::now() < wakeEnd) {
+						std::this_thread::yield();
+					}
+
+					lock.lock();
+					if (!handle->locked) {
+						break;
+					}
+#else
+					break;
+#endif
+				}
 			}
 
 			handle->locked = true;
@@ -564,6 +603,21 @@ namespace OS {
 			}
 
 			return changed.wait_until(lock, Deadline(timeOut), predicate);
+		}
+
+
+		// Waits until the mutex is free, until the deadline when timed. Returns whether the mutex is free at the end.
+		static inline bool AwaitFree(HostMutex *handle, std::unique_lock<std::mutex> &lock, const bool timed, const std::chrono::steady_clock::time_point end) {
+			const auto isFree = [handle]() {
+				return !handle->locked;
+			};
+
+			if (!timed) {
+				handle->released.wait(lock, isFree);
+				return true;
+			}
+
+			return handle->released.wait_until(lock, end, isFree);
 		}
 
 

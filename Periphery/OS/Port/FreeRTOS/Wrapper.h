@@ -11,6 +11,7 @@
 #include "FreeRTOSConfig.h"
 
 #include <chrono>
+#include <cstddef>
 #include <limits>
 
 using namespace std::chrono_literals;
@@ -58,6 +59,11 @@ namespace OS {
 	struct RtosWrapper {
 		static constexpr TicksPerSecond waitForEver = static_cast<TicksPerSecond>(portMAX_DELAY);
 		static constexpr TicksPerSecond notWait = static_cast<TicksPerSecond>(0);
+
+		// The bits of an event group that the user may set: all but the top byte, which the kernel keeps for its control bits
+		// (eventEVENT_BITS_CONTROL_BYTES, event_groups.c lines 62 and 67 of ESP-IDF v5.5.2). EventBits_t is TickType_t (event_groups.h line 94),
+		// so the width of the type gives the count: 8 with 16-bit ticks, 24 with 32-bit ticks.
+		static constexpr std::size_t eventBitCount = (sizeof(EventBits_t) - 1U) * 8U;
 
 		// A static thread's stack is an array of tStack of the length the wrapper gives, aligned as the port's stack needs. FreeRTOS
 		// takes the depth in words as it is, so its layout does not change.

@@ -3,3 +3,5 @@
 *.sh eol=lf
 # test.cmd is run by a POSIX shell too, which reads a CR at the end of its first line as part of the command, so it keeps LF line ends.
 test.cmd eol=lf
+# The thread sanitizer reads its suppressions line by line and refuses a CR at the end of an entry.
+.test/ThreadSanitizerSuppressions.txt eol=lf

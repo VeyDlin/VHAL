@@ -30,6 +30,7 @@ vhal_declared(Test*.cpp
   TestRtosRunnerHttp.cpp
   TestRtosRunnerTickRate.cpp
   TestRtosRunnerBatch.cpp
+  TestRtosRunnerGate.cpp
   TestSocketPort.cpp
   TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
@@ -1001,6 +1002,18 @@ vhal_test(TestSocketPortDnsSharing.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The gate of the runner against a slow wake-up of the waiters (50 microseconds, VHAL_RTOS_HOST_MUTEX_WAKE_US): a flood, and a caller in a tight
+# loop of Call that holds the lock for 100 microseconds. The counts of the calls between two rounds and of the rounds in one call are checked.
+vhal_test(TestRtosRunnerGate.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+  DEFINES VHAL_RTOS_HOST_MUTEX_WAKE_US=50
+  THREADS)
 
 # The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 360 pooled
 # connections for three client threads, two names resolve through one DnsClient in two threads, one port is read and written by two threads

@@ -72,6 +72,8 @@ A timeout given in milliseconds is converted to ticks by the generic code, which
 - A lock by the owner with a time-out waits until the time-out and returns false. No other thread can release the mutex while its owner waits.
 - An unlock by a thread that does not own the mutex prints a message and aborts.
 - A lock with no time-out on a mutex held by another thread waits for it. `Lock(notWait)` returns false at once.
+- A mutex is not handed over, as on FreeRTOS: an unlock wakes one waiter, and the waiter takes the mutex only when it runs again, if no other thread took it first. The host's own scheduler decides how soon that is.
+- `VHAL_RTOS_HOST_MUTEX_WAKE_US` (0 by default) models the time that a woken waiter takes to run on another core under FreeRTOS. Define it above 0 before the include of the OS layer, and a waiter that was woken spins for that many microseconds without the port's lock, then looks at the mutex again. A thread that locks in that time takes the mutex, and the waiter waits again. A lock that finds the mutex free takes it at once, and a time-out still ends the wait at its time. The model is spun, not slept, since a sleep of 50 microseconds lasts about 15 ms on Windows. At 0 the wait is the plain one, at no cost.
 
 ## Interrupts
 

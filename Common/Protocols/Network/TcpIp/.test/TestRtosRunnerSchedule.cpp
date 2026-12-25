@@ -400,6 +400,30 @@ void RetransmissionAfterAZeroWaitIsOnTime() {
 }
 
 
+// The same write by a Wait whose question sends and answers false. The question may change the stack, so the Wait checks the deadline after every
+// question, whatever its answer. With the runner's sleep at 30000 ms, only that check brings the retransmission on time.
+void RetransmissionAfterAFalseQuestionIsOnTime() {
+	RunnerPair<> *pair = new RunnerPair<>(true, true);
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 30000U;
+	pair->Start(settings);
+	TcpIp::TcpSocket socket = OpenThroughListener(*pair, 7103U);
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	SetServerSilent(*pair);
+
+	std::size_t base = pair->clientLink.SentCount();
+	uint8 byte = 8U;
+	std::span<const uint8> bytes(&byte, 1U);
+	bool answer = pair->clientRunner.Wait(0U, [socket, bytes](ClientStack& stack) -> bool {
+		static_cast<void>(stack.SendTcp(socket, bytes));
+		return false;
+	});
+	VHAL_CHECK(!answer);
+	std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+	CheckRetransmissionAtItsTimeOut(*pair, base);
+}
+
+
 // The write is queued while the client's link is down. The first frame goes out in the pass that the link's coming up wakes, and that pass arms the
 // retransmission: the runner's thread must cut its sleep to that deadline, since nothing but the pass itself is due.
 void RetransmissionArmedByAPassIsOnTime() {
@@ -441,6 +465,7 @@ int main() {
 	RetransmissionArmedInAPassWakesTheThread();
 	RetransmissionAfterASilentPeerIsOnTime();
 	RetransmissionAfterAZeroWaitIsOnTime();
+	RetransmissionAfterAFalseQuestionIsOnTime();
 	RetransmissionArmedByAPassIsOnTime();
 
 	VhalCheck::ExitNow("TestRtosRunnerSchedule");

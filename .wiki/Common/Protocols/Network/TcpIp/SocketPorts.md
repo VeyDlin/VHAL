@@ -82,7 +82,7 @@ Such a call locks the stack's mutex a second time. FreeRTOS blocks the caller fo
 - The time-outs of `Wait()` and `WaitForActivity()` run on the interface's clock, as they do with `CooperativeRunner`.
 - The clock function of the stack is called from the thread without the lock, and from the callers with it. It must be safe to call from several threads at once.
 
-**Priorities.** A caller takes the stack's lock through a gate: whoever waits for the lock holds the gate, so nobody can lock twice in a row while another one waits, on one core or on two, and the thread is not held back by a caller that loops. So correctness does not depend on the priorities. For latency, give the thread a priority above that of its callers: a caller of higher priority runs ahead of the thread while it holds the stack, and the thread then waits for it.
+**Priorities.** The stack's lock is taken through a gate: whoever waits for the lock holds the gate, so the one that has just given the lock back cannot take it again before the one that waits. A caller that loops does not keep the thread out, and the thread does not keep a caller out, on one core or on two. The gate is not a strict queue: FreeRTOS wakes the first task that waits for a mutex and does not hand the mutex over, so a task that is still on its way to the gate can be overtaken a few times. For latency, give the thread a priority above that of its callers: a caller of higher priority runs ahead of the thread while it holds the stack, and the thread then waits for it.
 
 ### What goes wrong
 
