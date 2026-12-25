@@ -12,7 +12,7 @@ The adapter does not set up the clock, the pins or the interrupt. The BSP does, 
 
 ## Clock and Interrupt (BSP)
 
-The BSP gives the peripheral a 48 MHz clock from HSI48. CRS trims HSI48 against the USB start-of-frame, so no crystal is needed. The BSP then enables the USB bus clock and sets the interrupt. The code below is the bench firmware's `BSP::InitUsbClock()` (`.demo/STM32G4/Bsp/Bsp.cpp`), which is the reference for this port. The [USB stack page](../../../../../Common/Protocols/Usb/Readme.md#1-clock-and-interrupt-in-the-bsp) shows the same code in its build steps.
+The BSP gives the peripheral a 48 MHz clock from HSI48. CRS trims HSI48 against the USB start-of-frame, so no crystal is needed. The BSP then enables the USB bus clock and sets the interrupt. The code below is the bench firmware's `Bsp::InitUsbClock()` (`.demo/STM32G4/Bsp/Bsp.cpp`), which is the reference for this port. The [USB stack page](../../../../../Common/Protocols/Usb/Readme.md#1-clock-and-interrupt-in-the-bsp) shows the same code in its build steps.
 
 ```cpp
 void Bsp::InitUsbClock() {
@@ -46,8 +46,8 @@ Notes:
 
 - The reload value 47999 (`0xBB7F`) is 48 MHz / 1 kHz - 1, which is the 1 ms USB start-of-frame at 48 MHz. `LL_CRS_RELOADVALUE_DEFAULT` is the same value.
 - `Initialization()` checks `RCC->APB1ENR1` for the USB clock. Without it, `SetParameters()` returns `notReady`. The check runs before the adapter's `beforePeripheryInitialization` hook, so the hook cannot enable the clock in time. Enable it in the BSP before `SetParameters()`.
-- The vector function forwards to the adapter: `USB_LP_IRQHandler` calls `BSP::usbAdapter.IrqHandler()` (`Bsp/Irq/DeviceIrq.cpp` of the bench firmware).
-- The pins PA11 (USB D-) and PA12 (USB D+) must be set to the USB alternate function. The number is in the device datasheet's alternate function table. The repository's G4 headers do not define it, so take it from the datasheet. The bench firmware uses 10 for both (`BSP::InitIO()`).
+- The vector function forwards to the adapter: `USB_LP_IRQHandler` calls `Bsp::usbAdapter.IrqHandler()` (`Bsp/Irq/DeviceIrq.cpp` of the bench firmware).
+- The pins PA11 (USB D-) and PA12 (USB D+) must be set to the USB alternate function. The number is in the device datasheet's alternate function table. The repository's G4 headers do not define it, so take it from the datasheet. The bench firmware uses 10 for both (`Bsp::InitIO()`).
 
 ## Family Constants
 
