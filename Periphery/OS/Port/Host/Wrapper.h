@@ -20,7 +20,7 @@ using namespace std::chrono_literals;
 // sanitizer. It is not a target port: nothing here stops an interrupt, and a program that uses it has no real interrupts.
 //
 // What a caller keeps:
-// - Threads are detached. A thread object must outlive the thread, and the thread never ends before the program does. A test program
+// - Threads are detached. A thread object must outlive the thread, and only a thread whose Execute() returns ends before the program. A test program
 //   therefore ends with std::_Exit after it has printed its report: a return from main would destroy the thread objects while the threads
 //   still use them.
 // - Priorities and stack sizes are ignored. A thread that is started runs at once, on the operating system's scheduler.

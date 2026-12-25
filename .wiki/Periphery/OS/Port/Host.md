@@ -54,9 +54,9 @@ A timeout given in milliseconds is converted to ticks by the generic code, which
 
 ## Threads
 
-- A thread is detached when it is created, and it starts its work after that. It never ends before the program does. The OS layer has no way to end a thread. A thread object must outlive its thread.
+- A thread is detached when it is created, and it starts its work after that. It ends when its `Execute()` returns: the OS layer has no way to end a thread from outside. A thread object must outlive its thread.
 - A program with threads ends with `std::_Exit` after its report. A return from `main` would destroy the thread objects while the threads still use them.
-- A thread that VHAL did not create, such as `main`, has a signal store of its own, so its `WaitForSignal` works.
+- Nothing can signal a thread that VHAL did not create, such as `main`: a `WaitForSignal` there lasts until its time-out and returns 0.
 - `Suspend` suspends only the calling thread. A `Resume` that comes before the `Suspend` releases it at once. FreeRTOS would lose that resume, because a resume of a task that is not suspended does nothing.
 - `Rtos::Start` does nothing, and `IsSchedulerRun` returns true. `HandleSysTickInterrupt` does nothing: the host clock is the operating system's.
 
