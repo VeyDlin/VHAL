@@ -33,8 +33,9 @@
 // port is declared after them, and a port is not destroyed while another thread is in one of its calls.
 //
 // Threads. One thread at a time makes the calls of a port, with two exceptions. Close() may come from another thread at any time: a Read or a
-// Write that waits in the port then ends, as Read and Write say above. And a Read and a Write may run in two threads at the same time, one reading
-// while the other writes. Open, SetParameters, SetIoTimeout, Resolve, Deinitialization and GetPeer are the owner's calls, and they do not run
+// Write that waits in the port then ends, as Read and Write say above, and Close() wakes the runner's thread (RunnerType::HasOwnThread), so the
+// wait ends at once and not at the runner's next pass. A Read and a Write may run in two threads at the same time, one reading while the other
+// writes. Open, SetParameters, SetIoTimeout, Resolve, Deinitialization and GetPeer are the owner's calls, and they do not run
 // while another thread calls the port. A Close() from another thread during an Open() ends that Open(), with noConnection, whether it waits for
 // the resolution or for the connect: no connection is left open after the Close() has returned. Resolve() called alone is the owner's call and has
 // no open to end, so a Close() does not end it.

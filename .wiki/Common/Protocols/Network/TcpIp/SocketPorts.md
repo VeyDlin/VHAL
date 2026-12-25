@@ -20,7 +20,7 @@ Do you need a thread? With one task that makes the calls and polls the stack in 
 
 `CooperativeRunner<InterfaceType>` has no thread and no lock. `Call(function)` runs `function(stack)` at once and returns its result. `Wait(timeoutMs, condition)` polls the stack, asks `condition(stack)`, and repeats until the answer is true or `timeoutMs` has passed on the interface's clock. A timeout of 0 is one poll and one question, and `Wait` returns the last answer of the condition. The timeout is compared as a difference of two clock readings, so it holds across the wrap of the clock.
 
-A runner is any type with `StackType`, `HasOwnThread`, `Call` and `Wait` (`StackRunner.h`). `HasOwnThread` is false for `CooperativeRunner` and true for `RtosRunner`. A port reads it in one place: a name that another thread is resolving (see [SocketPort](#socketport)).
+A runner is any type with `StackType`, `HasOwnThread`, `Call` and `Wait` (`StackRunner.h`), and with `Wake()` when `HasOwnThread` is true. `HasOwnThread` is false for `CooperativeRunner` and true for `RtosRunner`. A port reads it in one place: a name that another thread is resolving (see [SocketPort](#socketport)).
 
 **Who polls.** With `CooperativeRunner`, the calls of a port that wait poll the stack while they wait: `Open()`, `Resolve()`, a read with an I/O timeout, and a write that finds no room. A read with an I/O timeout of 0 polls once when nothing is in the ring. A loop that makes only the calls that do not wait, for a while, must call the interface's `Poll()` itself: the acknowledgments, the retransmissions and the rest of a closed connection move only in `Poll()`.
 
@@ -68,7 +68,7 @@ No latency or power figure is given here, since none has been measured on a boar
 
 ### Who calls what
 
-The runner's `Call()`, `Wait()` and `WaitForActivity()` may be called from any thread except the runner's own. They hold the lock of the stack while they run, so they must not be called from:
+The runner's `Call()`, `Wait()`, `WaitForActivity()` and `Wake()` may be called from any thread except the runner's own. They hold the lock of the stack while they run, so they must not be called from:
 
 - the work function given to `SetWork()`, or a handler of the stack (UDP, DHCP, ARP);
 - a function given to `Call()`, or the condition of `Wait()`.
@@ -77,6 +77,7 @@ Such a call locks the stack's mutex a second time. FreeRTOS blocks the caller fo
 
 - `SetWork()` and `Start()` are called once, from one thread, before any other thread uses the runner. `SetWork()` runs its function in each pass of the thread, with the stack held, after the thread has polled the stack. Its work is short: it must not wait or sleep.
 - The thread polls the stack. `Wait()` does not poll: it asks its condition, and the thread's passes change what it asks.
+- `Wake()` makes the thread's pass now, and every waiting call asks its condition again after it. The ports call it after each `Close()`, so a wait for a closed port ends at once. A pass that `Wake()` causes counts for `WaitForActivity()`, as a kick does. Before `Start()` it does nothing.
 - The service handler of the link only signals the thread, so a link may call it from an interrupt or from inside `SendFrame()`.
 - The runner lives as long as the program. There is no `Stop()`: the OS layer cannot end a thread, so a runner must outlive its threads, and a port must not be destroyed while another thread waits in it.
 - The time-outs of `Wait()` and `WaitForActivity()` run on the interface's clock, as they do with `CooperativeRunner`.
@@ -384,7 +385,7 @@ A connection that `SocketListenerPort` accepted is already open, and `Open()` re
 
 ### Threads of a port
 
-One thread at a time makes the calls of a port. Two exceptions: `Close()` may come from another thread at any time, and a `ReadByteArray()` may run while another thread calls `WriteByteArray()` on the same port. A waiting read that another thread closes ends with `connectionClosed`, and a waiting write with `writeError`. Each call of a read or a write names the connection that it took at its start, and the stack refuses that handle once the connection is closed, so a call never uses the connection of the slot's next owner. `Open()`, `SetParameters()`, `SetIoTimeout()`, `Resolve()` and `Deinitialization()` are the owner's calls, and they do not run while another thread calls the port. A `Close()` from another thread during an `Open()` ends that `Open()` with `noConnection`, whether it waits for the name's resolution or for the connect, and no connection is left open after the `Close()` has returned. `Resolve()` called alone has no open to end, so a `Close()` does not end it.
+One thread at a time makes the calls of a port. Two exceptions: `Close()` may come from another thread at any time, and a `ReadByteArray()` may run while another thread calls `WriteByteArray()` on the same port. A waiting read that another thread closes ends with `connectionClosed`, and a waiting write with `writeError`. With `RtosRunner`, `Close()` also wakes the runner's thread, so these waits end at once and not at the runner's next pass. The same contract holds for `DatagramPort`, where a waiting receive that another thread closes ends with `noConnection`, and for `SocketListenerPort`, where a waiting `Accept()` ends with `noConnection`. These cross-thread calls need a runner whose `Call()` and `Wait()` hold a lock, as `RtosRunner` does. `CooperativeRunner` has no lock and no thread, so its ports stay in one task. Each call of a read or a write names the connection that it took at its start, and the stack refuses that handle once the connection is closed, so a call never uses the connection of the slot's next owner. `Open()`, `SetParameters()`, `SetIoTimeout()`, `Resolve()` and `Deinitialization()` are the owner's calls, and they do not run while another thread calls the port. A `Close()` from another thread during an `Open()` ends that `Open()` with `noConnection`, whether it waits for the name's resolution or for the connect, and no connection is left open after the `Close()` has returned. `Resolve()` called alone has no open to end, so a `Close()` does not end it.
 
 ### Example: an HTTP Client
 
@@ -505,7 +506,7 @@ The client's loop calls `stack.Poll()` once in each pass, and `GetHello()` is ca
 
 A pooled port is free when its connection is closed. A connection that the application closes frees its pool slot.
 
-`Accept()` is called by one thread, the accepting thread, which also makes the other calls of the listener. A `Close()` or `Deinitialization()` from another thread is not supported: the port does not promise that it ends a waiting `Accept()`. The owner of an accepted connection may use it on its own thread, and it may call `Close()` from any thread. The slot is adopted by the next connection in one call of the runner, so the owner makes no call on a connection after its `Close()` returns.
+`Accept()` is called by one thread, the accepting thread, which also makes the other calls of the listener: `GetLocalPort()`, `SetParameters()` and `Deinitialization()`. `Close()` may come from any thread at any time. It stops the listening, and a waiting `Accept()` ends with `noConnection` at once, since `Close()` wakes the runner. A connection that `Accept()` has already taken from the stack when the `Close()` comes is still handed out. The owner of an accepted connection may use it on its own thread, and it may call `Close()` from any thread. The slot is adopted by the next connection in one call of the runner, so the owner makes no call on a connection after its `Close()` returns.
 
 ### Example: an HTTP Server
 

@@ -17,11 +17,13 @@
 //
 // The pool holds SocketPort<RunnerType> objects, so the connections are the type that Mqtt::SocketListener and the HTTP and WebSocket servers take.
 //
-// Threads. Accept, Close, GetLocalPort, SetParameters and Deinitialization are the listener's calls, and one thread makes them: the accepting
-// thread. Accept() itself is called by one thread only, and it is never called at the same time as another of these calls. An accepted connection
-// has an owner, the thread that uses it, and a Close() of that connection may come from any thread, as SocketPort says. A free slot is found and
-// adopted inside the runner's lock: the accepting thread checks that the slot is free, waits for the connection, and then adopts it in one call, so
-// the owner of a connection that it has closed makes no call on it after Close() returns. SetParameters and Deinitialization close every pooled
+// Threads. The accepting thread makes the calls of the listener: Accept, GetLocalPort, SetParameters and Deinitialization. Accept() is called by one
+// thread only. Close() may come from any thread at any time: it stops the listening, and a waiting Accept() ends with noConnection at once, since
+// Close() wakes the runner. A connection that Accept() has taken from the stack when the Close() comes is still handed out. Accept, Close and
+// GetLocalPort read and write the listener only inside a call of the runner, with the stack call that goes with it. An accepted connection has an
+// owner, the thread that uses it, and a Close() of that connection may come from any thread, as SocketPort says. A free slot is found and adopted
+// inside the runner's lock: the accepting thread checks that the slot is free, waits for the connection, and then adopts it in one call, so the
+// owner of a connection that it has closed makes no call on it after Close() returns. SetParameters and Deinitialization close every pooled
 // connection, so they are not called while the owners use them.
 #include <Adapter/SocketListenerAdapter.h>
 #include <Protocols/Network/TcpIp/SocketPort.h>
