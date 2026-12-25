@@ -1,10 +1,10 @@
-#include <DemoUsbNetwork/DemoUsbNetwork.h>
-#include <DemoUsbNetwork/Descriptors/NetworkDescriptors.h>
-#include <DemoUsbNetwork/Network/Entropy.h>
-#include <DemoUsbNetwork/Network/NetworkStack.h>
-#include <DemoUsbNetwork/Network/StreamService.h>
-#include <DemoUsbNetwork/Network/WebService.h>
-#include <Bsp.h>
+#include <UsbNetwork/DemoUsbNetwork.h>
+#include <UsbNetwork/BoardContract.h>
+#include <UsbNetwork/Descriptors/NetworkDescriptors.h>
+#include <UsbNetwork/Network/NetworkStack.h>
+#include <UsbNetwork/Network/StreamService.h>
+#include <UsbNetwork/Network/WebService.h>
+#include <Board.h>
 #include <DemoProducts.h>
 #include <OS/Rtos.h>
 #include <OS/Thread.h>
@@ -14,57 +14,21 @@
 #include <span>
 
 
-// The kernel's assert: configASSERT calls it with the file and the line. The values stay in variables that SWD reads, and the interrupts stop,
-// so the device does not run on past a broken kernel.
-namespace {
-	const char* volatile kernelAssertFile __attribute__((used)) = nullptr;
-	volatile int kernelAssertLine __attribute__((used)) = 0;
-}
+// The kernel's assert, defined by each board's kernel hooks: it stops with interrupts off and keeps the file and the line for SWD.
+extern "C" [[noreturn]] void VhalKernelAssert(const char* file, int line);
 
 
-extern "C" void VhalKernelAssert(const char* file, int line) {
-	kernelAssertFile = file;
-	kernelAssertLine = line;
-	__disable_irq();
-	while (true) {}
-}
-
-
-// The stack of an overflowing thread is reported by its name, in place of the file of an assert.
-extern "C" void vApplicationStackOverflowHook(TaskHandle_t task, char* taskName) {
-	static_cast<void>(task);
-	VhalKernelAssert(taskName, -1);
-}
-
-
-// The idle task is static, since the kernel has no heap: its memory is the two objects below.
-extern "C" void vApplicationGetIdleTaskMemory(StaticTask_t** ppxIdleTaskTCBBuffer, StackType_t** ppxIdleTaskStackBuffer, uint32_t* pulIdleTaskStackSize) {
-	static StaticTask_t idleTaskTcb;
-	static StackType_t idleTaskStack[configMINIMAL_STACK_SIZE];
-	*ppxIdleTaskTCBBuffer = &idleTaskTcb;
-	*ppxIdleTaskStackBuffer = idleTaskStack;
-	*pulIdleTaskStackSize = configMINIMAL_STACK_SIZE;
-}
-
-
-// The timer task's memory, for the same reason: the kernel has no heap.
-extern "C" void vApplicationGetTimerTaskMemory(StaticTask_t** ppxTimerTaskTCBBuffer, StackType_t** ppxTimerTaskStackBuffer, uint32_t* pulTimerTaskStackSize) {
-	static StaticTask_t timerTaskTcb;
-	static StackType_t timerTaskStack[configTIMER_TASK_STACK_DEPTH];
-	*ppxTimerTaskTCBBuffer = &timerTaskTcb;
-	*ppxTimerTaskStackBuffer = timerTaskStack;
-	*pulTimerTaskStackSize = configTIMER_TASK_STACK_DEPTH;
-}
+static_assert(UsbNetworkBoard<Board>, "Board must give the members of UsbNetwork/BoardContract.h");
 
 
 namespace DemoUsbNetwork {
 uint32 StackNowMs() {
-	return static_cast<uint32>(System::GetMs());
+	return Board::NowMs();
 }
 
 
 uint32 StackRandomWord() {
-	return Entropy::NextWord();
+	return Board::RandomWord();
 }
 
 
@@ -72,7 +36,7 @@ namespace {
 	// The NCM function, the USB device on it, the stack over the function and its DHCP server. Everything is static, as the demo's objects are.
 	NetworkNcm ncm(NetworkUsb::Function(0));
 	std::array<UsbFunction*, 1> functions = { &ncm };
-	UsbDevice usb(Bsp::usbAdapter, NetworkUsb::Set, functions);
+	UsbDevice usb(Board::UsbAdapter(), NetworkUsb::Set, functions);
 	Stack stack(ncm);
 	Runner runner(stack);
 	DhcpServerType dhcp(stack);
@@ -84,7 +48,7 @@ namespace {
 	StreamService charactersService(StreamKind::characters, 19U, runner);
 
 	// The serial number and the MAC string are kept in static storage, because the device keeps their spans until it stops.
-	std::array<uint8, 2 + 4 * Bsp::UniqueIdSize> serialDescriptor{};
+	std::array<uint8, 2 + 4 * Board::UniqueIdSize> serialDescriptor{};
 	std::array<uint8, 2 + 4 * 6> macDescriptor{};
 
 	const std::array<ThreadEntry, 4> threadList = { {
@@ -98,8 +62,8 @@ namespace {
 	// Reads the unique ID once and derives from it the serial number, the host's MAC (the string the host shows for its own adapter) and the
 	// device's MAC. The same bytes give the same values after a reboot.
 	ResultStatus SetIdentity() {
-		std::array<uint8, Bsp::UniqueIdSize> uniqueId{};
-		Bsp::ReadUniqueId(uniqueId);
+		std::array<uint8, Board::UniqueIdSize> uniqueId{};
+		Board::ReadUniqueId(uniqueId);
 
 		ResultStatus status = MakeUsbSerialNumberDescriptor(uniqueId, serialDescriptor);
 		if (status != ResultStatus::ok) {
@@ -161,8 +125,11 @@ void Run() {
 		Halt("address");
 	}
 
+	// The board is the only server on this wire. After a restart it answers the PC, which asks for its old address, at once. Without this the PC
+	// asks in vain for about 25 seconds before it starts anew.
 	TcpIp::DhcpServerSettings leases;
 	leases.firstAddress = Ipv4Address(192, 168, 7, 100);
+	leases.authoritative = true;
 	if (dhcp.Start(leases) != ResultStatus::ok) {
 		Halt("dhcp");
 	}
@@ -188,6 +155,6 @@ void Run() {
 	OS::Rtos::CreateThread(discardService, OS::ThreadPriority::belowNormal, "discard");
 	OS::Rtos::CreateThread(charactersService, OS::ThreadPriority::belowNormal, "characters");
 
-	OS::Rtos::Start();
+	Board::StartScheduler();
 }
 }

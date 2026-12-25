@@ -113,10 +113,11 @@ extern "C" void SysTick_Handler() {
 
 There are no C++ wrappers `RTOS::HandleSvcInterrupt()` or `RTOS::HandlePendSvInterrupt()`. A C++ handler that calls the kernel's PendSV handler corrupts the task context at -O0 on Cortex-M4F, because the call with `bl` overwrites the saved EXC_RETURN in r14.
 
-> **Note:** Set SysTick and PendSV to the lowest interrupt priority in your BSP init, otherwise FreeRTOS assertions may fire:
+> **Note:** Set SysTick and PendSV to the lowest interrupt priority in your BSP init, otherwise FreeRTOS assertions may fire. The lowest level depends on the chip's priority bits: 3 on a Cortex-M0+ (2 bits), 15 on an STM32F4 or G4 (4 bits), 7 on an nRF52840 (3 bits):
 > ```cpp
-> NVIC_SetPriority(PendSV_IRQn, 3);
-> NVIC_SetPriority(SysTick_IRQn, 3);
+> static constexpr uint32 LowestPriority = (1U << __NVIC_PRIO_BITS) - 1U;
+> NVIC_SetPriority(PendSV_IRQn, LowestPriority);
+> NVIC_SetPriority(SysTick_IRQn, LowestPriority);
 > ```
 
 ## System::DelayMs Bridge
