@@ -35,16 +35,16 @@ struct Parameters {
 
 ```cpp
 struct AlternateParameters {
-    PortType *port;
-    uint8 pin;
+    PortType *port = nullptr;
+    uint8 pin = 0;
     uint8 alternate = 0;
     Pull pull = Pull::None;
     Speed speed = Speed::Low;
 };
 
 struct AnalogParameters {
-    PortType *port;
-    uint8 pin;
+    PortType *port = nullptr;
+    uint8 pin = 0;
     Pull pull = Pull::None;
 };
 
@@ -205,7 +205,6 @@ AGpio Bsp::buttonPin = { GPIOA, 0, false };
 // Configure LED
 Bsp::ledPin.SetParameters({
     .mode = AGpio::Mode::Output,
-    .pull = AGpio::Pull::None,
     .speed = AGpio::Speed::Medium
 });
 

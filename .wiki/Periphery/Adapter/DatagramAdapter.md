@@ -83,7 +83,7 @@ void UdpEcho(DatagramAdapter& socket) {
 
     uint8 buffer[512];
     while (true) {
-        Result<DatagramAdapter::Datagram> received = socket.ReceiveFrom(std::span<uint8>(buffer, sizeof(buffer)));
+        Result<DatagramAdapter::Datagram> received = socket.ReceiveFrom(buffer);
         if (received.IsErr()) {
             if (received.Error() == ResultStatus::timeout) {
                 continue;
@@ -97,7 +97,7 @@ void UdpEcho(DatagramAdapter& socket) {
             continue;
         }
 
-        socket.SendTo(received.Value().from, std::span<const uint8>(buffer, received.Value().size));
+        socket.SendTo(received.Value().from, std::span(buffer, received.Value().size));
     }
 }
 ```
@@ -110,15 +110,12 @@ void UdpEcho(DatagramAdapter& socket) {
 // mDNS. The socket binds the mDNS port and joins its group. A PC may already hold port 5353 for its own mDNS service, so
 // binding can fail there.
 ResultStatus ListenMdns(DatagramAdapter& socket) {
-    DatagramAdapter::Parameters parameters;
-    parameters.localPort = 5353;
-
-    ResultStatus status = socket.SetParameters(parameters);
+    ResultStatus status = socket.SetParameters({ .localPort = 5353 });
     if (status != ResultStatus::ok) {
         return status;
     }
 
-    return socket.JoinMulticast(Ipv4Address(224, 0, 0, 251));
+    return socket.JoinMulticast("224.0.0.251");
 }
 ```
 

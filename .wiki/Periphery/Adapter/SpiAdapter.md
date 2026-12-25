@@ -244,12 +244,8 @@ void SPI1_IRQHandler() {
 ```cpp
 // Configure with software chip select
 Bsp::spi1.SetParameters({
-    .mode = ASpi::Mode::Master,
-    .clockPolarity = ASpi::ClockPolarity::Low,
-    .clockPhase = ASpi::ClockPhase::Edge1,
     .maxSpeedHz = 1000000,
-    .chipSelectPin = &Bsp::spiCS,
-    .chipSelect = ASpi::ChipSelect::Low
+    .chipSelectPin = &Bsp::spiCS
 });
 
 // Write-read (CS auto-managed)

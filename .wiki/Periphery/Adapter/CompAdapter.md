@@ -26,10 +26,10 @@ class CompAdapter : public IAdapter;
 
 ```cpp
 struct Parameters {
-    InputPlusOption inputPlus;
-    InputMinusOption inputMinus;
-    InputHysteresisOption inputHysteresis;
-    OutputBlankingSourceOption outputBlankingSource;
+    InputPlusOption inputPlus = {};
+    InputMinusOption inputMinus = {};
+    InputHysteresisOption inputHysteresis = {};
+    OutputBlankingSourceOption outputBlankingSource = {};
     OutputPolarity outputPolarity = OutputPolarity::NotInverted;
     TriggerMode triggerMode = TriggerMode::None;
 };

@@ -255,8 +255,8 @@ struct AdvertisingConfig {
     uint8 serviceUuidCount = 0;
     const uint8 *manufacturerData = nullptr;
     uint8 manufacturerDataSize = 0;
-    std::span<const uint8> advertisingData;
-    std::span<const uint8> scanResponseData;
+    std::span<const uint8> advertisingData = {};
+    std::span<const uint8> scanResponseData = {};
 };
 ```
 
@@ -278,9 +278,7 @@ The raw fields are for an application that builds its own advertising structures
 
 ```cpp
 const uint8 advertisement[] = { 0x02, 0x01, 0x06, 0x03, 0x03, 0x0F, 0x18 };
-ABle::AdvertisingConfig config;
-config.advertisingData = advertisement;
-ble.StartAdvertising(config);
+ble.StartAdvertising({ .advertisingData = advertisement });
 ```
 
 ### ScanConfig
@@ -675,13 +673,10 @@ public:
             return;
         }
 
-        ABle::AdvertisingConfig advertising = {
-            .connectable = true,
+        if (Bsp::ble.StartAdvertising({
             .serviceUuids = &serviceUuid,
-            .serviceUuidCount = 1,
-        };
-
-        if (Bsp::ble.StartAdvertising(advertising) != ResultStatus::ok) {
+            .serviceUuidCount = 1
+        }) != ResultStatus::ok) {
             return;
         }
 
@@ -696,7 +691,7 @@ public:
 };
 ```
 
-Create the task in the application's `Init()`, with the task object as a global, as in the Wi-Fi example: `RTOS::CreateThread(peripheralTask, ThreadPriority::normal, "ble");`. `SetParameters()` can block for up to 5 seconds while the host syncs, so it is called from the task, not from `Init()`.
+Create the task in the application's `Init()`, with the task object as a global, as in the Wi-Fi example: `Rtos::CreateThread(peripheralTask, ThreadPriority::normal, "ble");`. `SetParameters()` can block for up to 5 seconds while the host syncs, so it is called from the task, not from `Init()`.
 
 ### Central
 
@@ -730,10 +725,8 @@ private:
 
 void BatteryClient::Start(const ABle::Address& peer) {
     // The radio must be started, see the Peripheral example.
-    ABle::ConnectConfig config;
-    config.timeoutMs = 5000;
     Bsp::ble.onEvent = OnEvent;
-    Bsp::ble.Connect(peer, config);
+    Bsp::ble.Connect(peer, { .timeoutMs = 5000 });
 }
 
 
@@ -794,9 +787,7 @@ public:
             return;
         }
 
-        ABle::ScanConfig scan = { .active = true };
-
-        ResultStatus status = Bsp::ble.StartScan(scan, [](const ABle::ScanResult& result) {
+        ResultStatus status = Bsp::ble.StartScan({ .active = true }, [](const ABle::ScanResult& result) {
             // Runs in the BLE host task: keep it short.
             const uint8 *name = nullptr;
             uint8 nameSize = 0;

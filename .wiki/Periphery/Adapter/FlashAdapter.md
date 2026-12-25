@@ -15,8 +15,8 @@ class FlashAdapter : public IAdapter;
 
 ```cpp
 struct Parameters {
-    uint32 startAddress;
-    uint32 endAddress;
+    uint32 startAddress = 0;
+    uint32 endAddress = 0;
 };
 ```
 

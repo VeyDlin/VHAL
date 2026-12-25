@@ -28,11 +28,11 @@ struct Parameters {
     Standard standard = Standard::Philips;
     DataFormat dataFormat = DataFormat::B16;
     ClockPolarity clockPolarity = ClockPolarity::Low;
-    ClockSourceOption clockSource;
+    ClockSourceOption clockSource = {};
     uint32 sampleRateHz = 44100;
     bool mclkOutput = true;
-    SlotCountOption slotCount;
-    SlotOption activeSlots;
+    SlotCountOption slotCount = {};
+    SlotOption activeSlots = {};
     PdmDecimation pdmDecimation = PdmDecimation::X64;
 };
 ```
@@ -231,10 +231,8 @@ PDM clock on GPIO0 and data on GPIO34 of a classic ESP32, 16 kHz mono:
 AI2S mic = { I2S_NUM_0, { .bclk = 0, .dataIn = 34 } };
 
 mic.SetParameters({
-    .mode = AI2S::Mode::Master,
     .direction = AI2S::Direction::Rx,
     .standard = AI2S::Standard::Pdm,
-    .dataFormat = AI2S::DataFormat::B16,
     .sampleRateHz = 16000,
     .slotCount = AI2S::SlotCount::S1,
     .activeSlots = AI2S::Slot::Mono
@@ -302,14 +300,7 @@ void SPI2_IRQHandler() {
 ## Usage Example
 
 ```cpp
-Bsp::i2s2.SetParameters({
-    .mode = AI2S::Mode::Master,
-    .direction = AI2S::Direction::Tx,
-    .standard = AI2S::Standard::Philips,
-    .dataFormat = AI2S::DataFormat::B16,
-    .sampleRateHz = 48000,
-    .mclkOutput = true
-});
+Bsp::i2s2.SetParameters({ .sampleRateHz = 48000 });
 
 // Continuous audio playback using circular DMA
 uint16 audioBuffer[1024]; // double-buffer: first half plays while second half fills
