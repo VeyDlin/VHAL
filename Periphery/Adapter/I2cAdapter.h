@@ -340,16 +340,18 @@ public:
 
 
 
-	// The width of a value is its type: a bare int is refused, see WidthIsSpelledOut.
+	// Starts writing data. The port sends the bytes of data after this call returns, so the caller keeps data unchanged until the
+	// transfer has ended (the error or complete callback). A temporary cannot bind to the reference, so it is refused at compile
+	// time. The width of a value is its type: a bare int is refused, see WidthIsSpelledOut.
 	template <WidthIsSpelledOut DataType, AddressWidthIsSpelledOut AddressType>
-	inline ResultStatus WriteAsync(uint8 device, AddressType address, DataType data) {
+	inline ResultStatus WriteAsync(uint8 device, AddressType address, DataType &data) {
 		return WriteValueAsync<DataType>(device, address, data);
 	}
 
 
-	// The explicit form, for a value of type int: WriteAsync<int32>(device, uint8{0x10}, value).
+	// The explicit form, for a value of type int: WriteAsync<int32>(device, uint8{0x10}, value). The same contract as above.
 	template <typename DataType, AddressWidthIsSpelledOut AddressType>
-	inline ResultStatus WriteAsync(uint8 device, AddressType address, std::type_identity_t<DataType> data) {
+	inline ResultStatus WriteAsync(uint8 device, AddressType address, std::type_identity_t<DataType> &data) {
 		return WriteValueAsync<DataType>(device, address, data);
 	}
 
@@ -415,16 +417,16 @@ public:
 	}
 
 
+	// Starts reading into data. The port writes the received bytes into data after this call returns, so the caller keeps data
+	// unchanged and alive until the transfer has ended (the complete or error callback). A temporary cannot bind to the reference,
+	// so it is refused at compile time.
 	template <typename DataType, AddressWidthIsSpelledOut AddressType>
-	inline Result<DataType> ReadAsync(uint8 device, AddressType address) {
+	inline ResultStatus ReadAsync(uint8 device, AddressType address, DataType &data) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		DataType data;
-		return Result<DataType>::Capture(
-			ReadByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType)), data
-		);
+		return ReadByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
 
@@ -443,7 +445,7 @@ protected:
 
 
 	template <typename DataType, typename AddressType>
-	ResultStatus WriteValueAsync(uint8 device, AddressType address, DataType data) {
+	ResultStatus WriteValueAsync(uint8 device, AddressType address, DataType &data) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
