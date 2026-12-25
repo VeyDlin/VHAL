@@ -1,5 +1,6 @@
 #pragma once
 #include "../../EventMode.h"
+#include <System/System.h>
 #include <Utilities/Result/Result.h>
 
 #include "FreeRTOS.h"
