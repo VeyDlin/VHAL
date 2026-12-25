@@ -31,8 +31,10 @@ vhal_declared(Test*.cpp
   TestRtosRunnerTickRate.cpp
   TestRtosRunnerBatch.cpp
   TestRtosRunnerGate.cpp
+  TestRtosRunnerWake.cpp
   TestRtosRunnerStack.cpp
   TestSocketPort.cpp
+  TestSocketPortCalls.cpp
   TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
   TestSocketListenerPort.cpp
@@ -311,6 +313,13 @@ vhal_test(TestCooperativeRunner.cpp
 # name through the DNS client, the refusal, the silent peer and the deadlines (across the wrap of the clock too), Write with a ring smaller than
 # its data, a peer that does not read, a reset, Read's bytes before the FIN and before a reset, and Close with the ring still full.
 vhal_test(TestSocketPort.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
+# The calls of the socket port through a counting runner: a write with room is one call, and a read that times out is one call and one wait.
+vhal_test(TestSocketPortCalls.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
@@ -1016,6 +1025,18 @@ vhal_test(TestRtosRunnerGate.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
   DEFINES VHAL_RTOS_HOST_MUTEX_WAKE_US=50
+  THREADS)
+
+# The wake-up of a waiter by the thread's pass: the answer of a wait is true exactly when its question moved bytes around its time-out, no bit is left
+# for the next owner, no question runs after its wait, a waiter whose question stays false is not woken by other traffic, a wake ends every wait at
+# once, and eight waiters and a ninth are all answered.
+vhal_test(TestRtosRunnerWake.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
   THREADS)
 
 # The unused stack of the runner's thread: the host port answers notSupported before the start and after it.

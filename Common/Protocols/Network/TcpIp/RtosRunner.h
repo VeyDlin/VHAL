@@ -7,15 +7,18 @@
 // host. SetWork() and Start() are called once, from one thread, before the other threads use the runner. A link's service handler only signals
 // the thread, so it may run in an interrupt or inside a call of the stack. Wake() is the same signal for everyone else: it takes no lock, so it may
 // be called from any thread, from an interrupt and from inside a call of the stack. Before Start() it does nothing. The clock function is called from
-// several threads at a time: by the thread while it waits, without the lock, and by its passes and the callers, with it. It must be safe for that.
+// several threads at a time: by the thread's passes and the callers' Call, with the lock, and by the thread while it waits and the callers of Wait
+// and WaitForActivity, without it. It must be safe for that.
 //
 // Life. Start() creates the thread, which runs as long as the program does: the OS layer cannot end a thread, so there is no Stop(), and the
 // runner must outlive every thread that uses it.
 //
-// The gate. There are two mutexes: the gate and the lock of the stack. Whoever wants the lock takes the gate first, and gives the gate back as
-// soon as it holds the lock. The thread does this at the start of each pass, and each caller at each of its calls. What the gate gives: a
-// thread that has the gate and waits for the lock makes every other caller wait at the gate, so no caller takes the lock twice in a row while
-// that thread waits. A waiter that still waits for the gate is not yet protected: it gets the gate by the rule below.
+// The gate. There are two mutexes: the gate and the lock of the stack. A caller that finds the lock free, with nobody queued, takes the lock alone,
+// which is one mutex operation. Otherwise it takes the gate, sets queued, waits for the lock with the gate held, clears queued, and gives the gate
+// back. The thread takes the lock in the same way at the start of each pass. What the gate gives: while a caller waits for the lock with the gate
+// held, queued is set, so every other caller goes to the gate and waits behind it. Only a caller that read queued before it was set may take the
+// lock once ahead of that caller. A waiter that still waits for the gate is not yet protected: it gets the gate by the rule below, and a caller
+// that finds the gate free may take it before the woken waiter runs.
 //
 // The rule, from FreeRTOS-Kernel queue.c of ESP-IDF v5.5.2. xQueueGenericSend puts the mutex back and readies the first waiter (lines 964 and
 // 991 to 993). The woken waiter takes the mutex only when it runs again, in the loop of xQueueSemaphoreTake (line 1725): it takes it if it is
@@ -25,12 +28,13 @@
 // TestRtosRunnerGate measures it.
 //
 // Priorities. The thread's priority is for latency on one core: a woken thread of higher priority runs at once, and does not wait until the
-// caller that woke it has unlocked and gone on. The gate does not need it: a thread of equal priority is correct too.
+// caller that woke it has unlocked and gone on. The gate does not need it: a thread of equal priority is correct too. On one core, a caller of
+// higher priority that never blocks keeps the callers of lower priority from running; the gate does not help there, and the owner accepts it.
 //
-// The pass. The thread takes the gate and the lock, then in up to four rounds it polls the stack and runs the work function, while a frame still
-// waits. It reads the next deadline, counts the pass for WaitForActivity if a kick, a due deadline or a frame caused it, and releases the lock.
-// Then it signals the waiters. A pass with frames still waiting goes on at once. Otherwise the thread sleeps until a kick, the next deadline, or
-// the longest sleep: maximumSleepMs, cut to pollIntervalMs when the link has no service handler.
+// The pass. The thread takes the lock as a caller does, then in up to four rounds it polls the stack and runs the work function, while a frame still
+// waits. It counts the pass for WaitForActivity if a kick, a due deadline or a frame caused it, asks the waiters' questions and sets the bits of the
+// true ones, reads the next deadline, and releases the lock. A pass with frames still waiting goes on at once. Otherwise the thread sleeps until a
+// kick, the next deadline, or the longest sleep: maximumSleepMs, cut to pollIntervalMs when the link has no service handler.
 //
 // Signals. The thread's own signal bits carry the kick and the start. A kick from an interrupt is one task notification sent from the interrupt
 // (FreeRTOS: xTaskNotifyFromISR), with no queue behind it: it costs the interrupt a few instructions, and it never waits. Start() creates the
@@ -40,11 +44,14 @@
 // may send, as a name resolution does. When the deadline is before the time at which the thread wakes, the thread is signalled. The check runs
 // whatever the time-out of the Wait is, since the question may have changed the stack.
 //
-// Waiters. Wait and WaitForActivity claim one bit of the waiters' event under the lock in which their question was false, and free it under the
-// lock. The thread signals every claimed bit after each pass, so a waiter whose question turns true wakes. Each waiter has its own bit: with one
-// shared bit, the first waiter to wake clears it, and a second that has asked but not yet waited sleeps to its time-out. A bit left set by an
-// earlier use costs one more question. A waiter that finds no free bit asks again every pollIntervalMs. WaiterCount is the number of bits, from
-// 1 to OS::Event::BitCount: the bits that the port's event group keeps for the user (8 with FreeRTOS's 16-bit ticks, where the others are its own).
+// Waiters. Wait and WaitForActivity ask their question in the lock. A question that is false is registered under a free bit of the waiters' event,
+// and the thread asks it again at the end of each pass, in the lock, with the stack held. When the answer is true the thread sets the bit, and the
+// waiter returns true at once, without the lock. So a waiter wakes only when its own question is true: the traffic of other waiters does not wake
+// it. The thread sets the bit in the lock, so a waiter that times out in the lock finds the bit set or consumed, and no bit is left set for the next
+// owner. A question that the thread asks runs on the thread's stack, with the lock held: it must be short, call no function of the runner, and not
+// block. It may change the stack, as a function of Call may. A waiter that finds no free bit asks again every pollIntervalMs. WaiterCount is the
+// number of bits, from 1 to OS::Event::BitCount: the bits that the port's event group keeps for the user (8 with FreeRTOS's 16-bit ticks, where
+// the others are its own).
 //
 // Clocks. Time-outs run on the stack's clock. The OS sleeps in ticks, and the two may drift: a waiter sleeps the rounded ticks of the time left,
 // reads the stack's clock after each wake-up, and sleeps again when time is left. Every sleep and wait is rounded with OS::Rtos::WaitRoundedUp,
@@ -64,6 +71,8 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 
@@ -137,18 +146,32 @@ private:
 	};
 
 
+	// The registration of a waiter, under the bit of its index. A waiter that found its condition false claims a free registration in the lock, and
+	// registers its condition there. claimed is set by the claim in the lock, and cleared by the owner, with a plain store, once its wait has
+	// returned. condition, ask and done are guarded by the lock. done means that the bit is set, or that the owner has consumed it.
+	struct Registration {
+		std::atomic<bool> claimed{ false };
+		void *condition = nullptr;
+		bool (*ask)(void *) = nullptr;
+		bool done = false;
+	};
+
+
 	InterfaceType& stack;
 	OS::Mutex gate;
 	OS::Mutex lock;
-	// The waiters' bits. The thread signals the claimed ones after each pass.
+	// True while a caller holds the gate and waits for the lock. Written only by the gate's holder, and read by each caller before it tries the lock
+	// alone. Only load and store are used, since a Cortex-M0 has no read-modify-write.
+	std::atomic<bool> queued{ false };
+	// The waiters' bits, one for each registration. The thread sets the bit of a waiter whose question is true.
 	OS::Event waiterEvent{ std::chrono::milliseconds(LongestSleepMs), OS::Event::defaultMask };
 	Worker worker{ *this };
 	Callback::Function<void()> work{};
 	RtosRunnerSettings settings{};
 	bool started = false;
 	bool serviced = false;
-	// Guarded by lock.
-	OS::tEventBits claimedBits = NoBit;
+	// Guarded by lock, except the claimed flags, which are described at Registration.
+	std::array<Registration, WaiterCount> registrations{};
 	uint32 wakeAt = 0U;
 	uint32 activityCount = 0U;
 
@@ -204,7 +227,9 @@ public:
 
 
 	// Asks condition with the stack held until it answers true or timeoutMs has passed on the stack's clock, and returns its last answer. A zero
-	// timeout asks once. The wait does not poll the stack: the thread does.
+	// timeout asks once. The condition may change the stack, as a function of Call may. A question that is false is asked by the thread at the end of
+	// each pass, with the lock held, so it runs on the thread's stack: it must be short, call no function of the runner, and not block. A question that
+	// the thread finds true wakes the waiter at once, and the question is not asked again. The wait does not poll the stack: the thread does.
 	template <typename Condition>
 	bool Wait(uint32 timeoutMs, Condition condition) {
 		return Await(timeoutMs, [this, &condition]() -> bool {
@@ -216,18 +241,16 @@ public:
 	// Returns the count of activity, which changes at the end of a pass that a kick, a due deadline or a frame caused. It returns at once when the
 	// count differs from seen, and otherwise when it differs, or when timeoutMs has passed.
 	uint32 WaitForActivity(uint32 seen, uint32 timeoutMs) {
-		static_cast<void>(Await(timeoutMs, [this, seen]() -> bool {
+		uint32 count = seen;
+		static_cast<void>(Await(timeoutMs, [this, seen, &count]() -> bool {
+			count = activityCount;
 			return activityCount != seen;
 		}));
-
-		AcquireLock();
-		uint32 count = activityCount;
-		lock.UnLock();
 		return count;
 	}
 
 
-	// Makes the thread's pass now, and every waiting call asks its condition again after it. A port's Close() calls it, so a waiting call ends
+	// Makes the thread's pass now, and every waiting call's question is asked again at its end. A port's Close() calls it, so a waiting call ends
 	// at once and does not wait for the next pass. The link's service handler is this function too. A pass that Wake() causes counts for
 	// WaitForActivity, as a kick does. Before Start() it does nothing.
 	void Wake() {
@@ -240,10 +263,17 @@ public:
 
 
 private:
-	// Takes the gate, then the lock, and gives the gate back once the lock is held. See the gate in the header comment.
+	// Takes the lock. A caller takes it at once when nobody is queued and the lock is free. Otherwise it takes the gate, is queued while it waits for
+	// the lock, and gives the gate back once the lock is held. See the gate in the header comment.
 	void AcquireLock() {
+		if (!queued.load() && lock.Lock(OS::Mutex::notWait)) {
+			return;
+		}
+
 		gate.Lock(OS::Mutex::waitForEver);
+		queued.store(true);
 		lock.Lock(OS::Mutex::waitForEver);
+		queued.store(false);
 		gate.UnLock();
 	}
 
@@ -254,33 +284,31 @@ private:
 		bool caused = false;
 		for (;;) {
 			AcquireLock();
-			bool tookFrame = false;
+			bool tookFrame = stack.HasFrame();
 			uint32 rounds = 0U;
+			bool more = false;
 			do {
-				tookFrame = tookFrame || stack.HasFrame();
 				stack.Poll();
 				if (work) {
 					work();
 				}
 
 				rounds++;
-			} while (stack.HasFrame() && rounds < MaximumRounds);
+				more = stack.HasFrame();
+				tookFrame = tookFrame || more;
+			} while (more && rounds < MaximumRounds);
 
-			bool more = stack.HasFrame();
-			uint32 passEnd = stack.Now();
-			uint32 next = stack.MillisecondsToDeadline();
 			if (caused || tookFrame) {
 				activityCount++;
 			}
 
+			// The conditions are asked after the poll, so that the deadline read below includes what they have done.
+			AskWaiters();
+			uint32 passEnd = stack.Now();
+			uint32 next = stack.MillisecondsToDeadline();
 			uint32 sleepMs = more ? 0U : SleepFor(next);
 			wakeAt = passEnd + sleepMs;
-			OS::tEventBits waiters = claimedBits;
 			lock.UnLock();
-
-			if (waiters != NoBit) {
-				waiterEvent.Signal(waiters);
-			}
 
 			caused = more ? false : WaitForWake(passEnd, sleepMs, next);
 		}
@@ -337,55 +365,120 @@ private:
 	}
 
 
-	// Asks predicate with the lock held until it answers true or timeoutMs has passed on the stack's clock, and returns the last answer. The
-	// waiter claims its bit in the lock in which the answer was false, and frees it in the lock of the return.
+	// Asks predicate until it answers true or timeoutMs has passed on the stack's clock, and returns the last answer. A question that is false is
+	// asked by the waiter, in the lock; the waiter then registers it under a free bit, and the thread asks it at the end of each pass. When the thread
+	// finds it true, it sets the bit, and the waiter returns true at once, without the lock. A waiter that times out takes the lock: if its bit is
+	// set, or was set and consumed, the answer is true; otherwise it asks once more and releases its registration.
 	template <typename Predicate>
 	bool Await(uint32 timeoutMs, Predicate predicate) {
-		AcquireLock();
 		uint32 start = stack.Now();
-		lock.UnLock();
-
-		OS::tEventBits bit = NoBit;
+		std::size_t slot = WaiterCount;
 		for (;;) {
 			AcquireLock();
 			uint32 now = stack.Now();
-			bool answer = predicate();
+			bool answer = slot != WaiterCount && registrations[slot].done;
+			if (!answer) {
+				answer = predicate();
+			}
+
 			bool timeUp = timeoutMs == 0U || Ticks::Elapsed(now, start, timeoutMs);
 			CheckDeadline();
-
 			if (answer || timeUp) {
-				claimedBits &= ~bit;
+				Release(slot);
 				lock.UnLock();
 				return answer;
 			}
 
-			if (bit == NoBit) {
-				bit = FreeBit();
-				claimedBits |= bit;
+			if (slot == WaiterCount) {
+				slot = ClaimSlot();
+				if (slot != WaiterCount) {
+					Register(slot, &predicate);
+				}
 			}
 
 			lock.UnLock();
-			if (bit == NoBit) {
+			if (slot == WaiterCount) {
 				OS::Rtos::Sleep(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(Shorter(settings.pollIntervalMs, LongestSleepMs))));
 				continue;
 			}
 
 			uint32 left = Shorter(timeoutMs - (now - start), LongestSleepMs);
-			waiterEvent.WaitFor(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(left)), bit, OS::EventMode::waitAnyBits);
+			OS::tEventBits bits = waiterEvent.WaitFor(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(left)), BitOf(slot), OS::EventMode::waitAnyBits);
+			if (bits != NoBit) {
+				// The thread set the bit when the question was true, so the answer is true, and the registration is freed without the lock.
+				registrations[slot].claimed.store(false);
+				return true;
+			}
 		}
 	}
 
 
-	// The first waiter bit that no waiter has claimed, or NoBit when all are claimed. Called with the lock held.
-	OS::tEventBits FreeBit() const {
+	static OS::tEventBits BitOf(std::size_t index) {
+		return static_cast<OS::tEventBits>(1U) << static_cast<uint32>(index);
+	}
+
+
+	// The first registration that no waiter holds, claimed in the lock, or WaiterCount when all are held. Called with the lock held.
+	std::size_t ClaimSlot() {
 		for (std::size_t index = 0U; index < WaiterCount; index++) {
-			OS::tEventBits bit = static_cast<OS::tEventBits>(1U) << static_cast<uint32>(index);
-			if ((claimedBits & bit) == NoBit) {
-				return bit;
+			if (!registrations[index].claimed.load()) {
+				registrations[index].claimed.store(true);
+				return index;
 			}
 		}
 
-		return NoBit;
+		return WaiterCount;
+	}
+
+
+	// Registers the question of a waiter under its slot. Called with the lock held.
+	template <typename Predicate>
+	void Register(std::size_t slot, Predicate *predicate) {
+		Registration& registration = registrations[slot];
+		registration.condition = predicate;
+		registration.ask = &AskCondition<Predicate>;
+		registration.done = false;
+	}
+
+
+	template <typename Predicate>
+	static bool AskCondition(void *condition) {
+		return (*static_cast<Predicate *>(condition))();
+	}
+
+
+	// Frees the registration of a waiter that returns in the lock. A bit that is set for it is consumed first, so the next owner of the bit does not
+	// see it. slot is WaiterCount for a waiter that holds none. Called with the lock held.
+	void Release(std::size_t slot) {
+		if (slot == WaiterCount) {
+			return;
+		}
+
+		static_cast<void>(waiterEvent.WaitFor(std::chrono::milliseconds(0), BitOf(slot), OS::EventMode::waitAnyBits));
+		Registration& registration = registrations[slot];
+		registration.condition = nullptr;
+		registration.ask = nullptr;
+		registration.done = false;
+		registration.claimed.store(false);
+	}
+
+
+	// Asks the registered question of each waiter that has not had a true answer yet, and sets the bit of each one that is true. A question runs on
+	// the thread's stack, with the lock held. The bits are set in the lock, so a waiter that times out in the lock finds its bit set or consumed.
+	// Called with the lock held, after the poll and the count of activity.
+	void AskWaiters() {
+		OS::tEventBits ready = NoBit;
+		for (std::size_t index = 0U; index < WaiterCount; index++) {
+			Registration& registration = registrations[index];
+			if (registration.claimed.load() && !registration.done && registration.ask(registration.condition)) {
+				registration.done = true;
+				ready |= BitOf(index);
+			}
+		}
+
+		if (ready != NoBit) {
+			waiterEvent.Signal(ready);
+		}
 	}
 
 

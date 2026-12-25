@@ -45,11 +45,12 @@
 // and an Open() ends when it has changed since the Open() took it. accepted is written by the adoption and read by
 // Open(). peripheryState, parameters and ioTimeout belong to the owner of the port. The owner is the thread that opens the port, or the thread that
 // Accept() hands a pooled connection to, and it uses them outside a call. A pooled connection changes hands in this order: the owner calls Close(),
-// which clears handle inside the lock; the accepting thread finds the slot free and adopts the next connection into it in one call of the runner,
+// which clears handle inside the lock; the accepting thread finds the slot free and adopts the next connection into it in the call that takes the connection from the stack,
 // and writes accepted, peripheryState, parameters and ioTimeout only in that call; the new owner takes the port when Accept() returns it. The old
 // owner makes no call on the port after its Close() returns, since the base class checks peripheryState before some calls (Write<T>, ReadExact).
-// A Read or a Write takes its connection, its limit and the port's state in one call at its start. After that it touches the port only inside calls,
-// and every call of the stack names the connection it took. The stack refuses a handle whose connection has closed, since the slot's generation
+// A Read or a Write takes its connection, its limit and the port's state in the call that starts it, and makes its first attempt in the same call.
+// After that it touches the port only inside calls, and every call of the stack names the connection it took. Its later attempts are the conditions
+// of its waits, which run with the stack held. An attempt that moved bytes ends its wait, so the bytes are not sent twice. The stack refuses a handle whose connection has closed, since the slot's generation
 // has moved on. So a call that Close() or an adoption overtakes ends with connectionClosed or writeError, and it reads or writes nothing of the
 // slot's next connection.
 // A function given to Call or Wait never calls the runner.
@@ -93,11 +94,12 @@ public:
 private:
 	static constexpr bool resolverBuilt = !std::is_same_v<ResolverType, NoResolver>;
 
-	// What Read and Write take from the port when they start: the connection, and the limit of the call in milliseconds.
-	struct Transfer {
-		ResultStatus status = ResultStatus::ok;
-		TcpIp::TcpSocket socket{};
+	// The time budget of a Read or a Write: when the call started on the stack's clock, its limit in milliseconds, and the time left of the limit. The
+	// time left is read in each call of the stack, so the next wait of the call is given what is left, and not the whole limit.
+	struct Budget {
+		uint32 startMs = 0U;
 		uint32 limitMs = 0U;
+		uint32 leftMs = 0U;
 	};
 
 
@@ -234,80 +236,73 @@ public:
 	}
 
 
+	// The first attempt runs in the call that reads the port's state, and each later attempt is the condition of a wait. An attempt that moves bytes
+	// ends its wait at once, so the bytes are moved in the lock in which they became possible, and no other call follows. A wait with no room asks
+	// once more after its poll, also when its time is up, so a zero budget is one poll and one question.
 	ResultStatus WriteByteArray(const uint8 *buffer, uint32 size) override {
-		Transfer transfer = BeginTransfer(true);
-		if (transfer.status != ResultStatus::ok) {
-			return transfer.status;
+		TcpIp::TcpSocket socket{};
+		Budget budget{};
+		uint32 sent = 0U;
+		ResultStatus outcome = runner.Call([this, buffer, size, &socket, &budget, &sent](StackType& stack) -> ResultStatus {
+			if (peripheryState == PeripheryState::deinitialized || !handle.IsValid()) {
+				return ResultStatus::noInit;
+			}
+
+			socket = handle;
+			budget = StartBudget(stack, true);
+			ResultStatus first = size == 0U ? ResultStatus::ok : SendRest(stack, socket, buffer, size, sent);
+			UpdateLeft(stack, budget);
+			return first;
+		});
+		if (outcome == ResultStatus::noInit) {
+			return outcome;
 		}
 
-		uint32 start = NowMs();
-		uint32 sent = 0U;
-		while (sent < size) {
-			TcpIp::TcpSocket socket = transfer.socket;
-			Result<uint32> accepted = runner.Call([socket, buffer, sent, size](StackType& stack) -> Result<uint32> {
-				return stack.SendTcp(socket, std::span<const uint8>(buffer + sent, size - sent));
+		while (outcome != ResultStatus::writeError && sent < size) {
+			bool moved = runner.Wait(budget.leftMs, [socket, buffer, size, &budget, &sent, &outcome](StackType& stack) -> bool {
+				outcome = SendRest(stack, socket, buffer, size, sent);
+				UpdateLeft(stack, budget);
+				return outcome != ResultStatus::busy;
 			});
-			if (accepted.IsOk() && accepted.Value() > 0U) {
-				sent = sent + accepted.Value();
-				continue;
-			}
-
-			if (accepted.IsErr() && accepted.Error() != ResultStatus::busy) {
-				return ResultStatus::writeError;
-			}
-
-			// A call with no room polls once before it can say timeout, also when the deadline has passed (a zero budget is one poll). A closed
-			// connection ends the wait, and the next send says writeError.
-			bool room = runner.Wait(RemainingMs(start, transfer.limitMs), [socket](StackType& stack) -> bool {
-				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
-				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().writable > 0U;
-			});
-			if (!room) {
+			if (!moved) {
 				return ResultStatus::timeout;
 			}
 		}
 
-		return ResultStatus::ok;
+		return outcome;
 	}
 
 
+	// The first attempt runs in the call that reads the port's state, and each later attempt is the condition of a wait, as in WriteByteArray.
+	// A read with no data is one poll and one question, so it still takes what has come.
 	Result<uint32> ReadByteArray(uint8 *buffer, uint32 size) override {
-		Transfer transfer = BeginTransfer(false);
-		if (transfer.status != ResultStatus::ok) {
-			return transfer.status;
+		TcpIp::TcpSocket socket{};
+		Budget budget{};
+		Result<uint32> received = runner.Call([this, buffer, size, &socket, &budget](StackType& stack) -> Result<uint32> {
+			if (peripheryState == PeripheryState::deinitialized || !handle.IsValid()) {
+				return ResultStatus::noInit;
+			}
+
+			if (size == 0U) {
+				return ResultStatus::invalidParameter;
+			}
+
+			socket = handle;
+			budget = StartBudget(stack, false);
+			Result<uint32> first = ReceiveOnce(stack, socket, buffer, size);
+			UpdateLeft(stack, budget);
+			return first;
+		});
+		if (received.IsErr() && received.Error() == ResultStatus::timeout) {
+			// The wait ends with the last answer, which is timeout when no data has come. Otherwise the answer is the bytes or the error.
+			static_cast<void>(runner.Wait(budget.leftMs, [socket, buffer, size, &budget, &received](StackType& stack) -> bool {
+				received = ReceiveOnce(stack, socket, buffer, size);
+				UpdateLeft(stack, budget);
+				return !(received.IsErr() && received.Error() == ResultStatus::timeout);
+			}));
 		}
 
-		if (size == 0U) {
-			return ResultStatus::invalidParameter;
-		}
-
-		uint32 start = NowMs();
-		for (;;) {
-			TcpIp::TcpSocket socket = transfer.socket;
-			Result<uint32> received = runner.Call([socket, buffer, size](StackType& stack) -> Result<uint32> {
-				return stack.ReceiveTcp(socket, std::span<uint8>(buffer, size));
-			});
-			if (received.IsOk()) {
-				return received.Value();
-			}
-
-			if (received.Error() == ResultStatus::notExist || received.Error() == ResultStatus::connectionClosed) {
-				return ResultStatus::connectionClosed;
-			}
-
-			if (received.Error() != ResultStatus::timeout) {
-				return ResultStatus::readError;
-			}
-
-			// A zero budget is one poll and one question, so a read that has nothing still takes what has come.
-			bool ready = runner.Wait(RemainingMs(start, transfer.limitMs), [socket](StackType& stack) -> bool {
-				Result<TcpIp::TcpStatus> status = stack.StatusOf(socket);
-				return status.IsErr() || status.Value().error != ResultStatus::ok || status.Value().state == TcpIp::TcpState::closed || status.Value().readable > 0U || status.Value().peerClosed;
-			});
-			if (!ready) {
-				return ResultStatus::timeout;
-			}
-		}
+		return received;
 	}
 
 
@@ -335,21 +330,54 @@ private:
 	}
 
 
-	// Reads the state that a Read or a Write needs, in one call: the connection that is open now, and the limit of the call. A Write has no
-	// non-blocking form, so with an I/O timeout of 0 it waits up to the connect timeout.
-	Transfer BeginTransfer(bool writing) {
-		return runner.Call([this, writing](StackType& stack) -> Transfer {
-			static_cast<void>(stack);
-			Transfer transfer;
-			if (peripheryState == PeripheryState::deinitialized || !handle.IsValid()) {
-				transfer.status = ResultStatus::noInit;
-				return transfer;
-			}
+	// Starts the budget of a Read or a Write, with the stack's clock read in the call. A Write has no non-blocking form, so with an I/O timeout of 0 it
+	// waits up to the connect timeout. Called with the stack held.
+	Budget StartBudget(StackType& stack, bool writing) const {
+		Budget budget;
+		budget.startMs = stack.Now();
+		budget.limitMs = (writing && ioTimeout == 0U) ? parameters.connectTimeoutMs : ioTimeout;
+		budget.leftMs = budget.limitMs;
+		return budget;
+	}
 
-			transfer.socket = handle;
-			transfer.limitMs = (writing && ioTimeout == 0U) ? parameters.connectTimeoutMs : ioTimeout;
-			return transfer;
-		});
+
+	// Sets the time left of the budget from the stack's clock. Called with the stack held.
+	static void UpdateLeft(StackType& stack, Budget& budget) {
+		uint32 elapsed = stack.Now() - budget.startMs;
+		budget.leftMs = elapsed >= budget.limitMs ? 0U : budget.limitMs - elapsed;
+	}
+
+
+	// One attempt to send the bytes that are still to go, with the stack held. ok when the send ring took some of them, which sent counts; busy when
+	// the ring is full; writeError when the connection failed or was closed (Send answers these before it looks at the ring).
+	static ResultStatus SendRest(StackType& stack, TcpIp::TcpSocket socket, const uint8 *buffer, uint32 size, uint32& sent) {
+		Result<uint32> accepted = stack.SendTcp(socket, std::span<const uint8>(buffer + sent, size - sent));
+		if (accepted.IsOk() && accepted.Value() > 0U) {
+			sent = sent + accepted.Value();
+			return ResultStatus::ok;
+		}
+
+		if (accepted.IsErr() && accepted.Error() != ResultStatus::busy) {
+			return ResultStatus::writeError;
+		}
+
+		return ResultStatus::busy;
+	}
+
+
+	// One attempt to take bytes, with the stack held: the bytes taken, connectionClosed after the peer's FIN or for a connection that is gone, timeout
+	// when nothing has come yet, and readError for a failed connection.
+	static Result<uint32> ReceiveOnce(StackType& stack, TcpIp::TcpSocket socket, uint8 *buffer, uint32 size) {
+		Result<uint32> received = stack.ReceiveTcp(socket, std::span<uint8>(buffer, size));
+		if (received.IsOk()) {
+			return received;
+		}
+
+		if (received.Error() == ResultStatus::notExist || received.Error() == ResultStatus::connectionClosed) {
+			return ResultStatus::connectionClosed;
+		}
+
+		return received.Error() == ResultStatus::timeout ? ResultStatus::timeout : ResultStatus::readError;
 	}
 
 
