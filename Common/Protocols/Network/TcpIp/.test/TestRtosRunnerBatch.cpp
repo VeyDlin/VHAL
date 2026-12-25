@@ -27,7 +27,7 @@
 
 
 // Blocks of frames, as USB CDC-NCM delivers them: two stacks over BatchLink, each runner calls its link's Process() in its work function. A
-// megabyte goes from the client to the server over one connection, and the rate is checked against one frame per poll interval. A caller that
+// megabyte goes from the client to the server over one connection, and no pass sleeps while there is more to move. A caller that
 // shares the runner of a flood gets the lock between two passes, and the passes go on without a sleep.
 using namespace RunnerTest;
 
@@ -37,8 +37,10 @@ namespace {
 
 constexpr std::size_t transferBytes = 1024U * 1024U;
 constexpr std::size_t pieceBytes = 4096U;
-constexpr std::size_t framePayloadBytes = 1460U;
-constexpr uint32 pollIntervalMs = 2U;
+// The sleeps of both runners in the transfer. The transfer ends in less than a second, also under a sanitizer. A runner that slept after each pass
+// would need a sleep for each 16 KB of the rings, more than a minute in all, so the limit tells the two apart on a loaded PC as well.
+constexpr uint32 transferSleepMs = 1000U;
+constexpr double transferLimitSeconds = 20.0;
 constexpr uint32 ioTimeoutMs = 20000U;
 
 
@@ -157,7 +159,7 @@ void PrintCalls(const char *label, const CallSamples& samples, int64 fromUs, int
 }
 
 
-void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
+void MegabyteOverBlockedLinkNeedsNoSleep() {
 	BatchLink *serverLink = new BatchLink(macServer);
 	BatchLink *clientLink = new BatchLink(macClient);
 	BatchLink::Connect(*serverLink, *clientLink);
@@ -172,8 +174,11 @@ void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
 	BatchClientRunner& clientRunner = *new BatchClientRunner(client);
 	serverRunner.SetWork(Callback::Function<void()>(&ProcessServerBlock));
 	clientRunner.SetWork(Callback::Function<void()>(&ProcessClientBlock));
-	VHAL_CHECK_EQ(serverRunner.Start(), ResultStatus::ok);
-	VHAL_CHECK_EQ(clientRunner.Start(), ResultStatus::ok);
+	RtosRunnerSettings settings;
+	settings.pollIntervalMs = transferSleepMs;
+	settings.maximumSleepMs = transferSleepMs;
+	VHAL_CHECK_EQ(serverRunner.Start(settings), ResultStatus::ok);
+	VHAL_CHECK_EQ(clientRunner.Start(settings), ResultStatus::ok);
 
 	Transfer *transfer = new Transfer();
 	transfer->listener = new BatchListener(serverRunner);
@@ -215,13 +220,8 @@ void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
 	VHAL_CHECK(transferCalls->done.load());
 	PrintCalls("Call during the transfer", *transferCalls, transfer->startUs.load(), transfer->endUs.load());
 	double seconds = static_cast<double>(transfer->endUs.load() - transfer->startUs.load()) / 1000000.0;
-	double rate = static_cast<double>(transferBytes) / seconds;
-	double oneFramePerPoll = static_cast<double>(framePayloadBytes) * 1000.0 / static_cast<double>(pollIntervalMs);
-	// A runner that sleeps after each pass gives about twice the rate of one frame per poll interval. The bound of four times lies above that, and far
-	// below what this runner gives, so that a busy PC does not fail it.
-	std::printf("1 MB over the block link: %.3f s, %.2f MB/s; one frame per poll interval gives %.2f MB/s (four times is %.2f MB/s)\n",
-		seconds, rate / 1000000.0, oneFramePerPoll / 1000000.0, 4.0 * oneFramePerPoll / 1000000.0);
-	VHAL_CHECK(rate >= 4.0 * oneFramePerPoll);
+	std::printf("1 MB over the block link: %.3f s, %.2f MB/s\n", seconds, static_cast<double>(transferBytes) / seconds / 1000000.0);
+	VHAL_CHECK(seconds < transferLimitSeconds);
 }
 
 
@@ -348,7 +348,7 @@ int main() {
 #endif
 
 	EveryFrameIsSeenBeforeTheTimeOut();
-	MegabyteOverBlockedLinkAtTheRateOfTheRunner();
+	MegabyteOverBlockedLinkNeedsNoSleep();
 	CheckCallerAndThreadGoOnInAFlood("1000 Hz");
 
 	VhalCheck::ExitNow("TestRtosRunnerBatch");

@@ -718,9 +718,10 @@ vhal_test(TestInterfaceTcpClock.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # The deadline of the stack (MillisecondsToDeadline) is exact. Two pairs of stacks run the same scripts: one polled every millisecond, one only when a
-# frame waits, after a call of the application, and at its deadline. Their logs of sent frames must be equal, over the scripts of the liveness
-# tests, four fault mixes and three random runs, with and without TcpOutOfOrder and TcpTimeWait. Each timer alone is checked at its own time, also
-# across the wrap of the clock, and an idle connection costs no poll.
+# frame waits, after a call of the application, and at its deadline. Their logs of sent frames and their states must be equal, over the scripts of
+# the liveness tests, six fault mixes (loss, corruption, reordering, duplication) and three random runs, with and without TcpOutOfOrder and
+# TcpTimeWait, and near the wrap of the clock. Each timer alone is checked at its own time, the deadline alone is followed for 200 s, and an idle
+# connection costs no poll.
 vhal_test(TestInterfaceDeadline.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
