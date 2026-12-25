@@ -221,7 +221,7 @@ static void OnText(std::string_view json) {
 }
 
 
-static void OnClose(uint16 code, std::string_view reason) {
+static void OnClose(uint16, std::string_view) {
     // Normal end is 1000. 1006 means the socket was lost.
 }
 
@@ -233,14 +233,12 @@ ResultStatus OpenChannel(std::string_view authorization) {
     channel.onText = OnText;
     channel.onClose = OnClose;
 
-    WebSocketClient::ConnectOptions options;
-    options.headers = headers;
-    options.connectTimeoutMs = 10000; // TCP connect and TLS handshake; reads are bounded by Poll's argument
-    options.randomSource = []() { return static_cast<uint32>(esp_random()); };
-    options.clockMs = []() { return static_cast<uint32>(System::GetMs()); };
-
     return channel.Connect("wss://api.example.test/v1/stream?model=test-model&encoding=pcm"
-                       "&sample_rate=16000&interim_results=true&language=en", options);
+                       "&sample_rate=16000&interim_results=true&language=en", {
+        .headers = headers,
+        .randomSource = []() { return static_cast<uint32>(esp_random()); },
+        .clockMs = []() { return static_cast<uint32>(System::GetMs()); },
+    });
 }
 
 
