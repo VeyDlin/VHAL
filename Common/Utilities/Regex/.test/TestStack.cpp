@@ -116,7 +116,8 @@ static_assert(RegexCapturesStackBytes(1024, 4, 2 * 1024) == 53504);
 
 // Runs Find on the text, and checks that the closure stack never went above CaptureFrames. The probe must see at least one push, or the
 // hook is not wired and the check means nothing.
-template<RegexBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, RegexBuilder>
 void ExpectWithin(std::string_view text, int line, int& failures) {
 	using Pattern = Regex<Make>;
 	RegexProbe::Reset();

@@ -4,6 +4,7 @@
 #include "RegexProgram.h"
 #include "RegexRunCaptures.h"
 #include "RegexRunPlain.h"
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -34,7 +35,8 @@ constexpr std::size_t RegexMaxFindInput = 65534;
 // Closure stack of the captures loop. The loop checks a pc when it pops it, so each pc is processed once per closure. Processing a pc
 // pushes a few frames, and the frames pending at any time are never more than the frames pushed in one closure. RegexCaptureFrames adds
 // up those pushes over the program, and the workspace of Find holds exactly that many frames.
-template<RegexBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, RegexBuilder>
 class Regex {
 private:
 	using Program = RegexCompiled<Make>;

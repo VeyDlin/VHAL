@@ -28,7 +28,8 @@ void Expect(int line, const char* what, bool ok) {
 }
 
 
-template<RegexBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, RegexBuilder>
 void CheckCase(int line, std::string_view text, bool matches, bool contains, bool found, std::string_view whole) {
 	using Pattern = Regex<Make>;
 	caseCount++;

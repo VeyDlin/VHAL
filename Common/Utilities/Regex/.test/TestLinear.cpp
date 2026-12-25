@@ -71,7 +71,8 @@ long long Fastest(const std::array<long long, Runs>& values) {
 }
 
 
-template<RegexBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, RegexBuilder>
 void MeasureContains(const char* name, bool useFind) {
 	using Pattern = Regex<Make>;
 	std::array<long long, Lengths> fastest{};

@@ -28,7 +28,8 @@ using StatusLine = Regex<+[] {
 }>;
 
 
-using Url = Regex<+[] {
+// The URL pattern with the lambda alone as the template argument, without the plus.
+using Url = Regex<[] {
 	return RegexBuilder(BoardUrlPattern).IgnoreCase().StackLimit(3072);
 }>;
 
