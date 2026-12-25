@@ -384,7 +384,7 @@ A connection that `SocketListenerPort` accepted is already open, and `Open()` re
 
 ### Threads of a port
 
-One thread at a time makes the calls of a port. Two exceptions: `Close()` may come from another thread at any time, and a `ReadByteArray()` may run while another thread calls `WriteByteArray()` on the same port. A waiting read that another thread closes ends with `connectionClosed`, and a waiting write with `writeError`. Each call of a read or a write names the connection that it took at its start, and the stack refuses that handle once the connection is closed, so a call never uses the connection of the slot's next owner. `Open()`, `SetParameters()`, `SetIoTimeout()`, `Resolve()` and `Deinitialization()` are the owner's calls, and they do not run while another thread calls the port.
+One thread at a time makes the calls of a port. Two exceptions: `Close()` may come from another thread at any time, and a `ReadByteArray()` may run while another thread calls `WriteByteArray()` on the same port. A waiting read that another thread closes ends with `connectionClosed`, and a waiting write with `writeError`. Each call of a read or a write names the connection that it took at its start, and the stack refuses that handle once the connection is closed, so a call never uses the connection of the slot's next owner. `Open()`, `SetParameters()`, `SetIoTimeout()`, `Resolve()` and `Deinitialization()` are the owner's calls, and they do not run while another thread calls the port. A `Close()` from another thread during an `Open()` ends that `Open()` with `noConnection`, whether it waits for the name's resolution or for the connect, and no connection is left open after the `Close()` has returned. `Resolve()` called alone has no open to end, so a `Close()` does not end it.
 
 ### Example: an HTTP Client
 
@@ -505,7 +505,7 @@ The client's loop calls `stack.Poll()` once in each pass, and `GetHello()` is ca
 
 A pooled port is free when its connection is closed. A connection that the application closes frees its pool slot.
 
-`Accept()` is called by one thread, the accepting thread, which also makes the other calls of the listener. The owner of an accepted connection may use it on its own thread, and it may call `Close()` from any thread. The slot is adopted by the next connection in one call of the runner, so the owner makes no call on a connection after its `Close()` returns.
+`Accept()` is called by one thread, the accepting thread, which also makes the other calls of the listener. A `Close()` or `Deinitialization()` from another thread is not supported: the port does not promise that it ends a waiting `Accept()`. The owner of an accepted connection may use it on its own thread, and it may call `Close()` from any thread. The slot is adopted by the next connection in one call of the runner, so the owner makes no call on a connection after its `Close()` returns.
 
 ### Example: an HTTP Server
 
