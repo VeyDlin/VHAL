@@ -1015,7 +1015,60 @@ static void ClosedWindowEntryAcceptsOnlyTheExactSequence() {
 }
 
 
+// A SYN does not reopen a released connection in FIN-WAIT-2 (HandleTimeWait, step 2): its entry waits for the peer's FIN, so a SYN of the peer
+// with a new sequence number is checked as any other segment. It is outside the window, so it gets the ACK, and no SYN,ACK goes out.
+static void SynDoesNotReopenAReleasedFinWait2() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TimeWaitServer host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, peerEndpoint, timeWaitPeerIsn, localPort, localSequence, peerNext);
+	VHAL_CHECK(host.ListenTcp(localPort).IsOk());
+
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, 100000U, 0U, tcpSyn, 4096U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::size_t reply = LastSentTcpIndex(link);
+	VHAL_CHECK_EQ(SentFlags(link, reply), tcpAck);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, reply), peerNext);
+}
+
+
+// ListenTcp takes the ephemeral port of a TIME-WAIT entry that has passed its time: the choice of the port expires the entries first
+// (ExpireTimeWait), although no poll has run since the time passed. The entry was made by a connection on port 49152, which is the first
+// port that the choice of a listener tries.
+static void ListenerTakesThePortOfAnExpiredEntry() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TimeWaitServer host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocketSettings settings;
+	settings.localPort = 49152U;
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, peerEndpoint, macB, timeWaitPeerIsn, 4096U, 1460U, settings, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	VHAL_CHECK_EQ(localPort, 49152U);
+	VHAL_CHECK_EQ(host.CloseTcp(socket), ResultStatus::ok);
+	VHAL_CHECK(Deliver(link, PeerAck(peerEndpoint, localPort, timeWaitPeerIsn + 1U, localSequence + 2U)));
+	host.Poll();
+
+	simulatedNowMs = 1000U + 60000U;
+	Result<TcpIp::TcpListener> listener = host.ListenTcp(0U);
+	VHAL_CHECK(listener.IsOk());
+	Result<uint16> chosen = host.LocalPortOf(listener.Value());
+	VHAL_CHECK(chosen.IsOk());
+	VHAL_CHECK_EQ(chosen.Value(), 49152U);
+}
+
+
 int main() {
+	SynDoesNotReopenAReleasedFinWait2();
+	ListenerTakesThePortOfAnExpiredEntry();
 	TimeWaitTableSizes();
 	FullTableEvictsTheOldestOfTwoEntries();
 	ClosedWindowEntryAcceptsOnlyTheExactSequence();
