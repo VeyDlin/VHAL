@@ -175,7 +175,7 @@ public:
 		uint32 sessionExpiryIntervalSeconds = 0U;
 		bool requestProblemInformation = true;
 		bool requestResponseInformation = false;
-		std::span<const UserProperty> userProperties;
+		std::span<const UserProperty> userProperties{};
 	};
 
 
@@ -225,14 +225,14 @@ public:
 	// during the call that gives them. Only the PublishOptions of a 5.0 client hold them (see the properties member there).
 	struct PublishProperties {
 		// 0 for unspecified bytes and 1 for UTF-8 character data (section 3.3.2.3.2). Any other value returns invalidParameter.
-		std::optional<uint8> payloadFormatIndicator;
-		std::optional<uint32> messageExpiryIntervalSeconds;
-		std::optional<std::string_view> contentType;
+		std::optional<uint8> payloadFormatIndicator{};
+		std::optional<uint32> messageExpiryIntervalSeconds{};
+		std::optional<std::string_view> contentType{};
 		// A Topic Name with no wildcard (MQTT-3.3.2-14). Anything else returns invalidParameter.
-		std::optional<std::string_view> responseTopic;
+		std::optional<std::string_view> responseTopic{};
 		// The Correlation Data is binary, of at most 65535 bytes (section 3.3.2.3.6).
-		std::optional<std::span<const uint8>> correlationData;
-		std::span<const UserProperty> userProperties;
+		std::optional<std::span<const uint8>> correlationData{};
+		std::span<const UserProperty> userProperties{};
 	};
 
 
