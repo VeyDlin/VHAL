@@ -87,13 +87,13 @@ A value outside the interrupt table returns `notSupported`. The adapter checks t
 | `remapping` | not written | must be zero; see below |
 
 ```cpp
-ATim::InputCaptureParameters capture;
-capture.channel = ATim::Channel::C2;
-capture.prescaler = ATim::InputPrescaler::Div1;
-capture.filter = ATim::InputFilterOption(LL_TIM_IC_FILTER_FDIV1);
-capture.remapping = ATim::InputRemappingOption(0);
-capture.polarity = ATim::InputPolarity::Falling;
-capture.selection = ATim::InputSelection::Direct;
+ATim::InputCaptureParameters capture = {
+    .channel = ATim::Channel::C2,
+    .prescaler = ATim::InputPrescaler::Div1,
+    .filter = ATim::InputFilterOption(LL_TIM_IC_FILTER_FDIV1),
+    .remapping = ATim::InputRemappingOption(0),
+    .polarity = ATim::InputPolarity::Falling
+};
 
 tim.ConfigInputCaptureParameters({ capture });
 tim.SetChannelsState({ { ATim::Channel::C2, ATim::ChannelEnableSelect::EnablePositive } });

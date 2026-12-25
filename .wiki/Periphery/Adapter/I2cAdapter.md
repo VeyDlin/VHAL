@@ -306,18 +306,15 @@ void I2C1_IRQHandler() {
 ## Usage Example
 
 ```cpp
-Bsp::i2c1.SetParameters({
-    .speed = AI2c::Speed::Fast,
-    .mode = AI2c::Mode::Master
-});
+Bsp::i2c1.SetParameters({ .speed = AI2c::Speed::Fast });
 
 // Read WHO_AM_I register from a sensor at address 0x68
-Result<uint8> whoAmIResult = Bsp::i2c1.Read<uint8>(0x68, static_cast<uint8>(0x75));
+Result<uint8> whoAmIResult = Bsp::i2c1.Read<uint8>(0x68, uint8{0x75});
 if (whoAmIResult.IsOk()) {
     uint8 whoAmI = whoAmIResult.Value();
 }
 
 // Write configuration register
 uint8 config = 0x01;
-Bsp::i2c1.Write<uint8>(0x68, static_cast<uint8>(0x6B), config);
+Bsp::i2c1.Write<uint8>(0x68, uint8{0x6B}, config);
 ```

@@ -67,13 +67,13 @@ public:
 	enum class LockLevel { Off, Level1, Level2, Level3 };
 
 	struct Parameters {
-		ClockDivisionOption division;
+		ClockDivisionOption division = {};
 		uint16 prescaler = 0;
 		uint32 period = 1;
-		CounterOption mode;
+		CounterOption mode = {};
 		uint16 repetitionCounter = 0;
-		OutputTriggerOption outputTrigger;
-		OutputTriggerOption2 outputTrigger2;
+		OutputTriggerOption outputTrigger = {};
+		OutputTriggerOption2 outputTrigger2 = {};
 		// TODO: MasterSlaveMode
 	};
 
@@ -96,9 +96,9 @@ public:
 
 	struct InputCaptureParameters {
 		ChannelOption channel;
-		InputPrescalerOption prescaler;
-		InputRemappingOption remapping;
-		InputFilterOption filter;
+		InputPrescalerOption prescaler = {};
+		InputRemappingOption remapping = {};
+		InputFilterOption filter = {};
 		InputPolarity polarity = InputPolarity::Rising;
 		InputSelection selection = InputSelection::Direct;
 	};

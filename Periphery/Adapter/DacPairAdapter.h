@@ -30,9 +30,9 @@ public:
 	};
 
 	struct Parameters {
-		Channel first;
-		Channel second;
-		TriggerSourceOption triggerSource;
+		Channel first = {};
+		Channel second = {};
+		TriggerSourceOption triggerSource = {};
 	};
 
 

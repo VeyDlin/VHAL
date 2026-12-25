@@ -23,9 +23,9 @@ struct Channel {
 };
 
 struct Parameters {
-    Channel first;
-    Channel second;
-    TriggerSourceOption triggerSource;
+    Channel first = {};
+    Channel second = {};
+    TriggerSourceOption triggerSource = {};
 };
 ```
 
@@ -142,14 +142,12 @@ ADacPair Bsp::dacPair { DAC1 };
 
 // The DMA of the waveform: channel 1 of DMA1, the request of DAC1 channel 1, words on both sides, circular.
 ADma dmaPair(DMA1, 1);
-ADma::Parameters dmaParameters;
-dmaParameters.peripheral = ADma::Peripheral::Dac1Channel1;
-dmaParameters.direction = ADma::Direction::MemoryToPeripheral;
-dmaParameters.addressMode = ADma::AddressMode::IncrementingToFixed;
-dmaParameters.circularMode = true;
-dmaParameters.dataWidth = ADma::DataWidth::B32;
-dmaParameters.periphDataWidth = ADma::DataWidth::B32;
-dmaPair.SetParameters(dmaParameters);
+dmaPair.SetParameters({
+    .peripheral = ADma::Peripheral::Dac1Channel1,
+    .circularMode = true,
+    .dataWidth = ADma::DataWidth::B32,
+    .periphDataWidth = ADma::DataWidth::B32
+});
 
 // One word per step: the first channel in bits 11:0 and the second in bits 27:16.
 uint32 waveform[256];
@@ -160,11 +158,7 @@ for (uint32 step = 0; step < 256; step++) {
 }
 
 Bsp::dacPair.SetDma(&dmaPair);
-Bsp::dacPair.SetParameters({
-    .first = {},
-    .second = {},
-    .triggerSource = ADacPair::TriggerSource::Timer6Trigger
-});
+Bsp::dacPair.SetParameters({ .triggerSource = ADacPair::TriggerSource::Timer6Trigger });
 
 // A timer 6 at the sample rate triggers each conversion. The application configures the timer.
 Bsp::dacPair.WriteContinuous(waveform, 256);

@@ -162,7 +162,7 @@ public:
 
             char buffer[32];
             int len = snprintf(buffer, sizeof(buffer), "T=%.1f\r\n", temperature);
-            Bsp::consoleSerial.WriteArray((uint8*)buffer, len);
+            Bsp::consoleSerial.WriteString(std::string_view(buffer, len));
 
             SleepUntil(1s);
         }

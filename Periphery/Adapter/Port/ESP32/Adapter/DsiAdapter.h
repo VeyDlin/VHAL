@@ -42,11 +42,11 @@ public:
 		ColorFormatOption colorFormat;
 		VideoTiming timing;
 		uint32 pixelClockKHz = 0;
-		ClockSourceOption clockSource;
+		ClockSourceOption clockSource = {};
 		Polarity hsPolarity = Polarity::Low;
 		Polarity vsPolarity = Polarity::Low;
 		Polarity dePolarity = Polarity::Low;
-		FrameBufferCountOption frameBufferCount;
+		FrameBufferCountOption frameBufferCount = {};
 	};
 
 

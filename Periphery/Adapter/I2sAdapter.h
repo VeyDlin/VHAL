@@ -40,11 +40,11 @@ public:
 		Standard standard = Standard::Philips;
 		DataFormat dataFormat = DataFormat::B16;
 		ClockPolarity clockPolarity = ClockPolarity::Low;
-		ClockSourceOption clockSource;
+		ClockSourceOption clockSource = {};
 		uint32 sampleRateHz = 44100;
 		bool mclkOutput = true;
-		SlotCountOption slotCount;
-		SlotOption activeSlots;
+		SlotCountOption slotCount = {};
+		SlotOption activeSlots = {};
 		PdmDecimation pdmDecimation = PdmDecimation::X64;
 	};
 

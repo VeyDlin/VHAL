@@ -205,7 +205,6 @@ AGpio Bsp::buttonPin = { GPIOA, 0, false };
 // Configure LED
 Bsp::ledPin.SetParameters({
     .mode = AGpio::Mode::Output,
-    .pull = AGpio::Pull::None,
     .speed = AGpio::Speed::Medium
 });
 

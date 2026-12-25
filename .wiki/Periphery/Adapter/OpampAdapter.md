@@ -37,8 +37,8 @@ The port defines the values of these options as named constants.
 struct Parameters {
     Mode mode = Mode::Follower;
     InputPlusOption inputPlus;
-    InputMinusOption inputMinus;
-    GainOption gain;
+    InputMinusOption inputMinus = {};
+    GainOption gain = {};
     bool internalOutput = false;
     bool highSpeed = false;
 };

@@ -54,9 +54,7 @@ GPTimerAdapter timer;
 
 timer.SetParameters({
     .resolutionHz = 1000000,  // 1 MHz → 1us per tick
-    .alarmCount = 1000000,    // Alarm every 1 second
-    .autoReload = true,
-    .direction = GPTimerAdapter::CountDirection::Up
+    .alarmCount = 1000000     // Alarm every 1 second
 });
 
 timer.onAlarm = []() {

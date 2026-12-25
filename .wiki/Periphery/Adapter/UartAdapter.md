@@ -211,12 +211,7 @@ void USART1_IRQHandler() {
 
 ```cpp
 // Configure
-Bsp::consoleSerial.SetParameters({
-    .baudRate = 9600,
-    .stopBits = AUart::StopBits::B1,
-    .parity = AUart::Parity::None,
-    .mode = AUart::Mode::TxRx
-});
+Bsp::consoleSerial.SetParameters({ .baudRate = 9600 });
 
 // Synchronous write
 Bsp::consoleSerial.WriteString("Hello VHAL\r\n");

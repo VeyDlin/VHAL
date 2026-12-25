@@ -450,11 +450,11 @@ public:
 
 		// Raw advertising data, sent as given. It holds at most maxLegacyDataSize bytes. When it is not empty, includeName,
 		// serviceUuids and manufacturerData are ignored, because the caller has built the whole structure.
-		std::span<const uint8> advertisingData;
+		std::span<const uint8> advertisingData = {};
 
 		// Raw scan response data, sent as given, at most maxLegacyDataSize bytes. Empty sends no scan response. When it is not
 		// empty, it replaces the response the port builds from the name.
-		std::span<const uint8> scanResponseData;
+		std::span<const uint8> scanResponseData = {};
 	};
 
 

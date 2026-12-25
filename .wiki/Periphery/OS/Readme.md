@@ -20,7 +20,7 @@ All OS primitives live in the `OS` namespace. Enable them in `VHALConfig.h`:
 
 | Class | Description |
 |-------|-------------|
-| `RTOS` | Scheduler control: create threads, start scheduler |
+| `Rtos` | Scheduler control: create threads, start scheduler |
 | `ThreadStatic<N>` / `Thread<N>` | Base classes for tasks with static or dynamic stack |
 | `Mutex` | Mutual exclusion lock |
 | `Event` | Event flag group for inter-thread signaling |

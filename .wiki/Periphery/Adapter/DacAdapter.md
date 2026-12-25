@@ -18,7 +18,7 @@ struct Parameters {
     OutputBuffer outputBuffer = OutputBuffer::Enable;
     OutputConnection outputConnection = OutputConnection::External;
     OutputMode outputMode = OutputMode::Normal;
-    TriggerSourceOption triggerSource;
+    TriggerSourceOption triggerSource = {};
 };
 ```
 

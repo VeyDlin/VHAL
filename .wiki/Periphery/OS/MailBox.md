@@ -69,7 +69,7 @@ OS::MailBox<uint8_t, 64> uartRxQueue;
 // In UART ISR callback:
 Bsp::serial.onInterrupt = [](AUart::Irq irq) {
     if (irq == AUart::Irq::Rx) {
-        uint8_t byte = Bsp::serial.ReadByte();
+        uint8_t byte = Bsp::serial.Read<uint8>().Value();
         uartRxQueue.Put(byte);  // ISR-safe
     }
 };
