@@ -113,7 +113,7 @@ struct Stage {
 }
 
 
-// A disturbance observer whose configuration is the builder returned by Make: Dob<+[] { return DobBuilder<float>().Nominal(10.0f,
+// A disturbance observer whose configuration is the builder returned by Make: Dob<[] { return DobBuilder<float>().Nominal(10.0f,
 // 100.0f).QFilter(0.001f).FixedRate(10000); }>. Update takes the output and the input applied at this tick, and returns the estimate.
 template<auto Make>
 requires BuilderFunction<Make>

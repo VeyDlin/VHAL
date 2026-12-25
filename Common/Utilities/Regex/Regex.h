@@ -19,7 +19,7 @@ constexpr std::size_t RegexMaxFindInput = 65534;
 
 // A compiled pattern with its matching functions. The pattern is a captureless lambda that returns a RegexBuilder, as in RegexBuilder.h:
 //
-//   using Url = Regex<+[] {
+//   using Url = Regex<[] {
 //       return RegexBuilder(R"(^(https?)://([a-z0-9.-]+)(?::([0-9]{1,5}))?(/[^ ]*)?$)").IgnoreCase();
 //   }>;
 //

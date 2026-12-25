@@ -13,7 +13,7 @@
 // A pattern is a captureless lambda that returns a RegexBuilder, as the FAT12 image and the USB descriptors take their chains.
 // RegexCompiled evaluates the chain at compile time and gives the program in flash:
 //
-//   using Url = RegexCompiled<+[] {
+//   using Url = RegexCompiled<[] {
 //       return RegexBuilder(R"(^(https?)://([a-z0-9.-]+)(?::([0-9]{1,5}))?(/[^ ]*)?$)")
 //           .IgnoreCase()
 //           .StackLimit(3072);

@@ -53,7 +53,7 @@ The state-space block, one state:
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
 
-using Smallest = Control::StateSpace<+[] {
+using Smallest = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<1, 1, float>{{0.9f}}, Matrix<1, 1, float>{{0.1f}}, Matrix<1, 1, float>{{1.0f}}, Matrix<1, 1, float>{{0.0f}})
 		.FixedRate(1000);
@@ -65,7 +65,7 @@ The ADRC, first order with the proportional law:
 ```cpp
 #include <Utilities/Math/Control/Adrc/Adrc.h>
 
-using Smallest = Control::Adrc<+[] {
+using Smallest = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.FirstOrder()
 		.InputGain(1.0f)
@@ -79,7 +79,7 @@ The super-twisting controller, with the two gains as given:
 ```cpp
 #include <Utilities/Math/Control/SlidingMode/SuperTwisting.h>
 
-using Smallest = Control::SuperTwisting<+[] {
+using Smallest = Control::SuperTwisting<[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Gains(1.0f, 0.5f)
 		.FixedRate(1000);
@@ -92,11 +92,11 @@ The Smith predictor, a first-order model with a delay of four periods around a p
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
 #include <Utilities/Math/Pid/Controller.h>
 
-using Smallest = Control::SmithPredictor<Pid::Controller<+[] {
+using Smallest = Control::SmithPredictor<Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
-}>, +[] {
+}>, [] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.FirstOrder(1.0f, 2.0f)

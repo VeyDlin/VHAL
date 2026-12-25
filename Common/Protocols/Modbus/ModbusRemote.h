@@ -19,7 +19,7 @@
 // functions. A value without a placement does not compile, and so does a write to a read-only value or to an input or discrete table. The remote stores no
 // source: it holds only the client reference.
 //
-//   using Plc = ModbusClient<Link, RtuFramer, +[] {
+//   using Plc = ModbusClient<Link, RtuFramer, [] {
 //       return ClientBuilder().SlaveAddress(1).Timeout(500).Retries(2);
 //   }>;
 //

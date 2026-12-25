@@ -6,7 +6,7 @@
 // HandlePublish). The subscriptions are described at HandleSubscribe, the routing at RouteMessage, and the application's side at Publish and
 // SetMessageHandler.
 //
-// The broker is built by BrokerBuilder, as Broker<+[] { return Mqtt::BrokerBuilder().Listener<L>().Clock<&fn>().MaxClients(4U); }>. Nothing
+// The broker is built by BrokerBuilder, as Broker<[] { return Mqtt::BrokerBuilder().Listener<L>().Clock<&fn>().MaxClients(4U); }>. Nothing
 // is allocated and no exception is thrown. The broker has one slot per client: the connection, a PacketReceiver of MaxPacketSize bytes, the
 // state, the Client Identifier in fixed storage, the Keep Alive and the times of the accept and of the last packet. All slots share one
 // send buffer, since one task drives the broker. The broker is not thread-safe, and it has no task of its own: one task calls Poll. With the

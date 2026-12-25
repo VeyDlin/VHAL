@@ -152,7 +152,7 @@ constexpr T WrapAngle(T turns) {
 }
 
 
-// A PLL whose configuration is the builder returned by Make: Pll<+[] { return PllBuilder<float>().Bandwidth(50.0f, 0.707f)
+// A PLL whose configuration is the builder returned by Make: Pll<[] { return PllBuilder<float>().Bandwidth(50.0f, 0.707f)
 // .FixedRate(10000); }>. Update takes the measured angle in [0, 1) turns once per tick.
 template<auto Make>
 requires BuilderFunction<Make>

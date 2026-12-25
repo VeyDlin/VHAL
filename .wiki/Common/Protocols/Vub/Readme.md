@@ -37,7 +37,7 @@ A chain is written from the application down to the link. The smallest chain is 
 link `BoardLink` and the handler `OnPacket` are defined under [Writing a block](#writing-a-block):
 
 ```cpp
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<BoardLink>()
 		.MaxPayload(32)
@@ -55,7 +55,7 @@ Every type of VUB is in the namespace `VUB`, and the pages name each type with i
 a header, so the short names do not reach the files that include the header:
 
 ```cpp
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	using namespace Vub;
 	return Builder()
 		.Layer<Reliable>().Retries(3).TimeoutMs(200)
@@ -108,7 +108,7 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `.Transform<T>()` | a change of each packet, with its growth | none | the transform's buffers, sized by its growth |
 | `.Layer<T>()` | a layer with a header, state or time | none | the layer's own state and its packet buffers |
 | `.Address<T>()` | the address block of the node: one per chain, given as `Address<T>()` and not as a layer; a block of a width of 1 to 12 bytes and a peer table of 1 to 254 entries | none | the block's own members, checked when the block is named |
-| `.Port<+[] { return Vub::Hop()...; }>()` | one hop of a chain with an address: a chain of its own with transforms, one framing on a stream link, and one link; two to 16 of them after the address, in place of the chain's link | none | one hop state per port, about 0.5 KB with the default buffers, and the port's blocks |
+| `.Port<[] { return Vub::Hop()...; }>()` | one hop of a chain with an address: a chain of its own with transforms, one framing on a stream link, and one link; two to 16 of them after the address, in place of the chain's link | none | one hop state per port, about 0.5 KB with the default buffers, and the port's blocks |
 | `.Routes(n)` | the route table of a chain with two or more ports: for each address, the port its packets arrive on (see [ports, routes and forwarding](#ports-routes-and-forwarding)) | none | `n` entries, each the address width plus 6 bytes, rounded up |
 | `.RouteIdleMs(ms)` | the idle time of a route; 0 never expires one | 0 | none |
 | `MaxPayload(bytes)` | the largest application payload | required | every packet buffer is sized from it, with the headers and growths of the blocks |
@@ -268,7 +268,7 @@ void OnReceived(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-using Uart = Vub::Stack<+[] {
+using Uart = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<UartLink>()
@@ -278,7 +278,7 @@ using Uart = Vub::Stack<+[] {
 }>;
 
 
-using Polled = Vub::Stack<+[] {
+using Polled = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<PollLink>()
 		.MaxPayload(32)
@@ -394,7 +394,7 @@ The test kit can take a line down and up, see the [test kit](TestKit/README).
 
 ## Ports, routes and forwarding
 
-A chain with an address block may have two to sixteen ports in place of its link: `.Port<+[] { return Vub::Hop()...Link<T>(); }>()`, one
+A chain with an address block may have two to sixteen ports in place of its link: `.Port<[] { return Vub::Hop()...Link<T>(); }>()`, one
 hop per link (design 2.3). The stack keeps one hop state per port, and the blocks above the address exist once. A packet for this node is
 delivered; a packet for another node is forwarded to the ports the routes name.
 
@@ -673,7 +673,7 @@ struct BoardLink {
 void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.Transform<SumCheck>()
 		.Link<BoardLink>()
@@ -738,7 +738,7 @@ struct UsbLink {
 };
 
 
-using Usb = Vub::Stack<+[] {
+using Usb = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<UsbLink>()
 		.MaxPayload(32)
@@ -878,7 +878,7 @@ inline uint32 Now() {
 }
 
 
-using Watched = Vub::Stack<+[] {
+using Watched = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<PeerWatch>()
 		.Link<Vub::PacketEnd<64, 512>>()
@@ -996,7 +996,7 @@ struct InOrderLink {
 };
 
 
-using InOrderStack = Vub::Stack<+[] {
+using InOrderStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<InOrder>()
 		.Link<InOrderLink>()
@@ -1087,7 +1087,7 @@ struct XorKey {
 	}
 };
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.Transform<XorKey>().Key(0x5A)
 		.Link<BoardLink>()
@@ -1171,7 +1171,7 @@ struct XorKeyOf {
 	}
 };
 
-using ConfiguredBoard = Vub::Stack<+[] {
+using ConfiguredBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.Transform<XorKeyOf<>>().Key(0x5A)
 		.Link<BoardLink>()
@@ -1260,7 +1260,7 @@ struct Relay {
 	}
 };
 
-using RelayBoard = Vub::Stack<+[] {
+using RelayBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<Relay>()
 		.Link<OptionalLink>()
@@ -1353,7 +1353,7 @@ struct Owned {
 	uint32 restarts = 0;
 };
 
-using OwnedBoard = Vub::Stack<+[] {
+using OwnedBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<Owned>()
 		.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).PayloadBytes(32)
@@ -1401,7 +1401,7 @@ struct Bulky {
 	}
 };
 
-using BulkyBoard = Vub::Stack<+[] {
+using BulkyBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<Bulky>()
 		.Layer<Vub::ReliableOf<40, 4>>()
@@ -1456,7 +1456,7 @@ struct Watch {
 	uint8 queueHighWater = 0;
 };
 
-using WatchedBoard = Vub::Stack<+[] {
+using WatchedBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<Watch>()
 		.Layer<Vub::ReliableOf<32, 4>>().Counted()
@@ -1553,7 +1553,7 @@ struct Guarded {
 	uint32 count = 0;
 };
 
-using GuardedBoard = Vub::Stack<+[] {
+using GuardedBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<Guarded<>>()
 		.Link<OptionalLink>()
@@ -1572,7 +1572,7 @@ stamps. A memory step sets where they are kept. The entries and the settings of 
 ```cpp
 Memory::Heap<> stackHeap(arena, sizeof(arena));
 
-using Link = Vub::Stack<+[] {
+using Link = Vub::Stack<[] {
 	return Vub::Builder()
 		.Memory<Memory::PinnedFromHeap<stackHeap>>()
 		.SendQueue(4)

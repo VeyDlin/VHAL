@@ -7,7 +7,7 @@ captureless lambda that returns the settings.
 ## Settings
 
 ```cpp
-using Plc = ModbusClient<Link, RtuFramer, +[] {
+using Plc = ModbusClient<Link, RtuFramer, [] {
 	return ClientBuilder()
 		.SlaveAddress(1)
 		.Timeout(500)
@@ -81,7 +81,7 @@ struct MutexLock {
 	void Unlock();
 };
 
-using SharedPlc = ModbusClient<Link, RtuFramer, +[] {
+using SharedPlc = ModbusClient<Link, RtuFramer, [] {
 	return ClientBuilder()
 		.SlaveAddress(1)
 		.Lock();

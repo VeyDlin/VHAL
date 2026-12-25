@@ -1,6 +1,6 @@
 #pragma once
 // The builder of the TCP/IP interface, in the style of the MQTT client builder: every method returns a modified copy, and the interface takes
-// the whole chain as one constant expression, as in TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder().Clock<&fn>()...; }>. The clock is
+// the whole chain as one constant expression, as in TcpIp::Interface<[]{ return TcpIp::InterfaceBuilder().Clock<&fn>()...; }>. The clock is
 // required, and so is Random<&fn>() with Tcp(). The other settings have defaults. A missing part, or a value that the interface cannot work
 // with, fails the build with a Require message that starts with "TcpIp: " (Utilities/CompileTime/Require.h).
 //

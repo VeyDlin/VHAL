@@ -88,7 +88,7 @@ Examples. The owner's configuration, and the force of the impedance law:
 #include <Utilities/Math/Robotics/Control/Impedance.h>
 
 
-using Compliance = Robotics::Impedance<+[] {
+using Compliance = Robotics::Impedance<[] {
 	return Robotics::ImpedanceBuilder<float>()
 		.Impedance()
 		.Axis()
@@ -109,7 +109,7 @@ The largest form with the force limit and the inertia shaping:
 #include <Utilities/Math/Robotics/Control/Impedance.h>
 
 
-using CompliantLimited = Robotics::Impedance<+[] {
+using CompliantLimited = Robotics::Impedance<[] {
 	return Robotics::ImpedanceBuilder<float>()
 		.Impedance()
 		.Axis()
@@ -131,7 +131,7 @@ The admittance:
 #include <Utilities/Math/Robotics/Control/Impedance.h>
 
 
-using Yielding = Robotics::Impedance<+[] {
+using Yielding = Robotics::Impedance<[] {
 	return Robotics::ImpedanceBuilder<double>()
 		.Admittance()
 		.Axis()
@@ -179,7 +179,7 @@ away from the straight configuration.
 #include <Utilities/Math/Robotics/Control/Impedance.h>
 
 
-using Planar = Robotics::Arm<+[] {
+using Planar = Robotics::Arm<[] {
 	return Robotics::ArmBuilder<float>()
 		.Standard()
 		.Revolute(1.0f, 0.0f, 0.0f, 0.0f)
@@ -187,7 +187,7 @@ using Planar = Robotics::Arm<+[] {
 }>;
 
 
-using CompliancePlanar = Robotics::Impedance<+[] {
+using CompliancePlanar = Robotics::Impedance<[] {
 	return Robotics::ImpedanceBuilder<float>()
 		.Impedance()
 		.Cartesian<Planar>()

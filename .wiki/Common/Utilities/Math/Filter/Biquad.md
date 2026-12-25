@@ -104,7 +104,7 @@ ResultStatus Refuse(Biquad<IQ<24>, IQ<27>>& filter) {
 ```cpp
 #include <Utilities/Math/Filter/Biquad.h>
 
-using FixedNotch = FixedBiquad<+[] {
+using FixedNotch = FixedBiquad<[] {
 	return BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0);
 }>;
 

@@ -11,7 +11,7 @@ The accelerometer only (the IMU step). The yaw is not observed, as with Mahony.
 ```cpp
 #include <Utilities/Math/Estimation/Orientation/Madgwick.h>
 
-using AttitudeMadgwick = Estimation::Madgwick<+[] {
+using AttitudeMadgwick = Estimation::Madgwick<[] {
 	return Estimation::MadgwickBuilder<float>()
 		.Beta(0.1f);
 }>;
@@ -32,7 +32,7 @@ The magnetometer step (the MARG step): the field joins the gradient, and the yaw
 ```cpp
 #include <Utilities/Math/Estimation/Orientation/Madgwick.h>
 
-using AttitudeMarg = Estimation::Madgwick<+[] {
+using AttitudeMarg = Estimation::Madgwick<[] {
 	return Estimation::MadgwickBuilder<float>()
 		.Beta(0.1f)
 		.Magnetometer();
@@ -93,7 +93,7 @@ The Madgwick ICORR 2011 paper (Madgwick, Harrison, Vaidyanathan) was not read. T
 ```cpp
 #include <Utilities/Math/Estimation/Orientation/Madgwick.h>
 
-using AttitudeMarg = Estimation::Madgwick<+[] {
+using AttitudeMarg = Estimation::Madgwick<[] {
 	return Estimation::MadgwickBuilder<float>()
 		.Beta(0.1f)
 		.Magnetometer();

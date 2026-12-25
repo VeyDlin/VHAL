@@ -38,7 +38,7 @@ The builder reserves one run-time string, the MAC address. The capabilities byte
 `iMACAddress` names the 48-bit MAC address the host uses for its own network interface, as 12 upper-case hex digits. The device's own IP stack must use a different address. The application gives the host's address before the device starts:
 
 ```cpp
-using Usb = UsbDescriptors<+[] {
+using Usb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		.VendorId(0x1209)
 		.ProductId(0x0005) // The network demo's test Pid (DemoProducts.h). A product uses its own.

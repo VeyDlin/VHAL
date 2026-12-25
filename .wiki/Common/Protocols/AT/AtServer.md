@@ -38,7 +38,7 @@ AtServer<Sensor, App, ServerBinding> server(app, out);
 
 ## Handlers
 
-A handler is a static function or a captureless lambda (`+[]`). Its signature says which form it serves, and the compile-time check refuses a mismatch with its message.
+A handler is a static function or a captureless lambda. Its signature says which form it serves, and the compile-time check refuses a mismatch with its message.
 
 | Form | Signature |
 |---|---|

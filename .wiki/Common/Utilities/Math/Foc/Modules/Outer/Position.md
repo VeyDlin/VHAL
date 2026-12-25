@@ -10,16 +10,16 @@ speed module.
 #include <Utilities/Result/ResultStatus.h>
 
 // The single-turn form: CyclicInput takes the short way across the turn. The output is in mechanical turns per second.
-using PositionPid = Pid::Controller<+[] {
+using PositionPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(3.0f).Integral(0.2f).CyclicInput(0.0f, 1.0f).OutputLimits(-0.5f, 0.5f).IntegratorLimits(-0.5f, 0.5f).FixedRate(1024);
 }>;
 
 // The rate of the speed controller is the loop's tick rate divided by its period (4 ticks): 16384 / 4.
-using SpeedPid = Pid::Controller<+[] {
+using SpeedPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.5f).Integral(10.0f).OutputLimits(-0.2f, 0.2f).IntegratorLimits(-0.2f, 0.2f).FixedRate(4096);
 }>;
 
-using Servo = Foc::Loop<+[] {
+using Servo = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm()
 		.template Position<PositionPid>(4).template SpeedScale<SpeedPid>(4);
 }>;

@@ -59,7 +59,7 @@ Smallest, the two gains as given:
 ```cpp
 #include <Utilities/Math/Control/SlidingMode/SuperTwisting.h>
 
-using Smallest = Control::SuperTwisting<+[] {
+using Smallest = Control::SuperTwisting<[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Gains(1.0f, 0.5f)
 		.FixedRate(1000);
@@ -73,7 +73,7 @@ Largest, the gains computed from the perturbation bound:
 ```cpp
 #include <Utilities/Math/Control/SlidingMode/SuperTwisting.h>
 
-using Largest = Control::SuperTwisting<+[] {
+using Largest = Control::SuperTwisting<[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Perturbation(4.0f)
 		.OutputLimits(-10.0f, 10.0f)
@@ -108,7 +108,7 @@ Once per tick, the sliding variable is set and `Resolve` returns the command:
 ```cpp
 #include <Utilities/Math/Control/SlidingMode/SuperTwisting.h>
 
-using Loop = Control::SuperTwisting<+[] {
+using Loop = Control::SuperTwisting<[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Perturbation(4.0f)
 		.OutputLimits(-10.0f, 10.0f)
@@ -131,7 +131,7 @@ with their modules and refuse the same way as the ADRC's setters.
 #include <Utilities/Math/Control/SlidingMode/SuperTwisting.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using Loop = Control::SuperTwisting<+[] {
+using Loop = Control::SuperTwisting<[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Perturbation(4.0f)
 		.FixedRate(1000);

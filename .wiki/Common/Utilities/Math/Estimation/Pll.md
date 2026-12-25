@@ -10,7 +10,7 @@ Second order, with the natural frequency and the damping. No feedforward.
 ```cpp
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 
-using AnglePll = Estimation::Pll<+[] {
+using AnglePll = Estimation::Pll<[] {
 	return Estimation::PllBuilder<float>()
 		.Bandwidth(50.0f, 0.707f)
 		.FixedRate(10000);
@@ -34,7 +34,7 @@ The acceleration feedforward: `Feedforward()` adds the input and its setter. The
 ```cpp
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 
-using AnglePllFf = Estimation::Pll<+[] {
+using AnglePllFf = Estimation::Pll<[] {
 	return Estimation::PllBuilder<float>()
 		.Bandwidth(50.0f, 0.707f)
 		.FixedRate(10000)
@@ -67,7 +67,7 @@ start with `PLL: `.
 ```cpp
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 
-using AnglePllFf = Estimation::Pll<+[] {
+using AnglePllFf = Estimation::Pll<[] {
 	return Estimation::PllBuilder<float>()
 		.Bandwidth(50.0f, 0.707f)
 		.FixedRate(10000)

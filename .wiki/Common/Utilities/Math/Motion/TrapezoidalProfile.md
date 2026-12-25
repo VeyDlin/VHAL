@@ -24,7 +24,7 @@ A `TrapezoidalProfile` refuses a builder with `Jerk` or `Retarget`, and a builde
 #include <Utilities/Math/Motion/TrapezoidalProfile.h>
 
 
-using Move = Motion::TrapezoidalProfile<+[] {
+using Move = Motion::TrapezoidalProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
 }>;
 
@@ -42,7 +42,7 @@ Move move;
 #include <Utilities/Math/Motion/TrapezoidalProfile.h>
 
 
-using Move = Motion::TrapezoidalProfile<+[] {
+using Move = Motion::TrapezoidalProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
 }>;
 
@@ -67,7 +67,7 @@ The phase times of the planned move are in `Phases()`, and their total in `Durat
 #include <Utilities/Math/Motion/TrapezoidalProfile.h>
 
 
-using Move = Motion::TrapezoidalProfile<+[] {
+using Move = Motion::TrapezoidalProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
 }>;
 
@@ -127,7 +127,7 @@ The second case is a triangle: its velocity never reaches the limit. Source: Bia
 #include <Utilities/Math/IQMath/IQ.h>
 
 
-using Move = Motion::TrapezoidalProfile<+[] {
+using Move = Motion::TrapezoidalProfile<[] {
 	return Motion::ProfileBuilder<IQ<24>>().Velocity(IQ<24>(2.0f)).Acceleration(IQ<24>(4.0f));
 }>;
 
@@ -160,7 +160,7 @@ The RAM is the data and bss of the probe image. The float row has no RAM: its sq
 #include <Utilities/Math/Motion/TrapezoidalProfile.h>
 
 
-using Move = Motion::TrapezoidalProfile<+[] {
+using Move = Motion::TrapezoidalProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
 }>;
 

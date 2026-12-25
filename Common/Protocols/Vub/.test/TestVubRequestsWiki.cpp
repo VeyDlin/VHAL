@@ -132,7 +132,7 @@ struct BodyOf<Motor::MotorFault> {
 // The motor description, shared by the device and the PC.
 namespace Motor {
 
-using MotorCommands = Vub::CommandSet<+[]() {
+using MotorCommands = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Command<MotorCommand::start>()
 			.Request<MotorStart>()

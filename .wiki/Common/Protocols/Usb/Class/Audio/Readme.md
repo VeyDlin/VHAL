@@ -15,7 +15,7 @@ The function is built on the isochronous endpoints of the adapter (see [UsbDevic
 `UsbAudioBuilder` plugs into `UsbConfigurationBuilder::Function()` (see [Descriptor](../../Descriptor/Readme.md)). It writes the Audio Control interface, one AudioStreaming interface per path, the class-specific descriptors and the endpoints. The layout it gives the function is the contract: the function reads its formats, its endpoint addresses and its feature unit controls from the descriptors the builder wrote.
 
 ```cpp
-using AppUsb = UsbDescriptors<+[] {
+using AppUsb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		// ... identities ...
 		.Configuration(UsbConfigurationBuilder()

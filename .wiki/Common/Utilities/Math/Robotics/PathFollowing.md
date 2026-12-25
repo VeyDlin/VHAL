@@ -24,7 +24,7 @@ Smallest: a fixed lookahead, the curvature output.
 #include <Utilities/Math/Robotics/Path/PurePursuit.h>
 
 
-using Follow = Robotics::PurePursuit<+[] {
+using Follow = Robotics::PurePursuit<[] {
 	return Robotics::PurePursuitBuilder<float>()
 		.Lookahead(0.5f);
 }>;
@@ -38,7 +38,7 @@ Largest: the lookahead from the speed (gain 0.8, limits 0.3 to 2.0 m) and the st
 #include <Utilities/Math/Robotics/Path/PurePursuit.h>
 
 
-using FollowAdaptive = Robotics::PurePursuit<+[] {
+using FollowAdaptive = Robotics::PurePursuit<[] {
 	return Robotics::PurePursuitBuilder<float>()
 		.AdaptiveLookahead(0.8f, 0.3f, 2.0f)
 		.Wheelbase(2.5f);
@@ -55,7 +55,7 @@ the lookahead point back to the first segment, for a new path.
 #include <span>
 
 
-using Follow = Robotics::PurePursuit<+[] {
+using Follow = Robotics::PurePursuit<[] {
 	return Robotics::PurePursuitBuilder<float>()
 		.AdaptiveLookahead(0.8f, 0.3f, 2.0f)
 		.Wheelbase(2.5f);
@@ -97,7 +97,7 @@ Smallest: the gain only.
 #include <Utilities/Math/Robotics/Path/Stanley.h>
 
 
-using Lateral = Robotics::Stanley<+[] {
+using Lateral = Robotics::Stanley<[] {
 	return Robotics::StanleyBuilder<float>()
 		.Gain(1.0f);
 }>;
@@ -113,7 +113,7 @@ for the nearest point back to the first segment.
 #include <span>
 
 
-using Lateral = Robotics::Stanley<+[] {
+using Lateral = Robotics::Stanley<[] {
 	return Robotics::StanleyBuilder<float>()
 		.Gain(1.0f);
 }>;

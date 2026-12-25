@@ -14,7 +14,7 @@
 #include <Utilities/Math/Motion/Profile.h>
 
 
-using Move = Motion::Profile<+[] {
+using Move = Motion::Profile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 }>;
 
@@ -47,7 +47,7 @@ The builder rules are those of the classes. A `Retarget` without `Jerk` is refus
 
 
 // Selects the S-curve: the same builder with a jerk limit.
-using Curve = Motion::Profile<+[] {
+using Curve = Motion::Profile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 }>;
 
@@ -70,7 +70,7 @@ The builder fixes the number type: `ProfileBuilder<float>`, `ProfileBuilder<doub
 #include <Utilities/Math/IQMath/IQ.h>
 
 
-using Move = Motion::Profile<+[] {
+using Move = Motion::Profile<[] {
 	return Motion::ProfileBuilder<IQ<24>>().Velocity(IQ<24>(2.0f)).Acceleration(IQ<24>(4.0f)).Jerk(IQ<24>(20.0f));
 }>;
 
@@ -90,7 +90,7 @@ void Run() {
 #include <Utilities/Math/Motion/Profile.h>
 
 
-using Move = Motion::Profile<+[] {
+using Move = Motion::Profile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
 }>;
 

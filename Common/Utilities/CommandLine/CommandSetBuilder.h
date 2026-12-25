@@ -16,7 +16,7 @@
 // The compile-time builder of a command set. Each call returns a new builder type that holds one more item, so the handler of each
 // command keeps its own function type, and nothing is stored through a cast.
 //
-//   using AppCommands = CommandSet<+[] {
+//   using AppCommands = CommandSet<[] {
 //       return CommandSetBuilder()
 //           .Command("key", "press a key", &Key, Argument<uint8>("code").Range(0, 255))
 //           .Group<MotorCommands>("motor", "motor control")

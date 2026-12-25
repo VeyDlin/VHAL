@@ -15,7 +15,7 @@ Smallest:
 ```cpp
 #include <Utilities/Math/Tuning/Model/StepTwoPoint.h>
 
-using Identifier = Tuning::StepTwoPoint<+[] {
+using Identifier = Tuning::StepTwoPoint<[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(1.0f)
 		.FixedRate(10.0f)
@@ -31,7 +31,7 @@ Typical, with a ten-sample tail:
 ```cpp
 #include <Utilities/Math/Tuning/Model/StepTwoPoint.h>
 
-using Identifier = Tuning::StepTwoPoint<+[] {
+using Identifier = Tuning::StepTwoPoint<[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(1.0f)
 		.FixedRate(10.0f)
@@ -57,7 +57,7 @@ The samples are pushed in order, from the instant of the step: the first sample 
 ```cpp
 #include <Utilities/Math/Tuning/Model/StepTwoPoint.h>
 
-using Identifier = Tuning::StepTwoPoint<+[] {
+using Identifier = Tuning::StepTwoPoint<[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(1.0f)
 		.FixedRate(10.0f)

@@ -26,7 +26,7 @@
 // Version 5.0 section of the wiki describes. The topic aliases are the module of TopicAliases() (ClientBuilder.h), and the enhanced authentication
 // is not built yet.
 //
-// The client is built by ClientBuilder, as Client<+[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
+// The client is built by ClientBuilder, as Client<[] { return Mqtt::ClientBuilder().Transport<T>().MaxPacketSize(512).Clock<&fn>(); }>.
 // Its buffers are std::arrays sized from MaxPacketSize: nothing is allocated, and no exception is thrown. The client is not thread-safe:
 // one task drives every call, as WebSocketClient is driven. It has no task of its own, so it runs with or without an RTOS. Time comes
 // from the clock in the builder, and every time check is a wrap-safe difference (Utilities/Time/Ticks.h).

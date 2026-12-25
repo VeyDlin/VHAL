@@ -20,7 +20,7 @@
 // A bound map: a description with the sources of its values. The device form declares the sources inline, and is the short alias
 // RegisterMap<Make>:
 //
-//   using Motor = RegisterMap<+[] {
+//   using Motor = RegisterMap<[] {
 //       return RegisterMapBuilder()
 //           .Entry<Value::setpoint>(Variable(&setpoint, &CheckSetpoint)).Modbus(RegisterTable::Holding, 0x0010)
 //           .Entry<Value::temperature>(Computed(&ReadTemperature)).Modbus(RegisterTable::Input, 0x0011);
@@ -28,7 +28,7 @@
 //
 // The shared form binds the sources of a description that a PC compiles:
 //
-//   using Motor = RegisterMapBinding<MotorDescription, +[] {
+//   using Motor = RegisterMapBinding<MotorDescription, [] {
 //       return BindingBuilder()
 //           .Source<Value::setpoint>(Variable(&setpoint, &CheckSetpoint))
 //           .Source<Value::temperature>(Computed(&ReadTemperature));

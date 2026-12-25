@@ -25,7 +25,7 @@ An `SCurveProfile` refuses a builder without `Jerk`, and a builder with `Retarge
 #include <Utilities/Math/Motion/SCurveProfile.h>
 
 
-using Move = Motion::SCurveProfile<+[] {
+using Move = Motion::SCurveProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 }>;
 
@@ -41,7 +41,7 @@ Move move;
 #include <Utilities/Math/Motion/SCurveProfile.h>
 
 
-using Move = Motion::SCurveProfile<+[] {
+using Move = Motion::SCurveProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 }>;
 
@@ -66,7 +66,7 @@ void Run() {
 #include <Utilities/Math/Motion/SCurveProfile.h>
 
 
-using Move = Motion::SCurveProfile<+[] {
+using Move = Motion::SCurveProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(3.0f).Acceleration(2.0f).Jerk(10.0f);
 }>;
 
@@ -130,7 +130,7 @@ Here `vp = 2 D / (sqrt(t_J^2 + 4 D / a) + t_J)` with `t_J = a/j`, the peak of th
 #include <Utilities/Math/IQMath/IQ.h>
 
 
-using Move = Motion::SCurveProfile<+[] {
+using Move = Motion::SCurveProfile<[] {
 	return Motion::ProfileBuilder<IQ<24>>().Velocity(IQ<24>(2.0f)).Acceleration(IQ<24>(4.0f)).Jerk(IQ<24>(20.0f));
 }>;
 
@@ -163,7 +163,7 @@ The RAM is the data and bss of the probe image. The float row has no RAM: its sq
 #include <Utilities/Math/Motion/SCurveProfile.h>
 
 
-using Move = Motion::SCurveProfile<+[] {
+using Move = Motion::SCurveProfile<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 }>;
 

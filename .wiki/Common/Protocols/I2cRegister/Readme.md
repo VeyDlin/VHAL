@@ -80,7 +80,7 @@ bool CheckSetpoint(uint8 value) {
 }
 
 
-using Registers = RegisterMap<+[] {
+using Registers = RegisterMap<[] {
 	return RegisterMapBuilder()
 		.Entry<Register::setpoint>(Variable(&setpoint, &CheckSetpoint)).I2c(0x00)
 		.Entry<Register::level>(Variable(&level)).ReadOnly().I2c(0x02);

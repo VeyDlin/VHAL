@@ -15,7 +15,7 @@ The equation of the friction block is in [Models/Friction](../Models/Friction.md
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f);
 }>;
 

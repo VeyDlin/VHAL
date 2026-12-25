@@ -12,7 +12,7 @@ namespace Tuning {
 // hysteresis: its output is the bias plus the amplitude while the measurement is above +hysteresis, and the bias minus the amplitude
 // while it is below -hysteresis.
 //
-//   using Tuner = Tuning::RelayTuner<+[] {
+//   using Tuner = Tuning::RelayTuner<[] {
 //       return Tuning::RelayTunerBuilder<float>().Relay(2.0f, 0.5f, 0.0f).Measure(3, 1).Timeout(20000).FixedRate(1000.0f);
 //   }>;
 template<std::floating_point T>

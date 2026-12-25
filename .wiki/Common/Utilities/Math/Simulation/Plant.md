@@ -10,7 +10,7 @@ the builder lists every block in the chain, so a block that is not in the chain 
 #include <Utilities/Math/Simulation/Electrical/Inverter.h>
 
 // The smallest chain: a PMSM with an ideal rotor and an average inverter.
-using Smallest = Simulation::Plant<+[] {
+using Smallest = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 2.0e-3, 0.01, 4 })
 		.Add<Simulation::Rotor>()
@@ -81,7 +81,7 @@ chain. The setters are: `Inertia`, `Viscous`, `Coulomb`, `InitialSpeed`, `Initia
 `OffsetC`, `GainError` (current sense); `Ambient`, `ThermalResistance`, `ThermalCapacitance`, `DelaySteps`, `Power` (thermal).
 
 ```cpp
-using Largest = Simulation::Plant<+[] {
+using Largest = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 3.0e-3, 0.01, 4 })
 		.Add<Simulation::TwoMassShaft>()
@@ -118,7 +118,7 @@ using Largest = Simulation::Plant<+[] {
 The initial states are set by the builder too: `InitialCurrents(d, q)` on the PMSM (A), and `InitialSpeed(value)` (rad/s) and `InitialAngle(value)` (rad) on the rotor. The plant starts from them, and a block alone is set with its own `SetInitial...` method:
 
 ```cpp
-using Started = Simulation::Plant<+[] {
+using Started = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 3.0e-3, 0.01, 4 })
 		.InitialCurrents(0.3, -0.2)
@@ -134,7 +134,7 @@ using Started = Simulation::Plant<+[] {
 The quadratic load is added the same way, with its `Coefficient`:
 
 ```cpp
-using Fan = Simulation::Plant<+[] {
+using Fan = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 2.0e-3, 0.01, 4 })
 		.Add<Simulation::Rotor>()

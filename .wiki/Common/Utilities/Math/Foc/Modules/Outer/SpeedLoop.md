@@ -8,16 +8,16 @@ Header: `Common/Utilities/Math/Foc/Modules/Outer/SpeedLoop.h`. It needs [Current
 #include <Utilities/Math/Foc/Loop.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using CurrentPid = Pid::Controller<+[] {
+using CurrentPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.05236f).Integral(52.36f).OutputLimits(-1.0f, 1.0f).IntegratorLimits(-1.0f, 1.0f).FixedRate(16384);
 }>;
 
 // The rate of the controller is the loop's tick rate divided by the period (4 ticks): 16384 / 4.
-using SpeedPid = Pid::Controller<+[] {
+using SpeedPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.5f).Integral(10.0f).OutputLimits(-0.2f, 0.2f).IntegratorLimits(-0.2f, 0.2f).FixedRate(4096);
 }>;
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<CurrentPid, CurrentPid>()
 		.template SpeedLoop<SpeedPid>(4).SinePwm();
 }>;

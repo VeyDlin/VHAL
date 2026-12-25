@@ -27,7 +27,7 @@ Smallest:
 ```cpp
 #include <Utilities/Math/Tuning/Extremum/Golden.h>
 
-using Search = Tuning::GoldenSearch<+[] {
+using Search = Tuning::GoldenSearch<[] {
 	return Tuning::GoldenSearchBuilder<float>()
 		.Bracket(0.0f, 1.0f)
 		.Tolerance(0.01f);
@@ -41,7 +41,7 @@ Largest:
 ```cpp
 #include <Utilities/Math/Tuning/Extremum/Golden.h>
 
-using SearchFull = Tuning::GoldenSearch<+[] {
+using SearchFull = Tuning::GoldenSearch<[] {
 	return Tuning::GoldenSearchBuilder<float>()
 		.Bracket(0.0f, 1.0f)
 		.Tolerance(0.01f)
@@ -70,7 +70,7 @@ Each tick, the caller asks for the point, applies it, measures the objective and
 ```cpp
 #include <Utilities/Math/Tuning/Extremum/Golden.h>
 
-using Search = Tuning::GoldenSearch<+[] {
+using Search = Tuning::GoldenSearch<[] {
 	return Tuning::GoldenSearchBuilder<float>()
 		.Bracket(0.0f, 1.0f)
 		.Tolerance(0.01f);
@@ -94,7 +94,7 @@ float TickOfSearch(Search& search, float measured) {
 #include <limits>
 
 bool RefusesNonFinite() {
-	using Search = Tuning::GoldenSearch<+[] {
+	using Search = Tuning::GoldenSearch<[] {
 		return Tuning::GoldenSearchBuilder<float>()
 			.Bracket(0.0f, 1.0f)
 			.Tolerance(0.01f);
@@ -117,7 +117,7 @@ float ObjectiveAt(float point) {
 }
 
 float RunToStop() {
-	using Search = Tuning::GoldenSearch<+[] {
+	using Search = Tuning::GoldenSearch<[] {
 		return Tuning::GoldenSearchBuilder<float>()
 			.Bracket(0.0f, 1.0f)
 			.Tolerance(0.01f);
@@ -138,7 +138,7 @@ float RunToStop() {
 #include <Utilities/Math/Tuning/Extremum/Golden.h>
 
 float FindPeak() {
-	using Search = Tuning::GoldenSearch<+[] {
+	using Search = Tuning::GoldenSearch<[] {
 		return Tuning::GoldenSearchBuilder<float>()
 			.Bracket(0.0f, 1.0f)
 			.Tolerance(0.01f)

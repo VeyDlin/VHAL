@@ -23,7 +23,7 @@
 
 // The settings of a server, built in the captureless lambda that names the server:
 //
-//   using Server = ModbusServer<Link, RtuFramer, Table, +[] {
+//   using Server = ModbusServer<Link, RtuFramer, Table, [] {
 //       return ServerBuilder()
 //           .SlaveAddress(1);
 //   }>;

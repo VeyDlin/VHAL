@@ -10,7 +10,7 @@ It needs `CurrentSense`. Header: `Common/Utilities/Math/Foc/Modules/Angle/Sensor
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>()
 		.SensorlessSmo(Foc::SmoConfig{
 			.sampleRate = 20000.0,
@@ -184,7 +184,7 @@ minimum between two samples is not computed. The maximum `|T|` over the same sam
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>()
 		.SensorlessSmo(Foc::SmoConfig{
 			.sampleRate = 20000.0,

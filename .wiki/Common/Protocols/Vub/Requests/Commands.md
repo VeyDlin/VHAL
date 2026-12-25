@@ -2,7 +2,7 @@
 
 A command description names every command and event of a product, with the body of each, the reply, and the options. The description
 is written once, in a header that the device and the PC both include, so the two sides agree on the ids and the types.
-`Vub::Commands()` starts the description, and `Vub::CommandSet<+[] { ... }>` is the set it gives: a type with compile-time tables.
+`Vub::Commands()` starts the description, and `Vub::CommandSet<[] { ... }>` is the set it gives: a type with compile-time tables.
 
 Headers: `Common/Protocols/Vub/Requests/Commands.h`, and the handler lists in `Requests/Handlers.h` (see Handlers below). The bodies
 are described in [Body](Body).
@@ -28,7 +28,7 @@ enum class MotorEvent : uint8 {
 	fault = 0x40
 };
 
-using MotorCommands = Vub::CommandSet<+[]() {
+using MotorCommands = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Command<MotorCommand::start>()
 			.Request<MotorStart>()

@@ -71,7 +71,7 @@ struct BoardLink {
 void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Transform<SumCheck>()
@@ -102,7 +102,7 @@ namespace WikiSmallest {
 using WikiWriting::BoardLink;
 using WikiWriting::OnPacket;
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<BoardLink>()
 		.MaxPayload(32)
@@ -116,7 +116,7 @@ using WikiWriting::BoardLink;
 using WikiWriting::OnPacket;
 using WikiWriting::SumCheck;
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Transform<SumCheck>()
@@ -137,7 +137,7 @@ uint32 BoardClockUs() {
 }
 
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	using namespace Vub;
 	return Builder()
 		.CountDrops()
@@ -210,7 +210,7 @@ struct XorKey {
 	}
 };
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Transform<XorKey>().Key(0x5A)
@@ -275,7 +275,7 @@ struct XorKeyOf {
 	}
 };
 
-using ConfiguredBoard = Vub::Stack<+[] {
+using ConfiguredBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Transform<XorKeyOf<>>().Key(0x5A)
@@ -319,7 +319,7 @@ struct UsbLink {
 };
 
 
-using Usb = Vub::Stack<+[] {
+using Usb = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Link<UsbLink>()
@@ -408,7 +408,7 @@ struct LineFraming {
 };
 
 
-using Lines = Vub::Stack<+[] {
+using Lines = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Framing<LineFraming>()
@@ -476,7 +476,7 @@ inline uint32 Now() {
 }
 
 
-using Watched = Vub::Stack<+[] {
+using Watched = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<PeerWatch>()
@@ -494,7 +494,7 @@ static_assert(Watched::count == 2);
 namespace WikiOutage {
 using WikiLine = Vub::PacketLine<64, 512, true>;
 
-using Near = Vub::Stack<+[] {
+using Near = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Link<Vub::PacketEnd<64, 512, true>>()
@@ -627,7 +627,7 @@ struct InOrderLink {
 };
 
 
-using InOrderStack = Vub::Stack<+[] {
+using InOrderStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<InOrder>()
@@ -712,7 +712,7 @@ void OnReceived(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-using Uart = Vub::Stack<+[] {
+using Uart = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Framing<Vub::Cobs>()
@@ -723,7 +723,7 @@ using Uart = Vub::Stack<+[] {
 }>;
 
 
-using Polled = Vub::Stack<+[] {
+using Polled = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Link<PollLink>()
@@ -815,7 +815,7 @@ struct Relay {
 	}
 };
 
-using RelayBoard = Vub::Stack<+[] {
+using RelayBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<Relay>()
@@ -887,7 +887,7 @@ struct Owned {
 	uint32 restarts = 0;
 };
 
-using OwnedBoard = Vub::Stack<+[] {
+using OwnedBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<Owned>()
@@ -927,7 +927,7 @@ struct Bulky {
 	}
 };
 
-using BulkyBoard = Vub::Stack<+[] {
+using BulkyBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<Bulky>()
@@ -973,7 +973,7 @@ struct Watch {
 	uint8 queueHighWater = 0;
 };
 
-using WatchedBoard = Vub::Stack<+[] {
+using WatchedBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<Watch>()
@@ -1044,7 +1044,7 @@ struct Guarded {
 	uint32 count = 0;
 };
 
-using GuardedBoard = Vub::Stack<+[] {
+using GuardedBoard = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<Guarded<>>()

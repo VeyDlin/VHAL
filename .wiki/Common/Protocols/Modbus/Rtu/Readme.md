@@ -26,7 +26,7 @@ The clock is a function that returns microseconds since start, as `uint32`. `Clo
 ```cpp
 uint32 MicrosecondClock();                  // the port's free-running microsecond counter
 
-using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
+using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, [] {
 	return RtuBuilder()
 		.Turnaround(2)
 		.Clock<&MicrosecondClock>();
@@ -72,7 +72,7 @@ With a receiver pin (RE), the receiver is off from the start of the send to the 
 Some devices send a gap above t1.5 inside a frame. `Lenient()` in the builder accepts such a gap. A gap of t3.5 still ends the frame.
 
 ```cpp
-using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
+using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, [] {
 	return RtuBuilder()
 		.Lenient()
 		.Clock<&MicrosecondClock>();

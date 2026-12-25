@@ -28,7 +28,7 @@ void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-using Device = Vub::Stack<+[] {
+using Device = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Framing<Vub::Cobs>()
@@ -65,7 +65,7 @@ void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
-using Device = Vub::Stack<+[] {
+using Device = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Framing<Vub::LengthPrefix<1>>()
@@ -108,7 +108,7 @@ uint32 MicrosecondClock() {
 }
 
 
-using Device = Vub::Stack<+[] {
+using Device = Vub::Stack<[] {
 	return Vub::Builder()
 		.CountDrops()
 		.Framing<Vub::Gap>()

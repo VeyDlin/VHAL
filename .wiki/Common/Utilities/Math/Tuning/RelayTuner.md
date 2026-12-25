@@ -16,7 +16,7 @@ Smallest:
 ```cpp
 #include <Utilities/Math/Tuning/Relay/RelayTuner.h>
 
-using Tuner = Tuning::RelayTuner<+[] {
+using Tuner = Tuning::RelayTuner<[] {
 	return Tuning::RelayTunerBuilder<float>()
 		.Relay(2.0f, 0.5f, 0.0f)
 		.Measure(3, 1)
@@ -32,7 +32,7 @@ Largest: the same block with more cycles and a longer timeout (there are no opti
 ```cpp
 #include <Utilities/Math/Tuning/Relay/RelayTuner.h>
 
-using TunerLong = Tuning::RelayTuner<+[] {
+using TunerLong = Tuning::RelayTuner<[] {
 	return Tuning::RelayTunerBuilder<float>()
 		.Relay(2.0f, 0.5f, 0.0f)
 		.Measure(5, 2)
@@ -60,7 +60,7 @@ The measurement is the error, the setpoint minus the process output (the negativ
 #include <Utilities/Math/Tuning/Relay/RelayTuner.h>
 #include <Utilities/Math/Tuning/Ultimate.h>
 
-using Tuner = Tuning::RelayTuner<+[] {
+using Tuner = Tuning::RelayTuner<[] {
 	return Tuning::RelayTunerBuilder<float>()
 		.Relay(2.0f, 0.5f, 0.0f)
 		.Measure(3, 1)

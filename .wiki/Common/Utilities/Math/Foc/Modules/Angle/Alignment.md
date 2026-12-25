@@ -8,7 +8,7 @@ Header: `Common/Utilities/Math/Foc/Modules/Angle/Alignment.h`.
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Servo = Foc::Loop<+[] {
+using Servo = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).Alignment(200).VoltageMode().SinePwm();
 }>;
 
@@ -38,11 +38,11 @@ void Tick() {
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Id = Pid::Controller<+[] {
+using Id = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.5f).FixedRate(16384);
 }>;
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).Alignment(200, 0.5f).CurrentSense().template CurrentLoop<Id, Id>().SinePwm();
 }>;
 

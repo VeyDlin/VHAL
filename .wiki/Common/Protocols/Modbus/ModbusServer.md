@@ -9,14 +9,14 @@ bool CheckSetpoint(uint16 value);
 uint16 ReadChipTemperature();
 bool relayOn;
 
-using Table = RegisterView<+[] {
+using Table = RegisterView<[] {
 	return RegisterViewBuilder()
 		.HoldingRegisters(0x0000, Variable(&setpoint, &CheckSetpoint))
 		.InputRegisters(0x0010, Computed(&ReadChipTemperature))
 		.Coils(0x0000, Variable(&relayOn));
 }>;
 
-using Server = ModbusServer<Link, RtuFramer, Table, +[] {
+using Server = ModbusServer<Link, RtuFramer, Table, [] {
 	return ServerBuilder()
 		.SlaveAddress(1)
 		.MaxCoilWrite(64);

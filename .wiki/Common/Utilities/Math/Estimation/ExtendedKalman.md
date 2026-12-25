@@ -54,7 +54,7 @@ struct PendulumJacobian {
 	}
 };
 
-using Pendulum = Estimation::ExtendedKalman<+[] {
+using Pendulum = Estimation::ExtendedKalman<[] {
 	return Estimation::ExtendedKalmanBuilder<float>()
 		.Model<PendulumModel>()
 		.Jacobian<PendulumJacobian>()
@@ -62,7 +62,7 @@ using Pendulum = Estimation::ExtendedKalman<+[] {
 		.Measurement(0.01f);
 }>;
 
-using PendulumJoseph = Estimation::ExtendedKalman<+[] {
+using PendulumJoseph = Estimation::ExtendedKalman<[] {
 	return Estimation::ExtendedKalmanBuilder<float>()
 		.Model<PendulumModel>()
 		.Jacobian<PendulumJacobian>()

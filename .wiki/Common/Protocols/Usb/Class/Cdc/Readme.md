@@ -64,7 +64,7 @@ The bulk OUT transfer is one full-speed packet (64 bytes), and `PacketsPerTransf
 The bulk IN side ends its runs as the vendor bulk function does (see the [Vendor page](../Vendor/Readme.md#packets-and-transfers), its rule on how an IN run ends). A whole-packet run ends with a zero-length packet only when nothing is queued behind it, for a stage of any size. A write of exactly one stage (`PacketsPerTransfer` * 64 bytes) with nothing behind it ends with a zero-length packet, so a host read larger than the stage returns. Two stages written at once have no zero-length packet between them, and one after the last. A write of 64 bytes keeps its zero-length packet, which is decided when its stage starts.
 
 ```cpp
-using Usb = UsbDescriptors<+[] {
+using Usb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		.VendorId(0x1209)
 		.ProductId(0x0001)

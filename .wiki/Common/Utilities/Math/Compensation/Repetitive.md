@@ -6,7 +6,7 @@
 #include <Utilities/Math/Compensation/Repetitive/Repetitive.h>
 
 
-using Repetitive = Compensation::Repetitive<+[] {
+using Repetitive = Compensation::Repetitive<[] {
 	return Compensation::RepetitiveBuilder<float>()
 		.Period(200)
 		.QFilter(1)

@@ -103,7 +103,7 @@ void OnPacket(const Vub::Meta&, std::span<const uint8>) {}     // packets outsid
 
 // The device's stack, the one TestBootloaderVubBle.cpp runs: the bootloader's commands and handlers, sessionless Reliable,
 // CRC-16 and COBS over the BLE link
-using BootloaderStack = Vub::Stack<+[]() {
+using BootloaderStack = Vub::Stack<[]() {
     return Vub::Builder()
         .SendQueue(4)
         .Layer<Vub::Requests<BootloaderCommandsOf<DefaultOptions>, DeviceHandlersOf<MyBootloader, bootloader>>>()
@@ -598,7 +598,7 @@ using BootloaderUsbLink = Vub::CdcLink<BootloaderUsbFunction, 128>;
 BootloaderUsbLink usbLink(usbCdc);   // usbCdc: the application's CDC function, built from its USB descriptors
 
 // The stack of the Quick Start, with the CDC link in place of the BLE link (TestBootloaderVubCdc.cpp runs it).
-using BootloaderUsbStack = Vub::Stack<+[]() {
+using BootloaderUsbStack = Vub::Stack<[]() {
     return Vub::Builder()
         .SendQueue(4)
         .Layer<Vub::Requests<BootloaderCommandsOf<DefaultOptions>, DeviceHandlersOf<MyBootloader, bootloader>>>()

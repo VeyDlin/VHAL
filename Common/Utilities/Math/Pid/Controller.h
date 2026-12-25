@@ -15,7 +15,7 @@
 
 
 // A PID controller whose modules are chosen by its configuration (PID::Builder). Controller<Make> takes a function that returns the
-// builder: Controller<+[] { return PID::Builder<float>().Proportional(1.0f).Integral(2.0f).FixedRate(1000); }>. A module that is not
+// builder: Controller<[] { return PID::Builder<float>().Proportional(1.0f).Integral(2.0f).FixedRate(1000); }>. A module that is not
 // in the builder has no code, no field and no setter.
 //
 // Equations: Astrom and Hagglund, PID Controllers: Theory, Design and Tuning, 2nd ed., ISA 1995 (the set-point weighting, the

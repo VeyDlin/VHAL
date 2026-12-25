@@ -28,7 +28,7 @@ Smallest:
 ```cpp
 #include <Utilities/Math/Tuning/Extremum/HillClimb.h>
 
-using Climber = Tuning::HillClimber<+[] {
+using Climber = Tuning::HillClimber<[] {
 	return Tuning::HillClimberBuilder<float>()
 		.Start(0.9f)
 		.Step(0.05f);
@@ -42,7 +42,7 @@ Adaptive:
 ```cpp
 #include <Utilities/Math/Tuning/Extremum/HillClimb.h>
 
-using Climber = Tuning::HillClimber<+[] {
+using Climber = Tuning::HillClimber<[] {
 	return Tuning::HillClimberBuilder<float>()
 		.Start(0.9f)
 		.Step(0.05f)
@@ -59,7 +59,7 @@ Each tick, the caller reports the objective measured at the point of the previou
 ```cpp
 #include <Utilities/Math/Tuning/Extremum/HillClimb.h>
 
-using Climber = Tuning::HillClimber<+[] {
+using Climber = Tuning::HillClimber<[] {
 	return Tuning::HillClimberBuilder<float>()
 		.Start(0.9f)
 		.Step(0.05f)
@@ -88,7 +88,7 @@ float TickOfClimber(Climber& climber, float measured, bool measuredValid) {
 #include <limits>
 
 bool RefusesNonFinite() {
-	using Climber = Tuning::HillClimber<+[] {
+	using Climber = Tuning::HillClimber<[] {
 		return Tuning::HillClimberBuilder<float>()
 			.Start(0.9f)
 			.Step(0.05f);

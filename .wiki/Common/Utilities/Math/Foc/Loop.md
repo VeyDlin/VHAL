@@ -7,7 +7,7 @@ and no setter.
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Smallest = Foc::Loop<+[] {
+using Smallest = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm();
 }>;
 

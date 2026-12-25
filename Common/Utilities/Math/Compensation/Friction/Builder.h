@@ -12,7 +12,7 @@ namespace Compensation {
 // of the loop, which the compensation does not convert: the Coulomb torque in N m, the viscous coefficient in N m per turn/s, and the
 // band half-width in turns/s.
 //
-//   using Friction = Compensation::Friction<+[] {
+//   using Friction = Compensation::Friction<[] {
 //       return Compensation::FrictionBuilder<float>().Coulomb(0.01f).Viscous(0.002f).Band(0.001f);
 //   }>;
 template<std::floating_point T>

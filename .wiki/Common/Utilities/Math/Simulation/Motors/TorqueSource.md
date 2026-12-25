@@ -13,7 +13,7 @@ The block takes no parameters and has no states. It publishes its command on the
 #include <Utilities/Math/Simulation/Motors/TorqueSource.h>
 #include <Utilities/Math/Simulation/Plant.h>
 
-using Drive = Simulation::Plant<+[] {
+using Drive = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Rotor>()
 			.Inertia(0.5)

@@ -8,7 +8,7 @@ Header: `Common/Utilities/Math/Foc/Modules/Angle/OpenLoop.h`.
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().OpenLoop(20000).VoltageMode().SinePwm();
 }>;
 

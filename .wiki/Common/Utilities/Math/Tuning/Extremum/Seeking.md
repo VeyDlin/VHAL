@@ -55,7 +55,7 @@ For `w_d = 2 pi Demodulation` large against `k a G H / 2`, the slow root of the 
 ```cpp
 #include <Utilities/Math/Tuning/Extremum/Seeking.h>
 
-using Seeker = Tuning::ExtremumSeeker<+[] {
+using Seeker = Tuning::ExtremumSeeker<[] {
 	return Tuning::ExtremumSeekerBuilder<float>()
 		.Dither(0.1f, 2.0f)
 		.Gain(0.5f)

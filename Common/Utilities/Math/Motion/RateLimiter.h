@@ -11,7 +11,7 @@ namespace Motion {
 // The configuration of a rate limiter. The number type appears here once: RateLimiterBuilder<float>() and so on. The builder accepts
 // its calls in any order; the rules of the finished configuration are checked by RateLimiter.
 //
-//   using Limit = Motion::RateLimiter<+[] {
+//   using Limit = Motion::RateLimiter<[] {
 //       return Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.001f);
 //   }>;
 template<RealType T>

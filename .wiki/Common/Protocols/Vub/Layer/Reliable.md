@@ -33,7 +33,7 @@ void OnBoardRestart() {
 void OnBoardPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<Vub::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
 		.OnOutcome<&OnBoardOutcome>()

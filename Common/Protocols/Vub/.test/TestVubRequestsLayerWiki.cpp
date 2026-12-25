@@ -76,7 +76,7 @@ struct BodyOf<Motor::MotorReport> {
 
 namespace Motor {
 
-using MotorCommands = Vub::CommandSet<+[]() {
+using MotorCommands = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Command<MotorCommand::start>()
 			.Request<MotorStart>()
@@ -134,7 +134,7 @@ uint32 MicrosecondClock() {
 }
 
 
-using DeviceLink = Vub::Stack<+[]() {
+using DeviceLink = Vub::Stack<[]() {
 	return Vub::Builder()
 		.Layer<Vub::Requests<Motor::MotorCommands, Motor::DeviceHandlers>>()
 			.Tickets(4)
@@ -165,7 +165,7 @@ void OnStopFinal(const Vub::Final<Motor::MotorStatus, Vub::NoBody>&) {
 }
 
 
-using RequesterLink = Vub::Stack<+[]() {
+using RequesterLink = Vub::Stack<[]() {
 	return Vub::Builder()
 		.Layer<Vub::Requests<Motor::MotorCommands, Vub::Handlers<>>>().Open(2)
 		.Layer<Vub::ReliableOf<40, 4>>()
@@ -228,7 +228,7 @@ struct BodyOf<ImageInfo> {
 }
 
 
-using BootCommands = Vub::CommandSet<+[]() {
+using BootCommands = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Command<BootCommand::write>()
 			.Request<ImageInfo>()

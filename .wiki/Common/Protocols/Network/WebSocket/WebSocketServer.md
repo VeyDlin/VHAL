@@ -221,7 +221,7 @@ void Setup() {
 }
 
 
-using Routes = HttpRouteSet<+[]() {
+using Routes = HttpRouteSet<[]() {
 	return KeepWebSocketHandshakeHeaders(HttpRouteBuilder()
 		.Get("/status", &Status)
 		.Get("/ws", &WebSocketUpgrade<sessions>));

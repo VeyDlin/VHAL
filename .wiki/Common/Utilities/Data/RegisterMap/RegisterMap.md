@@ -38,7 +38,7 @@ uint8 ReadState() {
 	return 7;
 }
 
-using Motor = RegisterMap<+[] {
+using Motor = RegisterMap<[] {
 	return RegisterMapBuilder()
 		.Entry<Value::setpoint>(Variable(&setpoint, &CheckSetpoint)).Modbus(RegisterTable::Holding, 0x0010)
 		.Entry<Value::temperature>(Computed(&ReadTemperature)).Modbus(RegisterTable::Input, 0x0011)
@@ -56,14 +56,14 @@ write the value and never read it. A source with no set function cannot take it,
 ## Shared form
 
 ```cpp
-using MotorDescription = RegisterMapDescription<+[] {
+using MotorDescription = RegisterMapDescription<[] {
 	return RegisterMapBuilder()
 		.Entry<Value::setpoint, uint16>().Modbus(RegisterTable::Holding, 0x0010)
 		.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011)
 		.Entry<Value::state, uint8>().ReadOnly();
 }>;
 
-using MotorMap = RegisterMapBinding<MotorDescription, +[] {
+using MotorMap = RegisterMapBinding<MotorDescription, [] {
 	return BindingBuilder()
 		.Source<Value::setpoint>(Variable(&setpoint, &CheckSetpoint))
 		.Source<Value::temperature>(Computed(&ReadTemperature))
@@ -84,7 +84,7 @@ take the addresses above it, one each, so a value that runs past 0xFFFF is a com
 and a step can sit beside `.Modbus(...)` on the same entry:
 
 ```cpp
-using Sensor = RegisterMapDescription<+[] {
+using Sensor = RegisterMapDescription<[] {
 	return RegisterMapBuilder()
 		.Entry<Value::setpoint, uint16>().I2c(0x0010)
 		.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011).I2c(0x0012)
@@ -126,7 +126,7 @@ Result<uint16> ReadSensor() {
 	return value;
 }
 
-using Sensor = RegisterMap<+[] {
+using Sensor = RegisterMap<[] {
 	return RegisterMapBuilder()
 		.Entry<Value::sensor>(Fallible(&ReadSensor)).Modbus(RegisterTable::Input, 0x0030);
 }>;

@@ -22,7 +22,7 @@
 // A description of an AT command set, built at compile time from a builder chain. One description gives the server and the client
 // their tables, so the names, the forms, the argument types and the reply types are checked once, here.
 //
-//   using Sensor = AtCommandSet<+[] {
+//   using Sensor = AtCommandSet<[] {
 //       return AtCommandSetBuilder()
 //           .Defaults(AtDefaults().TimeoutMs(2000))
 //           .Modules(AtDataMode)

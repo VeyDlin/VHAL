@@ -23,7 +23,7 @@
 //       temperature = 0x0011
 //   };
 //
-//   using MotorDescription = RegisterMapDescription<+[] {
+//   using MotorDescription = RegisterMapDescription<[] {
 //       return RegisterMapBuilder()
 //           .Entry<Value::setpoint, uint16>().Modbus(RegisterTable::Holding, 0x0010)
 //           .Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011);

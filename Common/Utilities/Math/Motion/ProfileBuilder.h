@@ -11,7 +11,7 @@ namespace Motion {
 // online trajectory, which takes a new target at any tick and needs Jerk as well. Profile.h names the class that a configuration
 // selects.
 //
-//   using Move = Motion::Profile<+[] {
+//   using Move = Motion::Profile<[] {
 //       return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 //   }>;
 template<RealType T>

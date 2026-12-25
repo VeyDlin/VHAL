@@ -7,7 +7,7 @@ from it with the pole pairs, as [AbsoluteSensor](AbsoluteSensor.md) does. Header
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Servo = Foc::Loop<+[] {
+using Servo = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().ResolverAngle(4, 4096).VoltageMode().SinePwm();
 }>;
 

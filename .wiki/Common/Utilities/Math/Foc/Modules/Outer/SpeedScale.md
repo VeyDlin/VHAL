@@ -10,11 +10,11 @@ Header: `Common/Utilities/Math/Foc/Modules/Outer/SpeedLoop.h` and `SpeedScale.h`
 #include <Utilities/Result/ResultStatus.h>
 
 // The rate of the controller is the loop's tick rate divided by the period (4 ticks): 16384 / 4.
-using SpeedPid = Pid::Controller<+[] {
+using SpeedPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.1f).Integral(2.0f).OutputLimits(-0.5f, 0.5f).IntegratorLimits(-0.5f, 0.5f).FixedRate(4096);
 }>;
 
-using Servo = Foc::Loop<+[] {
+using Servo = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm().template SpeedScale<SpeedPid>(4);
 }>;
 

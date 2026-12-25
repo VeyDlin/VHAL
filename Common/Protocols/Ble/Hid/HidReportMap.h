@@ -95,7 +95,7 @@ struct HidReportChain {
 template<bool WithKeyboard, bool WithMouse, bool WithConsumerControl>
 class HidReportMap {
 public:
-	using Descriptor = UsbHidReportDescriptor<+[] { return HidReportChain<WithKeyboard, WithMouse, WithConsumerControl>::Build(); }>;
+	using Descriptor = UsbHidReportDescriptor<[] { return HidReportChain<WithKeyboard, WithMouse, WithConsumerControl>::Build(); }>;
 };
 
 

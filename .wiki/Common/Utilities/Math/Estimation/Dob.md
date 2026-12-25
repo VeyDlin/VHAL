@@ -10,7 +10,7 @@ First-order Q filter, with its time constant in seconds.
 ```cpp
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
 
-using LoadObserver = Estimation::Dob<+[] {
+using LoadObserver = Estimation::Dob<[] {
 	return Estimation::DobBuilder<float>()
 		.Nominal(10.0f, 100.0f)
 		.QFilter(0.001f)
@@ -31,7 +31,7 @@ The second-order Q filter: the same time constant, with two first-order stages o
 ```cpp
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
 
-using LoadObserverSecond = Estimation::Dob<+[] {
+using LoadObserverSecond = Estimation::Dob<[] {
 	return Estimation::DobBuilder<float>()
 		.Nominal(10.0f, 100.0f)
 		.QFilter(0.001f, 2)
@@ -66,7 +66,7 @@ The second-order stage exists only when the order is 2. Without it the observer 
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using LoadObserver = Estimation::Dob<+[] {
+using LoadObserver = Estimation::Dob<[] {
 	return Estimation::DobBuilder<float>()
 		.Nominal(10.0f, 100.0f)
 		.QFilter(0.001f)

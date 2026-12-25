@@ -6,7 +6,7 @@ Phase current sensing with two shunts. Header: `Common/Utilities/Math/Foc/Module
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm().CurrentSense();
 }>;
 

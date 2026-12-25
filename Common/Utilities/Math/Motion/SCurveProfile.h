@@ -13,7 +13,7 @@ namespace Motion {
 // limit, so the jerk is bounded at every tick; the reduced cases (no cruise, no hold, or neither) follow PlanSCurve in ProfileMath.h.
 // The configuration is a captureless lambda that returns a ProfileBuilder with Velocity, Acceleration and Jerk, and no Retarget.
 //
-//   using Move = Motion::SCurveProfile<+[] {
+//   using Move = Motion::SCurveProfile<[] {
 //       return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 //   }>;
 //

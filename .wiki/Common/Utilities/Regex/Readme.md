@@ -20,13 +20,14 @@ A URL check that keeps the host, and a status line check that needs no captures.
 
 
 // An absolute http or https URL. Group 1 is the scheme, group 2 the host and group 3 the optional port.
-inline constexpr RegexBuilder (*UrlPattern)() = +[] {
+inline constexpr RegexBuilder UrlPattern() {
 	return RegexBuilder(R"(^(https?)://([a-z0-9.-]+)(?::([0-9]{1,5}))?(/[^ ]*)?$)")
 		.IgnoreCase()
 		.StackLimit(3072);
-};
+}
 
-using Url = Regex<UrlPattern>;
+
+using Url = Regex<&UrlPattern>;
 
 
 ResultStatus Open(std::string_view text) {
@@ -46,7 +47,7 @@ ResultStatus Open(std::string_view text) {
 
 
 // Matches runs the plain loop only, so the captures loop is not linked.
-using StatusLine = Regex<+[] {
+using StatusLine = Regex<[] {
 	return RegexBuilder(R"(HTTP/1\.[01] [0-9]{3}( .*)?)");
 }>;
 

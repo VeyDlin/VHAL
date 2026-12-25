@@ -238,7 +238,7 @@ inline uint32 NowMs() {
 }
 
 
-using StackInterface = TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder().Clock<&NowMs>().ArpCache(8U).Statistics(); }>;
+using StackInterface = TcpIp::Interface<[]{ return TcpIp::InterfaceBuilder().Clock<&NowMs>().ArpCache(8U).Statistics(); }>;
 
 
 // Brings the address up on a link and runs one pass of the receive path. The loop of the application calls Poll() again each time around.

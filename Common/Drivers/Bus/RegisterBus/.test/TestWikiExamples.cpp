@@ -55,7 +55,7 @@ namespace I2cPage {
 
 
 namespace SpiPage {
-	using Bus = SpiRegisterBus<SpiAdapterG4, +[] {
+	using Bus = SpiRegisterBus<SpiAdapterG4, [] {
 		return SpiFramingBuilder().ReadBit(7).AddressBits(7);
 	}>;
 
@@ -73,7 +73,7 @@ namespace SpiPage {
 
 
 namespace SpiFramingPage {
-	using SixBits = SpiRegisterBus<SpiAdapterG4, +[] {
+	using SixBits = SpiRegisterBus<SpiAdapterG4, [] {
 		return SpiFramingBuilder().ReadBit(7).AddressBits(6);
 	}>;
 

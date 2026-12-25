@@ -46,7 +46,7 @@
 //
 // Usage: the builder is the configuration, and the class is selected by the builder (Make returns the builder).
 //
-//   using Planar = Robotics::Arm<+[] {
+//   using Planar = Robotics::Arm<[] {
 //       return Robotics::ArmBuilder<float>().Modified().Revolute(0.0f, 0.0f, 0.0f, 0.0f).Revolute(1.0f, 0.0f, 0.0f, 0.0f);
 //   }>;
 

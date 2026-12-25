@@ -25,7 +25,7 @@ public:
 
 private:
 	// The modules of the loop are fixed here; the coefficients, the limits and the stabilization band are set at run time.
-	using PidController = Pid::Controller<+[] {
+	using PidController = Pid::Controller<[] {
 		return Pid::Builder<Type>()
 			.Proportional(1.0f)
 			.Integral(0.1f)

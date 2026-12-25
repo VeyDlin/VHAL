@@ -12,7 +12,7 @@ ResultStatus Login(CommandCall<AppContext> call, String<16> user, Secret<16> pas
 	return ResultStatus::ok;
 }
 
-using AppCommands = CommandSet<+[] {
+using AppCommands = CommandSet<[] {
 	return CommandSetBuilder()
 		.Command("login", "log in", &Login, Argument<String<16>>("user"), Argument<Secret<16>>("password"));
 }>;

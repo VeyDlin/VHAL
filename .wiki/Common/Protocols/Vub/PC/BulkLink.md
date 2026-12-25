@@ -105,7 +105,7 @@ inline uint32 BulkClockUs() {
 	return 0;
 }
 
-using BulkStack = Vub::Stack<+[] {
+using BulkStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::PC::BulkLink>()

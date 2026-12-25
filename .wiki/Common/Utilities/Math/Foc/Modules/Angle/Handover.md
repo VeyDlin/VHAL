@@ -10,11 +10,11 @@ in the role `angleJoin`, after the angle sources and before the sensing, and it 
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Current = Pid::Controller<+[] {
+using Current = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.5f).FixedRate(20000);
 }>;
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>()
 		.OpenLoop(20000)
 		.AbsoluteSensor(4)

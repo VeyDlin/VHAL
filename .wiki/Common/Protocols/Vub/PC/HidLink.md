@@ -83,7 +83,7 @@ inline uint32 ReportClockUs() {
 }
 
 // A packet link: there is no framing, and a 64-byte report carries 63 bytes of packet.
-using ReportStack = Vub::Stack<+[] {
+using ReportStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::PC::HidLink<64>>()
 		.MaxPayload(60)

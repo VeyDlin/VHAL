@@ -19,7 +19,7 @@ The configuration is a captureless lambda that returns a builder. The number typ
 #include <Utilities/Math/Robotics/Mobile/DifferentialDrive.h>
 
 
-using Odometry = Robotics::DifferentialDrive<+[] {
+using Odometry = Robotics::DifferentialDrive<[] {
 	return Robotics::DifferentialDriveBuilder<float>()
 		.WheelRadius(0.05f)
 		.Track(0.30f)

@@ -8,7 +8,7 @@ module method is on it. The header that declares the builder and the module list
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Servo = Foc::Loop<+[] {
+using Servo = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
 }>;
 

@@ -56,7 +56,7 @@ The views point into the text that `Find` was given, so the text must outlive th
 
 
 // A date as YYYY-MM-DD.
-using Date = Regex<+[] {
+using Date = Regex<[] {
 	return RegexBuilder(R"([0-9]{4}-[0-9]{2}-[0-9]{2})");
 }>;
 
@@ -82,7 +82,7 @@ bool HasDate(std::string_view text) {
 
 
 // A name, an equals sign and a number. Group 1 is the name and group 2 the number.
-using Assignment = Regex<+[] {
+using Assignment = Regex<[] {
 	return RegexBuilder(R"(([a-z_]+)=([0-9]+))");
 }>;
 
@@ -115,7 +115,7 @@ uint32 FirstValue(std::string_view text) {
 
 
 // A word, then an optional colon and a number. Group 2 is the number.
-using Labelled = Regex<+[] {
+using Labelled = Regex<[] {
 	return RegexBuilder(R"([a-z]+(:([0-9]+))?)");
 }>;
 
@@ -144,7 +144,7 @@ bool HasNumber(std::string_view text) {
 
 
 // A word of letters, at least one.
-using Word = Regex<+[] {
+using Word = Regex<[] {
 	return RegexBuilder(R"([A-Za-z]+)");
 }>;
 
@@ -177,7 +177,7 @@ Result<std::size_t> CountWords(std::string_view text) {
 #include <Utilities/Regex/Regex.h>
 
 
-using Token = Regex<+[] {
+using Token = Regex<[] {
 	return RegexBuilder("[a-z][a-z0-9_]{0,15}").IgnoreCase().StackLimit(1024);
 }>;
 

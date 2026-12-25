@@ -16,7 +16,7 @@ namespace Tuning {
 // that give the final value. The record starts at the instant of the step, so its first sample is the baseline. Filter declares that
 // the samples pass a filter; the two-point method reads the filter's lag as dead time, so such a configuration is refused.
 //
-//   using Identifier = Tuning::StepTwoPoint<+[] {
+//   using Identifier = Tuning::StepTwoPoint<[] {
 //       return Tuning::StepTwoPointBuilder<float>().Step(1.0f).FixedRate(10.0f).Samples(150).Tail(10);
 //   }>;
 template<std::floating_point T>

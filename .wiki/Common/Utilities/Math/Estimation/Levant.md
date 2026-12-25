@@ -11,7 +11,7 @@ First order, with the bound on the second derivative of the signal and the rate.
 ```cpp
 #include <Utilities/Math/Estimation/Differentiator/Levant.h>
 
-using SlopeDiff = Estimation::Levant<+[] {
+using SlopeDiff = Estimation::Levant<[] {
 	return Estimation::LevantBuilder<float>()
 		.Order1(100.0f)
 		.FixedRate(10000);
@@ -35,7 +35,7 @@ Second order, with the bound on the third derivative of the signal and the rate.
 ```cpp
 #include <Utilities/Math/Estimation/Differentiator/Levant.h>
 
-using SlopeDiffSecond = Estimation::Levant<+[] {
+using SlopeDiffSecond = Estimation::Levant<[] {
 	return Estimation::LevantBuilder<float>()
 		.Order2(100.0f)
 		.FixedRate(10000);
@@ -121,7 +121,7 @@ condition.
 ```cpp
 #include <Utilities/Math/Estimation/Differentiator/Levant.h>
 
-using SlopeDiff = Estimation::Levant<+[] {
+using SlopeDiff = Estimation::Levant<[] {
 	return Estimation::LevantBuilder<float>()
 		.Order1(100.0f)
 		.FixedRate(10000);
@@ -149,7 +149,7 @@ The second order has the same members, and two more:
 ```cpp
 #include <Utilities/Math/Estimation/Differentiator/Levant.h>
 
-using SlopeDiffSecond = Estimation::Levant<+[] {
+using SlopeDiffSecond = Estimation::Levant<[] {
 	return Estimation::LevantBuilder<float>()
 		.Order2(100.0f)
 		.FixedRate(10000);

@@ -46,7 +46,7 @@ constexpr std::array<T, Count> GridPoles() {
 // gives the time constants and the dead times of the search. Filter is the cut-off of the noise filter in front of the record, in hertz,
 // and it needs the sample rate, given by FixedRate. The filter has the time constant 1 / cut-off, as Filter/LowPassFilter.h takes it.
 //
-//   using Fit = Tuning::StepFitter<+[] {
+//   using Fit = Tuning::StepFitter<[] {
 //       return Tuning::StepFitterBuilder<float>().FixedRate(1000).Filter(20.0f).Samples(200).Grid(16, 16);
 //   }>;
 template<std::floating_point T>

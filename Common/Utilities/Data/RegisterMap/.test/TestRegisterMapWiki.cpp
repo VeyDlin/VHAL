@@ -31,7 +31,7 @@ uint8 ReadState() {
 	return 7;
 }
 
-using Motor = RegisterMap<+[] {
+using Motor = RegisterMap<[] {
 	return RegisterMapBuilder()
 		.Entry<Value::setpoint>(Variable(&setpoint, &CheckSetpoint)).Modbus(RegisterTable::Holding, 0x0010)
 		.Entry<Value::temperature>(Computed(&ReadTemperature)).Modbus(RegisterTable::Input, 0x0011)
@@ -65,14 +65,14 @@ uint8 ReadState() {
 	return 7;
 }
 
-using MotorDescription = RegisterMapDescription<+[] {
+using MotorDescription = RegisterMapDescription<[] {
 	return RegisterMapBuilder()
 		.Entry<Value::setpoint, uint16>().Modbus(RegisterTable::Holding, 0x0010)
 		.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011)
 		.Entry<Value::state, uint8>().ReadOnly();
 }>;
 
-using MotorMap = RegisterMapBinding<MotorDescription, +[] {
+using MotorMap = RegisterMapBinding<MotorDescription, [] {
 	return BindingBuilder()
 		.Source<Value::setpoint>(Variable(&setpoint, &CheckSetpoint))
 		.Source<Value::temperature>(Computed(&ReadTemperature))

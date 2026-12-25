@@ -6,7 +6,7 @@ Header: `Common/Utilities/Math/Foc/Modules/Angle/AbsoluteSensor.h`.
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Servo = Foc::Loop<+[] {
+using Servo = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
 }>;
 

@@ -11,7 +11,7 @@
 // A plant is a chain of blocks. The chain is written with a builder, given to Plant as a captureless lambda, so the type of the
 // chain lists every block in it. A block that is not in the chain has no code, no state and no signal in the image.
 //
-//   using Smallest = Simulation::Plant<+[] {
+//   using Smallest = Simulation::Plant<[] {
 //       return Simulation::PlantBuilder<double>()
 //           .Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ ... })
 //           .Add<Simulation::Rotor>()

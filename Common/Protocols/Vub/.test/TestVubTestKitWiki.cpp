@@ -27,7 +27,7 @@ void OnPacket(const Vub::Meta&, std::span<const uint8> payload) {
 }
 
 
-using Chain = Vub::Stack<+[] {
+using Chain = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::PacketEnd<64, 512>>()
 		.MaxPayload(32)
@@ -119,7 +119,7 @@ uint32 Now() {
 
 
 // A peer that reboots: the far stack is destroyed and built again, and the near stack keeps working.
-using Near = Vub::Stack<+[] {
+using Near = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::PacketEnd<64, 512, true>>()
 		.MaxPayload(32)

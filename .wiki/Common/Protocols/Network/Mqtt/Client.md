@@ -49,7 +49,7 @@ The client is a template over a constant expression that returns the builder. Th
 #include <Utilities/DataTypes.h>
 
 
-using Client = Mqtt::Client<+[] {
+using Client = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.MaxPacketSize(256U)
@@ -216,7 +216,7 @@ A quality above the one the builder built returns `notSupported`, with nothing s
 #include <span>
 
 
-using Client = Mqtt::Client<+[] {
+using Client = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.Subscriptions(2U, 32U)
@@ -294,7 +294,7 @@ A close clears the inbound table, unless the store keeps the session and the con
 #include <span>
 
 
-using Client = Mqtt::Client<+[] {
+using Client = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
@@ -538,7 +538,7 @@ using PersistentStore = Mqtt::EbdbSessionStore<4U, 64U, 4U>;
 
 
 // A client with QoS 2 whose session survives a reboot.
-using PersistentClient = Mqtt::Client<+[] {
+using PersistentClient = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
@@ -612,7 +612,7 @@ ResultStatus RunPersistentSession(IFileSystem& fileSystem, std::span<uint8> aren
 
 // A client whose session survives a close with Clean Session 0: four outbound entries with a topic of up to 32 bytes and a payload of up to 64
 // bytes each, and four inbound QoS 2 identifiers.
-using ResumingClient = Mqtt::Client<+[] {
+using ResumingClient = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
@@ -734,7 +734,7 @@ If a resubscribe closes the connection, `Lost` comes before the `Connected` that
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using ReconnectClient = Mqtt::Client<+[] {
+using ReconnectClient = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<SocketAdapter>>()
 		.MaxPacketSize(256U)
@@ -968,7 +968,7 @@ A PUBLISH whose head does not fit the server's Maximum Packet Size returns `buff
 #include <span>
 
 
-using AliasClient = Mqtt::Client<+[] {
+using AliasClient = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
 		.Transport<Mqtt::SocketTransport<>>()
@@ -1004,7 +1004,7 @@ The example connects with a session that lasts an hour, lets the server assign t
 #include <span>
 
 
-using Client5 = Mqtt::Client<+[] {
+using Client5 = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
 		.Transport<Mqtt::SocketTransport<>>()
@@ -1072,7 +1072,7 @@ MQTT 5.0 section 4.10 describes a request and its response with two properties o
 #include <span>
 
 
-using RequestClient = Mqtt::Client<+[] {
+using RequestClient = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
 		.Transport<Mqtt::SocketTransport<>>()
@@ -1160,7 +1160,7 @@ void ApplySetpoint(uint8 value);
 
 
 // The clock of the client is System::GetMs(), named in the builder.
-using Client = Mqtt::Client<+[] {
+using Client = Mqtt::Client<[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.Subscriptions(2U, 32U)

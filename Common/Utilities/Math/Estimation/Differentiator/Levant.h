@@ -121,7 +121,7 @@ struct Curvature {
 }
 
 
-// A differentiator whose configuration is the builder returned by Make: Levant<+[] { return LevantBuilder<float>().Order1(100.0f)
+// A differentiator whose configuration is the builder returned by Make: Levant<[] { return LevantBuilder<float>().Order1(100.0f)
 // .FixedRate(10000); }>. Update takes the signal once per tick and returns the derivative estimate.
 template<auto Make>
 requires BuilderFunction<Make>

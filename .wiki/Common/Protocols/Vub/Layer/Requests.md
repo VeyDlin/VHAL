@@ -77,7 +77,7 @@ struct BodyOf<Motor::MotorReport> {
 
 namespace Motor {
 
-using MotorCommands = Vub::CommandSet<+[]() {
+using MotorCommands = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Command<MotorCommand::start>()
 			.Request<MotorStart>()
@@ -135,7 +135,7 @@ uint32 MicrosecondClock() {
 }
 
 
-using DeviceLink = Vub::Stack<+[]() {
+using DeviceLink = Vub::Stack<[]() {
 	return Vub::Builder()
 		.Layer<Vub::Requests<Motor::MotorCommands, Motor::DeviceHandlers>>()
 			.Tickets(4)
@@ -168,7 +168,7 @@ void OnStopFinal(const Vub::Final<Motor::MotorStatus, Vub::NoBody>&) {
 }
 
 
-using RequesterLink = Vub::Stack<+[]() {
+using RequesterLink = Vub::Stack<[]() {
 	return Vub::Builder()
 		.Layer<Vub::Requests<Motor::MotorCommands, Vub::Handlers<>>>().Open(2)
 		.Layer<Vub::ReliableOf<40, 4>>()
@@ -442,7 +442,7 @@ enum class Event : uint8 {
 };
 
 
-using DeviceEvents = Vub::CommandSet<+[]() {
+using DeviceEvents = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Event<Event::fault>()
 			.Body<Motor::MotorFault>()
@@ -528,7 +528,7 @@ A layer with neither step has no ping code, no reply buffer and no slot field.
 ```cpp
 // --- snippet: Layer/Requests.md, ping ---
 // The requester: four slots, a ping of up to 16 bytes of padding, and the default deadline of 1000 ms.
-using PingLink = Vub::Stack<+[]() {
+using PingLink = Vub::Stack<[]() {
 	return Vub::Builder()
 		.SendQueue(4)
 		.Layer<Vub::Requests<PingCommands, Vub::Handlers<>>>().Open(4)
@@ -645,7 +645,7 @@ layer, as a refused served command is, and is dropped otherwise. A queued health
 ```cpp
 // --- snippet: Layer/Requests.md, health ---
 // The asking side: two slots, and a health request whose reply carries a HealthBody. The handler gets the report.
-using HealthAsker = Vub::Stack<+[]() {
+using HealthAsker = Vub::Stack<[]() {
 	return Vub::Builder()
 		.CountDrops()
 		.SendQueue(4)
@@ -675,7 +675,7 @@ inline ResultStatus AskHealth(HealthAsker& asker) {
 ```cpp
 // --- snippet: Layer/Requests.md, health answer ---
 // The answering side: Counted() keeps the counts of the reply, Reliable below is Counted(), and the stack is HighWater().
-using HealthAnswerer = Vub::Stack<+[]() {
+using HealthAnswerer = Vub::Stack<[]() {
 	return Vub::Builder()
 		.CountDrops()
 		.SendQueue(4)
@@ -704,7 +704,7 @@ awaited). The builder takes `Concurrent()`. The requester of `TestVubRequestsCon
 
 ```cpp
 // --- snippet: Layer/Requests.md, the concurrent requester ---
-using Requester = Vub::Stack<+[]() {
+using Requester = Vub::Stack<[]() {
 	return Vub::Builder()
 		.CountDrops()
 		.Layer<Vub::Requests<JobCommands, RequesterHandlers>>().Open(4).Awaitable().Counted()
@@ -918,7 +918,7 @@ struct BodyOf<ImageInfo> {
 }
 
 
-using BootCommands = Vub::CommandSet<+[]() {
+using BootCommands = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Command<BootCommand::write>()
 			.Request<ImageInfo>()

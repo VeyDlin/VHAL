@@ -15,7 +15,7 @@ Two states, one scalar measurement, predict and update. No control input.
 ```cpp
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 
-using PositionFilter = Estimation::Kalman<+[] {
+using PositionFilter = Estimation::Kalman<[] {
 	return Estimation::KalmanBuilder<float>()
 		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
 		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
@@ -39,7 +39,7 @@ With a control matrix `B` the time update takes the input: `Predict(u)`.
 ```cpp
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 
-using Large = Estimation::Kalman<+[] {
+using Large = Estimation::Kalman<[] {
 	return Estimation::KalmanBuilder<float>()
 		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
 		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
@@ -82,7 +82,7 @@ Processes with Applications to Guidance" (1968). The original was not read. With
 ```cpp
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 
-using Stable = Estimation::Kalman<+[] {
+using Stable = Estimation::Kalman<[] {
 	return Estimation::KalmanBuilder<float>()
 		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
 		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
@@ -118,7 +118,7 @@ in any order. `SteadyState` is computed from the matrices as they are when it is
 ```cpp
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 
-using Steady = Estimation::Kalman<+[] {
+using Steady = Estimation::Kalman<[] {
 	return Estimation::KalmanBuilder<float>()
 		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
 		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
@@ -147,7 +147,7 @@ and for a two-state filter the running gain after 5000 ticks matches the limit.
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using Position = Estimation::Kalman<+[] {
+using Position = Estimation::Kalman<[] {
 	return Estimation::KalmanBuilder<float>()
 		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
 		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})

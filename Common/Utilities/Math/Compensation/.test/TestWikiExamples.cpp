@@ -27,7 +27,7 @@ bool Near(double value, double expected, double tolerance) {
 namespace FrictionCoulomb {
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f);
 }>;
 
@@ -43,7 +43,7 @@ float Torque(Friction& friction, float speedTurns) {
 namespace FrictionBand {
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(0.01f)
 		.Viscous(0.002f)
@@ -57,7 +57,7 @@ using Friction = Compensation::Friction<+[] {
 namespace FrictionRetune {
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f).Viscous(0.002f);
 }>;
 
@@ -73,7 +73,7 @@ ResultStatus Retune(Friction& friction, float coulomb) {
 namespace FrictionFeedforward {
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f).Viscous(0.002f);
 }>;
 
@@ -89,7 +89,7 @@ float FeedforwardCurrent(const Friction& friction, float speedTurns, float torqu
 namespace FrictionStribeck {
 
 
-using FrictionStribeck = Compensation::Friction<+[] {
+using FrictionStribeck = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(0.01f)
 		.Stribeck(0.015f, 1.0f, 2);
@@ -107,7 +107,7 @@ float Compensate(FrictionStribeck& friction, float speedTurnsPerSecond) {
 namespace FrictionLuGreTorque {
 
 
-using FrictionLuGre = Compensation::Friction<+[] {
+using FrictionLuGre = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(1.0f)
 		.Viscous(0.4f)
@@ -128,7 +128,7 @@ float Compensate(FrictionLuGre& friction, float speedTurnsPerSecond) {
 namespace FrictionLuGreReset {
 
 
-using FrictionLuGre = Compensation::Friction<+[] {
+using FrictionLuGre = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(1.0f)
 		.Viscous(0.4f)
@@ -149,7 +149,7 @@ void ResetLuGre(FrictionLuGre& friction) {
 namespace GravityLink {
 
 
-using Gravity = Compensation::Gravity<+[] {
+using Gravity = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>().Link(0.5f, 0.1f);
 }>;
 
@@ -165,7 +165,7 @@ float Torque(const Gravity& gravity, float angleTurns) {
 namespace GravityOffsetBlock {
 
 
-using GravityOffset = Compensation::Gravity<+[] {
+using GravityOffset = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>()
 		.Link(0.5f, 0.1f)
 		.Offset(0.2f);
@@ -178,7 +178,7 @@ using GravityOffset = Compensation::Gravity<+[] {
 namespace GravityCommand {
 
 
-using GravityOffset = Compensation::Gravity<+[] {
+using GravityOffset = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>()
 		.Link(0.5f, 0.1f)
 		.Offset(0.2f);
@@ -198,7 +198,7 @@ float Command(const GravityOffset& gravity, float angleTurns, float pidOutput) {
 namespace GravitySetOffset {
 
 
-using GravityOffset = Compensation::Gravity<+[] {
+using GravityOffset = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>()
 		.Link(0.5f, 0.1f)
 		.Offset(0.2f);
@@ -216,7 +216,7 @@ ResultStatus SetCounterweight(GravityOffset& gravity, float torque) {
 namespace CoggingTable {
 
 
-using Cogging = Compensation::Cogging<+[] {
+using Cogging = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<float>().Points(12).Table();
 }>;
 
@@ -232,7 +232,7 @@ float Torque(const Cogging& cogging, float angleTurns) {
 namespace CoggingLearnBlock {
 
 
-using CoggingLearn = Compensation::Cogging<+[] {
+using CoggingLearn = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<float>()
 		.Points(64)
 		.Table()
@@ -246,7 +246,7 @@ using CoggingLearn = Compensation::Cogging<+[] {
 namespace CoggingIqBlock {
 
 
-using CoggingIq = Compensation::Cogging<+[] {
+using CoggingIq = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<IQ<20>>()
 		.Points(64)
 		.Table()
@@ -265,7 +265,7 @@ IQ<20> Torque(const CoggingIq& cogging, IQ<20> angleTurns) {
 namespace CoggingLearnRun {
 
 
-using CoggingLearn = Compensation::Cogging<+[] {
+using CoggingLearn = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<float>()
 		.Points(64)
 		.Table()
@@ -295,7 +295,7 @@ float Command(const CoggingLearn& cogging, float angleTurns, float pidOutput) {
 namespace RepetitivePage {
 
 
-using Repetitive = Compensation::Repetitive<+[] {
+using Repetitive = Compensation::Repetitive<[] {
 	return Compensation::RepetitiveBuilder<float>()
 		.Period(200)
 		.QFilter(1)

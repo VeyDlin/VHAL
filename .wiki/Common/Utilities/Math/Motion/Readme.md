@@ -17,7 +17,7 @@ The configuration is a captureless lambda that returns a builder. The number typ
 #include <Utilities/Math/Motion/RateLimiter.h>
 
 
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
 }>;
 

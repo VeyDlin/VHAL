@@ -24,7 +24,7 @@ A chain whose sections fit is computed by the compiler; the object holds only th
 ```cpp
 #include <Utilities/Math/Filter/BiquadCascade.h>
 
-using ButterworthFixed = FixedBiquadCascade<+[] {
+using ButterworthFixed = FixedBiquadCascade<[] {
 	return CascadeDesign<float>()
 		.Add(BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(0.5411961))
 		.Add(BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(1.3065630));

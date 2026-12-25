@@ -131,7 +131,7 @@ uint32 BoardClock() {
 }
 
 
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.Layer<Vub::KeepAlive>()
 		.QuietTime(500000)

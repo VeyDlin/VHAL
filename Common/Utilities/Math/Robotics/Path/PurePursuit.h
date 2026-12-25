@@ -24,7 +24,7 @@
 //
 // Usage: the builder selects the lookahead form and the output, and the class is selected by the builder (Make returns the builder).
 //
-//   using Follow = Robotics::PurePursuit<+[] {
+//   using Follow = Robotics::PurePursuit<[] {
 //       return Robotics::PurePursuitBuilder<float>().AdaptiveLookahead(0.8f, 0.3f, 2.0f).Wheelbase(2.5f);
 //   }>;
 

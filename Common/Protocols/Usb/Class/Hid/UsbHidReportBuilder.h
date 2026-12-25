@@ -16,7 +16,7 @@
 // no data. The logical and physical
 // ranges are signed.
 //
-//   using KeyboardReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::BootKeyboard(); }>;
+//   using KeyboardReport = UsbHidReportDescriptor<[] { return UsbHidReportBuilder::BootKeyboard(); }>;
 //
 // KeyboardReport::Info is what the HID class builder and the HID function take. Rules that are violated are compile errors with
 // their message: unbalanced collections, report ID 0, reports with and without IDs in one descriptor, a report whose bits are not
@@ -497,7 +497,7 @@ inline constexpr UsbHidReportBuilt usbHidReportParts = Make().Build();
 // The static storage of one report descriptor, built from a chain. Bytes is the descriptor, and Info is what the HID class
 // builder and the HID function take. Usage:
 //
-//   using KeyboardReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::BootKeyboard(); }>;
+//   using KeyboardReport = UsbHidReportDescriptor<[] { return UsbHidReportBuilder::BootKeyboard(); }>;
 template<auto Make>
 requires BuilderFunctionOf<Make, UsbHidReportBuilder>
 class UsbHidReportDescriptor {

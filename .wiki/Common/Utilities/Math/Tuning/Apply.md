@@ -14,7 +14,7 @@ A PID rule's gains are applied to a controller with the proportional, the integr
 #include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 
-using Tuned = Pid::Controller<+[] {
+using Tuned = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)
@@ -33,7 +33,7 @@ A PI rule's gains are applied to a PI controller, which has no derivative module
 #include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 
-using Pi = Pid::Controller<+[] {
+using Pi = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.0f)

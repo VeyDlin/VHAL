@@ -50,14 +50,14 @@ the term within the range; a larger change saturates it. A constant whose gain d
 rate the gain is checked when the rate or the gain is set. `DerivativeOnMeasurement()` differentiates the feedback with the sign reversed.
 
 ```cpp
-using Filtered = Pid::Controller<+[] {
+using Filtered = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Derivative(0.5f)
 		.DerivativeFilter(50.0f)
 		.FixedRate(1000);
 }>;
 
-using OnMeasurement = Pid::Controller<+[] {
+using OnMeasurement = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Derivative(0.5f)
 		.DerivativeOnMeasurement()
@@ -80,7 +80,7 @@ void ExampleDerivatives() {
 `SetpointWeights(b, c)`: the proportional term is `Kp (b r - y)`, and the derivative source is `c r - y`. A weight of 1 is the plain error.
 
 ```cpp
-using Weighted = Pid::Controller<+[] {
+using Weighted = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(2.0f)
 		.SetpointWeights(0.5f, 1.0f)
@@ -100,7 +100,7 @@ void ExampleSetpointWeights() {
 reaches the limit.
 
 ```cpp
-using Integrating = Pid::Controller<+[] {
+using Integrating = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Integral(1.0f)
 		.IntegratorLimits(-0.2f, 0.2f)
@@ -115,7 +115,7 @@ using Integrating = Pid::Controller<+[] {
 reference, for a plant with a reversed gain.
 
 ```cpp
-using Limited = Pid::Controller<+[] {
+using Limited = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(10.0f)
 		.OutputLimits(-1.0f, 1.0f)
@@ -124,7 +124,7 @@ using Limited = Pid::Controller<+[] {
 		.FixedRate(1000);
 }>;
 
-using Ramped = Pid::Controller<+[] {
+using Ramped = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.OutputLimits(-10.0f, 10.0f)
@@ -155,7 +155,7 @@ the same bound at the current rate: it returns `invalidParameter` and keeps the 
 value does not fit the number type. `SetSamplingFrequency` refuses (`invalidParameter`) a rate at which `kb Ts` would reach 2.
 
 ```cpp
-using Conditional = Pid::Controller<+[] {
+using Conditional = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Integral(1000.0f)
 		.OutputLimits(-1.0f, 1.0f)
@@ -163,7 +163,7 @@ using Conditional = Pid::Controller<+[] {
 		.FixedRate(1000);
 }>;
 
-using BackCalculated = Pid::Controller<+[] {
+using BackCalculated = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Integral(1000.0f)
 		.OutputLimits(-1.0f, 1.0f)
@@ -194,7 +194,7 @@ tracking ends. `Freezable()` holds the output and the state while frozen (`SetFr
 `GetLastError`.
 
 ```cpp
-using Tracked = Pid::Controller<+[] {
+using Tracked = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(1.0f)
@@ -224,7 +224,7 @@ when its path would cross the zone. `DeadZoneClamped(start, end)` holds a refere
 and the error is not wrapped.
 
 ```cpp
-using Angle = Pid::Controller<+[] {
+using Angle = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.CyclicInput(0.0f, 360.0f)
@@ -233,7 +233,7 @@ using Angle = Pid::Controller<+[] {
 		.FixedRate(1000);
 }>;
 
-using AngleClamped = Pid::Controller<+[] {
+using AngleClamped = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.CyclicInput(0.0f, 360.0f)
@@ -270,7 +270,7 @@ proportional, integral and derivative gains, so the schedule takes the place of 
 rate; `VariableRate()` takes it from `SetSamplingFrequency`. A rate of zero is refused (`invalidParameter`); a controller stops with `Freezable()` and `SetFrozen(true)`.
 
 ```cpp
-using Scheduled = Pid::Controller<+[] {
+using Scheduled = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.GainSchedule(Pid::Table<float, 2>{{
 			{0.0f, 1.0f, 0.0f, 0.0f},
@@ -279,7 +279,7 @@ using Scheduled = Pid::Controller<+[] {
 		.VariableRate();
 }>;
 
-using Rated = Pid::Controller<+[] {
+using Rated = Pid::Controller<[] {
 	return Pid::Builder<float>().Integral(1.0f).VariableRate();
 }>;
 
@@ -306,7 +306,7 @@ the errors of the two steps before. Started from zero history it gives the same 
 takes no integrator limits, no anti-windup, no `Tracking`, no `Feedforward`, no derivative filter and no cyclic input.
 
 ```cpp
-using Incremental = Pid::Controller<+[] {
+using Incremental = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(2.0f)
 		.Integral(3.0f)

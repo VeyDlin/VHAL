@@ -14,7 +14,7 @@ Headers:
 `UsbHidReportBuilder` writes a report descriptor at compile time with the same technique as the device descriptors (see [Descriptor](../../Descriptor/Readme.md)). The chain is written in a captureless lambda. `UsbHidReportDescriptor` gives the bytes and the report table of the built chain:
 
 ```cpp
-using KeyboardReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::BootKeyboard(); }>;
+using KeyboardReport = UsbHidReportDescriptor<[] { return UsbHidReportBuilder::BootKeyboard(); }>;
 
 // KeyboardReport::Bytes is the descriptor (64 bytes). KeyboardReport::Info is what the class builder and the function take.
 ```
@@ -63,7 +63,7 @@ Rules. A violated rule is a compile error with its message:
 Without `BootKeyboard()` or `BootMouse()` the interface has subclass 0 and protocol 0. The IN endpoint comes first in the layout, then the OUT endpoint.
 
 ```cpp
-using AppUsb = UsbDescriptors<+[] {
+using AppUsb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		// ... identities ...
 		.Configuration(UsbConfigurationBuilder()

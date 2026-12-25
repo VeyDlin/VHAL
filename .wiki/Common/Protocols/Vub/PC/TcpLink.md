@@ -65,7 +65,7 @@ inline uint32 NetClockUs() {
 	return 0;
 }
 
-using NetStack = Vub::Stack<+[] {
+using NetStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::PC::TcpLink>()

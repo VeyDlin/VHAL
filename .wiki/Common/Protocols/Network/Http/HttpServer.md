@@ -42,7 +42,7 @@ void ShowDevice(HttpExchange& exchange) {
     }
 }
 
-using Routes = HttpRouteSet<+[]() {
+using Routes = HttpRouteSet<[]() {
     return HttpRouteBuilder()
         .Get("/devices/{id}", &ShowDevice)
         .Keep("Content-Type");

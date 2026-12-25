@@ -13,11 +13,11 @@
 namespace {
 
 
-using Smallest = Control::SmithPredictor<Pid::Controller<+[] {
+using Smallest = Control::SmithPredictor<Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
-}>, +[] {
+}>, [] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.FirstOrder(1.0f, 2.0f)
@@ -25,12 +25,12 @@ using Smallest = Control::SmithPredictor<Pid::Controller<+[] {
 }>;
 
 
-using Largest = Control::SmithPredictor<Pid::Controller<+[] {
+using Largest = Control::SmithPredictor<Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.5f)
 		.FixedRate(10);
-}>, +[] {
+}>, [] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.FirstOrder(1.0f, 2.0f)

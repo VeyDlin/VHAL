@@ -49,7 +49,7 @@ The broker is a template over a constant expression that returns the builder. Th
 #include <Utilities/DataTypes.h>
 
 
-using Broker = Mqtt::Broker<+[] {
+using Broker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -193,7 +193,7 @@ A filter that is identical to one of the client's own entries replaces that entr
 
 // Four clients, each with at most two entries in a pool of eight, and a store of four sessions of up to four filters. Four times two is not above
 // eight, so GuaranteeRestore() holds, and the build checks it. A client that asks for a third filter gets 0x80 for it.
-using CappedBroker = Mqtt::Broker<+[] {
+using CappedBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -259,7 +259,7 @@ The QoS 1 and QoS 2 modules are built by `.QualityOfService(highest, inFlightPer
 #include <span>
 
 
-using QualityBroker = Mqtt::Broker<+[] {
+using QualityBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -287,7 +287,7 @@ With `ExactlyOnce` the same builder takes the QoS 2 module, and a command sent a
 #include <span>
 
 
-using CommandBroker = Mqtt::Broker<+[] {
+using CommandBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -316,7 +316,7 @@ A retained message (MQTT 3.1.1 section 3.3.1.3) is the last message that a clien
 
 
 // The RAM store of 16 retained messages, each with a topic of up to 64 bytes and a payload of up to 256 bytes.
-using RetainedBroker = Mqtt::Broker<+[] {
+using RetainedBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -430,7 +430,7 @@ using PersistentRetainedStore = Mqtt::EbdbRetainedStore<16U, 15U, 256U>;
 
 
 // A broker with QoS 2 whose retained messages survive a reboot.
-using PersistentBroker = Mqtt::Broker<+[] {
+using PersistentBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -498,7 +498,7 @@ void ApplyOffline(std::string_view clientIdentifier);
 
 
 // The broker with wills: each slot keeps a topic of up to 64 bytes and a payload of up to 128 bytes, which are the defaults of Will().
-using WillBroker = Mqtt::Broker<+[] {
+using WillBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -604,7 +604,7 @@ A broker with the two shipped wrappers is built as follows. The clock is the sam
 inline constexpr std::array<Mqtt::Credential, 2U> users{ { { "device", "token-1", "" }, { "gateway", "token-2", "" } } };
 
 
-using Broker = Mqtt::Broker<+[] {
+using Broker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -688,7 +688,7 @@ A refused restore frees the pool entries that it made, and the store is only rea
 
 // Four sessions, each with up to eight subscriptions of 32 bytes, and a store that keeps the last-seen times. A session that is offline for ten
 // minutes is discarded, and when the store is full, the expired sessions go first.
-using ExpiringBroker = Mqtt::Broker<+[] {
+using ExpiringBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -737,7 +737,7 @@ using PersistentBrokerStore = Mqtt::EbdbBrokerSessionStore<4U, 8U, 32U, 4U, 23U,
 
 
 // A broker with a window of four messages in flight per client, whose sessions expire after ten minutes offline and survive a reboot.
-using PersistentBroker = Mqtt::Broker<+[] {
+using PersistentBroker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -842,7 +842,7 @@ Until part B, a QoS 1 or QoS 2 message in flight was forgotten when its connecti
 
 
 // Four sessions, each with up to eight subscriptions of 32 bytes and two held QoS 2 identifiers.
-using Broker = Mqtt::Broker<+[] {
+using Broker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()
@@ -993,7 +993,7 @@ The example serves clients over TCP on port 1883. The adapter is the port's list
 void ApplySetpoint(uint8 value);
 
 
-using Broker = Mqtt::Broker<+[] {
+using Broker = Mqtt::Broker<[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
 		.Clock<&System::GetMs>()

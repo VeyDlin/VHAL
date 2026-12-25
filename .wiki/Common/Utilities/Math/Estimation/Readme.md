@@ -21,7 +21,7 @@ The Mahony and Madgwick pages document the configurations of the owner's approve
 ```cpp
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 
-using AnglePll = Estimation::Pll<+[] {
+using AnglePll = Estimation::Pll<[] {
 	return Estimation::PllBuilder<float>()
 		.Bandwidth(50.0f, 0.707f)
 		.FixedRate(10000);

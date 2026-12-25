@@ -11,7 +11,7 @@ must be without the bias module.
 ```cpp
 #include <Utilities/Math/Estimation/Orientation/Mahony.h>
 
-using AttitudeMahony = Estimation::Mahony<+[] {
+using AttitudeMahony = Estimation::Mahony<[] {
 	return Estimation::MahonyBuilder<float>()
 		.Gains(1.0f, 0.0f);
 }>;
@@ -32,7 +32,7 @@ The gyro bias module and the magnetometer. The integral gain is the bias gain, a
 ```cpp
 #include <Utilities/Math/Estimation/Orientation/Mahony.h>
 
-using AttitudeFull = Estimation::Mahony<+[] {
+using AttitudeFull = Estimation::Mahony<[] {
 	return Estimation::MahonyBuilder<float>()
 		.Gains(1.0f, 0.3f)
 		.GyroBias()
@@ -102,7 +102,7 @@ magnetometer term for that tick.
 ```cpp
 #include <Utilities/Math/Estimation/Orientation/Mahony.h>
 
-using AttitudeFull = Estimation::Mahony<+[] {
+using AttitudeFull = Estimation::Mahony<[] {
 	return Estimation::MahonyBuilder<float>()
 		.Gains(1.0f, 0.3f)
 		.GyroBias()

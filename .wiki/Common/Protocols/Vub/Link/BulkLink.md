@@ -55,7 +55,7 @@ using VendorFunction = VendorBulkFunction<512, 256, 2>;
 void OnVendorPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using HostVendor = Vub::Stack<+[] {
+using HostVendor = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::BulkLink<VendorFunction>>()

@@ -15,7 +15,7 @@ code, no field and no setter in the image.
 ```cpp
 #include <Utilities/Math/Pid/Controller.h>
 
-using SpeedPi = Pid::Controller<+[] {
+using SpeedPi = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(0.5f)
 		.Integral(10.0f)

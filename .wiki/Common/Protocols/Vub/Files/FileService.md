@@ -20,7 +20,7 @@ enum class FileCommand : uint8 {
 };
 
 
-using FileCommands = Vub::CommandSet<+[]() {
+using FileCommands = Vub::CommandSet<[]() {
 	return Vub::Commands()
 		.Command<FileCommand::list>()
 			.Request<Vub::FilePathBody>()

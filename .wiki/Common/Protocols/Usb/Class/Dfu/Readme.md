@@ -18,7 +18,7 @@ Status: the descriptors, the run-time function, the mode state machine, the memo
 A run-time device and a mode device, both in one configuration:
 
 ```cpp
-using AppUsb = UsbDescriptors<+[] {
+using AppUsb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		.VendorId(0x1209)
 		.ProductId(0x0003)
@@ -40,7 +40,7 @@ using AppUsb = UsbDescriptors<+[] {
 The loader that the application restarts into uses the same builder with `.Mode()`, a different product ID, and the attributes it supports:
 
 ```cpp
-using LoaderUsb = UsbDescriptors<+[] {
+using LoaderUsb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		/* the same identity fields, with a different ProductId() */
 		.Configuration(UsbConfigurationBuilder()

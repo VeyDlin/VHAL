@@ -17,7 +17,7 @@
 //   bool CheckSetpoint(uint16 value);
 //   uint16 ReadChipTemperature();
 //
-//   using Table = RegisterView<+[] {
+//   using Table = RegisterView<[] {
 //       return RegisterViewBuilder()
 //           .HoldingRegisters(0x0000, Variable(&setpoint, &CheckSetpoint))
 //           .InputRegisters(0x0010, Computed(&ReadChipTemperature))

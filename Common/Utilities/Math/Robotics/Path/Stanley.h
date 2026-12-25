@@ -24,7 +24,7 @@
 //
 // Usage: the builder is the configuration, and the class is selected by the builder (Make returns the builder).
 //
-//   using Lateral = Robotics::Stanley<+[] {
+//   using Lateral = Robotics::Stanley<[] {
 //       return Robotics::StanleyBuilder<float>().Gain(1.0f);
 //   }>;
 

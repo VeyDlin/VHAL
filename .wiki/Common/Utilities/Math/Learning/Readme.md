@@ -11,7 +11,7 @@ The include of every block of the folder is its own header, for example:
 ```cpp
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 
-using Feedforward = Learning::RadialBasisNetwork<+[] {
+using Feedforward = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<float>()
 		.Centres(4, -1.0f, 1.0f);
 }>;

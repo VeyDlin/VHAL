@@ -1,6 +1,6 @@
 #pragma once
 // The TCP/IP interface: one IPv4 address on an EthernetLink, with the ARP cache, the IPv4 receive and send paths, the UDP sockets (Udp()), the
-// TCP connections (Tcp()), and the ICMP echo responder. It is built by InterfaceBuilder (InterfaceBuilder.h), as TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder()...; }>,
+// TCP connections (Tcp()), and the ICMP echo responder. It is built by InterfaceBuilder (InterfaceBuilder.h), as TcpIp::Interface<[]{ return TcpIp::InterfaceBuilder()...; }>,
 // and it is driven by Poll(). It never blocks, and it has no task of its own.
 //
 // Receive. Poll() takes every waiting frame in place: PeekFrame(), handle the bytes, ReleaseFrame(). A frame is never copied, except that

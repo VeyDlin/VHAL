@@ -97,7 +97,7 @@ struct Bias {
 }
 
 
-// A Mahony filter whose configuration is the builder returned by Make: Mahony<+[] { return MahonyBuilder<float>().Gains(1.0f, 0.0f);
+// A Mahony filter whose configuration is the builder returned by Make: Mahony<[] { return MahonyBuilder<float>().Gains(1.0f, 0.0f);
 // }>. Update takes the gyro rate in rad/s, the accelerometer, and with the magnetometer the magnetic field, once per tick, and dt in
 // seconds.
 template<auto Make>

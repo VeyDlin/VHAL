@@ -165,7 +165,7 @@ using DhcpServerType = TcpIp::DhcpServer<Stack, 4U>;
 
 
 // The USB device: one CDC-NCM function, with the endpoint addresses that the configuration builder assigns. A product uses its own IDs.
-using Usb = UsbDescriptors<+[] {
+using Usb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		.VendorId(0x1209)
 		.ProductId(0x0005)
@@ -187,7 +187,7 @@ void Hello(HttpExchange& exchange) {
 }
 
 
-using Routes = HttpRouteSet<+[]() {
+using Routes = HttpRouteSet<[]() {
 	return HttpRouteBuilder().Get("/hello", &Hello);
 }>;
 
@@ -540,7 +540,7 @@ void Hello(HttpExchange& exchange) {
 }
 
 
-using Routes = HttpRouteSet<+[]() {
+using Routes = HttpRouteSet<[]() {
 	return HttpRouteBuilder().Get("/hello", &Hello);
 }>;
 

@@ -17,7 +17,7 @@
 // (as restated there, citing Bucy and Joseph 1968, Filtering for Stochastic Processes, which was not read). The inverse of the innovation covariance S = H P- H' + R is a division for one measurement, and a Cholesky
 // factorization (Matrix/Cholesky.h) for more.
 //
-// The filter is defined by its builder: Estimation::Kalman<+[] { return KalmanBuilder<float>().Transition(F).Process(Q)
+// The filter is defined by its builder: Estimation::Kalman<[] { return KalmanBuilder<float>().Transition(F).Process(Q)
 // .Measurement(H, R); }>. The model matrices are constants of the type, so only the state, the covariance, the gain and the two noise
 // matrices are stored, the noise matrices so that they can be set at run time. A steady filter stores its state and its gain only: its
 // gain is a constant of the type, so it has no covariance and no noise.

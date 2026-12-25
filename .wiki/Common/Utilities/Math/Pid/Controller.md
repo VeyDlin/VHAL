@@ -5,7 +5,7 @@ template<auto (*Make)()>
 class Pid::Controller;
 ```
 
-`Make` is a function (usually a captureless lambda, with or without the `+` in front; for a header that several files include, see [CompileTime](../../CompileTime/Readme.md#builder-arguments)) that returns a `PID::Builder`. The controller has a member, or a setter, only
+`Make` is a function (usually a captureless lambda; for a header that several files include, see [CompileTime](../../CompileTime/Readme.md#builder-arguments)) that returns a `PID::Builder`. The controller has a member, or a setter, only
 for the modules of that builder.
 
 ## Per-step calls
@@ -22,7 +22,7 @@ for the modules of that builder.
 ```cpp
 #include <Utilities/Math/Pid/Controller.h>
 
-using Tuned = Pid::Controller<+[] {
+using Tuned = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(1.0f)
@@ -76,7 +76,7 @@ builder is not callable.
 A setter returns the controller, so the calls chain:
 
 ```cpp
-using Loop = Pid::Controller<+[] {
+using Loop = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.DerivativeFilter(50.0f)
 		.DerivativeOnMeasurement()
@@ -134,7 +134,7 @@ void ExampleLargestConfiguration() {
 The handler receives the controller:
 
 ```cpp
-using Settling = Pid::Controller<+[] {
+using Settling = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Settled(-0.1f, 0.1f, 0.0055f)

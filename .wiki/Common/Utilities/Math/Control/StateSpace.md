@@ -15,7 +15,7 @@ The smallest is a one-state open system: no feedback and no reference.
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
 
-using Smallest = Control::StateSpace<+[] {
+using Smallest = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<1, 1, float>{{0.9f}}, Matrix<1, 1, float>{{0.1f}}, Matrix<1, 1, float>{{1.0f}}, Matrix<1, 1, float>{{0.0f}})
 		.FixedRate(1000);
@@ -35,7 +35,7 @@ constexpr Matrix<2, 2, float> d4{{0.0f, 0.0f, 0.0f, 0.0f}};
 constexpr Matrix<2, 4, float> k4{{0.2f, 0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2f, 0.1f}};
 constexpr Matrix<2, 2, float> nbar4{{0.5f, 0.0f, 0.0f, 0.5f}};
 
-using Largest = Control::StateSpace<+[] {
+using Largest = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(a4, b4, c4, d4)
 		.StateFeedback(k4)
@@ -63,7 +63,7 @@ The smallest block takes the input and returns the output of the state before th
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
 
-using Smallest = Control::StateSpace<+[] {
+using Smallest = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<1, 1, float>{{0.9f}}, Matrix<1, 1, float>{{0.1f}}, Matrix<1, 1, float>{{1.0f}}, Matrix<1, 1, float>{{0.0f}})
 		.FixedRate(1000);
@@ -80,7 +80,7 @@ A block of any size takes its input as a column and returns its output as a colu
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
 
-using Plant = Control::StateSpace<+[] {
+using Plant = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<2, 2, float>{{1.0f, 1.0f, 0.0f, 1.0f}}, Matrix<2, 1, float>{{0.0f, 1.0f}}, Matrix<1, 2, float>{{1.0f, 0.0f}},
 			Matrix<1, 1, float>{{1.0f}})
@@ -98,7 +98,7 @@ With feedback, the input comes from the controller, and the estimate `xhat` is t
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
 
-using Closed = Control::StateSpace<+[] {
+using Closed = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<2, 2, float>{{0.5f, 0.1f, 0.0f, 0.8f}}, Matrix<2, 1, float>{{0.0f, 1.0f}}, Matrix<1, 2, float>{{1.0f, 0.0f}},
 			Matrix<1, 1, float>{{0.0f}})
@@ -125,7 +125,7 @@ Each public member, with its own example:
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
 
-using Loop = Control::StateSpace<+[] {
+using Loop = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<2, 2, float>{{0.5f, 0.1f, 0.0f, 0.8f}}, Matrix<2, 1, float>{{0.0f, 1.0f}}, Matrix<1, 2, float>{{1.0f, 0.0f}},
 			Matrix<1, 1, float>{{0.0f}})
@@ -156,7 +156,7 @@ scalar for a block with one input and one output.
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
 
-using Feedback = Control::StateSpace<+[] {
+using Feedback = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<2, 2, float>{{0.5f, 0.1f, 0.0f, 0.8f}}, Matrix<2, 1, float>{{0.0f, 1.0f}}, Matrix<1, 2, float>{{1.0f, 0.0f}},
 			Matrix<1, 1, float>{{0.0f}})

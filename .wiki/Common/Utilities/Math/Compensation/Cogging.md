@@ -6,7 +6,7 @@
 #include <Utilities/Math/Compensation/Cogging/Cogging.h>
 
 
-using Cogging = Compensation::Cogging<+[] {
+using Cogging = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<float>().Points(12).Table();
 }>;
 
@@ -55,7 +55,7 @@ The largest configuration has 64 points and the learning mode:
 #include <Utilities/Math/Compensation/Cogging/Cogging.h>
 
 
-using CoggingLearn = Compensation::Cogging<+[] {
+using CoggingLearn = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<float>()
 		.Points(64)
 		.Table()
@@ -72,7 +72,7 @@ An IQ table holds torques up to `2^(31 - Q)` N m: `IQ<20>` holds magnitudes up t
 #include <Utilities/Math/IQMath/IQ.h>
 
 
-using CoggingIq = Compensation::Cogging<+[] {
+using CoggingIq = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<IQ<20>>()
 		.Points(64)
 		.Table()
@@ -112,7 +112,7 @@ The table is filled by a learning run, at a constant speed, and then the compens
 #include <Utilities/Math/Compensation/Cogging/Cogging.h>
 
 
-using CoggingLearn = Compensation::Cogging<+[] {
+using CoggingLearn = Compensation::Cogging<[] {
 	return Compensation::CoggingBuilder<float>()
 		.Points(64)
 		.Table()

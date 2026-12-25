@@ -132,7 +132,7 @@ void OnSlavePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // No framing: the I2C link is a packet link, and each packet is one write or one read. The receive queue holds 4.
-using SlaveI2c = Vub::Stack<+[] {
+using SlaveI2c = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::I2cSlaveLink<FakeI2cSlavePort, 64>>()
 		.MaxPayload(48)

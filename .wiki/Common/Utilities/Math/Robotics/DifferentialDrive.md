@@ -14,7 +14,7 @@ Smallest: the midpoint integration.
 #include <Utilities/Math/Robotics/Mobile/DifferentialDrive.h>
 
 
-using Odometry = Robotics::DifferentialDrive<+[] {
+using Odometry = Robotics::DifferentialDrive<[] {
 	return Robotics::DifferentialDriveBuilder<double>()
 		.WheelRadius(0.05)
 		.Track(0.30)
@@ -33,7 +33,7 @@ Largest: the exact arc integration in place of the midpoint.
 #include <Utilities/Math/Robotics/Mobile/DifferentialDrive.h>
 
 
-using OdometryArc = Robotics::DifferentialDrive<+[] {
+using OdometryArc = Robotics::DifferentialDrive<[] {
 	return Robotics::DifferentialDriveBuilder<double>()
 		.WheelRadius(0.05)
 		.Track(0.30)
@@ -103,7 +103,7 @@ Sets the pose, in metres and turns. The pose is kept until the next `Reset`.
 #include <Utilities/Math/Robotics/Mobile/DifferentialDrive.h>
 
 
-using Odometry = Robotics::DifferentialDrive<+[] {
+using Odometry = Robotics::DifferentialDrive<[] {
 	return Robotics::DifferentialDriveBuilder<double>().WheelRadius(0.05).Track(0.30).ExactArc();
 }>;
 
@@ -123,7 +123,7 @@ and keeps the pose. The result is `ResultStatus::ok` otherwise.
 #include <Utilities/Result/ResultStatus.h>
 
 
-using Odometry = Robotics::DifferentialDrive<+[] {
+using Odometry = Robotics::DifferentialDrive<[] {
 	return Robotics::DifferentialDriveBuilder<double>().WheelRadius(0.05).Track(0.30).Midpoint();
 }>;
 
@@ -141,7 +141,7 @@ Returns the pose: `x` and `y` in metres, `theta` in turns. The heading is not wr
 #include <Utilities/Math/Robotics/Mobile/DifferentialDrive.h>
 
 
-using Odometry = Robotics::DifferentialDrive<+[] {
+using Odometry = Robotics::DifferentialDrive<[] {
 	return Robotics::DifferentialDriveBuilder<double>().WheelRadius(0.05).Track(0.30).Midpoint();
 }>;
 

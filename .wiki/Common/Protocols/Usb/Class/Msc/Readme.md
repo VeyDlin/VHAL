@@ -15,7 +15,7 @@ The medium is an `IBlockDevice` (see [Block Device](../../../../Drivers/Memory/B
 `UsbMscBuilder` writes one interface of class 0x08, subclass 0x06 (SCSI transparent) and protocol 0x50 (Bulk-Only), with a bulk IN and a bulk OUT endpoint of 64-byte packets and interval 0. The IN endpoint comes first in the layout.
 
 ```cpp
-using AppUsb = UsbDescriptors<+[] {
+using AppUsb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		// ... identities ...
 		.Configuration(UsbConfigurationBuilder()

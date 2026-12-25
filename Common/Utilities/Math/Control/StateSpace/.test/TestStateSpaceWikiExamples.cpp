@@ -18,14 +18,14 @@ constexpr Matrix<2, 4, float> k4{{0.2f, 0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2f, 0.1f
 constexpr Matrix<2, 2, float> nbar4{{0.5f, 0.0f, 0.0f, 0.5f}};
 
 
-using Smallest = Control::StateSpace<+[] {
+using Smallest = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<1, 1, float>{{0.9f}}, Matrix<1, 1, float>{{0.1f}}, Matrix<1, 1, float>{{1.0f}}, Matrix<1, 1, float>{{0.0f}})
 		.FixedRate(1000);
 }>;
 
 
-using Largest = Control::StateSpace<+[] {
+using Largest = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(a4, b4, c4, d4)
 		.StateFeedback(k4)
@@ -34,7 +34,7 @@ using Largest = Control::StateSpace<+[] {
 }>;
 
 
-using Plant = Control::StateSpace<+[] {
+using Plant = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<2, 2, float>{{1.0f, 1.0f, 0.0f, 1.0f}}, Matrix<2, 1, float>{{0.0f, 1.0f}}, Matrix<1, 2, float>{{1.0f, 0.0f}},
 			Matrix<1, 1, float>{{1.0f}})
@@ -42,7 +42,7 @@ using Plant = Control::StateSpace<+[] {
 }>;
 
 
-using Loop = Control::StateSpace<+[] {
+using Loop = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<2, 2, float>{{0.5f, 0.1f, 0.0f, 0.8f}}, Matrix<2, 1, float>{{0.0f, 1.0f}}, Matrix<1, 2, float>{{1.0f, 0.0f}},
 			Matrix<1, 1, float>{{0.0f}})
@@ -52,7 +52,7 @@ using Loop = Control::StateSpace<+[] {
 }>;
 
 
-using Feedback = Control::StateSpace<+[] {
+using Feedback = Control::StateSpace<[] {
 	return Control::StateSpaceBuilder<float>()
 		.System(Matrix<2, 2, float>{{0.5f, 0.1f, 0.0f, 0.8f}}, Matrix<2, 1, float>{{0.0f, 1.0f}}, Matrix<1, 2, float>{{1.0f, 0.0f}},
 			Matrix<1, 1, float>{{0.0f}})

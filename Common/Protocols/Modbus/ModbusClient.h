@@ -38,7 +38,7 @@ concept ModbusLockable = requires(Lock& lock) {
 
 // The settings of a client, built in the captureless lambda that names the client:
 //
-//   using Plc = ModbusClient<Link, RtuFramer, +[] {
+//   using Plc = ModbusClient<Link, RtuFramer, [] {
 //       return ClientBuilder()
 //           .SlaveAddress(1)
 //           .Timeout(500)

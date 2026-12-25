@@ -4,7 +4,7 @@
 
 // A list of values of different types, as a plain recursive aggregate. The builder keeps its items in one, and so does each command
 // for its arguments. std::tuple is not used for values: GCC 15 cannot evaluate a std::tuple made by a lambda called through a
-// function pointer in a constant expression, which is how CommandSet<+[] {...}> evaluates its chain. Type lists still use std::tuple,
+// function pointer in a constant expression, which is how CommandSet<[] {...}> evaluates its chain. Type lists still use std::tuple,
 // since those are only types.
 
 

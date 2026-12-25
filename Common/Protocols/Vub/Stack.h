@@ -69,7 +69,7 @@ struct HopPick<StackType, PortStates, Port, true> {
 
 // A stack built from a chain. Make is a captureless lambda that returns the Builder of the chain:
 //
-//   using Link = Stack<+[] {
+//   using Link = Stack<[] {
 //       return Builder()
 //           .Layer<Requests>()
 //           .Transform<Crc>()

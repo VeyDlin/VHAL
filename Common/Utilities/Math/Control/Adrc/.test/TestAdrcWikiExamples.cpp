@@ -11,7 +11,7 @@
 namespace {
 
 
-using Smallest = Control::Adrc<+[] {
+using Smallest = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.FirstOrder()
 		.InputGain(1.0f)
@@ -20,7 +20,7 @@ using Smallest = Control::Adrc<+[] {
 }>;
 
 
-using Typical = Control::Adrc<+[] {
+using Typical = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.SecondOrder()
 		.InputGain(1.0f)
@@ -31,7 +31,7 @@ using Typical = Control::Adrc<+[] {
 }>;
 
 
-using Largest = Control::Adrc<+[] {
+using Largest = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.SecondOrder()
 		.InputGain(1.0f)
@@ -43,7 +43,7 @@ using Largest = Control::Adrc<+[] {
 }>;
 
 
-using Loop = Control::Adrc<+[] {
+using Loop = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.FirstOrder()
 		.InputGain(1.0f)

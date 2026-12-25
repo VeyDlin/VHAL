@@ -20,7 +20,7 @@ namespace Data {
 inline constexpr uint8 Blob[] = { 1, 2, 3, 0x80, 0xFF };
 }
 
-using Image = Fat12Image<+[] {
+using Image = Fat12Image<[] {
 	return Fat12ImageBuilder()
 		.Sectors(128)
 		.VolumeLabel("VHAL DISK")
@@ -83,7 +83,7 @@ Each rule is checked at compile time, and a violation is an error with its messa
 
 ## Result
 
-`Fat12Image<+[] { ... }>` has two static members:
+`Fat12Image<[] { ... }>` has two static members:
 
 - `Size`: the volume's size in bytes (sectors times 512).
 - `Bytes`: the volume as an array of exact size, in flash.

@@ -96,7 +96,7 @@ void OnRemotePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // No framing: each report is one packet. The queue of received packets holds 3.
-using Remote = Vub::Stack<+[] {
+using Remote = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::HidLink<HidFunctionType, 64>>()
 		.MaxPayload(63)

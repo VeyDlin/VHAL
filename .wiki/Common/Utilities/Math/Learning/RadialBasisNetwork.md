@@ -53,7 +53,7 @@ gain that breaks it.
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using Learner = Learning::RadialBasisNetwork<+[] {
+using Learner = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<float>()
 		.Centres(8, -1.0f, 1.0f)
 		.Learning(0.5f)
@@ -115,7 +115,7 @@ formed in raw units with 64-bit precision and rounded once, after the clamp, so 
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 
-using IqLearner = Learning::RadialBasisNetwork<+[] {
+using IqLearner = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<IQ<24>>()
 		.Centres(4, -1.0f, 1.0f)
 		.Learning(0.5f)
@@ -157,7 +157,7 @@ The smallest configuration: four centres on `[-1, 1]`, the output only and no le
 ```cpp
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 
-using Smallest = Learning::RadialBasisNetwork<+[] {
+using Smallest = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<float>()
 		.Centres(4, -1.0f, 1.0f);
 }>;
@@ -172,7 +172,7 @@ The width replaces the spacing for every basis function. `Weights` gives the ini
 ```cpp
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 
-using Wide = Learning::RadialBasisNetwork<+[] {
+using Wide = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<double>()
 		.Centres(8, -3.5, 3.5)
 		.Width(0.75)
@@ -187,7 +187,7 @@ Wide network;
 ```cpp
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 
-using Grid = Learning::RadialBasisNetwork<+[] {
+using Grid = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<float>()
 		.Centres(3, 3, -1.0f, 1.0f, -1.0f, 1.0f);
 }>;
@@ -204,7 +204,7 @@ with one axis takes one input, and a network with two axes takes two. `Weight(in
 ```cpp
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 
-using Smallest = Learning::RadialBasisNetwork<+[] {
+using Smallest = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<float>()
 		.Centres(4, -1.0f, 1.0f);
 }>;
@@ -228,7 +228,7 @@ float feedforwardValue(float reference) {
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using Smallest = Learning::RadialBasisNetwork<+[] {
+using Smallest = Learning::RadialBasisNetwork<[] {
 	return Learning::RadialBasisBuilder<float>()
 		.Centres(4, -1.0f, 1.0f);
 }>;

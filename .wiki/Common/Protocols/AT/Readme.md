@@ -26,7 +26,7 @@
 #include <Protocols/AT/AtClient.h>
 #include <Protocols/AT/AtServer.h>
 
-using Sensor = AtCommandSet<+[] {
+using Sensor = AtCommandSet<[] {
 	return AtCommandSetBuilder()
 		.Defaults(AtDefaults().TimeoutMs(2000))
 		.Dialect(AtDialect().Echo().Verbose().Quiet())
@@ -58,7 +58,7 @@ sensor.Process(nowMs);              // main loop
 
 ## The Description
 
-`AtCommandSet<+[] { return AtCommandSetBuilder()...; }>` is built at compile time from a chain of calls. Each call returns a builder type that holds one more item, so the type of the chain carries every form and every argument.
+`AtCommandSet<[] { return AtCommandSetBuilder()...; }>` is built at compile time from a chain of calls. Each call returns a builder type that holds one more item, so the type of the chain carries every form and every argument.
 
 | Call | Declares |
 |---|---|

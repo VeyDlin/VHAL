@@ -254,14 +254,14 @@ uint32 I2cRouterClock() {
 void OnRouterPayload(const Vub::AddressMeta&, std::span<const uint8>) {
 }
 
-using Router = Vub::Stack<+[] {
+using Router = Vub::Stack<[] {
 	return Vub::Builder()
 		.Address<Vub::Address<1, 4, true, true, true, true, 4>>()
 		.Routes(8)
-		.Port<+[] {
+		.Port<[] {
 			return Vub::Hop().Link<I2cLink>();
 		}>()
-		.Port<+[] {
+		.Port<[] {
 			return Vub::Hop().Link<I2cLink>();
 		}>()
 		.MaxPayload(32)

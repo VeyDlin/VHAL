@@ -15,7 +15,7 @@
 
 // The settings of an RTU transport, built in the captureless lambda that names the transport:
 //
-//   using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
+//   using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, [] {
 //       return RtuBuilder()
 //           .Turnaround(2)
 //           .Clock<&MicrosecondClock>();

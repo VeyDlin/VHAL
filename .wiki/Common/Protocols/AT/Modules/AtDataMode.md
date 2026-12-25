@@ -19,7 +19,7 @@
 ## Declaration
 
 ```cpp
-using Modem = AtCommandSet<+[] {
+using Modem = AtCommandSet<[] {
 	return AtCommandSetBuilder()
 		.Defaults(AtDefaults().TimeoutMs(2000))
 		.Modules(AtDataMode)

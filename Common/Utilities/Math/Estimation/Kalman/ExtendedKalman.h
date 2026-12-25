@@ -29,7 +29,7 @@
 //
 // The filter is defined by its builder, as the linear one is:
 //
-//     Estimation::ExtendedKalman<+[] {
+//     Estimation::ExtendedKalman<[] {
 //         return Estimation::ExtendedKalmanBuilder<T>()
 //             .Model<Model>()
 //             .Jacobian<Jacobian>()

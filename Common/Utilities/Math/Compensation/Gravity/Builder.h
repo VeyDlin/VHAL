@@ -10,7 +10,7 @@ namespace Compensation {
 // accepts its calls in any order; the rules of the finished configuration are checked by Gravity. The units are SI: the link mass in
 // kg, the distance from the joint to the centre of mass in m, and the offset torque in N m.
 //
-//   using Gravity = Compensation::Gravity<+[] {
+//   using Gravity = Compensation::Gravity<[] {
 //       return Compensation::GravityBuilder<float>().Link(0.5f, 0.1f).Offset(0.2f);
 //   }>;
 template<std::floating_point T>

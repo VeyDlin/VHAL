@@ -8,12 +8,12 @@ coefficients are the motor's constants of the limit.
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using IdPid = Pid::Controller<+[] {
+using IdPid = Pid::Controller<[] {
 	return Pid::Builder<IQ<24, 64>>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 }>;
 
 // fs = 5 kHz, Ld = 20 mH, Lq = 30 mH, psi = 20 mWb, Vbus = 24 V.
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<IQ<24, 64>>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<IdPid, IdPid>()
 		.Decoupling(0.02, 0.03, 0.02, 5000.0, 24.0).FieldWeakening().SinePwm();
 }>;
@@ -34,11 +34,11 @@ The voltage limit is set per unit of the bus. The setter refuses a value above t
 #include <Utilities/Math/Foc/Loop.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using IdPid = Pid::Controller<+[] {
+using IdPid = Pid::Controller<[] {
 	return Pid::Builder<IQ<24, 64>>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 }>;
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<IQ<24, 64>>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<IdPid, IdPid>()
 		.Decoupling(0.02, 0.03, 0.02, 5000.0, 24.0).FieldWeakening().SinePwm();
 }>;

@@ -14,7 +14,7 @@ Smallest: the not-a-knot end condition, with values only.
 #include <Utilities/Math/Robotics/Spline/Cubic.h>
 
 
-using Trajectory = Robotics::Spline::Cubic<+[] {
+using Trajectory = Robotics::Spline::Cubic<[] {
 	return Robotics::Spline::CubicBuilder<double>().NotAKnot();
 }, 8>;
 ```
@@ -27,7 +27,7 @@ Largest: the clamped ends with the derivative methods, and a 64-knot capacity.
 #include <Utilities/Math/Robotics/Spline/Cubic.h>
 
 
-using Smooth = Robotics::Spline::Cubic<+[] {
+using Smooth = Robotics::Spline::Cubic<[] {
 	return Robotics::Spline::CubicBuilder<double>()
 		.Clamped(0.0, 0.0)
 		.Derivatives();
@@ -97,7 +97,7 @@ Fits the spline through the points. The points need strictly increasing `x`. A c
 #include <Utilities/Result/ResultStatus.h>
 
 
-using Trajectory = Robotics::Spline::Cubic<+[] {
+using Trajectory = Robotics::Spline::Cubic<[] {
 	return Robotics::Spline::CubicBuilder<double>().NotAKnot();
 }, 8>;
 
@@ -120,7 +120,7 @@ Returns the spline at `x`. Outside the knots, the end cubic is extended. Before 
 #include <Utilities/Math/Robotics/Spline/Cubic.h>
 
 
-using Trajectory = Robotics::Spline::Cubic<+[] {
+using Trajectory = Robotics::Spline::Cubic<[] {
 	return Robotics::Spline::CubicBuilder<double>().NotAKnot();
 }, 8>;
 
@@ -138,7 +138,7 @@ Returns the first derivative at `x`. Exists only with `Derivatives()`.
 #include <Utilities/Math/Robotics/Spline/Cubic.h>
 
 
-using Smooth = Robotics::Spline::Cubic<+[] {
+using Smooth = Robotics::Spline::Cubic<[] {
 	return Robotics::Spline::CubicBuilder<double>().Clamped(0.0, 0.0).Derivatives();
 }, 64>;
 
@@ -156,7 +156,7 @@ Returns the second derivative at `x`. Exists only with `Derivatives()`.
 #include <Utilities/Math/Robotics/Spline/Cubic.h>
 
 
-using Smooth = Robotics::Spline::Cubic<+[] {
+using Smooth = Robotics::Spline::Cubic<[] {
 	return Robotics::Spline::CubicBuilder<double>().Clamped(0.0, 0.0).Derivatives();
 }, 64>;
 

@@ -32,7 +32,7 @@ The outer level of a cascade is one controller; a cascade as the outer level is 
 ```cpp
 #include <Utilities/Math/Pid/Cascade.h>
 
-using CascadePosition = Pid::Controller<+[] {
+using CascadePosition = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(3.0f)
 		.Integral(0.2f)
@@ -44,11 +44,11 @@ using CascadePosition = Pid::Controller<+[] {
 		.VariableRate();
 }>;
 
-using CascadeSpeed = Pid::Controller<+[] {
+using CascadeSpeed = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.5f).Integral(10.0f).OutputLimits(-20.0f, 20.0f).VariableRate();
 }>;
 
-using CascadeCurrent = Pid::Controller<+[] {
+using CascadeCurrent = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(5.0f)
 		.Integral(500.0f)

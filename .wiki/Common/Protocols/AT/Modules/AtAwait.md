@@ -21,7 +21,7 @@
 ## Declaration
 
 ```cpp
-using Sensor = AtCommandSet<+[] {
+using Sensor = AtCommandSet<[] {
 	return AtCommandSetBuilder()
 		.Defaults(AtDefaults().TimeoutMs(2000))
 		.Command<"+TEMP">().Read<int16>("celsius")

@@ -52,7 +52,7 @@ A client reads and writes the same values by id, over its protocol. `ModbusRemot
 type names its description, so no map argument is needed.
 
 ```cpp
-using Plc = ModbusClient<Link, RtuFramer, +[] {
+using Plc = ModbusClient<Link, RtuFramer, [] {
 	return ClientBuilder().SlaveAddress(1).Timeout(500).Retries(2);
 }>;
 

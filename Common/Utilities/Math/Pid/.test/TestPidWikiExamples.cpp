@@ -13,7 +13,7 @@ namespace {
 
 // ----- Builder.md: the smallest PI and the Proportional, Integral modules -----
 
-using SpeedPi = Pid::Controller<+[] {
+using SpeedPi = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(0.5f)
 		.Integral(10.0f)
@@ -29,7 +29,7 @@ void ExampleSmallestPi() {
 
 // ----- Builder.md: SetpointWeights -----
 
-using Weighted = Pid::Controller<+[] {
+using Weighted = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(2.0f)
 		.SetpointWeights(0.5f, 1.0f)
@@ -45,14 +45,14 @@ void ExampleSetpointWeights() {
 
 // ----- Builder.md: Derivative, DerivativeFilter, DerivativeOnMeasurement -----
 
-using Filtered = Pid::Controller<+[] {
+using Filtered = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Derivative(0.5f)
 		.DerivativeFilter(50.0f)
 		.FixedRate(1000);
 }>;
 
-using OnMeasurement = Pid::Controller<+[] {
+using OnMeasurement = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Derivative(0.5f)
 		.DerivativeOnMeasurement()
@@ -72,7 +72,7 @@ void ExampleDerivatives() {
 
 // ----- Builder.md: Feedforward, Inverted, OutputLimits, OutputRateLimit, IntegratorLimits -----
 
-using Limited = Pid::Controller<+[] {
+using Limited = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(10.0f)
 		.OutputLimits(-1.0f, 1.0f)
@@ -81,7 +81,7 @@ using Limited = Pid::Controller<+[] {
 		.FixedRate(1000);
 }>;
 
-using Ramped = Pid::Controller<+[] {
+using Ramped = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.OutputLimits(-10.0f, 10.0f)
@@ -89,7 +89,7 @@ using Ramped = Pid::Controller<+[] {
 		.FixedRate(1000);
 }>;
 
-using Integrating = Pid::Controller<+[] {
+using Integrating = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Integral(1.0f)
 		.IntegratorLimits(-0.2f, 0.2f)
@@ -116,7 +116,7 @@ void ExampleLimits() {
 
 // ----- Builder.md: ConditionalIntegration and BackCalculation -----
 
-using Conditional = Pid::Controller<+[] {
+using Conditional = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Integral(1000.0f)
 		.OutputLimits(-1.0f, 1.0f)
@@ -124,7 +124,7 @@ using Conditional = Pid::Controller<+[] {
 		.FixedRate(1000);
 }>;
 
-using BackCalculated = Pid::Controller<+[] {
+using BackCalculated = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Integral(1000.0f)
 		.OutputLimits(-1.0f, 1.0f)
@@ -150,7 +150,7 @@ void ExampleAntiWindup() {
 
 // ----- Builder.md: Tracking, Freezable, TrackError -----
 
-using Tracked = Pid::Controller<+[] {
+using Tracked = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(1.0f)
@@ -174,7 +174,7 @@ void ExampleTrackingFreezeAndError() {
 
 // ----- Builder.md: CyclicInput, DeadZone, DeadZoneClamped -----
 
-using Angle = Pid::Controller<+[] {
+using Angle = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.CyclicInput(0.0f, 360.0f)
@@ -183,7 +183,7 @@ using Angle = Pid::Controller<+[] {
 		.FixedRate(1000);
 }>;
 
-using AngleClamped = Pid::Controller<+[] {
+using AngleClamped = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.CyclicInput(0.0f, 360.0f)
@@ -208,7 +208,7 @@ void ExampleCyclicInput() {
 
 // ----- Builder.md: Settled and Unsettled, with their handlers -----
 
-using Settling = Pid::Controller<+[] {
+using Settling = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Settled(-0.1f, 0.1f, 0.0055f)
@@ -256,7 +256,7 @@ void ExampleSettledEvents() {
 
 // ----- Builder.md: GainSchedule and FixedRate, VariableRate -----
 
-using Scheduled = Pid::Controller<+[] {
+using Scheduled = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.GainSchedule(Pid::Table<float, 2>{{
 			{0.0f, 1.0f, 0.0f, 0.0f},
@@ -265,7 +265,7 @@ using Scheduled = Pid::Controller<+[] {
 		.VariableRate();
 }>;
 
-using Rated = Pid::Controller<+[] {
+using Rated = Pid::Controller<[] {
 	return Pid::Builder<float>().Integral(1.0f).VariableRate();
 }>;
 
@@ -287,7 +287,7 @@ void ExampleScheduleAndRate() {
 
 // ----- Builder.md: Velocity -----
 
-using Incremental = Pid::Controller<+[] {
+using Incremental = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(2.0f)
 		.Integral(3.0f)
@@ -311,7 +311,7 @@ void ExampleVelocity() {
 
 // ----- Controller.md: the run-time setters, Reset and the level of a single controller -----
 
-using Tuned = Pid::Controller<+[] {
+using Tuned = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(1.0f)
@@ -342,7 +342,7 @@ void ExampleRunTimeSetters() {
 
 // ----- Controller.md: the largest configuration, with every setter of its modules -----
 
-using Loop = Pid::Controller<+[] {
+using Loop = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.DerivativeFilter(50.0f)
 		.DerivativeOnMeasurement()
@@ -410,7 +410,7 @@ void ExampleGainTable() {
 
 // ----- Cascade.md -----
 
-using CascadePosition = Pid::Controller<+[] {
+using CascadePosition = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(3.0f)
 		.Integral(0.2f)
@@ -422,11 +422,11 @@ using CascadePosition = Pid::Controller<+[] {
 		.VariableRate();
 }>;
 
-using CascadeSpeed = Pid::Controller<+[] {
+using CascadeSpeed = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.5f).Integral(10.0f).OutputLimits(-20.0f, 20.0f).VariableRate();
 }>;
 
-using CascadeCurrent = Pid::Controller<+[] {
+using CascadeCurrent = Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(5.0f)
 		.Integral(500.0f)
@@ -477,7 +477,7 @@ void ExampleReadme() {
 
 // ----- The loop of the FOC example -----
 
-using CurrentPid = Pid::Controller<+[] {
+using CurrentPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(5.0f).Integral(500.0f).OutputLimits(-12.0f, 12.0f).FixedRate(20000);
 }>;
 

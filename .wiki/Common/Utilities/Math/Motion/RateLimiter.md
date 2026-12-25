@@ -35,7 +35,7 @@ A configuration needs `Symmetric`, or both `Rising` and `Falling`. `Symmetric` c
 
 
 // Rising at 2 units per second and falling at 4, one step per millisecond.
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.001f);
 }>;
 
@@ -66,7 +66,7 @@ A setter of another form is not declared: a call to `SetRising` on a symmetric l
 #include <Utilities/Math/Motion/RateLimiter.h>
 
 
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
 }>;
 
@@ -87,7 +87,7 @@ A target within one step is reached in that step, and the limiter then holds the
 #include <Utilities/Math/Motion/RateLimiter.h>
 
 
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
 }>;
 
@@ -108,7 +108,7 @@ A fixed period is the builder's, and the call takes the target only. A call with
 #include <Utilities/Math/Motion/RateLimiter.h>
 
 
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.1f);
 }>;
 
@@ -150,7 +150,7 @@ The slope setters take effect at the next step. The value after a step is never 
 #include <Utilities/Math/IQMath/IQ.h>
 
 
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<IQ<16>>().Symmetric(IQ<16>(2.0f));
 }>;
 
@@ -206,7 +206,7 @@ void Builders() {
 #include <Utilities/Math/Motion/RateLimiter.h>
 
 
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
 }>;
 
@@ -225,7 +225,7 @@ void Members() {
 #include <Utilities/Math/Motion/RateLimiter.h>
 
 
-using Limit = Motion::RateLimiter<+[] {
+using Limit = Motion::RateLimiter<[] {
 	return Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.1f);
 }>;
 

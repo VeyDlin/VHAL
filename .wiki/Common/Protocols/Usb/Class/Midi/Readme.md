@@ -12,7 +12,7 @@ Headers:
 `UsbMidiBuilder` plugs into `UsbConfigurationBuilder::Function()` (see [Descriptor](../../Descriptor/Readme.md)). It writes the two interfaces, the interface association over both, the class-specific descriptors and the two endpoints. The layout it gives the function lists the Audio Control interface first, then the MIDIStreaming interface, and the bulk OUT endpoint first, then the bulk IN endpoint.
 
 ```cpp
-using AppUsb = UsbDescriptors<+[] {
+using AppUsb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		// ... identities ...
 		.Configuration(UsbConfigurationBuilder()

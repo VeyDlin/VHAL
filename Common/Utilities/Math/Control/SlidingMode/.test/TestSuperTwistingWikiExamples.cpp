@@ -10,7 +10,7 @@
 namespace {
 
 
-using Loop = Control::SuperTwisting<+[] {
+using Loop = Control::SuperTwisting<[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Perturbation(4.0f)
 		.OutputLimits(-10.0f, 10.0f)
@@ -19,7 +19,7 @@ using Loop = Control::SuperTwisting<+[] {
 }>;
 
 
-using Retuned = Control::SuperTwisting<+[] {
+using Retuned = Control::SuperTwisting<[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Perturbation(4.0f)
 		.FixedRate(1000);

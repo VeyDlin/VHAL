@@ -21,7 +21,7 @@
 // registers: register r of a request is bytes 2r and 2r+1 of the stream, so an entry of N registers at address a occupies the
 // stream from byte 2a to byte 2a+2N-1, most significant byte first.
 //
-//   using Map = RegisterMap<+[] {
+//   using Map = RegisterMap<[] {
 //       return RegisterMapBuilder()
 //           .Entry<Value::setpoint>(Variable(&setpoint)).Modbus(RegisterTable::Holding, 0x0010);
 //   }>;

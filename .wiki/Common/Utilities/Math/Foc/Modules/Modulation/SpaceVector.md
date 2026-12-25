@@ -6,7 +6,7 @@ The space vector modulator in its common-mode form. Header:
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SpaceVector();
 }>;
 

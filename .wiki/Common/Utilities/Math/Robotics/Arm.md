@@ -117,7 +117,7 @@ The owner's largest configuration on the pose (the one with every module):
 using Task = Robotics::Task;
 
 
-using Wrist = Robotics::Arm<+[] {
+using Wrist = Robotics::Arm<[] {
 	return Robotics::ArmBuilder<double>()
 		.Modified()
 		.Revolute(0.0, 0.25, 0.1, 0.0)
@@ -158,7 +158,7 @@ The smallest configuration with inverse kinematics, once per control tick (one b
 using Task = Robotics::Task;
 
 
-using Planar = Robotics::Arm<+[] {
+using Planar = Robotics::Arm<[] {
 	return Robotics::ArmBuilder<float>()
 		.Modified()
 		.Revolute(0.0f, 0.0f, 0.0f, 0.0f)
@@ -183,7 +183,7 @@ Smallest: two revolute joints in the standard convention, forward kinematics and
 #include <Utilities/Math/Robotics/Arm/Arm.h>
 
 
-using Planar = Robotics::Arm<+[] {
+using Planar = Robotics::Arm<[] {
 	return Robotics::ArmBuilder<float>()
 		.Standard()
 		.Revolute(1.0f, 0.0f, 0.0f, 0.0f)

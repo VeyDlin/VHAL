@@ -38,7 +38,7 @@ void StopMotor(MotorControl& motor) {
 }
 
 
-using MotorCommands = CommandSet<+[] {
+using MotorCommands = CommandSet<[] {
 	return CommandSetBuilder()
 		.Command("speed", "set the speed", &SetSpeed, Argument<int16>("rpm").Range(-1000, 1000).Default(0));
 }>;
@@ -68,7 +68,7 @@ void OnEvent(CommandCall<App> call, const CommandEvent& event) {
 }
 
 
-using AppCommands = CommandSet<+[] {
+using AppCommands = CommandSet<[] {
 	return CommandSetBuilder()
 		.Command("key", "press a key", &PressKey, Argument<uint8>("code").Range(0, 255))
 		.Group<MotorCommands>("motor", "motor control")

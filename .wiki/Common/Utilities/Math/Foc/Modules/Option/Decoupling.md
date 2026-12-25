@@ -6,11 +6,11 @@ Cross-coupling compensation of the dq current loop, an option of [CurrentLoop](.
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using IdPid = Pid::Controller<+[] {
+using IdPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(0.05236f).Integral(52.36f).OutputLimits(-1.0f, 1.0f).IntegratorLimits(-1.0f, 1.0f).FixedRate(16384);
 }>;
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<IdPid, IdPid>().SinePwm()
 		.Decoupling(1e-3, 1e-3, 0.01, 16384.0, 24.0);
 }>;

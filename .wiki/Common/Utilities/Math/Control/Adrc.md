@@ -44,7 +44,7 @@ The smallest is a first-order observer with the proportional law, and nothing el
 ```cpp
 #include <Utilities/Math/Control/Adrc/Adrc.h>
 
-using Smallest = Control::Adrc<+[] {
+using Smallest = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.FirstOrder()
 		.InputGain(1.0f)
@@ -58,7 +58,7 @@ The typical configuration is a second-order observer with output limits and an o
 ```cpp
 #include <Utilities/Math/Control/Adrc/Adrc.h>
 
-using Typical = Control::Adrc<+[] {
+using Typical = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.SecondOrder()
 		.InputGain(1.0f)
@@ -75,7 +75,7 @@ which is deferred to issue #97.
 ```cpp
 #include <Utilities/Math/Control/Adrc/Adrc.h>
 
-using Largest = Control::Adrc<+[] {
+using Largest = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.SecondOrder()
 		.InputGain(1.0f)
@@ -108,7 +108,7 @@ Once per tick, `Resolve` takes the measurement and returns the applied input. Th
 ```cpp
 #include <Utilities/Math/Control/Adrc/Adrc.h>
 
-using Loop = Control::Adrc<+[] {
+using Loop = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.FirstOrder()
 		.InputGain(1.0f)
@@ -133,7 +133,7 @@ Each public member, with its own example:
 ```cpp
 #include <Utilities/Math/Control/Adrc/Adrc.h>
 
-using Full = Control::Adrc<+[] {
+using Full = Control::Adrc<[] {
 	return Control::AdrcBuilder<float>()
 		.SecondOrder()
 		.InputGain(1.0f)

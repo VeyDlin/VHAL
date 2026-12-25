@@ -137,7 +137,7 @@ ColumnVector<4, T> Transposed(const Matrix<3, 4, T>& jacobian, const ColumnVecto
 }
 
 
-// A Madgwick filter whose configuration is the builder returned by Make: Madgwick<+[] { return MadgwickBuilder<float>().Beta(0.1f);
+// A Madgwick filter whose configuration is the builder returned by Make: Madgwick<[] { return MadgwickBuilder<float>().Beta(0.1f);
 // }>. Update takes the gyro rate in rad/s, the accelerometer, and with the magnetometer the magnetic field, once per tick, and dt in
 // seconds.
 template<auto Make>

@@ -39,7 +39,7 @@ Vub::UartLink<AUart> uartLink(uart);
 void OnConsolePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using Console = Vub::Stack<+[] {
+using Console = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::UartLink<AUart>>()
@@ -58,7 +58,7 @@ using CdcFunction = CdcAcmFunction<512, 256, 2>;
 void OnHostPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using HostCdc = Vub::Stack<+[] {
+using HostCdc = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::CdcLink<CdcFunction>>()
@@ -86,7 +86,7 @@ using VendorFunction = VendorBulkFunction<512, 256, 2>;
 void OnVendorPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using HostVendor = Vub::Stack<+[] {
+using HostVendor = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::BulkLink<VendorFunction>>()
@@ -110,11 +110,11 @@ void BulkLoop() {
 // The device's HID function: 64-byte input and output reports, and a queue of 8 input reports.
 using HidFunctionType = HidFunction<8>;
 
-using Report64 = UsbHidReportDescriptor<+[] {
+using Report64 = UsbHidReportDescriptor<[] {
 	return UsbHidReportBuilder::VendorRaw(64);
 }>;
 
-using Vendor64Usb = UsbDescriptors<+[] {
+using Vendor64Usb = UsbDescriptors<[] {
 	return UsbDeviceBuilder()
 		.VendorId(0x1209)
 		.ProductId(0x0004)
@@ -130,7 +130,7 @@ using Vendor64Usb = UsbDescriptors<+[] {
 void OnRemotePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using Remote = Vub::Stack<+[] {
+using Remote = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::HidLink<HidFunctionType, 64>>()
 		.MaxPayload(63)
@@ -158,7 +158,7 @@ void OnSlavePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // No framing: the I2C link is a packet link, and each packet is one write or one read. The receive queue holds 4.
-using SlaveI2c = Vub::Stack<+[] {
+using SlaveI2c = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::I2cSlaveLink<FakeI2cSlavePort, 64>>()
 		.MaxPayload(48)
@@ -195,14 +195,14 @@ uint32 I2cRouterClock() {
 void OnRouterPayload(const Vub::AddressMeta&, std::span<const uint8>) {
 }
 
-using Router = Vub::Stack<+[] {
+using Router = Vub::Stack<[] {
 	return Vub::Builder()
 		.Address<Vub::Address<1, 4, true, true, true, true, 4>>()
 		.Routes(8)
-		.Port<+[] {
+		.Port<[] {
 			return Vub::Hop().Link<I2cLink>();
 		}>()
-		.Port<+[] {
+		.Port<[] {
 			return Vub::Hop().Link<I2cLink>();
 		}>()
 		.MaxPayload(32)

@@ -89,7 +89,7 @@ A `RegisterView` is checked when the class is instantiated, not when an alias na
 static members, so the checks run:
 
 ```cpp
-using Table = RegisterView<+[] { return RegisterViewBuilder().HoldingRegisters(0x0000, Variable(&setpoint)); }>;
+using Table = RegisterView<[] { return RegisterViewBuilder().HoldingRegisters(0x0000, Variable(&setpoint)); }>;
 
 static_assert(Table::checked);   // runs the overlap check; the alias alone does not
 ```

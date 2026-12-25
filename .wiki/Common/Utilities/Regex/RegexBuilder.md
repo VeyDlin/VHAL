@@ -89,7 +89,7 @@ Patterns are written as raw string literals (`R"(...)"`) so that `\d` and `\.` n
 
 
 // \x41 is A, \. is a dot, \d is a digit, and \] is the bracket. The class holds a digit, an underscore and the range a to f.
-using Escapes = Regex<+[] {
+using Escapes = Regex<[] {
 	return RegexBuilder(R"(\x41\.[\d_a-f]+\])");
 }>;
 
@@ -100,7 +100,7 @@ bool EscapesMatch() {
 
 
 // The lazy + stops at the first >, so the first tag of "<a><b>" is "<a>".
-using Tag = Regex<+[] {
+using Tag = Regex<[] {
 	return RegexBuilder(R"(<.+?>)");
 }>;
 

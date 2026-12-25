@@ -8,7 +8,7 @@
 
 // A field oriented loop whose modules are chosen by its configuration (FOC::LoopBuilder). Loop<Make> takes a function that
 // returns the builder, as in
-//   using Servo = FOC::Loop<+[] {
+//   using Servo = FOC::Loop<[] {
 //   	return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm();
 //   }>;
 // A module that is not in the builder has no code, no field, no step and no setter: the setters, the data and the steps come from the modules of

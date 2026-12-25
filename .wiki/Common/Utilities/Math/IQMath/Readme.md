@@ -333,11 +333,11 @@ Usage in template classes: the PID controller takes its number type from its bui
 #include <Utilities/Math/Pid/Controller.h>
 
 // Works with float, double, iq16, iq24, etc.
-using FloatPid = Pid::Controller<+[] {
+using FloatPid = Pid::Controller<[] {
 	return Pid::Builder<float>().Proportional(1.0f).FixedRate(1000);
 }>;
 
-using Iq24Pid = Pid::Controller<+[] {
+using Iq24Pid = Pid::Controller<[] {
 	return Pid::Builder<iq24>().Proportional(1.0f).FixedRate(1000);
 }>;
 ```
@@ -463,7 +463,7 @@ void FOC_ISR() {
 #include <Utilities/Math/Pid/Controller.h>
 
 // The speed loop in iq24: the output is limited to +-10. A cyclic input does not fit iq24, which holds magnitudes up to 128.
-using SpeedPid = Pid::Controller<+[] {
+using SpeedPid = Pid::Controller<[] {
 	return Pid::Builder<iq24>()
 		.Proportional(0.5f)
 		.Integral(0.01f)

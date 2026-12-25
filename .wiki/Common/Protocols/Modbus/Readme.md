@@ -23,7 +23,7 @@ A master on RTU, slave 1, with an RS-485 direction pin:
 
 ```cpp
 // The transport: one UART, one direction pin. The clock is the port's microsecond clock.
-using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, +[] {
+using Link = RtuTransport<UartAdapterG4, GpioAdapterG4, [] {
 	return RtuBuilder()
 		.Turnaround(2)
 		.Clock<&MicrosecondClock>();
@@ -34,7 +34,7 @@ GpioAdapterG4 dePin(GPIOA, 1);
 Link link(uart, &dePin);
 
 // The client: slave 1, 500 ms per attempt, two retries.
-using Plc = ModbusClient<Link, RtuFramer, +[] {
+using Plc = ModbusClient<Link, RtuFramer, [] {
 	return ClientBuilder()
 		.SlaveAddress(1)
 		.Timeout(500)
@@ -54,13 +54,13 @@ extern uint16 setpoint;
 bool CheckSetpoint(uint16 value);                       // true when the value is allowed
 uint16 ReadChipTemperature();
 
-using Table = RegisterView<+[] {
+using Table = RegisterView<[] {
 	return RegisterViewBuilder()
 		.HoldingRegisters(0x0000, Variable(&setpoint, &CheckSetpoint))
 		.InputRegisters(0x0010, Computed(&ReadChipTemperature));
 }>;
 
-using Server = ModbusServer<Link, RtuFramer, Table, +[] {
+using Server = ModbusServer<Link, RtuFramer, Table, [] {
 	return ServerBuilder()
 		.SlaveAddress(1);
 }>;

@@ -50,7 +50,7 @@ namespace PagePlant {
 
 
 // The smallest chain: a PMSM with an ideal rotor and an average inverter.
-using Smallest = Simulation::Plant<+[] {
+using Smallest = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 2.0e-3, 0.01, 4 })
 		.Add<Simulation::Rotor>()
@@ -63,7 +63,7 @@ using Smallest = Simulation::Plant<+[] {
 
 
 // A chain with every kind of sensor and load, and a two-mass shaft in place of the rotor.
-using Largest = Simulation::Plant<+[] {
+using Largest = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 3.0e-3, 0.01, 4 })
 		.Add<Simulation::TwoMassShaft>()
@@ -151,7 +151,7 @@ void Run() {
 	constexpr auto chain = Simulation::PlantBuilder<double>().Add<Simulation::Rotor>().Inertia(1.0e-4).Substeps(20);
 	VHAL_CHECK(chain.substepCount == 20u);
 
-	using Plant = Simulation::Plant<+[] {
+	using Plant = Simulation::Plant<[] {
 		return Simulation::PlantBuilder<double>()
 			.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 2.0e-3, 0.01, 4 })
 			.Add<Simulation::Rotor>()
@@ -177,7 +177,7 @@ namespace PagePlantInitial {
 
 
 void Run() {
-	using Started = Simulation::Plant<+[] {
+	using Started = Simulation::Plant<[] {
 		return Simulation::PlantBuilder<double>()
 			.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 3.0e-3, 0.01, 4 })
 			.InitialCurrents(0.3, -0.2)
@@ -377,7 +377,7 @@ void Run() {
 namespace PageLoads {
 
 
-using Fan = Simulation::Plant<+[] {
+using Fan = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 2.0e-3, 0.01, 4 })
 		.Add<Simulation::Rotor>()
@@ -469,7 +469,7 @@ void Run() {
 namespace PageThermal {
 
 
-using Heater = Simulation::Plant<+[] {
+using Heater = Simulation::Plant<[] {
 	return Simulation::PlantBuilder<double>()
 		.AddThermal<5>()
 			.Ambient(25.0)

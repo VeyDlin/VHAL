@@ -39,7 +39,7 @@ bool ReadContact() {
 }
 
 
-using MotorMap = RegisterMapBinding<MotorDescription, +[] {
+using MotorMap = RegisterMapBinding<MotorDescription, [] {
 	return BindingBuilder()
 		.Source<Value::setpoint>(Variable(&setpoint, &CheckSetpoint))
 		.Source<Value::temperature>(Computed(&ReadTemperature))
@@ -50,13 +50,13 @@ using MotorMap = RegisterMapBinding<MotorDescription, +[] {
 }>;
 
 
-using Link = RtuTransport<FakeLine, FakeGpio, +[] {
+using Link = RtuTransport<FakeLine, FakeGpio, [] {
 	return RtuBuilder()
 		.Clock<&SimClockUs>();
 }>;
 
 
-using Plc = ModbusClient<Link, RtuFramer, +[] {
+using Plc = ModbusClient<Link, RtuFramer, [] {
 	return ClientBuilder()
 		.SlaveAddress(1)
 		.Timeout(500)

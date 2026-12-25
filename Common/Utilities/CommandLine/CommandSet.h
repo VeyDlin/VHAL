@@ -22,7 +22,7 @@
 // gives the runtime the operations it needs. A group is another CommandSet, so a set's level is found by walking a path of group
 // indexes, and VisitLevel gives the typed set at the end of the path.
 //
-//   using AppCommands = CommandSet<+[] {
+//   using AppCommands = CommandSet<[] {
 //       return CommandSetBuilder()
 //           .Command("key", "press a key", &Key, Argument<uint8>("code"))
 //           .Default(&OnEvent);

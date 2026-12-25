@@ -104,7 +104,7 @@ using CdcFunction = CdcAcmFunction<512, 256, 2>;
 void OnHostPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
-using HostCdc = Vub::Stack<+[] {
+using HostCdc = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::CdcLink<CdcFunction>>()

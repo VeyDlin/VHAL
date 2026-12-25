@@ -104,7 +104,7 @@ void OnConsolePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // A byte stream with COBS framing. The link is the last block, as every link is.
-using Console = Vub::Stack<+[] {
+using Console = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::UartLink<AUart>>()

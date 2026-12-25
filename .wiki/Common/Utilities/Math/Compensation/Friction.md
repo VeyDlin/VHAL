@@ -6,7 +6,7 @@
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f);
 }>;
 
@@ -46,7 +46,7 @@ The smallest configuration is one line:
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f);
 }>;
 ```
@@ -57,7 +57,7 @@ A configuration with the viscous term and the band:
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(0.01f)
 		.Viscous(0.002f)
@@ -74,7 +74,7 @@ A setter exists only when its module is configured. A refused value returns `Res
 #include <Utilities/Result/ResultStatus.h>
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f).Viscous(0.002f);
 }>;
 
@@ -98,7 +98,7 @@ The torque is an N m value. The speed loop takes a current, so the torque is div
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using Friction = Compensation::Friction<+[] {
+using Friction = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>().Coulomb(0.01f).Viscous(0.002f);
 }>;
 
@@ -121,7 +121,7 @@ float FeedforwardCurrent(const Friction& friction, float speedTurns, float torqu
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using FrictionStribeck = Compensation::Friction<+[] {
+using FrictionStribeck = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(0.01f)
 		.Stribeck(0.015f, 1.0f, 2);
@@ -152,7 +152,7 @@ The values below are the thesis Table 3.1 set, named as such (printed p. 59, sim
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using FrictionLuGre = Compensation::Friction<+[] {
+using FrictionLuGre = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(1.0f)
 		.Viscous(0.4f)
@@ -173,7 +173,7 @@ float Compensate(FrictionLuGre& friction, float speedTurnsPerSecond) {
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 
-using FrictionLuGre = Compensation::Friction<+[] {
+using FrictionLuGre = Compensation::Friction<[] {
 	return Compensation::FrictionBuilder<float>()
 		.Coulomb(1.0f)
 		.Viscous(0.4f)

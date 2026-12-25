@@ -61,11 +61,11 @@ The smallest is a first-order model with a delay of four periods, and a proporti
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
 #include <Utilities/Math/Pid/Controller.h>
 
-using Smallest = Control::SmithPredictor<Pid::Controller<+[] {
+using Smallest = Control::SmithPredictor<Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
-}>, +[] {
+}>, [] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.FirstOrder(1.0f, 2.0f)
@@ -80,12 +80,12 @@ smallest also has):
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
 #include <Utilities/Math/Pid/Controller.h>
 
-using Largest = Control::SmithPredictor<Pid::Controller<+[] {
+using Largest = Control::SmithPredictor<Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.5f)
 		.FixedRate(10);
-}>, +[] {
+}>, [] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.FirstOrder(1.0f, 2.0f)
@@ -115,12 +115,12 @@ Once per tick, the reference is set when it changes, and `Resolve` takes the mea
 #include <Utilities/Math/Control/Smith/SmithPredictor.h>
 #include <Utilities/Math/Pid/Controller.h>
 
-using Loop = Control::SmithPredictor<Pid::Controller<+[] {
+using Loop = Control::SmithPredictor<Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.Integral(0.5f)
 		.FixedRate(10);
-}>, +[] {
+}>, [] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.FirstOrder(1.0f, 2.0f)
@@ -142,11 +142,11 @@ float Tick(Loop& smith, float reference, float measurement) {
 #include <Utilities/Math/Pid/Controller.h>
 #include <Utilities/Result/ResultStatus.h>
 
-using Loop = Control::SmithPredictor<Pid::Controller<+[] {
+using Loop = Control::SmithPredictor<Pid::Controller<[] {
 	return Pid::Builder<float>()
 		.Proportional(1.0f)
 		.FixedRate(10);
-}>, +[] {
+}>, [] {
 	return Control::SmithBuilder<float>()
 		.MaxDelay(16)
 		.FirstOrder(1.0f, 2.0f)

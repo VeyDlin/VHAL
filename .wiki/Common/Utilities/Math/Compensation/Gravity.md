@@ -6,7 +6,7 @@
 #include <Utilities/Math/Compensation/Gravity/Gravity.h>
 
 
-using Gravity = Compensation::Gravity<+[] {
+using Gravity = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>().Link(0.5f, 0.1f);
 }>;
 
@@ -43,7 +43,7 @@ The largest configuration adds the offset:
 #include <Utilities/Math/Compensation/Gravity/Gravity.h>
 
 
-using GravityOffset = Compensation::Gravity<+[] {
+using GravityOffset = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>()
 		.Link(0.5f, 0.1f)
 		.Offset(0.2f);
@@ -58,7 +58,7 @@ The torque is an N m value, which is fed forward to the loop that holds the link
 #include <Utilities/Math/Compensation/Gravity/Gravity.h>
 
 
-using GravityOffset = Compensation::Gravity<+[] {
+using GravityOffset = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>()
 		.Link(0.5f, 0.1f)
 		.Offset(0.2f);
@@ -81,7 +81,7 @@ With `Offset`, the offset can be set at run time, for a counterweight that chang
 #include <Utilities/Result/ResultStatus.h>
 
 
-using GravityOffset = Compensation::Gravity<+[] {
+using GravityOffset = Compensation::Gravity<[] {
 	return Compensation::GravityBuilder<float>()
 		.Link(0.5f, 0.1f)
 		.Offset(0.2f);

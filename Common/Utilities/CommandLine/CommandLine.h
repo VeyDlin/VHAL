@@ -16,7 +16,7 @@
 
 // A text console for one command set. The application feeds it bytes and calls Process from its main loop:
 //
-//   using AppCommands = CommandSet<+[] {
+//   using AppCommands = CommandSet<[] {
 //       return CommandSetBuilder()
 //           .Command("key", "press a key", &Key, Argument<uint8>("code"))
 //           .OnInterrupt(&StopMotor)

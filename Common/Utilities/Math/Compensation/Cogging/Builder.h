@@ -14,7 +14,7 @@ namespace Compensation {
 // The learning arguments are double constants: a float or double table converts them to its type, and an IQ table converts them from
 // float, after the range check of Cogging.
 //
-//   using Cogging = Compensation::Cogging<+[] {
+//   using Cogging = Compensation::Cogging<[] {
 //       return Compensation::CoggingBuilder<float>().Points(64).Table().Learning(0.1f, 0.5f);
 //   }>;
 template<RealType T>

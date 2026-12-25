@@ -98,7 +98,7 @@ namespace ViewPage {
 	}
 
 
-	using Table = RegisterView<+[] {
+	using Table = RegisterView<[] {
 		return RegisterViewBuilder()
 			.HoldingRegisters(0x0000, Variable(&setpoint, &CheckSetpoint))
 			.InputRegisters(0x0010, Computed(&ReadChipTemperature))
@@ -216,7 +216,7 @@ namespace I2cPlacementPage {
 	};
 
 
-	using Sensor = RegisterMapDescription<+[] {
+	using Sensor = RegisterMapDescription<[] {
 		return RegisterMapBuilder()
 			.Entry<Value::setpoint, uint16>().I2c(0x0010)
 			.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011).I2c(0x0012)

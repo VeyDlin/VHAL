@@ -6,7 +6,7 @@ keeps its value when the bus sags or rises. Header: `Common/Utilities/Math/Foc/M
 ```cpp
 #include <Utilities/Math/Foc/Loop.h>
 
-using Drive = Foc::Loop<+[] {
+using Drive = Foc::Loop<[] {
 	return Foc::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm().BusCompensation(24.0f);
 }>;
 

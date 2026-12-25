@@ -15,7 +15,7 @@ Smallest:
 ```cpp
 #include <Utilities/Math/Tuning/Model/StepFitter.h>
 
-using Fit = Tuning::StepFitter<+[] {
+using Fit = Tuning::StepFitter<[] {
 	return Tuning::StepFitterBuilder<float>()
 		.FixedRate(1000)
 		.Samples(200)
@@ -30,7 +30,7 @@ Largest:
 ```cpp
 #include <Utilities/Math/Tuning/Model/StepFitter.h>
 
-using FitFiltered = Tuning::StepFitter<+[] {
+using FitFiltered = Tuning::StepFitter<[] {
 	return Tuning::StepFitterBuilder<float>()
 		.FixedRate(1000)
 		.Filter(20.0f)
@@ -60,7 +60,7 @@ Once per tick, pass the output sample. The output is measured from the baseline 
 ```cpp
 #include <Utilities/Math/Tuning/Model/StepFitter.h>
 
-using Fit = Tuning::StepFitter<+[] {
+using Fit = Tuning::StepFitter<[] {
 	return Tuning::StepFitterBuilder<float>()
 		.FixedRate(1000)
 		.Samples(200)

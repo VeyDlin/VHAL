@@ -26,7 +26,7 @@
 //
 // Usage: the builder is the configuration, and the class is selected by the builder (Make returns the builder).
 //
-//   using Compliance = Robotics::Impedance<+[] {
+//   using Compliance = Robotics::Impedance<[] {
 //       return Robotics::ImpedanceBuilder<float>().Impedance().Axis().Mass(2.0f).Damping(40.0f).Stiffness(400.0f).Saturation(30.0f);
 //   }>;
 

@@ -1,6 +1,6 @@
 #pragma once
 // The builder of the MQTT broker, in the ClientBuilder style: every method returns a modified copy, and the broker takes the whole chain as
-// one constant expression, as in Mqtt::Broker<+[] { return Mqtt::BrokerBuilder()...; }>. The listener and the clock are required. The other
+// one constant expression, as in Mqtt::Broker<[] { return Mqtt::BrokerBuilder()...; }>. The listener and the clock are required. The other
 // settings have defaults. A missing required part fails the build with a Require message that starts with "MQTT: " (Utilities/CompileTime/
 // Require.h), and so does a value that the protocol does not allow.
 //

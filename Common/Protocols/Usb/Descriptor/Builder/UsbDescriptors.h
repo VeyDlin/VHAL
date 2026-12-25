@@ -17,7 +17,7 @@
 
 // The static storage of one device, built from a fluent chain. Usage:
 //
-//   using AppUsb = UsbDescriptors<+[] {
+//   using AppUsb = UsbDescriptors<[] {
 //       return UsbDeviceBuilder()
 //           .VendorId(0x1209)
 //           ...

@@ -88,7 +88,7 @@ void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // The packets of the board carry a CRC-16/MODBUS, high byte first. The default engine is the bitwise one.
-using Board = Vub::Stack<+[] {
+using Board = Vub::Stack<[] {
 	return Vub::Builder()
 		.Transform<Vub::Crc<Checksum::Crc16Modbus, Vub::CrcOrder::highByteFirst>>()
 		.Link<BoardLink>()
@@ -97,7 +97,7 @@ using Board = Vub::Stack<+[] {
 }>;
 
 // The same CRC with the table engine, for a product that has flash to spare for the table.
-using Fast = Vub::Stack<+[] {
+using Fast = Vub::Stack<[] {
 	return Vub::Builder()
 		.Transform<Vub::Crc<Checksum::Crc16Modbus::With<Checksum::CrcTable>, Vub::CrcOrder::highByteFirst>>()
 		.Link<BoardLink>()

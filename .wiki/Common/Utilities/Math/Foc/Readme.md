@@ -919,7 +919,7 @@ ParkTransformation<float> invPark;
 SpaceVectorGenerator<float> svg;
 
 // PI controller for d-axis current: keeps Id = 0 (for SPM motors). The output is the voltage, limited to half the bus (24 V).
-using CurrentPid = Pid::Controller<+[] {
+using CurrentPid = Pid::Controller<[] {
     return Pid::Builder<float>()
         .Proportional(5.0f)              // Kp — tune: start with Ls * bandwidth
         .Integral(500.0f)                // Ki — tune: start with Rs * bandwidth
@@ -933,7 +933,7 @@ CurrentPid pidId;
 CurrentPid pidIq;
 
 // PI speed controller (outer loop, can be called less frequently)
-using SpeedPid = Pid::Controller<+[] {
+using SpeedPid = Pid::Controller<[] {
     return Pid::Builder<float>()
         .Proportional(0.5f)
         .Integral(10.0f)
@@ -1158,7 +1158,7 @@ VoltageCalculator<float> voltCalc;
 SpaceVectorGenerator<float> svg;
 
 // Current PI controllers (same as Foc for PMSM example)
-using SensorlessCurrentPid = Pid::Controller<+[] {
+using SensorlessCurrentPid = Pid::Controller<[] {
     return Pid::Builder<float>().Proportional(5.0f).Integral(500.0f).OutputLimits(-12.0f, 12.0f).FixedRate(PWM_FREQ);
 }>;
 
@@ -1297,7 +1297,7 @@ SpaceVectorGenerator<float> svg;
 
 // Position Pid — output = voltage amplitude [V]
 // The cyclic input 0..360°: the error takes the short way across the 0/360 crossover, so 359° → 1° is a step of +2°.
-using PositionPid = Pid::Controller<+[] {
+using PositionPid = Pid::Controller<[] {
     return Pid::Builder<float>()
         .Proportional(5.0f)
         .Integral(0.5f)

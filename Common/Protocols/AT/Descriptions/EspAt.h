@@ -49,8 +49,8 @@ enum class EspAtJoinFailure : uint8 {
 };
 
 
-// The ESP-AT description. The chain is a captureless lambda, as in the other AT sets.
-using EspAt = AtCommandSet<+[] {
+// The chain of the ESP-AT description. It is a named function, so EspAt is one type in every file that includes this header.
+inline constexpr auto BuildEspAt() {
 	return AtCommandSetBuilder()
 		.Defaults(AtDefaults().TimeoutMs(2000))
 		.Modules(AtDataMode)
@@ -122,4 +122,8 @@ using EspAt = AtCommandSet<+[] {
 		.Urc<"CONNECT">()
 		.Urc<"CLOSED">()
 		.Urc<"+IPD">(Argument<uint16>("length"), Data());
-}>;
+}
+
+
+// The ESP-AT description.
+using EspAt = AtCommandSet<&BuildEspAt>;

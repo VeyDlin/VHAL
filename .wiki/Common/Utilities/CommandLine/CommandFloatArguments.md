@@ -5,7 +5,7 @@
 ```cpp
 ResultStatus Speed(CommandCall<AppContext> call, double gain, float rpm);
 
-using AppCommands = CommandSet<+[] {
+using AppCommands = CommandSet<[] {
 	return CommandSetBuilder()
 		.Command("speed", "set the speed", &Speed,
 			Argument<double>("gain").Range(0.0, 10.0),

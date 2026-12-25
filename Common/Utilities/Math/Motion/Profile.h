@@ -19,7 +19,7 @@ template<auto Make>
 inline constexpr bool ProfileHasJerk = Make().HasJerk();
 
 
-// The profile of a builder: Profile<+[] { return ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f); }> is a TrapezoidalProfile.
+// The profile of a builder: Profile<[] { return ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f); }> is a TrapezoidalProfile.
 template<auto Make>
 using Profile = std::conditional_t<
 	ProfileRetargets<Make>,

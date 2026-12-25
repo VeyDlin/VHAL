@@ -91,7 +91,7 @@ uint32 MicrosecondClock() {
 }
 
 
-using Device = Vub::Stack<+[] {
+using Device = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Gap>()
 		.GapCharacters(35, 9600)

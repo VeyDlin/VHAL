@@ -16,7 +16,7 @@ The configuration is a captureless lambda that returns a `ProfileBuilder`. `Velo
 #include <Utilities/Math/Motion/OnlineTrajectory.h>
 
 
-using Axis = Motion::OnlineTrajectory<+[] {
+using Axis = Motion::OnlineTrajectory<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
 }>;
 
@@ -34,7 +34,7 @@ A builder without `Jerk` is refused: the message names the missing limit.
 #include <Utilities/Math/Motion/OnlineTrajectory.h>
 
 
-using Axis = Motion::OnlineTrajectory<+[] {
+using Axis = Motion::OnlineTrajectory<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
 }>;
 
@@ -60,7 +60,7 @@ A target changed at a later tick is a call to `SetTarget` at that tick. The plan
 #include <Utilities/Math/Motion/OnlineTrajectory.h>
 
 
-using Axis = Motion::OnlineTrajectory<+[] {
+using Axis = Motion::OnlineTrajectory<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
 }>;
 
@@ -121,7 +121,7 @@ The velocity and the acceleration stay within their limits at every tick, becaus
 #include <Utilities/Math/IQMath/IQ.h>
 
 
-using Axis = Motion::OnlineTrajectory<+[] {
+using Axis = Motion::OnlineTrajectory<[] {
 	return Motion::ProfileBuilder<IQ<24>>()
 		.Velocity(IQ<24>(2.0f))
 		.Acceleration(IQ<24>(4.0f))
@@ -159,7 +159,7 @@ The RAM is the data and bss of the probe image. The float row has no RAM: its sq
 #include <Utilities/Math/Motion/OnlineTrajectory.h>
 
 
-using Axis = Motion::OnlineTrajectory<+[] {
+using Axis = Motion::OnlineTrajectory<[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
 }>;
 

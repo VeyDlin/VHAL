@@ -23,7 +23,7 @@
 //
 // Usage: the builder selects the integration, and the class is selected by the builder (Make returns the builder).
 //
-//   using Odometry = Robotics::DifferentialDrive<+[] {
+//   using Odometry = Robotics::DifferentialDrive<[] {
 //       return Robotics::DifferentialDriveBuilder<double>().WheelRadius(0.05).Track(0.30).ExactArc();
 //   }>;
 

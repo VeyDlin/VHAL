@@ -32,7 +32,7 @@ inline uint32 PortClockUs() {
 	return 0;
 }
 
-using PortStack = Vub::Stack<+[] {
+using PortStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::PC::SerialLink>()
@@ -68,7 +68,7 @@ inline uint32 NetClockUs() {
 	return 0;
 }
 
-using NetStack = Vub::Stack<+[] {
+using NetStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::PC::TcpLink>()
@@ -113,7 +113,7 @@ inline uint32 BulkClockUs() {
 	return 0;
 }
 
-using BulkStack = Vub::Stack<+[] {
+using BulkStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::PC::BulkLink>()
@@ -149,7 +149,7 @@ inline uint32 ReportClockUs() {
 }
 
 // A packet link: there is no framing, and a 64-byte report carries 63 bytes of packet.
-using ReportStack = Vub::Stack<+[] {
+using ReportStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Link<Vub::PC::HidLink<64>>()
 		.MaxPayload(60)

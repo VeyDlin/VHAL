@@ -89,7 +89,7 @@ inline uint32 PortClockUs() {
 	return 0;
 }
 
-using PortStack = Vub::Stack<+[] {
+using PortStack = Vub::Stack<[] {
 	return Vub::Builder()
 		.Framing<Vub::Cobs>()
 		.Link<Vub::PC::SerialLink>()
