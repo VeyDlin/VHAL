@@ -1066,7 +1066,49 @@ static void ListenerTakesThePortOfAnExpiredEntry() {
 }
 
 
+// The entry of a connection that the peer's FIN put into TIME-WAIT starts its time at the FIN, not at the ACK of that FIN, when the ACK went out
+// late: the link refused it, and the entry is made once it has gone (SettleTimeWait takes WaitStartMs). The port is free 2 MSL after the FIN.
+static void TimeWaitTimeStartsAtTheFinWhenItsAckWaitsForTheLink() {
+	simulatedNowMs = 1000U;
+	SimulatedLink wire(macB);
+	SimulatedLink link(macA);
+	SimulatedLink::Connect(link, wire);
+	TimeWaitOne host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	TcpIp::TcpSocket socket = OpenScripted(host, link, peerEndpoint, macB, timeWaitPeerIsn, 4096U, 1460U, TcpIp::TcpSocketSettings{}, localPort, localSequence);
+	VHAL_CHECK(socket.IsValid());
+	static_cast<void>(DrainWire(wire));
+	VHAL_CHECK_EQ(host.ShutdownTcp(socket), ResultStatus::ok);
+	host.Poll();
+	static_cast<void>(DrainWire(wire));
+	VHAL_CHECK(Deliver(link, PeerAck(peerEndpoint, localPort, timeWaitPeerIsn + 1U, localSequence + 2U)));
+	host.Poll();
+
+	std::array<uint8, 60> filler{};
+	for (std::size_t index = 0U; index < SimulatedLink::queueDepth; index++) {
+		VHAL_CHECK(wire.Inject(filler) == ResultStatus::ok);
+	}
+
+	uint32 finTime = 2000U;
+	simulatedNowMs = finTime;
+	VHAL_CHECK(Deliver(link, PeerFrame(peerEndpoint, macB, macA, addressA, localPort, timeWaitPeerIsn + 1U, localSequence + 2U, static_cast<uint8>(tcpFin | tcpAck), 4096U)));
+	host.Poll();
+	VHAL_CHECK_EQ(host.CloseTcp(socket), ResultStatus::ok);
+
+	simulatedNowMs = finTime + 50000U;
+	static_cast<void>(DrainWire(wire));
+	host.Poll();
+	static_cast<void>(DrainWire(wire));
+
+	simulatedNowMs = finTime + 60000U;
+	VHAL_CHECK_EQ(ConnectWithPort(host, localPort, peerEndpoint), ResultStatus::ok);
+}
+
+
 int main() {
+	TimeWaitTimeStartsAtTheFinWhenItsAckWaitsForTheLink();
 	SynDoesNotReopenAReleasedFinWait2();
 	ListenerTakesThePortOfAnExpiredEntry();
 	TimeWaitTableSizes();
