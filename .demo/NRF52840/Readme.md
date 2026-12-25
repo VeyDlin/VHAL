@@ -100,10 +100,10 @@ here.
 
 | Part | Size | Share |
 |------|-----:|------:|
-| text | 67,636 B | 8.3 % of the 815,104 B of application flash (`0x26000` to `0xED000`) |
+| text | 68,564 B | 8.4 % of the 815,104 B of application flash (`0x26000` to `0xED000`) |
 | data | 1,240 B | |
-| bss | 110,776 B | |
-| data and bss together | 112,016 B | 42.7 % of 256 KB |
+| bss | 110,904 B | |
+| data and bss together | 112,144 B | 42.8 % of 256 KB |
 | main stack (MDK `__STACK_SIZE`) | 8,192 B | 3.1 % of RAM |
 
 The other nRF targets are unchanged to the byte by this change. The per-part breakdown is in the map file, `build/MinSizeRel/NRF52840UsbNetwork.map`.
@@ -119,10 +119,10 @@ Measured on the board with a Windows 11 PC, the MinSizeRel build, each figure ov
 |------|-------------:|
 | PC to board (discard) | 2.4 Mbit/s |
 | Board to PC (characters) | 3.5 Mbit/s |
-| Echo, each way at the same time | 2.0 Mbit/s |
+| Echo, each way at the same time | 2.3 Mbit/s |
 | HTTP, `/bytes` of 1,000,000 bytes | 2.5 to 2.9 Mbit/s |
-| Echo of 1 byte | median 2.0 ms, 99 % within 3.5 ms |
-| Echo of 1000 bytes | median 7.6 ms, 99 % within 9.3 ms |
+| Echo of 1 byte | median 1.5 ms, 99 % within 6.7 ms |
+| Echo of 1000 bytes | median 7.1 ms, 99 % within 9.9 ms |
 
 The core is about 95 % busy at these rates, and about 40 % of its time is the interrupt of the USB driver. An `-O2` build gives 5 to 25 % more.
 
