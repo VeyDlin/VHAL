@@ -1,6 +1,7 @@
 #pragma once
 #include "../../EventMode.h"
 #include <System/System.h>
+#include <Utilities/Result/Result.h>
 
 #include <zephyr/kernel.h>
 
@@ -192,6 +193,27 @@ namespace OS {
 			if (taskHandle != nullptr) {
 				k_thread_resume(&taskHandle->thread);
 			}
+		}
+
+
+		// The unused bytes of the thread's stack, from k_thread_stack_space_get. The count is read from the stack's fill pattern, so it is
+		// exact only with CONFIG_INIT_STACKS, which the VHAL Zephyr test sets. Without CONFIG_THREAD_STACK_INFO the port gives notSupported.
+		inline static Result<uint32> wGetUnusedStackBytes(tTaskHandle const &taskHandle) {
+#if defined(CONFIG_THREAD_STACK_INFO)
+			if (taskHandle == nullptr) {
+				return ResultStatus::noInit;
+			}
+
+			std::size_t unused = 0U;
+			if (k_thread_stack_space_get(&taskHandle->thread, &unused) != 0) {
+				return ResultStatus::error;
+			}
+
+			return static_cast<uint32>(unused);
+#else
+			static_cast<void>(taskHandle);
+			return ResultStatus::notSupported;
+#endif
 		}
 
 

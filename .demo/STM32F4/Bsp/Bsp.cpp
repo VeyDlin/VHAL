@@ -3,6 +3,9 @@
 
 volatile uint32 Bsp::failedStep = 0;
 AUsb Bsp::usbAdapter;
+#if defined(VHAL_STM32_F4_ADC)
+	AAdc Bsp::adcAdapter{ ADC1 };
+#endif
 ResultStatus Bsp::initStatus = ResultStatus::noInit;
 
 
@@ -48,6 +51,9 @@ ResultStatus Bsp::Init() {
 	InitPeripheralClocks();
 	InitPins();
 	InitInterrupts();
+#if defined(VHAL_STM32_F4_ADC)
+	InitAdc();
+#endif
 
 	return initStatus;
 }
@@ -145,10 +151,17 @@ void Bsp::InitPins() {
 }
 
 
-// The USB interrupt is served at priority 1 and SysTick at priority 3, so the USB event handling is not delayed by the tick.
+// The USB interrupt is served at priority 1 and SysTick at priority 3, so the USB event handling is not delayed by the tick. With FreeRTOS
+// the USB interrupt is at 6. Its level must not be more urgent than configMAX_SYSCALL_INTERRUPT_PRIORITY (FreeRTOSConfig.h of the target),
+// because its handler signals the runner's thread through the link's service handler, which calls the kernel's FromISR function
+// (xTaskNotifyFromISR, through the FreeRTOS wrapper).
 void Bsp::InitInterrupts() {
 	NVIC_SetPriority(SysTick_IRQn, 3);
+#ifdef VHAL_RTOS
+	NVIC_SetPriority(OTG_FS_IRQn, 6);
+#else
 	NVIC_SetPriority(OTG_FS_IRQn, 1);
+#endif
 	NVIC_EnableIRQ(OTG_FS_IRQn);
 }
 
@@ -158,6 +171,19 @@ void Bsp::InitSystemTick() {
 	// 96 MHz clock cannot reach.
 	SysTick_Config(System::GetCoreClock() / 1000U);
 }
+
+
+#if defined(VHAL_STM32_F4_ADC)
+// The ADC clock is APB2 (96 MHz) divided by 8, which is 12 MHz. The temperature sensor and VREFINT are on the common path, which all ADCs
+// share. The sensor needs its start-up time after the path is set, LL_ADC_DELAY_TEMPSENSOR_STAB_US (stm32f4xx_ll_adc.h), and the wait is
+// here, before the first conversion.
+void Bsp::InitAdc() {
+	LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_ADC1);
+	LL_ADC_SetCommonClock(ADC1_COMMON, LL_ADC_CLOCK_SYNC_PCLK_DIV8);
+	LL_ADC_SetCommonPathInternalCh(ADC1_COMMON, LL_ADC_PATH_INTERNAL_TEMPSENSOR | LL_ADC_PATH_INTERNAL_VREFINT);
+	System::DelayUs(LL_ADC_DELAY_TEMPSENSOR_STAB_US);
+}
+#endif
 
 
 ResultStatus Bsp::FailAt(uint32 step) {

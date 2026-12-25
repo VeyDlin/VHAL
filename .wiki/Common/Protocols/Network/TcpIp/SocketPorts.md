@@ -66,6 +66,8 @@ No latency or power figure is given here, since none has been measured on a boar
 
 `Start()` returns `busy` when the runner runs already, and `invalidParameter` for a zero `pollIntervalMs` or `maximumSleepMs`. Both are cut to 30000 ms.
 
+`GetUnusedStackBytes()` returns the unused stack of the runner's thread, from the port's measure of the thread. It is `noInit` before `Start()`, and `notSupported` where the port does not measure stacks, as the host does. A status page reads it next to the stacks of the other threads.
+
 ### Who calls what
 
 The runner's `Call()`, `Wait()` and `WaitForActivity()` may be called from any thread except the runner's own. They hold the lock of the stack while they run, so they must not be called from:

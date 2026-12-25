@@ -481,6 +481,30 @@ void TestSetSamplingEventRefusedOnF4() {
 }
 
 
+// The common registers are shared by all ADCs. A prescaler and an internal path that the BSP has set stay.
+void TestSetParametersKeepsThePrescalerOfTheBsp() {
+	ResetCase();
+	simAdcCommon.CCR = ADC_CCR_TSVREFE | ADC_CCR_ADCPRE;
+	AdcAdapterF4 adapter(&regs);
+
+	static_cast<void>(adapter.SetParameters(AdcAdapterF4::Parameters()));
+
+	EXPECT(simAdcCommon.CCR == (ADC_CCR_TSVREFE | ADC_CCR_ADCPRE));
+}
+
+
+// The reset value of the prescaler becomes a division by 4, and the internal path is not touched.
+void TestSetParametersReplacesTheResetPrescaler() {
+	ResetCase();
+	simAdcCommon.CCR = ADC_CCR_TSVREFE;
+	AdcAdapterF4 adapter(&regs);
+
+	static_cast<void>(adapter.SetParameters(AdcAdapterF4::Parameters()));
+
+	EXPECT(simAdcCommon.CCR == (ADC_CCR_TSVREFE | LL_ADC_CLOCK_SYNC_PCLK_DIV4));
+}
+
+
 
 class ResolutionAdapterF4 : public AdcAdapterF4 {
 public:
@@ -750,6 +774,8 @@ int main() {
 	TestWatchdogEightBitThresholdsAreResultUnits();
 	TestWatchdogRefusesThresholdAboveResolution();
 	TestAbortWatchDogLeavesOverrunInterrupt();
+	TestSetParametersKeepsThePrescalerOfTheBsp();
+	TestSetParametersReplacesTheResetPrescaler();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

@@ -6,6 +6,8 @@
 #include <OS/Mutex.h>
 #include <OS/CriticalSection.h>
 #include <OS/Rtos.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
 
 #include <HostTestSupport.h>
 #include <VhalCheck.h>
@@ -101,6 +103,7 @@ public:
 
 std::array<ShortThread, 300> shortThreads;
 FlagThread flagThread;
+FlagThread unstartedThread;
 SignalWaiter signalBefore;
 SignalWaiter signalDuring;
 SignalWaiter zeroWait;
@@ -256,6 +259,19 @@ void TestManyShortThreads() {
 }
 
 
+// The host threads run on the host's own stacks, which the port does not measure. The count is notSupported for a thread that has run, and
+// for one that was never created.
+void TestUnusedStackNotSupported() {
+	Result<uint32> started = flagThread.GetUnusedStackBytes();
+	VHAL_CHECK(started.IsErr());
+	VHAL_CHECK(started.Error() == ResultStatus::notSupported);
+
+	Result<uint32> unstarted = unstartedThread.GetUnusedStackBytes();
+	VHAL_CHECK(unstarted.IsErr());
+	VHAL_CHECK(unstarted.Error() == ResultStatus::notSupported);
+}
+
+
 // A critical section keeps another thread out until the section ends.
 void TestCriticalSectionExcludes() {
 	{
@@ -284,6 +300,7 @@ int main() {
 	TestForeverWait();
 	TestSignalOutsideMask();
 	TestSleepUntilPeriods();
+	TestUnusedStackNotSupported();
 	TestCriticalSectionExcludes();
 
 	VhalCheck::ExitNow("TestHostThreads");

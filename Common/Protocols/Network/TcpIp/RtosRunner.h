@@ -61,6 +61,7 @@
 #include <Protocols/Network/EthernetLink.h>
 #include <Protocols/Network/TcpIp/StackRunner.h>
 #include <Utilities/Callback/Function.h>
+#include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
 #include <chrono>
@@ -184,6 +185,13 @@ public:
 		serviced = stack.SetServiceHandler(EthernetLink::ServiceDelegate::Bind<RtosRunner, &RtosRunner::Wake>(this)) == ResultStatus::ok;
 		worker.Signal(StartBit);
 		return ResultStatus::ok;
+	}
+
+
+	// The unused stack of the runner's thread, from the port's measure of the thread. noInit before Start(); notSupported where the port does
+	// not measure stacks.
+	Result<uint32> GetUnusedStackBytes() const {
+		return worker.GetUnusedStackBytes();
 	}
 
 

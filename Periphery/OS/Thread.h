@@ -1,5 +1,7 @@
 #pragma once
 #include "Port/Wrapper.h"
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
 #include <array>
 #include <chrono>
 #include <chrono>
@@ -55,6 +57,14 @@ namespace OS {
 
 		inline void Suspend() {
 			RtosWrapper::wTaskSuspend(handle);
+		}
+
+
+
+		// The bytes of the thread's stack that have never been used, from the kernel's high-water mark. A thread that was not created has
+		// no stack to measure: noInit. Where the port does not measure stacks, it gives notSupported.
+		inline Result<uint32> GetUnusedStackBytes() const {
+			return RtosWrapper::wGetUnusedStackBytes(handle);
 		}
 
 

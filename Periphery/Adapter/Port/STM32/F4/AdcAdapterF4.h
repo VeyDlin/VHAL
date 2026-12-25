@@ -19,7 +19,6 @@ class AdcAdapterF4: public AdcAdapter<ADC_TypeDef> {
 #endif
 protected:
 	constexpr static uint32 stabilizationTime = 3;
-	constexpr static uint32 tempSensorStabilizationTime = 3;
 
 	constexpr static uint16 watchdogThresholdMax = 0xFFF;
 
@@ -296,7 +295,7 @@ public:
 	// Turns the ADC instance off and resets its registers, in the order of LL_ADC_DeInit (stm32f4xx_ll_adc.c, the function that
 	// resets one instance). The regular and injected groups end first, through the Abort functions, and the instance is disabled
 	// with both triggers set to software, so no external event starts a conversion while it stops. LL_ADC_DeInit also clears
-	// CCR, which holds TSVREFE and ADCPRE for every ADC instance. This port never calls LL_ADC_DeInit and never writes CCR: the
+	// CCR, which holds TSVREFE and ADCPRE for every ADC instance. This port never calls LL_ADC_DeInit and does not write CCR here: the
 	// common registers stay as they are, for the other instances. The cached state is reset to that of a fresh adapter.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
@@ -465,19 +464,12 @@ protected:
 		}
 
 
-		LL_ADC_CommonInitTypeDef initCommon = {
-			.CommonClock = LL_ADC_CLOCK_SYNC_PCLK_DIV4, // TODO: CommonClock!
-
-			#if defined(ADC_MULTIMODE_SUPPORT)
-				.Multimode = LL_ADC_MULTI_INDEPENDENT, // TODO: Multimode!
-				.MultiDMATransfer = LL_ADC_MULTI_REG_DMA_EACH_ADC,
-				.MultiTwoSamplingDelay = LL_ADC_MULTI_TWOSMP_DELAY_5CYCLES // TODO: MultiTwoSamplingDelay!
-			#endif
-		};
-		if(LL_ADC_CommonInit(__LL_ADC_COMMON_INSTANCE(adcHandle), &initCommon) != ErrorStatus::SUCCESS) {
-			return ResultStatus::error;
+		// The prescaler is shared by every ADC, and a value that the BSP has set stays. The reset value divides APB2 by 2, which is above the limit of
+		// the ADC clock at the usual APB2 frequencies, so it becomes a division by 4.
+		ADC_Common_TypeDef *common = __LL_ADC_COMMON_INSTANCE(adcHandle);
+		if (LL_ADC_GetCommonClock(common) == LL_ADC_CLOCK_SYNC_PCLK_DIV2) {
+			LL_ADC_SetCommonClock(common, LL_ADC_CLOCK_SYNC_PCLK_DIV4);
 		}
-
 
 		return AfterInitialization();
 	}
