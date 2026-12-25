@@ -176,6 +176,105 @@ Each run prints one line with the bytes, the seconds, the rate in bytes per seco
 result (PASS or FAIL). Add `--loss 3` to either run to drop every third outgoing frame on the PC side, so the resends are exercised too.
 The measured runs are in the board check's wiki page (`.wiki/Common/Protocols/Vub/.tool/board/Readme.md`, Results).
 
+## USB network build (TCP/IP over CDC-NCM)
+
+A fourth target, `UsbNetworkF411`, makes the board a network adapter for the PC. The device is one CDC-NCM function (Windows 10 2004 and
+later, Linux `cdc_ncm` and macOS bind to it, with no driver). Its TCP/IP stack is the library's, and it runs in a FreeRTOS thread with the
+HTTP server and the three stream services in threads of their own. Nothing here has run on a board yet: the build, the sizes and the stack
+estimates below are measured or derived from the build, and the checks in the last part of this section are still to do.
+
+The demo is named by its chip. The product ID is `1209:000C` (a test value for this demo only), and the product string is "NCM TCP/IP
+Demo". The MAC addresses come from the unique ID, locally administered: the host's (the adapter the PC shows) and the device's.
+
+**Addresses.** The device is `192.168.7.1/24`. Its DHCP server leases `192.168.7.100` to `192.168.7.103` to the PC. The lease has **no router
+and no DNS server**: the PC keeps its own default route and its own DNS, and the device is a second network on the PC, not a gateway for it.
+The PC's own network (Wi-Fi, Ethernet) stays as it was.
+
+**Services.**
+
+| Port | Service | What it does |
+|------|---------|--------------|
+| 80 | HTTP | `/` a small page without outside resources; `/status` JSON: the uptime, the unused stack of each thread, the counters of the link and of the stack; `/bytes?count=N` N bytes of a pattern, N from 1 to 1048576 (anything else is 400) |
+| 7 | Echo (RFC 862) | Sends back what it reads |
+| 9 | Discard (RFC 863) | Reads and drops, so it measures the PC-to-device direction |
+| 19 | Characters (RFC 864) | A stream of the printable ring, 72 characters a line, until the PC stops reading or closes |
+
+Each stream service serves one connection at a time, in its own thread. A connection ends when the peer closes it or resets it, or when a
+write has no room for 2 seconds; the service then takes the next one. A peer that stops reading holds only its own service. The HTTP server
+is one thread for all its connections: a `/bytes` response that waits for a PC that does not read holds it for at most the 10-second
+response deadline, so `/status` may wait that long behind it.
+
+**Commands on the PC** (Windows, with `curl` and `ncat` from Nmap on the path):
+
+```sh
+ping 192.168.7.1
+curl http://192.168.7.1/
+curl http://192.168.7.1/status
+curl -o NUL -w "%{speed_download}\n" "http://192.168.7.1/bytes?count=1048576"   # device to PC, bytes per second
+ncat 192.168.7.1 7                                                             # echo: type a line and read it back
+ncat 192.168.7.1 19                                                            # characters: Ctrl+C to stop
+ncat 192.168.7.1 9 < some-file.bin                                             # PC to device, time it: discard
+```
+
+Rates in Mbit/s are the bytes per second times 8 and divided by 1,000,000, the way an internet speed is given. A full-speed USB bus carries
+12 Mbit/s in all, shared by both directions and by the protocol overhead, so the figures are below 12 whatever the stack does.
+
+**Sizes** (`arm-none-eabi-gcc` 15.2, `-Os` in Release, the `UsbNetworkF411.elf` of this build):
+
+| Build | text | data | bss | Used RAM of 128 KB | Used flash of 512 KB |
+|-------|-----:|-----:|----:|-------------------:|---------------------:|
+| Release (MinSizeRel) | 70,300 B | 44 B | 64,280 B | 64,324 B (49.1 %) | 70,344 B (13.4 %) |
+| Debug | 247,316 B | 136 B | 64,616 B | 64,752 B | 247,452 B |
+
+The text and the bss are the link's, from the map file of the target and the symbol table: the map totals agree with them to within 2 %.
+Shares of the Release build's RAM (64,324 B) and of its text:
+
+| Part | RAM (bss) | Text | Share of RAM |
+|------|----------:|-----:|-------------:|
+| Stack: the `Interface` with its TCP tables (5 connections of 2048 + 2048 bytes), the UDP socket, the frame buffers | 27,132 B | 23,124 B | 42.2 % |
+| NCM function (2048-byte NTBs each way, 4 frames in each queue) | 17,136 B | 5,012 B | 26.6 % |
+| Thread stacks, all (runner 2048, HTTP 2048, three services 3 × 1536 bytes; without the kernel's idle and timer stacks; included in the rows of the runner, the HTTP server and the services, so the shares above do not add up to 100 %) | 8,704 B | | 13.5 % |
+| HTTP server, incl. its thread's stack | 4,552 B | 7,220 B | 7.1 % |
+| Stream services, three, incl. their stacks | 6,936 B | (in the demo's 12,569 B) | 10.8 % |
+| Runner, incl. its 2048-byte stack | 2,384 B | 5,450 B | 3.7 % |
+| DHCP server | 1,472 B | (in the stack) | 2.3 % |
+| Kernel: the lists, the idle and timer task memory | 1,665 B | 8,376 B | 2.6 % |
+
+The demo's own text is 12,569 B: the services, the status page, the random source and the start. The USB port and the Bsp take 7,297 B of
+text. The map file is written as `USBCdcF411.map` for every target, since its name comes from the project name in `vhal.cmake`: copy it
+after the link of this target if the map is needed.
+
+**Thread stacks.** The sizes are the plan's: 512 words for the runner and the HTTP server, 384 for each stream service. The estimates
+below are the depth along the deepest path that the `-fstack-usage` files show (`build/Release/CMakeFiles/UsbNetworkF411.dir`), with the
+frames of the functions that are not inlined and an exception frame with the FPU's registers. They are estimates, not measurements:
+
+| Thread | Stack | Estimated depth | Path |
+|--------|------:|----------------:|------|
+| Runner (`aboveNormal`) | 512 words | about 220 words | `Loop`, then the work function's DHCP path (`ReceiveMessages`, `HandleDiscover`, `Deliver`, `SendReply`, `WriteOptions`) and the send |
+| HTTP server (`normal`) | 512 words | about 290 words | `Process`, then `WriteGenerated`, `WriteBytes`, `SocketPort::WriteByteArray`, the runner's `Wait` |
+| Each stream service (`belowNormal`) | 384 words | about 120 words | `Serve`, then `ReadByteArray` or `WriteByteArray` and the runner's `Wait` |
+
+These are for the board check to measure with `GetUnusedStackBytes()` (the `/status` page, after load). The runner's own count is not on
+that page: the runner has no accessor to its thread (see the report of this demo's step).
+
+**Build.** The target is in the same CMake project. It is the only target with FreeRTOS: `vhal_freertos()` sets the kernel for this
+folder and the `FREERTOS` keyword of `vhal_target` adds it, so the other targets link no kernel.
+
+```sh
+cmake --preset Release -B build/Release
+cmake --build build/Release --target UsbNetworkF411 -j 2
+```
+
+**Not run on a board.** Everything in this section. Still to check on the board, in order: the enumeration and the NCM link; the lease
+and the PC's default route (unchanged); `ping`; `/` and `/status`; echo and discard; both rates in Mbit/s next to the 12 Mbit/s bus; the
+stacks after the load (`/status`); an hour of traffic; a replug; the PC's sleep and wake; the random source's first connection.
+
+**Files.** In `Application/DemoUsbNetwork/`: `Config/` the target's `VHALConfig.h` and `FreeRTOSConfig.h` (static allocation, no heap, the
+priorities that the USB interrupt needs, the assert that keeps its file and line); `Descriptors/NetworkDescriptors.h` the device and
+configuration descriptors with their checks; `Network/NetworkStack.h` the stack's types and the builder; `Network/StreamService.h/.cpp` the
+three stream services; `Network/WebService.h/.cpp` the HTTP routes and the web thread; `Network/Entropy.h/.cpp` the random source;
+`DemoUsbNetwork.h/.cpp` the static objects, the identity and `Run()`, which starts the runner before the USB device and then the scheduler.
+
 ## Build
 
 Both presets build with `arm-none-eabi-g++`. Run from this folder:
@@ -202,7 +301,7 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpee
 - `CMakeLists.txt`, `CMakePresets.json`, `arm-none-eabi.cmake`: the build, the presets `Debug`, `Release`, `RelSpeed`, `RelDebug`.
 - `STM32F411XE_FLASH.ld`: the linker script for 512 KB flash and 128 KB SRAM.
 - `main.cpp`: calls `Bsp::Init()` and then `Application::Init()`. Nothing else.
-- `Application/Application.h/.cpp`: starts the demo. It reads `BSP::GetInitStatus()`, stops when the clock did not start, then runs `DemoVubPsram::Run()` for `VHAL_DEMO_VUB_PSRAM` and `DemoUsbCdc::Run()` otherwise.
+- `Application/Application.h/.cpp`: starts the demo. It reads `BSP::GetInitStatus()`, stops when the clock did not start, then runs `DemoUsbNetwork::Run()` for `VHAL_DEMO_USB_NETWORK`, `DemoVubPsram::Run()` for `VHAL_DEMO_VUB_PSRAM` and `DemoUsbCdc::Run()` otherwise.
 - `BSP/`: the clocks, the pins, the interrupts, the unique ID, the LED and the key. `Bsp/Irq/` has the SysTick and OTG FS handlers.
 - `Application/DemoUsbCdc/`: the console. `Descriptors/CdcDescriptors.h` has the device and configuration descriptors and
   their compile-time checks. `Console/CdcPrint.h` is the print over the port, with the TX ring size and its reason.
