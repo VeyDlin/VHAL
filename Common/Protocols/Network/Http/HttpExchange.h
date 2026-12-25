@@ -5,6 +5,7 @@
 #include <System/System.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Callback/Ref.h>
+#include <Utilities/Data/TextBytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/TextNumber/TextNumber.h>
@@ -593,8 +594,9 @@ public:
 	}
 
 
-	ResultStatus Respond(uint16 status, std::string_view body) {
-		return Respond(status, std::span<const uint8>(reinterpret_cast<const uint8 *>(body.data()), body.size()));
+	// Respond(status) sends a response with no body: Content-Length 0 as for an empty text.
+	ResultStatus Respond(uint16 status, std::string_view body = std::string_view()) {
+		return Respond(status, AsBytes(body));
 	}
 
 
@@ -897,7 +899,7 @@ private:
 	// Writes the texts in order and stops at the first error.
 	ResultStatus WriteTexts(std::initializer_list<std::string_view> texts) {
 		for (std::string_view text : texts) {
-			std::span<const uint8> bytes(reinterpret_cast<const uint8 *>(text.data()), text.size());
+			std::span<const uint8> bytes = AsBytes(text);
 			ResultStatus result = WriteBytes(bytes);
 			if (result != ResultStatus::ok) {
 				return result;

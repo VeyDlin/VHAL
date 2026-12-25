@@ -9,6 +9,7 @@
 //
 // A later module (the QoS 1 module is one, a will, MQTT 5.0) is added the same way: one flag in ClientSettings, one builder method here
 // that sets it, and an if constexpr in the client that reads it. A module that is not chosen is not built into the client.
+#include <Protocols/Network/MillisecondClock.h>
 #include <Protocols/Network/Mqtt/ClientSessionStore.h>
 #include <Protocols/Network/Mqtt/ConnectPacket.h>
 #include <Protocols/Network/Mqtt/Data.h>
@@ -234,10 +235,11 @@ public:
 	}
 
 
-	// The clock: a function that returns milliseconds as uint32. The client takes wrap-safe differences of its values (Ticks.h). Required.
-	template <uint32 (*Fn)()>
-	constexpr ClientBuilder<TransportKind, Fn, SessionStoreKind> Clock() const {
-		return ClientBuilder<TransportKind, Fn, SessionStoreKind>(settings);
+	// The clock: a function that returns milliseconds as uint32 or uint64, for example System::GetMs. Required. A uint64 clock is cut to its
+	// low 32 bits (Protocols/Network/MillisecondClock.h); the client takes wrap-safe differences of its values (Ticks.h).
+	template <auto (*Fn)()>
+	constexpr ClientBuilder<TransportKind, MillisecondClock<Fn>(), SessionStoreKind> Clock() const {
+		return ClientBuilder<TransportKind, MillisecondClock<Fn>(), SessionStoreKind>(settings);
 	}
 
 

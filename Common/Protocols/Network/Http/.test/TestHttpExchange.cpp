@@ -129,6 +129,18 @@ void ExchangeKeepAliveHeaderHttp10() {
 }
 
 
+// Respond() without a body writes the status line and an empty body. The header block is not compared here: a 204 response must not
+// carry a Content-Length (RFC 9110 section 8.6), and the writer's header choice for it is a separate question.
+void ExchangeRespondWithoutBody() {
+	FakeSocket socket;
+	HttpRequestHead head = MakeHead(HttpRequestMethod::Get, HttpVersion::Http11, "/items/42", true);
+	HttpExchange exchange = MakeExchange(head, "/items/42", socket, false);
+	VHAL_CHECK(exchange.Respond(204U) == ResultStatus::ok);
+	VHAL_CHECK(socket.written.starts_with("HTTP/1.1 204 No Content\r\n"));
+	VHAL_CHECK(socket.written.ends_with("\r\n\r\n"));
+}
+
+
 void ExchangeCloseHeaderWhenNotKeepAlive() {
 	FakeSocket socket11;
 	HttpRequestHead head11 = MakeHead(HttpRequestMethod::Get, HttpVersion::Http11, "/items/42", false);
@@ -1085,6 +1097,7 @@ int main() {
 	} cases[] = {
 		{ "http-exchange-keep-alive-bytes-11", ExchangeKeepAliveBytes11 },
 		{ "http-exchange-keep-alive-header-10", ExchangeKeepAliveHeaderHttp10 },
+		{ "http-exchange-respond-without-body", ExchangeRespondWithoutBody },
 		{ "http-exchange-close-header", ExchangeCloseHeaderWhenNotKeepAlive },
 		{ "http-exchange-chunked-bytes", ExchangeChunkedBytes },
 		{ "http-exchange-chunked-connection-header", ExchangeChunkedConnectionHeader },

@@ -20,4 +20,10 @@ vhal_headers(
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Periphery")
 
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery")
+
 vhal_check(../../../Drivers/Memory/Nor/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/EthernetLink.md)
