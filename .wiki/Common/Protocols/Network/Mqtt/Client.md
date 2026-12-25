@@ -216,7 +216,6 @@ A quality above the one the builder built returns `notSupported`, with nothing s
 #include <span>
 
 
-// The clock of the client, in milliseconds, from the low 32 bits of the system count.
 using Client = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
@@ -295,7 +294,6 @@ A close clears the inbound table, unless the store keeps the session and the con
 #include <span>
 
 
-// The clock of the client, in milliseconds, from the low 32 bits of the system count.
 using Client = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
@@ -736,7 +734,6 @@ If a resubscribe closes the connection, `Lost` comes before the `Connected` that
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 
-// The clock: the low 32 bits of the system's millisecond count, which the client's differences are right across.
 using ReconnectClient = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<SocketAdapter>>()
@@ -971,7 +968,6 @@ A PUBLISH whose head does not fit the server's Maximum Packet Size returns `buff
 #include <span>
 
 
-// The clock of the client, in milliseconds: the low 32 bits of the system's count.
 using AliasClient = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
@@ -1008,7 +1004,6 @@ The example connects with a session that lasts an hour, lets the server assign t
 #include <span>
 
 
-// The clock of the client, in milliseconds: the low 32 bits of the system's count.
 using Client5 = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
@@ -1077,7 +1072,6 @@ MQTT 5.0 section 4.10 describes a request and its response with two properties o
 #include <span>
 
 
-// The clock of the client, in milliseconds: the low 32 bits of the system's count.
 using RequestClient = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Version5()

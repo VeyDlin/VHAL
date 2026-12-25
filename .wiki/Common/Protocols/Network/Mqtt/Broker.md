@@ -191,7 +191,6 @@ A filter that is identical to one of the client's own entries replaces that entr
 #include <Utilities/DataTypes.h>
 
 
-// The clock of the broker, in milliseconds.
 // Four clients, each with at most two entries in a pool of eight, and a store of four sessions of up to four filters. Four times two is not above
 // eight, so GuaranteeRestore() holds, and the build checks it. A client that asks for a third filter gets 0x80 for it.
 using CappedBroker = Mqtt::Broker<+[] {
@@ -687,7 +686,6 @@ A refused restore frees the pool entries that it made, and the store is only rea
 #include <Utilities/DataTypes.h>
 
 
-// The clock of the broker, in milliseconds.
 // Four sessions, each with up to eight subscriptions of 32 bytes, and a store that keeps the last-seen times. A session that is offline for ten
 // minutes is discarded, and when the store is full, the expired sessions go first.
 using ExpiringBroker = Mqtt::Broker<+[] {
@@ -733,7 +731,6 @@ The statistic `sessionsExpired` counts the discards of the expiry. It is in `Sta
 #include <utility>
 
 
-// The clock of the broker, in milliseconds. System::GetMs() counts 64 bits, and the broker takes the low 32.
 // The store of the sessions: four sessions, each with eight subscriptions of up to 32 bytes, four held QoS 2 identifiers, identifiers of up to 23 bytes,
 // and eight messages of up to 64 bytes together, with the last-seen times.
 using PersistentBrokerStore = Mqtt::EbdbBrokerSessionStore<4U, 8U, 32U, 4U, 23U, 8U, 64U, true>;
@@ -844,7 +841,6 @@ Until part B, a QoS 1 or QoS 2 message in flight was forgotten when its connecti
 #include <string_view>
 
 
-// The clock of the broker, in milliseconds, as in the example above.
 // Four sessions, each with up to eight subscriptions of 32 bytes and two held QoS 2 identifiers.
 using Broker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
@@ -993,8 +989,6 @@ The example serves clients over TCP on port 1883. The adapter is the port's list
 #include <span>
 
 
-// The clock of the broker, in milliseconds. System::GetMs() counts 64 bits, and the broker takes the low 32. The low 32 bits wrap about
-// every 49 days, and the broker's differences are wrap-safe.
 // The application's handling of a setpoint. Its definition belongs to the application.
 void ApplySetpoint(uint8 value);
 

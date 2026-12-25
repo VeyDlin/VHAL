@@ -55,7 +55,7 @@ struct DhcpServerSettings {
 
 	// The first address of the pool. The pool is this address and the Leases - 1 addresses after it, all of them host addresses of the interface's
 	// subnet other than the interface's own address.
-	Ipv4Address firstAddress{};
+	Ipv4Address firstAddress;
 
 	// The lease time in seconds, at least 60 (Start refuses less with invalidParameter). 0xFFFFFFFF is an infinite lease.
 	uint32 leaseSeconds = 3600U;
