@@ -113,6 +113,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpClient.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/DhcpServer.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpSequence.h"
+  "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/SlotGeneration.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpTimeWaitTable.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpRetransmitTimer.h"
   "${VHAL_ROOT}/Common/Protocols/Network/TcpIp/TcpCongestion.h"
