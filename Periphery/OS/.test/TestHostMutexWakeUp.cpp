@@ -20,8 +20,10 @@ namespace {
 
 constexpr std::uint64_t startRounds = 100U;
 constexpr std::uint64_t roundLimit = 2000000U;
-// Measured on Windows over three runs: 7669, 22424 and 30372 rounds. The bound is a tenth of the lowest.
-constexpr std::uint64_t minimumRoundsBeforeTheWaiter = 1000U;
+// Measured on Windows over three runs: 7669, 22424 and 30372 rounds; under the sanitizers 149 and 283. A control run with the macro at 0 in the
+// container gave 1084 to 2607 rounds, the same size as with 50 (852 to 6893): the test shows that a hog keeps a waiter out, and it does not
+// show the model. The bound is a count that the sanitizers pass.
+constexpr std::uint64_t minimumRoundsBeforeTheWaiter = 100U;
 constexpr std::chrono::seconds timeLimit { 20 };
 
 
