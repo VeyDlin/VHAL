@@ -49,15 +49,10 @@ The broker is a template over a constant expression that returns the builder. Th
 #include <Utilities/DataTypes.h>
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using Broker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&MonotonicMs>()
+		.Clock<&System::GetMs>()
 		.MaxClients(4U)
 		.MaxPacketSize(256U)
 		.WriteTimeout(1000U)
@@ -70,7 +65,7 @@ using Broker = Mqtt::Broker<+[] {
 | Call | Default | Sets |
 |------|---------|------|
 | `.Listener<T>()` | None: required | The listener class. `T` must satisfy `Mqtt::Listener` (see [Transports](Transports.md)). `SocketListener<>` is the socket wrapper. |
-| `.Clock<&Fn>()` | None: required | The function that returns the time in milliseconds as `uint32`. The broker takes wrap-safe differences of its values. |
+| `.Clock<&Fn>()` | None: required | The function that returns the time in milliseconds, as `uint32` or `uint64`, for example `System::GetMs`. A `uint64` clock is cut to its low 32 bits. The broker takes wrap-safe differences of its values. |
 | `.MaxClients(count)` | 4 | The number of clients served at once. Each one takes a slot. At least 1. |
 | `.MaxPacketSize(bytes)` | 256 | The size of the receive buffer of each slot, and of the shared send buffer. A packet larger than the receive buffer is refused. It holds the whole packet, with its fixed header. |
 | `.WriteTimeout(ms)` | 1000 | The time that one write to a client may take. A write that fails or times out closes that client. |
@@ -197,17 +192,12 @@ A filter that is identical to one of the client's own entries replaces that entr
 
 
 // The clock of the broker, in milliseconds.
-inline uint32 CappedMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // Four clients, each with at most two entries in a pool of eight, and a store of four sessions of up to four filters. Four times two is not above
 // eight, so GuaranteeRestore() holds, and the build checks it. A client that asks for a third filter gets 0x80 for it.
 using CappedBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&CappedMs>()
+		.Clock<&System::GetMs>()
 		.MaxClients(4U)
 		.Subscriptions(8U, 32U, 2U)
 		.GuaranteeRestore()
@@ -270,15 +260,10 @@ The QoS 1 and QoS 2 modules are built by `.QualityOfService(highest, inFlightPer
 #include <span>
 
 
-inline uint32 QualityMonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using QualityBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&QualityMonotonicMs>()
+		.Clock<&System::GetMs>()
 		.Subscriptions(16U, 64U)
 		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U);
 }>;
@@ -286,9 +271,7 @@ using QualityBroker = Mqtt::Broker<+[] {
 
 // Sends a reading at QoS 1. A subscriber granted 0 gets it at QoS 0. A quality above the built QoS would return notSupported.
 inline ResultStatus PublishReading(QualityBroker& broker, std::span<const uint8> reading) {
-	Mqtt::PublishOptions options;
-	options.quality = Mqtt::QualityOfService::AtLeastOnce;
-	return broker.Publish("sensor/temperature", reading, options);
+	return broker.Publish("sensor/temperature", reading, { .quality = Mqtt::QualityOfService::AtLeastOnce });
 }
 ```
 
@@ -305,15 +288,10 @@ With `ExactlyOnce` the same builder takes the QoS 2 module, and a command sent a
 #include <span>
 
 
-inline uint32 CommandMonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using CommandBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&CommandMonotonicMs>()
+		.Clock<&System::GetMs>()
 		.Subscriptions(16U, 64U)
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U);
 }>;
@@ -321,9 +299,7 @@ using CommandBroker = Mqtt::Broker<+[] {
 
 // Sends a command at QoS 2. A subscriber granted 1 gets it at QoS 1, and one granted 0 at QoS 0.
 inline ResultStatus PublishCommand(CommandBroker& broker, std::span<const uint8> command) {
-	Mqtt::PublishOptions options;
-	options.quality = Mqtt::QualityOfService::ExactlyOnce;
-	return broker.Publish("device/command", command, options);
+	return broker.Publish("device/command", command, { .quality = Mqtt::QualityOfService::ExactlyOnce });
 }
 ```
 
@@ -340,16 +316,11 @@ A retained message (MQTT 3.1.1 section 3.3.1.3) is the last message that a clien
 #include <Utilities/DataTypes.h>
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // The RAM store of 16 retained messages, each with a topic of up to 64 bytes and a payload of up to 256 bytes.
 using RetainedBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&MonotonicMs>()
+		.Clock<&System::GetMs>()
 		.Retained<Mqtt::MemoryRetainedStore<16U, 64U, 256U>>();
 }>;
 ```
@@ -455,11 +426,6 @@ The example opens the database on the device's `IFileSystem`, creates it on the 
 #include <utility>
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // The store of the retained messages: 16 messages, each with a topic of up to 15 bytes and a payload of up to 256 bytes.
 using PersistentRetainedStore = Mqtt::EbdbRetainedStore<16U, 15U, 256U>;
 
@@ -468,7 +434,7 @@ using PersistentRetainedStore = Mqtt::EbdbRetainedStore<16U, 15U, 256U>;
 using PersistentBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&MonotonicMs>()
+		.Clock<&System::GetMs>()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
 		.Retained<PersistentRetainedStore>();
 }>;
@@ -528,11 +494,6 @@ A will (MQTT 3.1.1 section 3.1.2.5) is a message that the broker publishes for a
 #include <string_view>
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // The application's reaction to the will of a device. Its definition belongs to the application.
 void ApplyOffline(std::string_view clientIdentifier);
 
@@ -541,7 +502,7 @@ void ApplyOffline(std::string_view clientIdentifier);
 using WillBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&MonotonicMs>()
+		.Clock<&System::GetMs>()
 		.Will(64U, 128U);
 }>;
 
@@ -644,15 +605,10 @@ A broker with the two shipped wrappers is built as follows. The clock is the sam
 inline constexpr std::array<Mqtt::Credential, 2U> users{ { { "device", "token-1", "" }, { "gateway", "token-2", "" } } };
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using Broker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&MonotonicMs>()
+		.Clock<&System::GetMs>()
 		.Authenticator<Mqtt::StaticCredentials<2U, users>>()
 		.Authorizer<Mqtt::TopicPrefixAuthorizer>();
 }>;
@@ -732,17 +688,12 @@ A refused restore frees the pool entries that it made, and the store is only rea
 
 
 // The clock of the broker, in milliseconds.
-inline uint32 ExpiryMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // Four sessions, each with up to eight subscriptions of 32 bytes, and a store that keeps the last-seen times. A session that is offline for ten
 // minutes is discarded, and when the store is full, the expired sessions go first.
 using ExpiringBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&ExpiryMs>()
+		.Clock<&System::GetMs>()
 		.MaxClients(4U)
 		.Subscriptions(8U, 32U)
 		.SessionStore<Mqtt::MemoryBrokerSessionStore<4U, 8U, 32U, 2U, 23U, 8U, 512U, true>>()
@@ -783,11 +734,6 @@ The statistic `sessionsExpired` counts the discards of the expiry. It is in `Sta
 
 
 // The clock of the broker, in milliseconds. System::GetMs() counts 64 bits, and the broker takes the low 32.
-inline uint32 BrokerMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // The store of the sessions: four sessions, each with eight subscriptions of up to 32 bytes, four held QoS 2 identifiers, identifiers of up to 23 bytes,
 // and eight messages of up to 64 bytes together, with the last-seen times.
 using PersistentBrokerStore = Mqtt::EbdbBrokerSessionStore<4U, 8U, 32U, 4U, 23U, 8U, 64U, true>;
@@ -797,7 +743,7 @@ using PersistentBrokerStore = Mqtt::EbdbBrokerSessionStore<4U, 8U, 32U, 4U, 23U,
 using PersistentBroker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&BrokerMs>()
+		.Clock<&System::GetMs>()
 		.MaxClients(4U)
 		.Subscriptions(8U, 32U)
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
@@ -842,7 +788,7 @@ ResultStatus RunPersistentBroker(IFileSystem& fileSystem, std::span<uint8> arena
 
 	Mqtt::SocketListener<> listener(adapter);
 	PersistentBroker broker(listener, std::move(store));
-	const uint32 now = BrokerMs();
+	const uint32 now = static_cast<uint32>(System::GetMs());
 	broker.GetSessionStore().ForEachSession([&broker, now](std::size_t session, std::string_view) {
 		broker.GetSessionStore().SetLastSeen(session, now);
 	});
@@ -899,16 +845,11 @@ Until part B, a QoS 1 or QoS 2 message in flight was forgotten when its connecti
 
 
 // The clock of the broker, in milliseconds, as in the example above.
-inline uint32 SessionMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // Four sessions, each with up to eight subscriptions of 32 bytes and two held QoS 2 identifiers.
 using Broker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&SessionMs>()
+		.Clock<&System::GetMs>()
 		.MaxClients(4U)
 		.Subscriptions(8U, 32U)
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 2U)
@@ -1054,11 +995,6 @@ The example serves clients over TCP on port 1883. The adapter is the port's list
 
 // The clock of the broker, in milliseconds. System::GetMs() counts 64 bits, and the broker takes the low 32. The low 32 bits wrap about
 // every 49 days, and the broker's differences are wrap-safe.
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // The application's handling of a setpoint. Its definition belongs to the application.
 void ApplySetpoint(uint8 value);
 
@@ -1066,7 +1002,7 @@ void ApplySetpoint(uint8 value);
 using Broker = Mqtt::Broker<+[] {
 	return Mqtt::BrokerBuilder()
 		.Listener<Mqtt::SocketListener<>>()
-		.Clock<&MonotonicMs>()
+		.Clock<&System::GetMs>()
 		.MaxClients(4U)
 		.Subscriptions(4U, 32U);
 }>;
@@ -1074,9 +1010,7 @@ using Broker = Mqtt::Broker<+[] {
 
 // Binds the port, serves the clients, and publishes one reading per loop. It returns the first error, after the broker is closed.
 ResultStatus RunSensorBroker(SocketListenerAdapter& adapter) {
-	SocketListenerAdapter::Parameters parameters;
-	parameters.port = 1883U;
-	ResultStatus status = adapter.SetParameters(parameters);
+	ResultStatus status = adapter.SetParameters({ .port = 1883U });
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -1093,7 +1027,7 @@ ResultStatus RunSensorBroker(SocketListenerAdapter& adapter) {
 
 	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
 	while (true) {
-		status = broker.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+		status = broker.Publish("sensor/kitchen/temp", reading);
 		if (status == ResultStatus::ok) {
 			status = broker.Poll(1000U);
 		}

@@ -407,7 +407,7 @@ bool PublishWithAliasThenDecodeSubscribe(std::span<uint8> buffer) {
 	Mqtt::Version5::PublishPacket publish;
 	publish.topic = "sensor/temp";
 	publish.topicAlias = 3U;
-	publish.userProperties = Mqtt::Version5::UserPropertyView(std::span<const uint8>(userPropertyBytes));
+	publish.userProperties = Mqtt::Version5::UserPropertyView(userPropertyBytes);
 	publish.payload = payloadBytes;
 
 	Mqtt::Writer writer(buffer);
