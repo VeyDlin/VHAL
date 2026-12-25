@@ -67,23 +67,29 @@ The receive mask follows `dataBits` only. The parity bit is never returned in a 
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `Write(DataType data)` | `ResultStatus` | Send a single value |
-| `WriteArray(DataType* buffer, uint32 size)` | `ResultStatus` | Send an array of values |
-| `WriteString(char* string)` | `ResultStatus` | Send a null-terminated string |
+| `Write(DataType data)` | `ResultStatus` | Send a single value. The width is the type: a bare `int` is refused at compile time, so write `uint8{0x41}`, a variable of the type, `'A'`, or `Write<int32>(value)` |
+| `WriteArray(std::span<const uint8> bytes)` | `ResultStatus` | Send the bytes of a `std::array<uint8, N>`, a C array or a span. A span longer than 32 bits returns `outOfRange` and nothing is sent |
+| `WriteArray(DataType* buffer, uint32 size)` | `ResultStatus` | Send `size` values of `DataType` |
+| `WriteString(std::string_view text)` | `ResultStatus` | Send the characters of `text`, without a terminating zero. A text longer than 32 bits returns `outOfRange` |
 | `Read<DataType>()` | `Result<DataType>` | Read one value of `DataType` (`sizeof(DataType)` bytes). For several values use `ReadArray()` |
-| `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Read an array of values |
+| `ReadArray(std::span<uint8> bytes)` | `ResultStatus` | Receive `bytes.size()` bytes. A span longer than 32 bits returns `outOfRange` |
+| `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Receive `size` values of `DataType` |
 
 ## Asynchronous API
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `WriteAsync(DataType& data)` | `ResultStatus` | Non-blocking send |
-| `WriteArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array send |
-| `WriteStringAsync(char* string)` | `ResultStatus` | Non-blocking string send |
-| `ReadAsync(DataType& data)` | `ResultStatus` | Non-blocking read of one value (`sizeof(DataType)` bytes) |
-| `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array read |
+| `WriteAsync(DataType& data)` | `ResultStatus` | Non-blocking send of one value. `data` is a non-const lvalue: a temporary does not compile |
+| `WriteArrayAsync(std::span<const uint8> bytes)` | `ResultStatus` | Non-blocking send of the bytes. A span longer than 32 bits returns `outOfRange` |
+| `WriteArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking send of `size` values |
+| `WriteStringAsync(std::string_view text)` | `ResultStatus` | Non-blocking send of the characters of `text` |
+| `ReadAsync(DataType& data)` | `ResultStatus` | Non-blocking read of one value into `data` (`sizeof(DataType)` bytes) |
+| `ReadArrayAsync(std::span<uint8> bytes)` | `ResultStatus` | Non-blocking receive into the bytes |
+| `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking receive of `size` values |
 
 Every asynchronous call returns `invalidParameter` for a size of 0 (a `WriteStringAsync("")` included), and sends or receives nothing. The synchronous calls keep their behaviour.
+
+**The buffer must live until the transfer ends.** The port keeps the address of the buffer and moves the bytes after the call has returned, in the interrupt. The caller keeps the buffer (for `WriteAsync` and `ReadAsync`, the variable `data`) unchanged and alive until the transfer has ended: the complete or error callback. A variable that is local to a function that returns before the transfer ends is a fault.
 
 ## Configuration & Control
 
@@ -91,6 +97,7 @@ Every asynchronous call returns `invalidParameter` for a size of 0 (a `WriteStri
 |--------|--------|-------------|
 | `SetParameters(Parameters val)` | `ResultStatus` | Apply configuration and reinitialize |
 | `SetTimeout(uint32 val)` | `void` | Set timeout for synchronous operations (ms) |
+| `SetTimeout(std::chrono::milliseconds)` | `ResultStatus` | The same in a duration, for example `SetTimeout(200ms)`. A negative duration, or one above 2^32 - 1 ms, returns `invalidParameter` and the timeout stays as it was |
 | `SetContinuousAsyncTxMode(bool)` | `ResultStatus` | Continuous TX. Returns `notSupported` on every STM32 port and on the base class |
 | `SetContinuousAsyncRxMode(bool)` | `ResultStatus` | Enable/disable continuous RX interrupt mode |
 | `GetLastRxData()` | `uint16` | Get last received byte |
