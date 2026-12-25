@@ -24,6 +24,11 @@ public:
 	uint32 lastSize = 0;
 	uint8 lastFirstByte = 0;
 
+	// The buffer of the last asynchronous call. The port reads or fills it when CompletePending runs, after the call returned.
+	uint8 *pendingBuffer = nullptr;
+	uint32 pendingSize = 0;
+	bool pendingIsRead = false;
+
 
 public:
 	FakeUart() = default;
@@ -31,6 +36,24 @@ public:
 
 	uint32 Timeout() const {
 		return timeout;
+	}
+
+
+	// Ends the last asynchronous call as a port does later: a write reads the buffer, a read fills it with 0x7E.
+	void CompletePending() {
+		if (pendingBuffer == nullptr) {
+			return;
+		}
+
+		if (pendingIsRead) {
+			for (uint32 index = 0; index < pendingSize; index++) {
+				pendingBuffer[index] = 0x7E;
+			}
+		} else {
+			lastFirstByte = pendingBuffer[0];
+		}
+
+		pendingBuffer = nullptr;
 	}
 
 
@@ -62,16 +85,22 @@ protected:
 	}
 
 
-	ResultStatus WriteByteArrayAsync(uint8 *, uint32 size) override {
+	ResultStatus WriteByteArrayAsync(uint8 *buffer, uint32 size) override {
 		writeCalls++;
 		lastSize = size;
+		pendingBuffer = buffer;
+		pendingSize = size;
+		pendingIsRead = false;
 		return ResultStatus::ok;
 	}
 
 
-	ResultStatus ReadByteArrayAsync(uint8 *, uint32 size) override {
+	ResultStatus ReadByteArrayAsync(uint8 *buffer, uint32 size) override {
 		readCalls++;
 		lastSize = size;
+		pendingBuffer = buffer;
+		pendingSize = size;
+		pendingIsRead = true;
 		return ResultStatus::ok;
 	}
 };
@@ -88,6 +117,12 @@ public:
 	uint32 readCalls = 0;
 	uint32 lastSize = 0;
 
+	// The buffer of the last asynchronous call, completed by CompletePending as in FakeUart.
+	uint8 *pendingBuffer = nullptr;
+	uint32 pendingSize = 0;
+	bool pendingIsRead = false;
+	uint8 lastFirstByte = 0;
+
 
 public:
 	FakeSpi() = default;
@@ -95,6 +130,23 @@ public:
 
 	uint32 Timeout() const {
 		return timeout;
+	}
+
+
+	void CompletePending() {
+		if (pendingBuffer == nullptr) {
+			return;
+		}
+
+		if (pendingIsRead) {
+			for (uint32 index = 0; index < pendingSize; index++) {
+				pendingBuffer[index] = 0x7E;
+			}
+		} else {
+			lastFirstByte = pendingBuffer[0];
+		}
+
+		pendingBuffer = nullptr;
 	}
 
 
@@ -134,16 +186,22 @@ protected:
 	}
 
 
-	ResultStatus WriteByteArrayAsync(uint8 *, uint32 size) override {
+	ResultStatus WriteByteArrayAsync(uint8 *buffer, uint32 size) override {
 		writeCalls++;
 		lastSize = size;
+		pendingBuffer = buffer;
+		pendingSize = size;
+		pendingIsRead = false;
 		return ResultStatus::ok;
 	}
 
 
-	ResultStatus ReadByteArrayAsync(uint8 *, uint32 size) override {
+	ResultStatus ReadByteArrayAsync(uint8 *buffer, uint32 size) override {
 		readCalls++;
 		lastSize = size;
+		pendingBuffer = buffer;
+		pendingSize = size;
+		pendingIsRead = true;
 		return ResultStatus::ok;
 	}
 
@@ -169,6 +227,12 @@ public:
 	uint8 lastAddressSize = 0;
 	uint32 lastDataSize = 0;
 
+	// The buffer of the last asynchronous call, completed by CompletePending as in FakeUart.
+	uint8 *pendingBuffer = nullptr;
+	uint32 pendingSize = 0;
+	bool pendingIsRead = false;
+	uint8 lastFirstByte = 0;
+
 
 public:
 	FakeI2c() = default;
@@ -176,6 +240,23 @@ public:
 
 	uint32 Timeout() const {
 		return timeout;
+	}
+
+
+	void CompletePending() {
+		if (pendingBuffer == nullptr) {
+			return;
+		}
+
+		if (pendingIsRead) {
+			for (uint32 index = 0; index < pendingSize; index++) {
+				pendingBuffer[index] = 0x7E;
+			}
+		} else {
+			lastFirstByte = pendingBuffer[0];
+		}
+
+		pendingBuffer = nullptr;
 	}
 
 
@@ -223,16 +304,22 @@ protected:
 	}
 
 
-	ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *, uint32 dataSize) override {
+	ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *buffer, uint32 dataSize) override {
 		Record(device, address, addressSize, dataSize);
 		writeCalls++;
+		pendingBuffer = buffer;
+		pendingSize = dataSize;
+		pendingIsRead = false;
 		return ResultStatus::ok;
 	}
 
 
-	ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *, uint32 dataSize) override {
+	ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *buffer, uint32 dataSize) override {
 		Record(device, address, addressSize, dataSize);
 		readCalls++;
+		pendingBuffer = buffer;
+		pendingSize = dataSize;
+		pendingIsRead = true;
 		return ResultStatus::ok;
 	}
 

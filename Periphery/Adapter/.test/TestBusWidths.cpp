@@ -30,8 +30,9 @@ void ExpectEqual(long long actual, long long expected, const char* expression, i
 #define BW_EQ(actual, expected) ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
 
 
-// A count of 2^32 + 1 bytes: a size that a uint32 cannot hold. The calls must refuse it before any byte goes out.
-constexpr std::size_t oversizeCount = (static_cast<std::size_t>(1) << 32) + 1U;
+// A count of 2^32 + 1 bytes: a size that a uint32 cannot hold. The calls must refuse it before any byte goes out. The test runs on a
+// 64-bit host, where the count is representable; a 32-bit size_t keeps only the low bits, so the test is run on the host only.
+constexpr std::size_t oversizeCount = static_cast<std::size_t>(0x100000001ULL);
 
 
 uint8 sharedByte = 0x5A;
