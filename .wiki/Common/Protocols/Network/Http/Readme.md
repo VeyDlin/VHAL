@@ -106,7 +106,7 @@ Constructor: `ServerSentEvents(Memory::IAllocator& memory, uint32 maxEventBytes)
 
 | Member | Return | Description | Errors / Notes |
 |--------|--------|-------------|----------------|
-| `onEvent` | `Callback::Delegate<void(std::string_view type, std::string_view data, std::string_view id)>`. Bind a member with `Bind<T, &T::Method>(&object)`; a callback with captures does not fit | Called once per dispatched event. `type` is `"message"` when the event has no `event:` field. `id` is the last event ID, which persists across events | The views are valid only during the call |
+| `onEvent` | `Callback::Delegate<void(std::string_view type, std::string_view data, std::string_view id)>`. Bind a member with `Callback::BindMember<&T::Method>(&object)`; a callback with captures does not fit | Called once per dispatched event. `type` is `"message"` when the event has no `event:` field. `id` is the last event ID, which persists across events | The views are valid only during the call |
 | `Feed(std::span<const uint8> bytes)` | `ResultStatus` | Parse the next bytes. Any split is allowed, including inside a CRLF or a UTF-8 sequence | `ok`, or the reason of the last event dropped during this call: `outOfRange` when it exceeded `maxEventBytes`, `outOfMemory` when the heap could not hold it. A dropped event is not dispatched; the parser resyncs at the next blank line, so the caller keeps feeding |
 | `Reset()` | `void` | Start a new stream: forget the last event ID, the retry value and any partial event | None |
 | `GetLastEventId()` | `std::string_view` | The last event ID | Valid until the next `Feed()` or heap defragment step |
@@ -146,10 +146,31 @@ POST a JSON body with `"stream": true` and print each `choices[0].delta.content`
 ```cpp
 #include <Protocols/Network/Http/HttpClient.h>
 #include <Protocols/Network/Http/ServerSentEvents.h>
+#include <Utilities/Data/TextBytes.h>
 #include <Utilities/Serialization/Json/Json.h>
 #include <Utilities/Memory/Heap.h>
 #include <array>
 #include <cstdio>
+
+
+// Prints the text of each event. The views are valid only during the call.
+class DeltaPrinter {
+public:
+    void OnEvent(std::string_view, std::string_view data, std::string_view) {
+        if (data == "[DONE]") {
+            return;
+        }
+
+        std::string_view choice = Json::GetArrayElement(Json::GetRaw(data, "choices"), 0);
+        std::string_view delta = Json::GetRaw(choice, "delta");
+
+        std::array<char, 256> text{};
+        size_t textLength = 0;
+        if (Json::GetString(delta, "content", text, textLength)) {
+            std::fwrite(text.data(), 1, textLength, stdout);
+        }
+    }
+};
 
 
 // Prints the answer as it arrives. Returns the status of the request.
@@ -159,7 +180,6 @@ ResultStatus StreamChat(SocketAdapter& socket, const char *apiKey) {
 
     HttpClient client(socket, memory);
     client.options.timeoutMs = 15000;
-    client.options.caCertificate = nullptr;  // built-in bundle of the port
 
     char authorization[128];
     std::snprintf(authorization, sizeof(authorization), "Bearer %s", apiKey);
@@ -172,13 +192,12 @@ ResultStatus StreamChat(SocketAdapter& socket, const char *apiKey) {
         "{\"model\":\"test-model\",\"stream\":true,"
         "\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}";
 
-    HttpClient::Request request;
-    request.method = HttpClient::Method::Post;
-    request.url = "https://api.example.test/v1/chat/completions";
-    request.headers = headers;
-    request.body = std::span<const uint8>(reinterpret_cast<const uint8 *>(body), sizeof(body) - 1);
-
-    ResultStatus status = client.Send(request);
+    ResultStatus status = client.Send({
+        .method = HttpClient::Method::Post,
+        .url = "https://api.example.test/v1/chat/completions",
+        .headers = headers,
+        .body = AsBytes(body),
+    });
     if (status != ResultStatus::ok) {
         return status;
     }
@@ -189,23 +208,9 @@ ResultStatus StreamChat(SocketAdapter& socket, const char *apiKey) {
     }
 
     // The callbacks run during Feed(); onEvent gets one SSE data payload per call.
+    DeltaPrinter printer;
     ServerSentEvents events(memory, 4096);
-    events.onEvent = [](std::string_view type, std::string_view data, std::string_view id) -> void {
-        (void)type;
-        (void)id;
-        if (data == "[DONE]") {
-            return;
-        }
-
-        std::string_view choice = Json::GetArrayElement(Json::GetRaw(data, "choices"), 0);
-        std::string_view delta = Json::GetRaw(choice, "delta");
-
-        std::array<char, 256> text{};
-        size_t textLength = 0;
-        if (Json::GetString(delta, "content", std::span(text), textLength)) {
-            std::fwrite(text.data(), 1, textLength, stdout);
-        }
-    };
+    events.onEvent = Callback::BindMember<&DeltaPrinter::OnEvent>(&printer);
 
     return client.ReadBody([&events](std::span<const uint8> piece) -> ResultStatus {
         events.Feed(piece);  // a dropped event is reported by Feed(); the stream continues
