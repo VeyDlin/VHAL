@@ -55,6 +55,19 @@ public:
 	}
 
 
+	// True when a live entry holds address at nowMs. Unlike Lookup, it does not count as a use, so a check that sends nothing leaves the lifetime of
+	// the entry as it is.
+	bool Contains(Ipv4Address address, uint32 nowMs) const {
+		for (const Entry& entry : entries) {
+			if (entry.used && entry.address == address && !Ticks::Elapsed(nowMs, entry.lastUseMs, lifetimeMs)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
 	// Updates the live entry for address with macAddress, and counts it as a use (the merge of RFC 826). Returns false when there is no live
 	// entry, and then the table is not changed.
 	bool Merge(Ipv4Address address, const MacAddress& macAddress, uint32 nowMs) {
