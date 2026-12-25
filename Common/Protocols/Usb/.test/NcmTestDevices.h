@@ -66,6 +66,22 @@ using IntervalUsb = UsbDescriptors<+[] {
 }>;
 
 
+// The explicit layout of ExplicitUsb with HighSpeed(): the second speed's configurations and the device qualifier are built from it.
+using HighSpeedUsb = UsbDescriptors<+[] {
+	return UsbDeviceBuilder()
+		.VendorId(0x1209)
+		.ProductId(0x0002)
+		.DeviceRelease(0x0100)
+		.HighSpeed()
+		.Manufacturer("Sim")
+		.Product("NCM")
+		.SerialNumber("1")
+		.Configuration(UsbConfigurationBuilder()
+			.MaxPowerMilliamps(100)
+			.Function(UsbCdcNcmBuilder().Name("Ethernet").NotificationIn(0x83).BulkIn(0x81).BulkOut(0x02)));
+}>;
+
+
 // The function as the tests use it: 2048-byte NTBs in both directions and four frames in each queue.
 using Function = NcmFunction<2048, 2048, 4, 4>;
 

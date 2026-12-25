@@ -43,8 +43,9 @@
 //            counted in ntbsDroppedStale, not in ntbsReceived. The frames it queued before the session ended are counted in
 //            framesDroppedReceive, like the other received frames a session end clears.
 //   Send:    SendFrame() queues a frame. Process() packs the queue into one IN NTB no larger than the host's NTB input size. The NTB is
-//            sent as soon as the IN endpoint is idle. A block that is a multiple of 64 bytes and smaller than the host's input size is
-//            followed by a zero-length packet. Frames queued while an NTB is in flight wait for the next one. The frames leave the queue
+//            sent as soon as the IN endpoint is idle. A block that is a whole number of bulk packets (64 bytes at full speed, 512 at high
+//            speed, USB 2.0 section 5.8.3) and smaller than the host's input size is followed by a zero-length packet, as NCM 1.0 section
+//            3.2.2 asks. Frames queued while an NTB is in flight wait for the next one. The frames leave the queue
 //            when the NTB is committed. A committed NTB that the endpoint has not taken is checked against the host's limits again before
 //            it starts; when it no longer fits it is withdrawn and its frames are counted in framesDroppedSend. A session end withdraws an
 //            NTB the same way, whether it waits or is in flight: the endpoint abandons an NTB in flight without a completion.
@@ -90,6 +91,8 @@ class NcmFunction : public UsbFunction, public EthernetLink {
 	static_assert(InNtbSize >= usbNcmMinNtbSize, "dwNtbInMaxSize is at least 2048 bytes");
 	static_assert(OutNtbSize >= usbNcmMinNtbSize, "dwNtbOutMaxSize is at least 2048 bytes");
 	static_assert(TxFrames >= 1 && RxFrames >= 1, "each frame queue holds at least one frame");
+	static_assert((UsbCdcNcmBuilder::BulkPacketSize & (UsbCdcNcmBuilder::BulkPacketSize - 1U)) == 0, "a bulk packet is a power of two");
+	static_assert((UsbCdcNcmBuilder::HighSpeedBulkPacketSize & (UsbCdcNcmBuilder::HighSpeedBulkPacketSize - 1U)) == 0, "a bulk packet is a power of two");
 
 
 public:
@@ -123,9 +126,10 @@ public:
 	};
 
 
-	// The line rate CONNECTION_SPEED_CHANGE reports, in each direction. A full-speed USB link carries 12 Mbit/s; the host uses the value
-	// only to show a speed, not to pace the data.
+	// The line rates CONNECTION_SPEED_CHANGE reports, in each direction, at full speed and at high speed. A USB link carries 12 Mbit/s at
+	// full speed and 480 Mbit/s at high speed (USB 2.0 section 5.1); the host uses the value only to show a speed, not to pace the data.
 	static constexpr uint32 LinkBitRate = 12000000;
+	static constexpr uint32 HighSpeedLinkBitRate = 480000000;
 
 
 private:
@@ -164,6 +168,9 @@ private:
 	uint32 sessionEpoch = 0;
 	uint32 inputSize = InNtbSize;
 	uint16 inputDatagrams = 0;
+	// The bulk packet size at the speed the device enumerated at (USB 2.0 section 5.8.3): 512 bytes at high speed, 64 at full speed. It is set when
+	// the data endpoints open, which take it, and a block that is a whole number of these packets is followed by a zero-length packet.
+	uint16 packetSize = UsbCdcNcmBuilder::BulkPacketSize;
 	uint32 packetFilter = 0;
 	// The notification endpoint. One notification is in flight at a time, in notifyBuffer. hostUp is the link state the host last took, from
 	// its last completed connection notification. notifyUp is the state of the connection in flight, valid while one is. The speed change
@@ -803,10 +810,11 @@ private:
 			CloseDataPath(context);
 		}
 
+		packetSize = context.Speed() == UsbSpeed::High ? UsbCdcNcmBuilder::HighSpeedBulkPacketSize : UsbCdcNcmBuilder::BulkPacketSize;
 		UsbDeviceAdapter::EndpointConfig inConfig;
 		inConfig.address = inAddress;
 		inConfig.type = UsbEndpointType::Bulk;
-		inConfig.maxPacketSize = UsbCdcNcmBuilder::BulkPacketSize;
+		inConfig.maxPacketSize = packetSize;
 		inConfig.doubleBuffer = false;
 		ResultStatus status = context.OpenEndpoint(inConfig);
 		if (status != ResultStatus::ok) {
@@ -816,7 +824,7 @@ private:
 		UsbDeviceAdapter::EndpointConfig outConfig;
 		outConfig.address = outAddress;
 		outConfig.type = UsbEndpointType::Bulk;
-		outConfig.maxPacketSize = UsbCdcNcmBuilder::BulkPacketSize;
+		outConfig.maxPacketSize = packetSize;
 		outConfig.doubleBuffer = false;
 		status = context.OpenEndpoint(outConfig);
 		if (status != ResultStatus::ok) {
@@ -943,7 +951,8 @@ private:
 		}
 
 		if (speedPending) {
-			notifyBuffer = MakeUsbCdcConnectionSpeedChangeNotification(CommunicationInterface(), LinkBitRate, LinkBitRate);
+			const uint32 bitRate = packetSize == UsbCdcNcmBuilder::HighSpeedBulkPacketSize ? HighSpeedLinkBitRate : LinkBitRate;
+			notifyBuffer = MakeUsbCdcConnectionSpeedChangeNotification(CommunicationInterface(), bitRate, bitRate);
 			speedPending = false;
 			notifyInFlight = true;
 			notifySpeed = true;
@@ -999,7 +1008,7 @@ private:
 			return false;
 		}
 
-		bool zeroLength = inNtbLength % UsbCdcNcmBuilder::BulkPacketSize == 0 && inNtbLength < inputSize;
+		bool zeroLength = (inNtbLength & (packetSize - 1U)) == 0 && inNtbLength < inputSize;
 		inFlight = true;
 		inReady = false;
 		std::span<const uint8> block = std::span<const uint8>(inBuffer).first(inNtbLength);
