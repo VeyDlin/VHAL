@@ -7,6 +7,7 @@
 #include <Protocols/Vub/TimedRing.h>
 #include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Buffer/RingBuffer.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <tuple>
@@ -72,10 +73,11 @@ struct DropState : DropCounts {
 // CountsDrops and Marks are the chain's CountDrops() and HighWater() flags: those settings stay on the chain, so a port takes them from it.
 // A state with no port above it takes its own chain's flags.
 template<
-	auto (*Make)(),
+	auto Make,
 	std::size_t PacketBytes = Detail::ChainOf<Make>::packetBytes,
 	bool CountsDrops = Detail::ChainOf<Make>::countDrops,
 	bool Marks = Detail::ChainOf<Make>::highWater>
+requires BuilderFunction<Make>
 class HopState {
 public:
 	using Chain = Detail::ChainOf<Make>;

@@ -15,3 +15,8 @@ template<auto Make>
 concept BuilderFunction = requires {
 	Make();
 } && !std::is_void_v<decltype(Make())>;
+
+
+// A builder function that returns exactly Builder, for a builder whose chain has one type that its class names.
+template<auto Make, typename Builder>
+concept BuilderFunctionOf = BuilderFunction<Make> && std::is_same_v<decltype(Make()), Builder>;

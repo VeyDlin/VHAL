@@ -17,6 +17,7 @@
 #include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Buffer/RingBuffer.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
@@ -107,7 +108,7 @@ struct HopPick<StackType, PortStates, Port, true> {
 //
 // Sizes: the buffers are the packet size of the chain, computed at compile time. A block or a feature that the chain does not use
 // has no member: the storage of a disabled part is an empty type, and its code is not instantiated.
-template<auto (*Make)()>
+template<auto Make> requires BuilderFunction<Make>
 class Stack {
 public:
 	using Chain = Detail::ChainOf<Make>;
