@@ -194,7 +194,7 @@ The PC's own network (Wi-Fi, Ethernet) stays as it was.
 
 | Port | Service | What it does |
 |------|---------|--------------|
-| 80 | HTTP | `/` a small page without outside resources; `/status` JSON: the uptime, the unused stack of each thread, the counters of the link and of the stack; `/bytes?count=N` N bytes of a pattern, N from 1 to 1048576 (anything else is 400) |
+| 80 | HTTP | `/` a small page without outside resources; `/status` JSON: the uptime, `entropySamples`, the unused stack of each thread (the runner's own is `tcpip`), the counters of the link and of the stack; `/bytes?count=N` N bytes of a pattern, N from 1 to 1048576 (anything else is 400) |
 | 7 | Echo (RFC 862) | Sends back what it reads |
 | 9 | Discard (RFC 863) | Reads and drops, so it measures the PC-to-device direction |
 | 19 | Characters (RFC 864) | A stream of the printable ring, 72 characters a line, until the PC stops reading or closes |
@@ -223,11 +223,14 @@ Rates in Mbit/s are the bytes per second times 8 and divided by 1,000,000, the w
 
 | Build | text | data | bss | Used RAM of 128 KB | Used flash of 512 KB |
 |-------|-----:|-----:|----:|-------------------:|---------------------:|
-| Release (MinSizeRel) | 70,300 B | 44 B | 64,280 B | 64,324 B (49.1 %) | 70,344 B (13.4 %) |
-| Debug | 247,316 B | 136 B | 64,616 B | 64,752 B | 247,452 B |
+| Release (MinSizeRel) | 74,180 B | 44 B | 64,424 B | 64,468 B (49.2 %) | 74,224 B (14.2 %) |
+| Debug | 257,948 B | 136 B | 64,768 B | 64,904 B | 258,084 B |
 
-The text and the bss are the link's, from the map file of the target and the symbol table: the map totals agree with them to within 2 %.
-Shares of the Release build's RAM (64,324 B) and of its text:
+The text and the bss are the link's, from the map file of the target and the symbol table. The sizes are those of the build with the ADC
+random source and the runner's stack count. The breakdown below is from the build before them, which has 144 B less bss and 3,880 B less
+text in Release, so its shares are approximate.
+
+Shares of the Release build's RAM (64,324 B, before the change) and of its text:
 
 | Part | RAM (bss) | Text | Share of RAM |
 |------|----------:|-----:|-------------:|
@@ -241,8 +244,14 @@ Shares of the Release build's RAM (64,324 B) and of its text:
 | Kernel: the lists, the idle and timer task memory | 1,665 B | 8,376 B | 2.6 % |
 
 The demo's own text is 12,569 B: the services, the status page, the random source and the start. The USB port and the Bsp take 7,297 B of
-text. The map file is written as `USBCdcF411.map` for every target, since its name comes from the project name in `vhal.cmake`: copy it
-after the link of this target if the map is needed.
+text. Each target writes its own map file, named after the target (`UsbNetworkF411.map` in `build/Release/` for this target), as
+`vhal.cmake` sets it per target.
+
+**Random source.** The seed is read from the ADC: the temperature sensor (channel 18 on the F411) and VREFINT (channel 17), on ADC1 at
+12 MHz, with the 480-cycle sample time. Each read gives both channels, so 16 reads give 32 samples, and each sample's low four bits go
+into the pool. A read that fails or times out adds nothing and is not counted. `/status` reports `entropySamples`: the number of samples
+that gave a result, out of 32, or `null` before the first connection, when the seed is taken. The temperature sensor is given 10 µs to
+start after its path is set (`LL_ADC_DELAY_TEMPSENSOR_STAB_US`), which the BSP waits before the first read.
 
 **Thread stacks.** The sizes are the plan's: 512 words for the runner and the HTTP server, 384 for each stream service. The estimates
 below are the depth along the deepest path that the `-fstack-usage` files show (`build/Release/CMakeFiles/UsbNetworkF411.dir`), with the
@@ -254,8 +263,8 @@ frames of the functions that are not inlined and an exception frame with the FPU
 | HTTP server (`normal`) | 512 words | about 290 words | `Process`, then `WriteGenerated`, `WriteBytes`, `SocketPort::WriteByteArray`, the runner's `Wait` |
 | Each stream service (`belowNormal`) | 384 words | about 120 words | `Serve`, then `ReadByteArray` or `WriteByteArray` and the runner's `Wait` |
 
-These are for the board check to measure with `GetUnusedStackBytes()` (the `/status` page, after load). The runner's own count is not on
-that page: the runner has no accessor to its thread (see the report of this demo's step).
+These are for the board check to measure with `GetUnusedStackBytes()`: the `/status` page, after load, lists each thread and the runner's
+thread as `tcpip`. The host port answers `notSupported`, so the counts are first known on the board.
 
 **Build.** The target is in the same CMake project. It is the only target with FreeRTOS: `vhal_freertos()` sets the kernel for this
 folder and the `FREERTOS` keyword of `vhal_target` adds it, so the other targets link no kernel.
