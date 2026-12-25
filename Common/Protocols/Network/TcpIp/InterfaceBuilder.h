@@ -8,6 +8,7 @@
 // type of the builder. Statistics() changes it too: the counters are a member only when it is chosen, so an interface without them costs
 // nothing. The numbers are kept in InterfaceSettings.
 #include <Protocols/Network/EthernetLink.h>
+#include <Protocols/Network/MillisecondClock.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Utilities/CompileTime/Require.h>
@@ -135,10 +136,11 @@ public:
 	}
 
 
-	// The clock: a function that returns milliseconds as uint32. Required. The interface takes wrap-safe differences of its values.
-	template <uint32 (*Fn)()>
-	constexpr InterfaceBuilder<Fn, StatisticsEnabled, RandomFn> Clock() const {
-		return InterfaceBuilder<Fn, StatisticsEnabled, RandomFn>(settings);
+	// The clock: a function that returns milliseconds as uint32 or uint64, for example System::GetMs. Required. A uint64 clock is cut to its
+	// low 32 bits (Protocols/Network/MillisecondClock.h); the interface takes wrap-safe differences of its values.
+	template <auto (*Fn)()>
+	constexpr InterfaceBuilder<MillisecondClock<Fn>(), StatisticsEnabled, RandomFn> Clock() const {
+		return InterfaceBuilder<MillisecondClock<Fn>(), StatisticsEnabled, RandomFn>(settings);
 	}
 
 

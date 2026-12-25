@@ -5,6 +5,7 @@
 #include <System/System.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Callback/Ref.h>
+#include <Utilities/Data/TextBytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/TextNumber/TextNumber.h>
@@ -431,7 +432,8 @@ public:
 
 
 	// Ends the header block with Content-Length, and the Connection header of the request. The body is then written with WriteBody and
-	// must be exactly contentLength bytes before FinishBody.
+	// must be exactly contentLength bytes before FinishBody. A 1xx or a 204 has no body and must not carry a Content-Length (RFC 9110 section
+	// 8.6): with a contentLength of zero the header is left out, and any other length is refused with invalidParameter.
 	ResultStatus StartBody(uint64 contentLength) {
 		if (state == WriterState::takenOver) {
 			return ResultStatus::invalidData;
@@ -441,8 +443,17 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		bool bodyForbidden = StatusForbidsBody();
+		if (bodyForbidden && contentLength != 0U) {
+			return ResultStatus::invalidParameter;
+		}
+
 		state = WriterState::fixedBody;
 		bodyRemaining = contentLength;
+		if (bodyForbidden) {
+			return WriteTexts({ ConnectionLine(), "\r\n" });
+		}
+
 		char digits[DecimalDigitCount] = {};
 		return WriteTexts({ "Content-Length: ", FormatDecimal(contentLength, digits), "\r\n", ConnectionLine(), "\r\n" });
 	}
@@ -450,13 +461,13 @@ public:
 
 	// Ends the header block for a body of unknown length. An HTTP/1.1 request gets Transfer-Encoding: chunked, and each WriteBody piece is one
 	// chunk. An HTTP/1.0 request cannot read chunks: it gets Connection: close instead, the body is written raw, and the body ends when the
-	// connection closes.
+	// connection closes. A 1xx and a 204 have no body: invalidParameter.
 	ResultStatus StartChunked() {
 		if (state == WriterState::takenOver) {
 			return ResultStatus::invalidData;
 		}
 
-		if (state != WriterState::headers) {
+		if (state != WriterState::headers || StatusForbidsBody()) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -593,8 +604,9 @@ public:
 	}
 
 
-	ResultStatus Respond(uint16 status, std::string_view body) {
-		return Respond(status, std::span<const uint8>(reinterpret_cast<const uint8 *>(body.data()), body.size()));
+	// Respond(status) sends a response with an empty body, as Respond(204U) does.
+	ResultStatus Respond(uint16 status, std::string_view body = std::string_view()) {
+		return Respond(status, AsBytes(body));
 	}
 
 
@@ -655,7 +667,7 @@ public:
 				return false;
 			}
 
-			return IsHead() || (responseStatus >= 100U && responseStatus < 200U) || responseStatus == 204U || responseStatus == 304U;
+			return IsHead() || StatusForbidsBody() || responseStatus == 304U;
 		}
 
 		if (state == WriterState::fixedBody) {
@@ -677,6 +689,13 @@ public:
 
 
 private:
+	// True when the status of this response is a 1xx or a 204: it has no body, no Content-Length and no Transfer-Encoding (RFC 9110 section 8.6,
+	// RFC 9112 section 6.1).
+	bool StatusForbidsBody() const {
+		return responseStatus < 200U || responseStatus == 204U;
+	}
+
+
 	// The text after the first '?' of target, or an empty view.
 	static std::string_view QueryOf(std::string_view target) {
 		std::size_t mark = target.find('?');
@@ -897,7 +916,7 @@ private:
 	// Writes the texts in order and stops at the first error.
 	ResultStatus WriteTexts(std::initializer_list<std::string_view> texts) {
 		for (std::string_view text : texts) {
-			std::span<const uint8> bytes(reinterpret_cast<const uint8 *>(text.data()), text.size());
+			std::span<const uint8> bytes = AsBytes(text);
 			ResultStatus result = WriteBytes(bytes);
 			if (result != ResultStatus::ok) {
 				return result;
