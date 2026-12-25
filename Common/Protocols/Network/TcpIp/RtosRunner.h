@@ -7,7 +7,8 @@
 // host. SetWork() and Start() are called once, from one thread, before the other threads use the runner. A link's service handler only signals
 // the thread, so it may run in an interrupt or inside a call of the stack. Wake() is the same signal for everyone else: it takes no lock, so it may
 // be called from any thread, from an interrupt and from inside a call of the stack. Before Start() it does nothing. The clock function is called from
-// several threads at a time: by the thread while it waits, without the lock, and by its passes and the callers, with it. It must be safe for that.
+// several threads at a time: by the thread's passes and the callers' Call, with the lock, and by the thread while it waits and the callers of Wait
+// and WaitForActivity, without it. It must be safe for that.
 //
 // Life. Start() creates the thread, which runs as long as the program does: the OS layer cannot end a thread, so there is no Stop(), and the
 // runner must outlive every thread that uses it.
@@ -341,10 +342,7 @@ private:
 	// waiter claims its bit in the lock in which the answer was false, and frees it in the lock of the return.
 	template <typename Predicate>
 	bool Await(uint32 timeoutMs, Predicate predicate) {
-		AcquireLock();
 		uint32 start = stack.Now();
-		lock.UnLock();
-
 		OS::tEventBits bit = NoBit;
 		for (;;) {
 			AcquireLock();
