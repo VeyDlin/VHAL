@@ -38,7 +38,6 @@ using AudioFunctionType = AudioFunction<MicrophoneRingSamples, SpeakerRingSample
 
 static AudioFunctionType audioFunction(AudioUsb::Function(0));
 static std::array<UsbFunction*, 1> functions = { &audioFunction };
-static UsbDeviceAdapter::Parameters usbParameters;
 static UsbDevice usbDevice(Bsp::usbAdapter, AudioUsb::Set, functions);
 
 
@@ -241,7 +240,7 @@ void Run(ResultStatus consoleStatus) {
 		System::console << "USB audio identity failed" << Console::endl;
 	}
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 	if (status == ResultStatus::ok) {
 		System::console << "USB audio started" << Console::endl;
 	} else {

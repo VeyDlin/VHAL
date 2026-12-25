@@ -22,7 +22,6 @@ constexpr uint32 StatusIntervalMs = 1000;
 constexpr uint32 ReconnectSettleMs = 5;
 static BenchFunction benchFunction(BenchUsb::Function(0));
 static std::array<UsbFunction*, 1> functions = { &benchFunction };
-static UsbDeviceAdapter::Parameters usbParameters;
 static UsbDevice usbDevice(Bsp::usbAdapter, BenchUsb::Set, functions);
 
 
@@ -62,7 +61,7 @@ static void HandleReconnect() {
 
 	System::DelayMs(delayMs);
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 
 	// The restarted device counts its adapter errors from zero, so the function's baseline starts again from zero.
 	benchFunction.ResetUsbErrorBaseline();
@@ -142,7 +141,7 @@ void Run(ResultStatus consoleStatus) {
 		System::console << "USB serial number failed" << Console::endl;
 	}
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 	if (status == ResultStatus::ok) {
 		System::console << "USB bench started" << Console::endl;
 	} else {

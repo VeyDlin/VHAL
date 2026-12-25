@@ -29,7 +29,6 @@ using NetworkNcm = NcmFunction<2048, 2048, 3, 2>;
 
 static NetworkNcm ncmFunction(NetworkUsb::Function(0));
 static std::array<UsbFunction*, 1> functions = { &ncmFunction };
-static UsbDeviceAdapter::Parameters usbParameters;
 static UsbDevice usbDevice(Bsp::usbAdapter, NetworkUsb::Set, functions);
 
 
@@ -161,7 +160,7 @@ void Run(ResultStatus consoleStatus) {
 		System::console << "USB network identity failed" << Console::endl;
 	}
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 	if (status == ResultStatus::ok) {
 		System::console << "USB network started" << Console::endl;
 	} else {
