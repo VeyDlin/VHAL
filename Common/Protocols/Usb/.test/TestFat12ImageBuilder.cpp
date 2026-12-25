@@ -313,6 +313,24 @@ void TestFatAndDirectory() {
 }
 
 
+// The volume of SmallClusterImage with the lambda alone as the template argument: the same bytes.
+using BareImage = Fat12Image<[] {
+	return Fat12ImageBuilder()
+		.Sectors(256)
+		.SectorsPerCluster(2)
+		.Fats(1)
+		.RootEntries(32)
+		.VolumeLabel("ONE FAT")
+		.File("data.bin", std::span<const uint8>(LongFile));
+}>;
+
+
+void TestBareLambdaVolume() {
+	SIM_EXPECT(BareImage::Size == SmallClusterImage::Size);
+	SIM_EXPECT(BareImage::Bytes == SmallClusterImage::Bytes);
+}
+
+
 void TestSmallClusterOneFat() {
 	Reader reader(SmallClusterImage::Bytes);
 	Geometry geometry = GeometryOf(reader);
@@ -386,6 +404,7 @@ void TestCopiesMatch() {
 int main() {
 	TestBootSector();
 	TestFatAndDirectory();
+	TestBareLambdaVolume();
 	TestSmallClusterOneFat();
 	TestLargeFatAcrossSectors();
 	TestCopiesMatch();

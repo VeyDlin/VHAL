@@ -11,6 +11,7 @@
 #include <Protocols/Usb/Descriptor/UsbDescriptorSet.h>
 #include <Protocols/Usb/Descriptor/UsbHighSpeedDescriptorCheck.h>
 #include <Protocols/Usb/Descriptor/WebUsb/UsbWebUsbPlatformCapability.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Protocols/Usb/Device/UsbFunction.h>
 
 
@@ -135,11 +136,13 @@ constexpr std::array<uint8, Count> UsbSequentialInterfaces() {
 
 // The parts of the chain Make builds. A namespace-scope variable template, so UsbDescriptors can declare its public members
 // first: a static member initializer needs its operands declared before it, and these parts are computed once per Make.
-template<UsbDeviceBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, UsbDeviceBuilder>
 inline constexpr UsbDescriptorParts usbBuiltParts = Make().Build();
 
 
-template<UsbDeviceBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, UsbDeviceBuilder>
 class UsbDescriptors {
 public:
 	static constexpr std::array<uint8, 18> Device = usbBuiltParts<Make>.device;

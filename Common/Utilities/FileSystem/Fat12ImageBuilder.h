@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <algorithm>
 #include <array>
@@ -433,13 +434,15 @@ private:
 
 
 // The bytes of one built volume, as a namespace-scope variable so the class template below can take its size.
-template<Fat12ImageBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, Fat12ImageBuilder>
 inline constexpr Fat12Volume Fat12BuiltVolume = Make().Build();
 
 
 // The volume a builder chain describes, as an array of exact size. Size and Bytes are static constexpr, so the bytes stay in
 // flash and the spans of Bytes stay valid for the life of the program.
-template<Fat12ImageBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, Fat12ImageBuilder>
 class Fat12Image {
 public:
 	static constexpr std::size_t Size = Fat12BuiltVolume<Make>.size;

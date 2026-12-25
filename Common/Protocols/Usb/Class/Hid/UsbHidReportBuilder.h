@@ -4,6 +4,7 @@
 #include <span>
 #include <Adapter/Utilities/UsbTypes.h>
 #include <Protocols/Usb/Descriptor/Builder/UsbBuilderBuffer.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Data/ByteConverter.h>
 
 
@@ -488,7 +489,8 @@ constexpr UsbHidReportInfo UsbHidMakeReportInfo(std::span<const uint8> descripto
 
 // The parts of the chain Make builds, computed once per Make. A namespace-scope variable template, so the class below can use it in
 // its static members (the same arrangement as usbBuiltParts in UsbDescriptors.h).
-template<UsbHidReportBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, UsbHidReportBuilder>
 inline constexpr UsbHidReportBuilt usbHidReportParts = Make().Build();
 
 
@@ -496,7 +498,8 @@ inline constexpr UsbHidReportBuilt usbHidReportParts = Make().Build();
 // builder and the HID function take. Usage:
 //
 //   using KeyboardReport = UsbHidReportDescriptor<+[] { return UsbHidReportBuilder::BootKeyboard(); }>;
-template<UsbHidReportBuilder (*Make)()>
+template<auto Make>
+requires BuilderFunctionOf<Make, UsbHidReportBuilder>
 class UsbHidReportDescriptor {
 public:
 	static constexpr std::array<uint8, usbHidReportParts<Make>.bytes.size> Bytes =
