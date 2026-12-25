@@ -188,7 +188,9 @@ inline int Finish(const char* testName) {
 // Prints the summary and ends the program without running the static destructors or the atexit handlers. A test whose threads are
 // detached must end this way, because a return from main would destroy the objects that the threads still use.
 [[noreturn]] inline void ExitNow(const char* testName) {
-	std::_Exit(Finish(testName));
+	int result = Finish(testName);
+	std::fflush(nullptr);
+	std::_Exit(result);
 }
 
 

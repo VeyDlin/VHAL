@@ -75,13 +75,6 @@ struct NoResolver {
 };
 
 
-// A runner with a thread of its own says so with HasOwnThread. A runner that does not have the member has none.
-template <typename RunnerType>
-concept RunnerWithOwnThread = requires {
-	requires RunnerType::HasOwnThread;
-};
-
-
 template <typename RunnerType, typename ResolverType = NoResolver>
 class SocketPort : public SocketAdapter {
 	static_assert(StackRunner<RunnerType>, "TcpIp: SocketPort needs a runner with Call and Wait, such as CooperativeRunner");
@@ -403,7 +396,7 @@ private:
 		bool answered = false;
 		Result<Ipv4Address> outcome = ResultStatus::notReady;
 		ResultStatus started = StartResolution(host, answered, outcome);
-		if constexpr (RunnerWithOwnThread<RunnerType>) {
+		if constexpr (RunnerType::HasOwnThread) {
 			while (started == ResultStatus::busy) {
 				bool available = runner.Wait(RemainingMs(start, limitMs), [this](StackType& stack) -> bool {
 					static_cast<void>(stack);

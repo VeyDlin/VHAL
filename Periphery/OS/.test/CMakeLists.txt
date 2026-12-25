@@ -54,3 +54,4 @@ vhal_test(
 vhal_check(DeathChecks/RunDeath.cmake ARGS SecondLock INCLUDES ${osHostIncludes})
 vhal_check(DeathChecks/RunDeath.cmake ARGS ForeignUnlock INCLUDES ${osHostIncludes})
 vhal_check(DeathChecks/RunDeath.cmake ARGS WaitInInterrupt INCLUDES ${osHostIncludes})
+vhal_check(DeathChecks/RunDeath.cmake ARGS RunnerCallInCall INCLUDES ${osHostIncludes})

@@ -8,6 +8,9 @@
 //   held, like a function of Call, and it returns bool.
 // A port keeps no reference into the stack. It keeps the runner, and it reaches the stack only through Call and Wait, so a runner that takes a
 // lock around each call, and waits on an event between polls, can take the place of the cooperative one without a change of the port.
+// HasOwnThread is a static bool: true when the runner runs the stack in a thread of its own (RtosRunner), false when the caller's task does
+// it (CooperativeRunner). A port reads it where the two differ, such as a name that another thread is resolving. With HasOwnThread, Wait
+// asks its condition and the runner's thread polls the stack, so the polls of Wait are the thread's.
 #include <Utilities/DataTypes.h>
 #include <concepts>
 
@@ -15,6 +18,7 @@
 template <typename RunnerType>
 concept StackRunner = requires(RunnerType& runner) {
 	typename RunnerType::StackType;
+	static_cast<bool>(RunnerType::HasOwnThread);
 	runner.Call([](typename RunnerType::StackType& stack) -> uint8 {
 		static_cast<void>(stack);
 		return 0U;

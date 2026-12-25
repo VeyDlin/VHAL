@@ -8,11 +8,200 @@ The ports are in `SocketPort.h`, `SocketListenerPort.h` and `DatagramPort.h`, wi
 
 `CooperativeRunner<InterfaceType>` is the runner of one task with no RTOS. It has no thread and no lock. `Call(function)` runs `function(stack)` at once and returns its result. `Wait(timeoutMs, condition)` polls the stack, asks `condition(stack)`, and repeats until the answer is true or `timeoutMs` has passed on the interface's clock. A timeout of 0 is one poll and one question, and `Wait` returns the last answer of the condition. The timeout is compared as a difference of two clock readings, so it holds across the wrap of the clock.
 
-A runner is any type with `StackType`, `Call` and `Wait` (`StackRunner.h`). A port keeps no reference into the stack, so a runner with a lock and an event, which waits instead of polling, could take the place of this one without a change of the port. That runner is step 4 of the [stage plan](Readme.md#stage-plan), and it is not there yet.
+A runner is any type with `StackType`, `HasOwnThread`, `Call` and `Wait` (`StackRunner.h`). A port keeps no reference into the stack, so the runner with a thread of its own, below, takes the place of this one without a change of the port.
 
 **Who polls.** The calls of a port that wait poll the stack through the runner while they wait: `Open()`, `Resolve()`, a read with an I/O timeout, and a write that finds no room. A read with an I/O timeout of 0 polls once when nothing is in the ring. A loop that makes only the calls that do not wait, for a while, must call the interface's `Poll()` itself: the acknowledgments, the retransmissions and the rest of a closed connection move only in `Poll()`.
 
 The interface and its ports run in one task. The application calls `Poll()` in its loop, and the ports are called from the same task.
+
+## Runner with a thread
+
+`RtosRunner<InterfaceType, StackDepth, WaiterCount = 8>` (`RtosRunner.h`) runs the stack in a thread of its own. Several threads may each have a port on one runner, and a port waits for its event instead of polling the stack. `StackDepth` is the stack of the thread, in words. `WaiterCount` is the number of threads that may wait at once, from 1 to 24: a thread that finds none free asks again every `pollIntervalMs`.
+
+**VHALConfig.h.** The runner needs the RTOS choice, `VHAL_RTOS_FREERTOS`, `VHAL_RTOS_ZEPHYR` or `VHAL_RTOS_HOST`, and nothing else. The tick rate is the RTOS's own. A wait is rounded up to whole ticks and one tick more, so a 2 ms wait is two ticks of 10 ms at 100 ticks per second. The tick rate is set in `FreeRTOSConfig.h` (`configTICK_RATE_HZ`).
+
+```cpp
+// VHALConfig.h of the application.
+#define VHAL_RTOS_FREERTOS
+```
+
+**Settings.** `Start()` takes an `RtosRunnerSettings`: `pollIntervalMs` (2) is the longest wait of a pass for the turn of a caller that waits for the lock, the sleep of a link without a service handler, and the sleep of a waiter that finds no free bit. A pass that finds a frame waiting goes on at once, unless a caller waits for the lock. `maximumSleepMs` (100) is the longest sleep of the thread, for the timers that have no deadline of their own. `priority` (`aboveNormal`) must be above that of every thread that calls the runner: when a caller gives up the lock, the thread is ready at once and must run before the caller takes it back. `name` is that of the thread. `Start()` returns `busy` when the runner runs already, and `invalidParameter` for a zero interval.
+
+**Example.** A web server runs in one thread and a client in another. The server's thread takes the connections with `Process()` and sleeps in `WaitForActivity()`, and the client's thread makes a request over its own port. Both use the runner, and the runner's thread runs the stack.
+
+```cpp
+#include <Utilities/DataTypes.h>
+#include <OS/Rtos.h>
+#include <OS/Thread.h>
+#include <Adapter/SocketAdapter.h>
+#include <Adapter/SocketListenerAdapter.h>
+#include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/EthernetLink.h>
+#include <Protocols/Network/Http/HttpClient.h>
+#include <Protocols/Network/Http/HttpExchange.h>
+#include <Protocols/Network/Http/HttpRoutes.h>
+#include <Protocols/Network/Http/HttpServer.h>
+#include <Protocols/Network/TcpIp/Interface.h>
+#include <Protocols/Network/TcpIp/InterfaceBuilder.h>
+#include <Protocols/Network/TcpIp/RtosRunner.h>
+#include <Protocols/Network/TcpIp/SocketListenerPort.h>
+#include <Protocols/Network/TcpIp/SocketPort.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Memory/Heap.h>
+#include <Utilities/Memory/IAllocator.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <span>
+
+
+// The application's clock and random function. The random function must not repeat its sequence after a reset.
+uint32 ApplicationNowMs();
+uint32 ApplicationRandom();
+
+
+inline constexpr auto BuildInterface() {
+	return TcpIp::InterfaceBuilder().Clock<&ApplicationNowMs>().Random<&ApplicationRandom>().Tcp(8U).TcpListeners(1U);
+}
+
+
+using Stack = TcpIp::Interface<&BuildInterface>;
+using Runner = RtosRunner<Stack, 512U>;
+using Listener = SocketListenerPort<Runner, 2U>;
+using ClientPort = SocketPort<Runner>;
+
+
+void Hello(HttpExchange& exchange) {
+	exchange.Respond(200U, "hello");
+}
+
+
+using Routes = HttpRouteSet<+[]() {
+	return HttpRouteBuilder().Get("/hello", &Hello);
+}>;
+
+
+using Server = HttpServer<Routes, 2, 256, 128>;
+
+
+// The server's thread: it takes what has come, then sleeps until the stack has something new.
+class ServerThread : public OS::ThreadStatic<512U> {
+public:
+	ServerThread(Server& given, Runner& runner) : server(given), stackRunner(runner) {
+	}
+
+
+	void Execute() override {
+		uint32 seen = 0U;
+		for (;;) {
+			server.Process();
+			seen = stackRunner.WaitForActivity(seen, 100U);
+		}
+	}
+
+
+private:
+	Server& server;
+	Runner& stackRunner;
+};
+
+
+// The memory of the client's thread: 64 KB of static memory, held by a heap.
+inline uint8 clientMemory[65536U]{};
+
+
+// The client's thread: one GET every second over its own connection, with the body read whole. A task of FreeRTOS never returns, so the loop
+// goes on for the life of the program.
+class ClientThread : public OS::ThreadStatic<1024U> {
+public:
+	explicit ClientThread(ClientPort& given) : port(given), heap(clientMemory), memory(heap), client(port, memory) {
+	}
+
+
+	void Execute() override {
+		for (;;) {
+			HttpClient::Request request;
+			request.url = "http://192.168.1.10/hello";
+			if (client.Send(request) == ResultStatus::ok) {
+				static_cast<void>(client.ReadBody([](std::span<const uint8> piece) -> ResultStatus {
+					static_cast<void>(piece);
+					return ResultStatus::ok;
+				}));
+			}
+
+			OS::Rtos::Sleep(std::chrono::milliseconds(1000));
+		}
+	}
+
+
+private:
+	ClientPort& port;
+	Memory::Heap<> heap;
+	Memory::AllocatorOf<Memory::Heap<>> memory;
+	HttpClient client;
+};
+
+
+// The application: the stack on the link, the runner, a listener on port 80 with the HTTP server over it, and the two threads. The object
+// lives as long as the program.
+class Application {
+public:
+	explicit Application(EthernetLink& link) : stack(link), runner(stack), listener(runner), server(listener), port(runner), serverThread(server, runner), clientThread(port) {
+	}
+
+
+	// Sets the address, binds the listener and the client port, then starts the runner's thread and the two application threads.
+	ResultStatus Start() {
+		ResultStatus addressed = stack.SetAddress(Ipv4Address(192, 168, 1, 10), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+		if (addressed != ResultStatus::ok) {
+			return addressed;
+		}
+
+		SocketListenerAdapter::Parameters parameters;
+		parameters.port = 80U;
+		parameters.backlog = 2U;
+		ResultStatus bound = listener.SetParameters(parameters);
+		if (bound != ResultStatus::ok) {
+			return bound;
+		}
+
+		ResultStatus prepared = port.SetParameters(SocketAdapter::Parameters());
+		if (prepared != ResultStatus::ok) {
+			return prepared;
+		}
+
+		ResultStatus running = runner.Start();
+		if (running != ResultStatus::ok) {
+			return running;
+		}
+
+		OS::Rtos::CreateThread(serverThread, OS::ThreadPriority::normal, "http-server");
+		OS::Rtos::CreateThread(clientThread, OS::ThreadPriority::normal, "http-client");
+		return ResultStatus::ok;
+	}
+
+
+private:
+	Stack stack;
+	Runner runner;
+	Listener listener;
+	Server server;
+	ClientPort port;
+	ServerThread serverThread;
+	ClientThread clientThread;
+};
+```
+
+**Who calls what.** The runner's `Call()`, `Wait()` and `WaitForActivity()` may be called from any thread except the runner's own. They hold the lock of the stack while they run, so they must not be called from:
+
+- the work function given to `SetWork()`, or a handler of the stack (UDP, DHCP, ARP);
+- a function given to `Call()` or to the condition of `Wait()`.
+
+Such a call locks the runner a second time. FreeRTOS deadlocks, and the host port stops with a message.
+
+- `SetWork()` and `Start()` are called once, from one thread, before any other thread uses the runner. `SetWork()` runs its function in each pass of the thread, with the stack held.
+- The thread polls the stack. `Wait()` does not poll: it asks its condition, and the thread's passes change what it asks.
+- The service handler of the link only signals the thread, so a link may call it from an interrupt or from inside `SendFrame()`.
+- The runner lives as long as the program. There is no `Stop()`: the OS layer cannot end a thread, so a runner must outlive its threads, and a port must not be destroyed while another thread waits in it.
+- The time-outs of `Wait()` and `WaitForActivity()` run on the interface's clock, as they do with `CooperativeRunner`.
 
 ## SocketPort
 

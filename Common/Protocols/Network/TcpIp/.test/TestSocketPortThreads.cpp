@@ -1,4 +1,4 @@
-#include "ThreadRunner.h"
+#include <Protocols/Network/TcpIp/RtosRunner.h>
 #include "ThreadedLink.h"
 #include <Adapter/SocketAdapter.h>
 #include <Adapter/SocketListenerAdapter.h>
@@ -23,7 +23,7 @@
 #include <thread>
 
 
-// The socket ports with real threads. Each stack has its own ThreadRunner: a mutex and a thread that polls the stack every millisecond, and the
+// The socket ports with real threads. Each stack has its own RtosRunner: a lock and a thread of its own that polls the stack, and the
 // links are ThreadedLink, so the frames cross between the threads. The scenarios are: a listener thread and three worker threads that take, serve
 // and close the pooled connections, for three client threads with a socket each; two threads that resolve two names through one DnsClient; one
 // port read by one thread while another writes, both ways, with 200 KB; and a Close from another thread that ends a read and a write that wait.
@@ -115,10 +115,10 @@ using ServerStack = TcpIp::Interface<&BuildServerStack>;
 using ClientStack = TcpIp::Interface<&BuildClientStack>;
 using ResolverStack = TcpIp::Interface<&BuildResolverStack>;
 using NameStack = TcpIp::Interface<&BuildNameStack>;
-using ServerRunner = ThreadRunner<ServerStack>;
-using ClientRunner = ThreadRunner<ClientStack>;
-using ResolverRunner = ThreadRunner<ResolverStack>;
-using NameRunner = ThreadRunner<NameStack>;
+using ServerRunner = RtosRunner<ServerStack, 512U>;
+using ClientRunner = RtosRunner<ClientStack, 512U>;
+using ResolverRunner = RtosRunner<ResolverStack, 512U>;
+using NameRunner = RtosRunner<NameStack, 512U>;
 using Listener = SocketListenerPort<ServerRunner, 3U>;
 using ClientPort = SocketPort<ClientRunner>;
 using NameResolver = TcpIp::DnsClient<ResolverStack>;
@@ -385,15 +385,17 @@ void FillBulk(std::array<uint8, bulkBytes>& bytes, uint32 seed) {
 // A listener thread and three worker threads take, serve and close the pooled connections. Three client threads each make rounds of one
 // connection: open, write, read the echo, close. Each request is checked on the server and each echo on the client.
 static void PooledConnectionsServeManyRoundsAcrossThreads() {
-	ThreadedLink serverLink(macServer);
-	ThreadedLink clientLink(macClient);
+	ThreadedLink& serverLink = *new ThreadedLink(macServer);
+	ThreadedLink& clientLink = *new ThreadedLink(macClient);
 	ThreadedLink::Connect(serverLink, clientLink);
-	ServerStack server(serverLink);
-	ClientStack client(clientLink);
+	ServerStack& server = *new ServerStack(serverLink);
+	ClientStack& client = *new ClientStack(clientLink);
 	VHAL_CHECK_EQ(server.SetAddress(addressServer, netmask24, noAddress), ResultStatus::ok);
 	VHAL_CHECK_EQ(client.SetAddress(addressClient, netmask24, noAddress), ResultStatus::ok);
-	ServerRunner serverRunner(server);
-	ClientRunner clientRunner(client);
+	ServerRunner& serverRunner = *new ServerRunner(server);
+	VHAL_CHECK_EQ(serverRunner.Start(), ResultStatus::ok);
+	ClientRunner& clientRunner = *new ClientRunner(client);
+	VHAL_CHECK_EQ(clientRunner.Start(), ResultStatus::ok);
 
 	Listener listener(serverRunner);
 	SocketListenerAdapter::Parameters listenParameters;
@@ -462,15 +464,17 @@ static void PooledConnectionsServeManyRoundsAcrossThreads() {
 // Two threads resolve two names through one DnsClient, each through a port of its own. The name server thread answers from the second stack.
 // Both threads get every answer, and the resolver never runs two names at once.
 static void TwoNamesResolveThroughOneClientAcrossThreads() {
-	ThreadedLink resolverLink(macResolver);
-	ThreadedLink nameLink(macNames);
+	ThreadedLink& resolverLink = *new ThreadedLink(macResolver);
+	ThreadedLink& nameLink = *new ThreadedLink(macNames);
 	ThreadedLink::Connect(resolverLink, nameLink);
-	ResolverStack resolverStack(resolverLink);
-	NameStack nameStack(nameLink);
+	ResolverStack& resolverStack = *new ResolverStack(resolverLink);
+	NameStack& nameStack = *new NameStack(nameLink);
 	VHAL_CHECK_EQ(resolverStack.SetAddress(addressClient, netmask24, noAddress), ResultStatus::ok);
 	VHAL_CHECK_EQ(nameStack.SetAddress(addressNames, netmask24, noAddress), ResultStatus::ok);
-	ResolverRunner resolverRunner(resolverStack);
-	NameRunner nameRunner(nameStack);
+	ResolverRunner& resolverRunner = *new ResolverRunner(resolverStack);
+	NameRunner& nameRunner = *new NameRunner(nameStack);
+	VHAL_CHECK_EQ(resolverRunner.Start(), ResultStatus::ok);
+	VHAL_CHECK_EQ(nameRunner.Start(), ResultStatus::ok);
 
 	NameResolver resolver(resolverStack, RandomResolver);
 	resolver.SetServers(addressNames, std::nullopt);
@@ -512,15 +516,17 @@ static void TwoNamesResolveThroughOneClientAcrossThreads() {
 static void OnePortReadsAndWritesFromTwoThreads() {
 	FillBulk(sentByClient, 7U);
 	FillBulk(sentByServer, 13U);
-	ThreadedLink serverLink(macServer);
-	ThreadedLink clientLink(macClient);
+	ThreadedLink& serverLink = *new ThreadedLink(macServer);
+	ThreadedLink& clientLink = *new ThreadedLink(macClient);
 	ThreadedLink::Connect(serverLink, clientLink);
-	ServerStack server(serverLink);
-	ClientStack client(clientLink);
+	ServerStack& server = *new ServerStack(serverLink);
+	ClientStack& client = *new ClientStack(clientLink);
 	VHAL_CHECK_EQ(server.SetAddress(addressServer, netmask24, noAddress), ResultStatus::ok);
 	VHAL_CHECK_EQ(client.SetAddress(addressClient, netmask24, noAddress), ResultStatus::ok);
-	ServerRunner serverRunner(server);
-	ClientRunner clientRunner(client);
+	ServerRunner& serverRunner = *new ServerRunner(server);
+	VHAL_CHECK_EQ(serverRunner.Start(), ResultStatus::ok);
+	ClientRunner& clientRunner = *new ClientRunner(client);
+	VHAL_CHECK_EQ(clientRunner.Start(), ResultStatus::ok);
 
 	Listener listener(serverRunner);
 	SocketListenerAdapter::Parameters listenParameters;
@@ -570,15 +576,17 @@ static void OnePortReadsAndWritesFromTwoThreads() {
 // A read and a write that wait are ended by a Close from another thread: the read returns connectionClosed and the write returns writeError. The peer of
 // the write does not read, so the write waits for room in the send ring until the Close.
 static void CloseFromAnotherThreadEndsAWaitingReadAndWrite() {
-	ThreadedLink serverLink(macServer);
-	ThreadedLink clientLink(macClient);
+	ThreadedLink& serverLink = *new ThreadedLink(macServer);
+	ThreadedLink& clientLink = *new ThreadedLink(macClient);
 	ThreadedLink::Connect(serverLink, clientLink);
-	ServerStack server(serverLink);
-	ClientStack client(clientLink);
+	ServerStack& server = *new ServerStack(serverLink);
+	ClientStack& client = *new ClientStack(clientLink);
 	VHAL_CHECK_EQ(server.SetAddress(addressServer, netmask24, noAddress), ResultStatus::ok);
 	VHAL_CHECK_EQ(client.SetAddress(addressClient, netmask24, noAddress), ResultStatus::ok);
-	ServerRunner serverRunner(server);
-	ClientRunner clientRunner(client);
+	ServerRunner& serverRunner = *new ServerRunner(server);
+	VHAL_CHECK_EQ(serverRunner.Start(), ResultStatus::ok);
+	ClientRunner& clientRunner = *new ClientRunner(client);
+	VHAL_CHECK_EQ(clientRunner.Start(), ResultStatus::ok);
 
 	Listener listener(serverRunner);
 	SocketListenerAdapter::Parameters listenParameters;
@@ -628,5 +636,5 @@ int main() {
 	TwoNamesResolveThroughOneClientAcrossThreads();
 	OnePortReadsAndWritesFromTwoThreads();
 	CloseFromAnotherThreadEndsAWaitingReadAndWrite();
-	return VhalCheck::Finish("TestSocketPortThreads");
+	VhalCheck::ExitNow("TestSocketPortThreads");
 }

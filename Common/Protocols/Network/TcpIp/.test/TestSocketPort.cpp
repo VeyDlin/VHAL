@@ -183,6 +183,7 @@ struct Rig {
 class DrippingRunner {
 public:
 	using StackType = PortStack;
+	static constexpr bool HasOwnThread = false;
 
 
 private:

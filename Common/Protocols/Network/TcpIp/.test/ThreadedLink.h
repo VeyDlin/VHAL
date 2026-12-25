@@ -1,13 +1,16 @@
 #pragma once
-// Two EthernetLink ends wired together, for the tests whose stacks run in two threads. It does what SimulatedLink does, and each end guards its
-// queue and its state with a mutex: a frame that one end sends is put in the receive queue of the other end by the sender's thread, and the
-// other end's thread takes it. The mutex is never held while the service handler or the other end runs, so no two mutexes are held at once.
+// Two EthernetLink ends wired together, for the tests whose stacks run in two threads. Each end guards its queue and its state with a mutex:
+// a frame that one end sends is put in the receive queue of the other end by the sender's thread, and the other end's thread takes it. The
+// mutex is never held while the service handler or the other end runs, so no two mutexes are held at once.
 //
-// SimulatedLink is not safe for two threads. The clock of these tests is the real one, so this file has no clock.
+// DropNextSent(count) makes the next count frames that an end sends vanish on the wire, with SendFrame still returning ok. A link built with
+// withService false refuses SetServiceHandler() with notSupported, as a link without a service handler does. The clock of these tests is the
+// real one, so this file has no clock.
 #include <Protocols/Network/EthernetLink.h>
 #include <Utilities/DataTypes.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <mutex>
 #include <span>
@@ -28,16 +31,20 @@ private:
 	mutable std::mutex guard;
 	MacAddress mac{};
 	bool up = true;
+	bool withService = true;
+	std::size_t dropsLeft = 0U;
 	ThreadedLink* peer = nullptr;
 	std::array<Slot, queueDepth> queue{};
 	std::size_t queueHead = 0U;
 	std::size_t queueCount = 0U;
 	LinkStateDelegate stateHandler{};
 	ServiceDelegate serviceHandler{};
+	std::array<int64, 16> sentLog{};
+	std::size_t sentCount = 0U;
 
 
 public:
-	explicit ThreadedLink(MacAddress address) : mac(address) {
+	explicit ThreadedLink(MacAddress address, bool serviceGiven = true) : mac(address), withService(serviceGiven) {
 	}
 
 
@@ -48,7 +55,7 @@ public:
 	}
 
 
-	// Brings the link up or down. Going down loses the queued frames. Call it before the threads of the stacks start.
+	// Brings the link up or down. Going down loses the queued frames. The state handler runs, and a link that comes up calls the service handler.
 	void SetUp(bool state) {
 		{
 			std::lock_guard<std::mutex> lock(guard);
@@ -65,6 +72,13 @@ public:
 		if (state && serviceHandler) {
 			serviceHandler();
 		}
+	}
+
+
+	// Makes the next count frames that this end sends vanish on the wire.
+	void DropNextSent(std::size_t count) {
+		std::lock_guard<std::mutex> lock(guard);
+		dropsLeft = count;
 	}
 
 
@@ -118,8 +132,26 @@ public:
 
 
 	ResultStatus SetServiceHandler(ServiceDelegate handler) override {
+		if (!withService) {
+			return ResultStatus::notSupported;
+		}
+
 		serviceHandler = handler;
 		return ResultStatus::ok;
+	}
+
+
+	// The frames that this end has sent, and the time at which each left the link, in microseconds of the steady clock: the wire's time, for the
+	// tests of the timers. The first 16 frames are kept.
+	std::size_t SentCount() const {
+		std::lock_guard<std::mutex> lock(guard);
+		return sentCount;
+	}
+
+
+	int64 SentAtUs(std::size_t index) const {
+		std::lock_guard<std::mutex> lock(guard);
+		return index < sentLog.size() ? sentLog[index] : 0;
 	}
 
 
@@ -128,6 +160,16 @@ public:
 			std::lock_guard<std::mutex> lock(guard);
 			if (!up) {
 				return ResultStatus::notReady;
+			}
+
+			if (sentCount < sentLog.size()) {
+				sentLog[sentCount] = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			}
+
+			sentCount++;
+			if (dropsLeft > 0U) {
+				dropsLeft--;
+				return ResultStatus::ok;
 			}
 		}
 

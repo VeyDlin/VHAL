@@ -135,6 +135,7 @@ public:
 class ChaosRunner {
 public:
 	using StackType = FuzzStack;
+	static constexpr bool HasOwnThread = false;
 
 
 private:
