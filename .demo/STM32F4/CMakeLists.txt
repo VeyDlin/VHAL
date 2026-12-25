@@ -112,11 +112,15 @@ target_link_options(VubPsramF411 PRIVATE -Wl,--no-warn-rwx-segments)
 
 # --- USB network target (FreeRTOS) ---
 # A CDC-NCM network adapter for the PC with the TCP/IP stack in a FreeRTOS thread: a web page and a status page on port 80, the echo, discard
-# and character streams on ports 7, 9 and 19. FreeRTOS is for this target only. vhal_freertos() sets the kernel's sources for this folder, and
-# the FREERTOS keyword adds them to this target; the other targets do not compile or link it. The target's own FreeRTOSConfig.h and VHALConfig.h
-# are in Application/DemoUsbNetwork/Config, which is the first include folder, so they take the place of the Bsp's VHALConfig.h here.
+# and character streams on ports 7, 9 and 19. The demo is shared by the boards: its code is in .demo/Shared/UsbNetwork, and this folder gives
+# the chip's part (Board.h, the ADC random source, the kernel's configuration and hooks). FreeRTOS is for this target only. vhal_freertos() sets
+# the kernel's sources for this folder, and the FREERTOS keyword adds them to this target; the other targets do not compile or link it. The
+# target's own FreeRTOSConfig.h and VHALConfig.h are in Application/DemoUsbNetwork/Config, which is the first include folder, so they take the
+# place of the Bsp's VHALConfig.h here.
 # The demo's own sources are built with -Werror; -fstack-usage writes a .su file per object for the stack estimate.
 vhal_freertos(PORT ARM_CM4F HEAP none)
+
+get_filename_component(USB_NETWORK_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Shared" ABSOLUTE)
 
 vhal_target(UsbNetworkF411 FREERTOS
     SOURCES
@@ -124,14 +128,17 @@ vhal_target(UsbNetworkF411 FREERTOS
         Bsp
         Application/Application.cpp
         Application/DemoUsbNetwork
+        ${USB_NETWORK_SHARED_DIR}/UsbNetwork
     INCLUDES
         Application/DemoUsbNetwork/Config
+        Application/DemoUsbNetwork
         Bsp
         Application
         ${TOOL_COMMON_DIR}
+        ${USB_NETWORK_SHARED_DIR}
 )
 
-file(GLOB_RECURSE USB_NETWORK_OWN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Application/DemoUsbNetwork/*.cpp)
+file(GLOB_RECURSE USB_NETWORK_OWN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Application/DemoUsbNetwork/*.cpp ${USB_NETWORK_SHARED_DIR}/UsbNetwork/*.cpp)
 set_source_files_properties(${USB_NETWORK_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Werror")
 
 target_compile_definitions(UsbNetworkF411 PRIVATE VHAL_DEMO_USB_NETWORK VHAL_STM32_F4_ADC)

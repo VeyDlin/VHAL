@@ -1,5 +1,6 @@
 #pragma once
-#include <DemoUsbNetwork/Network/NetworkStack.h>
+#include <Board.h>
+#include <UsbNetwork/Network/NetworkStack.h>
 #include <OS/Thread.h>
 #include <Protocols/Network/Http/HttpExchange.h>
 #include <Protocols/Network/Http/HttpRoutes.h>
@@ -30,7 +31,7 @@ namespace DemoUsbNetwork {
 
 
 	// The HTTP server's thread. It opens port 80 when the link is up, then serves for the life of the program.
-	class WebThread : public OS::ThreadStatic<512U> {
+	class WebThread : public OS::ThreadStatic<OS::StackWords(Board::WebStackWords)> {
 	public:
 		explicit WebThread(Runner& runner);
 		WebThread(const WebThread&) = delete;

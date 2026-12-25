@@ -1,4 +1,4 @@
-#include <DemoUsbNetwork/Network/StreamService.h>
+#include <UsbNetwork/Network/StreamService.h>
 #include <OS/Rtos.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>

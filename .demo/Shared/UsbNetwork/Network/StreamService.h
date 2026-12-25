@@ -1,5 +1,6 @@
 #pragma once
-#include <DemoUsbNetwork/Network/NetworkStack.h>
+#include <Board.h>
+#include <UsbNetwork/Network/NetworkStack.h>
 #include <Adapter/SocketAdapter.h>
 #include <OS/Thread.h>
 #include <Utilities/DataTypes.h>
@@ -20,7 +21,7 @@ namespace DemoUsbNetwork {
 	};
 
 
-	class StreamService : public OS::ThreadStatic<384U> {
+	class StreamService : public OS::ThreadStatic<OS::StackWords(Board::StreamStackWords)> {
 	public:
 		StreamService(StreamKind given, uint16 servicePort, Runner& runner);
 		StreamService(const StreamService&) = delete;
