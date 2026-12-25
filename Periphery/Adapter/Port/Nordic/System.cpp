@@ -2,6 +2,9 @@
 #include <System/NestedCriticalSection.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstdint>
+#if defined(VHAL_RTOS_FREERTOS)
+	#include <OS/Rtos.h>
+#endif
 
 
 #if defined(VHAL_NORDIC)
@@ -56,9 +59,13 @@ struct NrfInterrupts {
 }
 
 
-// The 1 ms tick: SysTick runs from SystemCoreClock, and its handler is the tick of System.
+// The 1 ms tick: SysTick runs from SystemCoreClock, and its handler is the tick of System. With FreeRTOS the kernel's tick is in the same
+// handler, after the VHAL tick, so both clocks count the same milliseconds. Without FreeRTOS the handler is the VHAL tick alone.
 extern "C" void SysTick_Handler(void) {
 	System::TickHandler();
+#if defined(VHAL_RTOS_FREERTOS)
+	OS::Rtos::HandleSysTickInterrupt();
+#endif
 }
 
 
