@@ -10,6 +10,9 @@
 #ifdef CONFIG_VHAL_DEMO_LED_STRIP
 	#include <AppThreads/LedStripTask.h>
 #endif
+#ifdef CONFIG_VHAL_DEMO_NETWORK_LOOP
+	#include <AppThreads/NetworkLoopTask.h>
+#endif
 
 
 MainTask Application::main;
@@ -22,6 +25,9 @@ McuWatchDogTask Application::mcuWatchDog;
 #endif
 #ifdef CONFIG_VHAL_DEMO_LED_STRIP
 	LedStripTask Application::ledStrip;
+#endif
+#ifdef CONFIG_VHAL_DEMO_NETWORK_LOOP
+	NetworkLoopTask Application::networkLoop;
 #endif
 
 
@@ -37,6 +43,8 @@ void Application::Init() {
 	Rtos::CreateThread(partitionStore, ThreadPriority::normal, "partition");
 #elif defined(CONFIG_VHAL_DEMO_LED_STRIP)
 	Rtos::CreateThread(ledStrip, ThreadPriority::normal, "ledstrip");
+#elif defined(CONFIG_VHAL_DEMO_NETWORK_LOOP)
+	Rtos::CreateThread(networkLoop, ThreadPriority::normal, "netloop");
 #else
 	Rtos::CreateThread(main, ThreadPriority::normal, "main");
 #endif
