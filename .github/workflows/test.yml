@@ -90,10 +90,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Install GCC 14 and Ninja
+      # libtsan2 is the thread sanitizer runtime of GCC 14: it is named here, because the configure probes for it.
+      - name: Install GCC 14, Ninja and the thread sanitizer runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-14 ninja-build
+          sudo apt-get install -y g++-14 ninja-build libtsan2
 
       # The thread sanitizer stops with "unexpected memory mapping" when vm.mmap_rnd_bits is too large (see the issue at
       # https://github.com/google/sanitizers/issues/1716). The runner's value is printed first, then it is set to 28.
