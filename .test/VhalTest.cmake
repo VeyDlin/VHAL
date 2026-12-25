@@ -2,13 +2,14 @@
 # and <module label>.<kind>.<name> for the others. Each test carries two labels: the module label and its kind (host, fail, size,
 # check or tool). VHAL_MODULE_LABEL and VHAL_ROOT are set by the root project before the module is added.
 #
-# vhal_test(<source.cpp> [INCLUDES dirs] [DEFINES defs] [LIBS libs] [OPTIONS flags] [ARGS args] [SOURCES files] [RESOURCE_LOCK name])
+# vhal_test(<source.cpp> [INCLUDES dirs] [DEFINES defs] [LIBS libs] [OPTIONS flags] [ARGS args] [SOURCES files] [RESOURCE_LOCK name] [THREADS])
 #     builds one host test executable with -std=c++23 -Wall -Wextra -Werror and runs it; the test passes on exit code 0.
 #     RESOURCE_LOCK names a resource that ctest holds for the test: two tests with the same name never run at the same time, even under -j.
 #     The interop tests with the TAP device use "tap-device".
+#     THREADS marks a test that runs threads: it links the thread library and carries the label threads, which --thread-sanitize selects.
 #     The include directories are searched in the order given, relative to the module folder. The default is Common. The frame
 #     adds .test/include and .test/shim after them, to every host test. A host test that prints the VHAL_SKIP: marker is reported
-#     as skipped, with its reason. With --sanitize the test is built and run with the sanitizers (see the root project).
+#     as skipped, with its reason. With --sanitize or --thread-sanitize the test is built and run with the sanitizers (see the root project).
 # vhal_test(GLOB <pattern> [INCLUDES dirs] ...)
 #     the same for each file of the module folder that matches the pattern, with the same options.
 # vhal_fail(<dir> [INCLUDES dirs] [OPTIONS flags])
@@ -40,7 +41,7 @@
 
 # Adds one host test executable for a source file of the module folder, and the test that runs it.
 function(vhalAddHostTest source stem)
-  cmake_parse_arguments(PARSE_ARGV 2 vhalArg "" "RESOURCE_LOCK" "INCLUDES;DEFINES;LIBS;OPTIONS;ARGS;SOURCES")
+  cmake_parse_arguments(PARSE_ARGV 2 vhalArg "THREADS" "RESOURCE_LOCK" "INCLUDES;DEFINES;LIBS;OPTIONS;ARGS;SOURCES")
 
   if(NOT vhalArg_INCLUDES)
     set(vhalArg_INCLUDES "${VHAL_ROOT}/Common")
@@ -68,7 +69,13 @@ function(vhalAddHostTest source stem)
   target_include_directories(${targetName} PRIVATE ${includeDirs} "${VHAL_TEST_DIR}/include" "${VHAL_TEST_DIR}/shim")
   target_link_libraries(${targetName} PRIVATE ${vhalArg_LIBS})
 
-  if(VHAL_SANITIZE)
+  set(testLabels "${VHAL_MODULE_LABEL};host")
+  if(vhalArg_THREADS)
+    target_link_libraries(${targetName} PRIVATE Threads::Threads)
+    list(APPEND testLabels threads)
+  endif()
+
+  if(VHAL_SANITIZE OR VHAL_SANITIZE_THREAD)
     target_compile_options(${targetName} PRIVATE ${VHAL_SANITIZE_FLAGS})
     target_link_options(${targetName} PRIVATE ${VHAL_SANITIZE_FLAGS})
   endif()
@@ -76,13 +83,13 @@ function(vhalAddHostTest source stem)
   add_test(NAME "${testName}" COMMAND "$<TARGET_FILE:${targetName}>" ${vhalArg_ARGS})
   set_property(GLOBAL APPEND PROPERTY VHAL_HOST_TARGETS "${testName}=${targetName}")
   set_property(GLOBAL APPEND PROPERTY VHAL_HOST_EXECUTABLES "${testName}=$<TARGET_FILE:${targetName}>")
-  set_tests_properties("${testName}" PROPERTIES LABELS "${VHAL_MODULE_LABEL};host" SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
+  set_tests_properties("${testName}" PROPERTIES LABELS "${testLabels}" SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
 
   if(vhalArg_RESOURCE_LOCK)
     set_tests_properties("${testName}" PROPERTIES RESOURCE_LOCK "${vhalArg_RESOURCE_LOCK}")
   endif()
 
-  if(VHAL_SANITIZE)
+  if(VHAL_SANITIZE OR VHAL_SANITIZE_THREAD)
     set_tests_properties("${testName}" PROPERTIES ENVIRONMENT "${VHAL_SANITIZER_ENVIRONMENT}")
   endif()
 endfunction()
