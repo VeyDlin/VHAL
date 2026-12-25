@@ -475,10 +475,7 @@ void Run() {
 	Out() << "nRF52840 ring store: spi " << flashClockMhz << " MHz, erase " << eraseKb << " KB, region " << regionKb << " KB at " << regionStart
 		<< ", slots per sector " << slotsPerSector << ", record " << static_cast<uint32>(sizeof(SensorRecord)) << " B" << Console::endl;
 
-	SpiAdapterNRF52::Parameters parameters;
-	parameters.maxSpeedHz = flashClockMhz * 1000000U;
-	parameters.chipSelectPin = &Bsp::flashChipSelect;
-	Result<uint32> set = Bsp::flashSpi.SetParameters(parameters);
+	Result<uint32> set = Bsp::flashSpi.SetParameters({ .maxSpeedHz = flashClockMhz * 1000000U, .chipSelectPin = &Bsp::flashChipSelect });
 	if (!set.IsOk()) {
 		Out() << "spi setup failed, no phase can run" << Console::endl;
 		Out() << "done" << Console::endl;

@@ -46,7 +46,6 @@ SpiNor<Address3> flash(bus, SpiNor<Address3>::Config{ .busyTimeoutMs = 0, .chipI
 BenchFlash benchFlash(flash);
 BenchFunction benchFunction(BenchUsb::Function(0), benchFlash);
 std::array<UsbFunction*, 1> functions = { &benchFunction };
-UsbDeviceAdapter::Parameters usbParameters;
 UsbDevice usbDevice(Bsp::usbAdapter, BenchUsb::Set, functions);
 
 // The serial number descriptor, kept in static storage, as the device requires.
@@ -112,7 +111,7 @@ bool HandleReconnect() {
 
 	System::DelayMs(delayMs);
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 
 	// The restarted device counts its adapter errors from zero, so the function's baseline starts again from zero.
 	benchFunction.ResetUsbErrorBaseline();
@@ -234,10 +233,7 @@ void Run(ResultStatus initStatus) {
 	}
 
 	// The flash clock: the fastest the adapter installs at or below the option. The NOR test gets 8 MHz from the same adapter.
-	SpiAdapterNRF52::Parameters flashParameters;
-	flashParameters.maxSpeedHz = flashClockHz;
-	flashParameters.chipSelectPin = &Bsp::flashChipSelect;
-	Result<uint32> flashSet = Bsp::flashSpi.SetParameters(flashParameters);
+	Result<uint32> flashSet = Bsp::flashSpi.SetParameters({ .maxSpeedHz = flashClockHz, .chipSelectPin = &Bsp::flashChipSelect });
 	if (!flashSet.IsOk()) {
 		System::console << "spi setup failed, the flash source is not usable" << Console::endl;
 	} else {
@@ -253,7 +249,7 @@ void Run(ResultStatus initStatus) {
 		return;
 	}
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 	if (status == ResultStatus::ok) {
 		System::console << "USB bench started" << Console::endl;
 	} else {

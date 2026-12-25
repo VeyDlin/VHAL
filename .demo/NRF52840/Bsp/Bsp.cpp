@@ -86,9 +86,7 @@ ResultStatus Bsp::InitUsb() {
 	}
 #endif
 
-	UsbDeviceAdapterNRF52::Parameters parameters;
-	parameters.endpointCount = usbEndpointCount;
-	ResultStatus status = usbAdapter.SetParameters(parameters);
+	ResultStatus status = usbAdapter.SetParameters({ .endpointCount = usbEndpointCount });
 	if (status != ResultStatus::ok) {
 		return status;
 	}

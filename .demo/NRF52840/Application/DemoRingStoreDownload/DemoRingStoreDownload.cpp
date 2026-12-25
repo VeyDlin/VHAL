@@ -46,7 +46,6 @@ SensorStore store(storeView, RingStore::Region{ RingStoreDownloadFunction::regio
 // The USB device: the vendor bulk function of the store, on the USB adapter of the BSP.
 RingStoreDownloadFunction storeFunction(RingStoreDownloadUsb::Function(0), flash);
 std::array<UsbFunction*, 1> functions = { &storeFunction };
-UsbDeviceAdapter::Parameters usbParameters;
 UsbDevice usbDevice(Bsp::usbAdapter, RingStoreDownloadUsb::Set, functions);
 
 // The serial number descriptor, kept in static storage, as the device requires.
@@ -296,10 +295,7 @@ void Run() {
 	}
 
 	// The flash clock: the fastest the adapter installs at or below the option.
-	SpiAdapterNRF52::Parameters flashParameters;
-	flashParameters.maxSpeedHz = flashClockHz;
-	flashParameters.chipSelectPin = &Bsp::flashChipSelect;
-	Result<uint32> flashSet = Bsp::flashSpi.SetParameters(flashParameters);
+	Result<uint32> flashSet = Bsp::flashSpi.SetParameters({ .maxSpeedHz = flashClockHz, .chipSelectPin = &Bsp::flashChipSelect });
 	if (!flashSet.IsOk()) {
 		System::console << "spi setup failed, the store is not usable" << Console::endl;
 		return;
@@ -326,7 +322,7 @@ void Run() {
 		return;
 	}
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 	if (status != ResultStatus::ok) {
 		System::console << "USB start failed" << Console::endl;
 		return;

@@ -168,12 +168,12 @@ void CheckPeriodicIntervals(const char* label, uint32 expectedCycles) {
 void RunPeriodic(const char* label, uint32 prescaler, uint32 period) {
 	uint32 expectedCycles = period * (1U << prescaler) * timerTickCycles;
 
-	TimAdapterNRF52::Parameters parameters;
-	parameters.division = TimAdapterNRF52::ClockDivision::D1;
-	parameters.prescaler = static_cast<uint16>(prescaler);
-	parameters.period = period;
-	parameters.mode = TimAdapterNRF52::Counter::Periodic;
-	Report("TIMER SetParameters periodic", timer.SetParameters(parameters) == ResultStatus::ok);
+	Report("TIMER SetParameters periodic", timer.SetParameters({
+		.division = TimAdapterNRF52::ClockDivision::D1,
+		.prescaler = static_cast<uint16>(prescaler),
+		.period = period,
+		.mode = TimAdapterNRF52::Counter::Periodic
+	}) == ResultStatus::ok);
 
 	timer.SetOnUpdateEvent([]() {
 		OnUpdate();
@@ -210,12 +210,12 @@ void RunTimerTests() {
 	// One-shot: one update event, at the period, and no second one after it.
 	uint32 oneShotPeriod = periodicPeriod1MHz;
 	uint32 oneShotExpected = oneShotPeriod * (1U << 4U) * timerTickCycles;
-	TimAdapterNRF52::Parameters oneShotParameters;
-	oneShotParameters.division = TimAdapterNRF52::ClockDivision::D1;
-	oneShotParameters.prescaler = 4U;
-	oneShotParameters.period = oneShotPeriod;
-	oneShotParameters.mode = TimAdapterNRF52::Counter::OneShot;
-	Report("TIMER SetParameters one-shot", timer.SetParameters(oneShotParameters) == ResultStatus::ok);
+	Report("TIMER SetParameters one-shot", timer.SetParameters({
+		.division = TimAdapterNRF52::ClockDivision::D1,
+		.prescaler = 4U,
+		.period = oneShotPeriod,
+		.mode = TimAdapterNRF52::Counter::OneShot
+	}) == ResultStatus::ok);
 
 	updateCount = 0;
 	timer.SetOnUpdateEvent([]() {
@@ -238,12 +238,12 @@ void RunTimerTests() {
 	// Compare: a periodic run whose channel 1 compares at half the period. Its events come once a period, half a period after the update.
 	uint32 comparePeriod = periodicPeriod1MHz;
 	uint32 compareExpected = comparePeriod * (1U << 4U) * timerTickCycles;
-	TimAdapterNRF52::Parameters compareParameters;
-	compareParameters.division = TimAdapterNRF52::ClockDivision::D1;
-	compareParameters.prescaler = 4U;
-	compareParameters.period = comparePeriod;
-	compareParameters.mode = TimAdapterNRF52::Counter::Periodic;
-	Report("TIMER SetParameters compare", timer.SetParameters(compareParameters) == ResultStatus::ok);
+	Report("TIMER SetParameters compare", timer.SetParameters({
+		.division = TimAdapterNRF52::ClockDivision::D1,
+		.prescaler = 4U,
+		.period = comparePeriod,
+		.mode = TimAdapterNRF52::Counter::Periodic
+	}) == ResultStatus::ok);
 	timer.SetCompare(TimAdapterNRF52::Channel::C1, comparePeriod / 2U);
 
 	timer.SetOnOutputCompareEvent([](uint8 channel) {
@@ -284,8 +284,7 @@ void RunRtcTests() {
 	NVIC_EnableIRQ(RTC1_IRQn);
 
 	rtc.SetClockSource(RtcAdapterNRF52::ClockSource::Rc);
-	RtcAdapterNRF52::Parameters rtcParameters;
-	Report("RTC SetParameters", rtc.SetParameters(rtcParameters) == ResultStatus::ok);
+	Report("RTC SetParameters", rtc.SetParameters({}) == ResultStatus::ok);
 	Report("RTC IsTimeSet is false before SetDateTime", !rtc.IsTimeSet());
 
 	RtcAdapterNRF52::DateTime start;
@@ -379,8 +378,7 @@ void RunRtcTests() {
 // The RNG: 64 KB of bytes, the rate in Mbit/s, the byte histogram and its mean and chi-square, and the runs above and below the median.
 void RunRngTests() {
 	RngAdapterNRF52 rng(NRF_RNG);
-	RngAdapterNRF52::Parameters rngParameters;
-	Report("RNG SetParameters", rng.SetParameters(rngParameters) == ResultStatus::ok);
+	Report("RNG SetParameters", rng.SetParameters({}) == ResultStatus::ok);
 
 	uint32 fillStart = System::GetCoreTick();
 	ResultStatus fill = rng.Fill(std::span<uint8>(randomBytes));
@@ -457,9 +455,7 @@ void RunRngTests() {
 // The watchdog phase: started with a 2 s deadline, fed for 3 s, then not fed, so the reset comes about 2 s later. It never returns.
 [[noreturn]] void RunWatchdogPhase() {
 	IwdgAdapterNRF52 iwdg(NRF_WDT);
-	IwdgAdapterNRF52::Parameters watchdogParameters;
-	watchdogParameters.minDeadlineMs = 2000U;
-	Report("WDT SetParameters 2 s", iwdg.SetParameters(watchdogParameters) == ResultStatus::ok);
+	Report("WDT SetParameters 2 s", iwdg.SetParameters({ .minDeadlineMs = 2000U }) == ResultStatus::ok);
 	iwdg.Start();
 
 	uint32 feedStart = System::GetCoreTick();
