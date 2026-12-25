@@ -107,15 +107,14 @@ void OnFrameEnd() {
 void SendPulses() {
     ARmt pulses;
 
-    RmtAdapter::Parameters parameters;
-    parameters.pin = 18;
-    parameters.timing.zero.highNanoseconds = 350U;
-    parameters.timing.zero.lowNanoseconds = 950U;
-    parameters.timing.one.highNanoseconds = 700U;
-    parameters.timing.one.lowNanoseconds = 600U;
-    parameters.timing.resetMicroseconds = 300U;
-
-    if (pulses.SetParameters(parameters) == ResultStatus::ok) {
+    if (pulses.SetParameters({
+        .pin = 18,
+        .timing = {
+            .zero = { .highNanoseconds = 350U, .lowNanoseconds = 950U },
+            .one = { .highNanoseconds = 700U, .lowNanoseconds = 600U },
+            .resetMicroseconds = 300U
+        }
+    }) == ResultStatus::ok) {
         pulses.SetOnComplete(OnFrameEnd);
     }
 

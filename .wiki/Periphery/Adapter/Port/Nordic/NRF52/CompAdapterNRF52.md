@@ -8,12 +8,12 @@ Class: `CompAdapterNRF52`. Alias: `AComp`. The adapter has no pins: the input is
 
 ```cpp
 CompAdapterNRF52 comp;
-CompAdapterNRF52::Parameters parameters;
-parameters.inputPlus = CompAdapterNRF52::inputPlusAin1;
-parameters.inputMinus = CompAdapterNRF52::inputMinusInt1V2;
-parameters.inputHysteresis = CompAdapterNRF52::hysteresisNone;
-parameters.outputBlankingSource = CompAdapterNRF52::OutputBlankingSourceOption{ 0U };
-comp.SetParameters(parameters);
+comp.SetParameters({
+    .inputPlus = CompAdapterNRF52::inputPlusAin1,
+    .inputMinus = CompAdapterNRF52::inputMinusInt1V2,
+    .inputHysteresis = CompAdapterNRF52::hysteresisNone,
+    .outputBlankingSource = CompAdapterNRF52::OutputBlankingSourceOption{ 0U }
+});
 bool above = comp.GetOutputLevel();
 ```
 

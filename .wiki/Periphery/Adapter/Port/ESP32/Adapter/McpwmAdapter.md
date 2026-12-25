@@ -18,7 +18,7 @@ Header: `#include <Adapter/Port/ESP32/Adapter/McpwmAdapter.h>`
 struct Parameters {
     uint32 resolutionHz = 1000000;
     uint32 periodTicks = 20000;
-    CountModeOption countMode;
+    CountModeOption countMode = {};
 };
 ```
 
@@ -77,7 +77,6 @@ McpwmAdapter(int groupId);
 McpwmAdapter motorPwm(0); // Group 0
 
 motorPwm.SetParameters({
-    .resolutionHz = 1000000,
     .periodTicks = 20000, // 50Hz for servo
     .countMode = McpwmAdapter::CountMode::Up
 });

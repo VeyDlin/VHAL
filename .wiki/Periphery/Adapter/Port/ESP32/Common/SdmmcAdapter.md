@@ -22,7 +22,7 @@ struct Parameters {
     int slot = SDMMC_HOST_SLOT_0;
     uint8 busWidth = 4;
     uint32 frequencyKhz = SDMMC_FREQ_DEFAULT;
-    Pins pins;
+    Pins pins = {};
     sd_pwr_ctrl_handle_t powerControl = nullptr;
 };
 ```
@@ -125,7 +125,7 @@ card.SetParameters({
 });
 
 uint8 block[512];
-card.Read(0, std::span<uint8>(block));
+card.Read(0, block);
 ```
 
 ## Tests

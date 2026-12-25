@@ -16,8 +16,7 @@ The BSP does the following before the first `SetParameters()`:
 An unset `Parameters::triggerSource` starts the channel on software. A named `TriggerSource` is written as its register code. `TriggerSource::Timer6Trigger` is the code zero, so it selects TIM6 and is not the same as leaving the option unset:
 
 ```cpp
-ADac::Parameters parameters;
-parameters.triggerSource = ADac::TriggerSource::Timer2Trigger;
+dac1ch1.SetParameters({ .triggerSource = ADac::TriggerSource::Timer2Trigger });
 ```
 
 The trigger takes effect only after `EnableTrigger()`.
@@ -55,8 +54,6 @@ dma1str5.beforePeripheryInitialization = []() {
 
 dma1str5.SetParameters({
     .peripheral = ADma::Peripheral::Channel7,
-    .direction = ADma::Direction::MemoryToPeripheral,
-    .addressMode = ADma::AddressMode::IncrementingToFixed,
     .circularMode = true,
     .enableTransferCompleteIT = false,
     .dataWidth = ADma::DataWidth::B16
@@ -64,9 +61,7 @@ dma1str5.SetParameters({
 
 ADac dac1ch1 = { DAC, 1 };
 
-ADac::Parameters parameters;
-parameters.triggerSource = ADac::TriggerSource::Timer6Trigger;
-dac1ch1.SetParameters(parameters);
+dac1ch1.SetParameters({ .triggerSource = ADac::TriggerSource::Timer6Trigger });
 
 dac1ch1.SetDma(&dma1str5);
 dac1ch1.WriteContinuous(samples, 1024);

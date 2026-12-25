@@ -8,11 +8,11 @@ Class: `AdcAdapterNRF52`. Alias: `AAdc`. The constructor takes the SAADC periphe
 
 ```cpp
 AdcAdapterNRF52 adc;
-adc.SetParameters(AdcAdapterNRF52::Parameters{});
-adc.SetChannelSettings(1U, AdcAdapterNRF52::ChannelSettings{ AdcAdapterNRF52::Gain::Sixth, AdcAdapterNRF52::Reference::Internal, AdcAdapterNRF52::noNegativeInput });
-adc.ConfigRegularGroup(AdcAdapterNRF52::RegularParameters{}, { AdcAdapterNRF52::RegularChannel{ 8U, 10000U } });
+adc.SetParameters({});
+adc.SetChannelSettings(1U, { AdcAdapterNRF52::Gain::Sixth, AdcAdapterNRF52::Reference::Internal, AdcAdapterNRF52::noNegativeInput });
+adc.ConfigRegularGroup({}, { AdcAdapterNRF52::RegularChannel{ 8U, 10000U } });
 uint16 code = 0U;
-adc.ReadArray(&code, 1U);
+adc.ReadArray(&code);
 ```
 
 ## Channels

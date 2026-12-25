@@ -26,10 +26,10 @@ class PgaAdapter : public IAdapter;
 
 ```cpp
 struct Parameters {
-    NegativeInputOption negativeInput;
-    PositiveInputOption positiveInput;
-    GainOption gain;
-    OutputOption output;
+    NegativeInputOption negativeInput = {};
+    PositiveInputOption positiveInput = {};
+    GainOption gain = {};
+    OutputOption output = {};
 };
 ```
 
