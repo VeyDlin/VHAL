@@ -145,9 +145,7 @@ namespace DemoPsram {
 
 		// Sets the adapter's clock from the requested maximum. Returns the clock the prescaler gives.
 		ResultStatus SetSpiClock(uint32 maxSpeedHz, uint32& clockHz) {
-			SpiAdapterF4::Parameters parameters;
-			parameters.maxSpeedHz = maxSpeedHz;
-			Result<uint32> result = spi.SetParameters(parameters);
+			Result<uint32> result = spi.SetParameters({ .maxSpeedHz = maxSpeedHz });
 			if (!result.IsOk()) {
 				return result.Error();
 			}
