@@ -211,7 +211,7 @@ public:
 		}
 		// A fast refusal, outside a critical section. It is not the guard: the IDF bus lock (i2c_master.c:990) serialises a blocking transfer
 		// with a worker transfer, so the two never run at once, and a blocking call that has to wait for the bus times out there.
-		if (state == ResultStatus::busy) {
+		if (ReadState() == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
 
@@ -237,7 +237,7 @@ public:
 		}
 		// A fast refusal, outside a critical section. It is not the guard: the IDF bus lock (i2c_master.c:990) serialises a blocking transfer
 		// with a worker transfer, so the two never run at once, and a blocking call that has to wait for the bus times out there.
-		if (state == ResultStatus::busy) {
+		if (ReadState() == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
 
@@ -265,6 +265,18 @@ public:
 
 	ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
 		return StartAsync(device, address, addressSize, readData, dataSize, true);
+	}
+
+
+	// The wait of the base class, with the state read as the worker writes it (ReadState).
+	ResultStatus Await() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return AwaitState([this]() -> ResultStatus {
+			return ReadState();
+		});
 	}
 
 
@@ -1171,6 +1183,23 @@ private:
 	}
 
 
+	// The state is written by the worker and read by the callers, which may run on the other core. The critical section is a lock between the
+	// cores, so a caller that sees the end of a transfer also sees the bytes that the worker received before it.
+	ResultStatus ReadState() {
+		System::CriticalSection(true);
+		ResultStatus current = state;
+		System::CriticalSection(false);
+		return current;
+	}
+
+
+	void StoreState(ResultStatus value) {
+		System::CriticalSection(true);
+		state = value;
+		System::CriticalSection(false);
+	}
+
+
 	static void RunWorker(void *argument) {
 		I2cAdapterESP *self = static_cast<I2cAdapterESP *>(argument);
 		self->WorkerLoop();
@@ -1194,7 +1223,7 @@ private:
 				// A stop can not come with a request pending from the start path, since that path refuses once the stop is set. If one is pending
 				// all the same, it is failed here, so state does not stay busy and a waiter is released.
 				if (pending) {
-					state = ResultStatus::error;
+					StoreState(ResultStatus::error);
 					if (onError != nullptr) {
 						onError(Error::Busy);
 					}
@@ -1218,12 +1247,12 @@ private:
 			}
 
 			if (result == ESP_OK) {
-				state = ResultStatus::ready;
+				StoreState(ResultStatus::ready);
 				if (onComplete != nullptr) {
 					onComplete();
 				}
 			} else {
-				state = ResultStatus::error;
+				StoreState(ResultStatus::error);
 				if (onError != nullptr) {
 					onError(ErrorOf(result));
 				}
