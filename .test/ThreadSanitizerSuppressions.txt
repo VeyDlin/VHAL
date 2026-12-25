@@ -1,0 +1,26 @@
+# Suppressions of the thread sanitizer for the threaded host tests (./test.cmd --thread-sanitize). The file reaches the sanitizer through
+# TSAN_OPTIONS in .test/CMakeLists.txt. Each entry has the reason above it and the proof of it: the test fails without the entry, it
+# passes with it, and a race injected beside the entry in the same test is still reported. Keep an entry as narrow as the runtime allows.
+
+# System::tickLow is one aligned 32-bit word that only the tick interrupt writes, and a volatile read of it is a single load. The
+# threaded tests advance it from a thread, which stands in for that interrupt. The report names the global, so the entry names it too.
+# Proof: Vub.TestVubRequestsConcurrent, Vub.TestVubRequestsQueue and Adapter.TestI2cAdapter fail without it, and with it the first two
+# pass. A race on another global injected into Vub.TestVubRequestsQueue is still reported.
+race:System::tickLow
+
+# The thread of the F1 I2C test stands in for the interrupt of the port. Its handler, I2cAdapterF1::MasterIrqEvent, runs from that thread
+# and the test's simulation flag simManualTick (Common/Protocols/Usb/.test/shim/VHAL.h:30) is what the report names. The handler never runs
+# beside the waiting code on the chip, so the entry names the handler and not Await.
+# Proof: Adapter.TestI2cAdapterF1 fails without the entry and passes with it. A race injected into the same test is still reported.
+race:I2cAdapterF1::MasterIrqEvent
+
+# The same for the F4 port: I2cAdapterF4::MasterIrqEvent, and the test's simulation flag simManualTick.
+# Proof: Adapter.TestI2cAdapterF4 fails without the entry and passes with it. A race injected into the same test is still reported.
+race:I2cAdapterF4::MasterIrqEvent
+
+# The base I2C test's stand-in interrupt is the thread of TestAwaitEndedByAnotherThread (Periphery/Adapter/.test/TestI2cAdapter.cpp:184).
+# It writes the volatile state of I2cAdapter, which Await reads, and the test's comment accepts that as host-only. The entry names the test's
+# function, so the ESP32 port, which writes the same state from a task, is not covered.
+# Proof: Adapter.TestI2cAdapter fails with only the tickLow entry and passes with this one. A race injected into the same test (outside this
+# function) is still reported.
+race:TestAwaitEndedByAnotherThread

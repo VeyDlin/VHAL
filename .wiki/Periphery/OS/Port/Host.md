@@ -80,6 +80,12 @@ The host port has no interrupts. `wInHandlerMode()` is false, except inside the 
 - A wait for events, a wait for thread signals, a sleep, a lock or an unlock of a mutex, and a suspend abort with a message, as they must not happen in an interrupt on a target.
 - The thread signal, the event signal, the mailbox put and get, and the resume do not wait. A mailbox put that finds the box full, or a get that finds it empty, returns at once.
 
+## What the host port does not show
+
+- Priorities are ignored, so a rule about the priority of two threads cannot be tested on the host.
+- `StackDepth` is not used: the array is made, but no thread runs on it. A stack that is too small does not show here.
+- Threads really run at the same time, so the host tests find races that `native_sim` does not: the `RtosRunner` tests (`Common/Protocols/Network/TcpIp/.test/TestRtosRunner*.cpp`) run on this port with the thread sanitizer. The events, mutexes and threads of the port have their own tests in `Periphery/OS/.test/`.
+
 ## Critical sections
 
 `CriticalSection` is one process-wide recursive mutex. It keeps other threads out of the section, and it does not use `System::CriticalSection`, so it does not depend on the System module of the host tests.

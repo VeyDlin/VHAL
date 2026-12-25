@@ -20,6 +20,8 @@ if (sharedMutex.Lock(Mutex::waitForEver)) {
 }
 ```
 
+A mutex is not recursive. A second `Lock()` by the thread that holds it, with `waitForEver`, never returns: the thread waits for itself. The host port prints a message and aborts instead (see [Host port](Port/Host.md#mutexes)).
+
 Always pair `Lock()` with `UnLock()`. If a thread that holds the mutex is deleted or crashes, the mutex remains locked forever.
 
 ## API

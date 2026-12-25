@@ -42,3 +42,15 @@ over hard-coded values.
 The Zephyr wrapper, `VHAL_RTOS_ZEPHYR`, gives the same surface on the Zephyr kernel: see [Port/Zephyr](Port/Zephyr.md) for its types, priorities, timeouts and interrupt rules.
 
 The host wrapper, `VHAL_RTOS_HOST`, runs the same classes on `std::thread` and the C++ standard library. It is for tests on a PC, where threads run at the same time, and it is not a target port: see [Port/Host](Port/Host.md).
+
+## What the RtosRunner needs
+
+The [RtosRunner](../../Common/Protocols/Network/TcpIp/SocketPorts.md#runner-with-a-thread) includes `Thread.h`, `Rtos.h`, `Event.h`, `Mutex.h` and `CriticalSection.h` directly. It does not include `Adapter.h`, so the optional primitive macros are not needed for it. Its settings are the RTOS choice in `VHALConfig.h` and a port (FreeRTOS, Zephyr or host). The port must provide:
+
+- thread creation with a static stack (`ThreadStatic`), so `configSUPPORT_STATIC_ALLOCATION` is 1 on FreeRTOS;
+- events with a wait that takes its own time-out (`Event::WaitFor`) and a signal from an interrupt;
+- a mutex that is not recursive and is taken with `waitForEver`;
+- a critical section;
+- `Rtos::Sleep` and `Rtos::WaitRoundedUp`.
+
+The runner does not need the mail box or the software timer.

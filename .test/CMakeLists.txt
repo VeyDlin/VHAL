@@ -15,6 +15,9 @@ set(VHAL_ARM_CXX "arm-none-eabi-g++" CACHE String "The ARM compiler of the size 
 set(VHAL_ARM_SIZE "arm-none-eabi-size" CACHE String "The size tool that reads the ARM images")
 set(VHAL_ARM_NM "" CACHE String "The nm tool that reads the ARM objects; empty derives it from VHAL_ARM_CXX")
 option(VHAL_SANITIZE "Builds the host tests with the address and undefined-behaviour sanitizers" OFF)
+option(VHAL_SANITIZE_THREAD "Builds the host tests that are marked THREADS with the thread sanitizer" OFF)
+
+find_package(Threads REQUIRED)
 
 # The nm tool is the compiler's neighbour: arm-none-eabi-g++ gives arm-none-eabi-nm, and the .exe suffix is kept.
 if(VHAL_ARM_NM STREQUAL "")
@@ -26,8 +29,12 @@ if(VHAL_ARM_NM STREQUAL "")
 endif()
 
 # The sanitizer flags of the host tests. The compiler must build and run a sanitized program; a compiler without the runtime stops
-# the configure here, so an explicit request for sanitizers never runs without them. A sanitizer report exits with 1, and it fails
-# the test, which is what the environment of each test asks for.
+# the configure here, so an explicit request for sanitizers never runs without them. A sanitizer report exits with 1 (the address
+# and undefined-behaviour runs) or with 66 (the thread sanitizer), and it fails the test, which is what the environment of each test asks for.
+if(VHAL_SANITIZE AND VHAL_SANITIZE_THREAD)
+  message(FATAL_ERROR "VHAL_SANITIZE and VHAL_SANITIZE_THREAD cannot be set together: the two sanitizers do not run in one program.")
+endif()
+
 set(VHAL_SANITIZE_FLAGS "")
 set(VHAL_SANITIZER_ENVIRONMENT "")
 if(VHAL_SANITIZE)
@@ -42,22 +49,41 @@ if(VHAL_SANITIZE)
   set(VHAL_SANITIZER_ENVIRONMENT
     "ASAN_OPTIONS=exitcode=1:detect_leaks=1"
     "UBSAN_OPTIONS=exitcode=1:halt_on_error=1:print_stacktrace=1")
+  set(vhalSanitizerKind "address,undefined")
+  set(vhalSanitizerOption "VHAL_SANITIZE")
+elseif(VHAL_SANITIZE_THREAD)
+  # The thread sanitizer runs with halt_on_error, so the first report stops the test, and exits with 66, which fails it.
+  # GCC warns that the thread sanitizer does not model atomic_thread_fence (-Wtsan, as an error with -Werror). The frame collector of Fft
+  # (Common/Utilities/Math/Fft/FrameCollector.h) uses fences, so the warning is turned off here: the accesses that the fences order are
+  # not checked by the thread sanitizer, and its reports for the other accesses stand.
+  set(VHAL_SANITIZE_FLAGS
+    -fsanitize=thread
+    -fno-omit-frame-pointer
+    -Wno-tsan)
+  set(VHAL_SANITIZER_ENVIRONMENT
+    "TSAN_OPTIONS=halt_on_error=1:exitcode=66:suppressions=${VHAL_TEST_DIR}/ThreadSanitizerSuppressions.txt")
+  set(vhalSanitizerKind "thread")
+  set(vhalSanitizerOption "VHAL_SANITIZE_THREAD")
+endif()
 
+if(VHAL_SANITIZE OR VHAL_SANITIZE_THREAD)
   try_run(
     vhalProbeRun
     vhalProbeBuild
     "${CMAKE_BINARY_DIR}/sanitizer-probe"
     "${CMAKE_CURRENT_SOURCE_DIR}/SanitizerProbe.cpp"
-    CMAKE_FLAGS "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined"
-    LINK_OPTIONS -fsanitize=address,undefined
+    CMAKE_FLAGS "-DCMAKE_CXX_FLAGS=-fsanitize=${vhalSanitizerKind}"
+    LINK_OPTIONS -fsanitize=${vhalSanitizerKind}
     COMPILE_OUTPUT_VARIABLE vhalProbeCompileOutput
     RUN_OUTPUT_VARIABLE vhalProbeRunOutput)
 
   if(NOT vhalProbeBuild OR NOT vhalProbeRun EQUAL 0)
     message(FATAL_ERROR
-      "VHAL_SANITIZE: the compiler \"${CMAKE_CXX_COMPILER}\" cannot build and run a program with -fsanitize=address,undefined. "
-      "Its sanitizer runtime is missing (the MinGW toolchain has none). Run ./test.cmd without --sanitize, or set CXX to a GCC 14 "
-      "or newer compiler with the runtime, as on the Linux runner.")
+      "${vhalSanitizerOption}: the compiler \"${CMAKE_CXX_COMPILER}\" cannot build and run a program with -fsanitize=${vhalSanitizerKind}. "
+      "The cause is either a missing sanitizer runtime (the MinGW toolchain has none) or a run that the kernel stops, such as "
+      "\"unexpected memory mapping\" with a high vm.mmap_rnd_bits (the thread sanitizer; see the wiki's Sanitizers section). "
+      "Run ./test.cmd without the sanitizer option, set CXX to a GCC 14 or newer compiler with the runtime, or lower the entropy. "
+      "The probe output follows.\n${vhalProbeCompileOutput}${vhalProbeRunOutput}")
   endif()
 endif()
 

@@ -222,9 +222,9 @@ vhal_test(TestVubPcHid.cpp INCLUDES ${vubIncludes} LIBS ${vubHidLibs})
 vhal_test(TestVubPcHidRelease.cpp INCLUDES ${vubIncludes} LIBS ${vubHidLibs})
 vhal_test(TestVubPcTcp.cpp INCLUDES ${vubIncludes} LIBS ${vubTcpLibs})
 vhal_test(TestVubPcTcpReliable.cpp INCLUDES ${vubIncludes} LIBS ${vubTcpLibs})
-vhal_test(TestVubRequestsConcurrent.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs})
-vhal_test(TestVubRequestsQueue.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs})
-vhal_test(TestVubStackConcurrent.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs})
+vhal_test(TestVubRequestsConcurrent.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs} THREADS)
+vhal_test(TestVubRequestsQueue.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs} THREADS)
+vhal_test(TestVubStackConcurrent.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs} THREADS)
 
 vhal_declared(Test*.cpp
   ${vubPlainTests}
