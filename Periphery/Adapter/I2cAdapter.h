@@ -2,6 +2,8 @@
 #include "IAdapter.h"
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Time/WaitFor.h>
+#include <chrono>
+#include <span>
 
 #define VHAL_I2C_ADAPTER
 
@@ -156,6 +158,18 @@ public:
 	}
 
 
+	// Sets the time-out in milliseconds. A negative duration, or one above the 32-bit range, is refused with invalidParameter, and the
+	// time-out stays as it was.
+	ResultStatus SetTimeout(std::chrono::milliseconds duration) {
+		if(duration.count() < 0 || static_cast<uint64>(duration.count()) > maxUint32Value) {
+			return ResultStatus::invalidParameter;
+		}
+
+		timeout = static_cast<uint32>(duration.count());
+		return ResultStatus::ok;
+	}
+
+
 	// Waits until the transfer ends, for at most the timeout set by SetTimeout. Returns timeout when it does not end in time. A timeout
 	// does not stop the transfer: the state stays busy until the interrupt completes it, and the next Await sees that completion.
 	virtual ResultStatus Await() {
@@ -233,17 +247,37 @@ public:
 
 
 
-	template <typename DataType, typename AddressType>
+	// The width of a value is its type: a bare int is refused, see WidthIsSpelledOut. The address is one byte or two, see
+	// AddressWidthIsSpelledOut, so Write<uint8>(device, uint8{0x10}, 0x55) is the form for an int value.
+	template <WidthIsSpelledOut DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus Write(uint8 device, AddressType address, DataType data) {
+		return WriteValue<DataType>(device, address, data);
+	}
+
+
+	// The explicit form, for a value of type int: Write<int32>(device, uint8{0x10}, value).
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
+	inline ResultStatus Write(uint8 device, AddressType address, std::type_identity_t<DataType> data) {
+		return WriteValue<DataType>(device, address, data);
+	}
+
+
+	// Writes buffer.size() bytes after the register address. A buffer longer than 32 bits is refused with outOfRange and nothing is sent.
+	template <AddressWidthIsSpelledOut AddressType>
+	inline ResultStatus WriteArray(uint8 device, AddressType address, std::span<const uint8> buffer) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return WriteByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType));
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return WriteByteArray(device, address, sizeof(AddressType), const_cast<uint8*>(buffer.data()), static_cast<uint32>(buffer.size()));
 	}
 
 
-	template <typename DataType, typename AddressType>
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus WriteArray(uint8 device, AddressType address, DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
@@ -253,18 +287,32 @@ public:
 	}
 
 
-	template <typename DataType, typename AddressType>
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus WriteArray(uint8 device, AddressType address, const DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return WriteByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+		return WriteByteArray(device, address, sizeof(AddressType), const_cast<uint8*>(reinterpret_cast<const uint8*>(buffer)), sizeof(DataType) * size);
 	}
 
 
+	// Reads buffer.size() bytes after the register address. A buffer longer than 32 bits is refused with outOfRange and nothing is read.
+	template <AddressWidthIsSpelledOut AddressType>
+	inline ResultStatus ReadArray(uint8 device, AddressType address, std::span<uint8> buffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 
-	template <typename DataType, typename AddressType>
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ReadByteArray(device, address, sizeof(AddressType), buffer.data(), static_cast<uint32>(buffer.size()));
+	}
+
+
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus ReadArray(uint8 device, AddressType address, DataType* buffer, uint32 size = 1) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
@@ -274,7 +322,7 @@ public:
 	}
 
 
-	template <typename DataType, typename AddressType>
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline Result<DataType> Read(uint8 device, AddressType address) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
@@ -292,17 +340,36 @@ public:
 
 
 
-	template <typename DataType, typename AddressType>
+	// The width of a value is its type: a bare int is refused, see WidthIsSpelledOut.
+	template <WidthIsSpelledOut DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus WriteAsync(uint8 device, AddressType address, DataType data) {
+		return WriteValueAsync<DataType>(device, address, data);
+	}
+
+
+	// The explicit form, for a value of type int: WriteAsync<int32>(device, uint8{0x10}, value).
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
+	inline ResultStatus WriteAsync(uint8 device, AddressType address, std::type_identity_t<DataType> data) {
+		return WriteValueAsync<DataType>(device, address, data);
+	}
+
+
+	// Starts writing buffer.size() bytes after the register address. A buffer longer than 32 bits is refused with outOfRange.
+	template <AddressWidthIsSpelledOut AddressType>
+	inline ResultStatus WriteArrayAsync(uint8 device, AddressType address, std::span<const uint8> buffer) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return WriteByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType));
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return WriteByteArrayAsync(device, address, sizeof(AddressType), const_cast<uint8*>(buffer.data()), static_cast<uint32>(buffer.size()));
 	}
 
 
-	template <typename DataType, typename AddressType>
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus WriteArrayAsync(uint8 device, AddressType address, DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
@@ -312,18 +379,33 @@ public:
 	}
 
 
-	template <typename DataType, typename AddressType>
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus WriteArrayAsync(uint8 device, AddressType address, const DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return WriteByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+		return WriteByteArrayAsync(device, address, sizeof(AddressType), const_cast<uint8*>(reinterpret_cast<const uint8*>(buffer)), sizeof(DataType) * size);
 	}
 
 
 
-	template <typename DataType, typename AddressType>
+	// Starts reading buffer.size() bytes after the register address. A buffer longer than 32 bits is refused with outOfRange.
+	template <AddressWidthIsSpelledOut AddressType>
+	inline ResultStatus ReadArrayAsync(uint8 device, AddressType address, std::span<uint8> buffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ReadByteArrayAsync(device, address, sizeof(AddressType), buffer.data(), static_cast<uint32>(buffer.size()));
+	}
+
+
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline ResultStatus ReadArrayAsync(uint8 device, AddressType address, DataType* buffer, uint32 size = 1) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
@@ -333,7 +415,7 @@ public:
 	}
 
 
-	template <typename DataType, typename AddressType>
+	template <typename DataType, AddressWidthIsSpelledOut AddressType>
 	inline Result<DataType> ReadAsync(uint8 device, AddressType address) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
@@ -348,6 +430,26 @@ public:
 
 protected:
 	virtual ResultStatus Initialization() = 0;
+
+
+	template <typename DataType, typename AddressType>
+	ResultStatus WriteValue(uint8 device, AddressType address, DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return WriteByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType));
+	}
+
+
+	template <typename DataType, typename AddressType>
+	ResultStatus WriteValueAsync(uint8 device, AddressType address, DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return WriteByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType));
+	}
 
 
 	virtual ResultStatus StartSlaveListen() {

@@ -2,6 +2,8 @@
 #include "IAdapter.h"
 #include "GpioAdapter.h"
 #include <Utilities/Callback/Function.h>
+#include <chrono>
+#include <span>
 
 #define VHAL_SPI_ADAPTER
 
@@ -102,14 +104,37 @@ public:
 
 
 
-	template <typename DataType>
+	// The width of a value is its type: a bare int is refused, see WidthIsSpelledOut.
+	template <WidthIsSpelledOut DataType>
 	inline ResultStatus Write(DataType data) {
+		return WriteValue<DataType>(data);
+	}
+
+
+	// The explicit form, for a value of type int: Write<int32>(value).
+	template <typename DataType>
+	inline ResultStatus Write(std::type_identity_t<DataType> data) {
+		return WriteValue<DataType>(data);
+	}
+
+
+	// Sends the bytes of buffer as they are. A buffer longer than 32 bits is refused with outOfRange and nothing is sent.
+	ResultStatus WriteArray(std::span<const uint8> buffer) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(buffer.size()));
+		if(sizeStatus != ResultStatus::ok) {
+			return sizeStatus;
+		}
+
 		ChipSelect(true);
-		auto status = WriteByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
+		auto status = WriteByteArray(const_cast<uint8*>(buffer.data()), static_cast<uint32>(buffer.size()));
 		ChipSelect(false);
 		return status;
 	}
@@ -172,6 +197,28 @@ public:
 
 
 	// A read clocks 0xFF on MOSI for every received byte, as Read does.
+	// Receives buffer.size() bytes, with the clock of a read as ReadArray(DataType*) does. A buffer longer than 32 bits is refused.
+	ResultStatus ReadArray(std::span<uint8> buffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(buffer.size()));
+		if(sizeStatus != ResultStatus::ok) {
+			return sizeStatus;
+		}
+
+		ChipSelect(true);
+		auto status = ReadByteArray(buffer.data(), static_cast<uint32>(buffer.size()));
+		ChipSelect(false);
+		return status;
+	}
+
+
 	template <typename DataType>
 	inline ResultStatus ReadArray(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
@@ -237,14 +284,32 @@ public:
 
 
 
-	template <typename DataType>
+	// The width of a value is its type: a bare int is refused, see WidthIsSpelledOut.
+	template <WidthIsSpelledOut DataType>
 	inline ResultStatus WriteAsync(DataType &data) {
+		return WriteValueAsync<DataType>(data);
+	}
+
+
+	// The explicit form, for a value of type int: WriteAsync<int32>(value).
+	template <typename DataType>
+	inline ResultStatus WriteAsync(std::type_identity_t<DataType> &data) {
+		return WriteValueAsync<DataType>(data);
+	}
+
+
+	// Starts sending the bytes of buffer. A buffer longer than the port counts is refused with outOfRange and nothing is sent.
+	ResultStatus WriteArrayAsync(std::span<const uint8> buffer) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
+		if(buffer.size() > maxCountedTransferSize) {
+			return ResultStatus::outOfRange;
+		}
+
 		ChipSelect(true);
-		return WriteByteArrayAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
+		return WriteByteArrayAsync(const_cast<uint8*>(buffer.data()), static_cast<uint32>(buffer.size()));
 	}
 
 
@@ -294,6 +359,21 @@ public:
 
 
 
+
+
+	// Starts receiving buffer.size() bytes. A buffer longer than the port counts is refused with outOfRange and nothing is received.
+	ResultStatus ReadArrayAsync(std::span<uint8> buffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if(buffer.size() > maxCountedTransferSize) {
+			return ResultStatus::outOfRange;
+		}
+
+		ChipSelect(true);
+		return ReadByteArrayAsync(buffer.data(), static_cast<uint32>(buffer.size()));
+	}
 
 
 	template <typename DataType>
@@ -483,6 +563,18 @@ public:
 	}
 
 
+	// Sets the time-out in milliseconds. A negative duration, or one above the 32-bit range, is refused with invalidParameter, and the
+	// time-out stays as it was.
+	ResultStatus SetTimeout(std::chrono::milliseconds duration) {
+		if(duration.count() < 0 || static_cast<uint64>(duration.count()) > maxUint32Value) {
+			return ResultStatus::invalidParameter;
+		}
+
+		timeout = static_cast<uint32>(duration.count());
+		return ResultStatus::ok;
+	}
+
+
 	virtual ResultStatus SetContinuousAsyncTxMode(bool mode) {
 			if(peripheryState == PeripheryState::deinitialized) {
 				return ResultStatus::noInit;
@@ -557,6 +649,30 @@ protected:
 
 	virtual ResultStatus StopContinuousAsyncTxMode() {
 		return ResultStatus::notSupported;
+	}
+
+
+	template <typename DataType>
+	ResultStatus WriteValue(DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		ChipSelect(true);
+		auto status = WriteByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
+		ChipSelect(false);
+		return status;
+	}
+
+
+	template <typename DataType>
+	ResultStatus WriteValueAsync(DataType &data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		ChipSelect(true);
+		return WriteByteArrayAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
 

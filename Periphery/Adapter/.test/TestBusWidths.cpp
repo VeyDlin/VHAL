@@ -312,6 +312,51 @@ void TestI2cArrays() {
 }
 
 
+void TestDmaSpanCount() {
+	FakeDma dma(nullptr, 0);
+	std::array<uint16, 4> source = { 1, 2, 3, 4 };
+	std::array<uint16, 4> target = { 0, 0, 0, 0 };
+	uint16 small[3] = { 0, 0, 0 };
+
+	BW_EQ(dma.Start(source.data(), std::span<uint16>(target)), ResultStatus::ok);
+	BW_EQ(dma.lastSize, 8);
+
+	BW_EQ(dma.Start(source.data(), small), ResultStatus::ok);
+	BW_EQ(dma.lastSize, 6);
+
+	BW_EQ(dma.Start(source.data(), std::span<uint16>(target).first(2)), ResultStatus::ok);
+	BW_EQ(dma.lastSize, 4);
+
+	static uint8 bytes[1];
+	uint32 startsBefore = dma.startCalls;
+	BW_EQ(dma.Start(bytes, std::span<uint8>(bytes, oversizeCount)), ResultStatus::outOfRange);
+	BW_EQ(dma.startCalls, startsBefore);
+}
+
+
+void TestAdcReadCount() {
+	FakeAdc adc;
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	uint16 big[1] = { 0 };
+
+	BW_EQ(adc.ReadArray(buffer, 4), ResultStatus::ok);
+	BW_EQ(adc.lastSize, 8);
+
+	BW_EQ(adc.ReadArray(big, 0x7FFFU), ResultStatus::ok);
+	BW_EQ(adc.lastSize, 0xFFFE);
+
+	uint32 readsBefore = adc.readCalls;
+	BW_EQ(adc.ReadArray(big, 0x8000U), ResultStatus::outOfRange);
+	BW_EQ(adc.ReadArrayAsync(big, 0x8000U), ResultStatus::outOfRange);
+	BW_EQ(adc.readCalls, readsBefore);
+
+	BW_EQ(adc.SetTimeout(100ms), ResultStatus::ok);
+	BW_EQ(adc.Timeout(), 100);
+	BW_EQ(adc.SetTimeout(std::chrono::milliseconds(-1)), ResultStatus::invalidParameter);
+	BW_EQ(adc.Timeout(), 100);
+}
+
+
 void TestI2cTimeout() {
 	FakeI2c i2c;
 
@@ -342,6 +387,8 @@ int main() {
 	TestI2cAddressWidths();
 	TestI2cArrays();
 	TestI2cTimeout();
+	TestDmaSpanCount();
+	TestAdcReadCount();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBusWidths: %d check(s) failed\n", failureCount);

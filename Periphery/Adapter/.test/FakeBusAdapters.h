@@ -3,6 +3,8 @@
 #include <Adapter/UartAdapter.h>
 #include <Adapter/SpiAdapter.h>
 #include <Adapter/I2cAdapter.h>
+#include <Adapter/DmaAdapter.h>
+#include <Adapter/AdcAdapter.h>
 #include <cstdint>
 
 
@@ -241,5 +243,123 @@ private:
 		lastAddress = address;
 		lastAddressSize = addressSize;
 		lastDataSize = dataSize;
+	}
+};
+
+
+struct FakeDmaHandle {
+	uint32 unused = 0;
+};
+
+
+class FakeDma: public DmaAdapter<FakeDmaHandle> {
+public:
+	uint32 startCalls = 0;
+	uint32 lastSize = 0;
+
+
+public:
+	FakeDma(FakeDmaHandle *handle, uint32 channel): DmaAdapter(handle, channel) { }
+
+
+	void IrqHandler() override { }
+
+
+	ResultStatus GetStatus() override {
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus Stop() override {
+		return ResultStatus::ok;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus StartTransfer(const uint8 *, uint8 *, uint32 size) override {
+		startCalls++;
+		lastSize = size;
+		return ResultStatus::ok;
+	}
+};
+
+
+struct FakeAdcHandle {
+	uint32 unused = 0;
+};
+
+
+class FakeAdc: public AdcAdapter<FakeAdcHandle> {
+public:
+	uint32 readCalls = 0;
+	uint32 lastSize = 0;
+
+
+public:
+	FakeAdc() = default;
+
+
+	uint32 Timeout() const {
+		return timeout;
+	}
+
+
+	ResultStatus Calibration() override {
+		return ResultStatus::ok;
+	}
+
+
+	void IrqHandler() override { }
+
+
+	void AbortRegular() override { }
+	void AbortInjected() override { }
+	void AbortWatchDog() override { }
+	void AbortSampling() override { }
+	void AbortConfigurationReady() override { }
+
+
+protected:
+	ResultStatus Initialization() override {
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus RegularInitialization(uint8) override {
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus InjectedInitialization(uint8) override {
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus ReadByteArray(uint8 *, uint16 size) override {
+		readCalls++;
+		lastSize = size;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus ReadByteArrayAsync(uint8 *, uint16 size) override {
+		readCalls++;
+		lastSize = size;
+		return ResultStatus::ok;
+	}
+
+
+	Result<uint32> SetRegularChannel(const RegularChannel &, uint8) override {
+		return static_cast<uint32>(0);
+	}
+
+
+	Result<uint32> SetInjectedChannel(const InjecteChannel &, uint8) override {
+		return static_cast<uint32>(0);
 	}
 };

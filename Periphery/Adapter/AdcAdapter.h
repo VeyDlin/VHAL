@@ -1,6 +1,7 @@
 #pragma once
 #include "IAdapter.h"
 #include <Utilities/Callback/Function.h>
+#include <chrono>
 #include <span>
 
 #define VHAL_ADC_ADAPTER
@@ -107,6 +108,11 @@ public:
 
 
 public:
+	// The ports read with a 16-bit byte count, so one call reads at most this many bytes.
+	static constexpr uint32 maxCountedBytes = 0xFFFFU;
+
+
+public:
 	AdcAdapter() = default;
 	AdcAdapter(HandleType *adc):adcHandle(adc) { }
 
@@ -128,13 +134,19 @@ public:
 
 
 
+	// A read longer than the 16-bit byte count of the ports is refused with outOfRange, and nothing is read.
 	template <typename DataType>
 	ResultStatus ReadArray(DataType* buffer, uint32 size = 1) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return ReadByteArray(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
+		uint64 bytes = static_cast<uint64>(sizeof(DataType)) * size;
+		if(bytes > maxCountedBytes) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ReadByteArray(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(bytes));
 	}
 
 
@@ -160,13 +172,19 @@ public:
 
 
 
+	// A read longer than the 16-bit byte count of the ports is refused with outOfRange, and nothing is read.
 	template <typename DataType>
 	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size = 1) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
+		uint64 bytes = static_cast<uint64>(sizeof(DataType)) * size;
+		if(bytes > maxCountedBytes) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(bytes));
 	}
 
 
@@ -323,6 +341,18 @@ public:
 
 	void SetTimeout(uint32 val) {
 		timeout = val;
+	}
+
+
+	// Sets the time-out in milliseconds. A negative duration, or one above the 32-bit range, is refused with invalidParameter, and the
+	// time-out stays as it was.
+	ResultStatus SetTimeout(std::chrono::milliseconds duration) {
+		if(duration.count() < 0 || static_cast<uint64>(duration.count()) > maxUint32Value) {
+			return ResultStatus::invalidParameter;
+		}
+
+		timeout = static_cast<uint32>(duration.count());
+		return ResultStatus::ok;
 	}
 
 

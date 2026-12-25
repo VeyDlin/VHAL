@@ -1,6 +1,9 @@
 #pragma once
 #include "IAdapter.h"
 #include <Utilities/Callback/Function.h>
+#include <chrono>
+#include <span>
+#include <string_view>
 
 #define VHAL_UART_ADAPTER
 
@@ -85,13 +88,31 @@ public:
 
 
 
-	template <typename DataType>
+	// The width of a value is its type: a bare int is refused, see WidthIsSpelledOut.
+	template <WidthIsSpelledOut DataType>
 	inline ResultStatus Write(DataType data) {
+		return WriteValue<DataType>(data);
+	}
+
+
+	// The explicit form, for a value of type int: Write<int32>(value).
+	template <typename DataType>
+	inline ResultStatus Write(std::type_identity_t<DataType> data) {
+		return WriteValue<DataType>(data);
+	}
+
+
+	// Sends the bytes of buffer as they are. A buffer longer than 32 bits is refused with outOfRange and nothing is sent.
+	ResultStatus WriteArray(std::span<const uint8> buffer) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return WriteByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return WriteByteArray(const_cast<uint8*>(buffer.data()), static_cast<uint32>(buffer.size()));
 	}
 
 
@@ -115,26 +136,31 @@ public:
 	}
 
 
-	ResultStatus WriteString(char *string) {
+	// Sends the characters of text, without a terminating zero. A text longer than 32 bits is refused with outOfRange.
+	ResultStatus WriteString(std::string_view text) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		size_t size = 0;
-		while(string[size]) {
-			size++;
+		if(static_cast<uint64>(text.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
 		}
 
-		return WriteByteArray(reinterpret_cast<uint8*>(string), size);
+		return WriteByteArray(const_cast<uint8*>(reinterpret_cast<const uint8*>(text.data())), static_cast<uint32>(text.size()));
 	}
 
 
-	inline ResultStatus WriteString(const char* string) {
+	// Receives buffer.size() bytes. A buffer longer than 32 bits is refused with outOfRange and nothing is received.
+	ResultStatus ReadArray(std::span<uint8> buffer) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return WriteString(const_cast<char*>(string));
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ReadByteArray(buffer.data(), static_cast<uint32>(buffer.size()));
 	}
 
 
@@ -171,17 +197,35 @@ public:
 
 
 
-	template <typename DataType>
+	// The width of a value is its type: a bare int is refused, see WidthIsSpelledOut.
+	template <WidthIsSpelledOut DataType>
 	inline ResultStatus WriteAsync(DataType &data) {
-		if(peripheryState == PeripheryState::deinitialized) {
-			return ResultStatus::noInit;
-		}
+		return WriteValueAsync<DataType>(data);
+	}
 
-		return StartWriteAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
+
+	// The explicit form, for a value of type int: WriteAsync<int32>(value).
+	template <typename DataType>
+	inline ResultStatus WriteAsync(std::type_identity_t<DataType> &data) {
+		return WriteValueAsync<DataType>(data);
 	}
 
 
 
+
+
+	// Starts sending the bytes of buffer. A buffer longer than 32 bits is refused with outOfRange and nothing is sent.
+	ResultStatus WriteArrayAsync(std::span<const uint8> buffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return StartWriteAsync(const_cast<uint8*>(buffer.data()), static_cast<uint32>(buffer.size()));
+	}
 
 
 	template <typename DataType>
@@ -210,33 +254,40 @@ public:
 
 
 
-	inline ResultStatus WriteStringAsync(char *string) {
+	// Starts sending the characters of text, without a terminating zero. A text longer than 32 bits is refused with outOfRange.
+	ResultStatus WriteStringAsync(std::string_view text) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		size_t size = 0;
-		while(string[size]) {
-			size++;
+		if(static_cast<uint64>(text.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
 		}
 
-		return StartWriteAsync(reinterpret_cast<uint8*>(string), static_cast<uint32>(size));
+		return StartWriteAsync(const_cast<uint8*>(reinterpret_cast<const uint8*>(text.data())), static_cast<uint32>(text.size()));
 	}
 
 
 
 
 
-	inline ResultStatus WriteStringAsync(const char* string) {
+
+
+
+
+
+	// Starts receiving buffer.size() bytes. A buffer longer than 32 bits is refused with outOfRange and nothing is received.
+	ResultStatus ReadArrayAsync(std::span<uint8> buffer) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		return WriteStringAsync(const_cast<char*>(string));
+		if(static_cast<uint64>(buffer.size()) > maxUint32Value) {
+			return ResultStatus::outOfRange;
+		}
+
+		return StartReadAsync(buffer.data(), static_cast<uint32>(buffer.size()));
 	}
-
-
-
 
 
 	template <typename DataType>
@@ -291,6 +342,18 @@ public:
 
 	void SetTimeout(uint32 val) {
 		timeout = val;
+	}
+
+
+	// Sets the time-out in milliseconds. A negative duration, or one above the 32-bit range, is refused with invalidParameter, and the
+	// time-out stays as it was.
+	ResultStatus SetTimeout(std::chrono::milliseconds duration) {
+		if(duration.count() < 0 || static_cast<uint64>(duration.count()) > maxUint32Value) {
+			return ResultStatus::invalidParameter;
+		}
+
+		timeout = static_cast<uint32>(duration.count());
+		return ResultStatus::ok;
 	}
 
 
@@ -395,6 +458,26 @@ protected:
 
 	// Every asynchronous call returns invalidParameter for a size of 0 and sends or receives nothing. Size 0 is refused
 	// here, so no port starts a transfer that has no byte.
+	template <typename DataType>
+	ResultStatus WriteValue(DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return WriteByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
+	}
+
+
+	template <typename DataType>
+	ResultStatus WriteValueAsync(DataType &data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return StartWriteAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
+	}
+
+
 	inline ResultStatus StartWriteAsync(uint8* buffer, uint32 size) {
 		if (size == 0) {
 			return ResultStatus::invalidParameter;
