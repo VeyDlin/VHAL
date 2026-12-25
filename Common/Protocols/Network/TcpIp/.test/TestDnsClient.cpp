@@ -803,7 +803,24 @@ void CacheEntriesZeroCostsNothing() {
 }
 
 
+// Cancel gives up a query in flight only: a resolution that has finished keeps its answer for the caller (DnsClient::Cancel).
+void CancelAfterTheAnswerKeepsTheResult() {
+	simulatedNowMs = 0U;
+	ClientHarness harness;
+	VHAL_CHECK_EQ(harness.dns.Start("example.com"), ResultStatus::ok);
+	AnswerLastQuery(harness, AnswerReply(QueryIdOf(LastSent(harness.link)), 0x8180U, "example.com", 300U));
+	harness.Step();
+	VHAL_CHECK_EQ(harness.dns.GetState(), DnsState::finished);
+
+	harness.dns.Cancel();
+	VHAL_CHECK_EQ(harness.dns.GetState(), DnsState::finished);
+	VHAL_CHECK(harness.dns.GetResult().IsOk());
+	VHAL_CHECK(harness.dns.GetResult().Value() == answerAddress);
+}
+
+
 int main() {
+	CancelAfterTheAnswerKeepsTheResult();
 	FullResolutionSendsTheExactQueryAndTakesTheAnswer();
 	IgnoredResponsesAreCountedAndTheCorrectOneIsAccepted();
 	NxdomainAndServerFailureEndTheResolution();

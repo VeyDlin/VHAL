@@ -860,7 +860,47 @@ static void DeinitializationClosesTheConnection() {
 }
 
 
+// SetParameters on an open port closes its connection first (SocketPort::Initialization): the port holds nothing open after it.
+static void SetParametersClosesTheOpenConnection() {
+	ResetPeerState();
+	Rig rig;
+	rig.link.SetTcpRule(AnswerSynWithSynAck);
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(5000U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::ok);
+	VHAL_CHECK(rig.plain.IsOpen());
+
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(5000U)), ResultStatus::ok);
+	VHAL_CHECK(!rig.plain.IsOpen());
+}
+
+
+// Resolve refuses a connect timeout of 0 with invalidParameter, as Open does, and asks no DNS query for it (SocketPort::Resolve).
+static void ResolveRefusesAZeroConnectTimeout() {
+	ResetPeerState();
+	Rig rig;
+	rig.link.SetUdpRule(AnswerDnsQuery);
+	VHAL_CHECK_EQ(rig.named.SetParameters(ParametersWithTimeout(0U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.named.Resolve("server.test").Error(), ResultStatus::invalidParameter);
+	VHAL_CHECK_EQ(dnsQueries, 0U);
+}
+
+
+// A connect whose budget is spent before it starts is a timeout (SocketPort::Connect). The clock moves 1 ms at each reading, so a budget of 1 ms
+// is gone when the connect is asked for its remaining time.
+static void ConnectWithASpentBudgetTimesOut() {
+	ResetPeerState();
+	Rig rig;
+	rig.link.SetTcpRule(AnswerSynWithSynAck);
+	VHAL_CHECK_EQ(rig.plain.SetParameters(ParametersWithTimeout(1U)), ResultStatus::ok);
+	VHAL_CHECK_EQ(rig.plain.Open("192.168.1.1", 80U), ResultStatus::timeout);
+	VHAL_CHECK(!rig.plain.IsOpen());
+}
+
+
 int main() {
+	SetParametersClosesTheOpenConnection();
+	ResolveRefusesAZeroConnectTimeout();
+	ConnectWithASpentBudgetTimesOut();
 	OpenRefusesInvalidArgumentsAndOtherProtocols();
 	OpenToDottedAddressConnectsAndReportsThePeer();
 	NameWithoutResolverIsNotSupported();
