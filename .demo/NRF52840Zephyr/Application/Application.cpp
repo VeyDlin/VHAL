@@ -37,8 +37,8 @@ public:
 
 
 // Thread A prints every 500 ms at normal priority, and thread B every 1000 ms at belowNormal priority.
-CounterThread threadA("thread A", std::chrono::milliseconds(500));
-CounterThread threadB("thread B", std::chrono::milliseconds(1000));
+CounterThread threadA("thread A", 500ms);
+CounterThread threadB("thread B", 1000ms);
 
 
 }
