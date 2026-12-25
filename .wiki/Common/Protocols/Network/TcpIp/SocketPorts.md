@@ -20,7 +20,7 @@ Do you need a thread? With one task that makes the calls and polls the stack in 
 
 `CooperativeRunner<InterfaceType>` has no thread and no lock. `Call(function)` runs `function(stack)` at once and returns its result. `Wait(timeoutMs, condition)` polls the stack, asks `condition(stack)`, and repeats until the answer is true or `timeoutMs` has passed on the interface's clock. A timeout of 0 is one poll and one question, and `Wait` returns the last answer of the condition. The timeout is compared as a difference of two clock readings, so it holds across the wrap of the clock.
 
-A runner is any type with `StackType`, `HasOwnThread`, `Call` and `Wait` (`StackRunner.h`), and with `Wake()` when `HasOwnThread` is true. `HasOwnThread` is false for `CooperativeRunner` and true for `RtosRunner`. A port reads it in one place: a name that another thread is resolving (see [SocketPort](#socketport)).
+A runner is any type with `StackType`, `HasOwnThread`, `Call` and `Wait` (`StackRunner.h`), and with `Wake()` when `HasOwnThread` is true. `HasOwnThread` is false for `CooperativeRunner` and true for `RtosRunner`. A port reads it where the two differ: for a name that another thread is resolving (see [SocketPort](#socketport)), and in `Close()`, which wakes the thread.
 
 **Who polls.** With `CooperativeRunner`, the calls of a port that wait poll the stack while they wait: `Open()`, `Resolve()`, a read with an I/O timeout, and a write that finds no room. A read with an I/O timeout of 0 polls once when nothing is in the ring. A loop that makes only the calls that do not wait, for a while, must call the interface's `Poll()` itself: the acknowledgments, the retransmissions and the rest of a closed connection move only in `Poll()`.
 
@@ -68,7 +68,7 @@ No latency or power figure is given here, since none has been measured on a boar
 
 ### Who calls what
 
-The runner's `Call()`, `Wait()`, `WaitForActivity()` and `Wake()` may be called from any thread except the runner's own. They hold the lock of the stack while they run, so they must not be called from:
+The runner's `Call()`, `Wait()` and `WaitForActivity()` may be called from any thread except the runner's own. They hold the lock of the stack while they run, so they must not be called from:
 
 - the work function given to `SetWork()`, or a handler of the stack (UDP, DHCP, ARP);
 - a function given to `Call()`, or the condition of `Wait()`.
@@ -77,7 +77,7 @@ Such a call locks the stack's mutex a second time. FreeRTOS blocks the caller fo
 
 - `SetWork()` and `Start()` are called once, from one thread, before any other thread uses the runner. `SetWork()` runs its function in each pass of the thread, with the stack held, after the thread has polled the stack. Its work is short: it must not wait or sleep.
 - The thread polls the stack. `Wait()` does not poll: it asks its condition, and the thread's passes change what it asks.
-- `Wake()` makes the thread's pass now, and every waiting call asks its condition again after it. The ports call it after each `Close()`, so a wait for a closed port ends at once. A pass that `Wake()` causes counts for `WaitForActivity()`, as a kick does. Before `Start()` it does nothing.
+- `Wake()` makes the thread's pass now, and every waiting call asks its condition again after it. It takes no lock, so it may be called from any thread, from an interrupt and from inside a call of the stack. The ports call it after each `Close()`, so a wait for a closed port ends at once. An application calls it when its work function has something to do. A pass that `Wake()` causes counts for `WaitForActivity()`, as a signal of the link does. Before `Start()` it does nothing.
 - The service handler of the link only signals the thread, so a link may call it from an interrupt or from inside `SendFrame()`.
 - The runner lives as long as the program. There is no `Stop()`: the OS layer cannot end a thread, so a runner must outlive its threads, and a port must not be destroyed while another thread waits in it.
 - The time-outs of `Wait()` and `WaitForActivity()` run on the interface's clock, as they do with `CooperativeRunner`.
