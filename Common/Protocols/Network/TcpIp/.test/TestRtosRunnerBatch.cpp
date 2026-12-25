@@ -11,7 +11,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <random>
 #include <thread>
+#include <vector>
 
 
 // Blocks of frames, as USB CDC-NCM delivers them: two stacks over BatchLink, each runner calls its link's Process() in its work function. A
@@ -152,7 +154,108 @@ void MegabyteOverBlockedLinkAtTheRateOfTheRunner() {
 }
 
 
+// A link that brings its frames in the work function, as the USB link does, and has no service handler: the thread polls it, and it sends no kick.
+class NoServiceBatchLink : public BatchLink {
+public:
+	explicit NoServiceBatchLink(MacAddress address) : BatchLink(address) {
+	}
+
+
+	ResultStatus SetServiceHandler(ServiceDelegate handler) override {
+		static_cast<void>(handler);
+		return ResultStatus::notSupported;
+	}
+};
+
+
+constexpr std::size_t seenFrames = 2000U;
+constexpr int64 seenLimitUs = 20000;
+constexpr int64 injectLimitUs = 15000000;
+
+
+struct SeenServer {
+	BatchServerRunner *runner = nullptr;
+	NoServiceBatchLink *link = nullptr;
+	std::atomic<bool> finished{ false };
+	std::array<int64, seenFrames> seenUs{};
+};
+
+
+// The server: it waits for activity, then notes the time at which each frame released so far was first seen by it.
+void RunSeenServer(SeenServer *server) {
+	uint32 seen = 0U;
+	std::size_t reported = 0U;
+	while (reported < seenFrames) {
+		seen = server->runner->WaitForActivity(seen, 1000U);
+		int64 now = MicrosecondsNow();
+		std::size_t released = server->link->Released();
+		for (; reported < released && reported < seenFrames; reported++) {
+			server->seenUs[reported] = now;
+		}
+	}
+
+	server->finished.store(true);
+}
+
+
+// Frames arrive at random distances of 0 to 2 ms. A frame that is taken by a pass which the server's wait does not count is seen only at the
+// server's time-out of one second. The distances are spun, since a sleep of 2 ms lasts about 15 ms on Windows.
+void EveryFrameIsSeenWithin20Ms() {
+	NoServiceBatchLink *link = new NoServiceBatchLink(macServer);
+	batchServerLink = link;
+	BatchServerStack& stack = *new BatchServerStack(*link);
+	BatchServerRunner& runner = *new BatchServerRunner(stack);
+	runner.SetWork(Callback::Function<void()>(&ProcessServerBlock));
+	VHAL_CHECK_EQ(runner.Start(), ResultStatus::ok);
+
+	SeenServer *server = new SeenServer();
+	server->runner = &runner;
+	server->link = link;
+	std::thread(RunSeenServer, server).detach();
+
+	std::array<int64, seenFrames> *sentUs = new std::array<int64, seenFrames>{};
+	std::mt19937 random(7U);
+	std::uniform_int_distribution<int64> distance(0, 2000);
+	std::array<uint8, 60> frame{};
+	int64 limitUs = MicrosecondsNow() + injectLimitUs;
+	std::size_t injected = 0U;
+	for (; injected < seenFrames && MicrosecondsNow() < limitUs; injected++) {
+		int64 until = MicrosecondsNow() + distance(random);
+		while (MicrosecondsNow() < until) {
+			std::this_thread::yield();
+		}
+
+		(*sentUs)[injected] = MicrosecondsNow();
+		while (link->Inject(frame) == ResultStatus::busy) {
+			std::this_thread::yield();
+		}
+	}
+
+	int64 waitUntil = MicrosecondsNow() + 15000000;
+	while (!server->finished.load() && MicrosecondsNow() < waitUntil) {
+		std::this_thread::yield();
+	}
+
+	std::vector<int64> latencies;
+	for (std::size_t index = 0U; index < injected && server->finished.load(); index++) {
+		latencies.push_back(server->seenUs[index] - (*sentUs)[index]);
+	}
+
+	VHAL_CHECK_EQ(injected, seenFrames);
+	VHAL_CHECK(!latencies.empty());
+	if (latencies.empty()) {
+		return;
+	}
+
+	double median = PrintLatencies("frames from a link with no service handler, seen by the server", latencies);
+	std::sort(latencies.begin(), latencies.end());
+	VHAL_CHECK(latencies.back() < seenLimitUs);
+	VHAL_CHECK(median < 20.0);
+}
+
+
 int main() {
+	EveryFrameIsSeenWithin20Ms();
 	MegabyteOverBlockedLinkAtTheRateOfTheRunner();
 	CheckCallerGetsItsTurnInAFlood("1000 Hz");
 

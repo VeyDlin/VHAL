@@ -34,6 +34,7 @@ private:
 	std::array<Slot, blockFrames> inner{};
 	std::size_t innerHead = 0U;
 	std::size_t innerCount = 0U;
+	std::size_t releasedCount = 0U;
 
 
 public:
@@ -149,6 +150,14 @@ public:
 
 		innerHead = (innerHead + 1U) % blockFrames;
 		innerCount--;
+		releasedCount++;
 		return ResultStatus::ok;
+	}
+
+
+	// The frames that the stack has released so far.
+	std::size_t Released() const {
+		std::lock_guard<std::mutex> hold(guard);
+		return releasedCount;
 	}
 };
