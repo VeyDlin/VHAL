@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <span>
@@ -70,7 +71,8 @@ constexpr SpiFramingBuilder SpiDefaultFraming() {
 //
 // The descriptor's address must fit the address bits, and its address width must be 1 byte: otherwise the access returns
 // invalidParameter (a larger address) or notSupported (a 2-byte width), and nothing is sent. The device address is ignored.
-template<typename Adapter, auto (*Make)() = &SpiDefaultFraming>
+template<typename Adapter, auto Make = &SpiDefaultFraming>
+requires BuilderFunction<Make>
 class SpiRegisterBus {
 private:
 	static constexpr SpiFramingBuilder framing = Make();
