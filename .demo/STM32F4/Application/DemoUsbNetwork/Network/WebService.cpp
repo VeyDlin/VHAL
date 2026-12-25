@@ -133,8 +133,10 @@ void StatusPage(HttpExchange& exchange) {
 	Append(text, length, ",\"entropySamples\":");
 	AppendCount(text, length, Entropy::GoodSamples());
 
-	Append(text, length, ",\"threads\":[");
-	bool first = true;
+	Append(text, length, ",\"threads\":[{\"name\":\"tcpip\",\"unusedStackBytes\":");
+	AppendCount(text, length, GetRunner().GetUnusedStackBytes());
+	Append(text, length, "}");
+	bool first = false;
 	for (const ThreadEntry& entry : GetThreads()) {
 		if (!first) {
 			Append(text, length, ",");

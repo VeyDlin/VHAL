@@ -31,6 +31,7 @@ vhal_declared(Test*.cpp
   TestRtosRunnerTickRate.cpp
   TestRtosRunnerBatch.cpp
   TestRtosRunnerGate.cpp
+  TestRtosRunnerStack.cpp
   TestSocketPort.cpp
   TestSocketPortRunners.cpp
   TestSocketPortHttp.cpp
@@ -1014,6 +1015,16 @@ vhal_test(TestRtosRunnerGate.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
   DEFINES VHAL_RTOS_HOST_MUTEX_WAKE_US=50
+  THREADS)
+
+# The unused stack of the runner's thread: the host port answers notSupported before the start and after it.
+vhal_test(TestRtosRunnerStack.cpp
+  INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/config"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
   THREADS)
 
 # The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 360 pooled
