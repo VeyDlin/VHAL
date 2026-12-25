@@ -640,8 +640,8 @@ For a small client, a small server and four connections:
 | Role | Options | Row of the size test | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |------|---------|----------------------|--------:|-------:|---------:|--------:|
 | Small client, native calls | `Tcp(1)` | `ConfigInterfaceTcp` | 14652 | 9200 | 16432 | 9200 |
-| Small client over a socket port | `Tcp(1)`, `SocketPort` | `ConfigSocketPort` | 16958 | 9304 | 18778 | 9304 |
-| Small server over a socket listener port | `Tcp(1)`, `TcpListeners(1)`, `SocketListenerPort` with a pool of 1 | `ConfigSocketListenerPort` | 19788 | 9420 | 21872 | 9420 |
+| Small client over a socket port | `Tcp(1)`, `SocketPort` | `ConfigSocketPort` | 17160 | 9304 | 18932 | 9304 |
+| Small server over a socket listener port | `Tcp(1)`, `TcpListeners(1)`, `SocketListenerPort` with a pool of 1 | `ConfigSocketListenerPort` | 19976 | 9420 | 22000 | 9420 |
 | Four connections, rings in the table | `Tcp(4)` | `ConfigInterfaceTcpFourStatic` | 14868 | 22364 | 16680 | 22364 |
 | Four connections, rings from a heap | `Tcp(4)`, `TcpBuffersFromAllocator()` | `ConfigInterfaceTcpFourAllocator` | 16544 | 14644 | 18324 | 14644 |
 
