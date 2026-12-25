@@ -19,6 +19,9 @@
 // Ordering: each shared word has one writer. The writer announces the buffer it fills (writingTarget) before it checks the
 // lease, and the reader announces its lease before it checks writingTarget, with a sequentially consistent fence between
 // the two steps on each side. Whichever side comes second sees the other, so the reader and the writer never share a buffer.
+// Both words are stored with release and read with acquire as well. Between the reader's load of ready and its lease, the writer can fill the
+// same buffer once more and leave it: the reader then learns of the new samples only through writingTarget, and on another core it must see
+// the samples that were written before that store.
 //
 // The shared words store the buffer index plus one, so 0 means no buffer. An all-zero collector is its initial state, which
 // keeps it in zero-initialized memory rather than in an initialized data image.
@@ -122,12 +125,12 @@ public:
 			}
 			leased.store(reference, std::memory_order_relaxed);
 			std::atomic_thread_fence(std::memory_order_seq_cst);
-			if (writingTarget.load(std::memory_order_relaxed) != reference) {
+			if (writingTarget.load(std::memory_order_acquire) != reference) {
 				held = true;
 				return Frame(this, reference - 1);
 			}
 			// The writer has just moved to this buffer. Let go and try the newest frame once more.
-			leased.store(0, std::memory_order_relaxed);
+			leased.store(0, std::memory_order_release);
 		}
 		return Frame(nullptr, 0);
 	}
@@ -143,7 +146,7 @@ private:
 	// Chooses the buffer for the next frame, which is the one that is not newest, and checks the reader's lease on it.
 	void StartFrame() {
 		target = newest == 1 ? 1 : 0;
-		writingTarget.store(target + 1, std::memory_order_relaxed);
+		writingTarget.store(target + 1, std::memory_order_release);
 		std::atomic_thread_fence(std::memory_order_seq_cst);
 		dropping = leased.load(std::memory_order_acquire) == target + 1;
 		position = 0;
@@ -167,7 +170,7 @@ private:
 		}
 		newest = target + 1;
 		based = true;
-		writingTarget.store(0, std::memory_order_relaxed);
+		writingTarget.store(0, std::memory_order_release);
 		ready.store(newest, std::memory_order_release);
 	}
 };

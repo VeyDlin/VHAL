@@ -54,8 +54,8 @@ if(VHAL_SANITIZE)
 elseif(VHAL_SANITIZE_THREAD)
   # The thread sanitizer runs with halt_on_error, so the first report stops the test, and exits with 66, which fails it.
   # GCC warns that the thread sanitizer does not model atomic_thread_fence (-Wtsan, as an error with -Werror). The frame collector of Fft
-  # (Common/Utilities/Math/Fft/FrameCollector.h) uses fences, so the warning is turned off here: the accesses that the fences order are
-  # not checked by the thread sanitizer, and its reports for the other accesses stand.
+  # (Common/Utilities/Math/Fft/FrameCollector.h) uses fences, so the warning is turned off here. An access that only a fence orders is
+  # reported as a race, so such code must also order its accesses with release and acquire, as the frame collector does.
   set(VHAL_SANITIZE_FLAGS
     -fsanitize=thread
     -fno-omit-frame-pointer
