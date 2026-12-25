@@ -77,6 +77,8 @@ A check that runs at run time does nothing: its condition is not tested, and no 
 
 A builder takes a function that returns the builder, written as the lambda itself: `CommandSet<[] { return ...; }>`. A `+` in front of the lambda, which turns it into a function pointer, is accepted too. Inside a `.cpp` file, or inside a class or a function, write the lambda in place. In a header at namespace scope that several files include, the lambda gives each file its own type: a class with external linkage that holds it then has a field of internal linkage, and g++ warns with `-Wsubobject-linkage` (the `+` form does not cure this: it warns in fewer cases, and the type differs between the files all the same). There, name the function instead: `inline constexpr` function, as in `using Routes = HttpRouteSet<&BuildRoutes>;`, or an inline variable that holds the lambda, as in `inline constexpr auto buildRoutes = [] { ... };` with `HttpRouteSet<buildRoutes>`. Both give one type in every file, and the two compilers print no warning for either.
 
+The forms give the same behaviour and the same RAM, but the code size may differ a little. With the bare lambda, or with an `inline` function, GCC treats the member functions of the class as visible to other files. With the `+` form in a `.cpp` file, it knows that they are used only there. So it decides differently what to inline, and the result goes both ways. Measured on whole demo images, bare against `+`: from 348 bytes less (Modbus server, Cortex-M4, `-Os`) to 816 bytes more (VUB stack with file transfers, ESP32-P4, `-O2`), and no difference in most of them. Where the last bytes count, build both forms.
+
 ## Module prefixes
 
 The prefixes in use in the tree, from the `Require<"...">` and `RequireValue<"...">` calls:

@@ -335,7 +335,8 @@ namespace DemoVubSd {
 	// The chain of the vendor bulk interface: the transfers over the requests layer, with no delivery layer, and a two-byte length prefix. The
 	// options are those of the PC's bulk chain (vubcheck --link bulk --target p4), so the two ends agree on the part size. The CRC engine is the
 	// one choice that may differ: every engine gives the same CRC.
-	using BulkStack = Vub::Stack<[] {
+	// The plus in front of the lambda saves 816 bytes of this image (see the CompileTime page of the wiki, "Builder arguments").
+	using BulkStack = Vub::Stack<+[] {
 		return Vub::Builder()
 			.Layer<Vub::Requests<Actuator::ActuatorFileCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(Vub::CrcEngine::slicing).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
 			.Framing<Vub::LengthPrefix<2>>()
