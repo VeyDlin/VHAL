@@ -295,7 +295,7 @@ public:
 	// Turns the ADC instance off and resets its registers, in the order of LL_ADC_DeInit (stm32f4xx_ll_adc.c, the function that
 	// resets one instance). The regular and injected groups end first, through the Abort functions, and the instance is disabled
 	// with both triggers set to software, so no external event starts a conversion while it stops. LL_ADC_DeInit also clears
-	// CCR, which holds TSVREFE and ADCPRE for every ADC instance. This port never calls LL_ADC_DeInit and never writes CCR: the
+	// CCR, which holds TSVREFE and ADCPRE for every ADC instance. This port never calls LL_ADC_DeInit and does not write CCR here: the
 	// common registers stay as they are, for the other instances. The cached state is reset to that of a fresh adapter.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
@@ -464,7 +464,13 @@ protected:
 		}
 
 
-		// The common registers (the prescaler and the internal path in CCR) belong to the BSP, as the header of the port says.
+		// The prescaler is shared by every ADC, and a value that the BSP has set stays. The reset value divides APB2 by 2, which is above the limit of
+		// the ADC clock at the usual APB2 frequencies, so it becomes a division by 4.
+		ADC_Common_TypeDef *common = __LL_ADC_COMMON_INSTANCE(adcHandle);
+		if (LL_ADC_GetCommonClock(common) == LL_ADC_CLOCK_SYNC_PCLK_DIV2) {
+			LL_ADC_SetCommonClock(common, LL_ADC_CLOCK_SYNC_PCLK_DIV4);
+		}
+
 		return AfterInitialization();
 	}
 
