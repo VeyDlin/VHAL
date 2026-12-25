@@ -20,11 +20,14 @@ vhal_test(TestI2cAdapter.cpp
   LIBS pthread
   THREADS)
 
-# The text of a BLE UUID is a literal, checked while it compiles: each snippet is a wrong text.
-vhal_fail(BuilderErrors INCLUDES
-  shim
-  "${VHAL_ROOT}/Periphery"
-  "${VHAL_ROOT}/Common")
+# One compile-fail test per snippet of BuilderErrors. A literal of type int given as a width, or a width the type does not allow, must not
+# compile, with the named refusal. The text of a BLE UUID is a literal, checked while it compiles: each UUID snippet is a wrong text.
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
 
 # The literal forms of a UUID leave no text in the object: only the bytes of the value remain.
 vhal_check(check/UuidLiteralObject.cmake)
