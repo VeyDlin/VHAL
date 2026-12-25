@@ -29,7 +29,7 @@
 //
 // Priorities. The thread's priority is for latency on one core: a woken thread of higher priority runs at once, and does not wait until the
 // caller that woke it has unlocked and gone on. The gate does not need it: a thread of equal priority is correct too. On one core, a caller of
-// higher priority that never blocks keeps the callers of lower priority from running; the gate does not help there, and the owner accepts it.
+// higher priority that never blocks keeps the callers of lower priority from running, and the gate does not help there.
 //
 // The pass. The thread takes the lock as a caller does, then in up to four rounds it polls the stack and runs the work function, while a frame still
 // waits. It counts the pass for WaitForActivity if a kick, a due deadline or a frame caused it, asks the waiters' questions and sets the bits of the
