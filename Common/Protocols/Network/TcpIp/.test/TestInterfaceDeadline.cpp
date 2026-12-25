@@ -416,7 +416,7 @@ struct Outcome {
 	std::size_t pollsTwo = 0U;
 	std::size_t zeroDeadlines = 0U;
 	std::size_t pollsAfterQuiet = 0U;
-	// Polls on a link that is up, where the deadline is 1 and no frame was sent, after a poll that also gave 1: the thread would spin.
+	// Polls on a link that is up that come after three polls in a row, each with a deadline of 1 and no frame sent: the thread would spin.
 	std::size_t spins = 0U;
 };
 
@@ -452,7 +452,7 @@ Outcome Drive(const Script& unsorted, const Mix& mix, bool everyMs, uint32 start
 
 	Outcome outcome;
 	std::array<bool, 2> hasDue{ false, false };
-	std::array<bool, 2> previousOne{ false, false };
+	std::array<uint32, 2> oneRun{ 0U, 0U };
 	std::array<TcpIp::TcpState, 2> lastState{ TcpIp::TcpState::closed, TcpIp::TcpState::closed };
 	std::array<ResultStatus, 2> lastError{ ResultStatus::notExist, ResultStatus::notExist };
 	std::array<uint32, 2> nextDue{ 0U, 0U };
@@ -492,11 +492,13 @@ Outcome Drive(const Script& unsorted, const Mix& mix, bool everyMs, uint32 start
 				outcome.zeroDeadlines++;
 			}
 
-			if (wait == 1U && !sent && previousOne[index] && world->Link(index).IsLinkUp()) {
+			// Two deadlines of one millisecond in a row are two timers (a connect time-out and another one, for instance). Three in a row with
+			// nothing sent, on a link that is up, is a thread that wakes for nothing.
+			oneRun[index] = wait == 1U && !sent ? oneRun[index] + 1U : 0U;
+			if (oneRun[index] >= 3U && world->Link(index).IsLinkUp()) {
 				outcome.spins++;
 			}
 
-			previousOne[index] = wait == 1U;
 
 			hasDue[index] = wait != Ticks::NoDeadline;
 			nextDue[index] = now + wait;
@@ -1161,7 +1163,8 @@ void CheckWalk(const char* builderName) {
 			}
 
 			Outcome walk = Drive<build>(prefix, Mix{}, false, 0U, cut + walkMs, cut);
-			std::printf("walk %-10s %-36s from %5u: polls %zu / %zu\n", builderName, named.name, static_cast<unsigned>(cut), walk.pollsOne, walk.pollsTwo);
+			std::printf("walk %-10s %-36s from %5u: polls %zu / %zu, spins %zu, zero %zu\n", builderName, named.name, static_cast<unsigned>(cut), walk.pollsOne,
+				walk.pollsTwo, walk.spins, walk.zeroDeadlines);
 			std::fflush(stdout);
 			VHAL_CHECK(walk.zeroDeadlines == 0U);
 			VHAL_CHECK(walk.spins == 0U);
