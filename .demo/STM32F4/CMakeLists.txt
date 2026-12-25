@@ -134,6 +134,6 @@ vhal_target(UsbNetworkF411 FREERTOS
 file(GLOB_RECURSE USB_NETWORK_OWN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Application/DemoUsbNetwork/*.cpp)
 set_source_files_properties(${USB_NETWORK_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Werror")
 
-target_compile_definitions(UsbNetworkF411 PRIVATE VHAL_DEMO_USB_NETWORK)
+target_compile_definitions(UsbNetworkF411 PRIVATE VHAL_DEMO_USB_NETWORK VHAL_STM32_F4_ADC)
 target_compile_options(UsbNetworkF411 PRIVATE -fstack-usage)
 target_link_options(UsbNetworkF411 PRIVATE -Wl,--no-warn-rwx-segments)

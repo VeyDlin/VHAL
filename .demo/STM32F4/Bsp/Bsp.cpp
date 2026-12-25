@@ -3,6 +3,9 @@
 
 volatile uint32 Bsp::failedStep = 0;
 AUsb Bsp::usbAdapter;
+#if defined(VHAL_STM32_F4_ADC)
+	AAdc Bsp::adcAdapter{ ADC1 };
+#endif
 ResultStatus Bsp::initStatus = ResultStatus::noInit;
 
 
@@ -48,6 +51,9 @@ ResultStatus Bsp::Init() {
 	InitPeripheralClocks();
 	InitPins();
 	InitInterrupts();
+#if defined(VHAL_STM32_F4_ADC)
+	InitAdc();
+#endif
 
 	return initStatus;
 }
@@ -146,19 +152,9 @@ void Bsp::InitPins() {
 
 
 // The USB interrupt is served at priority 1 and SysTick at priority 3, so the USB event handling is not delayed by the tick. With FreeRTOS
-// the USB interrupt is at 6, which may call xTaskNotifyFromISR: the kernel allows a FromISR call from a level of 5 or below in urgency, and
-// configMAX_SYSCALL_INTERRUPT_PRIORITY is 5 (Application/DemoUsbNetwork/Config/FreeRTOSConfig.h). The path from this interrupt to the call,
-// with the lines that show it (paths from the VHAL root, or from .demo/STM32F4):
-//   .demo/STM32F4/Bsp/Irq/DeviceIrq.cpp:7                     OTG_FS_IRQHandler calls Bsp::usbAdapter.IrqHandler()
-//   Periphery/Adapter/Port/STM32/Common/UsbDwc2.h:1462,1496   the end of an OUT or an IN transfer calls CallTransferComplete
-//   Periphery/Adapter/Port/STM32/Common/UsbDwc2.h:428-430     CallTransferComplete calls onTransferComplete
-//   Common/Protocols/Usb/Device/UsbDevice.h:448               the device calls the owner's OnTransferComplete
-//   Common/Protocols/Usb/Class/Cdc/NcmFunction.h:642,651      OnTransferComplete calls RequestService
-//   Common/Protocols/Usb/Class/Cdc/NcmFunction.h:1200-1202    RequestService calls the service handler
-//   Common/Protocols/Network/TcpIp/RtosRunner.h:183,222-223   the handler is Kick, which signals the worker
-//   Periphery/OS/Port/FreeRTOS/Wrapper.h:160-163              wSignal in an interrupt calls xTaskNotifyFromISR
-// The kernel checks the level in xTaskGenericNotifyFromISR (Periphery/OS/Port/FreeRTOS/Kernel/tasks.c:5071). The port sets PendSV and SysTick
-// to its lowest level when the scheduler starts (Periphery/OS/Port/FreeRTOS/Kernel/portable/GCC/ARM_CM4F/port.c:390-391).
+// the USB interrupt is at 6. Its level must not be more urgent than configMAX_SYSCALL_INTERRUPT_PRIORITY (FreeRTOSConfig.h of the target),
+// because its handler signals the runner's thread through the link's service handler, which calls the kernel's FromISR function
+// (xTaskNotifyFromISR, through the FreeRTOS wrapper).
 void Bsp::InitInterrupts() {
 	NVIC_SetPriority(SysTick_IRQn, 3);
 #ifdef VHAL_RTOS
@@ -175,6 +171,19 @@ void Bsp::InitSystemTick() {
 	// 96 MHz clock cannot reach.
 	SysTick_Config(System::GetCoreClock() / 1000U);
 }
+
+
+#if defined(VHAL_STM32_F4_ADC)
+// The ADC clock is APB2 (96 MHz) divided by 8, which is 12 MHz. The temperature sensor and VREFINT are on the common path, which all ADCs
+// share. The sensor needs its start-up time after the path is set, LL_ADC_DELAY_TEMPSENSOR_STAB_US (stm32f4xx_ll_adc.h), and the wait is
+// here, before the first conversion.
+void Bsp::InitAdc() {
+	LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_ADC1);
+	LL_ADC_SetCommonClock(ADC1_COMMON, LL_ADC_CLOCK_SYNC_PCLK_DIV8);
+	LL_ADC_SetCommonPathInternalCh(ADC1_COMMON, LL_ADC_PATH_INTERNAL_TEMPSENSOR | LL_ADC_PATH_INTERNAL_VREFINT);
+	System::DelayUs(LL_ADC_DELAY_TEMPSENSOR_STAB_US);
+}
+#endif
 
 
 ResultStatus Bsp::FailAt(uint32 step) {

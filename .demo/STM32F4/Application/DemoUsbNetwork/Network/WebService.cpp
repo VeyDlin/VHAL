@@ -1,5 +1,6 @@
 #include <DemoUsbNetwork/Network/WebService.h>
 #include <DemoUsbNetwork/DemoUsbNetwork.h>
+#include <DemoUsbNetwork/Network/Entropy.h>
 #include <OS/Rtos.h>
 #include <System/System.h>
 #include <Utilities/Result/Result.h>
@@ -101,11 +102,10 @@ namespace {
 	}
 
 
-	// The unused stack of a thread as a JSON value: its count, or null when the port does not give one.
-	void AppendUnusedStack(std::array<char, StatusBytes>& text, std::size_t& length, const OS::IThread* thread) {
-		Result<uint32> unused = thread->GetUnusedStackBytes();
-		if (unused.IsOk()) {
-			AppendNumber(text, length, unused.Value());
+	// A count as a JSON value: the number, or null when the result is not ok (the port gives no count, or it is not known yet).
+	void AppendCount(std::array<char, StatusBytes>& text, std::size_t& length, Result<uint32> count) {
+		if (count.IsOk()) {
+			AppendNumber(text, length, count.Value());
 		} else {
 			Append(text, length, "null");
 		}
@@ -130,6 +130,8 @@ void StatusPage(HttpExchange& exchange) {
 
 	Append(text, length, "{\"uptimeMs\":");
 	AppendNumber(text, length, System::GetMs());
+	Append(text, length, ",\"entropySamples\":");
+	AppendCount(text, length, Entropy::GoodSamples());
 
 	Append(text, length, ",\"threads\":[");
 	bool first = true;
@@ -142,7 +144,7 @@ void StatusPage(HttpExchange& exchange) {
 		Append(text, length, "{\"name\":\"");
 		Append(text, length, entry.name);
 		Append(text, length, "\",\"unusedStackBytes\":");
-		AppendUnusedStack(text, length, entry.thread);
+		AppendCount(text, length, entry.thread->GetUnusedStackBytes());
 		Append(text, length, "}");
 	}
 

@@ -1,16 +1,23 @@
 #pragma once
 #include <VHAL.h>
 #include <Adapter/Port/STM32/F4/UsbDeviceAdapterF4.h>
+#if defined(VHAL_STM32_F4_ADC)
+	#include <Adapter/Port/STM32/F4/AdcAdapterF4.h>
+#endif
 #include <cstddef>
 #include <span>
 
 
 // Board support for the STM32F411 demo: 96 MHz SYSCLK from the 25 MHz HSE crystal through the PLL, the 48 MHz USB clock from the same
 // PLL, a 1 kHz SysTick, and the USB OTG FS device port on PA11 and PA12. The LED is on PC13 and is lit by a low level. The key is on
-// PA0 and reads low while it is pressed.
+// PA0 and reads low while it is pressed. With VHAL_STM32_F4_ADC the ADC1 of the device is set up for the temperature sensor and VREFINT.
 class Bsp {
 public:
 	static AUsb usbAdapter;
+#if defined(VHAL_STM32_F4_ADC)
+	// The ADC1 adapter. Its clock and the common registers are set by Init(), before the adapter's first SetParameters().
+	static AAdc adcAdapter;
+#endif
 	// The step of Init() that failed, or 0 when Init() succeeded. Readable over SWD.
 	static volatile uint32 failedStep;
 	// The MCU's 96-bit unique ID, in bytes. The USB demo turns it into the serial number.
@@ -42,5 +49,8 @@ private:
 	static void InitPins();
 	static void InitInterrupts();
 	static void InitSystemTick();
+#if defined(VHAL_STM32_F4_ADC)
+	static void InitAdc();
+#endif
 	static ResultStatus FailAt(uint32 step);
 };
