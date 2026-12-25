@@ -56,7 +56,7 @@ public:
 		uint8 busWidth = 4;
 		// The card clock limit of the host, in kHz.
 		uint32 frequencyKhz = static_cast<uint32>(SDMMC_FREQ_DEFAULT);
-		Pins pins = {};
+		Pins pins;
 		// The card's supply, made by the BSP with sd_pwr_ctrl_new_on_chip_ldo(). The adapter passes it to the host and never frees it.
 		// nullptr when the card's supply needs no control.
 		sd_pwr_ctrl_handle_t powerControl = nullptr;

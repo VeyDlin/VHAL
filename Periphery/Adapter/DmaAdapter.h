@@ -28,7 +28,7 @@ public:
 	};
 
 	struct Parameters {
-		DmaPeripheralOption peripheral = {};
+		DmaPeripheralOption peripheral;
 		Direction direction = Direction::MemoryToPeripheral;
 		AddressMode addressMode = AddressMode::IncrementingToFixed;
 		bool circularMode = false;

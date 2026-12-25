@@ -35,16 +35,16 @@ struct Parameters {
 
 ```cpp
 struct AlternateParameters {
-    PortType *port = nullptr;
-    uint8 pin = 0;
+    PortType *port;
+    uint8 pin;
     uint8 alternate = 0;
     Pull pull = Pull::None;
     Speed speed = Speed::Low;
 };
 
 struct AnalogParameters {
-    PortType *port = nullptr;
-    uint8 pin = 0;
+    PortType *port;
+    uint8 pin;
     Pull pull = Pull::None;
 };
 

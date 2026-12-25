@@ -19,7 +19,7 @@ public:
 	};
 
 	struct Parameters {
-		ConfigOption config = {};
+		ConfigOption config;
 		uint8 restTime = 0;              // <7:0>  rest time (us)
 		uint32 silentTime = 0;           // <31:0> silent time (us)
 		uint32 halfWavePeriod = 0;       // <31:0> positive half-wave period (us)

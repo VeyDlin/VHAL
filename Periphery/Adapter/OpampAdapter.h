@@ -32,7 +32,7 @@ public:
 
 	struct Parameters {
 		Mode mode = Mode::Follower;
-		InputPlusOption inputPlus = {};
+		InputPlusOption inputPlus;
 		// Used in Standalone and in ProgrammableGain with an external filter; ignored in Follower.
 		InputMinusOption inputMinus = {};
 		// Used in ProgrammableGain only.

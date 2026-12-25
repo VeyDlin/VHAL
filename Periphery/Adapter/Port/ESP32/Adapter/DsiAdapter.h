@@ -39,8 +39,8 @@ public:
 		uint8 laneCount = 2;
 		uint32 laneBitRateMbps = 500;
 		uint8 virtualChannel = 0;
-		ColorFormatOption colorFormat = {};
-		VideoTiming timing = {};
+		ColorFormatOption colorFormat;
+		VideoTiming timing;
 		uint32 pixelClockKHz = 0;
 		ClockSourceOption clockSource = {};
 		Polarity hsPolarity = Polarity::Low;

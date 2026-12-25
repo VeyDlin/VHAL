@@ -300,7 +300,12 @@ void SPI2_IRQHandler() {
 ## Usage Example
 
 ```cpp
-Bsp::i2s2.SetParameters({ .sampleRateHz = 48000 });
+Bsp::i2s2.SetParameters({
+    .direction = AI2S::Direction::Tx,
+    .dataFormat = AI2S::DataFormat::B16,
+    .sampleRateHz = 48000,
+    .mclkOutput = true
+});
 
 // Continuous audio playback using circular DMA
 uint16 audioBuffer[1024]; // double-buffer: first half plays while second half fills

@@ -15,11 +15,11 @@ public:
 
 	struct Parameters {
 		uint32 frequencyHz = 5000;
-		ResolutionOption dutyResolution = {};
+		ResolutionOption dutyResolution;
 	};
 
 	struct ChannelConfig {
-		ChannelOption channel = {};
+		ChannelOption channel;
 		int pin = -1;
 		uint32 duty = 0;
 		uint32 hpoint = 0;

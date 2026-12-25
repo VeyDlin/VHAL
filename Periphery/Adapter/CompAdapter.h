@@ -45,8 +45,8 @@ public:
 
 
 	struct Parameters {
-    	InputPlusOption inputPlus = {};
-    	InputMinusOption inputMinus = {};
+    	InputPlusOption inputPlus;
+    	InputMinusOption inputMinus;
     	InputHysteresisOption inputHysteresis = {};
     	OutputBlankingSourceOption outputBlankingSource = {};
 		OutputPolarity outputPolarity = OutputPolarity::NotInverted;

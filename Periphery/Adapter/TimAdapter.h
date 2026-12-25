@@ -78,8 +78,8 @@ public:
 	};
 
 	struct OutputCompareParameters {
-		ChannelOption channel = {};
-		OutputCompareOption mode = {};
+		ChannelOption channel;
+		OutputCompareOption mode;
 		uint32 compare = 0;
 		ChannelSelect channelSelect = ChannelSelect::Positive;
 		struct {
@@ -95,7 +95,7 @@ public:
 	};
 
 	struct InputCaptureParameters {
-		ChannelOption channel = {};
+		ChannelOption channel;
 		InputPrescalerOption prescaler = {};
 		InputRemappingOption remapping = {};
 		InputFilterOption filter = {};
@@ -129,7 +129,7 @@ public:
 
 
 	struct EnableChannelParameters {
-		ChannelOption channel = {};
+		ChannelOption channel;
 		ChannelEnableSelect channelSelect = ChannelEnableSelect::EnablePositive;
 	};
 

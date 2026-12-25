@@ -34,7 +34,7 @@ Values are accessed as static members of `ALedc`. Groups marked with a capabilit
 ```cpp
 struct Parameters {
     uint32 frequencyHz = 5000;
-    ResolutionOption dutyResolution = {};
+    ResolutionOption dutyResolution;
 };
 ```
 
@@ -47,7 +47,7 @@ struct Parameters {
 
 ```cpp
 struct ChannelConfig {
-    ChannelOption channel = {};
+    ChannelOption channel;
     int pin = -1;
     uint32 duty = 0;
     uint32 hpoint = 0;
@@ -111,6 +111,7 @@ The fade service is shared by every channel of the driver, so `ledc_fade_func_un
 ALedc pwm(ALedc::Timer::T0, ALedc::SpeedMode::Low);
 
 pwm.SetParameters({
+    .frequencyHz = 5000,
     .dutyResolution = ALedc::Resolution::B13  // 13-bit: 0..8191
 });
 

@@ -23,7 +23,7 @@ class BoostAdapter : public IAdapter;
 
 ```cpp
 struct Parameters {
-    VoltageSelectOption voltage = {};
+    VoltageSelectOption voltage;
     bool externalMode = false;
 };
 ```

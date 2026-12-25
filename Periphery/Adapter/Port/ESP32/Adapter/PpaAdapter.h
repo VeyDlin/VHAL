@@ -42,19 +42,19 @@ public:
 		uint16 offsetY = 0;
 		uint16 fillWidth = 0;
 		uint16 fillHeight = 0;
-		Color color = {};
-		FillColorFormatOption format = {};
+		Color color;
+		FillColorFormatOption format;
 	};
 
 	struct BlendConfig {
-		PictureBlock background = {};
-		BlendColorFormatOption bgFormat = {};
+		PictureBlock background;
+		BlendColorFormatOption bgFormat;
 
-		PictureBlock foreground = {};
-		BlendColorFormatOption fgFormat = {};
+		PictureBlock foreground;
+		BlendColorFormatOption fgFormat;
 
-		PictureBlock output = {};
-		BlendColorFormatOption outFormat = {};
+		PictureBlock output;
+		BlendColorFormatOption outFormat;
 
 		AlphaMode bgAlphaMode = AlphaMode::NoChange;
 		uint32 bgAlphaValue = 0;
@@ -66,11 +66,11 @@ public:
 	};
 
 	struct SrmConfig {
-		PictureBlock input = {};
-		SrmColorFormatOption inFormat = {};
+		PictureBlock input;
+		SrmColorFormatOption inFormat;
 
-		PictureBlock output = {};
-		SrmColorFormatOption outFormat = {};
+		PictureBlock output;
+		SrmColorFormatOption outFormat;
 
 		Rotation rotation = Rotation::Degree0;
 		float scaleX = 1.0f;

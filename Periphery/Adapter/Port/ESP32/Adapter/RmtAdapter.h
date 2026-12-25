@@ -28,7 +28,7 @@ public:
 		uint32 memorySymbols = 0U;
 		// Requests DMA for the channel. A chip without DMA for the RMT refuses it with notSupported.
 		bool useDma = false;
-		BitTiming timing = {};
+		BitTiming timing;
 	};
 
 

@@ -49,8 +49,8 @@ struct Parameters {
 
 ```cpp
 struct OutputCompareParameters {
-    ChannelOption channel = {};
-    OutputCompareOption mode = {};
+    ChannelOption channel;
+    OutputCompareOption mode;
     uint32 compare = 0;
     ChannelSelect channelSelect = ChannelSelect::Positive;
     struct { Polarity polarity; State state; IdleState idleState; } positive;
@@ -62,7 +62,7 @@ struct OutputCompareParameters {
 
 ```cpp
 struct InputCaptureParameters {
-    ChannelOption channel = {};
+    ChannelOption channel;
     InputPrescalerOption prescaler = {};
     InputRemappingOption remapping = {};
     InputFilterOption filter = {};

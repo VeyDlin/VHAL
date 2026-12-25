@@ -21,7 +21,7 @@ class DmaAdapter : public IAdapter;
 
 ```cpp
 struct Parameters {
-    DmaPeripheralOption peripheral = {};
+    DmaPeripheralOption peripheral;
     Direction direction;
     AddressMode addressMode;
     bool circularMode = false;
