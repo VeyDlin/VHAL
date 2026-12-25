@@ -367,10 +367,9 @@ void CountChangesOnlyWhenTheFrameIsTaken() {
 	pair->Start();
 	hookRunner = &pair->serverRunner;
 	hookLink = &pair->serverLink;
-	hookSeen = pair->serverRunner.WaitForActivity(0U, 0U);
-
 	std::array<uint8, 60> frame{};
 	std::this_thread::sleep_for(std::chrono::milliseconds(30));
+	hookSeen = pair->serverRunner.WaitForActivity(0U, 0U);
 	hookArmed.store(true);
 	int64 startUs = MicrosecondsNow();
 	VHAL_CHECK_EQ(pair->serverLink.Inject(frame), ResultStatus::ok);

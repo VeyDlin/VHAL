@@ -2,8 +2,14 @@
 // Support of the tests with blocks of frames: two stacks with 16 KB rings, each with a runner, over BatchLink. The work function of each runner
 // calls the Process() of its link. The stacks use the clock and the random source of RtosRunnerSupport.h.
 #include "BatchLink.h"
+// The window seam of the runner runs once in each pass, after the wait that ends it: it counts the passes.
+namespace RunnerTest {
+inline void PassEnded();
+}
+#define VHAL_RTOS_RUNNER_WINDOW_HOOK() ::RunnerTest::PassEnded()
 #include "RtosRunnerSupport.h"
 #include <Utilities/Callback/Function.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -37,6 +43,7 @@ inline BatchLink *batchClientLink = nullptr;
 inline BatchLink *batchServerLink = nullptr;
 inline BatchLink *batchFloodLink = nullptr;
 inline std::atomic<uint32> floodRounds{ 0U };
+inline std::atomic<uint32> passCount{ 0U };
 
 
 inline void ProcessClientBlock() {
@@ -49,6 +56,11 @@ inline void ProcessServerBlock() {
 }
 
 
+inline void PassEnded() {
+	passCount.fetch_add(1U);
+}
+
+
 // The work of the flood: one block moved for each round, and each round counted.
 inline void ProcessFloodBlock() {
 	batchFloodLink->Process();
@@ -57,8 +69,8 @@ inline void ProcessFloodBlock() {
 
 
 // A caller on its own thread, against a runner that a flood keeps busy: the flood driver injects frames as fast as the link takes them, so every
-// pass finds a block. In 200 ms the rounds of the runner must be far above 200 / 3 (one round for each pass of 3 ticks at 1000 Hz), and the caller
-// must get the lock once for each round that it waits through: the thread gives the caller its turn after each pass.
+// pass finds a block. In 200 ms the passes must be at least twice 200 / 3 (the passes of a runner that sleeps 3 ticks at 1000 Hz), and the caller must
+// get the lock at least once for each pass: the thread gives the caller its turn after a pass, and the caller gives the thread its turn back.
 inline void CheckCallerGetsItsTurnInAFlood(const char *label) {
 	BatchLink *link = new BatchLink(macServer);
 	batchFloodLink = link;
@@ -80,21 +92,32 @@ inline void CheckCallerGetsItsTurnInAFlood(const char *label) {
 
 	std::this_thread::sleep_for(std::chrono::milliseconds(20));
 	uint32 roundsBefore = floodRounds.load();
+	uint32 passesBefore = passCount.load();
 	uint32 acquired = 0U;
+	uint32 mostPassesDuringACall = 0U;
+	uint32 callsWithMoreThanTwoPasses = 0U;
 	int64 startUs = MicrosecondsNow();
 	while (MicrosecondsNow() - startUs < 200000) {
+		uint32 passesAtCall = passCount.load();
 		static_cast<void>(runner.Call([](BatchServerStack& given) -> uint32 {
 			static_cast<void>(given);
 			return 0U;
 		}));
+		uint32 duringCall = passCount.load() - passesAtCall;
+		mostPassesDuringACall = std::max(mostPassesDuringACall, duringCall);
+		callsWithMoreThanTwoPasses += duringCall > 2U ? 1U : 0U;
 		acquired++;
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
 	}
 
 	uint32 rounds = floodRounds.load() - roundsBefore;
+	uint32 passes = passCount.load() - passesBefore;
 	stop->store(true);
-	std::printf("%s: %u rounds of the runner in 200 ms, the caller had the lock %u times\n", label, rounds, acquired);
-	VHAL_CHECK(rounds > 200U);
-	VHAL_CHECK(acquired * 10U >= rounds * 9U);
+	std::printf("%s: %u passes (%u rounds) in 200 ms; the caller had the lock %u times, at most %u passes ended during one call, %u calls had more than two\n",
+		label, passes, rounds, acquired, mostPassesDuringACall, callsWithMoreThanTwoPasses);
+	VHAL_CHECK(passes >= 134U);
+	VHAL_CHECK(acquired >= 100U);
+	VHAL_CHECK(callsWithMoreThanTwoPasses * 100U <= acquired);
 }
 
 
