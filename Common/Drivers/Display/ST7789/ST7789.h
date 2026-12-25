@@ -2,7 +2,6 @@
 #include <VHAL.h>
 #include <Drivers/Display/IDisplay.h>
 #include <Utilities/Data/ByteConverter.h>
-#include <Utilities/Result/Result.h>
 #include <algorithm>
 
 
@@ -192,16 +191,17 @@ public:
 		ByteConverter::Put<uint16, ByteOrder::big>(rows, 0, rowStart);
 		ByteConverter::Put<uint16, ByteOrder::big>(rows, 2, rowEnd);
 
-		return RunSteps(
-			[this, &columns]() -> ResultStatus {
-				return SendCommand(Command::ColumnAddressSet, columns, 4);
-			},
-			[this, &rows]() -> ResultStatus {
-				return SendCommand(Command::RowAddressSet, rows, 4);
-			},
-			[this]() -> ResultStatus {
-				return WriteCommand(Command::MemoryWrite);
-			});
+		ResultStatus status = SendCommand(Command::ColumnAddressSet, columns, 4);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = SendCommand(Command::RowAddressSet, rows, 4);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return WriteCommand(Command::MemoryWrite);
 	}
 
 
