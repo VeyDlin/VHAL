@@ -14,7 +14,7 @@ using AppCommands = CommandSet<+[] {
 }>;
 ```
 
-`Make` is a captureless lambda that returns the builder, or a function that does. The template argument is the lambda itself: `CommandSet<[] { ... }>` is the same as the example above, and the `+` in front of the lambda is optional. The builder chain is a constant expression.
+`Make` is a captureless lambda that returns the builder, or a function that does. The template argument is the lambda itself: `CommandSet<[] { ... }>` is the same as the example above, and the `+` in front of the lambda is optional. The builder chain is a constant expression. In a header that several files include, name the function instead of writing the lambda there ([CompileTime](../CompileTime/Readme.md#builder-arguments)).
 
 ---
 
