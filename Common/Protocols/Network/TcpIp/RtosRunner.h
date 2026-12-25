@@ -269,19 +269,20 @@ private:
 		bool caused = false;
 		for (;;) {
 			AcquireLock();
-			bool tookFrame = false;
+			bool tookFrame = stack.HasFrame();
 			uint32 rounds = 0U;
+			bool more = false;
 			do {
-				tookFrame = tookFrame || stack.HasFrame();
 				stack.Poll();
 				if (work) {
 					work();
 				}
 
 				rounds++;
-			} while (stack.HasFrame() && rounds < MaximumRounds);
+				more = stack.HasFrame();
+				tookFrame = tookFrame || more;
+			} while (more && rounds < MaximumRounds);
 
-			bool more = stack.HasFrame();
 			uint32 passEnd = stack.Now();
 			uint32 next = stack.MillisecondsToDeadline();
 			if (caused || tookFrame) {
