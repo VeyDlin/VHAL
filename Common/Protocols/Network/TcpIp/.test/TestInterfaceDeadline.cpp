@@ -47,10 +47,14 @@ constexpr Ipv4Address addressNobody(192, 168, 1, 99);
 constexpr Ipv4Address subnetMask(255, 255, 255, 0);
 constexpr uint16 listenPort = 80U;
 
-// The bits of the amount of a connect step.
+// The bits of the amount of a connect step. The address is the first of connectNobody, connectOffSubnet, connectSecondNobody and connectThirdNobody
+// that is set, and the peer's address otherwise.
 constexpr uint32 connectNobody = 1U;
 constexpr uint32 connectKeepAlive = 2U;
 constexpr uint32 connectNoDelay = 4U;
+constexpr uint32 connectOffSubnet = 8U;
+constexpr uint32 connectSecondNobody = 16U;
+constexpr uint32 connectThirdNobody = 32U;
 
 
 constexpr auto BuildPlain() {
@@ -65,6 +69,12 @@ constexpr auto BuildOutOfOrder() {
 
 constexpr auto BuildTimeWait() {
 	return TcpIp::InterfaceBuilder().Clock<&DeadlineNowMs>().Random<&DeadlineRandom>().Tcp(4U).TcpListeners(1U).ArpPending(2U).TcpTimeWait(4U);
+}
+
+
+// A give-up of 95 s, which is not a multiple of the 10 s keep-alive interval: a keep-alive's give-up falls between two probes.
+constexpr auto BuildShortGiveUp() {
+	return TcpIp::InterfaceBuilder().Clock<&DeadlineNowMs>().Random<&DeadlineRandom>().Tcp(4U).TcpListeners(1U).ArpPending(2U).TcpGiveUpMs(95000U);
 }
 
 
@@ -93,7 +103,9 @@ constexpr auto BuildBoth() {
 
 
 // A link that logs every frame it accepts, with the millisecond of the send. It can drop every n-th frame after it is logged, and it can corrupt
-// the last byte of every n-th frame, so that the receiver drops it on its checksum.
+// the last byte of every n-th frame, so that the receiver drops it on its checksum. It can hold every n-th frame back until the next frame that
+// it takes has been delivered, so that the receiver sees the two in the other order, and it can deliver every n-th frame twice. The log keeps the
+// frame in the order of the sends: a fault changes only what the receiver sees.
 class LogLink : public SimulatedLink {
 public:
 	struct Logged {
@@ -107,6 +119,8 @@ public:
 	std::vector<Logged> log;
 	uint32 dropEvery = 0U;
 	uint32 corruptEvery = 0U;
+	uint32 reorderEvery = 0U;
+	uint32 duplicateEvery = 0U;
 
 
 	explicit LogLink(MacAddress address) : SimulatedLink(address) {
@@ -130,9 +144,23 @@ public:
 			return ResultStatus::ok;
 		}
 
+		if (reorderEvery != 0U && attempts % reorderEvery == 0U && held.empty()) {
+			log.push_back(Logged{ deadlineNowMs, Masked(bytes) });
+			held = bytes;
+			return ResultStatus::ok;
+		}
+
 		ResultStatus status = SimulatedLink::SendFrame(std::span<const uint8>(bytes));
 		if (status == ResultStatus::ok) {
 			log.push_back(Logged{ deadlineNowMs, Masked(bytes) });
+			if (duplicateEvery != 0U && attempts % duplicateEvery == 0U) {
+				static_cast<void>(SimulatedLink::SendFrame(std::span<const uint8>(bytes)));
+			}
+
+			if (!held.empty()) {
+				static_cast<void>(SimulatedLink::SendFrame(std::span<const uint8>(held)));
+				held.clear();
+			}
 		}
 
 		return status;
@@ -158,6 +186,7 @@ public:
 
 private:
 	uint32 attempts = 0U;
+	std::vector<uint8> held;
 };
 
 
@@ -171,7 +200,8 @@ enum class StepKind : uint8 {
 	close,
 	abort,
 	linkDown,
-	linkUp
+	linkUp,
+	dropGateway
 };
 
 
@@ -245,12 +275,33 @@ public:
 	}
 
 
+	static Ipv4Address TargetOf(uint32 amount) {
+		if ((amount & connectNobody) != 0U) {
+			return addressNobody;
+		}
+
+		if ((amount & connectOffSubnet) != 0U) {
+			return Ipv4Address(10, 0, 0, 5);
+		}
+
+		if ((amount & connectSecondNobody) != 0U) {
+			return Ipv4Address(192, 168, 1, 98);
+		}
+
+		if ((amount & connectThirdNobody) != 0U) {
+			return Ipv4Address(192, 168, 1, 97);
+		}
+
+		return addressTwo;
+	}
+
+
 	void Connect(uint32 amount) {
 		TcpIp::TcpSocketSettings settings;
 		settings.connectTimeoutMs = 30000U;
 		settings.keepAliveMs = (amount & connectKeepAlive) != 0U ? 2000U : 0U;
 		settings.noDelay = (amount & connectNoDelay) != 0U;
-		Endpoint to{ (amount & connectNobody) != 0U ? addressNobody : addressTwo, listenPort };
+		Endpoint to{ TargetOf(amount), listenPort };
 		Result<TcpIp::TcpSocket> opened = one.ConnectTcp(to, settings);
 		if (!opened.IsErr()) {
 			sockets[0] = opened.Value();
@@ -308,6 +359,10 @@ public:
 			case StepKind::linkUp:
 				Link(step.stack).SetUp(true);
 				break;
+			case StepKind::dropGateway:
+				// The same address with no gateway: the connections stay, and a peer off the subnet has no route.
+				static_cast<void>(Stack(step.stack).SetAddress(step.stack == 0U ? addressOne : addressTwo, subnetMask, Ipv4Address()));
+				break;
 		}
 	}
 
@@ -336,6 +391,8 @@ public:
 struct Mix {
 	uint32 dropEvery = 0U;
 	uint32 corruptEvery = 0U;
+	uint32 reorderEvery = 0U;
+	uint32 duplicateEvery = 0U;
 };
 
 
@@ -368,14 +425,30 @@ struct Outcome {
 // the script touches it at that time, when a frame waits on its link, or when its deadline has come, and the clock jumps to the next time that
 // something of that kind is due. A poll that finds a deadline of 0 after the pass is counted in zeroDeadlines. Polls at or after quietFromMs are
 // counted in pollsAfterQuiet.
+// The steps in the order of their times. A step that is appended after a later one is still applied at its own time: the run walks the steps
+// once, so an unsorted script would skip the steps that come after a later one.
+Script Sorted(const Script& unsorted) {
+	Script ordered = unsorted;
+	std::stable_sort(ordered.begin(), ordered.end(), [](const Step& first, const Step& second) {
+		return first.atMs < second.atMs;
+	});
+	return ordered;
+}
+
+
 template <auto build>
-Outcome Drive(const Script& script, const Mix& mix, bool everyMs, uint32 startMs, uint32 endMs, uint32 quietFromMs) {
+Outcome Drive(const Script& unsorted, const Mix& mix, bool everyMs, uint32 startMs, uint32 endMs, uint32 quietFromMs) {
+	const Script script = Sorted(unsorted);
 	deadlineNowMs = startMs;
 	std::unique_ptr<World<build>> world = std::make_unique<World<build>>();
 	world->linkOne.dropEvery = mix.dropEvery;
 	world->linkOne.corruptEvery = mix.corruptEvery;
+	world->linkOne.reorderEvery = mix.reorderEvery;
+	world->linkOne.duplicateEvery = mix.duplicateEvery;
 	world->linkTwo.dropEvery = mix.dropEvery;
 	world->linkTwo.corruptEvery = mix.corruptEvery;
+	world->linkTwo.reorderEvery = mix.reorderEvery;
+	world->linkTwo.duplicateEvery = mix.duplicateEvery;
 
 	Outcome outcome;
 	std::array<bool, 2> hasDue{ false, false };
@@ -641,6 +714,42 @@ std::vector<NamedScript> Scripts() {
 	// Output waits for a link that is down for 90 s, and the frames follow when it comes up.
 	scripts.push_back(NamedScript{ "link down 90 s with text waiting", LinkDownScript(), 91000U });
 
+	// The frames of a transfer come reordered and duplicated, with the mixes that hold frames back and deliver them twice.
+	Script reorder = OpenScript(0U);
+	AddTransfer(reorder, 300U, 3500U);
+	Add(reorder, 3500U, StepKind::close, 0U, 0U);
+	Add(reorder, 3600U, StepKind::close, 1U, 0U);
+	scripts.push_back(NamedScript{ "transfer, reordered and duplicated", reorder, 8000U });
+
+	// A connection that ends in TIME-WAIT while its four-tuple is kept, and a new connection to the same listener while that entry stands.
+	Script reconnect = OpenScript(0U);
+	AddTransfer(reconnect, 300U, 1500U);
+	Add(reconnect, 1500U, StepKind::close, 0U, 0U);
+	Add(reconnect, 1600U, StepKind::close, 1U, 0U);
+	Add(reconnect, 3000U, StepKind::connect, 0U, 0U);
+	for (uint32 at = 3050U; at <= 3250U; at += 20U) {
+		Add(reconnect, at, StepKind::accept, 1U, 0U);
+	}
+
+	Add(reconnect, 3300U, StepKind::write, 0U, 300U);
+	scripts.push_back(NamedScript{ "reconnect while a TIME-WAIT entry stands", reconnect, 8000U });
+
+	// The peer's answer to the SYN,ACK is lost on its way back: the listener keeps a half-open connection until its handshake time-out (10 s).
+	Script halfOpen = OpenScript(0U);
+	Add(halfOpen, 12U, StepKind::linkDown, 0U, 0U);
+	scripts.push_back(NamedScript{ "listener, half-open connection", halfOpen, 40000U });
+
+	// The gateway is removed while a SYN to a host off the subnet waits: no route is left, so no segment can go out until the connect time-out.
+	Script noRoute = OpenScript(connectOffSubnet);
+	Add(noRoute, 300U, StepKind::dropGateway, 0U, 0U);
+	scripts.push_back(NamedScript{ "gateway removed, SYN has no route", noRoute, 40000U });
+
+	// Three connects to hosts that do not answer: the third one finds the ARP table full, and its SYN waits for a free place.
+	Script full = OpenScript(connectNobody);
+	Add(full, 11U, StepKind::connect, 0U, connectSecondNobody);
+	Add(full, 12U, StepKind::connect, 0U, connectThirdNobody);
+	scripts.push_back(NamedScript{ "three connects, ARP table full", full, 20000U });
+
 	Script noDelay = OpenScript(connectNoDelay);
 	AddTransfer(noDelay, 300U, 2000U);
 	scripts.push_back(NamedScript{ "no Nagle", noDelay, 8000U });
@@ -660,12 +769,11 @@ std::vector<NamedScript> Scripts() {
 }
 
 
-// The fault mixes of the property: no fault, a lost frame in seven, one in three, and a corrupted frame in five. The mixes of FaultLink with
-// reordering and duplicates are not run here: this file's link has no delayed delivery, so a frame that a reordering link holds back would come out
-// at a later poll in the deadline run than in the every-millisecond run, and the frames could not be compared as they are. Those mixes stay with
-// TestInterfaceTcpFaults, which checks the bytes and not the times.
-std::array<Mix, 4> Mixes() {
-	return { Mix{ 0U, 0U }, Mix{ 7U, 0U }, Mix{ 3U, 0U }, Mix{ 0U, 5U } };
+// The fault mixes of the property: no fault, a lost frame in seven, one in three, a corrupted frame in five, a frame held back in four until the
+// next one is delivered, and a frame delivered twice in five. The link delivers at the send, so a held frame is released by the next send, which
+// both runs make at the same millisecond: the frames can be compared as they are.
+std::array<Mix, 6> Mixes() {
+	return { Mix{ 0U, 0U }, Mix{ 7U, 0U }, Mix{ 3U, 0U }, Mix{ 0U, 5U }, Mix{ 0U, 0U, 4U, 0U }, Mix{ 0U, 0U, 0U, 5U } };
 }
 
 
@@ -687,18 +795,26 @@ void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const
 }
 
 
+// The scripts that run from startMs on the clock. The long ones (over 20 s) run only when longRuns is set, and then with no fault mix but the first:
+// their every-millisecond reference costs a poll per millisecond.
+// The mixes that a run takes, by their index in Mixes(). Every builder takes a different set, so that the runs of all of them fit in the time of
+// a debug build.
 template <auto build>
-void CheckProperty(const char* builderName) {
+void CheckProperty(const char* builderName, uint32 startMs, bool longRuns, const std::vector<uint32>& mixIndexes) {
 	std::vector<NamedScript> scripts = Scripts();
-	std::array<Mix, 4> mixes = Mixes();
+	std::array<Mix, 6> mixes = Mixes();
 	for (const NamedScript& named : scripts) {
-		for (uint32 index = 0U; index < mixes.size(); index++) {
+		if (named.endMs > 20000U && !longRuns) {
+			continue;
+		}
+
+		for (uint32 index : mixIndexes) {
 			if (index != 0U && named.endMs > 20000U) {
 				continue;
 			}
 
-			Outcome every = Drive<build>(named.steps, mixes[index], true, 0U, named.endMs, named.endMs);
-			Outcome deadline = Drive<build>(named.steps, mixes[index], false, 0U, named.endMs, named.endMs);
+			Outcome every = Drive<build>(named.steps, mixes[index], true, startMs, named.endMs, named.endMs);
+			Outcome deadline = Drive<build>(named.steps, mixes[index], false, startMs, named.endMs, named.endMs);
 			CheckSame(builderName, named.name, index, every, deadline, named.endMs);
 		}
 	}
@@ -1028,6 +1144,77 @@ void CheckLinkDownSleeps() {
 }
 
 
+// The walk that follows the deadline alone. From a cut in the middle of each script the steps stop, and both stacks are polled only at their own
+// deadlines and when a frame waits, for 200 s. The walk stays within the bound of polls, no deadline is 0 after a pass, and no stack spins. A walk
+// may end in NoDeadline, or in a deadline that lies ahead, such as a keep-alive that runs on.
+template <auto build>
+void CheckWalk(const char* builderName) {
+	const uint32 walkMs = 200000U;
+	std::vector<NamedScript> scripts = Scripts();
+	for (const NamedScript& named : scripts) {
+		for (uint32 cut : { 1000U, 4000U, 9000U }) {
+			Script prefix;
+			for (const Step& step : named.steps) {
+				if (step.atMs <= cut) {
+					prefix.push_back(step);
+				}
+			}
+
+			Outcome walk = Drive<build>(prefix, Mix{}, false, 0U, cut + walkMs, cut);
+			std::printf("walk %-10s %-36s from %5u: polls %zu / %zu\n", builderName, named.name, static_cast<unsigned>(cut), walk.pollsOne, walk.pollsTwo);
+			std::fflush(stdout);
+			VHAL_CHECK(walk.zeroDeadlines == 0U);
+			VHAL_CHECK(walk.spins == 0U);
+			VHAL_CHECK(walk.pollsAfterQuiet <= 2U * (walkMs / 50U) + 200U);
+		}
+	}
+}
+
+
+// The peer's ARP entry expires while the connection is idle, 300 s after its last use: the next write sends an ARP request, and the frames of the
+// every-millisecond run and the deadline run are equal. The run takes 303 s of the clock, so only the plain builder runs it.
+template <auto build>
+void CheckArpExpiry(uint32 startMs) {
+	Script script = OpenScript(0U);
+	Add(script, 300U, StepKind::write, 0U, 100U);
+	Add(script, 320U, StepKind::read, 1U, 256U);
+	Add(script, 301500U, StepKind::write, 0U, 100U);
+	Add(script, 301520U, StepKind::read, 1U, 256U);
+	Outcome every = Drive<build>(script, Mix{}, true, startMs, 303000U, 303000U);
+	Outcome deadline = Drive<build>(script, Mix{}, false, startMs, 303000U, 303000U);
+	CheckSame("plain", "ARP entry expires while idle", 0U, every, deadline, 303000U);
+	bool asked = false;
+	for (const LogLink::Logged& frame : every.framesOne) {
+		bool arp = frame.bytes.size() >= 14U && frame.bytes[12] == 0x08U && frame.bytes[13] == 0x06U;
+		if (arp && frame.milliseconds - startMs >= 301000U) {
+			asked = true;
+		}
+	}
+
+	VHAL_CHECK(asked);
+}
+
+
+// The keep-alive gives up at the first probe's time plus the give-up time, 95 s here, which is not a multiple of the probe interval (10 s). With
+// the probes unanswered from 200 ms on, the give-up falls between two probes, and the deadline must wake the thread for it.
+template <auto build>
+void CheckKeepAliveGiveUpOffGrid() {
+	Script silent = OpenScript(connectKeepAlive);
+	Add(silent, 200U, StepKind::linkDown, 1U, 0U);
+	Outcome every = Drive<build>(silent, Mix{}, true, 0U, 100000U, 100000U);
+	Outcome deadline = Drive<build>(silent, Mix{}, false, 0U, 100000U, 100000U);
+	CheckSame("giveup95", "keep-alive, give-up off the probe grid", 0U, every, deadline, 100000U);
+	bool gaveUp = false;
+	for (const StateEvent& event : every.states) {
+		if (event.error == ResultStatus::connectionTimedOut) {
+			gaveUp = true;
+		}
+	}
+
+	VHAL_CHECK(gaveUp);
+}
+
+
 void CheckNoDeadlineWhenIdle() {
 	deadlineNowMs = 500U;
 	std::unique_ptr<World<&BuildPlain>> world = std::make_unique<World<&BuildPlain>>();
@@ -1040,11 +1227,20 @@ void CheckNoDeadlineWhenIdle() {
 
 
 int main() {
-	CheckProperty<&BuildPlain>("plain");
-	CheckProperty<&BuildOutOfOrder>("ooo");
-	CheckProperty<&BuildTimeWait>("tw");
-	CheckProperty<&BuildBoth>("both");
-	CheckProperty<&BuildBigRings>("big");
+	// The clock starts 4.096 s before its 32-bit wrap, so that the scripts cross it.
+	const uint32 nearWrap = 0xFFFFF000U;
+	const std::vector<uint32> allMixes{ 0U, 1U, 2U, 3U, 4U, 5U };
+	const std::vector<uint32> someMixes{ 0U, 2U, 4U, 5U };
+	CheckProperty<&BuildPlain>("plain", 0U, true, allMixes);
+	CheckProperty<&BuildOutOfOrder>("ooo", 0U, false, someMixes);
+	CheckProperty<&BuildTimeWait>("tw", 0U, false, someMixes);
+	CheckProperty<&BuildBoth>("both", 0U, false, someMixes);
+	CheckProperty<&BuildBigRings>("big", 0U, false, someMixes);
+	CheckProperty<&BuildPlain>("wrap", nearWrap, false, { 0U, 4U });
+	CheckArpExpiry<&BuildPlain>(nearWrap);
+	CheckKeepAliveGiveUpOffGrid<&BuildShortGiveUp>();
+	CheckWalk<&BuildPlain>("plain");
+	CheckWalk<&BuildBoth>("both");
 	CheckNoDeadlineWhenIdle();
 	CheckLinkDownSleeps();
 	CheckIdleCostsNothing();
