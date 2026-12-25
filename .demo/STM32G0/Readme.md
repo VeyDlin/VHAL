@@ -191,7 +191,7 @@ int main(void) {
 }
 ```
 
-`BSP::Init()` performs all initialization: system configuration, clock setup, SysTick, VHAL initialization, peripheral binding, and GPIO configuration.
+`Bsp::Init()` performs all initialization: system configuration, clock setup, SysTick, VHAL initialization, peripheral binding, and GPIO configuration.
 
 ### System Initialization (BSP.cpp)
 
@@ -206,11 +206,11 @@ NVIC_SetPriority(PendSV_IRQn, 3);
 NVIC_SetPriority(SysTick_IRQn, 3);
 ```
 
-If this code exists — copy it into `Bsp/Bsp.cpp` → `BSP::InitSystem()`. If there is no such code — skip this step.
+If this code exists — copy it into `Bsp/Bsp.cpp` → `Bsp::InitSystem()`. If there is no such code — skip this step.
 
-**InitClock** — find the function `void SystemClock_Config(void)` in the same file. Copy **all its contents** into `Bsp/Bsp.cpp` → `BSP::InitClock()`.
+**InitClock** — find the function `void SystemClock_Config(void)` in the same file. Copy **all its contents** into `Bsp/Bsp.cpp` → `Bsp::InitClock()`.
 
-> CubeMX uses `LL_Init1msTick` to configure the SysTick interrupt frequency, but we already use `BSP::InitSystemTick`, so the `LL_Init1msTick` line can be commented out or placed in `BSP::InitSystemTick` — at your discretion.
+> CubeMX uses `LL_Init1msTick` to configure the SysTick interrupt frequency, but we already use `Bsp::InitSystemTick`, so the `LL_Init1msTick` line can be commented out or placed in `Bsp::InitSystemTick` — at your discretion.
 
 ### Interrupt Handlers
 
@@ -516,7 +516,7 @@ In this case, `USART1` is used; yours may differ.
    ```
    In this case, it is `PA9` and `PA10`, both using Alternate Mode 1 (`LL_GPIO_AF_1`).
 
-**Step 3: Add to BSP** — open `Bsp/Bsp.cpp` and in the `BSP::InitAdapterPeripheryEvents()` function, add `beforePeripheryInitialization` for your peripheral:
+**Step 3: Add to BSP** — open `Bsp/Bsp.cpp` and in the `Bsp::InitAdapterPeripheryEvents()` function, add `beforePeripheryInitialization` for your peripheral:
 
 ```cpp
 consoleSerial.beforePeripheryInitialization = []() {
@@ -532,7 +532,7 @@ consoleSerial.beforePeripheryInitialization = []() {
     NVIC_SetPriority(USART1_IRQn, NVIC_EncodePriority(NVIC_GetPriorityGrouping(), 0, 0));
     NVIC_EnableIRQ(USART1_IRQn);
 
-    return Status::ok;
+    return ResultStatus::ok;
 };
 ```
 
@@ -555,7 +555,7 @@ void USART1_IRQHandler(void) {
 For any other peripheral (I2C, SPI, ADC, Timer), the process is identical:
 1. Declare the adapter in `BSP.h` / `BSP.cpp`
 2. Find the `MX_xxx_Init()` function in the donor and extract EnableClock, GPIO Alternate, NVIC
-3. Add `beforePeripheryInitialization` in `BSP::InitAdapterPeripheryEvents()`
+3. Add `beforePeripheryInitialization` in `Bsp::InitAdapterPeripheryEvents()`
 4. Add the interrupt handler in `Bsp/Irq/DeviceIrq`
 
 
@@ -592,8 +592,8 @@ All repositories: [STMicroelectronics on GitHub](https://github.com/orgs/STMicro
 - [ ] `VHAL_RUNTIME` enabled in `VHALConfig.h`
 - [ ] Linker script copied from donor and verified (correct chip, memory sizes)
 - [ ] `FreeRTOSConfig.h` copied from donor (if FreeRTOS)
-- [ ] Clocks transferred from donor `SystemClock_Config()` to `BSP::InitClock()`
-- [ ] System init transferred to `BSP::InitSystem()` (if present in donor)
+- [ ] Clocks transferred from donor `SystemClock_Config()` to `Bsp::InitClock()`
+- [ ] System init transferred to `Bsp::InitSystem()` (if present in donor)
 - [ ] Defines transferred from donor (`STM32XXXxx`, `USE_FULL_LL_DRIVER`, `HSE_VALUE`, ...)
 - [ ] `CMakeLists.txt` filled in (CPU flags, series, .ld name, startup name, defines)
 - [ ] `SysTick_Handler` contains `System::TickHandler()` and `OS::Rtos::HandleSysTickInterrupt()`

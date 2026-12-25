@@ -129,6 +129,32 @@ void ExchangeKeepAliveHeaderHttp10() {
 }
 
 
+// Respond() without a body. A 204 carries no Content-Length and no Transfer-Encoding, and a body for it is refused (RFC 9110 section 8.6, RFC 9112
+// section 6.1). Another status says Content-Length: 0, so that the client does not wait.
+void ExchangeRespondWithoutBody() {
+	FakeSocket socket;
+	HttpRequestHead head = MakeHead(HttpRequestMethod::Get, HttpVersion::Http11, "/items/42", true);
+	HttpExchange exchange = MakeExchange(head, "/items/42", socket, false);
+	VHAL_CHECK(exchange.Respond(204U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.ResponseComplete());
+	VHAL_CHECK(socket.written == "HTTP/1.1 204 No Content\r\n\r\n");
+
+	FakeSocket socketCreated;
+	HttpExchange exchangeCreated = MakeExchange(head, "/items/42", socketCreated, false);
+	VHAL_CHECK(exchangeCreated.Respond(201U) == ResultStatus::ok);
+	VHAL_CHECK(socketCreated.written == "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+
+	FakeSocket socketBody;
+	HttpExchange exchangeBody = MakeExchange(head, "/items/42", socketBody, false);
+	VHAL_CHECK(exchangeBody.Begin(204U) == ResultStatus::ok);
+	VHAL_CHECK(exchangeBody.StartBody(1U) == ResultStatus::invalidParameter);
+	VHAL_CHECK(exchangeBody.StartChunked() == ResultStatus::invalidParameter);
+	VHAL_CHECK(exchangeBody.StartBody(0U) == ResultStatus::ok);
+	VHAL_CHECK(exchangeBody.FinishBody() == ResultStatus::ok);
+	VHAL_CHECK(socketBody.written == "HTTP/1.1 204 No Content\r\n\r\n");
+}
+
+
 void ExchangeCloseHeaderWhenNotKeepAlive() {
 	FakeSocket socket11;
 	HttpRequestHead head11 = MakeHead(HttpRequestMethod::Get, HttpVersion::Http11, "/items/42", false);
@@ -214,7 +240,7 @@ void ExchangeRespondSpanAndText() {
 	FakeSocket socketText;
 	HttpExchange exchangeText = MakeExchange(head, "/items/42", socketText, false);
 	VHAL_CHECK(exchangeText.Respond(204U, "") == ResultStatus::ok);
-	VHAL_CHECK(socketText.written == "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
+	VHAL_CHECK(socketText.written == "HTTP/1.1 204 No Content\r\n\r\n");
 }
 
 
@@ -1085,6 +1111,7 @@ int main() {
 	} cases[] = {
 		{ "http-exchange-keep-alive-bytes-11", ExchangeKeepAliveBytes11 },
 		{ "http-exchange-keep-alive-header-10", ExchangeKeepAliveHeaderHttp10 },
+		{ "http-exchange-respond-without-body", ExchangeRespondWithoutBody },
 		{ "http-exchange-close-header", ExchangeCloseHeaderWhenNotKeepAlive },
 		{ "http-exchange-chunked-bytes", ExchangeChunkedBytes },
 		{ "http-exchange-chunked-connection-header", ExchangeChunkedConnectionHeader },

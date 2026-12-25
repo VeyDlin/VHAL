@@ -81,7 +81,7 @@ The steps below build a device with one vendor bulk function. Each step names th
 
 ### 1. Clock and interrupt in the BSP
 
-The STM32G4 BSP must give the USB peripheral a 48 MHz clock, enable its bus clock and set the interrupt. The adapter does not do this itself. It checks that the USB clock is on, and returns `notReady` if it is not. This is `BSP::InitUsbClock()` from `.demo/STM32G4/Bsp/Bsp.cpp`:
+The STM32G4 BSP must give the USB peripheral a 48 MHz clock, enable its bus clock and set the interrupt. The adapter does not do this itself. It checks that the USB clock is on, and returns `notReady` if it is not. This is `Bsp::InitUsbClock()` from `.demo/STM32G4/Bsp/Bsp.cpp`:
 
 ```cpp
 void Bsp::InitUsbClock() {
@@ -111,7 +111,7 @@ void Bsp::InitUsbClock() {
 }
 ```
 
-Call `InitUsbClock()` from `BSP::Init()` after the clock is set up, and before `device.Start()`. The PA11 (USB D-) and PA12 (USB D+) pins also need the USB alternate function, with no pull. The bench firmware sets both to alternate function 10:
+Call `InitUsbClock()` from `Bsp::Init()` after the clock is set up, and before `device.Start()`. The PA11 (USB D-) and PA12 (USB D+) pins also need the USB alternate function, with no pull. The bench firmware sets both to alternate function 10:
 
 ```cpp
 AGpio::AlternateInit({ GPIOA, 11, 10, AGpio::Pull::None, AGpio::Speed::VeryHigh }); // USB D-

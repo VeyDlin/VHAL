@@ -156,7 +156,7 @@ public:
 
 	// Sets the server that the queries go to, and the optional second one. A resolution that runs keeps the servers that it was started with,
 	// except that a change takes effect at its next transmission.
-	void SetServers(Ipv4Address primary, std::optional<Ipv4Address> secondary) {
+	void SetServers(Ipv4Address primary, std::optional<Ipv4Address> secondary = std::nullopt) {
 		primaryServer = primary;
 		secondaryServer = secondary;
 	}
@@ -196,7 +196,7 @@ public:
 		}
 
 		Ipv4Address literal;
-		if (AddressCodec::ParseIpv4Literal(hostname, literal)) {
+		if (Ipv4Address::TryParse(hostname, literal)) {
 			SetFinished(ResultStatus::ok, literal);
 			return ResultStatus::ok;
 		}

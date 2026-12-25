@@ -137,6 +137,26 @@ Result<int, ParseError> ParseInt(const char* str) {
 }
 ```
 
+## Running Steps
+
+`RunSteps` runs steps in order and returns the first status that is not `ok`. The steps after a failing one do not run. It replaces a chain of `if (status != ResultStatus::ok) { return status; }` in a function that is only a sequence of calls. Its machine code is the same as that chain.
+
+```cpp
+#include <Utilities/Result/Result.h>
+
+ResultStatus Driver::Init() {
+    return RunSteps(*this, &Driver::Reset, &Driver::Configure, &Driver::Start);
+}
+
+ResultStatus Board::Init() {
+    return RunSteps(
+        []() -> ResultStatus { return ReadId(); },
+        []() -> ResultStatus { return Configure(); });
+}
+```
+
+With a context, a step is a member function pointer, a free function or a lambda that takes the context. Without a context, a step is a callable with no arguments. Every step must return `ResultStatus`: a step that returns anything else does not compile. A sequence with a context has at least one step.
+
 ## ResultStatus
 
 `ResultStatus` is the default error type for `Result<T>`. Covers common embedded scenarios:

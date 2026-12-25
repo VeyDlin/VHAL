@@ -43,7 +43,7 @@ void Bsp::InitUsbClock() {
 
 Notes:
 
-- The vector function forwards to the adapter: `USB_LP_CAN1_RX0_IRQHandler` calls `BSP::usbAdapter.IrqHandler()`. The same vector serves bxCAN's RX0, so the CAN handler must dispatch to the CAN adapter when its flags are set, and to the USB adapter when the USB flags are set. The adapter does not check the CAN flags.
+- The vector function forwards to the adapter: `USB_LP_CAN1_RX0_IRQHandler` calls `Bsp::usbAdapter.IrqHandler()`. The same vector serves bxCAN's RX0, so the CAN handler must dispatch to the CAN adapter when its flags are set, and to the USB adapter when the USB flags are set. The adapter does not check the CAN flags.
 - `Initialization()` checks `RCC->APB1ENR` for the USB clock. Without it, `SetParameters()` returns `notReady`.
 - The wakeup from suspend (`USBWakeUp`, vector 42) is not used for the low-power wait. ES096 2.2.8 (ES0340 2.3.8) states the PVD and USB wakeup signals are not usable as wakeup events in the low-power modes, so a sleeping application waits in `WFI` and wakes on the interrupts the USB raises. Do not wait on the wakeup event.
 
