@@ -180,11 +180,14 @@ The measured runs are in the board check's wiki page (`.wiki/Common/Protocols/Vu
 
 A fourth target, `UsbNetworkF411`, makes the board a network adapter for the PC. The device is one CDC-NCM function (Windows 10 2004 and
 later, Linux `cdc_ncm` and macOS bind to it, with no driver). Its TCP/IP stack is the library's, and it runs in a FreeRTOS thread with the
-HTTP server and the three stream services in threads of their own. Nothing here has run on a board yet: the build, the sizes and the stack
-estimates below are measured or derived from the build, and the checks in the last part of this section are still to do.
+HTTP server and the three stream services in threads of their own. The code of the demo is shared with the nRF52840 network target: it is
+in `.demo/Shared/UsbNetwork/` (the contract a board gives is in its `BoardContract.h`), and this folder gives the F411's part. Nothing here has run on a board yet: the build,
+the sizes and the stack estimates below are measured or derived from the build, and the checks in the last part of this section are still
+to do.
 
 The demo is named by its chip. The product ID is `1209:000C` (a test value for this demo only), and the product string is "NCM TCP/IP
-Demo". The MAC addresses come from the unique ID, locally administered: the host's (the adapter the PC shows) and the device's.
+Demo". The MAC addresses come from the unique ID, locally administered: the host's (the adapter the PC shows) and the device's. `/` and
+`/status` name the chip, `STM32F411`, from the board's constant.
 
 **Addresses.** The device is `192.168.7.1/24`. Its DHCP server leases `192.168.7.100` to `192.168.7.103` to the PC. The lease has **no router
 and no DNS server**: the PC keeps its own default route and its own DNS, and the device is a second network on the PC, not a gateway for it.
@@ -219,33 +222,17 @@ ncat 192.168.7.1 9 < some-file.bin                                             #
 Rates in Mbit/s are the bytes per second times 8 and divided by 1,000,000, the way an internet speed is given. A full-speed USB bus carries
 12 Mbit/s in all, shared by both directions and by the protocol overhead, so the figures are below 12 whatever the stack does.
 
-**Sizes** (`arm-none-eabi-gcc` 15.2, `-Os` in Release, the `UsbNetworkF411.elf` of this build):
+**Sizes** (`arm-none-eabi-gcc` 15.2, the Release preset MinSizeRel, the `UsbNetworkF411.elf` of the build after the move to the shared
+folder; `arm-none-eabi-size -A`):
 
 | Build | text | data | bss | Used RAM of 128 KB | Used flash of 512 KB |
 |-------|-----:|-----:|----:|-------------------:|---------------------:|
-| Release (MinSizeRel) | 74,180 B | 44 B | 64,424 B | 64,468 B (49.2 %) | 74,224 B (14.2 %) |
-| Debug | 257,948 B | 136 B | 64,768 B | 64,904 B | 258,084 B |
+| Release (MinSizeRel) | 69,740 B | 24 B | 63,420 B | 63,444 B (48.4 %) | 69,764 B (13.3 %) |
 
-The text and the bss are the link's, from the map file of the target and the symbol table. The sizes are those of the build with the ADC
-random source and the runner's stack count. The breakdown below is from the build before them, which has 144 B less bss and 3,880 B less
-text in Release, so its shares are approximate.
-
-Shares of the Release build's RAM (64,324 B, before the change) and of its text:
-
-| Part | RAM (bss) | Text | Share of RAM |
-|------|----------:|-----:|-------------:|
-| Stack: the `Interface` with its TCP tables (5 connections of 2048 + 2048 bytes), the UDP socket, the frame buffers | 27,132 B | 23,124 B | 42.2 % |
-| NCM function (2048-byte NTBs each way, 4 frames in each queue) | 17,136 B | 5,012 B | 26.6 % |
-| Thread stacks, all (runner 2048, HTTP 2048, three services 3 × 1536 bytes; without the kernel's idle and timer stacks; included in the rows of the runner, the HTTP server and the services, so the shares above do not add up to 100 %) | 8,704 B | | 13.5 % |
-| HTTP server, incl. its thread's stack | 4,552 B | 7,220 B | 7.1 % |
-| Stream services, three, incl. their stacks | 6,936 B | (in the demo's 12,569 B) | 10.8 % |
-| Runner, incl. its 2048-byte stack | 2,384 B | 5,450 B | 3.7 % |
-| DHCP server | 1,472 B | (in the stack) | 2.3 % |
-| Kernel: the lists, the idle and timer task memory | 1,665 B | 8,376 B | 2.6 % |
-
-The demo's own text is 12,569 B: the services, the status page, the random source and the start. The USB port and the Bsp take 7,297 B of
-text. Each target writes its own map file, named after the target (`UsbNetworkF411.map` in `build/Release/` for this target), as
-`vhal.cmake` sets it per target.
+Before the move (the same target, the build before the shared folder): text 69,676 B, data 24 B, bss 63,420 B. The 64 B of text are the
+index page, which is now sent in parts with the chip name. The other targets of this folder are unchanged to the byte. The FreeRTOS heap is
+none (`HEAP none`), so the bss holds all the kernel's memory. The per-part breakdown of the RAM is not kept here: the map file of the
+target, `build/Release/UsbNetworkF411.map`, gives it for the build at hand.
 
 **Random source.** The seed is read from the ADC: the temperature sensor (channel 18 on the F411) and VREFINT (channel 17), on ADC1 at
 12 MHz, with the 480-cycle sample time. Each read gives both channels, so 16 reads give 32 samples, and each sample's low four bits go
@@ -278,11 +265,16 @@ cmake --build build/Release --target UsbNetworkF411 -j 2
 and the PC's default route (unchanged); `ping`; `/` and `/status`; echo and discard; both rates in Mbit/s next to the 12 Mbit/s bus; the
 stacks after the load (`/status`); an hour of traffic; a replug; the PC's sleep and wake; the random source's first connection.
 
-**Files.** In `Application/DemoUsbNetwork/`: `Config/` the target's `VHALConfig.h` and `FreeRTOSConfig.h` (static allocation, no heap, the
-priorities that the USB interrupt needs, the assert that keeps its file and line); `Descriptors/NetworkDescriptors.h` the device and
-configuration descriptors with their checks; `Network/NetworkStack.h` the stack's types and the builder; `Network/StreamService.h/.cpp` the
-three stream services; `Network/WebService.h/.cpp` the HTTP routes and the web thread; `Network/Entropy.h/.cpp` the random source;
-`DemoUsbNetwork.h/.cpp` the static objects, the identity and `Run()`, which starts the runner before the USB device and then the scheduler.
+**Files.** In `.demo/Shared/UsbNetwork/` (the code of both boards): `DemoUsbNetwork.h/.cpp` the static objects, the identity and `Run()`,
+which starts the runner before the USB device and then the board's scheduler; `BoardContract.h` the concept that a board is checked
+against; `Descriptors/NetworkDescriptors.h` the device and configuration descriptors; `Network/NetworkStack.h` the stack's types and the
+builder; `Network/StreamService.h/.cpp` the three stream services; `Network/WebService.h/.cpp` the HTTP routes and the web thread.
+
+In `Application/DemoUsbNetwork/` (the F411's part): `Board.h/.cpp` the board's class, which gives what the shared code asks for: the USB
+device, the unique ID, the random word, the clock, the constants and the start of FreeRTOS; `Config/` the target's `VHALConfig.h` and
+`FreeRTOSConfig.h` (static allocation, no heap, the priorities that the USB interrupt needs, the assert that keeps its file and line);
+`Kernel/KernelHooks.cpp` the assert and the stack overflow hook, and the static memory of the idle and timer tasks; `Network/Entropy.h/.cpp`
+the random source from the ADC.
 
 ## Build
 

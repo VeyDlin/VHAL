@@ -57,3 +57,85 @@ The test erases and programs only the top 64 KB of the flash (`0xFF0000` to `0xF
 - The 4Bh (unique ID) command is not in the repository's flash documentation. Its answer is printed as read, and it must be checked against the part's datasheet.
 - SR3 (15h) is not read: the repository does not list it.
 - The SPIM3 errata are not handled (see the SPI adapter page).
+
+## USB network build (TCP/IP over CDC-NCM, FreeRTOS)
+
+The target `NRF52840UsbNetwork` makes the board a network adapter for the PC, with the same device, services and addresses as the STM32F411
+demo: one CDC-NCM function, `192.168.7.1/24` with a DHCP lease from `192.168.7.100` and no router and no DNS server in it, HTTP on port 80
+(`/`, `/status`, `/bytes?count=N`), echo on 7, discard on 9 and characters on 19. The commands for the PC are in the F411 demo's Readme. The
+product ID is `1209:000D` (a test value for this demo only). The code is in `.demo/Shared/UsbNetwork/`; this folder gives the board's part.
+Nothing here has run on a board yet.
+
+**Pins.** The image drives no pin but the USB connector's. It has no flash and no rail: `VHAL_USB_NETWORK` leaves out the flash and rail
+objects of the BSP, so P0.02, P1.11, P1.13, P1.15, P0.13, P0.18, P0.09 and P0.10 are not touched, and the SPI driver is not in the image.
+
+**UICR.** Unchanged. `ENABLE_APPROTECT`, `CONFIG_GPIO_AS_PINRESET` and `CONFIG_NFCT_PINS_AS_GPIOS` are not defined by any target. The
+`.hex` of the build has its lowest record at `0x26000`, its end at `0x38008`, and no record at or above `0x10000000`.
+
+**Interrupts and the kernel.** The nRF52840 has three priority bits (`__NVIC_PRIO_BITS` 3 in the MDK), so level n is the byte `n << 5`:
+
+| Vector | Level | Why |
+|--------|------:|-----|
+| USBD (`USBD_IRQHandler`) | 6 | Its handler signals the runner's thread through `xTaskNotifyFromISR`, so it must not be more urgent than the syscall level 5 |
+| POWER_CLOCK (`CLOCK_POWER_IRQHandler`, the MDK's name of the vector) | 6 | The USB supply events (USBDETECTED, USBPWRRDY, USBREMOVED). Same level as USBD, so neither preempts the other and the POWER handler may call the FromISR functions too |
+| Syscall maximum (`configMAX_SYSCALL_INTERRUPT_PRIORITY`) | 5 | The port asserts it is not zero; the USB level is below it in urgency |
+| Kernel (SysTick and PendSV) | 7 | The port sets both to the lowest level at the scheduler's start, with an OR into the priority register |
+
+Without FreeRTOS the USB level is 2 and POWER_CLOCK 3, as the USB bench and the ring store download have them. The BSP sets the levels in
+`InitUsb()`, which `Application::Init()` calls before `DemoUsbNetwork::Run()`. The ring store download calls it in its own `Run()`.
+
+The tick: `SysTick_Handler` (`Periphery/Adapter/Port/Nordic/System.cpp`) calls the VHAL tick and, with FreeRTOS, `OS::Rtos::HandleSysTickInterrupt()`.
+The first stack pointer is read from the vector table at `VTOR`, which `System::InitPlatform()` sets to `0x26000` before the scheduler starts. The
+SVC and PendSV entries of the table are the kernel's handlers through `vPortSVCHandler` and `xPortPendSVHandler`, mapped in
+`Config/FreeRTOSConfig.h` to the MDK's `SVC_Handler` and `PendSV_Handler`. `configPRIO_BITS` is 3, the lowest level 7.
+
+**Random source.** The RNG of the chip (`RngAdapterNRF52`, with the bias correction on). It starts at the first word, which is the first
+TCP connection's. A word that does not come within the adapter's 10 ms timeout stops the board with the text "RNG gave no word" through
+`System::Abort`, rather than giving a weak or repeated number. `/status` gives `entropySamples: null`, since there is no seed to count.
+
+**Unique ID.** Twelve bytes: the FICR's `DEVICEID[0]`, `DEVICEID[1]` and `DEVICEADDR[0]`, least significant byte first. The MACs and the
+serial number come from them as on the F411. The product sheet is not in the repository, so the uniqueness of `DEVICEADDR` is not checked
+here.
+
+**Sizes** (`arm-none-eabi-gcc` 15.2, MinSizeRel, the `NRF52840UsbNetwork.elf` of the build; `arm-none-eabi-size -A`):
+
+| Part | Size | Share |
+|------|-----:|------:|
+| text | 67,620 B | 8.3 % of the 815,104 B of application flash (`0x26000` to `0xED000`) |
+| data | 1,240 B | |
+| bss | 101,720 B | |
+| data and bss together | 102,960 B | 39.3 % of 256 KB |
+| main stack (MDK `__STACK_SIZE`) | 8,192 B | 3.1 % of RAM |
+
+The other nRF targets are unchanged to the byte by this change. The per-part breakdown is in the map file, `build/MinSizeRel/NRF52840UsbNetwork.map`.
+
+**Buffers and rates.** The TCP rings are 4096 bytes each way for five connections (40 KB). The NCM queues take an NTB of 4096 bytes each way,
+which is 64 full-speed packets, so one transfer carries about two full frames and the per-transfer cost is paid half as often as with 2048;
+eight frames each way let the next NTB wait while one is in flight. The IN side uses the PPI chain on channel 0, as the ring store
+download does. These are the design's choices; the rates are not measured yet, and the board check measures them.
+
+**Status line.** Once a second, over RTT (channel 0, 1 KB up): one line `status ms ... rx ... tx ... dropRx ... dropTx ... stackFrames ...
+stackMalformed ... stack tcpip <bytes> web <bytes> echo <bytes> discard <bytes> characters <bytes> status <bytes>`. The stack figures are the
+unused stack of each thread in bytes, `-` where the port gives none. The status thread runs at `belowNormal`, and it is not in its own list.
+
+**Stacks.** The thread depths are the F411's, in words: 512 for the runner and the web thread, 384 for each stream service, 256 for the
+status thread. None is measured yet; the board check reads them with `/status` and the status line.
+
+**Build.** From this folder:
+
+```sh
+cmake --preset MinSizeRel -B build/MinSizeRel
+cmake --build build/MinSizeRel --target NRF52840UsbNetwork -j 2
+```
+
+The outputs are `NRF52840UsbNetwork.elf`, `.hex` and `.bin` in `build/MinSizeRel/`.
+
+**Files.** In `Application/DemoUsbNetwork/`: `Board.h/.cpp` the board's class (the USB device, the unique ID, the RNG, the clock, the
+constants, the start of FreeRTOS); `Config/` the target's `VHALConfig.h` and `FreeRTOSConfig.h`; `Kernel/KernelHooks.cpp` the assert, the
+stack overflow hook and the idle and timer memory; `Status/StatusThread.h/.cpp` the status line. In `Bsp/`, `VHAL_USB_NETWORK` keeps the
+flash and the rail out, and `VHAL_RTOS_FREERTOS` gives the USB levels above.
+
+**Not run on a board.** Everything in this section. Still to check on the board: the enumeration and the NCM link; the lease and the PC's
+default route (unchanged); `ping`; `/` and `/status`; echo and discard; both rates in Mbit/s next to the 12 Mbit/s bus; the stacks after the
+load; an hour of traffic; a replug (the POWER_CLOCK path, which the image needs for USBREMOVED); the PC's sleep and wake; the RNG's first
+connection.
