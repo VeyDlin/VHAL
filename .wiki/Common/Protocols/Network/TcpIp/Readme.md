@@ -330,8 +330,8 @@ With `Tcp(1)`, the interface holds one connection with its two rings of 2048 byt
 
 | Target | Interface with `Tcp(1)` | `Tcp(1)` with `Statistics()` |
 |--------|-------------------------|------------------------------|
-| Cortex-M4 (`.test/size/Size.cmake`) | RAM 9200 bytes, text 14696 bytes | RAM 9304 bytes, text 15240 bytes |
-| Cortex-M0+ (`.test/size/Size.cmake`) | RAM 9200 bytes, text 16480 bytes | RAM 9304 bytes, text 17092 bytes |
+| Cortex-M4 (`.test/size/Size.cmake`) | RAM 9200 bytes, text 14652 bytes | RAM 9304 bytes, text 15196 bytes |
+| Cortex-M0+ (`.test/size/Size.cmake`) | RAM 9200 bytes, text 16432 bytes | RAM 9304 bytes, text 17044 bytes |
 
 ## UDP Sockets
 
