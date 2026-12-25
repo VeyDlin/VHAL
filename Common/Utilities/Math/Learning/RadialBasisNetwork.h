@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/IQMath/IQ.h>
@@ -263,7 +264,8 @@ public:
 
 
 // The network that the builder Make configures. Its weights are the state; the output is the value computed by the last Update.
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class RadialBasisNetwork {
 public:
 	using Config = decltype(Make());

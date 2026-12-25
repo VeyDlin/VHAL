@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Control/SlidingMode/SuperTwistingBuilder.h>
 #include <Utilities/Math/ConstexprMath.h>
@@ -44,7 +45,8 @@ constexpr Type SignGainBoundary(Type k1, Type bound) {
 }
 
 
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class SuperTwisting {
 public:
 	using Config = decltype(Make());

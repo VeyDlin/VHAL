@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Control/Smith/SmithBuilder.h>
 #include <Utilities/Math/Filter/Arithmetic.h>
@@ -27,7 +28,8 @@
 namespace Control {
 
 
-template<typename PidController, auto (*Make)()>
+template<typename PidController, auto Make>
+requires BuilderFunction<Make>
 class SmithPredictor {
 public:
 	using Config = decltype(Make());

@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/Math/Foc/LoopBuilder.h>
 #include <Utilities/Math/Foc/LoopState.h>
 #include <Utilities/Math/Foc/Foc.h>
@@ -17,7 +18,8 @@
 namespace Foc {
 
 
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class Loop : public RuntimeBases<Loop<Make>, decltype(Make())>, protected DataBases<decltype(Make())> {
 	friend struct LoopAccess;
 

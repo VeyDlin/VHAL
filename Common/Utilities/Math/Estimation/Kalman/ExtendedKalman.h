@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/Matrix/Cholesky.h>
 #include <Utilities/Math/Matrix/Matrix.h>
@@ -223,7 +224,8 @@ struct ExtendedKalmanBuilder {
 
 
 // An extended Kalman filter whose configuration is the builder returned by Make. Predict and Update are the two steps of one tick.
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class ExtendedKalman {
 	using Config = decltype(Make());
 	using Type = typename Config::Type;

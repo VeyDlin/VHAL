@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/BuilderFunction.h>
 #include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
@@ -114,7 +115,8 @@ struct Stage {
 
 // A disturbance observer whose configuration is the builder returned by Make: Dob<+[] { return DobBuilder<float>().Nominal(10.0f,
 // 100.0f).QFilter(0.001f).FixedRate(10000); }>. Update takes the output and the input applied at this tick, and returns the estimate.
-template<auto (*Make)()>
+template<auto Make>
+requires BuilderFunction<Make>
 class Dob {
 	using Config = decltype(Make());
 	using Type = typename Config::Type;
