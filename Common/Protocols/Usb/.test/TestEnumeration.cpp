@@ -155,10 +155,24 @@ void TestDeviceQualifierStalls() {
 }
 
 
+// Start() without arguments gives the adapter the default parameters, the same as Start(UsbDeviceAdapter::Parameters()).
+void StartWithoutParametersUsesTheDefaults() {
+	DeviceFixture fixture;
+	SIM_EXPECT_EQ(fixture.device.Start(), ResultStatus::ok);
+	const UsbDeviceAdapter::Parameters defaults;
+	const UsbDeviceAdapter::Parameters& applied = fixture.sim.GetParameters();
+	SIM_EXPECT(applied.endpointCount == defaults.endpointCount);
+	SIM_EXPECT(applied.startOfFrameEvents == defaults.startOfFrameEvents);
+	SIM_EXPECT(applied.highSpeed == defaults.highSpeed);
+	SIM_EXPECT(applied.endpointCount == 4);
+}
+
+
 int main() {
 	TestWindowsOrder();
 	TestLinuxOrder();
 	TestMacOrder();
 	TestDeviceQualifierStalls();
+	StartWithoutParametersUsesTheDefaults();
 	return SimTest::Finish("TestEnumeration");
 }
