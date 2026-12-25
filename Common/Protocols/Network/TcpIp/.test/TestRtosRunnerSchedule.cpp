@@ -455,7 +455,94 @@ void RetransmissionArmedByAPassIsOnTime() {
 }
 
 
+// A link that holds one frame at a time and never signals it. The work function of the runner brings the next frame, as a USB device does that
+// takes the frames of one block one after another.
+class QuietLink : public EthernetLink {
+private:
+	std::array<uint8, EthernetLink::MinFrameSize> frame{};
+	std::size_t length = 0U;
+
+
+public:
+	void BringFrame() {
+		length = frame.size();
+	}
+
+
+	MacAddress GetMacAddress() const override {
+		return macClient;
+	}
+
+
+	uint16 GetMtu() const override {
+		return EthernetLink::DefaultMtu;
+	}
+
+
+	bool IsLinkUp() const override {
+		return true;
+	}
+
+
+	ResultStatus SetLinkStateHandler(LinkStateDelegate handler) override {
+		static_cast<void>(handler);
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus SetServiceHandler(ServiceDelegate handler) override {
+		static_cast<void>(handler);
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus SendFrame(std::span<const uint8> sent) override {
+		static_cast<void>(sent);
+		return ResultStatus::ok;
+	}
+
+
+	std::span<const uint8> PeekFrame() override {
+		return std::span<const uint8>(frame.data(), length);
+	}
+
+
+	ResultStatus ReleaseFrame(std::span<const uint8> released) override {
+		static_cast<void>(released);
+		length = 0U;
+		return ResultStatus::ok;
+	}
+};
+
+
+// Forty frames come one after another, and nothing signals the thread. A pass takes four rounds, so frames wait at the end of nine passes: the
+// thread must go on at once. A thread that slept there would sleep for its longest sleep of 30000 ms.
+void WaitingFramesNeedNoSignal() {
+	constexpr uint32 frameCount = 40U;
+	QuietLink *link = new QuietLink();
+	ClientStack *stack = new ClientStack(*link);
+	ClientRunner *runner = new ClientRunner(*stack);
+	std::atomic<uint32> *brought = new std::atomic<uint32>(0U);
+	runner->SetWork(Callback::Function<void()>([link, brought]() {
+		if (brought->load() < frameCount) {
+			link->BringFrame();
+			brought->fetch_add(1U);
+		}
+	}));
+
+	RtosRunnerSettings settings;
+	settings.maximumSleepMs = 30000U;
+	VHAL_CHECK_EQ(runner->Start(settings), ResultStatus::ok);
+	for (uint32 waitedMs = 0U; waitedMs < 5000U && brought->load() < frameCount; waitedMs += 10U) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+
+	VHAL_CHECK_EQ(brought->load(), frameCount);
+}
+
+
 int main() {
+	WaitingFramesNeedNoSignal();
 	IdleRunnerMakesFewPasses();
 	FloodMakesPassesThenTheThreadSleeps();
 	LinkDownHoldsThePassesAndLinkUpWakesThem();
