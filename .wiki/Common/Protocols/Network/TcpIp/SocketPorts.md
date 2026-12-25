@@ -25,7 +25,7 @@ The interface and its ports run in one task. The application calls `Poll()` in i
 #define VHAL_RTOS_FREERTOS
 ```
 
-**Settings.** `Start()` takes an `RtosRunnerSettings`: `pollIntervalMs` (2) is the longest wait of a pass for the turn of a caller that waits for the lock, the sleep of a link without a service handler, and the sleep of a waiter that finds no free bit. A pass that finds a frame waiting goes on at once, unless a caller waits for the lock. `maximumSleepMs` (100) is the longest sleep of the thread, for the timers that have no deadline of their own. `priority` and `name` are those of the thread. `Start()` returns `busy` when the runner runs already, and `invalidParameter` for a zero interval.
+**Settings.** `Start()` takes an `RtosRunnerSettings`: `pollIntervalMs` (2) is the longest wait of a pass for the turn of a caller that waits for the lock, the sleep of a link without a service handler, and the sleep of a waiter that finds no free bit. A pass that finds a frame waiting goes on at once, unless a caller waits for the lock. `maximumSleepMs` (100) is the longest sleep of the thread, for the timers that have no deadline of their own. `priority` (`aboveNormal`) must be above that of every thread that calls the runner: when a caller gives up the lock, the thread is ready at once and must run before the caller takes it back. `name` is that of the thread. `Start()` returns `busy` when the runner runs already, and `invalidParameter` for a zero interval.
 
 **Example.** A web server runs in one thread and a client in another. The server's thread takes the connections with `Process()` and sleeps in `WaitForActivity()`, and the client's thread makes a request over its own port. Both use the runner, and the runner's thread runs the stack.
 
