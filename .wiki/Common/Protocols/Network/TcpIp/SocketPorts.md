@@ -53,7 +53,7 @@ Set `configTICK_RATE_HZ` for the rounding that the next section describes. A run
 
 | Setting | Default | Meaning for latency and power |
 |---|---|---|
-| `pollIntervalMs` | 2 | The sleep of a pass when the link has no service handler, so the thread wakes this often for frames. It is also the sleep of a waiter that finds no free bit, and the longest wait of a caller that waits for the lock. Shorter means lower latency and more wake-ups |
+| `pollIntervalMs` | 2 | The sleep of a pass when the link has no service handler, so the thread wakes this often for frames. It is also the sleep of a waiter that finds no free bit. Shorter means lower latency and more wake-ups |
 | `maximumSleepMs` | 100 | The longest sleep of a pass. The DHCP and DNS timers have no deadline of their own, so they run this late at most. Longer means fewer wake-ups and less power |
 | `priority` | `aboveNormal` | The priority of the thread, which is advice for latency and not a rule of correctness: see [Who calls what](#who-calls-what) |
 | `name` | `"tcpip"` | The name of the thread |
@@ -366,8 +366,6 @@ ResultStatus ApplicationInit() {
 	return application.Start();
 }
 ```
-
-The program was run once on the host port, with the USB part replaced by a stand-in, and the rest as above. The device and a second stack, the PC, each had a runner with its thread, over a simulated wire. Each side made one `GET /hello` per second to the other, and each got 200 with the five-byte body, over 12 seconds. The stand-in's `Process()` ran about 11 times a second.
 
 ## SocketPort
 
