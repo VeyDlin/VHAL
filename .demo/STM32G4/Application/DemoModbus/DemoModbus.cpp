@@ -149,13 +149,8 @@ void Run(ResultStatus consoleStatus) {
 
 	EnableCycleCounter();
 
-	AUart::Parameters parameters{};
-	parameters.baudRate = LineBaud;
-	parameters.dataBits = AUart::DataBits::B8;
-	parameters.parity = AUart::Parity::Even;
-	parameters.stopBits = AUart::StopBits::B1;
 	modbusStatus.stage = StageSettingSerial;
-	ResultStatus serialStatus = Bsp::consoleSerial.SetParameters(parameters);
+	ResultStatus serialStatus = Bsp::consoleSerial.SetParameters({ .baudRate = LineBaud, .parity = AUart::Parity::Even });
 	modbusStatus.serialResult = static_cast<uint32>(serialStatus);
 	if (serialStatus != ResultStatus::ok) {
 		Halt();

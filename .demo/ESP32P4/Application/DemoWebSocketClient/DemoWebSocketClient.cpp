@@ -5,6 +5,7 @@
 #include <Protocols/Network/WebSocket/WebSocketClient.h>
 #include <Utilities/Memory/Heap.h>
 #include <Utilities/Memory/IAllocator.h>
+#include <Utilities/Data/TextBytes.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -68,7 +69,7 @@ ASocket secondSocket;
 // this size in a static constructor runs before app_main() and fails, and the internal RAM is left to the Wi-Fi coprocessor stack.
 EXT_RAM_BSS_ATTR alignas(8) uint8 heapBuffer[heapBytes];
 Memory::Heap<Memory::IncrementalDefrag<8>> heap(heapBuffer);
-Memory::AllocatorOf<Memory::Heap<Memory::IncrementalDefrag<8>>> memory(heap);
+Memory::AllocatorOf memory(heap);
 
 
 // The bytes that the sends carry: the test pattern, written before each send.
@@ -451,8 +452,7 @@ bool CheckBinaryEcho(WebSocketClient& client, Inbox& inbox, const char* name, ui
 
 bool CheckPing() {
 	firstWatch.ResetPong();
-	std::span<const uint8> payload(reinterpret_cast<const uint8*>(pingPayload.data()), pingPayload.size());
-	ResultStatus status = firstClient.SendPing(payload);
+	ResultStatus status = firstClient.SendPing(AsBytes(pingPayload));
 	if (status != ResultStatus::ok) {
 		FailStatus("ping pong", "ping", status);
 		return false;

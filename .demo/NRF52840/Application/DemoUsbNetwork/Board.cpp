@@ -38,7 +38,7 @@ void Board::ReadUniqueId(std::span<uint8, UniqueIdSize> uniqueId) {
 
 uint32 Board::RandomWord() {
 	if (!rngStarted) {
-		if (rng.SetParameters(ARng::Parameters()) != ResultStatus::ok) {
+		if (rng.SetParameters({}) != ResultStatus::ok) {
 			System::Abort("RNG did not start", __FILE__, __LINE__);
 		}
 

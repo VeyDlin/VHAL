@@ -6,9 +6,7 @@
 class MainTask: public ThreadStatic<128> {
 public:
 	virtual void Execute() override {
-		Bsp::consoleSerial.SetParameters({
-			.baudRate = 115200
-		});
+		Bsp::consoleSerial.SetParameters({ .baudRate = 115200 });
 
 		Bsp::consoleSerial.WriteString("Hello from STM32G0!\r\n");
 

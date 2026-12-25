@@ -14,9 +14,7 @@ namespace DemoNetworkLoop {
 
 void Run(const OS::IThread& self) {
 	// The console goes to UART0, as in the other demos.
-	Bsp::consoleSerial.SetParameters({
-		.baudRate = 115200
-	});
+	Bsp::consoleSerial.SetParameters({ .baudRate = 115200 });
 	System::SetWriteHandler([](const char* text, size_t length) {
 		Bsp::consoleSerial.WriteArray(reinterpret_cast<const uint8*>(text), static_cast<uint32>(length));
 	});

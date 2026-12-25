@@ -222,22 +222,18 @@ void OnSweepCancel(SweepTicket ticket) {
 }
 
 
-void OnKick(const Actuator::TokenBody& body) {
-	(void)body;
+void OnKick(const Actuator::TokenBody&) {
 	state.counters.kicks++;
 }
 
 
-void OnNudge(const Actuator::TokenBody& body) {
-	(void)body;
+void OnNudge(const Actuator::TokenBody&) {
 	state.counters.nudges++;
 }
 
 
 // The handler takes the request and never finishes it: the ticket's time-out answers the PC with timeout.
-void OnHang(HangTicket ticket, const Actuator::TokenBody& body) {
-	(void)ticket;
-	(void)body;
+void OnHang(HangTicket, const Actuator::TokenBody&) {
 	state.counters.hangs++;
 }
 
@@ -248,8 +244,7 @@ void OnCounters(CountersTicket ticket) {
 
 
 // The PC's note: counted, and its number is not used.
-void OnNote(const Actuator::NumberBody& body) {
-	(void)body;
+void OnNote(const Actuator::NumberBody&) {
 	state.counters.notes++;
 }
 
@@ -277,8 +272,7 @@ void OnDownload(DownloadTicket ticket, const Actuator::SizeBody& body) {
 // An upload: the slot's sink takes the parts and checks them against the pattern, for the size the upload declares. The refusals are those
 // of OnDownload.
 template<std::size_t Stack>
-void OnUpload(UploadTicket ticket, const Actuator::SizeBody& body) {
-	(void)body;
+void OnUpload(UploadTicket ticket, const Actuator::SizeBody&) {
 	TransferSlot& slot = transfers[Stack];
 	if (slot.upload.Open()) {
 		state.transferBusy++;
@@ -391,8 +385,7 @@ inline void ServeEvents(StackType& stack, uint32 nowMs) {
 
 
 // The receive handler of the stacks: the requests layer takes the packets of the command set, so this gets only the payloads it does not take.
-void OnPayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnPayload(const Vub::Meta&, std::span<const uint8>) {
 	state.unclaimed++;
 }
 

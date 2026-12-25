@@ -385,11 +385,7 @@ ResultStatus ReadOneMegabyte() {
 // The whole test, in the order of the brief. Every step prints its result and the run goes on to the next step, even after a failure.
 // The only skip is the program after a failed erase, which is inside step 4.
 void RunFlashTest() {
-	SpiAdapterNRF52::Parameters parameters;
-	parameters.maxSpeedHz = flashMaxHz;
-	parameters.chipSelectPin = &Bsp::flashChipSelect;
-
-	Result<uint32> set = Bsp::flashSpi.SetParameters(parameters);
+	Result<uint32> set = Bsp::flashSpi.SetParameters({ .maxSpeedHz = flashMaxHz, .chipSelectPin = &Bsp::flashChipSelect });
 	if (!set.IsOk()) {
 		Out() << "spi setup failed, no step can run" << Console::endl;
 		return;

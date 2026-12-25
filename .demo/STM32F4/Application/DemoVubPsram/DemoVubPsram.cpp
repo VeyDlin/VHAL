@@ -147,8 +147,7 @@ namespace DemoVubPsram {
 
 	// An upload of the size the ticket declares, written from offset 0 of the PSRAM. The refusals are those of OnDownload, and the size must fit
 	// the part.
-	static void OnUpload(UploadTicket ticket, const Actuator::SizeBody& body) {
-		(void)body;
+	static void OnUpload(UploadTicket ticket, const Actuator::SizeBody&) {
 		if (transfers.upload.Open()) {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::busy));
 			return;
@@ -171,8 +170,7 @@ namespace DemoVubPsram {
 
 
 	// The payloads the requests layer does not take. The transfer check sends none, so they are dropped.
-	static void OnPayload(const Vub::Meta&, std::span<const uint8> payload) {
-		(void)payload;
+	static void OnPayload(const Vub::Meta&, std::span<const uint8>) {
 	}
 
 
@@ -324,8 +322,7 @@ namespace DemoVubPsram {
 
 		ResultStatus status = SetUniqueSerialNumber();
 		if (status == ResultStatus::ok) {
-			UsbDeviceAdapterF4::Parameters parameters;
-			status = usbDevice.Start(parameters);
+			status = usbDevice.Start();
 		}
 
 		usbStartStatus = status;

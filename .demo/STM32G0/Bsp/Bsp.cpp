@@ -39,7 +39,7 @@ void Bsp::InitClock() {
 	while (LL_RCC_GetSysClkSource() != LL_RCC_SYS_CLKSOURCE_STATUS_PLL) {}
 
 	LL_RCC_SetAPB1Prescaler(LL_RCC_APB1_DIV_1);
-	// Use BSP::InitSystemTick()
+	// Use Bsp::InitSystemTick()
 	// LL_Init1msTick(64000000);
 	LL_SetSystemCoreClock(64000000);
 }

@@ -37,7 +37,7 @@ namespace DemoVubSd {
 		constexpr OS::tEventBits PrefetchStartBit = 1U;
 		constexpr OS::tEventBits PrefetchDoneBit = 2U;
 		// A timeout of the event is not completion. The waits go on until their bit is set, so the wait can be as long as the card needs.
-		constexpr std::chrono::milliseconds PrefetchEventSlice = std::chrono::milliseconds(1000);
+		constexpr std::chrono::milliseconds PrefetchEventSlice = 1000ms;
 
 
 		// The thread that runs the prefetch job. Start() hands over the job and signals the thread. Wait() blocks until the job has

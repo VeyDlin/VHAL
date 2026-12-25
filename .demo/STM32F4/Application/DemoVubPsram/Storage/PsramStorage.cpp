@@ -160,9 +160,7 @@ namespace DemoVubPsram {
 
 			chipSelect.SetState(true);
 
-			SpiAdapterF4::Parameters parameters;
-			parameters.maxSpeedHz = SpiMaxHz;
-			Result<uint32> result = spi.SetParameters(parameters);
+			Result<uint32> result = spi.SetParameters({ .maxSpeedHz = SpiMaxHz });
 			if (result.IsErr()) {
 				return result.Error();
 			}

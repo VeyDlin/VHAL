@@ -30,7 +30,7 @@ private:
 public:
 	void Execute() override {
 		for (;;) {
-			if ((WaitForSignal(std::chrono::milliseconds(1000), startBit) & startBit) != 0U) {
+			if ((WaitForSignal(1000ms, startBit) & startBit) != 0U) {
 				function(argument);
 				finished.store(true);
 			}

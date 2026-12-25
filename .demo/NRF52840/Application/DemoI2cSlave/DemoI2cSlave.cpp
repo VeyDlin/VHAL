@@ -67,11 +67,7 @@ alignas(4) std::array<uint8, transmitBytes> transmitBuffer{};
 // Sets up the slave and serves the register map. The parameters are the slave mode and the address; the rest is the default, which is
 // seven-bit addressing with the clock stretching of the TWIS. A refused set-up stops the board in a loop, as Application does.
 void Run() {
-	I2cSlaveAdapterNRF52::Parameters parameters;
-	parameters.mode = I2cSlaveAdapterNRF52::Mode::Slave;
-	parameters.slaveAddress = slaveAddress;
-
-	if(slave.SetParameters(parameters) != ResultStatus::ok) {
+	if(slave.SetParameters({ .mode = I2cSlaveAdapterNRF52::Mode::Slave, .slaveAddress = slaveAddress }) != ResultStatus::ok) {
 		while (true) {}
 	}
 

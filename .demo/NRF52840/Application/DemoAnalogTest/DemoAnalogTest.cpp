@@ -122,7 +122,7 @@ const char* ResetCauseName(ResetCause cause) {
 
 // POWER: the reset reason is decoded and cleared, then the sleep is timed on the DWT cycle counter.
 void RunPowerTests() {
-	Report("power setparameters", power.SetParameters(APower::Parameters{}) == ResultStatus::ok);
+	Report("power setparameters", power.SetParameters({}) == ResultStatus::ok);
 
 	Out() << "RESETREAS 0x" << Print::Format::Hex << NRF_POWER->RESETREAS << Print::Format::Dec << " cause " << ResetCauseName(power.GetResetCause()) << Console::endl;
 
@@ -160,7 +160,7 @@ ResultStatus ConfigureAndRead(uint8 channel, AAdc::ChannelSettings settings, uin
 		return status;
 	}
 
-	return adc.ReadArray(&code, 1U);
+	return adc.ReadArray(&code);
 }
 
 
@@ -172,7 +172,7 @@ ResultStatus MeasureSpread(uint32& spread, uint32& mean) {
 	uint32 sum = 0U;
 	for (uint32 index = 0U; index < oversampleReadCount; index++) {
 		uint16 code = 0U;
-		ResultStatus status = adc.ReadArray(&code, 1U);
+		ResultStatus status = adc.ReadArray(&code);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -196,7 +196,7 @@ ResultStatus MeasureSpread(uint32& spread, uint32& mean) {
 // SAADC: one read of the configured channel, timed on the DWT cycle counter.
 ResultStatus TimedRead(uint16& code, uint32& cycles) {
 	const uint32 startCycles = DWT->CYCCNT;
-	ResultStatus status = adc.ReadArray(&code, 1U);
+	ResultStatus status = adc.ReadArray(&code);
 	cycles = DWT->CYCCNT - startCycles;
 	return status;
 }
@@ -206,7 +206,7 @@ ResultStatus TimedRead(uint16& code, uint32& cycles) {
 // millivolts are multiplied by five. Then the oversampling: the 256x read must take the time of its 256 conversions and give the bypass
 // code. The spread over 256 reads is printed and must not grow; on a quiet supply both spreads can be 0.
 void RunAdcTests() {
-	Report("adc setparameters", adc.SetParameters(AAdc::Parameters{}) == ResultStatus::ok);
+	Report("adc setparameters", adc.SetParameters({}) == ResultStatus::ok);
 	Report("adc calibration", adc.Calibration() == ResultStatus::ok);
 
 	const AAdc::ChannelSettings sixthGain{ AAdc::Gain::Sixth, AAdc::Reference::Internal, AAdc::noNegativeInput };
@@ -284,12 +284,12 @@ void PullProbe(bool high) {
 void RunCompTests() {
 	PullProbe(false);
 
-	AComp::Parameters parameters;
-	parameters.inputPlus = AComp::inputPlusAin1;
-	parameters.inputMinus = AComp::inputMinusInt1V2;
-	parameters.inputHysteresis = AComp::hysteresisNone;
-	parameters.outputBlankingSource = AComp::OutputBlankingSourceOption{ 0U };
-	Report("comp setparameters", comp.SetParameters(parameters) == ResultStatus::ok);
+	Report("comp setparameters", comp.SetParameters({
+		.inputPlus = AComp::inputPlusAin1,
+		.inputMinus = AComp::inputMinusInt1V2,
+		.inputHysteresis = AComp::hysteresisNone,
+		.outputBlankingSource = AComp::OutputBlankingSourceOption{ 0U }
+	}) == ResultStatus::ok);
 
 	PullProbe(false);
 	System::DelayMs(1U);
@@ -309,10 +309,7 @@ void RunCompTests() {
 
 // NVMC: the test page is erased, written with a pattern, read back, rewritten over zero bits, and the out-of-region probes are refused.
 void RunNvmcTests() {
-	AFlash::Parameters parameters;
-	parameters.startAddress = testPageStart;
-	parameters.endAddress = testPageEnd;
-	Report("nvmc setparameters", flash.SetParameters(parameters) == ResultStatus::ok);
+	Report("nvmc setparameters", flash.SetParameters({ .startAddress = testPageStart, .endAddress = testPageEnd }) == ResultStatus::ok);
 
 	const uint32 sector = flash.GetSectorNumber(testPageStart);
 	Report("nvmc erase test page", flash.SectorErase(sector) == ResultStatus::ok);

@@ -40,8 +40,7 @@ static uint32 lastCrc = 0;
 
 // Gives the adapter the region as its range. Returns the adapter's result, so Run() can refuse to start the device without it.
 static ResultStatus SetUpRegion() {
-	AFlash::Parameters parameters = { RegionStart, RegionStart + RegionSize };
-	return regionFlash.SetParameters(parameters);
+	return regionFlash.SetParameters({ RegionStart, RegionStart + RegionSize });
 }
 
 
@@ -129,8 +128,7 @@ void Run(ResultStatus consoleStatus) {
 	if (SetUpRegion() != ResultStatus::ok) {
 		System::console << "DFU region setup failed" << Console::endl;
 	} else {
-		UsbDeviceAdapter::Parameters parameters;
-		ResultStatus status = usbDevice.Start(parameters);
+		ResultStatus status = usbDevice.Start();
 		if (status == ResultStatus::ok) {
 			started = true;
 			System::console << "USB DFU started" << Console::endl;

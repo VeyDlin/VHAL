@@ -94,9 +94,7 @@ namespace DemoUsbComposite {
 			System::console << "USB serial number failed" << Console::endl;
 		}
 
-		UsbDeviceAdapter::Parameters parameters;
-		parameters.endpointCount = EndpointCount;
-		ResultStatus status = usbDevice.Start(parameters);
+		ResultStatus status = usbDevice.Start({ .endpointCount = EndpointCount });
 		if (status == ResultStatus::ok) {
 			System::console << "USB composite started" << Console::endl;
 		} else {

@@ -263,7 +263,7 @@ bool ListenForEcho() {
 
 
 bool PrepareClient(ClientPort& port) {
-	if (port.SetParameters(SocketAdapter::Parameters()) != ResultStatus::ok) {
+	if (port.SetParameters({}) != ResultStatus::ok) {
 		return false;
 	}
 

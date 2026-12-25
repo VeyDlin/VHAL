@@ -370,13 +370,8 @@ namespace DemoVub {
 		System::criticalErrorHandle = RecordCriticalError;
 		EnableCycleCounter();
 
-		AUart::Parameters parameters{};
-		parameters.baudRate = LineBaud;
-		parameters.dataBits = AUart::DataBits::B8;
-		parameters.parity = AUart::Parity::None;
-		parameters.stopBits = AUart::StopBits::B1;
 		vubStatus.stage = StageSerial;
-		ResultStatus serialStatus = Bsp::consoleSerial.SetParameters(parameters);
+		ResultStatus serialStatus = Bsp::consoleSerial.SetParameters({ .baudRate = LineBaud });
 		vubStatus.serialResult = static_cast<uint32>(serialStatus);
 
 		vubStatus.stage = StageSession;
@@ -418,9 +413,7 @@ namespace DemoVub {
 		// A serial number that fails leaves the device without one; the device still enumerates, so the result is not checked here.
 		static_cast<void>(SetUniqueSerialNumber());
 
-		UsbDeviceAdapter::Parameters usbParameters;
-		usbParameters.endpointCount = EndpointCount;
-		vubStatus.usbResult = static_cast<uint32>(usbDevice.Start(usbParameters));
+		vubStatus.usbResult = static_cast<uint32>(usbDevice.Start({ .endpointCount = EndpointCount }));
 
 		vubStatus.stage = StageServing;
 		uint64 nextStatusMs = System::GetMs();

@@ -191,8 +191,7 @@ namespace DemoUsbCdc {
 	void Run() {
 		ResultStatus status = SetUniqueSerialNumber();
 		if (status == ResultStatus::ok) {
-			UsbDeviceAdapter::Parameters parameters;
-			status = usbDevice.Start(parameters);
+			status = usbDevice.Start();
 		}
 
 		usbStartStatus = status;

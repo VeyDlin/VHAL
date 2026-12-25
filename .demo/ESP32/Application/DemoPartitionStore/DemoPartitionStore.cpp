@@ -64,9 +64,7 @@ ResultStatus ReadCounter(uint32& counter) {
 
 void Run() {
 	// The console goes to UART0, as in the other demos.
-	Bsp::consoleSerial.SetParameters({
-		.baudRate = 115200
-	});
+	Bsp::consoleSerial.SetParameters({ .baudRate = 115200 });
 	System::SetWriteHandler([](const char* text, size_t length) {
 		Bsp::consoleSerial.WriteArray(reinterpret_cast<const uint8*>(text), static_cast<uint32>(length));
 	});
@@ -74,20 +72,20 @@ void Run() {
 
 	ResultStatus status = storage.Init(storageLabel);
 	if (status != ResultStatus::ok) {
-		Out() << "Partition storage: status " << static_cast<uint32>(status) << Console::endl;
+		Out() << "Partition storage: status " << status << Console::endl;
 		Halt();
 	}
 
 	status = store.Init(storage);
 	if (status != ResultStatus::ok) {
-		Out() << "Key-value store: status " << static_cast<uint32>(status) << Console::endl;
+		Out() << "Key-value store: status " << status << Console::endl;
 		Halt();
 	}
 
 	uint32 counter = 0;
 	status = ReadCounter(counter);
 	if (status != ResultStatus::ok) {
-		Out() << "Counter read: status " << static_cast<uint32>(status) << Console::endl;
+		Out() << "Counter read: status " << status << Console::endl;
 		Halt();
 	}
 
@@ -96,14 +94,14 @@ void Run() {
 	std::memcpy(bytes.data(), &counter, counterBytes);
 	status = store.Write(counterKey, std::span<const uint8>(bytes));
 	if (status != ResultStatus::ok) {
-		Out() << "Counter write: status " << static_cast<uint32>(status) << Console::endl;
+		Out() << "Counter write: status " << status << Console::endl;
 		Halt();
 	}
 
 	uint32 readBack = 0;
 	status = ReadCounter(readBack);
 	if (status != ResultStatus::ok || readBack != counter) {
-		Out() << "Counter read back: status " << static_cast<uint32>(status) << Console::endl;
+		Out() << "Counter read back: status " << status << Console::endl;
 		Halt();
 	}
 

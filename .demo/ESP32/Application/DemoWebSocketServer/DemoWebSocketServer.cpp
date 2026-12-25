@@ -54,7 +54,7 @@ Console& Out() {
 
 
 void Halt(const char* step, ResultStatus status) {
-	Out() << "error " << step << " " << static_cast<uint32>(status) << Console::endl;
+	Out() << "error " << step << " " << status << Console::endl;
 	while (true) {
 		System::DelayMs(haltDelayMs);
 	}
@@ -66,13 +66,12 @@ void Hello(HttpExchange& exchange) {
 	exchange.Begin(200U);
 	exchange.AddHeader("Content-Type", "text/plain");
 	exchange.StartBody(helloBody.size());
-	exchange.WriteBody(std::span<const uint8>(reinterpret_cast<const uint8*>(helloBody.data()), helloBody.size()));
+	exchange.WriteBody(AsBytes(helloBody));
 	exchange.FinishBody();
 }
 
 
-void OnOpen(WebSocketSessionId id, std::string_view protocol) {
-	(void)protocol;
+void OnOpen(WebSocketSessionId id, std::string_view) {
 	openSessions++;
 	Out() << "session " << static_cast<uint32>(id.slot) << " open, sessions " << openSessions << Console::endl;
 }
@@ -140,9 +139,7 @@ HttpServer<Routes, httpConnections, httpLineBytes, httpCaptureBytes> server(list
 
 void Run() {
 	// The console goes to UART0, which the blink task sets up when this demo is off.
-	Bsp::consoleSerial.SetParameters({
-		.baudRate = 115200
-	});
+	Bsp::consoleSerial.SetParameters({ .baudRate = 115200 });
 	System::SetWriteHandler([](const char* text, size_t length) {
 		Bsp::consoleSerial.WriteArray(reinterpret_cast<const uint8*>(text), static_cast<uint32>(length));
 	});

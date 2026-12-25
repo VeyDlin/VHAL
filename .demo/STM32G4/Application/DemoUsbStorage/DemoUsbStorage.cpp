@@ -68,7 +68,6 @@ static StorageDisk disk(StorageImage::Bytes);
 static CountingBlockDevice counting(disk);
 static StorageMscFunction mscFunction(StorageUsb::Function(0), disk, counting, storageIdentity);
 static std::array<UsbFunction*, 1> functions = { &mscFunction };
-static UsbDeviceAdapter::Parameters usbParameters;
 static UsbDevice usbDevice(Bsp::usbAdapter, StorageUsb::Set, functions);
 
 
@@ -131,7 +130,7 @@ void Run(ResultStatus consoleStatus) {
 		System::console << "eject delegate failed" << Console::endl;
 	}
 
-	ResultStatus status = usbDevice.Start(usbParameters);
+	ResultStatus status = usbDevice.Start();
 	if (status == ResultStatus::ok) {
 		System::console << "USB storage started" << Console::endl;
 	} else {
