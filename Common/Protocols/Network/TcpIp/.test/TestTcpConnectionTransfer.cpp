@@ -1243,7 +1243,46 @@ void SmallSendRingDoesNotWaitForDelayedAck(bool noDelay) {
 }
 
 
+// A lowered send segment size has a floor of 64 bytes (TcpConnection::LowerSegmentSize, the minimum of RFC 9293 section 3.7.1 that the class
+// keeps): the request for 10 bytes sends 64-byte segments.
+void LoweredSegmentSizeHasTheFloorOf64() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	harness.connection.LowerSegmentSize(10U);
+	VHAL_CHECK(harness.Write(std::string(300U, 'x')).IsOk());
+	std::vector<TcpConnectionTest::Taken> taken = harness.Take();
+	VHAL_CHECK(taken.size() >= 1U);
+	VHAL_CHECK_EQ(taken[0].data.size(), 64U);
+}
+
+
+// The window update of RFC 9293 section 3.10.7.4 with SND.WL2 at the handshake: the SYN,ACK sets SND.WL1 to the peer's ISS and SND.WL2 to our
+// acknowledgment, 1001. A segment with the peer's ISS as its sequence number, which overlaps RCV.NXT by one byte and acknowledges 1001 with
+// window 0, updates the send window, so no data is sent after it. Without that update the send window would still be 8192 and 600 bytes would go.
+void WindowUpdateAtTheSynSequenceUsesTheHandshakeAcknowledgment() {
+	TcpConnectionTest::Harness harness;
+	TcpConnectionTest::Peer peer;
+	Establish(harness, peer);
+
+	TcpSegment reset;
+	VHAL_CHECK(!harness.Deliver(peer.Segment(flagsAck, 5000U, 1001U, "ab", 0U), reset));
+	static_cast<void>(harness.Take());
+
+	VHAL_CHECK(harness.Write(std::string(600U, 'x')).IsOk());
+	std::size_t sentData = 0U;
+	for (const TcpConnectionTest::Taken& item : harness.Take()) {
+		sentData += item.data.size();
+	}
+
+	VHAL_CHECK_EQ(sentData, 0U);
+}
+
+
 int main() {
+	LoweredSegmentSizeHasTheFloorOf64();
+	WindowUpdateAtTheSynSequenceUsesTheHandshakeAcknowledgment();
 	SendOfMoreThanTheRingTakesWhatFits();
 	SegmentLastByteOnTheWindowEdgeIsOutside();
 	SenderRuleThreeCountsHalfTheLargestWindow();
