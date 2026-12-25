@@ -240,7 +240,15 @@ public:
 	// sequence number, the MSS option of segmentSize, and the time of the open. The rings are not cleared, so what Send put into the send ring in
 	// SYN-SENT goes out after the handshake. Send refuses in the closed state, so nothing is queued before this call.
 	// segmentSize is the largest segment that we receive, and the send segment size is the peer's MSS option once the SYN,ACK arrives.
-	void OpenActive(Endpoint local, Endpoint remote, uint32 initialSequence, uint16 segmentSize, const TcpSocketSettings& socketSettings, const TcpLimits& connectionLimits, uint32 now) {
+	void OpenActive(
+		Endpoint local,
+		Endpoint remote,
+		uint32 initialSequence,
+		uint16 segmentSize,
+		const TcpSocketSettings& socketSettings,
+		const TcpLimits& connectionLimits,
+		uint32 now)
+	{
 		state = TcpState::synSent;
 		error = ResultStatus::ok;
 		softError = ResultStatus::ok;
@@ -866,7 +874,8 @@ public:
 	}
 
 
-	// The TIME-WAIT table has taken over the end of the connection, so the connection closes without output. Its last output must be out first.
+	// The interface calls this once the TIME-WAIT table holds the four-tuple of the connection, so the connection can close. Close() is private, so
+	// the interface cannot call it. The connection closes without output: its last output must have gone out before, since no segment is sent after this.
 	void EndInTable() {
 		Close();
 	}
@@ -956,7 +965,7 @@ private:
 		// The sequence check (RFC 9293 section 3.10.7.4, first step): an unacceptable segment is answered with an ACK, unless it carries RST.
 		// Only the retransmission of the remote FIN restarts TIME-WAIT among the unacceptable segments (the TIME-WAIT paragraph of the same
 		// step). A released socket does not restart it, so a peer cannot keep the slot for ever.
-		if (!Acceptable(segment)) {
+		if (!TcpSequence::Acceptable(rcvNxt, Advertised(), segment.sequence, segment.SequenceLength())) {
 			if (state == TcpState::timeWait && !released && segment.Has(TcpSegment::flagFin) && segment.sequence + segment.SequenceLength() - 1U == rcvNxt - 1U) {
 				timeWaitStartMs = now;
 			}
@@ -1422,28 +1431,6 @@ private:
 		} else if (state == TcpState::finWait2) {
 			EnterTimeWait(now);
 		}
-	}
-
-
-	// The sequence check of RFC 9293 section 3.10.7.4, first step, with the four cases of its table 6. RCV.WND is the edge less RCV.NXT. With
-	// RCV.WND zero, the special allowance of the same section takes a segment at RCV.NXT, so that its ACK is processed; its text and FIN are
-	// then dropped by ProcessText, and an ACK is owed.
-	bool Acceptable(const TcpSegment& segment) const {
-		uint32 window = Advertised();
-		if (window == 0U) {
-			return segment.sequence == rcvNxt;
-		}
-
-		uint32 length = segment.SequenceLength();
-		uint32 windowEnd = rcvNxt + window;
-		if (length == 0U) {
-			return TcpSequence::AtOrBefore(rcvNxt, segment.sequence) && TcpSequence::Before(segment.sequence, windowEnd);
-		}
-
-		uint32 lastByte = segment.sequence + length - 1U;
-		bool startsInside = TcpSequence::AtOrBefore(rcvNxt, segment.sequence) && TcpSequence::Before(segment.sequence, windowEnd);
-		bool endsInside = TcpSequence::AtOrBefore(rcvNxt, lastByte) && TcpSequence::Before(lastByte, windowEnd);
-		return startsInside || endsInside;
 	}
 
 

@@ -1,4 +1,5 @@
 #include "TcpInterfaceTestSupport.h"
+#include "TickingClock.h"
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -15,15 +16,6 @@
 // clock, and the test bounds it by the readings before and after the call that made it: the value read first lies before the event, the value
 // read last after it.
 using namespace InterfaceTest;
-
-
-inline uint32 tickingNowMs = 0U;
-
-
-inline uint32 TickingNowMs() {
-	tickingNowMs++;
-	return tickingNowMs;
-}
 
 
 inline constexpr auto BuildTickingTcp() {

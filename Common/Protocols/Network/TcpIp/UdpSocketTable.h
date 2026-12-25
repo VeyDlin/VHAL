@@ -9,6 +9,7 @@
 //
 // A multicast membership maps a group to the MAC address of RFC 1112 section 6.4: 01:00:5E, then the low 23 bits of the group address.
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Protocols/Network/TcpIp/SlotGeneration.h>
 #include <Protocols/Network/TcpIp/UdpSocket.h>
 #include <Utilities/Buffer/VariableRecordQueue.h>
 #include <Utilities/DataTypes.h>
@@ -157,7 +158,7 @@ public:
 					slot.dhcpServer.server = false;
 				}
 				slot.localPort = port;
-				slot.generation = NextGeneration(slot.generation);
+				slot.generation = NextSlotGeneration(slot.generation);
 				slot.queue.Clear();
 				UdpSocket handle;
 				handle.index = static_cast<uint8>(index);
@@ -273,16 +274,6 @@ public:
 		result.bytes[4] = group.bytes[2];
 		result.bytes[5] = group.bytes[3];
 		return result;
-	}
-
-
-	static uint16 NextGeneration(uint16 generation) {
-		uint16 next = static_cast<uint16>(generation + 1U);
-		if (next == 0U) {
-			next = 1U;
-		}
-
-		return next;
 	}
 };
 

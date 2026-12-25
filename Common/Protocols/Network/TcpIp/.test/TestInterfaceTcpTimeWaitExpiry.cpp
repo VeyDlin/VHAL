@@ -1,4 +1,5 @@
 #include "TcpInterfaceTestSupport.h"
+#include "TcpMemoryTestAccess.h"
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Protocols/Network/TcpIp/TcpSegment.h>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
@@ -126,10 +127,87 @@ void EntryDoesNotAnswerAtItsTimeWithoutAPoll() {
 }
 
 
+// A released connection in FIN-WAIT-2 enters the table at its release, at 1000 ms, and the peer's FIN taken at 2000 ms starts the 2 MSL again
+// (RFC 9293 section 3.10.7.4, TIME-WAIT). The entry is alive at 3000 ms, the time that the release alone would have ended it, and it is gone at
+// 4000 ms, which is 2 MSL after the FIN.
+void FinTakenStartsTheTwoMslAgain() {
+	simulatedNowMs = expiryStartMs;
+	SimulatedLink link(macA);
+	ExpiryHost host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, localPort, localSequence, peerNext);
+
+	simulatedNowMs = 2000U;
+	VHAL_CHECK(Deliver(link, PeerFrame(expiryPeer, macB, macA, addressA, localPort, peerNext, localSequence + 2U, static_cast<uint8>(tcpFin | tcpAck), 4096U)));
+	host.Poll();
+
+	simulatedNowMs = expiryStartMs + expiryLifetimeMs;
+	VHAL_CHECK(ConnectWithPort(host, localPort, expiryPeer) == ResultStatus::addressAlreadyInUse);
+
+	simulatedNowMs = 2000U + expiryLifetimeMs;
+	VHAL_CHECK(ConnectWithPort(host, localPort, expiryPeer) == ResultStatus::ok);
+}
+
+
+// RFC 9293 section 3.10.7.4: a second FIN at RCV.NXT, after the peer's FIN was taken, is acceptable, and it gets the ACK of the entry with RCV.NXT
+// unchanged. It does not move the time of the entry, which keeps the 2 MSL from the FIN taken at 1000 ms, so the entry is gone at 3000 ms.
+void SecondFinGetsTheAckWithoutMoreTime() {
+	simulatedNowMs = expiryStartMs;
+	SimulatedLink link(macA);
+	ExpiryHost host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, localPort, localSequence, peerNext);
+	VHAL_CHECK(Deliver(link, PeerFrame(expiryPeer, macB, macA, addressA, localPort, peerNext, localSequence + 2U, static_cast<uint8>(tcpFin | tcpAck), 4096U)));
+	host.Poll();
+
+	simulatedNowMs = 1500U;
+	std::size_t before = link.SentCount();
+	VHAL_CHECK(Deliver(link, PeerFrame(expiryPeer, macB, macA, addressA, localPort, peerNext + 1U, localSequence + 2U, static_cast<uint8>(tcpFin | tcpAck), 4096U)));
+	host.Poll();
+	VHAL_CHECK_EQ(link.SentCount(), before + 1U);
+	std::size_t answer = LastSentTcpIndex(link);
+	VHAL_CHECK_EQ(SentFlags(link, answer), tcpAck);
+	VHAL_CHECK_EQ(SentAcknowledgment(link, answer), peerNext + 1U);
+
+	simulatedNowMs = expiryStartMs + expiryLifetimeMs;
+	VHAL_CHECK(ConnectWithPort(host, localPort, expiryPeer) == ResultStatus::ok);
+}
+
+
+// The entries that the table still holds after their time: a poll removes them (RunTcpOutput runs Expire at each poll), so the table is empty
+// once the lifetime has passed and a poll has run, without any lookup of the four-tuple.
+void PollRemovesTheExpiredEntries() {
+	simulatedNowMs = expiryStartMs;
+	SimulatedLink link(macA);
+	ExpiryHost host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	uint16 localPort = 0U;
+	uint32 localSequence = 0U;
+	uint32 peerNext = 0U;
+	OpenAndCloseFirst(host, link, localPort, localSequence, peerNext);
+	VHAL_CHECK(ConnectWithPort(host, localPort, expiryPeer) == ResultStatus::addressAlreadyInUse);
+
+	simulatedNowMs = expiryStartMs + expiryLifetimeMs;
+	host.Poll();
+	for (const TcpIp::TcpTimeWaitEntry& entry : TcpIp::TcpMemoryTestAccess::TimeWaitEntries(host)) {
+		VHAL_CHECK(!entry.used);
+	}
+}
+
+
 }
 
 
 int main() {
+	SecondFinGetsTheAckWithoutMoreTime();
+	PollRemovesTheExpiredEntries();
+	FinTakenStartsTheTwoMslAgain();
 	EntryAnswersOneMillisecondBeforeItsTime();
 	EntryDoesNotAnswerAtItsTimeWithoutAPoll();
 	return VhalCheck::Finish("TestInterfaceTcpTimeWaitExpiry");

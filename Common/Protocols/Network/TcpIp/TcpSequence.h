@@ -32,6 +32,27 @@ constexpr uint32 Later(uint32 a, uint32 b) {
 }
 
 
+// The sequence check of RFC 9293 section 3.10.7.4, first step, with the four cases of its table 6. receiveNext is RCV.NXT and window is RCV.WND.
+// With a zero window the special allowance of the same section takes a segment at RCV.NXT, so that its ACK is processed; its text and FIN are then
+// dropped by the connection, and an ACK is owed. The length is the SEG.LEN of the segment, which counts its SYN and its FIN. A connection and a
+// TIME-WAIT entry check their segments with this one function.
+constexpr bool Acceptable(uint32 receiveNext, uint32 window, uint32 sequence, uint32 length) {
+	if (window == 0U) {
+		return sequence == receiveNext;
+	}
+
+	uint32 windowEnd = receiveNext + window;
+	if (length == 0U) {
+		return AtOrBefore(receiveNext, sequence) && Before(sequence, windowEnd);
+	}
+
+	uint32 lastByte = sequence + length - 1U;
+	bool startsInside = AtOrBefore(receiveNext, sequence) && Before(sequence, windowEnd);
+	bool endsInside = AtOrBefore(receiveNext, lastByte) && Before(lastByte, windowEnd);
+	return startsInside || endsInside;
+}
+
+
 }
 
 

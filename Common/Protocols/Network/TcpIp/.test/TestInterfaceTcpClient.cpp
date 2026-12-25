@@ -1,5 +1,6 @@
 #include "TcpInterfaceTestSupport.h"
 #include <Protocols/Network/TcpIp/Interface.h>
+#include <algorithm>
 #include <Protocols/Network/TcpIp/TcpSocket.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
@@ -209,8 +210,110 @@ static void WithoutTcpASegmentIsUnsupported() {
 }
 
 
+// The window of the SYN,ACK is the peer's send window (RFC 9293 section 3.10.7.3 sets SND.WND from SEG.WND): the first send after the handshake
+// carries no more than the 100 bytes that the peer offered, even though 300 are queued.
+static void SynAckWindowLimitsTheFirstSend() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOneWithoutTimeWait host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	Result<TcpIp::TcpSocket> opened = host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(opened.IsOk());
+	TcpIp::TcpSocket socket = opened.Value();
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	std::size_t syn = LastSentTcpIndex(link);
+	uint16 localPort = SentSourcePort(link, syn);
+	uint32 initialSequence = SentSequence(link, syn);
+
+	TcpIp::TcpSegment synAck = MakeSegment(peerPort, localPort, peerSequence, initialSequence + 1U, static_cast<uint8>(tcpSyn | tcpAck), 100U);
+	synAck.maximumSegmentSize = 1000U;
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, synAck, 0x0300U)));
+	host.Poll();
+
+	std::size_t before = link.SentCount();
+	std::array<uint8, 300U> bulk{};
+	VHAL_CHECK(host.SendTcp(socket, bulk).IsOk());
+	host.Poll();
+	std::size_t dataFrames = 0U;
+	for (std::size_t index = before; index < link.SentCount(); index++) {
+		if (!SentIsTcp(link, index) || ReadBe16(link.SentFrame(index), 16U) == 40U) {
+			continue;
+		}
+
+		VHAL_CHECK(ReadBe16(link.SentFrame(index), 16U) - 40U <= 100U);
+		dataFrames++;
+	}
+
+	VHAL_CHECK(dataFrames > 0U);
+}
+
+
+// The opening of a connection up to its SYN: the handshake's first frame is ours, so the test takes its port and its initial sequence number.
+static void OpenToSyn(TcpInterfaceOneWithoutTimeWait& host, SimulatedLink& link, TcpIp::TcpSocket& socket, uint16& localPort, uint32& initialSequence) {
+	Result<TcpIp::TcpSocket> opened = host.ConnectTcp(Endpoint{ addressB, peerPort }, TcpIp::TcpSocketSettings{});
+	VHAL_CHECK(opened.IsOk());
+	socket = opened.Value();
+	VHAL_CHECK(link.Inject(ArpReplyFrame(macB, addressB, macA, addressA)) == ResultStatus::ok);
+	host.Poll();
+	std::size_t syn = LastSentTcpIndex(link);
+	localPort = SentSourcePort(link, syn);
+	initialSequence = SentSequence(link, syn);
+}
+
+
+// An ACK that acknowledges our SYN but has no SYN flag does not establish the connection in SYN-SENT (RFC 9293 section 3.10.7.3: the SYN is what
+// the segment must carry to be taken there). The connection stays in SYN-SENT.
+static void AckWithoutSynDoesNotEstablishSynSent() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOneWithoutTimeWait host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 initialSequence = 0U;
+	OpenToSyn(host, link, socket, localPort, initialSequence);
+
+	TcpIp::TcpSegment ack = MakeSegment(peerPort, localPort, peerSequence, initialSequence + 1U, tcpAck, 4096U);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, ack, 0x0300U)));
+	host.Poll();
+	Result<TcpIp::TcpStatus> status = host.StatusOf(socket);
+	VHAL_CHECK(status.IsOk());
+	VHAL_CHECK(status.Value().state == TcpIp::TcpState::synSent);
+}
+
+
+// The text that comes with the SYN,ACK is received after the handshake (RFC 9293 section 3.10.7.3: the text of the segment is processed as in the
+// established state), so the application reads it with the next ReceiveTcp.
+static void SynAckTextIsReceived() {
+	simulatedNowMs = 1000U;
+	SimulatedLink link(macA);
+	TcpInterfaceOneWithoutTimeWait host(link);
+	VHAL_CHECK_EQ(host.SetAddress(addressA, netmask24, noAddress), ResultStatus::ok);
+	TcpIp::TcpSocket socket;
+	uint16 localPort = 0U;
+	uint32 initialSequence = 0U;
+	OpenToSyn(host, link, socket, localPort, initialSequence);
+
+	TcpIp::TcpSegment synAck = MakeSegment(peerPort, localPort, peerSequence, initialSequence + 1U, static_cast<uint8>(tcpSyn | tcpAck), 4096U);
+	synAck.maximumSegmentSize = 1000U;
+	synAck.data = std::span<const uint8>(helloBytes);
+	VHAL_CHECK(Deliver(link, PeerSegment(macB, macA, addressB, addressA, synAck, 0x0300U)));
+	host.Poll();
+
+	std::array<uint8, 16U> buffer{};
+	Result<uint32> read = host.ReceiveTcp(socket, buffer);
+	VHAL_CHECK(read.IsOk());
+	VHAL_CHECK_EQ(read.Value(), 5U);
+	VHAL_CHECK(std::equal(helloBytes.begin(), helloBytes.end(), buffer.begin()));
+}
+
+
 int main() {
 	LifeOfAConnectionByteForByte();
+	SynAckWindowLimitsTheFirstSend();
+	AckWithoutSynDoesNotEstablishSynSent();
+	SynAckTextIsReceived();
 	ClosedPortAnswersWithReset();
 	NoResetForBroadcastOrGroup();
 	UdpSendsWhileTcpWaits();

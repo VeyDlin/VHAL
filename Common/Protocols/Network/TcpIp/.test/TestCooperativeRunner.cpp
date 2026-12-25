@@ -1,4 +1,5 @@
 #include "InterfaceTestSupport.h"
+#include "TickingClock.h"
 #include <Protocols/Network/TcpIp/CooperativeRunner.h>
 #include <Protocols/Network/TcpIp/Interface.h>
 #include <Protocols/Network/TcpIp/InterfaceBuilder.h>
@@ -17,15 +18,6 @@ using namespace InterfaceTest;
 
 
 namespace {
-
-
-uint32 tickingNowMs = 0U;
-
-
-uint32 TickingNowMs() {
-	tickingNowMs = tickingNowMs + 1U;
-	return tickingNowMs;
-}
 
 
 inline constexpr auto BuildRunnerStack() {
