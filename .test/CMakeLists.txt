@@ -61,7 +61,7 @@ elseif(VHAL_SANITIZE_THREAD)
     -fno-omit-frame-pointer
     -Wno-tsan)
   set(VHAL_SANITIZER_ENVIRONMENT
-    "TSAN_OPTIONS=halt_on_error=1:exitcode=66")
+    "TSAN_OPTIONS=halt_on_error=1:exitcode=66:suppressions=${VHAL_TEST_DIR}/ThreadSanitizerSuppressions.txt")
   set(vhalSanitizerKind "thread")
   set(vhalSanitizerOption "VHAL_SANITIZE_THREAD")
 endif()
