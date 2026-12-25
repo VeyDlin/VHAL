@@ -67,6 +67,13 @@ public:
 	}
 
 
+	// Attaches the memory and opens a passive connection for the peer's SYN, as a listener does (TcpConnection::OpenPassive).
+	void OpenPassive(const TcpIp::TcpSegment& syn, uint32 initialSequence, Endpoint local = ourEndpoint, Endpoint remote = peerEndpoint) {
+		connection.Attach(sendMemory, receiveMemory);
+		connection.OpenPassive(local, remote, initialSequence, syn, ownSegmentBytes, TcpIp::TcpSocketSettings(), limits, now);
+	}
+
+
 	// Takes every segment that is due now, as the interface does in Poll: the timers first, then NextSegment, CopyData and Sent once the link
 	// took the segment. The loop has a bound, so a connection that offers the same segment again and again stops the test instead of the
 	// test runner.
