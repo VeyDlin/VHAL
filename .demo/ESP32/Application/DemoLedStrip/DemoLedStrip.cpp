@@ -49,9 +49,7 @@ void WaitForFrame() {
 
 void Run() {
 	// The console goes to UART0, as in the other demos.
-	Bsp::consoleSerial.SetParameters({
-		.baudRate = 115200
-	});
+	Bsp::consoleSerial.SetParameters({ .baudRate = 115200 });
 	System::SetWriteHandler([](const char* text, size_t length) {
 		Bsp::consoleSerial.WriteArray(reinterpret_cast<const uint8*>(text), static_cast<uint32>(length));
 	});
@@ -63,7 +61,7 @@ void Run() {
 
 	ResultStatus status = pulses.SetParameters(parameters);
 	if (status != ResultStatus::ok) {
-		Out() << "RMT channel: status " << static_cast<uint32>(status) << Console::endl;
+		Out() << "RMT channel: status " << status << Console::endl;
 		Halt();
 	}
 
@@ -72,13 +70,13 @@ void Run() {
 		strip.Clear();
 		status = strip.SetPixel(lit, litColor);
 		if (status != ResultStatus::ok) {
-			Out() << "Pixel: status " << static_cast<uint32>(status) << Console::endl;
+			Out() << "Pixel: status " << status << Console::endl;
 			Halt();
 		}
 
 		status = strip.Show();
 		if (status != ResultStatus::ok) {
-			Out() << "Show: status " << static_cast<uint32>(status) << Console::endl;
+			Out() << "Show: status " << status << Console::endl;
 			Halt();
 		}
 

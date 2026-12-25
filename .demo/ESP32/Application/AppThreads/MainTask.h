@@ -6,9 +6,7 @@
 class MainTask : public ThreadStatic<4096> {
 public:
 	void Execute() override {
-		Bsp::consoleSerial.SetParameters({
-			.baudRate = 115200
-		});
+		Bsp::consoleSerial.SetParameters({ .baudRate = 115200 });
 
 		Bsp::consoleSerial.WriteString("Hello from ESP32!\r\n");
 
