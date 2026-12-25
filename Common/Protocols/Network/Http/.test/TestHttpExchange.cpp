@@ -932,18 +932,17 @@ void GatherChunkedWithLargePiece() {
 
 
 // With a 128-byte buffer and a 40-byte head, a body of 100 bytes in two pieces. The piece that ends exactly at the end of the buffer is
-// copied and not flushed; the piece one byte short of it is copied as well; the piece one byte past it flushes the head first.
+// copied and not written; the piece one byte short of it is copied as well; the piece one byte past it fills the buffer, which is written, and its
+// last byte is gathered. The writes are the same each time: a whole buffer, then the rest.
 void GatherPiecesAroundTheBufferEnd() {
 	struct Split {
 		std::size_t first;
 		std::size_t writesAfterFirstPiece;
-		std::size_t firstWrite;
-		std::size_t secondWrite;
 	};
 	const Split splits[] = {
-		{ 88U, 0U, 128U, 12U },
-		{ 87U, 0U, 127U, 13U },
-		{ 89U, 1U, 40U, 100U },
+		{ 88U, 0U },
+		{ 87U, 0U },
+		{ 89U, 1U },
 	};
 	const std::string body(100U, 'b');
 	const std::string_view bodyView(body);
@@ -957,8 +956,36 @@ void GatherPiecesAroundTheBufferEnd() {
 		VHAL_CHECK_EQ(socket.writeSizes.size(), split.writesAfterFirstPiece);
 		VHAL_CHECK(exchange.WriteBody(Bytes(bodyView.substr(split.first))) == ResultStatus::ok);
 		VHAL_CHECK(exchange.FinishBody() == ResultStatus::ok);
-		CheckWriteSizes(socket, { split.firstWrite, split.secondWrite });
+		CheckWriteSizes(socket, { 128U, 12U });
 		VHAL_CHECK_EQ(socket.written, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" + body);
+	}
+}
+
+
+// A body of 1000 bytes in pieces of 50, which do not divide the buffer of 128: every write but the last is the whole buffer, and the bytes keep
+// their order.
+void GatherSmallPiecesFillTheBuffer() {
+	FakeSocket socket;
+	std::array<uint8, 128> buffer{};
+	HttpExchange exchange = MakeGathering(socket, buffer);
+	std::string body;
+	for (std::size_t index = 0U; index < 1000U; index++) {
+		body.push_back(static_cast<char>('a' + index % 23U));
+	}
+
+	const std::string_view bodyView(body);
+	VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.StartBody(1000U) == ResultStatus::ok);
+	for (std::size_t offset = 0U; offset < 1000U; offset += 50U) {
+		VHAL_CHECK(exchange.WriteBody(Bytes(bodyView.substr(offset, 50U))) == ResultStatus::ok);
+	}
+
+	VHAL_CHECK(exchange.FinishBody() == ResultStatus::ok);
+	const std::string expected = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n" + body;
+	VHAL_CHECK_EQ(socket.written, expected);
+	VHAL_CHECK_EQ(socket.writeSizes.size(), expected.size() / 128U + 1U);
+	for (std::size_t index = 0U; index + 1U < socket.writeSizes.size(); index++) {
+		VHAL_CHECK_EQ(socket.writeSizes[index], 128U);
 	}
 }
 
@@ -1157,6 +1184,7 @@ int main() {
 		{ "http-exchange-gather-end-headers-one-write", GatherEndHeadersIsOneWrite },
 		{ "http-exchange-gather-chunked-large-piece", GatherChunkedWithLargePiece },
 		{ "http-exchange-gather-pieces-around-buffer-end", GatherPiecesAroundTheBufferEnd },
+		{ "http-exchange-gather-small-pieces-fill-the-buffer", GatherSmallPiecesFillTheBuffer },
 		{ "http-exchange-gather-one-byte-buffer", GatherOneByteBufferKeepsTheBytes },
 		{ "http-exchange-gather-flush", GatherFlushWritesNow },
 		{ "http-exchange-gather-failure-at-each-write", GatherFailureAtEachWrite },

@@ -2,6 +2,8 @@
 #include <OS/Rtos.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 
@@ -21,6 +23,15 @@ namespace {
 	constexpr uint32 PrintableCount = 95U;
 	constexpr uint32 FirstPrintable = 32U;
 	constexpr std::size_t LineBytes = CharactersPerLine + 2U;
+	// The ring, and after it the start of the ring again, so that a line from any character is one piece of this table.
+	constexpr std::array<uint8, PrintableCount + CharactersPerLine - 1U> Ring = [] {
+		std::array<uint8, PrintableCount + CharactersPerLine - 1U> ring{};
+		for (std::size_t index = 0U; index < ring.size(); index++) {
+			ring[index] = static_cast<uint8>(FirstPrintable + index % PrintableCount);
+		}
+
+		return ring;
+	}();
 }
 
 
@@ -108,11 +119,7 @@ bool StreamService::DiscardStep(SocketAdapter& peer) {
 bool StreamService::CharactersStep(SocketAdapter& peer) {
 	std::size_t lines = buffer.size() / LineBytes;
 	for (std::size_t line = 0U; line < lines; line++) {
-		for (uint32 index = 0U; index < CharactersPerLine; index++) {
-			uint32 ringIndex = (nextCharacter + index) % PrintableCount;
-			buffer[line * LineBytes + index] = static_cast<uint8>(FirstPrintable + ringIndex);
-		}
-
+		std::copy_n(Ring.begin() + nextCharacter, CharactersPerLine, buffer.begin() + line * LineBytes);
 		buffer[line * LineBytes + CharactersPerLine] = '\r';
 		buffer[line * LineBytes + CharactersPerLine + 1U] = '\n';
 		nextCharacter = (nextCharacter + 1U) % PrintableCount;

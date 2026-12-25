@@ -840,8 +840,9 @@ private:
 	}
 
 
-	// Gathers the bytes when they fit into the free room of the buffer. Otherwise the gathered bytes are flushed first, and then a piece of
-	// the buffer's size or more is written on its own, and a smaller piece is gathered. An empty buffer writes the bytes at once.
+	// Gathers the bytes when they fit into the free room of the buffer. A piece of the buffer's size or more is written on its own, after the
+	// gathered bytes. A smaller piece fills the buffer, which is then written, and the rest of the piece is gathered: a body that comes in small
+	// pieces goes out in writes of the whole buffer. An empty buffer writes the bytes at once.
 	ResultStatus WriteBytes(std::span<const uint8> bytes) {
 		if (bytes.empty()) {
 			return ResultStatus::ok;
@@ -851,13 +852,20 @@ private:
 			return failedWrite;
 		}
 
-		if (bytes.size() > gatherBuffer.size() - gatheredBytes) {
+		std::size_t room = gatherBuffer.size() - gatheredBytes;
+		if (bytes.size() > room) {
+			bool alone = bytes.size() >= gatherBuffer.size();
+			if (!alone) {
+				Gather(bytes.first(room));
+				bytes = bytes.subspan(room);
+			}
+
 			ResultStatus flushed = FlushGathered();
 			if (flushed != ResultStatus::ok) {
 				return flushed;
 			}
 
-			if (bytes.size() >= gatherBuffer.size()) {
+			if (alone) {
 				return SendBytes(bytes);
 			}
 		}

@@ -218,6 +218,81 @@ The option also needs a larger app partition and room in PSRAM, so `sdkconfig.de
 app (`CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE`) and lets static buffers live in PSRAM (`CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`).
 
 
+## USB network build (TCP/IP over CDC-NCM, high speed)
+
+The option `CONFIG_VHAL_DEMO_USB_NETWORK` (menuconfig: "Run the USB network demo instead of the VUB demo") makes the chip a network adapter
+for the PC over the high-speed connector. It is the shared demo of `.demo/Shared/UsbNetwork`, the same as on the nRF52840 and the F411: one
+CDC-NCM function at high speed, `192.168.7.1/24` with a DHCP lease from `192.168.7.100` and no router and no DNS server in it, HTTP on port 80,
+echo on 7, discard on 9 and characters on 19. The product ID is `1209:000E` (a test value for this demo only). The board's part is
+`Application/DemoUsbNetwork/Board.h/.cpp`.
+
+Build, from `.demo/ESP32P4` with ESP-IDF 5.5:
+
+```sh
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.usb-network" build
+```
+
+`sdkconfig.usb-network` sets the option, the optimization for speed, the panic text on the console and the watchpoint at the end of each stack.
+The console stays on the USB Serial/JTAG connector (the FS Type-C, as in the rest of this demo). The network is on the HS Type-C.
+
+**Connectors.** The FS connector carries the console and flashing. The HS connector carries the network at 480 Mbit/s when the host is at high
+speed. The device enumerates at high speed only on a high-speed port: `Board::HighSpeed` is true, so the descriptors have their high-speed forms
+(`HighSpeed()` in `Descriptors/NetworkDescriptors.h`) and the port is asked for `highSpeed`.
+
+**Program start.** `app_main()` calls `Bsp::Init()` and then `DemoUsbNetwork::Run()`, which creates the threads and returns, since ESP-IDF's
+scheduler is running already. `Board::StartScheduler()` does nothing. `Application.cpp` is not built with this option: the VUB and WebSocket
+demos stay as they were.
+
+**Unique ID.** Twelve bytes, as the shared code reads them: the eFuse MAC (`MAC_FACTORY`, 6 bytes, `esp_efuse_mac_get_default()`), written twice.
+The host's MAC and the device's MAC then differ only in the last byte of the device's (`DemoProducts.h` adds 1 when they are equal), and the
+serial number repeats the six bytes. The chip's `OPTIONAL_UNIQUE_ID` (`esp_efuse_table.csv`, line 264) is not read.
+
+**Random source.** `esp_random()`. The chip has no radio, so the entropy is the SAR ADC noise, which ESP-IDF keeps enabled after the start on
+chips without a radio, and the generator's secondary source (`random.rst` in the ESP-IDF documentation). `/status` gives `entropySamples: null`.
+
+**Stacks and buffers.** The stacks are in words: 1024 for the runner and the web thread, 768 for each stream service. After a load of all services the
+runner had used 1,076 bytes, the web thread 1,552 and a stream service 936. TCP: 5 connections, rings of 16384 bytes each way, in internal RAM.
+NCM: NTBs of 16384 bytes each way and 16 frames each way. The stream buffers and the HTTP write buffer hold 4 segments of 1460 bytes.
+
+**Rates**, measured with a Windows 11 PC, every byte checked where it comes back:
+
+| What | Rate or time |
+|------|-------------:|
+| PC to board (discard) | 37 Mbit/s |
+| Board to PC (characters) | 41 Mbit/s |
+| Echo, each way at the same time | 22 Mbit/s |
+| HTTP, `/bytes` of 1,000,000 bytes | 44 Mbit/s |
+| Echo of 1 byte | median 0.7 ms, 99 % within 0.9 ms |
+| Echo of 1000 bytes | median 1.0 ms, 99 % within 1.9 ms |
+
+**Buffer DMA.** The NCM buffers are members of the library's `NcmFunction` (`Common/Protocols/Usb/Class/Cdc/NcmFunction.h`), in a static object of
+`DemoUsbNetwork.cpp`. The core moves a span without a copy only when it is aligned: an OUT span must start on a 64-byte cache line and be a
+multiple of 64 bytes, an IN span must start on a 4-byte word (`SpanQualifiesOut()` and `SpanQualifiesIn()` in
+`Periphery/Adapter/Port/ESP32/Common/UsbDwc2ESP.h`). The board part cannot align these buffers: they are the library's members, and an `alignas`
+in `Board.h` does not reach them. An `alignas(64)` on the two `std::array` members in `NcmFunction.h` would do it. Its cost is the padding of
+at most 63 bytes per member. Without it, each 512-byte packet of the OUT path goes through its bounce slot and a copy. The copy cost is not
+measured.
+
+**Sizes** (ESP-IDF 5.5.2, `riscv32-esp-elf` 14.2, the `VHALDemoP4.elf` of the build with `sdkconfig.usb-network`; `riscv32-esp-elf-size -A`):
+
+| Section | Size |
+|---------|-----:|
+| flash text (`.flash.text`) | 201,656 B |
+| flash rodata (`.flash.rodata`) | 45,968 B |
+| DRAM data (`.dram0.data`) | 10,332 B |
+| DRAM bss (`.dram0.bss`) | 55,668 B |
+| high internal bss (`.dram1.bss`) | 256,264 B |
+
+The internal RAM is `sram_low` (183,248 B) and `sram_high` (393,216 B) in the map. After the static data, the heap starts at `0x4ff21580` in
+the low part and at `0x4ff7e910` in the high part (`_heap_start_low` and `_heap_start_high`), which leaves about 180 KB for the heap and the
+thread stacks at link time. That is the link-time figure: the free heap at run time is not measured.
+
+**Checked on the board** (Windows 11): the enumeration at 480 Mbit/s without a driver; the lease `192.168.7.100`, with the PC's default route unchanged;
+every service, and all of them at once, with no wrong byte and no dropped frame.
+
+**Not checked:** a replug of the cable, the PC's sleep and wake, a full-speed host, Linux and macOS, the free heap at run time and the NCM copy cost.
+
+
 ## Layout
 
 ```
