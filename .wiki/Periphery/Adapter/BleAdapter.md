@@ -1,6 +1,6 @@
 # BleAdapter
 
-Abstract adapter for Bluetooth Low Energy. It covers the peripheral role (advertising and a GATT server) and the observer role (scanning). It does not cover the central role: the adapter does not connect to other devices, and there is no GATT client in this version.
+Abstract adapter for Bluetooth Low Energy. It covers the peripheral role (advertising and a GATT server), the observer role (scanning), the central role (connecting to a peer) and a GATT client over a central connection. The central role and the client are optional: a port without them returns `notSupported` (see [Central and GATT Client](#central-and-gatt-client)).
 
 Header: `#include <Adapter/BleAdapter.h>`
 
