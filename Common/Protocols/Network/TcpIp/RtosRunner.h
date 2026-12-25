@@ -5,8 +5,8 @@
 // Who calls what. Call, Wait and WaitForActivity may be called from any thread but the runner's own, and not from the work function, a handler
 // of the stack, or a function given to Call or Wait: those run with the lock held, and a second lock of it deadlocks on FreeRTOS and stops on the
 // host. SetWork() and Start() are called once, from one thread, before the other threads use the runner. A link's service handler only signals
-// the thread, so it may run in an interrupt or inside a call of the stack. The clock function is called from several threads at a time, the
-// thread's and its callers', without the lock, so it must be safe for that.
+// the thread, so it may run in an interrupt or inside a call of the stack. The clock function is called from several threads at a time: by the
+// thread while it waits, without the lock, and by its passes and the callers, with it. It must be safe for that.
 //
 // Life. Start() creates the thread, which runs as long as the program does: the OS layer cannot end a thread, so there is no Stop(), and the
 // runner must outlive every thread that uses it.
