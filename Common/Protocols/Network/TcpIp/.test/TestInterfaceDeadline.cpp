@@ -121,6 +121,7 @@ public:
 	uint32 corruptEvery = 0U;
 	uint32 reorderEvery = 0U;
 	uint32 duplicateEvery = 0U;
+	uint32 refuseEvery = 0U;
 
 
 	explicit LogLink(MacAddress address) : SimulatedLink(address) {
@@ -142,6 +143,11 @@ public:
 		if (dropEvery != 0U && attempts % dropEvery == 0U) {
 			log.push_back(Logged{ deadlineNowMs, Masked(bytes) });
 			return ResultStatus::ok;
+		}
+
+		// A link that is up and refuses a frame: the sender gets busy, and nothing is delivered or logged.
+		if (refuseEvery != 0U && attempts % refuseEvery == 0U) {
+			return ResultStatus::busy;
 		}
 
 		if (reorderEvery != 0U && attempts % reorderEvery == 0U && held.empty()) {
@@ -393,6 +399,7 @@ struct Mix {
 	uint32 corruptEvery = 0U;
 	uint32 reorderEvery = 0U;
 	uint32 duplicateEvery = 0U;
+	uint32 refuseEvery = 0U;
 };
 
 
@@ -445,6 +452,8 @@ Outcome Drive(const Script& unsorted, const Mix& mix, bool everyMs, uint32 start
 	world->linkOne.corruptEvery = mix.corruptEvery;
 	world->linkOne.reorderEvery = mix.reorderEvery;
 	world->linkOne.duplicateEvery = mix.duplicateEvery;
+	world->linkOne.refuseEvery = mix.refuseEvery;
+	world->linkTwo.refuseEvery = mix.refuseEvery;
 	world->linkTwo.dropEvery = mix.dropEvery;
 	world->linkTwo.corruptEvery = mix.corruptEvery;
 	world->linkTwo.reorderEvery = mix.reorderEvery;
@@ -774,8 +783,8 @@ std::vector<NamedScript> Scripts() {
 // The fault mixes of the property: no fault, a lost frame in seven, one in three, a corrupted frame in five, a frame held back in four until the
 // next one is delivered, and a frame delivered twice in five. The link delivers at the send, so a held frame is released by the next send, which
 // both runs make at the same millisecond: the frames can be compared as they are.
-std::array<Mix, 6> Mixes() {
-	return { Mix{ 0U, 0U }, Mix{ 7U, 0U }, Mix{ 3U, 0U }, Mix{ 0U, 5U }, Mix{ 0U, 0U, 4U, 0U }, Mix{ 0U, 0U, 0U, 5U } };
+std::array<Mix, 7> Mixes() {
+	return { Mix{ 0U, 0U }, Mix{ 7U, 0U }, Mix{ 3U, 0U }, Mix{ 0U, 5U }, Mix{ 0U, 0U, 4U, 0U }, Mix{ 0U, 0U, 0U, 5U }, Mix{ 0U, 0U, 0U, 0U, 3U } };
 }
 
 
@@ -804,7 +813,7 @@ void CheckSame(const char* builderName, const char* name, uint32 mixIndex, const
 template <auto build>
 void CheckProperty(const char* builderName, uint32 startMs, bool longRuns, const std::vector<uint32>& mixIndexes) {
 	std::vector<NamedScript> scripts = Scripts();
-	std::array<Mix, 6> mixes = Mixes();
+	std::array<Mix, 7> mixes = Mixes();
 	for (const NamedScript& named : scripts) {
 		if (named.endMs > 20000U && !longRuns) {
 			continue;
@@ -1232,7 +1241,7 @@ void CheckNoDeadlineWhenIdle() {
 int main() {
 	// The clock starts 4.096 s before its 32-bit wrap, so that the scripts cross it.
 	const uint32 nearWrap = 0xFFFFF000U;
-	const std::vector<uint32> allMixes{ 0U, 1U, 2U, 3U, 4U, 5U };
+	const std::vector<uint32> allMixes{ 0U, 1U, 2U, 3U, 4U, 5U, 6U };
 	const std::vector<uint32> someMixes{ 0U, 2U, 4U, 5U };
 	CheckProperty<&BuildPlain>("plain", 0U, true, allMixes);
 	CheckProperty<&BuildOutOfOrder>("ooo", 0U, false, someMixes);
