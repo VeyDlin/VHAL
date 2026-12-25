@@ -199,7 +199,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if(static_cast<uint64>(sizeof(T)) * to.size() > maxUint32Value) {
+		if(to.size() > maxUint32Value / sizeof(T)) {
 			return ResultStatus::outOfRange;
 		}
 
