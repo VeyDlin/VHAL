@@ -15,7 +15,7 @@
 // host is the model's host side: SETUP tokens and the data stages of the control transfers, IN and OUT tokens on the bulk pair and the
 // notification endpoint. The bulk endpoints of the high-speed device are 512 bytes, which the model checks in its packet size rule
 // (USB 2.0 section 5.8.3), and the blocks are 512 and 1024 bytes with the zero-length packet the NCM 1.0 specification asks for.
-// Every case runs on the slave adapter and on the buffer DMA adapter, the one the demo's board uses. The expected bytes are written here by
+// Every case runs on the slave adapter and on the buffer DMA adapter (AusbBufferDma). The expected bytes are written here by
 // hand.
 
 
