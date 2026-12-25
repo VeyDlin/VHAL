@@ -11,6 +11,7 @@ namespace OS {
 		// The bits of an event group that the user may set. A port keeps the others for itself: FreeRTOS keeps control bits in its group
 		// (8 usable bits with 16-bit ticks, 24 with 32-bit ticks). A user of the group must not go above this count.
 		static constexpr std::size_t BitCount = RtosWrapper::eventBitCount;
+		static_assert(BitCount <= sizeof(tEventBits) * 8U, "VHAL: the bits of an event group must fit in tEventBits");
 		static constexpr tEventBits defaultMask = { 0b11111111 };
 
 	public:
