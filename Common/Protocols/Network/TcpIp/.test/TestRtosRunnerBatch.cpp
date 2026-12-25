@@ -236,6 +236,16 @@ constexpr int64 seenLimitUs = 20000;
 constexpr int64 injectLimitUs = 15000000;
 
 
+// The link of the random-arrival test. Its own global, since the runner of this test lives on after the test, and the transfer below sets the
+// links of its own runners.
+BatchLink *seenServerLink = nullptr;
+
+
+void ProcessSeenBlock() {
+	seenServerLink->Process();
+}
+
+
 struct SeenServer {
 	BatchServerRunner *runner = nullptr;
 	NoServiceBatchLink *link = nullptr;
@@ -265,10 +275,10 @@ void RunSeenServer(SeenServer *server) {
 // server's time-out of one second. The distances are spun, since a sleep of 2 ms lasts about 15 ms on Windows.
 void EveryFrameIsSeenWithin20Ms() {
 	NoServiceBatchLink *link = new NoServiceBatchLink(macServer);
-	batchServerLink = link;
+	seenServerLink = link;
 	BatchServerStack& stack = *new BatchServerStack(*link);
 	BatchServerRunner& runner = *new BatchServerRunner(stack);
-	runner.SetWork(Callback::Function<void()>(&ProcessServerBlock));
+	runner.SetWork(Callback::Function<void()>(&ProcessSeenBlock));
 	VHAL_CHECK_EQ(runner.Start(), ResultStatus::ok);
 
 	SeenServer *server = new SeenServer();
