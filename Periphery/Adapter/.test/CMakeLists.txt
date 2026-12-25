@@ -8,4 +8,5 @@ vhal_test(GLOB Test*.cpp
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS -O2 -pthread
-  LIBS pthread)
+  LIBS pthread
+  THREADS)

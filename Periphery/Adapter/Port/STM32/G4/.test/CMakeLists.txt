@@ -14,6 +14,7 @@ vhal_test(
     -O2
     -pthread
   LIBS
-    -pthread)
+    -pthread
+  THREADS)
 
 vhal_size(size/SizeG4I2c.cmake)

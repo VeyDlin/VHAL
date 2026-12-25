@@ -10,7 +10,8 @@ vhal_test(
   OPTIONS
     -pthread
   LIBS
-    -pthread)
+    -pthread
+  THREADS)
 
 vhal_test(
   GLOB Demo*.cpp
@@ -21,7 +22,8 @@ vhal_test(
   OPTIONS
     -pthread
   LIBS
-    -pthread)
+    -pthread
+  THREADS)
 
 vhal_fail(
   BuilderErrors

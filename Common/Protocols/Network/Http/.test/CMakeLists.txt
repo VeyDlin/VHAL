@@ -46,7 +46,8 @@ vhal_test(TestHttpServer.cpp
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
-  LIBS "$<$<PLATFORM_ID:Windows>:ws2_32>")
+  LIBS "$<$<PLATFORM_ID:Windows>:ws2_32>"
+  THREADS)
 
 vhal_test(TestHttpWikiExamples.cpp
   INCLUDES

@@ -8,4 +8,5 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS -pthread
-  LIBS -pthread)
+  LIBS -pthread
+  THREADS)

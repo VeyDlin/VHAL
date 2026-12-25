@@ -884,8 +884,6 @@ vhal_test(TestSocketPortRobustness.cpp
 # The runner with a thread of its own (RtosRunner) on the host port, with real threads: a wait ends by its event (the latency over 200 events), the
 # time-outs of 0, 1 and 200 ms, more waiters than bits, WaitForActivity, the lost wake-up of two waiters over 300 rounds, and Start and Call. The
 # threads run in parallel, so the thread sanitizer checks the runner (sanitize-thread.sh with this folder).
-find_package(Threads REQUIRED)
-
 vhal_test(TestRtosRunnerWait.cpp
   INCLUDES
     "${CMAKE_CURRENT_SOURCE_DIR}/config"
@@ -893,7 +891,7 @@ vhal_test(TestRtosRunnerWait.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-  LIBS Threads::Threads)
+  THREADS)
 
 # The runner's thread with nothing to do sleeps: two seconds of idle connections make at most a handful of passes, and a flood of frames makes
 # one pass for each event, not a spin. The work function runs once in each pass. A link without a service handler is polled, and a
@@ -905,7 +903,7 @@ vhal_test(TestRtosRunnerSchedule.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-  LIBS Threads::Threads)
+  THREADS)
 
 # Four socket ports in four threads, and one listener in its own thread that echoes each of four connections. Both ends of the wire have a
 # runner of their own, and every byte of every connection comes back right.
@@ -916,7 +914,7 @@ vhal_test(TestRtosRunnerTransfer.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-  LIBS Threads::Threads)
+  THREADS)
 
 # HttpServer in one thread, with its loop Process() and WaitForActivity(), and three HttpClients in three threads: each one makes its requests
 # over its own connection, and every response is read whole.
@@ -927,7 +925,7 @@ vhal_test(TestRtosRunnerHttp.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-  LIBS Threads::Threads)
+  THREADS)
 
 # The runner's waits at 100 ticks per second: a wait of 2 ms ends at its rounded tick count and does not spin, and a wait for an event still ends
 # by the event.
@@ -939,16 +937,11 @@ vhal_test(TestRtosRunnerTickRate.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
   DEFINES VHAL_RTOS_HOST_TICK_HZ=100
-  LIBS Threads::Threads)
+  THREADS)
 
 # Blocks of frames, as USB CDC-NCM delivers them: 2000 frames at random distances, each seen by a server that waits for activity, a megabyte over a
 # link whose work function moves each block, checked against the rate of one frame per poll interval, and a caller that gets its turn in a flood of
 # blocks. The program asks Windows for a 1 ms timer resolution (timeBeginPeriod), which is in winmm.
-set(tcpipBatchLibs Threads::Threads)
-if(WIN32)
-  list(APPEND tcpipBatchLibs winmm)
-endif()
-
 vhal_test(TestRtosRunnerBatch.cpp
   INCLUDES
     "${CMAKE_CURRENT_SOURCE_DIR}/config"
@@ -956,7 +949,8 @@ vhal_test(TestRtosRunnerBatch.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-  LIBS ${tcpipBatchLibs})
+  LIBS $<$<PLATFORM_ID:Windows>:winmm>
+  THREADS)
 
 # The runner header alone: it includes what it needs, and its OS layer finds VHALConfig.h in the config folder of this folder.
 vhal_headers("${VHAL_ROOT}/Common/Protocols/Network/TcpIp/RtosRunner.h"
@@ -1008,8 +1002,6 @@ vhal_test(TestSocketPortDnsSharing.cpp
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 
-find_package(Threads REQUIRED)
-
 # The socket ports with real threads, each stack with a mutex and a thread that polls it: a listener thread and three workers serve 360 pooled
 # connections for three client threads, two names resolve through one DnsClient in two threads, one port is read and written by two threads
 # with 200 KB each way, and a Close from another thread ends a waiting read and a waiting write.
@@ -1020,4 +1012,4 @@ vhal_test(TestSocketPortThreads.cpp
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-  LIBS Threads::Threads)
+  THREADS)

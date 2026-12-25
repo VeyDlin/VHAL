@@ -10,7 +10,8 @@ vhal_test(
     "${VHAL_ROOT}/Common"
     "${CMAKE_CURRENT_SOURCE_DIR}"
   OPTIONS -pthread
-  LIBS -pthread)
+  LIBS -pthread
+  THREADS)
 
 vhal_fail(
   BuilderErrors
