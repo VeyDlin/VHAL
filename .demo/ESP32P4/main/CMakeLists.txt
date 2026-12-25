@@ -1,7 +1,18 @@
-# One demo is built: the WebSocket client test when its option is on, the VUB demo otherwise. The VUB demo's static buffers take about
-# 200 KB of internal RAM, which the Wi-Fi coprocessor stack needs. The requirements are unconditional: a requirement that depends on a
-# Kconfig option is not seen by the early expansion of the component graph, which runs before sdkconfig is loaded.
-if(CONFIG_VHAL_DEMO_WEBSOCKET_CLIENT)
+# One demo is built: the USB network demo when its option is on, the WebSocket client test when its option is on, the VUB demo otherwise. The VUB
+# demo's static buffers take about 200 KB of internal RAM, which the Wi-Fi coprocessor stack needs. The requirements are unconditional: a
+# requirement that depends on a Kconfig option is not seen by the early expansion of the component graph, which runs before sdkconfig is loaded.
+# The USB network demo runs in app_main() (main.cpp), so the application's tasks in Application.cpp are not built with it.
+set(appSources "../Application/Application.cpp")
+set(demoIncludes "")
+if(CONFIG_VHAL_DEMO_USB_NETWORK)
+    set(appSources "")
+    set(demoIncludes "../Application/DemoUsbNetwork" "../../Shared")
+    set(demoSources
+        "../Application/DemoUsbNetwork/Board.cpp"
+        "../../Shared/UsbNetwork/DemoUsbNetwork.cpp"
+        "../../Shared/UsbNetwork/Network/StreamService.cpp"
+        "../../Shared/UsbNetwork/Network/WebService.cpp")
+elseif(CONFIG_VHAL_DEMO_WEBSOCKET_CLIENT)
     set(demoSources "../Application/DemoWebSocketClient/DemoWebSocketClient.cpp")
 else()
     set(demoSources "../Application/DemoVubSd/DemoVubSd.cpp" "../Application/DemoVubSd/Storage/SdStorage.cpp")
@@ -11,12 +22,13 @@ idf_component_register(
     SRCS
         "../main.cpp"
         "../Bsp/Bsp.cpp"
-        "../Application/Application.cpp"
+        ${appSources}
         "${VHAL_DIR}/Periphery/System/System.cpp"
         "${VHAL_DIR}/Periphery/Adapter/Port/ESP32/System.cpp"
         ${demoSources}
     INCLUDE_DIRS
         "../Bsp" "../Application"
+        ${demoIncludes}
         "${VHAL_DIR}/Periphery" "${VHAL_DIR}/Common"
         "${VHAL_DIR}/Common/Protocols/Usb/.tool/common"
     # The Wi-Fi station and the lwIP sockets of the WebSocket client test (see the wiki of WiFiAdapter and SocketAdapter).
