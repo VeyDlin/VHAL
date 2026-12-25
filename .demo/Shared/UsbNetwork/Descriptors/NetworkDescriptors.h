@@ -14,8 +14,9 @@
 //
 // The order of the calls sets the string indexes: manufacturer 1, product 2, the serial number 3 (filled in at run time from the MCU's
 // unique ID), the communication interface's name 4, and the run-time MAC string 5 (iMACAddress, given by SetRuntimeString()).
-using NetworkUsb = UsbDescriptors<+[] {
-	return UsbDeviceBuilder()
+// A board with HighSpeed also gets the high-speed forms of the descriptors, which the boards without it do not have.
+using NetworkUsb = UsbDescriptors<+[]() -> UsbDeviceBuilder {
+	UsbDeviceBuilder device = UsbDeviceBuilder()
 		.VendorId(DemoProducts::VendorId)
 		.ProductId(Board::ProductId)
 		.DeviceRelease(DemoProducts::DeviceRelease)
@@ -29,6 +30,11 @@ using NetworkUsb = UsbDescriptors<+[] {
 				.NotificationIn(0x83)
 				.BulkIn(0x81)
 				.BulkOut(0x02)));
+	if constexpr (Board::HighSpeed) {
+		device.HighSpeed();
+	}
+
+	return device;
 }>;
 
 

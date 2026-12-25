@@ -36,6 +36,8 @@ public:
 	static constexpr std::size_t NcmTxFrames = 8U;
 	static constexpr std::size_t NcmRxFrames = 8U;
 	static constexpr uint16 ProductId = DemoProducts::NetworkNrf52ProductId;
+	// The USBD port runs at full speed only.
+	static constexpr bool HighSpeed = false;
 
 
 public:

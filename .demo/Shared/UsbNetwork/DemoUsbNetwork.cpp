@@ -146,7 +146,7 @@ void Run() {
 		Halt("runner");
 	}
 
-	if (usb.Start(UsbDeviceAdapter::Parameters()) != ResultStatus::ok) {
+	if (usb.Start(UsbDeviceAdapter::Parameters{ .highSpeed = Board::HighSpeed }) != ResultStatus::ok) {
 		Halt("usb");
 	}
 
