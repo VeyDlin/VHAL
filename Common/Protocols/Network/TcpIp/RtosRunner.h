@@ -12,12 +12,15 @@
 // runner must outlive every thread that uses it.
 //
 // The gate. There are two mutexes: the gate and the lock of the stack. Whoever wants the lock takes the gate first, and gives the gate back as
-// soon as it holds the lock. The thread does this at the start of each pass, and each caller at each of its calls. A caller that waits for the
-// lock therefore holds the gate, so a caller that has just unlocked stands at the gate until that waiter has the lock, and the highest-priority
-// waiter at the gate goes next. The gate gives the thread its passes only through the port's mutex. Zephyr's unlock hands the mutex to the
-// highest-priority waiter. FreeRTOS's unlock only puts the mutex back, and the woken waiter takes it when it runs, so a caller that locks again
-// at once may take the gate first; the thread then waits at the gate once more. On FreeRTOS, priority inheritance lifts a caller that holds the
-// gate while the thread waits for it. So the gate is a fairness of the port, not a guarantee, and the tests measure it.
+// soon as it holds the lock. The thread does this at the start of each pass, and each caller at each of its calls. What the gate gives: a
+// thread that has the gate and waits for the lock makes every other caller wait at the gate, so no caller takes the lock twice in a row while
+// that thread waits. A waiter that still waits for the gate is not yet protected: it gets the gate by the rule below.
+//
+// The rule, from FreeRTOS-Kernel queue.c of ESP-IDF v5.5.2. xQueueGenericSend puts the mutex back and readies the first waiter (lines 964 and
+// 991 to 993). The woken waiter takes the mutex only when it runs again, in the loop of xQueueSemaphoreTake (line 1725): it takes it if it is
+// still free (lines 1735 to 1742), and otherwise it blocks again (line 1829 on SMP, where queueUSE_LOCKS is 0, and line 1896 on one core). So a
+// waiter that was woken loses the mutex to a task that was faster. A switch to the woken waiter is asked for only when its priority is above
+// the caller's (lines 993 to 999). The gate is therefore a fairness of the port, not a guarantee, and the tests measure it.
 //
 // Priorities. The thread's priority is for latency on one core: a woken thread of higher priority runs at once, and does not wait until the
 // caller that woke it has unlocked and gone on. The gate does not need it: a thread of equal priority is correct too.
@@ -247,14 +250,14 @@ private:
 			} while (stack.HasFrame() && rounds < MaximumRounds);
 
 			bool more = stack.HasFrame();
-			uint32 passStart = stack.Now();
+			uint32 passEnd = stack.Now();
 			uint32 next = stack.MillisecondsToDeadline();
 			if (caused || tookFrame) {
 				activityCount++;
 			}
 
 			uint32 sleepMs = more ? 0U : SleepFor(next);
-			wakeAt = passStart + sleepMs;
+			wakeAt = passEnd + sleepMs;
 			OS::tEventBits waiters = claimedBits;
 			lock.UnLock();
 
@@ -262,7 +265,7 @@ private:
 				waiterEvent.Signal(waiters);
 			}
 
-			caused = more ? false : WaitForWake(passStart, sleepMs, next);
+			caused = more ? false : WaitForWake(passEnd, sleepMs, next);
 		}
 	}
 
@@ -299,16 +302,16 @@ private:
 	}
 
 
-	// Sleeps until a kick, or until sleepMs has passed on the stack's clock since passStart. The time already passed since passStart comes off
+	// Sleeps until a kick, or until sleepMs has passed on the stack's clock since passEnd. The time already passed since passEnd comes off
 	// each wait. True when a kick came, or when the deadline is due. The clock is read without the lock.
-	bool WaitForWake(uint32 passStart, uint32 sleepMs, uint32 next) {
+	bool WaitForWake(uint32 passEnd, uint32 sleepMs, uint32 next) {
 		for (;;) {
 			uint32 now = stack.Now();
-			if (Ticks::Elapsed(now, passStart, sleepMs)) {
-				return next != Ticks::NoDeadline && Ticks::Elapsed(now, passStart, next);
+			if (Ticks::Elapsed(now, passEnd, sleepMs)) {
+				return next != Ticks::NoDeadline && Ticks::Elapsed(now, passEnd, next);
 			}
 
-			uint32 left = sleepMs - (now - passStart);
+			uint32 left = sleepMs - (now - passEnd);
 			OS::tTaskEventMask bits = worker.WaitForSignal(OS::Rtos::WaitRoundedUp(std::chrono::milliseconds(left)), AllBits);
 			if ((bits & KickBit) != 0U) {
 				return true;
