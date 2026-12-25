@@ -10,6 +10,7 @@
 #include <HostTestSupport.h>
 #include <VhalCheck.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -86,6 +87,19 @@ public:
 };
 
 
+// Waits for a signal that never comes, with no time-out, and ends.
+class ShortThread: public OS::ThreadStatic<128> {
+public:
+	std::atomic<bool> ended { false };
+
+	void Execute() override {
+		static_cast<void>(WaitForSignal(0ms, 0xFFU));
+		ended.store(true);
+	}
+};
+
+
+std::array<ShortThread, 300> shortThreads;
 FlagThread flagThread;
 SignalWaiter signalBefore;
 SignalWaiter signalDuring;
@@ -226,6 +240,22 @@ void TestSleepUntilPeriods() {
 }
 
 
+// Threads that end at once, one after another. The end of a thread frees what the thread library keeps for it, and a mistake there spoils the
+// heap or the records of the threads that run: on Windows the program then crashes or hangs, here or in a later check.
+void TestManyShortThreads() {
+	for (ShortThread &thread : shortThreads) {
+		OS::Rtos::CreateThread(thread, OS::ThreadPriority::normal, "short");
+	}
+
+	uint32 ended = 0U;
+	for (const ShortThread &thread : shortThreads) {
+		ended += HostTest::WaitForFlag(thread.ended, 5000ms) ? 1U : 0U;
+	}
+
+	VHAL_CHECK_EQ(ended, static_cast<uint32>(shortThreads.size()));
+}
+
+
 // A critical section keeps another thread out until the section ends.
 void TestCriticalSectionExcludes() {
 	{
@@ -243,6 +273,7 @@ void TestCriticalSectionExcludes() {
 
 
 int main() {
+	TestManyShortThreads();
 	TestThreadRuns();
 	TestSleepDuration();
 	TestSleepOneMs();

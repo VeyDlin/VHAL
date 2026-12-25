@@ -92,6 +92,8 @@ namespace OS {
 		std::condition_variable changed;
 		tTaskEventMask bits = 0U;
 		bool resumed = false;
+		// Set once the creator has detached the thread. The thread starts its work after that (see Spawn).
+		std::atomic<bool> detached { false };
 	};
 
 	using tTaskContext = HostTaskContext;
@@ -277,7 +279,10 @@ namespace OS {
 				Fail("VHAL host port: a wait for a signal in an interrupt, which must not wait");
 			}
 
-			tTaskContext &context = CurrentContext();
+			// A thread that VHAL did not start has no handle, so nothing can signal it: it waits on a context of its own until its time-out. That
+			// context is on the stack and not thread_local: MinGW runs the destructor of a thread_local object after the thread's storage is freed.
+			tTaskContext unsignalled;
+			tTaskContext &context = currentTask != nullptr ? *currentTask : unsignalled;
 			std::unique_lock<std::mutex> lock(context.mutex);
 			WaitUntil(context.changed, lock, timeOut, [&context]() {
 				return context.bits != 0U;
@@ -300,7 +305,7 @@ namespace OS {
 				Fail("VHAL host port: a suspend in an interrupt, which must not wait");
 			}
 
-			if (taskHandle != &CurrentContext()) {
+			if (taskHandle != currentTask) {
 				Fail("VHAL host port: a thread can suspend only itself");
 			}
 
@@ -547,7 +552,7 @@ namespace OS {
 		static constexpr tTime halfTicks = std::numeric_limits<tTime>::max() / 2U;
 
 
-		// The thread that runs now, and the context of the main thread or of any other thread that VHAL did not start.
+		// The context of the thread that runs now, or null in the main thread and in any other thread that VHAL did not start.
 		inline static thread_local tTaskHandle currentTask = nullptr;
 
 
@@ -555,17 +560,6 @@ namespace OS {
 			std::fprintf(stderr, "%s\n", pMessage);
 			std::fflush(stderr);
 			std::abort();
-		}
-
-
-		static inline tTaskContext &CurrentContext() {
-			thread_local tTaskContext ownContext;
-
-			if (currentTask == nullptr) {
-				currentTask = &ownContext;
-			}
-
-			return *currentTask;
 		}
 
 
@@ -634,16 +628,24 @@ namespace OS {
 		// The entry of every VHAL thread on this port. It sets the thread's context as the one its signals use, then runs the owner's Run.
 		template<typename Owner, typename T>
 		static void Entry(T *pThread) {
+			while (!pThread->context.detached.load()) {
+				std::this_thread::yield();
+			}
+
 			currentTask = &pThread->context;
 			Owner::Run(pThread);
 		}
 
 
-		// Marks the thread as created and starts it detached. The thread object is the context of the thread's signals.
+		// Marks the thread as created and starts it detached. The thread object is the context of the thread's signals. The thread waits for its
+		// detach before it works, so it never ends before it: winpthreads, the thread library of MinGW, gives the record of a thread that ended
+		// first to another thread while the ending one still uses it (mingw-w64 issue 328, thread.c), and that other thread then hangs or crashes.
 		template<typename Owner, typename T>
 		static inline void Spawn(T &thread) {
 			thread.handle = &thread.context;
+			thread.context.detached.store(false);
 			std::thread(Entry<Owner, T>, &thread).detach();
+			thread.context.detached.store(true);
 		}
 	};
 }
