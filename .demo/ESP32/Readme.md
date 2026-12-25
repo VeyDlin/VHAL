@@ -123,3 +123,22 @@ The option "Run the LED strip demo instead of the blink demo" (`CONFIG_VHAL_DEMO
 - The demo drives four WS2812B or SK6812 pixels through `RmtLedTransport`, and moves one lit pixel along the strip every 200 ms.
 - `CONFIG_VHAL_DEMO_LED_STRIP_PIN` is the pin of the strip's data input: GPIO10 on the ESP32-C3, where GPIO18 is a line of the USB port, and GPIO18 on the other chips.
 - The chip must have the RMT peripheral. The wiki page of `RmtAdapter` lists the chips and their limits, and the page of the driver gives the input level that each LED part needs from a 3.3 V output.
+
+
+## Network Loop Self-Test
+
+The option "Run the network loop self-test instead of the blink demo" (`CONFIG_VHAL_DEMO_NETWORK_LOOP`, menuconfig → "VHAL demo: network loop self-test") replaces the blink task with `DemoNetworkLoop::Run()` (`Application/DemoNetworkLoop/`). The platform-independent part is in `.demo/Shared/NetworkLoop/`, which includes only VHAL headers. It excludes the other demos.
+
+- Two complete TCP/IP stacks in the chip, joined by a wire in memory. Each has an `RtosRunner` thread, and the clients, servers and gate threads of the cases are threads of their own. No network and no PC are needed: the output is UART0 at 115200 baud.
+- The defaults of the demo do not select it. Build it with the defaults file that selects it, `sdkconfig.network-loop`:
+
+```sh
+cd .demo/ESP32
+idf.py -D IDF_TARGET=esp32 -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.network-loop" build
+idf.py -p PORT -b 115200 flash monitor
+```
+
+- `sdkconfig.network-loop` selects the chip (`esp32`), the option, and two settings of the self-test: the Amazon SMP kernel (`CONFIG_FREERTOS_SMP`), which the gate case needs to pin its threads to a core with `vTaskCoreAffinitySet`, and the idle-task watchdogs off, since the gate case keeps one core busy. The SMP kernel is marked as under development in the ESP-IDF Kconfig.
+- The cases are in the order of the round: echo of one byte, 1000 round trips; transfer of 1 MB each way with every byte checked; the same with one frame lost; four connections in four threads; 100 HTTP requests; the gate in both directions; the control of the gate; three closes of a waiting call from another thread; the unused stacks.
+- Each case prints its numbers and then `PASS name` or `FAIL name: reason`. A round ends with `RESULT n passed, m failed`, and the next round starts 30 seconds after the start of this one, with its number. The control prints numbers with no verdict.
+- The sizes on the ESP32 at the time of writing: static internal RAM of 124,816 bytes (9,200 of data and 115,616 of bss, about 122 KB), and a flash image of 310 KB.
