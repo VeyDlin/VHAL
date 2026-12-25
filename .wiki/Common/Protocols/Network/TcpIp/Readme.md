@@ -127,9 +127,9 @@ The stack has not run on a board yet. Every test of steps 1 to 4 runs on the PC.
 inline ResultStatus ArpRequestRoundTrip() {
 	TcpIp::ArpPacket request;
 	request.operation = TcpIp::ArpPacket::operationRequest;
-	request.senderMacAddress = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0A } };
-	request.senderAddress = Ipv4Address(192, 168, 1, 10);
-	request.targetAddress = Ipv4Address(192, 168, 1, 1);
+	request.senderMacAddress = "02:00:00:00:00:0A";
+	request.senderAddress = "192.168.1.10";
+	request.targetAddress = "192.168.1.1";
 
 	std::array<uint8, 28> buffer{};
 	Result<std::size_t> written = request.Encode(buffer);
@@ -244,7 +244,7 @@ using StackInterface = TcpIp::Interface<+[]{ return TcpIp::InterfaceBuilder().Cl
 // Brings the address up on a link and runs one pass of the receive path. The loop of the application calls Poll() again each time around.
 inline ResultStatus RunStack(EthernetLink& link) {
 	StackInterface stack(link);
-	ResultStatus status = stack.SetAddress(Ipv4Address(192, 168, 1, 10), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+	ResultStatus status = stack.SetAddress("192.168.1.10", "255.255.255.0", "192.168.1.1");
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -383,7 +383,7 @@ inline ResultStatus UdpExchange(UdpExampleInterface& stack) {
 
 	TcpIp::UdpSocket socket = opened.Value();
 	const std::array<uint8, 2> data = { 0x68, 0x69 };
-	ResultStatus sent = stack.SendTo(socket, Endpoint{ Ipv4Address(10, 0, 0, 2), 53U }, data);
+	ResultStatus sent = stack.SendTo(socket, Endpoint{ "10.0.0.2", 53U }, data);
 	if (sent != ResultStatus::ok) {
 		return sent;
 	}

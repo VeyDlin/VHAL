@@ -55,13 +55,11 @@ A string argument arrives as `std::string_view`, and an optional one as `std::op
 A handler that returns an error status fails the line:
 
 ```cpp
-AtStatus Deny(AtCall<App> call) {
-	static_cast<void>(call);
+AtStatus Deny(AtCall<App>) {
 	return AtCmeError(3);       // +CME ERROR: 3, or its text when the dialect asks for text
 }
 
-AtStatus Bad(AtCall<App> call) {
-	static_cast<void>(call);
+AtStatus Bad(AtCall<App>) {
 	return AtStatus{ResultStatus::error};   // ERROR
 }
 ```

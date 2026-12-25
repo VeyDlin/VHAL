@@ -84,7 +84,7 @@ void SetDevice(HttpExchange& exchange) {
         return;
     }
 
-    exchange.Respond(204U, std::string_view());
+    exchange.Respond(204U);
 }
 ```
 
@@ -207,7 +207,7 @@ void UploadPiece(std::span<const uint8> piece) {
 
 // Runs once the whole body has arrived.
 void UploadAnswer(HttpExchange& exchange) {
-    exchange.Respond(204U, std::string_view());
+    exchange.Respond(204U);
 }
 
 // The upload did not finish, so the partial image is dropped.
@@ -255,7 +255,7 @@ void SelfTestStep(HttpExchange& exchange) {
         return;
     }
 
-    exchange.Respond(200U, std::string_view("passed"));
+    exchange.Respond(200U, "passed");
 }
 
 // Starts the command, and leaves the answer to the step. A command that is not done after 60 s gets 500.

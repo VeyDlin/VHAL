@@ -36,8 +36,7 @@ static FakeUartHandle* const USART1 = nullptr;
 AUart uart(USART1);
 Vub::UartLink<AUart> uartLink(uart);
 
-void OnConsolePayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnConsolePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using Console = Vub::Stack<+[] {
@@ -56,8 +55,7 @@ Console console(uartLink);
 // The device owns its CDC function: a 512-byte TX ring, a 256-byte RX ring and 128-byte transfers. The test gives it below.
 using CdcFunction = CdcAcmFunction<512, 256, 2>;
 
-void OnHostPayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnHostPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using HostCdc = Vub::Stack<+[] {
@@ -85,8 +83,7 @@ void CdcLoop() {
 // The device's vendor bulk function: a 512-byte TX ring, a 256-byte RX ring and 128-byte transfers.
 using VendorFunction = VendorBulkFunction<512, 256, 2>;
 
-void OnVendorPayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnVendorPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using HostVendor = Vub::Stack<+[] {
@@ -130,8 +127,7 @@ using Vendor64Usb = UsbDescriptors<+[] {
 			.Function(UsbHidBuilder().Report(Report64::Info).In(0x81).Out(0x02)));
 }>;
 
-void OnRemotePayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnRemotePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using Remote = Vub::Stack<+[] {
@@ -158,8 +154,7 @@ void HidLoop() {
 // The port is the slave of the device's I2C bus. Its mode and its address are set before the stack is built.
 FakeI2cSlavePort slaveI2c;
 
-void OnSlavePayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnSlavePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // No framing: the I2C link is a packet link, and each packet is one write or one read. The receive queue holds 4.
@@ -189,23 +184,15 @@ Vub::I2cMasterBus<FakeI2cMasterPort> masterBus(masterI2c);
 // One link for each slave address on the bus. The first keeps the default settings. The second raises the deadline of a transfer to 200 ms.
 using I2cLink = Vub::I2cMasterLink<FakeI2cMasterPort, 64>;
 
-Vub::I2cMasterLinkSettings SlowSettings() {
-	Vub::I2cMasterLinkSettings settings;
-	settings.transferTimeoutMs = 200;
-	return settings;
-}
-
 I2cLink linkToSlaveA(masterBus, 0x42);
-I2cLink linkToSlaveB(masterBus, 0x43, SlowSettings());
+I2cLink linkToSlaveB(masterBus, 0x43, { .transferTimeoutMs = 200 });
 
 // The router has a port on each link. Each port holds one slave, and the router reaches a slave by its address.
 uint32 I2cRouterClock() {
 	return static_cast<uint32>(System::GetMs() * 1000U);
 }
 
-void OnRouterPayload(const Vub::AddressMeta& meta, std::span<const uint8> payload) {
-	(void)meta;
-	(void)payload;
+void OnRouterPayload(const Vub::AddressMeta&, std::span<const uint8>) {
 }
 
 using Router = Vub::Stack<+[] {

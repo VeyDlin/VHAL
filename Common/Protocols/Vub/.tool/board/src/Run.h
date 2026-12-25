@@ -24,8 +24,8 @@ namespace VubBoard {
 
 
 	struct Options {
-		std::string link;
-		std::string port;
+		std::string link{};
+		std::string port{};
 		// The demo the bulk link talks to: g431 (DemoVub in .demo/STM32G4, the default), f411 (DemoVubPsram in .demo/STM32F4) or p4 (DemoVubSd
 		// in .demo/ESP32P4).
 		std::string target = "g431";
@@ -40,8 +40,8 @@ namespace VubBoard {
 		std::uint64_t transferBytes = 0;
 		// The file operation (--list, --get or --upload-file), its path on the device or the local file, and the local file of a get (--out).
 		FileMode fileMode = FileMode::none;
-		std::string filePath;
-		std::string outPath;
+		std::string filePath{};
+		std::string outPath{};
 	};
 
 

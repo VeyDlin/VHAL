@@ -24,8 +24,7 @@ struct Uart {
 };
 
 
-void OnPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
@@ -45,7 +44,7 @@ Device device(uart);
 
 void Run() {
 	const std::array<uint8, 3> hello = {0x11, 0x00, 0x22};
-	device.Send(std::span<const uint8>(hello.data(), hello.size()));
+	device.Send(hello);
 	device.Process();
 }
 }
@@ -62,8 +61,7 @@ struct Uart {
 };
 
 
-void OnPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
@@ -83,7 +81,7 @@ Device device(uart);
 
 void Run() {
 	const std::array<uint8, 3> hello = {0x11, 0x22, 0x33};
-	device.Send(std::span<const uint8>(hello.data(), hello.size()));
+	device.Send(hello);
 	device.Process();
 }
 }
@@ -100,8 +98,7 @@ struct Uart {
 };
 
 
-void OnPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 
@@ -141,7 +138,7 @@ void OnBaudChanged(uint32 baud) {
 
 void Run() {
 	const std::array<uint8, 2> hello = {0x11, 0x22};
-	device.Send(std::span<const uint8>(hello.data(), hello.size()));
+	device.Send(hello);
 	device.Process();
 }
 }

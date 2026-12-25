@@ -233,13 +233,12 @@ public:
 			HttpClient::Request request;
 			request.url = "http://192.168.7.2/hello";
 			if (client.Send(request) == ResultStatus::ok) {
-				static_cast<void>(client.ReadBody([](std::span<const uint8> piece) -> ResultStatus {
-					static_cast<void>(piece);
+				static_cast<void>(client.ReadBody([](std::span<const uint8>) -> ResultStatus {
 					return ResultStatus::ok;
 				}));
 			}
 
-			OS::Rtos::Sleep(std::chrono::milliseconds(1000));
+			OS::Rtos::Sleep(1000ms);
 		}
 	}
 
@@ -270,28 +269,22 @@ public:
 		}
 
 		// The link is down until the device starts, so the announcement of the address reports notReady. The address is kept.
-		ResultStatus addressed = stack.SetAddress(Ipv4Address(192, 168, 7, 1), Ipv4Address(255, 255, 255, 0), Ipv4Address());
+		ResultStatus addressed = stack.SetAddress("192.168.7.1", "255.255.255.0", "0.0.0.0");
 		if (addressed != ResultStatus::ok && addressed != ResultStatus::notReady) {
 			return addressed;
 		}
 
-		TcpIp::DhcpServerSettings leases;
-		leases.firstAddress = Ipv4Address(192, 168, 7, 100);
-		leases.router = Ipv4Address(192, 168, 7, 1);
-		ResultStatus leasing = dhcp.Start(leases);
+		ResultStatus leasing = dhcp.Start({ .firstAddress = "192.168.7.100", .router = "192.168.7.1" });
 		if (leasing != ResultStatus::ok) {
 			return leasing;
 		}
 
-		SocketListenerAdapter::Parameters parameters;
-		parameters.port = 80U;
-		parameters.backlog = 2U;
-		ResultStatus bound = listener.SetParameters(parameters);
+		ResultStatus bound = listener.SetParameters({ .port = 80U });
 		if (bound != ResultStatus::ok) {
 			return bound;
 		}
 
-		ResultStatus prepared = port.SetParameters(SocketAdapter::Parameters());
+		ResultStatus prepared = port.SetParameters({});
 		if (prepared != ResultStatus::ok) {
 			return prepared;
 		}
@@ -309,7 +302,7 @@ public:
 			return running;
 		}
 
-		ResultStatus connected = usb.Start(UsbDeviceAdapter::Parameters());
+		ResultStatus connected = usb.Start();
 		if (connected != ResultStatus::ok) {
 			return connected;
 		}
@@ -342,7 +335,7 @@ private:
 			return named;
 		}
 
-		const MacAddress deviceMac = { { 0x02, 0x00, 0x00, 0xAB, 0xCD, 0xF0 } };
+		const MacAddress deviceMac = "02:00:00:AB:CD:F0";
 		return ncm.SetMacAddress(deviceMac);
 	}
 
@@ -442,15 +435,13 @@ public:
 
 	// Sets the address of the interface, the DNS server, and the connect timeout of the port.
 	ResultStatus Start() {
-		ResultStatus addressed = stack.SetAddress(Ipv4Address(192, 168, 1, 20), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+		ResultStatus addressed = stack.SetAddress("192.168.1.20", "255.255.255.0", "192.168.1.1");
 		if (addressed != ResultStatus::ok) {
 			return addressed;
 		}
 
-		resolver.SetServers(Ipv4Address(192, 168, 1, 1), std::nullopt);
-		SocketAdapter::Parameters parameters;
-		parameters.connectTimeoutMs = 5000U;
-		return port.SetParameters(parameters);
+		resolver.SetServers("192.168.1.1");
+		return port.SetParameters({ .connectTimeoutMs = 5000U });
 	}
 
 
@@ -566,16 +557,13 @@ public:
 
 	// Sets the address of the interface, and binds the listener on port 80.
 	ResultStatus Start() {
-		ResultStatus addressed = stack.SetAddress(Ipv4Address(192, 168, 1, 10), Ipv4Address(255, 255, 255, 0), Ipv4Address(192, 168, 1, 1));
+		ResultStatus addressed = stack.SetAddress("192.168.1.10", "255.255.255.0", "192.168.1.1");
 		if (addressed != ResultStatus::ok) {
 			return addressed;
 		}
 
 		server.SetTimeouts(5000U, 5000U);
-		SocketListenerAdapter::Parameters parameters;
-		parameters.port = 80U;
-		parameters.backlog = 2U;
-		return listener.SetParameters(parameters);
+		return listener.SetParameters({ .port = 80U });
 	}
 
 
@@ -635,15 +623,13 @@ inline ResultStatus PortExchange(PortExampleInterface& stack) {
 	CooperativeRunner<PortExampleInterface> runner(stack);
 	DatagramPort<CooperativeRunner<PortExampleInterface>> port(runner);
 
-	DatagramAdapter::Parameters parameters;
-	parameters.localPort = 5000U;
-	ResultStatus opened = port.SetParameters(parameters);
+	ResultStatus opened = port.SetParameters({ .localPort = 5000U });
 	if (opened != ResultStatus::ok) {
 		return opened;
 	}
 
 	const std::array<uint8, 2> data = { 0x68, 0x69 };
-	ResultStatus sent = port.SendTo(Endpoint{ Ipv4Address(10, 0, 0, 2), 53U }, data);
+	ResultStatus sent = port.SendTo(Endpoint{ "10.0.0.2", 53U }, data);
 	if (sent != ResultStatus::ok) {
 		return sent;
 	}

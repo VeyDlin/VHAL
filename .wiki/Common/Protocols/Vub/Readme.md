@@ -252,8 +252,7 @@ struct PollLink {
 		}
 	}
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 
@@ -666,14 +665,12 @@ The block is used like a built-in one. The link of the board is a packet link: i
 struct BoardLink {
 	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().Framed().MaxPacket(64).FullDuplex();
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 };
 
-void OnPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using Board = Vub::Stack<+[] {
@@ -689,7 +686,7 @@ Board board(boardLink);
 
 void BoardSend() {
 	std::array<uint8, 3> hello = {1, 2, 3};
-	board.Send(std::span<const uint8>(hello.data(), hello.size()));
+	board.Send(hello);
 	board.Process();
 }
 ```
@@ -732,8 +729,7 @@ struct UsbLink {
 		sink.Report(value);
 	}
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 
@@ -994,8 +990,7 @@ void OnInOrder(const Vub::Meta&, std::span<const uint8> payload) {
 struct InOrderLink {
 	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().Framed().MaxPacket(64).FullDuplex();
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 };
@@ -1195,14 +1190,12 @@ use these three definitions, a packet link that takes every packet at once, its 
 struct OptionalLink {
 	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().Framed().MaxPacket(64).FullDuplex();
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 };
 
-void OptionalPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OptionalPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 uint32 OptionalNow() {
@@ -1278,7 +1271,7 @@ using RelayBoard = Vub::Stack<+[] {
 
 void SendThroughRelay(RelayBoard& board) {
 	std::array<uint8, 2> hello = {1, 2};
-	board.Requests().Send(std::span<const uint8>(hello.data(), hello.size()));
+	board.Requests().Send(hello);
 	board.Process();
 }
 ```

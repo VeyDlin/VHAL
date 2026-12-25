@@ -101,8 +101,7 @@ so `usbCdc` is a function of the real class.
 // The device owns its CDC function: a 512-byte TX ring, a 256-byte RX ring and 128-byte transfers. The link refers to it.
 using CdcFunction = CdcAcmFunction<512, 256, 2>;
 
-void OnHostPayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnHostPayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 using HostCdc = Vub::Stack<+[] {

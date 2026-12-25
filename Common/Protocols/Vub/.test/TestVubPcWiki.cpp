@@ -46,8 +46,7 @@ using PortStack = Vub::Stack<+[] {
 void RunPort() {
 	Vub::PC::SerialLink port;
 	PortStack stack(port);
-	Vub::PC::SerialLink::Settings settings;
-	if (port.Open("COM11", settings) == ResultStatus::ok) {
+	if (port.Open("COM11", {}) == ResultStatus::ok) {
 		stack.Process();
 	}
 }
@@ -126,14 +125,9 @@ using BulkStack = Vub::Stack<+[] {
 
 // Opens the vendor interface: on Windows by its interface GUID, on Linux by the vendor and product IDs and the interface number.
 void RunBulk() {
-	Vub::PC::BulkLink::Settings settings;
-	settings.interfaceGuid = "{53B72DEF-1477-422A-B645-D5267E3E44A6}";
-	settings.vendorId = 0x1209;
-	settings.productId = 0x0007;
-	settings.interfaceNumber = 4;
 	Vub::PC::BulkLink link;
 	BulkStack stack(link);
-	if (link.Open(settings) == ResultStatus::ok) {
+	if (link.Open({ .interfaceGuid = "{53B72DEF-1477-422A-B645-D5267E3E44A6}", .vendorId = 0x1209, .productId = 0x0007, .interfaceNumber = 4 }) == ResultStatus::ok) {
 		stack.Process();
 	}
 }

@@ -65,10 +65,10 @@ if (MakeUsbHexStringDescriptor(HostMac, macDescriptor) != ResultStatus::ok) {
 device.SetRuntimeString(ethernet.MacStringIndex(), macDescriptor);
 
 // The device's own address on the link, reported by GetMacAddress(); it must differ from the host's.
-const MacAddress DeviceMac = { { 0x02, 0x00, 0x00, 0xAB, 0xCD, 0xF0 } };
+const MacAddress DeviceMac = "02:00:00:AB:CD:F0";
 ethernet.SetMacAddress(DeviceMac);
 
-device.Start(UsbDeviceAdapter::Parameters());
+device.Start();
 ```
 
 `MakeUsbHexStringDescriptor()` is in `Descriptor/UsbHexStringDescriptor.h`; the MAC index is the one the function's layout gives, so the application does not number the strings itself. `SetMacAddress()` stores the device's own address, the one the [EthernetLink](../../../Network/EthernetLink.md) contract reports; it is refused once the device is configured.

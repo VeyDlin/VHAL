@@ -38,9 +38,7 @@ AtClient<Sensor, Binding, AtQueue<2>, AtRows<8>, AtAwait> sensor(out);
 The application sets the RTOS handle once, as for `WaitForYield`:
 
 ```cpp
-System::rtosDelayMsHandle = [](uint32 delay) -> bool {
-	return RtosDelay(delay);      // the port's delay, which gives the processor to the other tasks
-};
+System::rtosDelayMsHandle = RtosDelay;      // the port's delay, which gives the processor to the other tasks
 ```
 
 ---

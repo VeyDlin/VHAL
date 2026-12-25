@@ -191,7 +191,7 @@ int main() {
 	// page under Runtime Serial Number. Without the string, Start() refuses and the check below reports it.
 	SetUniqueSerialNumber();
 
-	ResultStatus status = device.Start(UsbDeviceAdapter::Parameters());
+	ResultStatus status = device.Start();
 	if (status != ResultStatus::ok) {
 		System::CriticalError("USB start failed");
 	}

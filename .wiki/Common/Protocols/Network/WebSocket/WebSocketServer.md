@@ -191,7 +191,7 @@ WebSocketServer<2U, 1024U> sessions;
 
 
 void Status(HttpExchange& exchange) {
-	exchange.Respond(200U, std::string_view("ok"));
+	exchange.Respond(200U, "ok");
 }
 
 
@@ -201,10 +201,7 @@ void OnOpen(WebSocketSessionId id, std::string_view) {
 
 
 // Echoes each complete message to the session that sent it.
-void OnMessage(WebSocketSessionId id, std::span<const uint8> piece, bool text, bool first, bool last) {
-	(void)piece;
-	(void)text;
-	(void)first;
+void OnMessage(WebSocketSessionId id, std::span<const uint8>, bool, bool, bool last) {
 	if (last) {
 		sessions.SendText(id, "ok");
 	}

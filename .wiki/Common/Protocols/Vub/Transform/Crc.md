@@ -79,14 +79,12 @@ A packet link with two CRC chains: the default engine with high byte first, and 
 struct BoardLink {
 	static constexpr Vub::LinkTraits traits = Vub::LinkTraits().Framed().MaxPacket(64).FullDuplex();
 
-	ResultStatus Send(std::span<const uint8> packet) {
-		(void)packet;
+	ResultStatus Send(std::span<const uint8>) {
 		return ResultStatus::ok;
 	}
 };
 
-void OnPacket(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnPacket(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // The packets of the board carry a CRC-16/MODBUS, high byte first. The default engine is the bitwise one.
@@ -112,7 +110,7 @@ Board board(boardLink);
 
 void BoardSend() {
 	std::array<uint8, 3> hello = {1, 2, 3};
-	board.Send(std::span<const uint8>(hello.data(), hello.size()));
+	board.Send(hello);
 	board.Process();
 }
 ```

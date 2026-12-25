@@ -39,7 +39,7 @@ Nothing is allocated. The receive buffer and the send buffer are `std::array`s w
 
 ## Building a Client
 
-The client is a template over a constant expression that returns the builder. The clock is a function that the application writes (see [A Complete Example](#a-complete-example) for the one used there):
+The client is a template over a constant expression that returns the builder. The clock is a function that returns milliseconds. Here it is `System::GetMs`, and the other examples of this page use it too:
 
 ```cpp
 #include <Adapter/SocketAdapter.h>
@@ -49,25 +49,20 @@ The client is a template over a constant expression that returns the builder. Th
 #include <Utilities/DataTypes.h>
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using Client = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.MaxPacketSize(256U)
 		.WriteTimeout(1000U)
 		.Subscriptions(4U, 64U)
-		.Clock<&MonotonicMs>();
+		.Clock<&System::GetMs>();
 }>;
 ```
 
 | Call | Default | Sets |
 |------|---------|------|
 | `.Transport<T>()` | None: required | The transport class that the client drives. `T` must satisfy `Mqtt::Transport` (see [Transports](Transports.md)). |
-| `.Clock<&Fn>()` | None: required | The function that returns the time in milliseconds as `uint32`. The client takes wrap-safe differences of its values. |
+| `.Clock<&Fn>()` | None: required | The function that returns the time in milliseconds, as `uint32` or `uint64`, for example `System::GetMs`. A `uint64` clock is cut to its low 32 bits. The client takes wrap-safe differences of its values. |
 | `.MaxPacketSize(bytes)` | 256 | The size of the receive buffer and the size of the send buffer, each. The receiver refuses a packet larger than the receive buffer. |
 | `.WriteTimeout(ms)` | 1000 | The time that one write may take, in milliseconds. |
 | `.Subscriptions(count, maxFilterLength)` | `count` 0 (off), `maxFilterLength` 64 | The subscription table: room for `count` subscriptions, each with a filter of at most `maxFilterLength` bytes. |
@@ -222,24 +217,17 @@ A quality above the one the builder built returns `notSupported`, with nothing s
 
 
 // The clock of the client, in milliseconds, from the low 32 bits of the system count.
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using Client = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.Subscriptions(2U, 32U)
 		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
-		.Clock<&MonotonicMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
 // The outcome of a QoS 1 PUBLISH: ok for its PUBACK, noConnection when a close left it unacknowledged. The application records it here.
-void OnDelivery(uint16 packetIdentifier, ResultStatus status) {
-	(void)packetIdentifier;
-	(void)status;
+void OnDelivery(uint16, ResultStatus) {
 }
 
 
@@ -248,9 +236,7 @@ ResultStatus PublishReading(SocketAdapter& adapter) {
 	Mqtt::SocketTransport<> transport(adapter);
 	Client client(transport);
 
-	Client::ConnectOptions connectOptions;
-	connectOptions.clientIdentifier = "sensor-kitchen";
-	ResultStatus status = client.Connect("broker.example", 1883U, connectOptions);
+	ResultStatus status = client.Connect("broker.example", 1883U, { .clientIdentifier = "sensor-kitchen" });
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -258,9 +244,7 @@ ResultStatus PublishReading(SocketAdapter& adapter) {
 	client.SetDeliveryHandler(&OnDelivery);
 
 	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
-	Client::PublishOptions publishOptions;
-	publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
-	Result<uint16> identifier = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading), publishOptions);
+	Result<uint16> identifier = client.Publish("sensor/kitchen/temp", reading, { .quality = Mqtt::QualityOfService::AtLeastOnce });
 	if (identifier.IsErr()) {
 		return identifier.Error();
 	}
@@ -312,23 +296,16 @@ A close clears the inbound table, unless the store keeps the session and the con
 
 
 // The clock of the client, in milliseconds, from the low 32 bits of the system count.
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using Client = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
-		.Clock<&MonotonicMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
 // The outcome of a QoS 2 PUBLISH: ok for its PUBCOMP, noConnection when a close left it unacknowledged.
-void OnDelivery(uint16 packetIdentifier, ResultStatus status) {
-	(void)packetIdentifier;
-	(void)status;
+void OnDelivery(uint16, ResultStatus) {
 }
 
 
@@ -337,9 +314,7 @@ ResultStatus PublishCommand(SocketAdapter& adapter) {
 	Mqtt::SocketTransport<> transport(adapter);
 	Client client(transport);
 
-	Client::ConnectOptions connectOptions;
-	connectOptions.clientIdentifier = "dosing-pump";
-	ResultStatus status = client.Connect("broker.example", 1883U, connectOptions);
+	ResultStatus status = client.Connect("broker.example", 1883U, { .clientIdentifier = "dosing-pump" });
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -347,9 +322,7 @@ ResultStatus PublishCommand(SocketAdapter& adapter) {
 	client.SetDeliveryHandler(&OnDelivery);
 
 	const std::array<uint8, 2> command{ 0x31U, 0x30U };
-	Client::PublishOptions publishOptions;
-	publishOptions.quality = Mqtt::QualityOfService::ExactlyOnce;
-	Result<uint16> identifier = client.Publish("pump/command", std::span<const uint8>(command), publishOptions);
+	Result<uint16> identifier = client.Publish("pump/command", command, { .quality = Mqtt::QualityOfService::ExactlyOnce });
 	if (identifier.IsErr()) {
 		return identifier.Error();
 	}
@@ -530,7 +503,7 @@ private:
 static_assert(Mqtt::ClientSessionStore<SmallSessionStore>, "SmallSessionStore must satisfy Mqtt::ClientSessionStore");
 ```
 
-Pass it to the builder as `Mqtt::ClientBuilder().Transport<Mqtt::SocketTransport<>>().QualityOfService(Mqtt::QualityOfService::ExactlyOnce).SessionStore<SmallSessionStore>().Clock<&NowMs>()`.
+Pass it to the builder as `Mqtt::ClientBuilder().Transport<Mqtt::SocketTransport<>>().QualityOfService(Mqtt::QualityOfService::ExactlyOnce).SessionStore<SmallSessionStore>().Clock<&System::GetMs>()`.
 
 **The RAM store that keeps the session** is `MemorySessionStore<outbound, inbound, maxTopic, maxPayload>` (`MemorySessionStore.h`), with `keepsSession` true. It copies each outbound topic and payload into its own RAM, so a resend after a reconnect sends the same PUBLISH again, and it allocates nothing. Its four template arguments are its whole RAM: each outbound entry holds up to `maxTopic` bytes of topic and `maxPayload` bytes of payload, plus a few bytes of state, and each inbound identifier takes 2 bytes. A topic or payload longer than its bound returns `outOfRange`, and nothing is kept. The store lives in the client object, so it survives a reconnect while the client lives. It does not survive a reboot: for that, the EBDB store below keeps the same state in flash.
 
@@ -562,11 +535,6 @@ The example opens the database on the device's `IFileSystem`, creates it on the 
 #include <utility>
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // The store of the session: four outbound entries, each with a topic and a payload of up to 64 bytes, and four inbound QoS 2 identifiers.
 using PersistentStore = Mqtt::EbdbSessionStore<4U, 64U, 4U>;
 
@@ -577,7 +545,7 @@ using PersistentClient = Mqtt::Client<+[] {
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
 		.SessionStore<PersistentStore>()
-		.Clock<&MonotonicMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
@@ -618,18 +586,13 @@ ResultStatus RunPersistentSession(IFileSystem& fileSystem, std::span<uint8> aren
 	}
 
 	PersistentClient client(transport, std::move(store));
-	PersistentClient::ConnectOptions options;
-	options.clientIdentifier = "device-7";
-	options.cleanSession = false;
-	const ResultStatus connected = client.Connect("broker.example", 1883U, options);
+	const ResultStatus connected = client.Connect("broker.example", 1883U, { .clientIdentifier = "device-7", .cleanSession = false });
 	if (connected != ResultStatus::ok) {
 		return connected;
 	}
 
 	const std::array<uint8, 3> payload = { 1U, 2U, 3U };
-	PersistentClient::PublishOptions publishOptions;
-	publishOptions.quality = Mqtt::QualityOfService::ExactlyOnce;
-	const Result<uint16> published = client.Publish("sensor/temperature", payload, publishOptions);
+	const Result<uint16> published = client.Publish("sensor/temperature", payload, { .quality = Mqtt::QualityOfService::ExactlyOnce });
 	if (!published.IsOk()) {
 		return published.Error();
 	}
@@ -649,11 +612,6 @@ ResultStatus RunPersistentSession(IFileSystem& fileSystem, std::span<uint8> aren
 #include <Utilities/DataTypes.h>
 
 
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // A client whose session survives a close with Clean Session 0: four outbound entries with a topic of up to 32 bytes and a payload of up to 64
 // bytes each, and four inbound QoS 2 identifiers.
 using ResumingClient = Mqtt::Client<+[] {
@@ -661,7 +619,7 @@ using ResumingClient = Mqtt::Client<+[] {
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::ExactlyOnce, 4U)
 		.SessionStore<Mqtt::MemorySessionStore<4U, 4U, 32U, 64U>>()
-		.Clock<&MonotonicMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
@@ -779,11 +737,6 @@ If a resubscribe closes the connection, `Lost` comes before the `Connected` that
 #include <Utilities/Result/ResultStatus.h>
 
 // The clock: the low 32 bits of the system's millisecond count, which the client's differences are right across.
-uint32 ReconnectNowMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using ReconnectClient = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<SocketAdapter>>()
@@ -791,7 +744,7 @@ using ReconnectClient = Mqtt::Client<+[] {
 		.Subscriptions(4U, 64U)
 		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
 		.Reconnect(1000U, 60000U)
-		.Clock<&ReconnectNowMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
@@ -800,8 +753,7 @@ static const char brokerHost[] = "broker.local";
 static ResultStatus lastConnectedStatus = ResultStatus::noConnection;
 
 
-void OnAlarm(const ReconnectClient::Message& message) {
-	(void)message;
+void OnAlarm(const ReconnectClient::Message&) {
 }
 
 
@@ -813,11 +765,8 @@ void OnConnection(Mqtt::ConnectionEvent event, ResultStatus status) {
 
 
 void RunSensor(ReconnectClient& client) {
-	ReconnectClient::ConnectOptions options;
-	options.clientIdentifier = "sensor-7";
-	options.cleanSession = false;
 	client.SetConnectionHandler(&OnConnection);
-	if (client.Connect(brokerHost, 1883U, options) != ResultStatus::ok) {
+	if (client.Connect(brokerHost, 1883U, { .clientIdentifier = "sensor-7", .cleanSession = false }) != ResultStatus::ok) {
 		return;
 	}
 
@@ -1023,29 +972,24 @@ A PUBLISH whose head does not fit the server's Maximum Packet Size returns `buff
 
 
 // The clock of the client, in milliseconds: the low 32 bits of the system's count.
-inline uint32 AliasNowMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using AliasClient = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
 		.Transport<Mqtt::SocketTransport<>>()
 		.TopicAliases(4U, 8U, 32U)
-		.Clock<&AliasNowMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
 // The first PUBLISH sends the topic with its alias, and the second sends the alias with an empty topic.
 inline ResultStatus PublishReadingTwice(AliasClient& client) {
 	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
-	ResultStatus status = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+	ResultStatus status = client.Publish("sensor/kitchen/temp", reading);
 	if (status != ResultStatus::ok) {
 		return status;
 	}
 
-	return client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+	return client.Publish("sensor/kitchen/temp", reading);
 }
 ```
 
@@ -1065,18 +1009,13 @@ The example connects with a session that lasts an hour, lets the server assign t
 
 
 // The clock of the client, in milliseconds: the low 32 bits of the system's count.
-inline uint32 Version5NowMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using Client5 = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
 		.AssignedIdentifierLength(32U)
-		.Clock<&Version5NowMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
@@ -1086,12 +1025,13 @@ ResultStatus RunSensorVersion5(SocketAdapter& adapter) {
 
 	// The user property is held by the array, which lives as long as the Connect call.
 	std::array<Client5::UserProperty, 1> userProperties{ Client5::UserProperty{ "device", "kitchen" } };
-	Client5::ConnectOptions options;
-	options.clientIdentifier = "";
-	options.cleanSession = false;
-	options.properties.sessionExpiryIntervalSeconds = 3600U;
-	options.properties.userProperties = std::span<const Client5::UserProperty>(userProperties);
-	ResultStatus status = client.Connect("broker.example", 1883U, options);
+	ResultStatus status = client.Connect("broker.example", 1883U, {
+		.cleanSession = false,
+		.properties = {
+			.sessionExpiryIntervalSeconds = 3600U,
+			.userProperties = userProperties,
+		},
+	});
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -1105,7 +1045,7 @@ ResultStatus RunSensorVersion5(SocketAdapter& adapter) {
 	}
 
 	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
-	Result<uint16> published = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading), publishOptions);
+	Result<uint16> published = client.Publish("sensor/kitchen/temp", reading, publishOptions);
 	if (published.IsErr()) {
 		return published.Error();
 	}
@@ -1138,18 +1078,13 @@ MQTT 5.0 section 4.10 describes a request and its response with two properties o
 
 
 // The clock of the client, in milliseconds: the low 32 bits of the system's count.
-inline uint32 RequestNowMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 using RequestClient = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Version5()
 		.Transport<Mqtt::SocketTransport<>>()
 		.QualityOfService(Mqtt::QualityOfService::AtLeastOnce, 4U)
 		.Subscriptions(4U, 64U)
-		.Clock<&RequestNowMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
@@ -1175,9 +1110,7 @@ ResultStatus RunRequestVersion5(SocketAdapter& adapter) {
 	Mqtt::SocketTransport<> transport(adapter);
 	RequestClient client(transport);
 
-	RequestClient::ConnectOptions options;
-	options.clientIdentifier = "requester";
-	ResultStatus status = client.Connect("broker.example", 1883U, options);
+	ResultStatus status = client.Connect("broker.example", 1883U, { .clientIdentifier = "requester" });
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -1190,11 +1123,13 @@ ResultStatus RunRequestVersion5(SocketAdapter& adapter) {
 
 	// The request goes to the service's topic. Its Response Topic is the topic the answer is subscribed to.
 	const std::array<uint8, 2> request{ 0x72U, 0x71U };
-	RequestClient::PublishOptions publishOptions;
-	publishOptions.quality = Mqtt::QualityOfService::AtLeastOnce;
-	publishOptions.properties.responseTopic = "reply/requester";
-	publishOptions.properties.correlationData = std::span<const uint8>(requestIdentifier);
-	Result<uint16> published = client.Publish("service/status", std::span<const uint8>(request), publishOptions);
+	Result<uint16> published = client.Publish("service/status", request, {
+		.quality = Mqtt::QualityOfService::AtLeastOnce,
+		.properties = {
+			.responseTopic = "reply/requester",
+			.correlationData = requestIdentifier,
+		},
+	});
 	if (published.IsErr()) {
 		return published.Error();
 	}
@@ -1213,7 +1148,7 @@ ResultStatus RunRequestVersion5(SocketAdapter& adapter) {
 
 ## A Complete Example
 
-The example connects over TCP to a broker, subscribes with a lambda handler, publishes one reading, and runs a `Poll` loop. The adapter is the port's socket adapter, and the application sets its parameters before the call. The clock is a function the application writes. It reads the system's millisecond count, which is the same clock the WebSocket page uses with `System::GetMs()`. The count is 64-bit, so the function takes its low 32 bits, and the client's differences are wrap-safe.
+The example connects over TCP to a broker, subscribes with a lambda handler, publishes one reading, and runs a `Poll` loop. The adapter is the port's socket adapter, and the application sets its parameters before the call. The clock is `System::GetMs`, the system's millisecond count. It is 64-bit, and the client takes its low 32 bits, so the client's differences are wrap-safe.
 
 ```cpp
 #include <Adapter/SocketAdapter.h>
@@ -1226,22 +1161,16 @@ The example connects over TCP to a broker, subscribes with a lambda handler, pub
 #include <span>
 
 
-// The clock of the client, in milliseconds. System::GetMs() counts 64 bits, and the client takes the low 32. The low 32 bits wrap about
-// every 49 days, and the client's differences are wrap-safe.
-inline uint32 MonotonicMs() {
-	return static_cast<uint32>(System::GetMs());
-}
-
-
 // The application's handling of a setpoint. Its definition belongs to the application.
 void ApplySetpoint(uint8 value);
 
 
+// The clock of the client is System::GetMs(), named in the builder.
 using Client = Mqtt::Client<+[] {
 	return Mqtt::ClientBuilder()
 		.Transport<Mqtt::SocketTransport<>>()
 		.Subscriptions(2U, 32U)
-		.Clock<&MonotonicMs>();
+		.Clock<&System::GetMs>();
 }>;
 
 
@@ -1250,10 +1179,7 @@ ResultStatus RunSensorClient(SocketAdapter& adapter) {
 	Mqtt::SocketTransport<> transport(adapter);
 	Client client(transport);
 
-	Client::ConnectOptions options;
-	options.clientIdentifier = "sensor-kitchen";
-	options.keepAliveSeconds = 30U;
-	ResultStatus status = client.Connect("broker.example", 1883U, options);
+	ResultStatus status = client.Connect("broker.example", 1883U, { .clientIdentifier = "sensor-kitchen", .keepAliveSeconds = 30U });
 	if (status != ResultStatus::ok) {
 		return status;
 	}
@@ -1269,7 +1195,7 @@ ResultStatus RunSensorClient(SocketAdapter& adapter) {
 	}
 
 	const std::array<uint8, 2> reading{ 0x32U, 0x31U };
-	status = client.Publish("sensor/kitchen/temp", std::span<const uint8>(reading));
+	status = client.Publish("sensor/kitchen/temp", reading);
 	if (status != ResultStatus::ok) {
 		return status;
 	}

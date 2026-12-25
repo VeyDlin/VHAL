@@ -103,8 +103,7 @@ using PortStack = Vub::Stack<+[] {
 void RunPort() {
 	Vub::PC::SerialLink port;
 	PortStack stack(port);
-	Vub::PC::SerialLink::Settings settings;
-	if (port.Open("COM11", settings) == ResultStatus::ok) {
+	if (port.Open("COM11", {}) == ResultStatus::ok) {
 		stack.Process();
 	}
 }

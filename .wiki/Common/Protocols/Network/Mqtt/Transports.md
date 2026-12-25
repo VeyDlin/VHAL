@@ -96,10 +96,7 @@ The application sets up TLS on the adapter and then opens the transport:
 
 // Sets the adapter for TLS and a 5-second connect limit, then opens the connection to the broker.
 ResultStatus OpenBrokerOverTls(SocketAdapter& adapter) {
-	SocketAdapter::Parameters parameters;
-	parameters.protocol = SocketAdapter::Protocol::Tls;
-	parameters.connectTimeoutMs = 5000U;
-	ResultStatus status = adapter.SetParameters(parameters);
+	ResultStatus status = adapter.SetParameters({ .protocol = SocketAdapter::Protocol::Tls, .connectTimeoutMs = 5000U });
 	if (status != ResultStatus::ok) {
 		return status;
 	}

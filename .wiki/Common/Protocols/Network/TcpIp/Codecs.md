@@ -48,8 +48,8 @@ inline ResultStatus EthernetRoundTrip() {
 	const std::array<uint8, 3> payload = { 0x01, 0x02, 0x03 };
 
 	TcpIp::EthernetFrame frame;
-	frame.destination = MacAddress{ { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } };
-	frame.source = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 } };
+	frame.destination = "FF:FF:FF:FF:FF:FF";
+	frame.source = "02:00:00:00:00:01";
 	frame.etherType = TcpIp::EthernetFrame::etherTypeIpv4;
 	frame.payload = payload;
 
@@ -101,8 +101,8 @@ inline ResultStatus Ipv4RoundTrip() {
 	datagram.dontFragment = true;
 	datagram.timeToLive = 64;
 	datagram.protocol = TcpIp::Ipv4Packet::protocolIcmp;
-	datagram.source = Ipv4Address(192, 168, 1, 10);
-	datagram.destination = Ipv4Address(192, 168, 1, 1);
+	datagram.source = "192.168.1.10";
+	datagram.destination = "192.168.1.1";
 	datagram.payload = payload;
 
 	std::array<uint8, 28> buffer{};
@@ -209,8 +209,8 @@ inline ResultStatus EchoRequestRoundTrip() {
 	datagram.dontFragment = true;
 	datagram.timeToLive = 64;
 	datagram.protocol = TcpIp::Ipv4Packet::protocolIcmp;
-	datagram.source = Ipv4Address(192, 168, 1, 10);
-	datagram.destination = Ipv4Address(192, 168, 1, 1);
+	datagram.source = "192.168.1.10";
+	datagram.destination = "192.168.1.1";
 	datagram.payload = std::span<const uint8>(icmpBuffer.data(), icmpSize.Value());
 
 	std::array<uint8, 36> datagramBuffer{};
@@ -220,8 +220,8 @@ inline ResultStatus EchoRequestRoundTrip() {
 	}
 
 	TcpIp::EthernetFrame frame;
-	frame.destination = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x02 } };
-	frame.source = MacAddress{ { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 } };
+	frame.destination = "02:00:00:00:00:02";
+	frame.source = "02:00:00:00:00:01";
 	frame.etherType = TcpIp::EthernetFrame::etherTypeIpv4;
 	frame.payload = std::span<const uint8>(datagramBuffer.data(), datagramSize.Value());
 

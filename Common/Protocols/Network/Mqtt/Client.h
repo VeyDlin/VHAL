@@ -175,7 +175,7 @@ public:
 		uint32 sessionExpiryIntervalSeconds = 0U;
 		bool requestProblemInformation = true;
 		bool requestResponseInformation = false;
-		std::span<const UserProperty> userProperties;
+		std::span<const UserProperty> userProperties{};
 	};
 
 
@@ -197,7 +197,7 @@ public:
 	// The arguments of Connect. The Will is the MQTT 3.1.1 Will, or the Will with its Will Properties in a client built for MQTT 5.0.
 	struct ConnectOptions {
 		// The Client Identifier (MQTT 3.1.3.1). Its bytes must be a UTF-8 string of at most 65535 bytes, or Connect returns invalidData.
-		std::string_view clientIdentifier;
+		std::string_view clientIdentifier{};
 
 		// The Clean Session flag (MQTT 3.1.2.4). With false, the server may keep the session of an earlier connection (Session Present).
 		bool cleanSession = true;
@@ -205,13 +205,13 @@ public:
 		// The Keep Alive in seconds (MQTT 3.1.2.10). 0 turns the keep-alive off.
 		uint16 keepAliveSeconds = 60U;
 
-		std::optional<std::string_view> userName;
-		std::optional<std::span<const uint8>> password;
+		std::optional<std::string_view> userName{};
+		std::optional<std::span<const uint8>> password{};
 
 		// The Will Message that the server publishes when the connection ends without a DISCONNECT (MQTT 3.1.2.5). Its views must stay valid
 		// during Connect only: the CONNECT carries a copy. Its QoS is the server's delivery QoS and does not need the client's QoS module.
 		// The whole CONNECT must fit MaxPacketSize, or Connect returns the Writer's error.
-		std::optional<ClientWill<build>> will;
+		std::optional<ClientWill<build>> will{};
 
 		// How long Connect waits for the CONNACK, in milliseconds.
 		uint32 timeoutMs = 5000U;
@@ -225,14 +225,14 @@ public:
 	// during the call that gives them. Only the PublishOptions of a 5.0 client hold them (see the properties member there).
 	struct PublishProperties {
 		// 0 for unspecified bytes and 1 for UTF-8 character data (section 3.3.2.3.2). Any other value returns invalidParameter.
-		std::optional<uint8> payloadFormatIndicator;
-		std::optional<uint32> messageExpiryIntervalSeconds;
-		std::optional<std::string_view> contentType;
+		std::optional<uint8> payloadFormatIndicator{};
+		std::optional<uint32> messageExpiryIntervalSeconds{};
+		std::optional<std::string_view> contentType{};
 		// A Topic Name with no wildcard (MQTT-3.3.2-14). Anything else returns invalidParameter.
-		std::optional<std::string_view> responseTopic;
+		std::optional<std::string_view> responseTopic{};
 		// The Correlation Data is binary, of at most 65535 bytes (section 3.3.2.3.6).
-		std::optional<std::span<const uint8>> correlationData;
-		std::span<const UserProperty> userProperties;
+		std::optional<std::span<const uint8>> correlationData{};
+		std::span<const UserProperty> userProperties{};
 	};
 
 
@@ -287,8 +287,8 @@ public:
 		bool retainAsPublished = false;
 		Version5::RetainHandling retainHandling = Version5::RetainHandling::SendAtSubscribe;
 		// 1 to 268,435,455 (section 3.8.2.1.2). Zero and a larger value return invalidParameter.
-		std::optional<uint32> subscriptionIdentifier;
-		std::span<const UserProperty> userProperties;
+		std::optional<uint32> subscriptionIdentifier{};
+		std::span<const UserProperty> userProperties{};
 	};
 
 	// The handler that a message goes to: the handler of a subscription, or the catch-all of SetMessageHandler.

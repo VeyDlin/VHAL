@@ -92,8 +92,7 @@ The snippet is compiled in `TestVubLinkWiki.cpp` with the real `HidFunction<8>` 
 // The device's HID function: 64-byte input and output reports, and a queue of 8 input reports.
 using HidFunctionType = HidFunction<8>;
 
-void OnRemotePayload(const Vub::Meta&, std::span<const uint8> payload) {
-	(void)payload;
+void OnRemotePayload(const Vub::Meta&, std::span<const uint8>) {
 }
 
 // No framing: each report is one packet. The queue of received packets holds 3.
