@@ -625,7 +625,18 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 - Indications are one in flight per connection. A burst of `Notify()` to an indicating peer returns `busy` for every PDU after the first, until the peer confirms. Notifications have no such limit.
 - The limits in [Limits](#limits) are fixed.
 
-## BSP Configuration Example
+## Zephyr Port: Central and GATT Client
+
+The central role is compiled with `CONFIG_BT_CENTRAL`, and the GATT client with `CONFIG_BT_GATT_CLIENT`. Without an option, its methods return `notSupported`. The methods keep the contract of [Central and GATT Client](#central-and-gatt-client), with these differences from the ESP32 port.
+
+- Connect: the timeout is rounded up to the host's 10 ms units. `ConnectFailed` and `ConnectCancelled` are not told apart by the host: a cancel and a timeout both end the attempt with the same host code, so the port raises `ConnectCancelled` only when `CancelConnect()` was called before the end. A connection that the host reports and that ends before its first exchange comes as `Connected` followed by `Disconnected`.
+- Connect is refused with `busy` while a scan runs with the explicit scanner (unless `CONFIG_BT_SCAN_AND_INITIATE_IN_PARALLEL`), and with `outOfMemory` while the connection table is full, which includes a connectable advertisement that holds one connection object (`CONFIG_BT_MAX_CONN`).
+- Discovery: the host gives no error code at the end of a discovery. A peer's error and the end of the table look the same, so a discovery that ends while connected completes with `ok` (or `bufferOverflow` when the span was too small), and it completes with `noConnection` when the connection is gone. The ESP32 port reports the peer's errors.
+- Reads and writes: an ATT error from the peer maps to `notExist`, `accessError`, `authenticationFailed`, or `error`. A request in flight when the connection ends completes with `noConnection`, once, before the `Disconnected` event. A value longer than one PDU is read whole, and a write longer than MTU minus 3 is sent as a prepared write.
+- Write without response: the call returns when the write is queued and does not wait for a buffer. It returns `outOfMemory` when the queued writes of all connections reach `CONFIG_BT_ATT_TX_COUNT` minus one. The count is cleared when a connection ends. The ATT pool is shared with the server's notifications.
+- Subscribe and unsubscribe: notifications of a subscription report whether they are indications. Unsubscribe delivers no value from the call on, and it completes through a write of the configuration that the peer always answers, so a refused clear completes with the peer's error. When the host cannot remove the subscription at the call, the call returns the error, and the subscription stays until the connection ends. A subscription is volatile: it ends with its connection, and the next connection subscribes again.
+- Contexts: completions and notifications run in the Bluetooth work queue. The sent callback of a write without response runs in the system work queue and is not visible to the application.
+
 
 ```cpp
 // Bsp.h
