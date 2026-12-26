@@ -1,9 +1,10 @@
 """Installs the pinned Zephyr workspace that VHAL builds against. The workspace lives outside the VHAL tree.
 
 Usage:
-  python zephyr/install.py --workspace DIR [--sdk zephyr|nordic] [--with zigbee] [--accept-licenses] [--check] [--audit]
+  python zephyr/install.py --workspace DIR [--sdk zephyr|nordic] [--with ADD_ON]... [--accept-licenses] [--check] [--audit]
 
-A profile with closed components (licensed binaries) asks for consent before its first west command: the user types yes.
+The add-ons are listed under "addons" in versions.json, each with the SDK it belongs to. A profile with closed components
+(licensed binaries) asks for consent before its first west command: the user types yes.
 --accept-licenses skips the question. A second run on the same workspace and profile does not run west init again.
 --check reports the recorded state and the pinned versions. --audit lists each project with its licence file.
 """
@@ -23,7 +24,10 @@ VHAL_ROOT: Path = Path(__file__).resolve().parents[1]
 STATE_FILE_NAME: str = ".vhal-workspace.json"
 MINIMUM_PYTHON: tuple[int, int] = (3, 10)
 REQUIRED_TOOLS: tuple[str, ...] = ("git", "cmake", "ninja")
+SDK_FAMILIES: tuple[str, ...] = ("zephyr", "nordic")
 NORDIC_PROFILES: tuple[str, ...] = ("nordic", "nordic-zigbee")
+SIMULATOR_ADD_ON: str = "radio-simulator"
+SIMULATOR_FOLDER: Path = Path("tools") / "bsim"
 DEMO_BOARD: str = "nrf52840_uf2"
 DEMO_FOLDER: Path = VHAL_ROOT / ".demo" / "NRF52840Zephyr"
 
@@ -35,24 +39,65 @@ def load_versions(path: Path) -> dict[str, Any]:
 
 
 def select_profile(versions: dict[str, Any], sdk: str, extras: list[str]) -> dict[str, Any]:
+    add_ons: dict[str, Any] = versions["addons"]
+    name: str = sdk
+    selected: list[str] = []
     for extra in extras:
-        if extra != "zigbee":
+        if extra not in add_ons:
             raise ValueError(f"unknown add-on: {extra}")
 
-    if "zigbee" in extras and sdk != "nordic":
-        raise ValueError("--with zigbee needs --sdk nordic")
+        add_on: dict[str, Any] = add_ons[extra]
+        if add_on["sdk"] != sdk:
+            raise ValueError(f"--with {extra} needs --sdk {add_on['sdk']}")
 
-    name: str
-    if sdk == "zephyr":
-        name = "zephyr"
-    elif sdk == "nordic":
-        name = "nordic-zigbee" if "zigbee" in extras else "nordic"
-    else:
+        if extra not in selected:
+            selected.append(extra)
+        if "profile" in add_on:
+            name = add_on["profile"]
+
+    if sdk not in SDK_FAMILIES:
         raise ValueError(f"unknown SDK: {sdk}")
 
     profile: dict[str, Any] = dict(versions[name])
+    projects: list[str] = list(profile["projects"])
+    for extra in selected:
+        for project in add_ons[extra]["projects"]:
+            if project not in projects:
+                projects.append(project)
+
     profile["name"] = name
+    profile["family"] = sdk
+    profile["addons"] = selected
+    profile["projects"] = projects
     return profile
+
+
+def carry_recorded_add_ons(profile: dict[str, Any], versions: dict[str, Any], state: dict[str, Any] | None) -> dict[str, Any]:
+    # An add-on the workspace already has keeps its projects active, so a run that does not name it does not drop them.
+    # Only the projects are carried: the profile is still the one that was asked for.
+    if state is None:
+        return profile
+
+    add_ons: dict[str, Any] = versions["addons"]
+    selected: list[str] = list(profile["addons"])
+    projects: list[str] = list(profile["projects"])
+    for name in state.get("addons", []):
+        if name in selected or name not in add_ons or add_ons[name]["sdk"] != profile["family"]:
+            continue
+
+        selected.append(name)
+        for project in add_ons[name]["projects"]:
+            if project not in projects:
+                projects.append(project)
+
+    return profile | {"addons": selected, "projects": projects}
+
+
+def check_platform(versions: dict[str, Any], add_ons: list[str], platform: str) -> None:
+    for name in add_ons:
+        platforms: list[str] = versions["addons"][name].get("platforms", [])
+        if platforms and platform not in platforms:
+            raise ValueError(f"the add-on {name} runs on {', '.join(platforms)} only, not on {platform}")
 
 
 def ask_consent(closed: list[dict[str, str]], accept: bool, read_line: Callable[[str], str]) -> bool:
@@ -187,7 +232,10 @@ def plan_commands(
         # The -- keeps west config from reading the value, which starts with a dash, as an option.
         commands.append([python, "-m", "west", "config", "--", "manifest.project-filter", project_filter])
 
-    commands.append([python, "-m", "west", "update"])
+    # A shallow fetch of the pinned commit only: the history of the crypto projects alone is about 200 MB. The Nordic manifests
+    # import other manifests, and their update stays as west does it by default.
+    shallow: list[str] = ["--narrow", "-o=--depth=1"] if profile["name"] not in NORDIC_PROFILES else []
+    commands.append([python, "-m", "west", "update", *shallow])
 
     requirements: list[Path] = [workspace / "zephyr" / "scripts" / "requirements.txt"]
     if profile["name"] in NORDIC_PROFILES:
@@ -244,6 +292,10 @@ def check_workspace(workspace: Path, profile: dict[str, Any], sdk: dict[str, Any
             problems.append(f"{key} is {state.get(key)}, pinned {pinned[key]}")
     if state.get("sdk", {}).get("version") != sdk["version"]:
         problems.append(f"sdk version is {state.get('sdk', {}).get('version')}, pinned {sdk['version']}")
+    recorded_projects: list[str] = state.get("projects", [])
+    for project in pinned["projects"]:
+        if project not in recorded_projects:
+            problems.append(f"the project {project} is not in the recorded list")
     if not (workspace / "zephyr").is_dir():
         problems.append("the zephyr folder is missing")
     if not sdk_folder(workspace, sdk).is_dir():
@@ -283,23 +335,39 @@ def missing_tools() -> list[str]:
     return [tool for tool in REQUIRED_TOOLS if shutil.which(tool) is None]
 
 
-def env_sh_text(workspace: Path, sdk: dict[str, Any]) -> str:
+def simulator_environment(workspace: Path) -> dict[str, str]:
+    # The variables of the BabbleSim documentation (boards/native/nrf_bsim/doc/nrf52_bsim.rst): the output folder is the
+    # tools/bsim folder, and the components sit below it.
+    folder: str = (workspace / SIMULATOR_FOLDER).as_posix()
+    return {"BSIM_OUT_PATH": folder, "BSIM_COMPONENTS_PATH": f"{folder}/components/"}
+
+
+def env_sh_text(workspace: Path, sdk: dict[str, Any], simulator: bool) -> str:
     # A shell script for bash, also on Windows (Git Bash), so the paths use forward slashes; the venv's activate script is in
     # Scripts on Windows and in bin elsewhere.
     folder: str = "Scripts" if os.name == "nt" else "bin"
     base: str = workspace.as_posix()
-    return "\n".join(
-        [
-            "# Activates the VHAL Zephyr workspace. Source it: . vhal-env.sh",
-            f'. "{base}/.venv/{folder}/activate"',
-            f'export ZEPHYR_BASE="{base}/zephyr"',
-            f'export ZEPHYR_SDK_INSTALL_DIR="{sdk_folder(workspace, sdk).as_posix()}"',
-            "",
-        ]
-    )
+    lines: list[str] = [
+        "# Activates the VHAL Zephyr workspace. Source it: . vhal-env.sh",
+        f'. "{base}/.venv/{folder}/activate"',
+        f'export ZEPHYR_BASE="{base}/zephyr"',
+        f'export ZEPHYR_SDK_INSTALL_DIR="{sdk_folder(workspace, sdk).as_posix()}"',
+    ]
+    if simulator:
+        for name, value in simulator_environment(workspace).items():
+            lines.append(f'export {name}="{value}"')
+    lines.append("")
+    return "\n".join(lines)
 
 
-def write_env_files(workspace: Path, sdk: dict[str, Any]) -> None:
+def simulator_build(workspace: Path, runner: Callable[[list[str], Path, dict[str, str]], int]) -> int:
+    # make everything in tools/bsim builds the BabbleSim components and the simulator's Phy and libraries. Without
+    # BSIM_BUILD_FAIL_ASAP it goes on after a component that does not build, and still ends with 0.
+    environment: dict[str, str] = os.environ | simulator_environment(workspace) | {"BSIM_BUILD_FAIL_ASAP": "1"}
+    return runner(["make", "everything", "-j", str(os.cpu_count() or 1)], workspace / SIMULATOR_FOLDER, environment)
+
+
+def write_env_files(workspace: Path, sdk: dict[str, Any], simulator: bool) -> None:
     sdk_path: Path = sdk_folder(workspace, sdk)
     activate_cmd: Path = workspace / ".venv" / "Scripts" / "activate.bat"
 
@@ -313,7 +381,7 @@ def write_env_files(workspace: Path, sdk: dict[str, Any]) -> None:
         ]
     )
     (workspace / "vhal-env.cmd").write_text(cmd_text, encoding="utf-8")
-    (workspace / "vhal-env.sh").write_text(env_sh_text(workspace, sdk), encoding="utf-8", newline="\n")
+    (workspace / "vhal-env.sh").write_text(env_sh_text(workspace, sdk, simulator), encoding="utf-8", newline="\n")
 
 
 def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[str, Any]) -> int:
@@ -354,7 +422,7 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
     if repo.exists() and not pinned:
         print(f"{repo} is not a checkout at {profile['revision']}; removing it and cloning again")
         remove_tree(repo, workspace)
-    partial: dict[str, Any] = pinned_summary(profile, sdk) | {"complete": False}
+    partial: dict[str, Any] = pinned_summary(profile, sdk) | {"complete": False, "addons": profile["addons"]}
 
     def run_one(command: list[str]) -> int:
         print("+ " + " ".join(command), flush=True)
@@ -363,15 +431,30 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
             write_state(workspace, partial)
         return code
 
+    def run_build(command: list[str], cwd: Path, environment: dict[str, str]) -> int:
+        print("+ " + " ".join(command), flush=True)
+        return subprocess.run(command, cwd=cwd, env=environment, check=False).returncode
+
     code: int = run_commands(commands, run_one)
     if code != 0:
         print(f"a command failed with {code}; run the installer again to resume")
         return code
 
+    simulator: bool = SIMULATOR_ADD_ON in profile["addons"]
+    if simulator:
+        code = simulator_build(workspace, run_build)
+        if code != 0:
+            print(f"the simulator build failed with {code}; run the installer again to resume")
+            return code
+
     accepted: list[str] = [component["project"] for component in closed]
-    final: dict[str, Any] = pinned_summary(profile, sdk) | {"complete": True, "accepted_closed": accepted}
+    final: dict[str, Any] = pinned_summary(profile, sdk) | {
+        "complete": True,
+        "accepted_closed": accepted,
+        "addons": profile["addons"],
+    }
     write_state(workspace, final)
-    write_env_files(workspace, sdk)
+    write_env_files(workspace, sdk, simulator)
 
     demo_build: Path = workspace / "build" / DEMO_BOARD
     print(f"Activate the workspace: {workspace / 'vhal-env.cmd'} (Windows) or . {workspace / 'vhal-env.sh'} (Linux)")
@@ -383,7 +466,7 @@ def main(argv: list[str]) -> int:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description="Installs the pinned Zephyr workspace for VHAL.")
     parser.add_argument("--workspace", type=Path, required=True, help="the workspace folder, outside the VHAL tree")
     parser.add_argument("--sdk", choices=["zephyr", "nordic"], default="zephyr", help="the upstream or the Nordic tree")
-    parser.add_argument("--with", dest="extras", action="append", choices=["zigbee"], help="an add-on; zigbee needs --sdk nordic")
+    parser.add_argument("--with", dest="extras", action="append", help="an add-on from versions.json; several may be given")
     parser.add_argument("--accept-licenses", action="store_true", help="skip the licence question (for CI)")
     parser.add_argument("--check", action="store_true", help="report the recorded state and the pinned versions")
     parser.add_argument("--audit", action="store_true", help="list each project of the manifest with its licence file")
@@ -399,6 +482,7 @@ def main(argv: list[str]) -> int:
 
     try:
         profile: dict[str, Any] = select_profile(versions, arguments.sdk, arguments.extras or [])
+        profile = carry_recorded_add_ons(profile, versions, read_state(workspace))
     except ValueError as error:
         print(f"refused: {error}")
         return 1
@@ -407,6 +491,12 @@ def main(argv: list[str]) -> int:
         return check_workspace(workspace, profile, sdk)
     if arguments.audit:
         return audit_workspace(workspace)
+
+    try:
+        check_platform(versions, profile["addons"], sys.platform)
+    except ValueError as error:
+        print(f"refused: {error}")
+        return 1
     return install(arguments, profile, sdk)
 
 
