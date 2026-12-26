@@ -410,6 +410,10 @@ public:
 
 
 	ResultStatus CancelConnect() override {
+		if (peer == nullptr || host == nullptr) {
+			return ResultStatus::notSupported;
+		}
+
 		return ResultStatus::ok;
 	}
 

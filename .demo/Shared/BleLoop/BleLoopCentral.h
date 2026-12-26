@@ -25,6 +25,12 @@ struct Timeouts {
 	uint32 connectMs = 10000U;
 	uint32 operationMs = 5000U;
 	uint32 arrivalMs = 10000U;
+
+	// A connection attempt has its own timeout, connectMs, and the wait for its event runs this much longer.
+	uint32 connectGraceMs = 2000U;
+
+	// The time a new link must stay up before the case takes it as made.
+	uint32 settleMs = 300U;
 	uint32 roundPauseMs = 10000U;
 };
 

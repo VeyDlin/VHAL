@@ -97,6 +97,8 @@ BleLoop::Timeouts HostLimits() {
 	limits.connectMs = 3000U;
 	limits.operationMs = 2000U;
 	limits.arrivalMs = 2000U;
+	limits.connectGraceMs = 200U;
+	limits.settleMs = 10U;
 	limits.roundPauseMs = 0U;
 	return limits;
 }

@@ -7,15 +7,9 @@
 namespace BleLoop {
 
 
-// The grace of a connection attempt: the attempt has its own timeout, and the wait runs a little longer than it.
 namespace {
-constexpr uint32 connectGraceMs = 2000U;
-
 // The attempts of a connection that fails to be established, in a row, before the case fails.
 constexpr uint32 maxAttempts = 3U;
-
-// The time a new link must stay up before the case takes it as made.
-constexpr uint32 settleMs = 300U;
 }
 
 
@@ -263,11 +257,11 @@ Central::Attempt Central::AttachOnce(Reason& reason) {
 
 	bool ended = Await([this]() {
 		return linkUp.load() || connectEnded.load();
-	}, timeouts.connectMs + connectGraceMs);
+	}, timeouts.connectMs + timeouts.connectGraceMs);
 
 	if (!ended) {
 		adapter.CancelConnect();
-		reason.Text("no connect event within ").Number(timeouts.connectMs + connectGraceMs).Text(" ms");
+		reason.Text("no connect event within ").Number(timeouts.connectMs + timeouts.connectGraceMs).Text(" ms");
 		return Attempt::silent;
 	}
 
@@ -276,7 +270,7 @@ Central::Attempt Central::AttachOnce(Reason& reason) {
 		return Attempt::refused;
 	}
 
-	OS::IThread::Sleep(std::chrono::milliseconds(settleMs));
+	OS::IThread::Sleep(std::chrono::milliseconds(timeouts.settleMs));
 	if (!linkUp.load()) {
 		reason.Text("the link ended right after it was made");
 		return Attempt::refused;
