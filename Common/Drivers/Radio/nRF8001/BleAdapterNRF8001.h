@@ -582,7 +582,10 @@ private:
 				if (event.bytes[AciProtocol::bondStatusCodeOffset] == AciProtocol::bondStatusSuccess) {
 					bondSaveRequested = true;
 					RaiseEvent(Event::SecurityChanged, linkHandle);
+				} else {
+					RaiseEvent(Event::PairingFailed, linkHandle);
 				}
+
 				break;
 			}
 

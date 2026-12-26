@@ -345,6 +345,25 @@ public:
 	}
 
 
+	Result<Security> GetSecurity(ConnectionHandle connection) override {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
+			return ResultStatus::noInit;
+		}
+
+		ble_gap_conn_desc desc = {};
+		int rc = ble_gap_conn_find(connection, &desc);
+		if (rc != 0) {
+			return MapError(rc);
+		}
+
+		if (!desc.sec_state.encrypted) {
+			return Security::Open;
+		}
+
+		return desc.sec_state.authenticated ? Security::Authenticated : Security::Encrypted;
+	}
+
+
 	// Scanning uses the own address type of the started radio. Only one scan runs at a time.
 	ResultStatus StartScan(const ScanConfig& config, Callback::Function<void(const ScanResult& result)> onResult) override {
 		if (peripheryState == PeripheryState::deinitialized || !started) {
@@ -691,6 +710,11 @@ protected:
 
 		if (started) {
 			return ResultStatus::busy;
+		}
+
+		// Without a display or a keyboard the stack would pair with no protection against a man in the middle, and say nothing.
+		if (parameters.mitm && parameters.ioCapability == IoCapability::None) {
+			return ResultStatus::invalidParameter;
 		}
 
 		// Only memory is touched here, so a table that is too large is refused before the radio is initialised.
@@ -1186,7 +1210,7 @@ private:
 				return 0;
 
 			case BLE_GAP_EVENT_ENC_CHANGE:
-				RaiseEvent(Event::SecurityChanged, event->enc_change.conn_handle);
+				RaiseEvent((event->enc_change.status == 0) ? Event::SecurityChanged : Event::PairingFailed, event->enc_change.conn_handle);
 				return 0;
 
 			case BLE_GAP_EVENT_PASSKEY_ACTION:
