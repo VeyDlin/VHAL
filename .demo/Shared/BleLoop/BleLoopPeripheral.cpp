@@ -74,7 +74,7 @@ void Peripheral::Serve(const OS::IThread& self) {
 		}
 
 		if ((bits & wakeDisconnected) != 0U) {
-			console << "peripheral: disconnected, " << status.disconnections << " so far" << Console::endl;
+			console << "peripheral: disconnected, " << static_cast<uint32>(disconnections.load()) << " so far" << Console::endl;
 			Result<uint32> unused = self.GetUnusedStackBytes();
 			if (unused.IsOk()) {
 				console << "  stack peripheral: " << unused.Value() << " bytes unused" << Console::endl;
@@ -87,7 +87,11 @@ void Peripheral::Serve(const OS::IThread& self) {
 		}
 
 		if ((bits & wakeCommand) != 0U) {
-			Execute(pending, pendingConnection);
+			pendingLock.Lock(OS::Mutex::waitForEver);
+			Command order = pending;
+			BleAdapter::ConnectionHandle connection = pendingConnection;
+			pendingLock.UnLock();
+			Execute(order, connection);
 		}
 	}
 }
@@ -148,7 +152,7 @@ void Peripheral::OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandle c
 		events.Signal(wakeConnected);
 	} else if (event == BleAdapter::Event::Disconnected) {
 		link = BleAdapter::invalidConnection;
-		status.disconnections++;
+		disconnections++;
 		Advertise();
 		events.Signal(wakeDisconnected);
 	}
@@ -167,8 +171,10 @@ void Peripheral::OnCommand(BleAdapter::ConnectionHandle connection) {
 		return;
 	}
 
+	pendingLock.Lock(OS::Mutex::waitForEver);
 	pending = received.Value();
 	pendingConnection = connection;
+	pendingLock.UnLock();
 	events.Signal(wakeCommand);
 }
 
@@ -197,10 +203,11 @@ void Peripheral::OnFastWrite() {
 }
 
 
-// Runs in the host task, when the central reads the status. The sends are counted by the thread, so its count is copied here.
+// Runs in the host task, when the central reads the status. The two counts that the thread shares are copied here.
 void Peripheral::OnStatusRead() {
 	Status snapshot = status;
-	snapshot.commandsDone = commandsDone;
+	snapshot.commandsDone = commandsDone.load();
+	snapshot.disconnections = disconnections.load();
 	statusValue.Set<Status>(snapshot);
 }
 

@@ -4,6 +4,7 @@
 #include "BleLoopService.h"
 #include <Adapter/BleAdapter.h>
 #include <OS/Event.h>
+#include <OS/Mutex.h>
 #include <OS/Thread.h>
 #include <Utilities/Console/Console.h>
 #include <atomic>
@@ -42,18 +43,23 @@ private:
 	BleAdapter::CharacteristicStatic<numberSize> protectedValue { protectedUuid, { .notify = true } };
 	BleAdapter::Descriptor userDescription;
 	OS::Event events { std::chrono::milliseconds(0), OS::Event::defaultMask };
+
+	// The last command of the central. The host task writes it, and the thread copies it before it works on it.
+	OS::Mutex pendingLock;
 	Command pending;
 	BleAdapter::ConnectionHandle pendingConnection = BleAdapter::invalidConnection;
 	std::atomic<BleAdapter::ConnectionHandle> link { BleAdapter::invalidConnection };
 	uint32 refreshedCount = 0U;
-	uint16 commandsDone = 0U;
+	std::atomic<uint16> commandsDone { 0U };
+	std::atomic<uint16> disconnections { 0U };
 	bool encryptable = false;
 	std::atomic<bool> stopping { false };
 
 	// The result of the last start of the advertising. The event sets it, and the thread reports a failure.
 	std::atomic<ResultStatus> advertising { ResultStatus::ok };
 
-	// Counted by the host task. commandsDone is counted by the thread, and copied in with the rest when the central reads the status.
+	// Used by the host task only. commandsDone is counted by the thread, and disconnections is read by it: both are copied in when the
+	// central reads the status.
 	Status status;
 
 
