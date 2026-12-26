@@ -1506,6 +1506,12 @@ private:
 			flags |= BLE_GATT_CHR_F_INDICATE;
 		}
 
+		// A notification carries the value, so subscribing needs what a read needs. NimBLE puts these flags on the write of the Client
+		// Characteristic Configuration (ble_gatts.c:275-292). Without them any peer could subscribe over an open link.
+		if (characteristic.properties.notify || characteristic.properties.indicate) {
+			flags |= SecurityFlags(characteristic.readSecurity, BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC, BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN);
+		}
+
 		return flags;
 	}
 
