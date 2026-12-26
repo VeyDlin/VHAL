@@ -545,6 +545,10 @@ public:
 	using CountCallback = Callback::Function<void(ResultStatus status, uint16 count)>;
 
 
+	static constexpr uint8 fieldIncompleteUuids16 = 0x02;
+	static constexpr uint8 fieldCompleteUuids16 = 0x03;
+	static constexpr uint8 fieldIncompleteUuids128 = 0x06;
+	static constexpr uint8 fieldCompleteUuids128 = 0x07;
 	static constexpr uint8 fieldCompleteName = 0x09;
 	static constexpr uint8 fieldShortName = 0x08;
 	static constexpr uint8 fieldManufacturerData = 0xFF;
@@ -593,6 +597,40 @@ public:
 			}
 
 			offset = static_cast<uint16>(offset + length + 1);
+		}
+
+		return false;
+	}
+
+
+	// True when the advertising data lists the service: a 16-bit or a 128-bit UUID, in a complete or an incomplete list. Both ends send a
+	// UUID with its least significant byte first, so the bytes in the data are in the opposite order of Uuid::bytes.
+	static bool AdvertisesService(const uint8 *data, uint8 dataSize, const Uuid& service) {
+		if (!service.IsValid()) {
+			return false;
+		}
+
+		const uint8 fieldTypes[2] = {
+			service.size == 2 ? fieldIncompleteUuids16 : fieldIncompleteUuids128,
+			service.size == 2 ? fieldCompleteUuids16 : fieldCompleteUuids128
+		};
+		for (uint8 type : fieldTypes) {
+			const uint8 *field = nullptr;
+			uint8 fieldSize = 0;
+			if (!FindAdvertisingField(data, dataSize, type, field, fieldSize)) {
+				continue;
+			}
+
+			for (uint8 offset = 0; offset + service.size <= fieldSize; offset = static_cast<uint8>(offset + service.size)) {
+				uint8 matching = 0;
+				while (matching < service.size && field[offset + matching] == service.bytes[service.size - 1 - matching]) {
+					matching++;
+				}
+
+				if (matching == service.size) {
+					return true;
+				}
+			}
 		}
 
 		return false;

@@ -201,10 +201,10 @@ namespace OS {
 		}
 
 
-		// The unused bytes of the thread's stack, from k_thread_stack_space_get. The count is read from the stack's fill pattern, so it is
-		// exact only with CONFIG_INIT_STACKS, which the VHAL Zephyr test sets. Without CONFIG_THREAD_STACK_INFO the port gives notSupported.
+		// The unused bytes of the thread's stack, from k_thread_stack_space_get. The count is read from the stack's fill pattern, so the
+		// kernel has the call only with CONFIG_INIT_STACKS and CONFIG_THREAD_STACK_INFO. Without either the port gives notSupported.
 		inline static Result<uint32> wGetUnusedStackBytes(tTaskHandle const &taskHandle) {
-#if defined(CONFIG_THREAD_STACK_INFO)
+#if defined(CONFIG_THREAD_STACK_INFO) && defined(CONFIG_INIT_STACKS)
 			if (taskHandle == nullptr) {
 				return ResultStatus::noInit;
 			}

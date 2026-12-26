@@ -1,0 +1,29 @@
+# Selects the BLE loop check on the ESP32, with the chip's own target. Pass it after sdkconfig.defaults of the demo, for example
+# idf.py -D SDKCONFIG_DEFAULTS="<demo defaults>;<this file>". The role is a second defaults file: CONFIG_VHAL_DEMO_BLE_LOOP_CENTRAL=y or
+# CONFIG_VHAL_DEMO_BLE_LOOP_PERIPHERAL=y. The central is the default of the option.
+#
+# The NimBLE host runs on the built-in radio. The controller is set to BLE only, since the classic Bluetooth memory of the chip is not used.
+# The central role and the GATT client are on, and so are the peripheral and the broadcaster for the other board. The observer runs the
+# scans. The panic text and the watchpoint at the end of each stack are on, as in sdkconfig.network-loop, so that a thread whose stack is
+# too small is named. The idle-task watchdogs are off, and the optimization is the one for speed, with the flash at 80 MHz.
+CONFIG_IDF_TARGET="esp32"
+CONFIG_VHAL_DEMO_BLE_LOOP=y
+CONFIG_BT_ENABLED=y
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=n
+CONFIG_BTDM_CTRL_MODE_BTDM=n
+CONFIG_BT_BLUEDROID_ENABLED=n
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_GAP_SERVICE=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+CONFIG_BT_NIMBLE_GATT_CLIENT=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y

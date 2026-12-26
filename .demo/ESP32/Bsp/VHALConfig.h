@@ -22,3 +22,7 @@
 #ifdef CONFIG_VHAL_DEMO_LED_STRIP
 	#define VHAL_ESP32_RMT
 #endif
+
+#ifdef CONFIG_VHAL_DEMO_BLE_LOOP
+	#define VHAL_ESP32_BLE
+#endif

@@ -1,6 +1,7 @@
 menu "VHAL demo: WebSocket server"
 	config VHAL_DEMO_WEBSOCKET_SERVER
 		bool "Run the WebSocket server demo instead of the blink demo"
+		depends on !VHAL_DEMO_BLE_LOOP
 		default n
 		help
 			The demo starts a Wi-Fi access point, an HTTP server on port 80 with GET /hello, and a WebSocket route on /ws that echoes
@@ -18,7 +19,7 @@ endmenu
 menu "VHAL demo: partition store"
 	config VHAL_DEMO_PARTITION_STORE
 		bool "Run the partition store demo instead of the blink demo"
-		depends on !VHAL_DEMO_WEBSOCKET_SERVER
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_BLE_LOOP
 		default n
 		help
 			The demo opens the data partition "storage" of partitions.csv, keeps a counter in a KeyValueStore on it, adds one at each start
@@ -29,7 +30,7 @@ endmenu
 menu "VHAL demo: LED strip"
 	config VHAL_DEMO_LED_STRIP
 		bool "Run the LED strip demo instead of the blink demo"
-		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_PARTITION_STORE
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_PARTITION_STORE && !VHAL_DEMO_BLE_LOOP
 		default n
 		help
 			The demo drives a strip of four WS2812B_SK6812 pixels through the RMT transport and moves one lit pixel along the strip.
@@ -47,10 +48,33 @@ endmenu
 menu "VHAL demo: network loop self-test"
 	config VHAL_DEMO_NETWORK_LOOP
 		bool "Run the network loop self-test instead of the blink demo"
-		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_PARTITION_STORE && !VHAL_DEMO_LED_STRIP
+		depends on !VHAL_DEMO_WEBSOCKET_SERVER && !VHAL_DEMO_PARTITION_STORE && !VHAL_DEMO_LED_STRIP && !VHAL_DEMO_BLE_LOOP
 		default n
 		help
 			Two TCP/IP stacks in the chip, joined by a wire in memory, each with a runner thread, and the cases of the self-test on the console:
 			echo, transfers with and without a lost frame, four connections, HTTP, the gate of the runner on two cores, and the close of a wait from
 			another thread. It needs no network. Its sources are in .demo/Shared/NetworkLoop; the board part is Application/DemoNetworkLoop.
+endmenu
+
+
+menu "VHAL demo: BLE loop check"
+	config VHAL_DEMO_BLE_LOOP
+		bool "Run the BLE loop check instead of the blink demo"
+		default n
+		help
+			Two boards run the check together, one as the central and one as the peripheral (.demo/Shared/BleLoop). The central runs twelve
+			cases in each round. The protected value case is skipped when the peripheral's port cannot encrypt. It needs NimBLE with the
+			central and the peripheral roles, which sdkconfig.ble-loop selects. Its board part is Application/DemoBleLoop.
+
+	choice VHAL_DEMO_BLE_LOOP_ROLE
+		prompt "Role of this board in the BLE loop check"
+		depends on VHAL_DEMO_BLE_LOOP
+		default VHAL_DEMO_BLE_LOOP_CENTRAL
+
+		config VHAL_DEMO_BLE_LOOP_CENTRAL
+			bool "Central: scans, connects, and runs the rounds"
+
+		config VHAL_DEMO_BLE_LOOP_PERIPHERAL
+			bool "Peripheral: serves the GATT table and sends on command"
+	endchoice
 endmenu

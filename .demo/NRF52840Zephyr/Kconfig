@@ -1,0 +1,34 @@
+# The options of the application. The thread demo is the default. The BLE loop check (.demo/Shared/BleLoop) runs instead of it when
+# CONFIG_VHAL_DEMO_BLE_LOOP is set, as ble-loop.conf does, and then one of the roles is chosen.
+
+menu "VHAL demo: BLE loop check"
+
+config VHAL_DEMO_BLE_LOOP
+	bool "Run the BLE loop check instead of the thread demo"
+	default n
+	help
+		Two boards run the check together, one as the central and one as the peripheral. The overlay ble-loop.conf sets this option
+		and the Bluetooth host; the role is set by a second overlay, ble-loop-peripheral.conf, for the peripheral board.
+
+choice VHAL_DEMO_BLE_LOOP_ROLE
+	prompt "Role of this board in the BLE loop check"
+	depends on VHAL_DEMO_BLE_LOOP
+	default VHAL_DEMO_BLE_LOOP_CENTRAL
+
+config VHAL_DEMO_BLE_LOOP_CENTRAL
+	bool "Central: scans, connects, and runs the rounds"
+	select BT
+	select BT_CENTRAL
+	select BT_OBSERVER
+	select BT_GATT_CLIENT
+
+config VHAL_DEMO_BLE_LOOP_PERIPHERAL
+	bool "Peripheral: serves the GATT table and sends on command"
+	select BT
+	select BT_PERIPHERAL
+
+endchoice
+
+endmenu
+
+source "Kconfig.zephyr"

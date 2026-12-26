@@ -84,3 +84,19 @@ openocd -f interface/stlink.cfg -f target/nrf52.cfg -c "init" -c "rtt setup 0x20
 ```
 
 Connect to `localhost` port `9090` with any terminal. Over 10 s the output has about 20 `thread A` lines and about 10 `thread B` lines.
+
+
+## BLE Loop Check
+
+The BLE loop check (`.demo/Shared/BleLoop`, the same code as on the ESP32) replaces the thread demo when `CONFIG_VHAL_DEMO_BLE_LOOP` is set. The option is in `Kconfig` of this folder, and the overlay `ble-loop.conf` sets it with the Bluetooth host and the VHAL adapter. The thread demo stays the default. Two boards run the check together: one as the central, the other as the peripheral. The board part is `Application/DemoBleLoop/`.
+
+Build the central board, and the peripheral board with its second overlay:
+
+```sh
+west build -b nrf52840_uf2 -- -DEXTRA_CONF_FILE=ble-loop.conf
+west build -b nrf52840_uf2 -p -- -DEXTRA_CONF_FILE="ble-loop.conf;ble-loop-peripheral.conf"
+```
+
+The boards must be within a few metres of each other while the check runs: the central scans for the peripheral's advertisements, and the link is over the air only. The console is RTT, as in the thread demo.
+
+The cases, the round and the output are those of the ESP32 part: the central runs twelve cases in each round (`scan`, `connect`, `discover`, `read`, `write`, `writeWithoutResponse`, `notify`, `indicate`, `unsubscribe`, `disconnect`, `connections`, and `protected value`), prints `PASS name` or `FAIL name: reason` for each, a `SKIP` line for a case the port cannot run, and `RESULT n passed, m failed, k skipped` at the end of each round. The protected value case is skipped unless the security manager (`CONFIG_BT_SMP`) is in the build, since the port refuses an encrypted characteristic without it. The unused stack of the central thread is printed by the last case; the free heap is not reported on this chip.

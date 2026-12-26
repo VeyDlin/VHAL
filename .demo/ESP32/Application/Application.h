@@ -21,6 +21,9 @@ public:
 #ifdef CONFIG_VHAL_DEMO_NETWORK_LOOP
 	static class NetworkLoopTask networkLoop;
 #endif
+#ifdef CONFIG_VHAL_DEMO_BLE_LOOP
+	static class BleLoopTask bleLoop;
+#endif
 
 
 private:

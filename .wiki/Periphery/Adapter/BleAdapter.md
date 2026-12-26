@@ -331,8 +331,16 @@ static bool FindAdvertisingField(const uint8 *data, uint8 dataSize, uint8 type, 
 
 Walks the length, type and value structures of advertising data and returns the first field of `type`. `field` points into `data`, and `fieldSize` is the length of the value without the type byte. It returns `false` when the field is not there, at the zero-length padding, or when a structure runs past `dataSize`. The function is portable, so it works on every port.
 
+```cpp
+static bool AdvertisesService(const uint8 *data, uint8 dataSize, const Uuid& service);
+```
+
+`true` when the data lists the service, as a 16-bit or a 128-bit UUID, in a complete or an incomplete list. A UUID goes over the air with its least significant byte first, so do not compare the field's bytes with `Uuid::bytes`: use this function, for example in the scan callback: `if (BleAdapter::AdvertisesService(result.data, result.dataSize, "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"))`.
+
 | Constant | Value | Field |
 |----------|-------|-------|
+| `fieldIncompleteUuids16`, `fieldCompleteUuids16` | `0x02`, `0x03` | List of 16-bit service UUIDs |
+| `fieldIncompleteUuids128`, `fieldCompleteUuids128` | `0x06`, `0x07` | List of 128-bit service UUIDs |
 | `fieldShortName` | `0x08` | Shortened local name |
 | `fieldCompleteName` | `0x09` | Complete local name |
 | `fieldManufacturerData` | `0xFF` | Manufacturer-specific data |
@@ -350,7 +358,7 @@ Walks the length, type and value structures of advertising data and returns the 
 | `MtuChanged` | The ATT MTU of a connection changed |
 | `SecurityChanged` | A pairing or an encryption has succeeded. `GetSecurity()` gives the level of the link |
 | `PairingFailed` | A pairing or an encryption has failed. The link stays as it was |
-| `ConnectFailed` | A `Connect()` attempt ended without a connection: the timeout ran out, or the stack refused it. Connection is `invalidConnection` |
+| `ConnectFailed` | A `Connect()` attempt ended without a connection: the timeout ran out, the stack refused it, or the peer did not answer the first packets. The last one happens now and then on any radio link, so an application tries again. Connection is `invalidConnection` |
 | `ConnectCancelled` | A `Connect()` attempt was ended by `CancelConnect()`. Connection is `invalidConnection` |
 
 A connection the central opens raises `Connected` with its handle, the same as a connection a peer opens. A central connection that ends raises `Disconnected`.
