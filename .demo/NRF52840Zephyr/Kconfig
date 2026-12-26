@@ -30,3 +30,5 @@ config VHAL_DEMO_BLE_LOOP_PERIPHERAL
 endchoice
 
 endmenu
+
+source "Kconfig.zephyr"

@@ -127,6 +127,11 @@ bool Central::Expect(ResultStatus status, const char* what, Reason& reason) {
 		return true;
 	}
 
+	if (status == ResultStatus::noConnection) {
+		reason.Text("no connection");
+		return false;
+	}
+
 	reason.Text(what).Text(" returned status ").Number(static_cast<uint32>(status));
 	return false;
 }
