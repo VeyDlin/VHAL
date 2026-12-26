@@ -358,7 +358,7 @@ static bool AdvertisesService(const uint8 *data, uint8 dataSize, const Uuid& ser
 | `MtuChanged` | The ATT MTU of a connection changed |
 | `SecurityChanged` | A pairing or an encryption has succeeded. `GetSecurity()` gives the level of the link |
 | `PairingFailed` | A pairing or an encryption has failed. The link stays as it was |
-| `ConnectFailed` | A `Connect()` attempt ended without a connection: the timeout ran out, or the stack refused it. Connection is `invalidConnection` |
+| `ConnectFailed` | A `Connect()` attempt ended without a connection: the timeout ran out, the stack refused it, or the peer did not answer the first packets. The last one happens now and then on any radio link, so an application tries again. Connection is `invalidConnection` |
 | `ConnectCancelled` | A `Connect()` attempt was ended by `CancelConnect()`. Connection is `invalidConnection` |
 
 A connection the central opens raises `Connected` with its handle, the same as a connection a peer opens. A central connection that ends raises `Disconnected`.

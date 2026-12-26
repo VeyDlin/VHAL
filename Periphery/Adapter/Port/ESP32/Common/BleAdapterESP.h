@@ -3,7 +3,9 @@
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <type_traits>
 
 
@@ -30,6 +32,7 @@ public:
 	static constexpr uint8 maxSubscriptions = 16;
 	static constexpr uint8 maxClientOperations = 4;
 	static constexpr uint8 maxRemoteSubscriptions = 8;
+	static constexpr uint8 maxConnections = CONFIG_BT_NIMBLE_MAX_CONNECTIONS;
 	static constexpr uint16 minIntervalMs = 20;
 	static constexpr uint16 maxIntervalMs = 10240;
 
@@ -144,6 +147,9 @@ private:
 
 	// True from Connect() until its attempt has ended. Written in the application task and read in the host task.
 	volatile bool centralConnecting = false;
+
+	// The connections that Connected was raised for, and Disconnected was not. invalidConnection marks a free entry. Only the host task uses it.
+	ConnectionHandle reportedConnections[maxConnections] = {};
 
 	// One slot per GATT client operation in flight. A slot is taken in the application task and completed in the host task, under the lock.
 	ClientOperation clientOperations[maxClientOperations] = {};
@@ -542,8 +548,9 @@ public:
 	}
 
 
-	// ble_gattc_disc_all_dscs(): ble_gatt.h:672-673, over the handles after the value up to the characteristic's endHandle. A value that
-	// is the last handle of its range has no descriptors, and the call returns notExist: NimBLE would refuse the empty range.
+	// ble_gattc_disc_all_dscs(): ble_gatt.h:657-674. It takes the handle of the value and begins the search at the handle after it
+	// (ble_gattc.c:2986), up to the characteristic's endHandle. A value that is the last handle of its range has no descriptors, and the
+	// call returns notExist: NimBLE would refuse the empty range.
 	ResultStatus DiscoverDescriptors(ConnectionHandle connection, RemoteCharacteristic& characteristic, std::span<RemoteDescriptor> descriptors, CountCallback onComplete) override {
 		if (!IsRunning()) {
 			return ResultStatus::noInit;
@@ -566,12 +573,12 @@ public:
 		operation->descriptors = descriptors;
 		operation->characteristic = &characteristic;
 		operation->countCallback = onComplete;
-		uint16 firstHandle = static_cast<uint16>(characteristic.valueHandle + 1);
-		return StartOperation(*operation, ble_gattc_disc_all_dscs(connection, firstHandle, characteristic.endHandle, OnDiscoverDescriptor, operation));
+		return StartOperation(*operation, ble_gattc_disc_all_dscs(connection, characteristic.valueHandle, characteristic.endHandle, OnDiscoverDescriptor, operation));
 	}
 
 
-	// ble_gattc_read(): ble_gatt.h:689-690. The value is copied into the buffer in the callback, before the mbuf is freed.
+	// ble_gattc_read_long(): ble_gatt.h:714-730. One response carries at most the MTU less one byte, so a longer value comes in several, and
+	// each part is copied into the buffer in the callback, before its mbuf is freed.
 	ResultStatus ReadCharacteristic(ConnectionHandle connection, const RemoteCharacteristic& characteristic, std::span<uint8> buffer, CountCallback onComplete) override {
 		if (!IsRunning()) {
 			return ResultStatus::noInit;
@@ -592,7 +599,7 @@ public:
 
 		operation->readBuffer = buffer;
 		operation->countCallback = onComplete;
-		return StartOperation(*operation, ble_gattc_read(connection, characteristic.valueHandle, OnAttribute, operation));
+		return StartOperation(*operation, ble_gattc_read_long(connection, characteristic.valueHandle, 0, OnReadPart, operation));
 	}
 
 
@@ -720,6 +727,8 @@ protected:
 
 		// NVS only speeds up radio calibration at boot. It is never erased here, same as in the Wi-Fi port.
 		nvs_flash_init();
+
+		std::fill(std::begin(reportedConnections), std::end(reportedConnections), invalidConnection);
 
 		// The reset, sync and exit callbacks reach the adapter through instance, and they run only while the stack does.
 		instance = this;
@@ -1174,6 +1183,7 @@ private:
 			case BLE_GAP_EVENT_CONNECT:
 				if (event->connect.status == 0) {
 					centralConnecting = false;
+					ReplaceReportedConnection(invalidConnection, event->connect.conn_handle);
 					RaiseEvent(Event::Connected, event->connect.conn_handle);
 				} else if (centralConnecting) {
 					centralConnecting = false;
@@ -1185,7 +1195,16 @@ private:
 
 			case BLE_GAP_EVENT_DISCONNECT:
 				RemoveConnection(event->disconnect.conn.conn_handle);
-				RaiseEvent(Event::Disconnected, event->disconnect.conn.conn_handle);
+				if (ReplaceReportedConnection(event->disconnect.conn.conn_handle, invalidConnection)) {
+					RaiseEvent(Event::Disconnected, event->disconnect.conn.conn_handle);
+				} else if (centralConnecting) {
+					// NimBLE reports a connection of the central role only after the first exchange with the peer (ble_gap.c, ble_gap_rx_conn_complete).
+					// One that ends before that, as a connection that fails to be established does, comes as a disconnect with no connect
+					// before it (ble_gap_conn_broken), and there is no other event for the attempt.
+					centralConnecting = false;
+					RaiseEvent(Event::ConnectFailed, invalidConnection);
+				}
+
 				return 0;
 
 			case BLE_GAP_EVENT_NOTIFY_RX:
@@ -1227,6 +1246,19 @@ private:
 			default:
 				return 0;
 		}
+	}
+
+
+	// Puts to in the place of the first entry that is from. False when no entry is.
+	bool ReplaceReportedConnection(ConnectionHandle from, ConnectionHandle to) {
+		for (ConnectionHandle& reported : reportedConnections) {
+			if (reported == from) {
+				reported = to;
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 
@@ -1794,33 +1826,48 @@ private:
 	}
 
 
-	// Called in the host task for a read, a write and a configuration write. A read copies the value into its buffer. A subscription
-	// that failed, and every unsubscription, drops its registration.
-	static int OnAttribute(uint16 connection, const ble_gatt_error *error, ble_gatt_attr *attribute, void *argument) {
+	// Called in the host task for each part of a value, and once more at its end with BLE_HS_EDONE and no attribute (ble_gattc.c:3969-4016).
+	// A return value other than 0 ends the procedure with no further call.
+	static int OnReadPart(uint16 connection, const ble_gatt_error *error, ble_gatt_attr *attribute, void *argument) {
 		(void)connection;
 		ClientOperation& operation = *static_cast<ClientOperation *>(argument);
-		ResultStatus status = MapCompletion(error->status);
-		uint16 count = 0;
-
-		if (operation.kind == ClientOperationKind::Read && status == ResultStatus::ok) {
-			uint16 length = 0;
-			if (attribute != nullptr && attribute->om != nullptr) {
-				length = static_cast<uint16>(OS_MBUF_PKTLEN(attribute->om));
-			}
-
-			uint16 capacity = static_cast<uint16>(operation.readBuffer.size());
-			count = (length < capacity) ? length : capacity;
-			if (count > 0) {
+		if (error->status == 0 && attribute != nullptr && attribute->om != nullptr) {
+			uint16 length = static_cast<uint16>(OS_MBUF_PKTLEN(attribute->om));
+			uint16 room = static_cast<uint16>(operation.readBuffer.size() - operation.count);
+			uint16 taken = (length < room) ? length : room;
+			if (taken > 0) {
 				uint16 copied = 0;
 
 				// ble_hs_mbuf_to_flat(): ble_hs_mbuf.h:71. NimBLE frees the mbuf after the callback, so it is not freed here.
-				ble_hs_mbuf_to_flat(attribute->om, operation.readBuffer.data(), count, &copied);
+				ble_hs_mbuf_to_flat(attribute->om, operation.readBuffer.data() + operation.count, taken, &copied);
+				operation.count = static_cast<uint16>(operation.count + taken);
 			}
 
-			if (length > capacity) {
-				status = ResultStatus::bufferOverflow;
+			if (length > room) {
+				CompleteOperation(operation, ResultStatus::bufferOverflow, operation.count);
+				return BLE_HS_EDONE;
 			}
+
+			return 0;
 		}
+
+		// A value that fills its last response exactly makes NimBLE ask for one more part (ble_gattc.c:4002-4010). A peer that answers with
+		// "attribute not long" or "invalid offset" in place of an empty part has sent the whole value.
+		bool pastTheEnd = operation.count > 0
+			&& (error->status == BLE_HS_ATT_ERR(BLE_ATT_ERR_ATTR_NOT_LONG) || error->status == BLE_HS_ATT_ERR(BLE_ATT_ERR_INVALID_OFFSET));
+		bool complete = error->status == 0 || error->status == BLE_HS_EDONE || pastTheEnd;
+		CompleteOperation(operation, complete ? ResultStatus::ok : MapCompletion(error->status), operation.count);
+		return 0;
+	}
+
+
+	// Called in the host task for a write and a configuration write. A subscription that failed, and every unsubscription, drops its
+	// registration.
+	static int OnAttribute(uint16 connection, const ble_gatt_error *error, ble_gatt_attr *attribute, void *argument) {
+		(void)connection;
+		(void)attribute;
+		ClientOperation& operation = *static_cast<ClientOperation *>(argument);
+		ResultStatus status = MapCompletion(error->status);
 
 		if (instance != nullptr && operation.characteristic != nullptr) {
 			bool dropRegistration = (operation.kind == ClientOperationKind::Unsubscribe)
@@ -1830,7 +1877,7 @@ private:
 			}
 		}
 
-		CompleteOperation(operation, status, count);
+		CompleteOperation(operation, status, 0);
 		return 0;
 	}
 
