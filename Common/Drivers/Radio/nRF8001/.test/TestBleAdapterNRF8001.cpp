@@ -442,6 +442,20 @@ void TestBondStatusRaisesItsOwnEvent() {
 }
 
 
+// A protection that the chip's driver cannot give is refused before the chip is started, and is never replaced by a weaker one.
+void TestProtectionAgainstManInTheMiddleIsRefused() {
+	FakeNrf8001 chip;
+	Table table;
+	BleAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	ADAPTER_EQ(adapter.SetParameters({ .mitm = true }), ResultStatus::invalidParameter);
+	ADAPTER_EQ(adapter.SetParameters({ .mitm = true, .ioCapability = BleAdapter::IoCapability::DisplayOnly }), ResultStatus::notSupported);
+	ADAPTER_EQ(chip.commandFrames.size(), 0);
+	ADAPTER_EQ(adapter.IsStarted(), false);
+	ADAPTER_EQ(adapter.SetParameters({}), ResultStatus::ok);
+}
+
+
 void TestTxPowerLevels() {
 	FakeNrf8001 chip;
 	Table table;
@@ -1092,6 +1106,7 @@ int main() {
 	TestMoreReadValuesThanQueueDepth();
 	TestBondSavedAtDisconnectAndRestoredAtStart();
 	TestBondStatusRaisesItsOwnEvent();
+	TestProtectionAgainstManInTheMiddleIsRefused();
 	TestTxPowerLevels();
 	TestUnsupportedFeaturesAreRefused();
 	TestSetupWithoutElementHasNoUuid();

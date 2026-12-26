@@ -622,6 +622,11 @@ public:
 
 
 	virtual ResultStatus SetParameters(Parameters val) {
+		// Without a display or a keyboard a stack pairs with no protection against a man in the middle, and says nothing.
+		if (val.mitm && val.ioCapability == IoCapability::None) {
+			return ResultStatus::invalidParameter;
+		}
+
 		parameters = val;
 		ResultStatus status = Initialization();
 		if(status == ResultStatus::ok) {
