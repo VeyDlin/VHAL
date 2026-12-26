@@ -226,7 +226,7 @@ jobs:
       - name: Run the simulated BLE suite
         env:
           BUILD_ROOT: ${{ runner.temp }}/ble-suite
-        run: bash zephyr/tests/ble/run.sh "$RUNNER_TEMP/ble-suite-logs"
+        run: bash zephyr/tests/ble/run.sh "$RUNNER_TEMP/ble-suite-output"
 
       - name: Build the nRF52840 demo
         run: west build -b nrf52840_uf2 -d build-demo .demo/NRF52840Zephyr
