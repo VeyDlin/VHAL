@@ -157,6 +157,81 @@ void TestStoreIsInstalledBeforeHostTask() {
 }
 
 
+// A notification carries the value, so subscribing needs what a read needs. A characteristic without notify and indicate has no such flag.
+void TestSubscriptionNeedsTheSecurityOfARead() {
+	ResetStub();
+	InstallExitOnWait();
+	BleAdapterESP ble;
+	BleAdapter::Service service(BleAdapter::Uuid(0x180F));
+	BleAdapter::CharacteristicStatic<1> open(BleAdapter::Uuid(0x2A19), { .notify = true });
+	BleAdapter::CharacteristicStatic<1> encrypted(BleAdapter::Uuid(0x2A1A), { .notify = true });
+	BleAdapter::CharacteristicStatic<1> authenticated(BleAdapter::Uuid(0x2A1B), { .indicate = true });
+	BleAdapter::CharacteristicStatic<1> readOnly(BleAdapter::Uuid(0x2A1C), { .read = true });
+	encrypted.readSecurity = BleAdapter::Security::Encrypted;
+	authenticated.readSecurity = BleAdapter::Security::Authenticated;
+	readOnly.readSecurity = BleAdapter::Security::Encrypted;
+	service.AddCharacteristic(open);
+	service.AddCharacteristic(encrypted);
+	service.AddCharacteristic(authenticated);
+	service.AddCharacteristic(readOnly);
+	BLE_TRUE(ble.AddService(service) == ResultStatus::ok);
+	BLE_TRUE(ble.SetParameters(BleAdapter::Parameters()) == ResultStatus::ok);
+
+	const ble_gatt_chr_flags both = BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC | BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN;
+	BLE_TRUE(bleStubCharacteristics.size() == 4);
+	if (bleStubCharacteristics.size() == 4) {
+		BLE_TRUE((bleStubCharacteristics[0].flags & both) == 0);
+		BLE_TRUE((bleStubCharacteristics[1].flags & BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC) != 0);
+		BLE_TRUE((bleStubCharacteristics[2].flags & BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN) != 0);
+		BLE_TRUE((bleStubCharacteristics[3].flags & both) == 0);
+	}
+
+	BLE_TRUE(ble.Deinitialization() == ResultStatus::ok);
+}
+
+
+// An encryption that fails is PairingFailed and never SecurityChanged, and the level of the link comes from the stack.
+void TestFailedPairingAndTheLevelOfTheLink() {
+	ResetStub();
+	InstallExitOnWait();
+	bleStubConnectActive = false;
+	BleAdapterESP ble;
+	BLE_TRUE(ble.SetParameters(BleAdapter::Parameters()) == ResultStatus::ok);
+	std::vector<BleAdapter::Event> events;
+	ble.onEvent = [&events](BleAdapter::Event event, BleAdapter::ConnectionHandle /*connection*/) {
+		events.push_back(event);
+	};
+
+	BLE_TRUE(ble.Connect(BleAdapter::Address(), BleAdapter::ConnectConfig()) == ResultStatus::ok);
+	bleStubConnectActive = false;
+	ble_gap_event change = {};
+	change.type = BLE_GAP_EVENT_ENC_CHANGE;
+	change.enc_change.conn_handle = 5;
+	change.enc_change.status = BLE_HS_ETIMEOUT;
+	bleStubGapCallback(&change, bleStubGapArgument);
+	change.enc_change.status = 0;
+	bleStubGapCallback(&change, bleStubGapArgument);
+	BLE_TRUE(events == std::vector<BleAdapter::Event>({ BleAdapter::Event::PairingFailed, BleAdapter::Event::SecurityChanged }));
+
+	bleStubConnection = {};
+	bleStubConnection.conn_handle = 5;
+	bleStubConnectionExists = true;
+	Result<BleAdapter::Security> open = ble.GetSecurity(5);
+	BLE_TRUE(open.IsOk() && open.Value() == BleAdapter::Security::Open);
+	bleStubConnection.sec_state.encrypted = 1;
+	Result<BleAdapter::Security> encrypted = ble.GetSecurity(5);
+	BLE_TRUE(encrypted.IsOk() && encrypted.Value() == BleAdapter::Security::Encrypted);
+	bleStubConnection.sec_state.authenticated = 1;
+	Result<BleAdapter::Security> authenticated = ble.GetSecurity(5);
+	BLE_TRUE(authenticated.IsOk() && authenticated.Value() == BleAdapter::Security::Authenticated);
+	Result<BleAdapter::Security> other = ble.GetSecurity(6);
+	BLE_TRUE(other.IsErr() && other.Error() == ResultStatus::noConnection);
+	bleStubConnectionExists = false;
+
+	BLE_TRUE(ble.Deinitialization() == ResultStatus::ok);
+}
+
+
 }
 
 
@@ -164,6 +239,8 @@ int main() {
 	TestBondingDistributesEncryptionAndIdentityKeys();
 	TestRestartWithoutBondingClearsKeyDistribution();
 	TestStoreIsInstalledBeforeHostTask();
+	TestSubscriptionNeedsTheSecurityOfARead();
+	TestFailedPairingAndTheLevelOfTheLink();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBLESecurity: %d check(s) failed\n", failureCount);

@@ -26,6 +26,8 @@
 #define BLE_GATT_CHR_F_READ_AUTHEN 0x00000400
 #define BLE_GATT_CHR_F_WRITE_ENC 0x00001000
 #define BLE_GATT_CHR_F_WRITE_AUTHEN 0x00002000
+#define BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC 0x00008000
+#define BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN 0x00010000
 
 #define BLE_GATT_SVC_TYPE_PRIMARY 1
 
@@ -279,15 +281,17 @@ inline int ble_gatts_indicate_custom(uint16_t conn_handle, uint16_t chr_val_hand
 }
 
 
-[[gnu::noinline]] inline int ble_gattc_read(uint16_t conn_handle, uint16_t attr_handle, ble_gatt_attr_fn *cb, void *cb_arg) {
+// A long read calls back with each part of the value, and then once with BLE_HS_EDONE and no attribute.
+[[gnu::noinline]] inline int ble_gattc_read_long(uint16_t conn_handle, uint16_t handle, uint16_t offset, ble_gatt_attr_fn *cb, void *cb_arg) {
+	(void)offset;
 	bleStubProcedure = BleStubProcedure();
-	bleStubProcedure.name = "ble_gattc_read";
+	bleStubProcedure.name = "ble_gattc_read_long";
 	bleStubProcedure.connection = conn_handle;
-	bleStubProcedure.startHandle = attr_handle;
+	bleStubProcedure.startHandle = handle;
 	bleStubProcedure.attributeCallback = cb;
 	bleStubProcedure.callbackArgument = cb_arg;
-	EspStubLog("ble_gattc_read");
-	return EspStubFails("ble_gattc_read") ? BLE_HS_ENOMEM : 0;
+	EspStubLog("ble_gattc_read_long");
+	return EspStubFails("ble_gattc_read_long") ? BLE_HS_ENOMEM : 0;
 }
 
 

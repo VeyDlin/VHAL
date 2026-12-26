@@ -13,6 +13,9 @@
 #ifdef CONFIG_VHAL_DEMO_NETWORK_LOOP
 	#include <AppThreads/NetworkLoopTask.h>
 #endif
+#ifdef CONFIG_VHAL_DEMO_BLE_LOOP
+	#include <AppThreads/BleLoopTask.h>
+#endif
 
 
 MainTask Application::main;
@@ -28,6 +31,9 @@ McuWatchDogTask Application::mcuWatchDog;
 #endif
 #ifdef CONFIG_VHAL_DEMO_NETWORK_LOOP
 	NetworkLoopTask Application::networkLoop;
+#endif
+#ifdef CONFIG_VHAL_DEMO_BLE_LOOP
+	BleLoopTask Application::bleLoop;
 #endif
 
 
@@ -45,6 +51,8 @@ void Application::Init() {
 	Rtos::CreateThread(ledStrip, ThreadPriority::normal, "ledstrip");
 #elif defined(CONFIG_VHAL_DEMO_NETWORK_LOOP)
 	Rtos::CreateThread(networkLoop, ThreadPriority::normal, "netloop");
+#elif defined(CONFIG_VHAL_DEMO_BLE_LOOP)
+	Rtos::CreateThread(bleLoop, ThreadPriority::normal, "bleloop");
 #else
 	Rtos::CreateThread(main, ThreadPriority::normal, "main");
 #endif

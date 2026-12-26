@@ -186,19 +186,27 @@ void TestReAddDuringDispatchCancelsPendingRemoval() {
 }
 
 
-// The central role and the GATT client are not in the fake, so they return notSupported from the base class.
+// A port without the central role and the GATT client gets notSupported from the base class. The fake has both roles, so the base class is named.
 void TestCentralAndClientDefaultToNotSupported() {
 	FakeBleAdapter ble;
 	BleAdapter::RemoteService services[1];
 	BleAdapter::RemoteCharacteristic characteristic;
 	const uint8 value[1] = { 0 };
 
+	VHAL_CHECK(ble.BleAdapter::Connect(BleAdapter::Address{}, BleAdapter::ConnectConfig()) == ResultStatus::notSupported);
+	VHAL_CHECK(ble.BleAdapter::CancelConnect() == ResultStatus::notSupported);
+	VHAL_CHECK(ble.BleAdapter::DiscoverServices(1, services, [](ResultStatus /*status*/, uint16 /*count*/) { }) == ResultStatus::notSupported);
+	VHAL_CHECK(ble.BleAdapter::ReadCharacteristic(1, characteristic, std::span<uint8>(), [](ResultStatus /*status*/, uint16 /*count*/) { }) == ResultStatus::notSupported);
+	VHAL_CHECK(ble.BleAdapter::WriteCharacteristicWithoutResponse(1, characteristic, value) == ResultStatus::notSupported);
+	VHAL_CHECK(ble.BleAdapter::Subscribe(1, characteristic, false, [](ResultStatus /*status*/) { }) == ResultStatus::notSupported);
+}
+
+
+// The fake without a peer is a port without the central role.
+void TestFakeWithoutPeerHasNoCentralRole() {
+	FakeBleAdapter ble;
 	VHAL_CHECK(ble.Connect(BleAdapter::Address{}, BleAdapter::ConnectConfig()) == ResultStatus::notSupported);
 	VHAL_CHECK(ble.CancelConnect() == ResultStatus::notSupported);
-	VHAL_CHECK(ble.DiscoverServices(1, services, [](ResultStatus /*status*/, uint16 /*count*/) { }) == ResultStatus::notSupported);
-	VHAL_CHECK(ble.ReadCharacteristic(1, characteristic, std::span<uint8>(), [](ResultStatus /*status*/, uint16 /*count*/) { }) == ResultStatus::notSupported);
-	VHAL_CHECK(ble.WriteCharacteristicWithoutResponse(1, characteristic, value) == ResultStatus::notSupported);
-	VHAL_CHECK(ble.Subscribe(1, characteristic, false, [](ResultStatus /*status*/) { }) == ResultStatus::notSupported);
 }
 
 
@@ -213,6 +221,7 @@ int main() {
 	TestAddDuringDispatchJoinsTheList();
 	TestReAddDuringDispatchCancelsPendingRemoval();
 	TestCentralAndClientDefaultToNotSupported();
+	TestFakeWithoutPeerHasNoCentralRole();
 
 	return VhalCheck::Finish("TestBLEEventListeners");
 }
