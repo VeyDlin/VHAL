@@ -283,15 +283,29 @@ public:
 		param.interval_min = MsToUnits(config.intervalMinMs);
 		param.interval_max = MsToUnits(config.intervalMaxMs);
 
+		// The flag is taken before the start. A connection that comes in during the start clears it, and then no duration is scheduled.
+		// A start while one runs returns busy and leaves the running advertising and its duration alone.
+		bool busyNow = false;
+		System::CriticalSection(true);
+		if (advertisingRunning) {
+			busyNow = true;
+		} else {
+			advertisingRunning = true;
+		}
+
+		System::CriticalSection(false);
+		if (busyNow) {
+			return ResultStatus::busy;
+		}
+
 		// bt_le_adv_start() copies the structures into the advertising set (adv.c), so the payload is needed for the call only.
 		int rc = bt_le_adv_start(&param, payload.advertising, payload.advertisingCount, payload.response, payload.responseCount);
 		if (rc != 0) {
+			System::CriticalSection(true);
+			advertisingRunning = false;
+			System::CriticalSection(false);
 			return BleConversions::MapError(rc);
 		}
-
-		System::CriticalSection(true);
-		advertisingRunning = true;
-		System::CriticalSection(false);
 
 #if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
 		// The advertising set takes the level of the application again, since the controller was reset when the radio stopped.
@@ -307,8 +321,15 @@ public:
 		}
 #endif
 
+		// The duration is scheduled only while the advertising is still the one that was started.
 		if (config.durationMs > 0) {
-			k_work_schedule(&advertisingTimeout, K_MSEC(config.durationMs));
+			bool stillRunning = false;
+			System::CriticalSection(true);
+			stillRunning = advertisingRunning;
+			System::CriticalSection(false);
+			if (stillRunning) {
+				k_work_schedule(&advertisingTimeout, K_MSEC(config.durationMs));
+			}
 		}
 
 		return ResultStatus::ok;
@@ -360,9 +381,11 @@ public:
 		param.window = MsToUnits(config.windowMs);
 
 		// The callback is set before the scan starts: a report can arrive in the host's thread before bt_le_scan_start() returns.
+		// The flag is taken before the start, so two starts at the same time cannot both run. A start while one runs returns busy.
 		System::CriticalSection(true);
 		bool busyNow = scanRunning;
 		if (!busyNow) {
+			scanRunning = true;
 			scanCallback = onResult;
 		}
 
@@ -374,17 +397,21 @@ public:
 		int rc = bt_le_scan_start(&param, OnScanReport);
 		if (rc != 0) {
 			System::CriticalSection(true);
+			scanRunning = false;
 			scanCallback = nullptr;
 			System::CriticalSection(false);
 			return BleConversions::MapError(rc);
 		}
 
-		System::CriticalSection(true);
-		scanRunning = true;
-		System::CriticalSection(false);
-
+		// The duration is scheduled only while the scan is still the one that was started.
 		if (config.durationMs > 0) {
-			k_work_schedule(&scanTimeout, K_MSEC(config.durationMs));
+			bool stillRunning = false;
+			System::CriticalSection(true);
+			stillRunning = scanRunning;
+			System::CriticalSection(false);
+			if (stillRunning) {
+				k_work_schedule(&scanTimeout, K_MSEC(config.durationMs));
+			}
 		}
 
 		return ResultStatus::ok;
