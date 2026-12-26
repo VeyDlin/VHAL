@@ -26,6 +26,8 @@ MINIMUM_PYTHON: tuple[int, int] = (3, 10)
 REQUIRED_TOOLS: tuple[str, ...] = ("git", "cmake", "ninja")
 SDK_FAMILIES: tuple[str, ...] = ("zephyr", "nordic")
 NORDIC_PROFILES: tuple[str, ...] = ("nordic", "nordic-zigbee")
+SIMULATOR_ADD_ON: str = "radio-simulator"
+SIMULATOR_FOLDER: Path = Path("tools") / "bsim"
 DEMO_BOARD: str = "nrf52840_uf2"
 DEMO_FOLDER: Path = VHAL_ROOT / ".demo" / "NRF52840Zephyr"
 
@@ -89,6 +91,13 @@ def carry_recorded_add_ons(profile: dict[str, Any], versions: dict[str, Any], st
                 projects.append(project)
 
     return profile | {"addons": selected, "projects": projects}
+
+
+def check_platform(versions: dict[str, Any], add_ons: list[str], platform: str) -> None:
+    for name in add_ons:
+        platforms: list[str] = versions["addons"][name].get("platforms", [])
+        if platforms and platform not in platforms:
+            raise ValueError(f"the add-on {name} runs on {', '.join(platforms)} only, not on {platform}")
 
 
 def ask_consent(closed: list[dict[str, str]], accept: bool, read_line: Callable[[str], str]) -> bool:
@@ -323,23 +332,38 @@ def missing_tools() -> list[str]:
     return [tool for tool in REQUIRED_TOOLS if shutil.which(tool) is None]
 
 
-def env_sh_text(workspace: Path, sdk: dict[str, Any]) -> str:
+def simulator_environment(workspace: Path) -> dict[str, str]:
+    # The variables of the BabbleSim documentation (boards/native/nrf_bsim/doc/nrf52_bsim.rst): the output folder is the
+    # tools/bsim folder, and the components sit below it.
+    folder: str = (workspace / SIMULATOR_FOLDER).as_posix()
+    return {"BSIM_OUT_PATH": folder, "BSIM_COMPONENTS_PATH": f"{folder}/components/"}
+
+
+def env_sh_text(workspace: Path, sdk: dict[str, Any], simulator: bool) -> str:
     # A shell script for bash, also on Windows (Git Bash), so the paths use forward slashes; the venv's activate script is in
     # Scripts on Windows and in bin elsewhere.
     folder: str = "Scripts" if os.name == "nt" else "bin"
     base: str = workspace.as_posix()
-    return "\n".join(
-        [
-            "# Activates the VHAL Zephyr workspace. Source it: . vhal-env.sh",
-            f'. "{base}/.venv/{folder}/activate"',
-            f'export ZEPHYR_BASE="{base}/zephyr"',
-            f'export ZEPHYR_SDK_INSTALL_DIR="{sdk_folder(workspace, sdk).as_posix()}"',
-            "",
-        ]
-    )
+    lines: list[str] = [
+        "# Activates the VHAL Zephyr workspace. Source it: . vhal-env.sh",
+        f'. "{base}/.venv/{folder}/activate"',
+        f'export ZEPHYR_BASE="{base}/zephyr"',
+        f'export ZEPHYR_SDK_INSTALL_DIR="{sdk_folder(workspace, sdk).as_posix()}"',
+    ]
+    if simulator:
+        for name, value in simulator_environment(workspace).items():
+            lines.append(f'export {name}="{value}"')
+    lines.append("")
+    return "\n".join(lines)
 
 
-def write_env_files(workspace: Path, sdk: dict[str, Any]) -> None:
+def simulator_build(workspace: Path, runner: Callable[[list[str], Path, dict[str, str]], int]) -> int:
+    # make everything in tools/bsim builds the BabbleSim components and the simulator's Phy and libraries.
+    environment: dict[str, str] = os.environ | simulator_environment(workspace)
+    return runner(["make", "everything", "-j", str(os.cpu_count() or 1)], workspace / SIMULATOR_FOLDER, environment)
+
+
+def write_env_files(workspace: Path, sdk: dict[str, Any], simulator: bool) -> None:
     sdk_path: Path = sdk_folder(workspace, sdk)
     activate_cmd: Path = workspace / ".venv" / "Scripts" / "activate.bat"
 
@@ -353,7 +377,7 @@ def write_env_files(workspace: Path, sdk: dict[str, Any]) -> None:
         ]
     )
     (workspace / "vhal-env.cmd").write_text(cmd_text, encoding="utf-8")
-    (workspace / "vhal-env.sh").write_text(env_sh_text(workspace, sdk), encoding="utf-8", newline="\n")
+    (workspace / "vhal-env.sh").write_text(env_sh_text(workspace, sdk, simulator), encoding="utf-8", newline="\n")
 
 
 def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[str, Any]) -> int:
@@ -403,10 +427,21 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
             write_state(workspace, partial)
         return code
 
+    def run_build(command: list[str], cwd: Path, environment: dict[str, str]) -> int:
+        print("+ " + " ".join(command), flush=True)
+        return subprocess.run(command, cwd=cwd, env=environment, check=False).returncode
+
     code: int = run_commands(commands, run_one)
     if code != 0:
         print(f"a command failed with {code}; run the installer again to resume")
         return code
+
+    simulator: bool = SIMULATOR_ADD_ON in profile["addons"]
+    if simulator:
+        code = simulator_build(workspace, run_build)
+        if code != 0:
+            print(f"the simulator build failed with {code}; run the installer again to resume")
+            return code
 
     accepted: list[str] = [component["project"] for component in closed]
     final: dict[str, Any] = pinned_summary(profile, sdk) | {
@@ -415,7 +450,7 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
         "addons": profile["addons"],
     }
     write_state(workspace, final)
-    write_env_files(workspace, sdk)
+    write_env_files(workspace, sdk, simulator)
 
     demo_build: Path = workspace / "build" / DEMO_BOARD
     print(f"Activate the workspace: {workspace / 'vhal-env.cmd'} (Windows) or . {workspace / 'vhal-env.sh'} (Linux)")
@@ -452,6 +487,12 @@ def main(argv: list[str]) -> int:
         return check_workspace(workspace, profile, sdk)
     if arguments.audit:
         return audit_workspace(workspace)
+
+    try:
+        check_platform(versions, profile["addons"], sys.platform)
+    except ValueError as error:
+        print(f"refused: {error}")
+        return 1
     return install(arguments, profile, sdk)
 
 
