@@ -72,36 +72,37 @@ public:
 
 
 private:
-	// The Disconnected event of a slot. none: nothing to raise. pending: HandleDisconnected() has seen the disconnect. raising: the system
-	// work queue is raising it (RaiseSlotDisconnect()).
-	enum class DisconnectState : uint8 { none, pending, raising };
-
-
 	// The state of one connection, indexed by bt_conn_index(). The adapter holds one reference to the host's connection object from
-	// connected until disconnected. The disconnect state tells recycled which Disconnected event to raise.
+	// connected until disconnected. disconnectPending marks the Disconnected event that recycled posts.
 	struct ConnectionSlot {
-		static constexpr uint8 maxHeldEvents = 8;
-
 		bt_conn *conn = nullptr;
 		uint16 generation = 0;
 		uint16 pendingNotifications = 0;
 		bool indicationInFlight = false;
-		DisconnectState disconnect = DisconnectState::none;
+		bool disconnectPending = false;
 
-		// A new connection that begins while the old one is raising: its Connected event waits until the old Disconnected has gone out.
-		bool connectedDeferred = false;
-
-		// Set while the deferred Connected is being raised: the events of that connection still wait behind it.
-		bool connectRaising = false;
-
-		// The events of that connection that come before its Connected: they wait in order behind it (RaiseConnectionEvent()).
-		Event held[maxHeldEvents] = {};
-		uint8 heldCount = 0;
+		// The MtuChanged of a connection that the host reports before its Connected: it is posted after the Connected.
+		bool mtuPending = false;
 
 		// A pairing that security_changed reported with an error, until its pairing_failed call or the end of the connection. The reason
 		// is the bt_security_err of that call (conn.h), as a number. Reset by a connection that begins or ends, and by Stop().
 		bool failureReported = false;
 		uint8 failureReason = 0;
+	};
+
+
+	// One entry of the ordered queue. An event carries its connection. A subscription change carries the characteristic, the connection, the
+	// generation the change was recorded for, and the new flags.
+	struct QueueEntry {
+		enum class Kind : uint8 { event, subscription };
+
+		Kind kind = Kind::event;
+		Event event = Event::Connected;
+		ConnectionHandle connection = invalidConnection;
+		uint16 generation = 0;
+		BleAdapter::Characteristic *characteristic = nullptr;
+		bool notify = false;
+		bool indicate = false;
 	};
 
 
@@ -152,8 +153,22 @@ private:
 	bool scanRunning = false;
 	Callback::Function<void(const ScanResult& result)> scanCallback;
 
-	// Serialises the events that the system work queue raises, and Stop(), so that no event runs after Stop() returns.
-	k_mutex eventGate = {};
+	// The ordered queue of the callbacks to the application (Post(), Drain()). Its size is the number of entries that the rules can
+	// need at once: for each connection index, the events of the connection that ends and of the one that begins (Connected, Disconnected,
+	// PairingFailed, and one MtuChanged and one SecurityChanged each), and one subscription change for each characteristic. A Connected or a
+	// Disconnected is never the entry a full queue drops (MakeRoom()).
+	static constexpr uint16 queueSize = static_cast<uint16>(maxConnections) * (10U + maxCharacteristics);
+	QueueEntry queue[queueSize] = {};
+	uint16 queueHead = 0;
+	uint16 queueCount = 0;
+
+	// Entries that a full queue could not keep. The sizing of the queue makes this zero (see queueSize).
+	uint32 droppedEntries = 0;
+
+	// Set by the one thread that drains the queue. drainingThread is that thread: a Stop() from one of its callbacks cannot wait for it.
+	bool draining = false;
+	k_tid_t drainingThread = nullptr;
+	k_work drainWork = {};
 
 	static inline BleAdapterZephyr *instance = nullptr;
 
@@ -166,7 +181,7 @@ public:
 
 
 	BleAdapterZephyr() {
-		k_mutex_init(&eventGate);
+		k_work_init(&drainWork, OnDrainWork);
 #if defined(CONFIG_BT_PERIPHERAL)
 		k_work_init_delayable(&advertisingTimeout, OnAdvertisingTimeout);
 #endif
@@ -451,9 +466,12 @@ public:
 	}
 
 
-	// Turns the radio off. The advertising and the scan end, the connections end, and the services are taken out of the host. Every
-	// Disconnected event of a connection that ends here is raised before Stop() returns, and no event runs after it. The adapter can be
-	// started again with SetParameters().
+	// Turns the radio off. The advertising and the scan end, the connections end, and the services are taken out of the host. The
+	// Disconnected events of the connections that end here are queued, and the queue is drained before Stop() returns: no callback runs
+	// after it. From another thread, Stop() drains the queue itself when nobody else does, and otherwise waits until the drain that runs
+	// has emptied the queue. From a callback (the thread that drains, which cannot wait for itself) it clears the queue instead, so the
+	// callbacks that were still queued are not raised and the drain ends after that callback. The adapter can be started again with
+	// SetParameters().
 	//
 	// busy when called from a duration handler, since the handler is the thread that Stop() would wait for. bt_disable() itself may be
 	// called from a host callback: the host supports it (hci_core.c, bt_disable(), bt_is_work_thread()).
@@ -488,19 +506,17 @@ public:
 		bt_conn_auth_cb_register(nullptr);
 #endif
 
-		// The gate keeps out a recycled event or a duration handler that is still running in the system work queue. The Disconnected events
-		// of the connections that bt_disable() ended are raised here, under the gate, before the adapter forgets the callbacks.
-		k_mutex_lock(&eventGate, K_FOREVER);
-		RaiseMarkedDisconnects();
+		// The Disconnected events of the connections that bt_disable() ended are posted, and the queue is drained before the adapter forgets
+		// the callbacks: no callback runs after Stop() returns.
+		PostPendingDisconnects();
+		DrainUntilEmpty();
 
 		System::CriticalSection(true);
 		for (uint8 index = 0; index < maxConnections; index++) {
 			connections[index].pendingNotifications = 0;
 			connections[index].indicationInFlight = false;
-			connections[index].disconnect = DisconnectState::none;
-			connections[index].connectedDeferred = false;
-			connections[index].connectRaising = false;
-			connections[index].heldCount = 0;
+			connections[index].disconnectPending = false;
+			connections[index].mtuPending = false;
 			connections[index].failureReported = false;
 			connections[index].generation++;
 		}
@@ -509,7 +525,6 @@ public:
 
 		started = false;
 		instance = nullptr;
-		k_mutex_unlock(&eventGate);
 		return ResultStatus::ok;
 	}
 
@@ -1151,7 +1166,7 @@ private:
 	// The GATT table exists only with the peripheral role: without it the host has no GATT server to register the table in.
 	ResultStatus BuildGattTable() {
 #if defined(CONFIG_BT_PERIPHERAL)
-		return gattTable.Build(services);
+		return gattTable.Build(services, OnSubscriptionChange, this);
 #else
 		return ResultStatus::ok;
 #endif
@@ -1205,7 +1220,8 @@ private:
 			return;
 		}
 
-		instance->RaiseMarkedDisconnects();
+		instance->PostPendingDisconnects();
+		instance->DrainIfIdle();
 	}
 
 
@@ -1237,7 +1253,7 @@ private:
 			}
 
 			System::CriticalSection(false);
-			RaiseConnectionEvent(Event::SecurityChanged, handle);
+			PostEvent(Event::SecurityChanged, handle);
 			return;
 		}
 
@@ -1250,7 +1266,7 @@ private:
 		}
 
 		System::CriticalSection(false);
-		RaiseConnectionEvent(Event::PairingFailed, handle);
+		PostEvent(Event::PairingFailed, handle);
 	}
 
 
@@ -1277,7 +1293,7 @@ private:
 		System::CriticalSection(false);
 
 		if (!reported) {
-			RaiseConnectionEvent(Event::PairingFailed, static_cast<ConnectionHandle>(index));
+			PostEvent(Event::PairingFailed, static_cast<ConnectionHandle>(index));
 		}
 	}
 #endif
@@ -1300,6 +1316,8 @@ private:
 	}
 
 
+	// Runs in the Bluetooth receive work queue. The host reports the MTU before bt_conn_connected() (conn.c), so an MTU of a connection that
+	// the slot does not hold yet is kept, and HandleConnected() posts it after the Connected event.
 	static void OnMtuUpdated(bt_conn *conn, uint16 tx, uint16 rx) {
 		(void)tx;
 		(void)rx;
@@ -1307,52 +1325,68 @@ private:
 			return;
 		}
 
-		instance->RaiseConnectionEvent(Event::MtuChanged, static_cast<ConnectionHandle>(bt_conn_index(conn)));
+		instance->HandleMtuUpdated(conn);
 	}
 
 
+	void HandleMtuUpdated(bt_conn *conn) {
+		uint8 index = static_cast<uint8>(bt_conn_index(conn));
+		if (index >= maxConnections) {
+			return;
+		}
+
+		System::CriticalSection(true);
+		bool held = connections[index].conn != conn;
+		if (held) {
+			connections[index].mtuPending = true;
+		}
+
+		System::CriticalSection(false);
+		if (!held) {
+			PostEvent(Event::MtuChanged, static_cast<ConnectionHandle>(index));
+		}
+	}
+
+
+	// Runs in the Bluetooth receive work queue. When recycled has not posted the Disconnected of an earlier connection on this index, it is
+	// posted here, before the Connected of this connection. The Connected and the MTU that came before it follow, and the three are appended
+	// in one critical section, so no other entry comes between them.
 	void HandleConnected(bt_conn *conn) {
 		uint8 index = bt_conn_index(conn);
 		if (index >= maxConnections) {
 			return;
 		}
 
-		// The host reused the index of a connection whose Disconnected is still to be raised. Pending: this function takes the state and raises
-		// the old Disconnected before the Connected of the new connection. Raising: the system work queue is raising it, and it raises the
-		// Connected of this connection after the old Disconnected (RaiseSlotDisconnect). In both cases the order is the one of the events.
-		bool flushOld = false;
-		bool deferred = false;
-		System::CriticalSection(true);
-		if (connections[index].disconnect == DisconnectState::pending) {
-			connections[index].disconnect = DisconnectState::none;
-			flushOld = true;
-		} else if (connections[index].disconnect == DisconnectState::raising) {
-			connections[index].connectedDeferred = true;
-			deferred = true;
-		}
-
-		connections[index].conn = bt_conn_ref(conn);
-		connections[index].generation++;
-		connections[index].pendingNotifications = 0;
-		connections[index].indicationInFlight = false;
-
-		connections[index].failureReported = false;
-
-		// A connection ends the advertising without an event, so the duration must not raise AdvertisingStopped for it.
-		advertisingRunning = false;
-		System::CriticalSection(false);
-		k_work_cancel_delayable(&advertisingTimeout);
-
-		if (flushOld) {
-			RaiseEvent(Event::Disconnected, static_cast<ConnectionHandle>(index));
-		}
-
 #if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
 		ApplyConnectionTxPower(conn);
 #endif
 
-		if (!deferred) {
-			RaiseConnectedNow(index);
+		System::CriticalSection(true);
+		ConnectionSlot &slot = connections[index];
+		if (slot.disconnectPending) {
+			slot.disconnectPending = false;
+			AppendLocked(MakeEvent(Event::Disconnected, index));
+		}
+
+		slot.conn = bt_conn_ref(conn);
+		slot.generation++;
+		slot.pendingNotifications = 0;
+		slot.indicationInFlight = false;
+		slot.failureReported = false;
+
+		// A connection ends the advertising without an event, so the duration must not raise AdvertisingStopped for it.
+		advertisingRunning = false;
+		AppendLocked(MakeEvent(Event::Connected, index));
+		if (slot.mtuPending) {
+			slot.mtuPending = false;
+			AppendLocked(MakeEvent(Event::MtuChanged, index));
+		}
+
+		bool start = StartDrainLocked();
+		System::CriticalSection(false);
+		k_work_cancel_delayable(&advertisingTimeout);
+		if (start) {
+			Drain();
 		}
 	}
 
@@ -1371,7 +1405,8 @@ private:
 			connections[index].generation++;
 			connections[index].pendingNotifications = 0;
 			connections[index].indicationInFlight = false;
-			connections[index].disconnect = DisconnectState::pending;
+			connections[index].disconnectPending = true;
+			connections[index].mtuPending = false;
 			connections[index].failureReported = false;
 		}
 
@@ -1383,152 +1418,264 @@ private:
 	}
 
 
-	// Raises the Disconnected events of every slot that has one. The event gate keeps this out of a Stop() that is running.
-	void RaiseMarkedDisconnects() {
-		k_mutex_lock(&eventGate, K_FOREVER);
-		for (uint8 index = 0; index < maxConnections; index++) {
-			RaiseSlotDisconnect(index);
-		}
-
-		k_mutex_unlock(&eventGate);
-	}
-
-
-	// Raises the events of one slot in their order: Disconnected of the old connection, then the Connected of a connection that began while
-	// it was raising, then that connection's held events in order, then a new Disconnected if that connection has ended meanwhile. The
-	// critical section only changes the state. No event runs inside it, and the Bluetooth work queue never waits for this function: it only
-	// sets the state or queues an event, and the events are raised here.
-	void RaiseSlotDisconnect(uint8 index) {
+	// Appends the Disconnected of each slot whose connection has ended. recycled calls it, and clears each mark in the same critical section
+	// as it appends the event.
+	void PostPendingDisconnects() {
 		System::CriticalSection(true);
-		bool start = connections[index].disconnect == DisconnectState::pending;
-		if (start) {
-			connections[index].disconnect = DisconnectState::raising;
+		for (uint8 index = 0; index < maxConnections; index++) {
+			if (connections[index].disconnectPending) {
+				connections[index].disconnectPending = false;
+				AppendLocked(MakeEvent(Event::Disconnected, index));
+			}
 		}
 
 		System::CriticalSection(false);
+	}
 
-		if (!start) {
+
+	// Appends an event of a connection and drains the queue when nobody else does. A second MtuChanged or SecurityChanged of the same
+	// connection that is still queued is not appended again.
+	void PostEvent(Event event, ConnectionHandle connection) {
+		System::CriticalSection(true);
+		bool merged = (event == Event::MtuChanged || event == Event::SecurityChanged) && FindEvent(event, connection) != nullptr;
+		if (!merged) {
+			AppendLocked(MakeEvent(event, connection));
+		}
+
+		bool start = StartDrainLocked();
+		System::CriticalSection(false);
+		if (start) {
+			Drain();
+		}
+	}
+
+
+	// Appends a subscription change of a characteristic and a connection. A change of the same pair that is still queued takes the new flags.
+	// The system work queue drains the queue after it, so the host has stored the value by then (gatt.c, bt_gatt_attr_write_ccc).
+	static void OnSubscriptionChange(void *context, BleAdapter::Characteristic &characteristic, ConnectionHandle connection, bool notify,
+		bool indicate) {
+		BleAdapterZephyr *adapter = static_cast<BleAdapterZephyr *>(context);
+		if (adapter != nullptr) {
+			adapter->AppendSubscription(characteristic, connection, notify, indicate);
+		}
+	}
+
+
+	void AppendSubscription(BleAdapter::Characteristic &characteristic, ConnectionHandle connection, bool notify, bool indicate) {
+		if (characteristic.onSubscribe == nullptr || connection >= maxConnections) {
 			return;
 		}
 
-		RaiseEvent(Event::Disconnected, static_cast<ConnectionHandle>(index));
+		System::CriticalSection(true);
+		QueueEntry *existing = FindSubscription(characteristic, connection, connections[connection].generation);
+		if (existing != nullptr) {
+			existing->notify = notify;
+			existing->indicate = indicate;
+		} else {
+			QueueEntry entry;
+			entry.kind = QueueEntry::Kind::subscription;
+			entry.connection = connection;
+			entry.generation = connections[connection].generation;
+			entry.characteristic = &characteristic;
+			entry.notify = notify;
+			entry.indicate = indicate;
+			AppendLocked(entry);
+		}
 
-		for (;;) {
-			bool connect = false;
-			bool held = false;
-			bool again = false;
-			Event next = Event::Connected;
+		System::CriticalSection(false);
+		k_work_submit(&drainWork);
+	}
 
-			System::CriticalSection(true);
-			ConnectionSlot &slot = connections[index];
-			if (slot.connectedDeferred) {
-				// The flag is cleared here, so a deferral that comes while Connected is raised is not lost: the loop takes it next.
-				connect = true;
-				slot.connectedDeferred = false;
-				slot.connectRaising = true;
-			} else if (slot.heldCount > 0) {
-				held = true;
-				next = slot.held[0];
-			} else if (slot.disconnect == DisconnectState::pending) {
-				slot.disconnect = DisconnectState::raising;
-				again = true;
-			} else {
-				slot.disconnect = DisconnectState::none;
-			}
 
-			System::CriticalSection(false);
-
-			if (connect) {
-				RaiseEvent(Event::Connected, static_cast<ConnectionHandle>(index));
-				System::CriticalSection(true);
-				connections[index].connectRaising = false;
-				System::CriticalSection(false);
-			} else if (held) {
-				// The event leaves the queue after it has been raised, so an event that comes meanwhile still waits behind it.
-				RaiseEvent(next, static_cast<ConnectionHandle>(index));
-				System::CriticalSection(true);
-				ConnectionSlot &queue = connections[index];
-				for (uint8 position = 1; position < queue.heldCount; position++) {
-					queue.held[position - 1] = queue.held[position];
-				}
-
-				queue.heldCount--;
-				System::CriticalSection(false);
-			} else if (again) {
-				RaiseEvent(Event::Disconnected, static_cast<ConnectionHandle>(index));
-			} else {
-				return;
-			}
+	static void OnDrainWork(k_work *work) {
+		(void)work;
+		if (instance != nullptr) {
+			instance->DrainIfIdle();
 		}
 	}
 
 
-	// Raises Connected of a connection that is not deferred, then the events that came before it, in their order. The events that arrive
-	// meanwhile wait in the slot, because connectRaising is set during the call. Runs in the Bluetooth work queue, in HandleConnected().
-	void RaiseConnectedNow(uint8 index) {
+	// Drains the queue when nobody else does. The system work queue calls it after a subscription change and after recycled.
+	void DrainIfIdle() {
 		System::CriticalSection(true);
-		connections[index].connectRaising = true;
+		bool start = StartDrainLocked();
 		System::CriticalSection(false);
+		if (start) {
+			Drain();
+		}
+	}
 
-		RaiseEvent(Event::Connected, static_cast<ConnectionHandle>(index));
 
-		System::CriticalSection(true);
-		connections[index].connectRaising = false;
-		System::CriticalSection(false);
-
+	// Raises the entries in order. An entry leaves the queue before its callback runs, so a callback that posts or stops cannot damage the
+	// queue. The drain ends in the critical section that finds the queue empty, and that section clears the flags.
+	void Drain() {
 		for (;;) {
-			Event next = Event::Connected;
+			QueueEntry entry;
 			bool any = false;
 
 			System::CriticalSection(true);
-			if (connections[index].heldCount > 0) {
+			if (queueCount == 0) {
+				draining = false;
+				drainingThread = nullptr;
+			} else {
+				entry = queue[queueHead];
+				queueHead = static_cast<uint16>((queueHead + 1U) % queueSize);
+				queueCount--;
 				any = true;
-				next = connections[index].held[0];
 			}
 
 			System::CriticalSection(false);
-
 			if (!any) {
 				return;
 			}
 
-			// The event leaves the queue after it has been raised, so an event that comes meanwhile still waits behind it.
-			RaiseEvent(next, static_cast<ConnectionHandle>(index));
-			System::CriticalSection(true);
-			ConnectionSlot &queue = connections[index];
-			for (uint8 position = 1; position < queue.heldCount; position++) {
-				queue.held[position - 1] = queue.held[position];
-			}
-
-			queue.heldCount--;
-			System::CriticalSection(false);
+			Raise(entry);
 		}
 	}
 
 
-	// Raises an event of a connection: MtuChanged, SecurityChanged or PairingFailed. These are raised in the Bluetooth work queue, the same
-	// context as HandleConnected(), so the check here cannot interleave with a new deferral. While the Connected of the connection waits, or
-	// its earlier events are still queued, the event waits in the slot in order. The GATT callbacks of the connection are not held: a read or
-	// write answered in that window runs before its Connected. A queue of eight that is full would take the event directly,
-	// which this cannot happen with one connection's few link events in one callback of the old connection.
-	void RaiseConnectionEvent(Event event, ConnectionHandle connection) {
-		if (connection < maxConnections) {
-			System::CriticalSection(true);
-			ConnectionSlot &slot = connections[connection];
-			// No connection is stored before Connected: the host calls att_mtu_updated before bt_conn_connected (conn.c), so an MTU event
-			// of a new connection comes first. It is held the same way.
-			bool waiting = (slot.conn == nullptr) || slot.connectedDeferred || slot.connectRaising || slot.heldCount > 0;
-			if (waiting && slot.heldCount < ConnectionSlot::maxHeldEvents) {
-				slot.held[slot.heldCount] = event;
-				slot.heldCount++;
-				System::CriticalSection(false);
-				return;
-			}
-
-			System::CriticalSection(false);
+	// Stop(): drains the queue until it is empty. Called from one of the callbacks, it clears the queue instead, since it cannot wait for the
+	// drain it is part of. Called from another thread, it drains itself when nobody else does, and otherwise waits for the drain that runs.
+	void DrainUntilEmpty() {
+		System::CriticalSection(true);
+		bool inCallback = draining && drainingThread == k_current_get();
+		if (inCallback) {
+			queueHead = 0;
+			queueCount = 0;
 		}
 
-		RaiseEvent(event, connection);
+		System::CriticalSection(false);
+		if (inCallback) {
+			return;
+		}
+
+		for (;;) {
+			bool mine = false;
+			bool idle = false;
+
+			System::CriticalSection(true);
+			if (!draining && queueCount > 0) {
+				draining = true;
+				drainingThread = k_current_get();
+				mine = true;
+			}
+
+			idle = !draining && queueCount == 0;
+			System::CriticalSection(false);
+
+			if (mine) {
+				Drain();
+			} else if (idle) {
+				return;
+			} else {
+				k_sleep(K_MSEC(1));
+			}
+		}
+	}
+
+
+	// Raises one entry. An event goes to onEvent and the listeners. A subscription change goes to onSubscribe only while its connection is the
+	// one it was recorded for: a connection that has ended in the meantime gets nothing.
+	void Raise(const QueueEntry &entry) {
+		if (entry.kind == QueueEntry::Kind::event) {
+			RaiseEvent(entry.event, entry.connection);
+			return;
+		}
+
+		bool current = false;
+		System::CriticalSection(true);
+		if (entry.connection < maxConnections) {
+			current = connections[entry.connection].conn != nullptr && connections[entry.connection].generation == entry.generation;
+		}
+
+		System::CriticalSection(false);
+		if (current) {
+			entry.characteristic->onSubscribe(entry.connection, entry.notify, entry.indicate);
+		}
+	}
+
+
+	static QueueEntry MakeEvent(Event event, ConnectionHandle connection) {
+		QueueEntry entry;
+		entry.kind = QueueEntry::Kind::event;
+		entry.event = event;
+		entry.connection = connection;
+		return entry;
+	}
+
+
+	// The caller holds the critical section. Takes the drain for the calling thread when nobody has it.
+	bool StartDrainLocked() {
+		if (draining) {
+			return false;
+		}
+
+		draining = true;
+		drainingThread = k_current_get();
+		return true;
+	}
+
+
+	// The caller holds the critical section. Appends the entry. A full queue makes room for a Connected or a Disconnected by dropping an
+	// entry that may be lost (MakeRoom). A drop that is not possible is counted.
+	void AppendLocked(const QueueEntry &entry) {
+		if (queueCount == queueSize && !MakeRoom()) {
+			droppedEntries++;
+			return;
+		}
+
+		queue[static_cast<uint16>((queueHead + queueCount) % queueSize)] = entry;
+		queueCount++;
+	}
+
+
+	// The caller holds the critical section. Removes the oldest entry that may be lost, and closes the gap behind it.
+	bool MakeRoom() {
+		for (uint16 position = 0; position < queueCount; position++) {
+			if (!IsReserved(queue[static_cast<uint16>((queueHead + position) % queueSize)])) {
+				for (uint16 next = position; next + 1U < queueCount; next++) {
+					queue[static_cast<uint16>((queueHead + next) % queueSize)] = queue[static_cast<uint16>((queueHead + next + 1U) % queueSize)];
+				}
+
+				queueCount--;
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// Connected and Disconnected are never dropped by a full queue. Subscription changes and the other events may be.
+	static bool IsReserved(const QueueEntry &entry) {
+		return entry.kind == QueueEntry::Kind::event && (entry.event == Event::Connected || entry.event == Event::Disconnected);
+	}
+
+
+	// The caller holds the critical section. The queued entry of the event and the connection, or nullptr.
+	QueueEntry *FindEvent(Event event, ConnectionHandle connection) {
+		for (uint16 position = 0; position < queueCount; position++) {
+			QueueEntry &entry = queue[static_cast<uint16>((queueHead + position) % queueSize)];
+			if (entry.kind == QueueEntry::Kind::event && entry.event == event && entry.connection == connection) {
+				return &entry;
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	// The caller holds the critical section. The queued subscription change of the characteristic, the connection and the generation, or nullptr.
+	QueueEntry *FindSubscription(BleAdapter::Characteristic &characteristic, ConnectionHandle connection, uint16 generation) {
+		for (uint16 position = 0; position < queueCount; position++) {
+			QueueEntry &entry = queue[static_cast<uint16>((queueHead + position) % queueSize)];
+			if (entry.kind == QueueEntry::Kind::subscription && entry.characteristic == &characteristic && entry.connection == connection &&
+				entry.generation == generation) {
+				return &entry;
+			}
+		}
+
+		return nullptr;
 	}
 
 
@@ -1769,9 +1916,7 @@ private:
 
 		if (wasRunning) {
 			bt_le_adv_stop();
-			k_mutex_lock(&eventGate, K_FOREVER);
-			RaiseEvent(Event::AdvertisingStopped, invalidConnection);
-			k_mutex_unlock(&eventGate);
+			PostEvent(Event::AdvertisingStopped, invalidConnection);
 		}
 
 		timeoutThread = nullptr;
@@ -1792,9 +1937,7 @@ private:
 			System::CriticalSection(true);
 			scanCallback = nullptr;
 			System::CriticalSection(false);
-			k_mutex_lock(&eventGate, K_FOREVER);
-			RaiseEvent(Event::ScanStopped, invalidConnection);
-			k_mutex_unlock(&eventGate);
+			PostEvent(Event::ScanStopped, invalidConnection);
 		}
 
 		timeoutThread = nullptr;

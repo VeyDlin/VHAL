@@ -26,11 +26,21 @@ public:
 
 	// The records of the characteristics. The host keeps pointers to declaration and ccc, and the CCC callback finds the record from the
 	// CCC attribute's data (see OnConfigurationWrite()).
+	// Receives a change of the configuration of a characteristic: the context, the characteristic, the connection and the new flags. The host
+	// has not stored the change yet when the write callback runs (gatt.c, bt_gatt_attr_write_ccc), so the sink records the change and the
+	// application's onSubscribe runs later, from the queue of the adapter.
+	using SubscriptionSink = void (*)(void *context, BleAdapter::Characteristic &characteristic, BleAdapter::ConnectionHandle connection,
+		bool notify, bool indicate);
+
 	struct CharacteristicRecord {
 		bt_gatt_chrc declaration = {};
 		bt_gatt_ccc_managed_user_data ccc = {};
 		BleAdapter::Characteristic *owner = nullptr;
 		bt_gatt_attr *valueAttribute = nullptr;
+
+		// Where a change of the configuration goes, and the context that the sink gets (see SubscriptionSink).
+		SubscriptionSink sink = nullptr;
+		void *context = nullptr;
 	};
 
 
@@ -49,7 +59,7 @@ public:
 	// Checks the list and fills the arrays. Memory only: the host is not touched. outOfRange when there are more services, characteristics or
 	// descriptors than the arrays hold. invalidParameter for a UUID of another size, a constant value with a write property, a
 	// constant descriptor with write permission, or a descriptor with the Client Characteristic Configuration UUID.
-	ResultStatus Build(BleAdapter::Service *first) {
+	ResultStatus Build(BleAdapter::Service *first, SubscriptionSink sink, void *context) {
 		serviceCount = 0;
 		characteristicCount = 0;
 		registeredCount = 0;
@@ -98,6 +108,8 @@ public:
 				CharacteristicRecord& record = records[characteristicCount];
 				record = CharacteristicRecord();
 				record.owner = characteristic;
+				record.sink = sink;
+				record.context = context;
 				record.declaration.uuid = BleConversions::UuidOf(uuids[uuidCount]);
 				record.declaration.value_handle = 0;
 				record.declaration.properties = BleConversions::ToChrcProperties(properties);
@@ -326,7 +338,7 @@ private:
 
 
 	// The CCC write callback. The host calls it before it stores the new value, so bt_gatt_is_subscribed() still reports the old state here
-	// (gatt.c, bt_gatt_attr_write_ccc). onSubscribe runs when the notify or indicate flag changes. It does not run when a connection ends.
+	// (gatt.c, bt_gatt_attr_write_ccc). The sink gets a change when the notify or indicate flag changes. No change is recorded when a connection ends.
 	static ssize_t OnConfigurationWrite(bt_conn *conn, const bt_gatt_attr *attr, uint16 value) {
 		CharacteristicRecord *record = reinterpret_cast<CharacteristicRecord *>(static_cast<uint8 *>(attr->user_data) - offsetof(CharacteristicRecord, ccc));
 		BleAdapter::Characteristic *characteristic = record->owner;
@@ -336,8 +348,8 @@ private:
 		bool wasNotify = bt_gatt_is_subscribed(conn, record->valueAttribute, BT_GATT_CCC_NOTIFY);
 		bool wasIndicate = bt_gatt_is_subscribed(conn, record->valueAttribute, BT_GATT_CCC_INDICATE);
 
-		if (characteristic->onSubscribe != nullptr && (notify != wasNotify || indicate != wasIndicate)) {
-			characteristic->onSubscribe(ConnectionIndex(conn), notify, indicate);
+		if (record->sink != nullptr && (notify != wasNotify || indicate != wasIndicate)) {
+			record->sink(record->context, *characteristic, ConnectionIndex(conn), notify, indicate);
 		}
 
 		return sizeof(uint16);

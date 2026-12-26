@@ -735,7 +735,8 @@ The host options that bound the adapter's own limits are set by the application:
 | `onEvent`: `Connected`, `Disconnected` from a `disconnect` during `Stop()`, `MtuChanged`, `SecurityChanged`, `PairingFailed` | The Bluetooth receive work queue (`bt_workq`, `hci_core.c`) | `Disconnected` during `Stop()` runs in the thread that calls `Stop()` |
 | `onEvent`: `Disconnected` | The system work queue | Raised from `recycled` (`conn.c`, `notify_recycled_conn_slot`). Each connection is raised once, when its object is freed, so it can come after the disconnect |
 | `onEvent`: `AdvertisingStopped`, `ScanStopped` | The system work queue | Raised by the duration handlers |
-| `Characteristic::onRead`, `onWrite`, `onSubscribe`, `Descriptor::onRead`, `onWrite` | The Bluetooth receive work queue | `onSubscribe` runs before the host stores the new flags, so `bt_gatt_is_subscribed` still gives the old state there |
+| `Characteristic::onRead`, `onWrite`, `Descriptor::onRead`, `onWrite` | The Bluetooth receive work queue | Access events of the peer's request |
+| `Characteristic::onSubscribe` | The system work queue, after the host stored the new flags, in the adapter's ordered queue (after `Connected`, before `Disconnected`) | A write right after a subscription can be answered before `onSubscribe` runs. No change is raised for a connection that has ended |
 | `Notify()` sent and indication callbacks | The Bluetooth receive work queue | Release the reservation of the buffer |
 | `StartScan()` `onResult` | The Bluetooth receive work queue | A report, valid only during the call |
 | `onPasskeyDisplay` | The Bluetooth receive work queue | The host's pairing code (`smp.c`) |
