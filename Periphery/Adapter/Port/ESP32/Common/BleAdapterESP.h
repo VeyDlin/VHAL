@@ -3,7 +3,9 @@
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <type_traits>
 
 
@@ -30,6 +32,7 @@ public:
 	static constexpr uint8 maxSubscriptions = 16;
 	static constexpr uint8 maxClientOperations = 4;
 	static constexpr uint8 maxRemoteSubscriptions = 8;
+	static constexpr uint8 maxConnections = CONFIG_BT_NIMBLE_MAX_CONNECTIONS;
 	static constexpr uint16 minIntervalMs = 20;
 	static constexpr uint16 maxIntervalMs = 10240;
 
@@ -144,6 +147,9 @@ private:
 
 	// True from Connect() until its attempt has ended. Written in the application task and read in the host task.
 	volatile bool centralConnecting = false;
+
+	// The connections that Connected was raised for, and Disconnected was not. invalidConnection marks a free entry. Only the host task uses it.
+	ConnectionHandle reportedConnections[maxConnections] = {};
 
 	// One slot per GATT client operation in flight. A slot is taken in the application task and completed in the host task, under the lock.
 	ClientOperation clientOperations[maxClientOperations] = {};
@@ -722,6 +728,8 @@ protected:
 		// NVS only speeds up radio calibration at boot. It is never erased here, same as in the Wi-Fi port.
 		nvs_flash_init();
 
+		std::fill(std::begin(reportedConnections), std::end(reportedConnections), invalidConnection);
+
 		// The reset, sync and exit callbacks reach the adapter through instance, and they run only while the stack does.
 		instance = this;
 		if (nimble_port_init() != ESP_OK) {
@@ -1175,6 +1183,7 @@ private:
 			case BLE_GAP_EVENT_CONNECT:
 				if (event->connect.status == 0) {
 					centralConnecting = false;
+					ReplaceReportedConnection(invalidConnection, event->connect.conn_handle);
 					RaiseEvent(Event::Connected, event->connect.conn_handle);
 				} else if (centralConnecting) {
 					centralConnecting = false;
@@ -1186,7 +1195,16 @@ private:
 
 			case BLE_GAP_EVENT_DISCONNECT:
 				RemoveConnection(event->disconnect.conn.conn_handle);
-				RaiseEvent(Event::Disconnected, event->disconnect.conn.conn_handle);
+				if (ReplaceReportedConnection(event->disconnect.conn.conn_handle, invalidConnection)) {
+					RaiseEvent(Event::Disconnected, event->disconnect.conn.conn_handle);
+				} else if (centralConnecting) {
+					// NimBLE reports a connection of the central role only after the first exchange with the peer (ble_gap.c, ble_gap_rx_conn_complete).
+					// One that ends before that, as a connection that fails to be established does, comes as a disconnect with no connect
+					// before it (ble_gap_conn_broken), and there is no other event for the attempt.
+					centralConnecting = false;
+					RaiseEvent(Event::ConnectFailed, invalidConnection);
+				}
+
 				return 0;
 
 			case BLE_GAP_EVENT_NOTIFY_RX:
@@ -1228,6 +1246,19 @@ private:
 			default:
 				return 0;
 		}
+	}
+
+
+	// Puts to in the place of the first entry that is from. False when no entry is.
+	bool ReplaceReportedConnection(ConnectionHandle from, ConnectionHandle to) {
+		for (ConnectionHandle& reported : reportedConnections) {
+			if (reported == from) {
+				reported = to;
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 
