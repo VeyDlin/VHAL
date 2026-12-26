@@ -117,6 +117,6 @@ The run prints one line per case, passed or failed with its seconds. A failed ca
 
 - `encrypted`, `wrong-passkey`, `event-order`, `bonded`, `not-bonded`, `subscribe`, `two-centrals`, `stop-in-callback`, `stop-from-thread`: the VHAL peripheral against a Zephyr central, for encryption, pairing, the order of the events, bonds, subscriptions, two centrals, and `Stop()` from a callback and from another thread.
 - `loop`, `loop-open`: the peripheral and the central of the BLE loop check, in two devices, with and without the security manager.
-- `client`, `client-asan`: the GATT client, against a Zephyr peripheral, with the 79 checks of its bench; the second one built with ASan.
+- `client`, `client-asan`: the GATT client, against a Zephyr peripheral; the second one is built with ASan.
 - `both-roles`: one device as central and peripheral. The advertising ends after its duration, and a connection of the central role does not end it.
 - `bond-restart`: the bonds of a first run, kept in the simulated flash, are used by a second run.

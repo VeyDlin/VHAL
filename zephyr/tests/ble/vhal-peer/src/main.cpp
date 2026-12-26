@@ -41,20 +41,21 @@ struct Scenario {
 };
 
 
-constexpr Scenario passScenario = { "pass", 20U, true, 0U, false, false, 20U, 0U, 0U, 1U, 0U, 0U };
+// A bonded central subscribes in its first link only. In the later ones the host restores the subscription once the link is encrypted, so
+// onSubscribe runs in each link. Without a bond the subscription ends with its link.
+constexpr Scenario passScenario = { "pass", 20U, true, 0U, false, false, 20U, 0U, 0U, 20U, 0U, 0U };
 constexpr Scenario failScenario = { "fail", 1U, true, 0U, false, false, 0U, 1U, 1U, 0U, 0U, 0U };
-constexpr Scenario orderScenario = { "order", 3U, true, 500U, false, false, 3U, 0U, 0U, 1U, 0U, 0U };
-constexpr Scenario bondScenario = { "bond", 6U, true, 0U, false, false, 6U, 0U, 0U, 1U, 0U, 0U };
+constexpr Scenario orderScenario = { "order", 3U, true, 500U, false, false, 3U, 0U, 0U, 3U, 0U, 0U };
+constexpr Scenario bondScenario = { "bond", 6U, true, 0U, false, false, 6U, 0U, 0U, 6U, 0U, 0U };
 constexpr Scenario nobondScenario = { "nobond", 3U, false, 0U, false, false, 3U, 0U, 0U, 1U, 0U, 0U };
 // The link that Stop() ends in its Connected callback is one of the links: the central retries its round on a new one.
-constexpr Scenario restartScenario = { "restart", 6U, true, 0U, true, false, 5U, 0U, 0U, 1U, 0U, 0U };
-constexpr Scenario stopScenario = { "stop", 2U, true, 500U, false, true, 2U, 0U, 0U, 1U, 0U, 0U };
-constexpr Scenario twoCentralsScenario = { "twocentrals", 10U, true, 300U, false, false, 10U, 0U, 0U, 2U, 0U, 0U };
+constexpr Scenario restartScenario = { "restart", 6U, true, 0U, true, false, 5U, 0U, 0U, 5U, 0U, 0U };
+constexpr Scenario stopScenario = { "stop", 2U, true, 500U, false, true, 2U, 0U, 0U, 2U, 0U, 0U };
+constexpr Scenario twoCentralsScenario = { "twocentrals", 10U, true, 300U, false, false, 10U, 0U, 0U, 10U, 0U, 0U };
 constexpr Scenario subscribeScenario = { "subscribe", 20U, true, 0U, false, false, 0U, 0U, 0U, 0U, 20U, 0U };
 constexpr Scenario bondStoreScenario = { "bond-store", 1U, true, 0U, false, false, 1U, 0U, 0U, 1U, 0U, 10000U };
-// The subscription of the first run is stored with the bond, so the write of the same value in this run changes nothing, and onSubscribe
-// does not run for it.
-constexpr Scenario bondReuseScenario = { "bond-reuse", 1U, true, 0U, false, false, 1U, 0U, 0U, 0U, 0U, 0U };
+// The subscription of the first run is stored with the bond, so the host restores it in this run, and onSubscribe runs once.
+constexpr Scenario bondReuseScenario = { "bond-reuse", 1U, true, 0U, false, false, 1U, 0U, 0U, 1U, 0U, 0U };
 
 
 ABle::Uuid serviceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
@@ -84,6 +85,10 @@ struct Tally {
 	uint32 levelSubscriptions = 0U;
 	uint32 plainBSubscriptions = 0U;
 	uint32 plainCSubscriptions = 0U;
+
+	// The calls of onSubscribe with false for both flags, and the ones that came when the link had already ended.
+	uint32 subscriptionEnds = 0U;
+	uint32 lateSubscriptionEnds = 0U;
 	uint32 notifyRefusals = 0U;
 	uint32 disconnectsDuringStop = 0U;
 	ABle::ConnectionHandle link = ABle::invalidConnection;
@@ -261,8 +266,27 @@ void OnPasskey(ABle::ConnectionHandle connection, uint32 passkey) {
 }
 
 
+// The end of a subscription, which comes with the end of its link and before the Disconnected event.
+bool EndsSubscription(bool notify, bool indicate) {
+	if (notify || indicate) {
+		return false;
+	}
+
+	tally.subscriptionEnds++;
+	if (!tally.linked) {
+		tally.lateSubscriptionEnds++;
+	}
+
+	return true;
+}
+
+
 void OnLevelSubscribe(ABle::ConnectionHandle connection, bool notify, bool indicate) {
 	printk("SUBSCRIBE level %u notify %d indicate %d\n", static_cast<unsigned int>(connection), notify ? 1 : 0, indicate ? 1 : 0);
+	if (EndsSubscription(notify, indicate)) {
+		return;
+	}
+
 	tally.levelSubscriptions++;
 }
 
@@ -279,12 +303,20 @@ void SendOnSubscribe(const char *name, ABle::Characteristic& characteristic, ABl
 
 
 void OnSubscribeB(ABle::ConnectionHandle connection, bool notify, bool indicate) {
+	if (EndsSubscription(notify, indicate)) {
+		return;
+	}
+
 	tally.plainBSubscriptions++;
 	SendOnSubscribe("B", plainB, connection, notify, indicate);
 }
 
 
 void OnSubscribeC(ABle::ConnectionHandle connection, bool notify, bool indicate) {
+	if (EndsSubscription(notify, indicate)) {
+		return;
+	}
+
 	tally.plainCSubscriptions++;
 	SendOnSubscribe("C", plainC, connection, notify, indicate);
 }
@@ -380,6 +412,8 @@ void CheckRun(const Scenario& scenario) {
 	ExpectCount("level subscriptions", tally.levelSubscriptions, scenario.levelSubscriptions);
 	ExpectCount("plain B subscriptions", tally.plainBSubscriptions, scenario.plainSubscriptions);
 	ExpectCount("plain C subscriptions", tally.plainCSubscriptions, scenario.plainSubscriptions);
+	ExpectCount("ends of subscriptions", tally.subscriptionEnds, scenario.levelSubscriptions + 2U * scenario.plainSubscriptions);
+	ExpectCount("ends of subscriptions after Disconnected", tally.lateSubscriptionEnds, 0U);
 	ExpectCount("notify refusals", tally.notifyRefusals, 0U);
 	ExpectCount("links up at the end", tally.linked ? 1U : 0U, 0U);
 	ExpectCount("disconnections during Stop()", tally.disconnectsDuringStop, scenario.stopInConnected ? 1U : 0U);

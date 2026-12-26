@@ -47,6 +47,10 @@ uint32 notifyCount = 0;
 uint32 indicateCount = 0;
 bool sawConnectFailed = false;
 bool sawCancelled = false;
+uint32 scanStops = 0;
+uint8 longBuffer[600];
+ABle::RemoteService oddService[1];
+ABle::RemoteCharacteristic oddCharacteristics[2];
 bool connected = false;
 
 ABle::Address peer;
@@ -103,6 +107,10 @@ void OnEvent(ABle::Event event, ABle::ConnectionHandle connection) {
 		case ABle::Event::Disconnected:
 			connected = false;
 			k_sem_give(&disconnectedSem);
+			break;
+
+		case ABle::Event::ScanStopped:
+			scanStops++;
 			break;
 
 		case ABle::Event::ConnectFailed:
@@ -366,6 +374,89 @@ void OnScan(const ABle::ScanResult& /*result*/) {
 }
 
 
+bool ReadOdd(uint8 index, std::span<uint8> target) {
+	k_sem_reset(&completionSem);
+	lastStatus = ResultStatus::error;
+	return adapter.ReadCharacteristic(handle, oddCharacteristics[index], target, OnCount) == ResultStatus::ok && WaitSem(completionSem, 8000U);
+}
+
+
+// Peers that do not play by the rules, and calls that are refused.
+void RunOddChecks() {
+	k_sem_reset(&completionSem);
+	Check(adapter.DiscoverService(handle, ABle::Uuid(0xFFE0), oddService, OnCount) == ResultStatus::ok && WaitSem(completionSem, 10000U)
+		&& lastStatus == ResultStatus::ok && lastCount == 1U, "the service with the odd values");
+	Check(adapter.DiscoverCharacteristics(handle, oddService[0], oddCharacteristics, OnCount) == ResultStatus::ok && WaitSem(completionSem, 10000U)
+		&& lastStatus == ResultStatus::ok && lastCount == 2U, "the odd values");
+	Check(ReadOdd(1, buffer) && lastStatus == ResultStatus::ok && lastCount == 44U, "a value of full parts, with an error past its end");
+	bool ended = ReadOdd(0, buffer);
+	printk("CENTRAL detail endless read ended %d status %d count %u\n", ended ? 1 : 0, static_cast<int>(lastStatus), lastCount);
+	Check(ended && lastStatus == ResultStatus::bufferOverflow && lastCount == 256U, "a value without an end stops at the buffer");
+	Check(ReadOdd(0, longBuffer) && lastStatus == ResultStatus::bufferOverflow && lastCount == 512U, "a value without an end stops at the limit of the protocol");
+	if (!ended) {
+		ResetDisconnected();
+		adapter.Disconnect(handle);
+		WaitDisconnected();
+		ConnectPeer();
+	}
+
+	uint32 refused = 0;
+	while (refused < 6U) {
+		k_sem_reset(&completionSem);
+		ResultStatus status = adapter.Subscribe(handle, characteristics[5], false, OnDone);
+		if (status != ResultStatus::ok || !WaitSem(completionSem, 10000U) || lastStatus != ResultStatus::ok) {
+			printk("CENTRAL detail subscribe %u call %d completion %d\n", refused, static_cast<int>(status), static_cast<int>(lastStatus));
+			break;
+		}
+
+		Control(2);
+		k_sleep(K_MSEC(300));
+		if (adapter.Unsubscribe(handle, characteristics[5], OnDone) != ResultStatus::ok || !WaitSem(completionSem, 10000U) || lastStatus != ResultStatus::accessError) {
+			break;
+		}
+
+		Control(3);
+		k_sleep(K_MSEC(300));
+		refused++;
+	}
+
+	Check(refused == 6U, "six refused unsubscribes leave the table free");
+
+	ABle::Parameters other = adapter.GetParameters();
+	other.appearance = 0x0341;
+	Check(adapter.SetParameters(other) == ResultStatus::busy && adapter.GetParameters().appearance != 0x0341, "SetParameters on a started radio changes nothing");
+}
+
+
+// A scan that its duration ends, and one that the application ends.
+void RunScanChecks() {
+	scanStops = 0;
+	Check(adapter.StartScan({ .durationMs = 300 }, OnScan) == ResultStatus::ok, "scan with a duration");
+	k_sleep(K_MSEC(600));
+	Check(scanStops == 1U, "the duration raises ScanStopped once");
+	Check(adapter.StartScan({ .durationMs = 300 }, OnScan) == ResultStatus::ok && adapter.StopScan() == ResultStatus::ok, "the next scan starts and stops");
+	k_sleep(K_MSEC(600));
+	Check(scanStops == 1U, "a scan that the application stops raises nothing");
+}
+
+
+// Writes until the adapter refuses, and stops it before the writes are sent. Returns the count of the writes, or 0 when a step failed.
+uint32 StopWithFullPool() {
+	if (!ConnectPeer()) {
+		return 0U;
+	}
+
+	uint32 taken = 0;
+	value[0] = 0;
+	while (taken < 100U && adapter.WriteCharacteristicWithoutResponse(handle, characteristics[4], std::span<const uint8>(value, 20)) == ResultStatus::ok) {
+		taken++;
+	}
+
+	printk("CENTRAL detail writes before the stop %u\n", taken);
+	return (taken < 100U && adapter.Stop() == ResultStatus::ok && StartAgain()) ? taken : 0U;
+}
+
+
 // The methods that the client shares with the other roles, a scan next to a connect attempt, and the stops.
 void RunSharedChecks() {
 	auto address = adapter.GetPeerAddress(handle);
@@ -373,10 +464,12 @@ void RunSharedChecks() {
 	auto mtu = adapter.GetMtu(handle);
 	Check(mtu.IsOk() && *mtu >= 23U, "the MTU of the connection");
 
+	RunOddChecks();
 	ResetDisconnected();
 	Check(adapter.Disconnect(handle) == ResultStatus::ok && WaitDisconnected() && !connected, "disconnect by this device");
 	Check(adapter.Disconnect(handle) == ResultStatus::noConnection, "a second disconnect: noConnection");
 
+	RunScanChecks();
 	Check(adapter.StartScan(ABle::ScanConfig{}, OnScan) == ResultStatus::ok, "scan starts");
 	ResultStatus status = adapter.Connect(unknownPeer, ABle::ConnectConfig{ .timeoutMs = 1000U });
 	printk("CENTRAL detail connect during a scan %d\n", static_cast<int>(status));
@@ -398,6 +491,15 @@ void RunSharedChecks() {
 	Check(adapter.ReadCharacteristic(handle, characteristics[0], buffer, OnCount) == ResultStatus::ok && adapter.Stop() == ResultStatus::ok
 		&& callbacks == 1U && lastStatus == ResultStatus::noConnection && !connected, "stop from another thread ends a read and the connection");
 	Check(StartAgain(), "start after that stop");
+
+	// The buffers of the writes that a stop drops belong to the next connection again, so each round takes as many writes as the first one.
+	uint32 writes = StopWithFullPool();
+	uint32 sameWrites = 0;
+	while (writes > 0U && sameWrites < 3U && StopWithFullPool() == writes) {
+		sameWrites++;
+	}
+
+	Check(sameWrites == 3U, "the buffers of writes that a stop drops come back");
 
 	// More rounds than there are places for a subscription, and one connection object: whatever a round leaves behind fails a later one.
 	uint32 rounds = 0;

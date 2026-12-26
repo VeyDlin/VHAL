@@ -202,6 +202,31 @@ static void CccChanged(const struct bt_gatt_attr *attr, uint16_t value)
 	printk("PEER trace ccc done\n");
 }
 
+/* Every part is full, whatever the offset: the value has no end. */
+static ssize_t ReadEndless(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf, uint16_t len, uint16_t offset)
+{
+	memset(buf, 0x5A, len);
+	return len;
+}
+
+/* Two full parts with the MTU of 23. Past the end the answer is an error in place of an empty part. */
+static uint8_t exactValue[44];
+
+static ssize_t ReadExact(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf, uint16_t len, uint16_t offset)
+{
+	if (offset >= sizeof(exactValue)) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, exactValue, sizeof(exactValue));
+}
+
+BT_GATT_SERVICE_DEFINE(oddSvc,
+	BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_16(0xFFE0)),
+	BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xFFE1), BT_GATT_CHRC_READ, BT_GATT_PERM_READ, ReadEndless, NULL, NULL),
+	BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xFFE2), BT_GATT_CHRC_READ, BT_GATT_PERM_READ, ReadExact, NULL, NULL),
+);
+
 BT_GATT_SERVICE_DEFINE(testSvc,
 	BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_16(0xFFF0)),
 	BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xFFF1), BT_GATT_CHRC_READ, BT_GATT_PERM_READ, ReadC1, NULL, NULL),

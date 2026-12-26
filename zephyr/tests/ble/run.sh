@@ -46,7 +46,7 @@ declare -A PHASES=(
 )
 declare -A SIM_SECONDS=(
 	[encrypted]=30 [wrong-passkey]=15 [event-order]=15 [bonded]=20 [not-bonded]=15 [subscribe]=35 [two-centrals]=30
-	[stop-in-callback]=20 [stop-from-thread]=15 [client]=100 [client-asan]=100 [loop]=60 [loop-open]=60 [both-roles]=20
+	[stop-in-callback]=20 [stop-from-thread]=15 [client]=130 [client-asan]=130 [loop]=60 [loop-open]=60 [both-roles]=20
 	[bond-restart]=30
 )
 
@@ -81,8 +81,10 @@ else
 	CASES=("$@")
 fi
 
+# The folder may hold an earlier run, whose results must not be taken for the ones of this run.
 for name in "${CASES[@]}"; do
 	[ -n "${PHASES[$name]:-}" ] || { echo "unknown case: $name (see --list)" >&2; exit 2; }
+	rm -f "$OUT/$name.result"
 done
 
 if [ -z "${ZEPHYR_BASE:-}" ]; then
