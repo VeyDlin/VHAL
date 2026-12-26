@@ -712,11 +712,6 @@ protected:
 			return ResultStatus::busy;
 		}
 
-		// Without a display or a keyboard the stack would pair with no protection against a man in the middle, and say nothing.
-		if (parameters.mitm && parameters.ioCapability == IoCapability::None) {
-			return ResultStatus::invalidParameter;
-		}
-
 		// Only memory is touched here, so a table that is too large is refused before the radio is initialised.
 		status = BuildGattTable();
 		if (status != ResultStatus::ok) {
