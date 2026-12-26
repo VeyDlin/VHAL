@@ -67,7 +67,6 @@ private:
 		bool completionWaiting = false;
 		ResultStatus pendingStatus = ResultStatus::ok;
 		uint16 count = 0;
-		uint16 received = 0;
 		uint16 serviceEndHandle = 0;
 		std::span<RemoteService> services;
 		std::span<RemoteCharacteristic> characteristics;
@@ -724,36 +723,34 @@ private:
 	}
 
 
-	// The host calls this with each part of the value, and once with null data at the end. A part is copied while the buffer has room.
-	// The value is read to the end even when it does not fit, so that bufferOverflow comes with the end of the value.
+	// The host calls this with each part of the value, and once with null data at the end. It asks for the next part as long as the parts are
+	// full (gatt.c, gatt_read_rsp), so the read ends here when the value is longer than the buffer or than the protocol allows: a peer
+	// cannot keep it running. The host calls nothing more after BT_GATT_ITER_STOP.
 	static uint8 OnRead(bt_conn *conn, uint8 error, bt_gatt_read_params *params, const void *data, uint16 length) {
 		(void)params;
 		ConnectionHandle connection = bt_conn_index(conn);
 		Operation& operation = operations[connection];
 		if (data == nullptr) {
-			ResultStatus status = ResolveStatus(conn, error);
-			if (status == ResultStatus::ok && operation.received > operation.readBuffer.size()) {
-				status = ResultStatus::bufferOverflow;
-			}
-
-			CountCallback completion = operation.countCallback;
-			uint16 count = operation.count;
-			ReleaseOperation(connection);
-			if (completion != nullptr) {
-				completion(status, count);
-			}
-
+			// A value that fills its last part exactly makes the host ask for one more. A peer that answers with "attribute not long" or
+			// "invalid offset" in place of an empty part has sent the whole value.
+			bool pastTheEnd = operation.count > 0 && (error == BT_ATT_ERR_ATTRIBUTE_NOT_LONG || error == BT_ATT_ERR_INVALID_OFFSET);
+			CompleteCount(connection, pastTheEnd ? ResultStatus::ok : ResolveStatus(conn, error));
 			return BT_GATT_ITER_CONTINUE;
 		}
 
-		std::size_t room = (operation.readBuffer.size() > operation.count) ? (operation.readBuffer.size() - operation.count) : 0U;
+		std::size_t capacity = (operation.readBuffer.size() < maxValueSize) ? operation.readBuffer.size() : maxValueSize;
+		std::size_t room = capacity - operation.count;
 		std::size_t copied = (length < room) ? length : room;
 		if (copied > 0) {
 			std::memcpy(&operation.readBuffer[operation.count], data, copied);
 			operation.count = static_cast<uint16>(operation.count + copied);
 		}
 
-		operation.received = static_cast<uint16>(operation.received + length);
+		if (length > room) {
+			CompleteCount(connection, ResultStatus::bufferOverflow);
+			return BT_GATT_ITER_STOP;
+		}
+
 		return BT_GATT_ITER_CONTINUE;
 	}
 
@@ -764,6 +761,10 @@ private:
 		Operation& operation = operations[connection];
 		ResultStatus status = ResolveStatus(conn, error);
 		CompletionCallback completion = operation.completionCallback;
+		if (operation.kind == OperationKind::Unsubscribe) {
+			FreeRetired(connection, operation.writeParams.handle);
+		}
+
 		ReleaseOperation(connection);
 		if (completion != nullptr) {
 			completion(status);
@@ -827,8 +828,14 @@ private:
 			status = ResultStatus::bufferOverflow;
 		}
 
-		CountCallback completion = operation.countCallback;
-		uint16 count = operation.count;
+		CompleteCount(connection, status);
+	}
+
+
+	// Ends an operation with a count: the slot is free before the completion runs.
+	static void CompleteCount(ConnectionHandle connection, ResultStatus status) {
+		CountCallback completion = operations[connection].countCallback;
+		uint16 count = operations[connection].count;
 		ReleaseOperation(connection);
 		if (completion != nullptr) {
 			completion(status, count);
@@ -960,6 +967,22 @@ private:
 
 		System::CriticalSection(false);
 		return result;
+	}
+
+
+	// The clear request of the adapter has its answer, and the one that the host sent before it too. When the peer refused the host's request
+	// and had no other subscription, the host called nothing (gatt.c, gatt_write_ccc_rsp, the lookup of the record), so the retired entry
+	// is freed here. An entry whose request still runs stays: it is freed by the host's answer or by the end of the connection.
+	static void FreeRetired(ConnectionHandle connection, uint16 configurationHandle) {
+		for (RemoteSubscription& subscription : subscriptions) {
+			if (subscription.inUse
+				&& subscription.retired
+				&& subscription.connection == connection
+				&& subscription.params.ccc_handle == configurationHandle
+				&& !atomic_test_bit(subscription.params.flags, BT_GATT_SUBSCRIBE_FLAG_WRITE_PENDING)) {
+				FreeSubscription(subscription);
+			}
+		}
 	}
 
 

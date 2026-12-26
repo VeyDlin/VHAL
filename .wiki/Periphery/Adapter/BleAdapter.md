@@ -666,8 +666,8 @@ The callback structures of the host (connection, GATT, authentication) are stati
 
 `SetParameters()` checks the parameters, then starts the radio:
 
-1. `beforePeripheryInitialization` runs, if set. A non-`ok` result is returned and nothing else is done.
-2. If the radio is already started, or another adapter owns the host, `busy` is returned.
+1. If the radio is already started, `busy` is returned and nothing changes. `GetParameters()` keeps reporting the parameters the radio uses.
+2. `beforePeripheryInitialization` runs, if set. A non-`ok` result is returned and nothing else is done. If another adapter owns the host, `busy` is returned.
 3. The security parameters are checked against this build, see [Security](#security-zephyr). `notSupported` or `invalidParameter` is returned before the radio is touched.
 4. The GATT table is built from the registered services, with memory only. A table that is too large returns `outOfRange`, a UUID of another size or an invalid combination returns `invalidParameter`. With `CONFIG_BT_PERIPHERAL` the table is then registered with the host, before the host starts, since the host refuses a service after the start and before the settings are loaded (`gatt.c`, `bt_gatt_service_register`).
 5. The host's connection and GATT callbacks are registered once.
@@ -677,7 +677,7 @@ The callback structures of the host (connection, GATT, authentication) are stati
 9. With `CONFIG_BT_SMP`, the pairing parameters are applied and bonding is set (`bt_set_bondable()`).
 10. The radio is marked as started, and `afterPeripheryInitialization` runs, if set.
 
-A failing step after step 6 turns the host off and takes the table out again, and returns the status of the failed step. `SetParameters()` can then be called again.
+A failing step after step 6 turns the host off and takes the table out again, and returns the status of the failed step. `SetParameters()` can then be called again, and `GetParameters()` reports the parameters from before the failed call.
 
 ### Stop and Deinitialization
 
@@ -830,7 +830,7 @@ The central role is compiled with `CONFIG_BT_CENTRAL`, and the GATT client with 
 - Connect and scan: `Connect()` returns `busy` while a scan runs, and `StartScan()` returns `busy` while an attempt runs. Stop the scan before the connect. `CONFIG_BT_SCAN_AND_INITIATE_IN_PARALLEL` allows both at once.
 - Connect returns `outOfMemory` while the connection table is full, which includes a connectable advertisement that holds one connection object (`CONFIG_BT_MAX_CONN`), and `invalidParameter` for a peer that is already connected.
 - Discovery: the host gives no error code at the end of a discovery. A peer's error and the end of the table look the same, so a discovery that ends while connected completes with `ok` (or `bufferOverflow` when the span was too small), and it completes with `noConnection` when the connection is gone. The ESP32 port reports the peer's errors.
-- Reads and writes: an ATT error from the peer maps to `notExist`, `accessError`, `authenticationFailed`, or `error`. A request in flight when the connection ends completes with `noConnection`, once, before the `Disconnected` event. A value longer than one PDU is read whole, and a write longer than MTU minus 3 is sent as a prepared write.
+- Reads and writes: an ATT error from the peer maps to `notExist`, `accessError`, `authenticationFailed`, or `error`. A request in flight when the connection ends completes with `noConnection`, once, before the `Disconnected` event. A value longer than one PDU is read whole. The read ends with `bufferOverflow` as soon as the value is longer than the buffer, or than the 512 bytes that the protocol allows, so a peer cannot keep it running. A write longer than MTU minus 3 is sent as a prepared write.
 - Write without response: the call returns when the write is queued and does not wait for a buffer. It returns `outOfMemory` when the queued writes and the server's notifications of all connections together reach `CONFIG_BT_ATT_TX_COUNT` minus one, see [Notification Reservation](#notification-reservation-zephyr). Try again after a short time.
 - Subscribe and unsubscribe: notifications of a subscription report whether they are indications. Unsubscribe delivers no value from the call on, and it completes through a write of the configuration that the peer always answers, so a refused clear completes with the peer's error. When the host cannot remove the subscription at the call, the call returns the error, and the subscription stays until the connection ends. A subscription is volatile: it ends with its connection, and the next connection subscribes again.
 - Contexts: completions and notifications run in the Bluetooth work queue. The sent callback of a write without response runs in the system work queue and is not visible to the application.

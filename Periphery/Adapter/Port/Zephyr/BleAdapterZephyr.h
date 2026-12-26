@@ -138,7 +138,10 @@ private:
 
 	// Written under the critical section. A handler and a stop race for the flag: whoever clears it ends the operation.
 	bool advertisingRunning = false;
-	bool scanRunning = false;
+
+	// Whoever takes a running scan to stopping ends it, and a new scan starts only from idle. So a stop never touches a later scan.
+	enum class ScanState : uint8 { idle, running, stopping };
+	ScanState scanState = ScanState::idle;
 	Callback::Function<void(const ScanResult& result)> scanCallback;
 
 	// The events and subscription changes that wait for the application. One thread at a time raises them (Drain()). drainingThread is that
@@ -383,11 +386,11 @@ public:
 		param.window = MsToUnits(config.windowMs);
 
 		// The callback is set before the scan starts: a report can arrive in the host's thread before bt_le_scan_start() returns.
-		// The flag is taken before the start, so two starts at the same time cannot both run. A start while one runs returns busy.
+		// The state is taken before the start, so two starts at the same time cannot both run. A start while one runs returns busy.
 		System::CriticalSection(true);
-		bool busyNow = scanRunning;
+		bool busyNow = scanState != ScanState::idle;
 		if (!busyNow) {
-			scanRunning = true;
+			scanState = ScanState::running;
 			scanCallback = onResult;
 		}
 
@@ -397,29 +400,27 @@ public:
 		}
 
 		int rc = bt_le_scan_start(&param, OnScanReport);
-		if (rc != 0) {
-			System::CriticalSection(true);
-			scanRunning = false;
+		System::CriticalSection(true);
+		bool stillRunning = scanState == ScanState::running;
+		if (rc != 0 && stillRunning) {
+			scanState = ScanState::idle;
 			scanCallback = nullptr;
-			System::CriticalSection(false);
-
-			// A connect attempt runs, and the controller does not scan beside it (scan.c, scan_check_if_state_allowed).
-			if (rc == -EPERM) {
-				return ResultStatus::busy;
-			}
-
-			return BleConversions::MapError(rc);
 		}
 
-		// The duration is scheduled only while the scan is still the one that was started.
+		System::CriticalSection(false);
+		if (rc != 0) {
+			// -EPERM: a connect attempt runs, and the controller does not scan beside it (scan.c, scan_check_if_state_allowed).
+			return rc == -EPERM ? ResultStatus::busy : BleConversions::MapError(rc);
+		}
+
+		// Another thread has stopped the scan during the start. The host may have started it after that stop, so it is stopped again.
+		if (!stillRunning) {
+			bt_le_scan_stop();
+			return ResultStatus::ok;
+		}
+
 		if (config.durationMs > 0) {
-			bool stillRunning = false;
-			System::CriticalSection(true);
-			stillRunning = scanRunning;
-			System::CriticalSection(false);
-			if (stillRunning) {
-				k_work_schedule(&scanTimeout, K_MSEC(config.durationMs));
-			}
+			k_work_schedule(&scanTimeout, K_MSEC(config.durationMs));
 		}
 
 		return ResultStatus::ok;
@@ -438,20 +439,9 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		System::CriticalSection(true);
-		bool wasRunning = scanRunning;
-		scanRunning = false;
-		System::CriticalSection(false);
 		k_work_cancel_delayable(&scanTimeout);
-
-		if (!wasRunning) {
-			return ResultStatus::ok;
-		}
-
-		int rc = bt_le_scan_stop();
-		System::CriticalSection(true);
-		scanCallback = nullptr;
-		System::CriticalSection(false);
+		int rc = 0;
+		EndScan(rc);
 		return BleConversions::MapError(rc);
 #else
 		return ResultStatus::notSupported;
@@ -701,21 +691,29 @@ public:
 		k_work_cancel_delayable_sync(&advertisingTimeout, &advertisingSync);
 		k_work_cancel_delayable_sync(&scanTimeout, &scanSync);
 
-		System::CriticalSection(true);
-		advertisingRunning = false;
-		scanRunning = false;
-		scanCallback = nullptr;
 #if defined(CONFIG_BT_CENTRAL)
 		// The host may report the end of the attempt from bt_disable(). It is the end that the application asked for.
+		System::CriticalSection(true);
+		bool cancelRequested = centralCancelRequested;
 		centralCancelRequested = true;
-#endif
 		System::CriticalSection(false);
+#endif
 
 		int rc = bt_disable();
 		if (rc != 0) {
+			// The radio still runs, with what ran before.
+#if defined(CONFIG_BT_CENTRAL)
+			centralCancelRequested = cancelRequested;
+#endif
 			stopping = false;
 			return BleConversions::MapError(rc);
 		}
+
+		System::CriticalSection(true);
+		advertisingRunning = false;
+		scanState = ScanState::idle;
+		scanCallback = nullptr;
+		System::CriticalSection(false);
 
 		UnregisterGattTable();
 #if defined(CONFIG_BT_SMP)
@@ -978,7 +976,7 @@ protected:
 		}
 
 		// The host has one radio, so another adapter that is started owns the callbacks.
-		if (started || (instance != nullptr && instance != this)) {
+		if (instance != nullptr && instance != this) {
 			return ResultStatus::busy;
 		}
 
@@ -2205,19 +2203,41 @@ private:
 
 
 	// As HandleAdvertisingTimeout(), for the scan.
+	// Ends the scan that runs. True for the one caller that ended it, with the host's status in rc. A scan that the host could not stop goes on.
+	bool EndScan(int& rc) {
+		System::CriticalSection(true);
+		bool mine = scanState == ScanState::running;
+		if (mine) {
+			scanState = ScanState::stopping;
+		}
+
+		System::CriticalSection(false);
+		if (!mine) {
+			return false;
+		}
+
+		// -EALREADY: the host has no scan (scan.c, bt_le_scan_stop).
+		rc = bt_le_scan_stop();
+		if (rc == -EALREADY) {
+			rc = 0;
+		}
+
+		System::CriticalSection(true);
+		scanState = (rc == 0) ? ScanState::idle : ScanState::running;
+		if (rc == 0) {
+			scanCallback = nullptr;
+		}
+
+		System::CriticalSection(false);
+		return true;
+	}
+
+
 	void HandleScanTimeout() {
 		timeoutThread = k_current_get();
 
-		System::CriticalSection(true);
-		bool wasRunning = scanRunning;
-		scanRunning = false;
-		System::CriticalSection(false);
-
-		if (wasRunning) {
-			bt_le_scan_stop();
-			System::CriticalSection(true);
-			scanCallback = nullptr;
-			System::CriticalSection(false);
+		int rc = 0;
+		if (EndScan(rc) && rc == 0) {
 			PostEvent(Event::ScanStopped, invalidConnection);
 		}
 
