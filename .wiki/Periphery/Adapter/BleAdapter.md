@@ -627,6 +627,174 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 - Indications are one in flight per connection. A burst of `Notify()` to an indicating peer returns `busy` for every PDU after the first, until the peer confirms. Notifications have no such limit.
 - The limits in [Limits](#limits) are fixed.
 
+## Zephyr Port
+
+`ABle` is `BleAdapterZephyr` (`Periphery/Adapter/Port/Zephyr/BleAdapterZephyr.h`), built on the Zephyr Bluetooth host with Zephyr's open controller. The radio is one, so the application holds one instance. Enabled by `CONFIG_VHAL_BLE=y` in the application's `prj.conf`, with the VHAL Zephyr module.
+
+Header: `#include <Adapter/Port/Zephyr/BleAdapterZephyr.h>`, which `Adapter/Port/Zephyr/Adapter.h` includes under `CONFIG_VHAL_BLE`.
+
+The roles are Zephyr's own options, set by the application:
+
+| Option | Role | Without it |
+|--------|------|------------|
+| `CONFIG_BT_PERIPHERAL` | Advertising, GATT table, `Notify()` | `AddService()` keeps the service, which is never registered with the host. `StartAdvertising()`, `StopAdvertising()` and `Notify()` return `notSupported` |
+| `CONFIG_BT_OBSERVER` | `StartScan()`, `StopScan()` | Both return `notSupported` |
+| `CONFIG_BT_CONN` | Connections, `Disconnect()`, `GetMtu()`, `GetPeerAddress()`, `GetSecurity()`, `Connected` and `Disconnected` events | Selected by `CONFIG_BT_PERIPHERAL`. Without it the methods return `notSupported` |
+| `CONFIG_BT_SMP` | Pairing, `Encrypted` and `Authenticated` characteristics, `SecurityChanged`, `PairingFailed` | See [Security](#security-zephyr) |
+| `CONFIG_BT_CENTRAL`, `CONFIG_BT_GATT_CLIENT` | Central role and GATT client | Not yet in this port: `Connect()` and the client operations return `notSupported` |
+
+An observer-only build has no GATT server and no connections, so its image is smaller. The sizes are in the report of the port.
+
+### Zephyr Constructor and Parameters
+
+```text
+BleAdapterZephyr();    // default: the adapter is not started
+```
+
+The copy constructor and copy assignment are deleted. The destructor calls `Deinitialization()` for an initialized adapter, then clears the instance that the host callbacks use.
+
+`SetParameters()` checks the parameters, then starts the radio:
+
+1. `beforePeripheryInitialization` runs, if set. A non-`ok` result is returned and nothing else is done.
+2. If the radio is already started, or another adapter owns the host, `busy` is returned.
+3. The security parameters are checked against this build, see [Security](#security-zephyr). `notSupported` or `invalidParameter` is returned before the radio is touched.
+4. The GATT table is built from the registered services, with memory only. A table that is too large returns `outOfRange`, a UUID of another size or an invalid combination returns `invalidParameter`. With `CONFIG_BT_PERIPHERAL` the table is then registered with the host, before the host starts, since the host refuses a service after the start and before the settings are loaded (`gatt.c`, `bt_gatt_service_register`).
+5. The host's connection and GATT callbacks are registered once.
+6. `bt_enable(NULL)` starts the host and the controller and waits for them. The call runs in a thread. A failure returns its mapped status and takes the table out again.
+7. With `CONFIG_BT_SETTINGS`, `settings_load()` runs. The application chooses the storage backend (ZMS or NVS).
+8. The device name (`bt_set_name()`) and the appearance (`bt_set_appearance()`) are set.
+9. With `CONFIG_BT_SMP`, the pairing parameters are applied and bonding is set (`bt_set_bondable()`).
+10. The radio is marked as started, and `afterPeripheryInitialization` runs, if set.
+
+A failing step after step 6 turns the host off and takes the table out again, and returns the status of the failed step. `SetParameters()` can then be called again.
+
+### Stop and Deinitialization
+
+`Stop()` turns the radio off and leaves the adapter ready for another `SetParameters()`:
+
+1. A call from a duration handler (see [Durations](#durations-zephyr)) returns `busy`: the handler is the thread that `Stop()` would wait for. Stop from an event of that handler is such a call.
+2. When the radio is not started, `ok` is returned.
+3. The advertising and scan durations are cancelled, and a handler that is running is waited for.
+4. `bt_disable()` turns the controller off and ends every connection. Each connection gives its `Disconnected` event before `Stop()` returns. The host supports `bt_disable()` from its own callbacks (`hci_core.c`, `bt_disable()`).
+5. The services are taken out of the host, and the auth callbacks are removed (`CONFIG_BT_SMP`).
+6. The `Disconnected` events that are still pending are raised, under the event gate, and no event of the adapter runs after `Stop()` returns.
+7. The state of the connections is cleared, so a second start gives a valid table, and `AddService()` works again.
+
+`Stop()` returns `error` or the mapped host status when `bt_disable()` fails. The radio then stays started, and the call can be repeated.
+
+`Deinitialization()` runs `beforePeripheryDeinitialization`, then `Stop()`, sets the state to deinitialized and runs `afterPeripheryDeinitialization`. After a successful call every operation returns `noInit` until the next successful `SetParameters()`, except `AddService()`. `Stop()` and `Deinitialization()` on a radio that is not started return `ok`.
+
+### Kconfig Options
+
+`CONFIG_VHAL_BLE` is selected by the application. It selects `BT`, `BT_DEVICE_NAME_DYNAMIC` and `BT_DEVICE_APPEARANCE_DYNAMIC`, selects `BT_GATT_DYNAMIC_DB` with `BT_CONN`, and implies `BT_CTLR_CONN_RSSI` and `BT_CTLR_TX_PWR_DYNAMIC_CONTROL`.
+
+| Option | Default | Range | Limit it sets |
+|--------|---------|-------|---------------|
+| `CONFIG_VHAL_BLE_SERVICES` | `4` | 1 to 255 | Services in the table |
+| `CONFIG_VHAL_BLE_CHARACTERISTICS` | `12` | 1 to 255 | Characteristics of all services together |
+| `CONFIG_VHAL_BLE_DESCRIPTORS` | `8` | 1 to 255 | Descriptors of all characteristics together. The Client Characteristic Configuration is not counted: the adapter adds one for each characteristic with notify or indicate |
+| `CONFIG_VHAL_BLE_REMOTE_SUBSCRIPTIONS` | `4` | 1 to 255, with `CONFIG_BT_GATT_CLIENT` | Remote characteristics the GATT client subscribes to at once |
+
+The arrays of the adapter have exactly these sizes, so the RAM grows only with what the application asks for. A table that does not fit is refused by `SetParameters()` before the radio starts.
+
+The host options that bound the adapter's own limits are set by the application: `CONFIG_BT_MAX_CONN` (the connection table), and `CONFIG_BT_ATT_TX_COUNT` (the ATT buffer pool that the notification count reserves from).
+
+### Limits (Zephyr)
+
+| Limit | Value | Enforced by |
+|-------|-------|-------------|
+| Services, characteristics, descriptors | The Kconfig sizes above | `SetParameters()`, `outOfRange` |
+| Advertising data and scan response | `maxLegacyDataSize`, `31` bytes each | `StartAdvertising()`, `invalidParameter` |
+| Service UUIDs in the advertisement | `maxAdvertisedUuids`, `8` | `StartAdvertising()`, `outOfRange` |
+| Advertising interval | `minIntervalMs` `20` to `maxIntervalMs` `10240`, minimum not above maximum | `StartAdvertising()`, `invalidParameter` |
+| Scan interval | Not above `10240` ms, window not `0` and not above the interval | `StartScan()`, `invalidParameter` |
+| Notification or indication value | `512` bytes (`BT_ATT_MAX_ATTRIBUTE_LEN`), and not longer than the peer's MTU minus 3 | `Notify()`, `outOfRange` or `invalidParameter` |
+| Notifications and indications in flight | Together with the other buffers of the ATT pool, `CONFIG_BT_ATT_TX_COUNT` minus one | `Notify()`, `outOfMemory` |
+
+### Status Mapping (Zephyr)
+
+`BleConversions::MapError()` maps the negative errno of a host call:
+
+| Host error | `ResultStatus` |
+|------------|----------------|
+| `0` | `ok` |
+| `-EALREADY`, `-EBUSY`, `-EAGAIN` | `busy` |
+| `-ENOTCONN` | `noConnection` |
+| `-EINVAL`, `-EMSGSIZE` | `invalidParameter` |
+| `-ENOMEM`, `-ENOBUFS` | `outOfMemory` |
+| `-ENOTSUP`, `-ENOSYS` | `notSupported` |
+| `-ENOENT` | `notExist` |
+| Any other | `error` |
+
+### Callback Contexts (Zephyr)
+
+| Callback | Runs in | Notes |
+|----------|---------|-------|
+| `onEvent`: `Connected`, `Disconnected` from a `disconnect` during `Stop()`, `MtuChanged`, `SecurityChanged`, `PairingFailed` | The Bluetooth receive work queue (`bt_workq`, `hci_core.c`) | `Disconnected` during `Stop()` runs in the thread that calls `Stop()` |
+| `onEvent`: `Disconnected` | The system work queue | Raised from `recycled` (`conn.c`, `notify_recycled_conn_slot`). Each connection is raised once, when its object is freed, so it can come after the disconnect |
+| `onEvent`: `AdvertisingStopped`, `ScanStopped` | The system work queue | Raised by the duration handlers |
+| `Characteristic::onRead`, `onWrite`, `onSubscribe`, `Descriptor::onRead`, `onWrite` | The Bluetooth receive work queue | `onSubscribe` runs before the host stores the new flags, so `bt_gatt_is_subscribed` still gives the old state there |
+| `Notify()` sent and indication callbacks | The Bluetooth receive work queue | Release the reservation of the buffer |
+| `StartScan()` `onResult` | The Bluetooth receive work queue | A report, valid only during the call |
+| `onPasskeyDisplay` | The Bluetooth receive work queue | The host's pairing code (`smp.c`) |
+
+Do not block in any of these. Between `Notify()` and the callbacks there is no lock: the application must not call `SetValue()` or `Set()` on a characteristic while a remote write to it can be in progress.
+
+### Durations (Zephyr)
+
+`durationMs` of `AdvertisingConfig` and `ScanConfig` runs a delayable work item of the adapter in the system work queue. At its end the adapter stops the advertising, or the scan, and raises `AdvertisingStopped`, or `ScanStopped`. A connection ends the advertising without an event, and `StopAdvertising()` does too. `StopScan()` also ends the scan without an event. `Stop()` cancels the items and waits for a running one. A call to `Stop()` from one of its handlers returns `busy`.
+
+### Security (Zephyr)
+
+Without `CONFIG_BT_SMP`, a parameter that needs pairing is refused: `bonding`, or a characteristic or a descriptor with a read or write security other than `Open`. `SetParameters()` then returns `notSupported`. A link is always `Open`.
+
+With `CONFIG_BT_SMP`:
+
+| Parameter | Behaviour |
+|-----------|-----------|
+| `ioCapability` `None` | The stack pairs without a passkey (`NoInputNoOutput`) |
+| `ioCapability` `DisplayOnly` | The stack asks the adapter to show a passkey, which is reported through `onPasskeyDisplay`. The I/O capability is the one of the registered auth callbacks (`smp.c`, `get_io_capa`) |
+| `ioCapability` `KeyboardOnly`, `DisplayYesNo`, `KeyboardDisplay` | `notSupported`: the contract has no way to enter or confirm a number |
+| `bonding` | Keys of a paired peer are kept with `bt_set_bondable()`. The storage is the application's choice (`CONFIG_BT_SETTINGS` with ZMS or NVS) |
+| `mitm` | Accepted only with `CONFIG_BT_SMP_ENFORCE_MITM=y`. The host requests MITM protection per link from the link's required level, so without that option the adapter cannot force it (`smp.c`, the auth requirement). `mitm` with `ioCapability` `None` is refused by `SetParameters()` on every port |
+| `secureConnections` | Accepted. Zephyr chooses Secure Connections at build time, so the value does not change the build |
+
+`GetSecurity()` gives the level of a link: level 1 `Open`, level 2 `Encrypted`, levels 3 and 4 `Authenticated` (`bt_security_t`, `conn.h`). `Notify()` checks the link against the characteristic's `readSecurity` before a peer is sent to, with the same mapping. A peer whose link does not reach that level is skipped and counts as not subscribed, so the call does not fail for it. The CCC of a characteristic is written under the characteristic's `readSecurity`, so an encrypted characteristic cannot be subscribed to over an open link. Reading the configuration stays open.
+
+`SecurityChanged` is raised when a pairing or an encryption succeeds. `PairingFailed` is raised when an attempt fails, once for each failed attempt: the host calls `security_changed` with the error and then `pairing_failed` for the same failure, and the second call is skipped. A pairing that failed with keys already distributed calls only `pairing_failed`, and that one is raised.
+
+### Notification Reservation (Zephyr)
+
+The ATT buffers of the host are one pool, `CONFIG_BT_ATT_TX_COUNT` buffers for all connections (`att.c`, `att_pool`). A send from an application thread waits for a buffer without a limit (`att.c`, `bt_att_chan_create_pdu`). So `Notify()` counts each notification and each indication it has queued, and returns `outOfMemory` when one more would leave the host no buffer for its own answers. A notification is released when its sent callback runs. A host that drops a notification at a disconnect does not call its callback, so the count of the connection is set to zero at that disconnect. An indication holds its buffer until its confirmation, or until the send fails, or until the connection ends, whichever comes first. One indication is in flight per connection, and a second one returns `busy`.
+
+### Differences to the ESP32 Port
+
+| Topic | ESP32 (`BleAdapterESP`) | Zephyr (`BleAdapterZephyr`) |
+|-------|-------------------------|-----------------------------|
+| Host | NimBLE | Zephyr Bluetooth host, Zephyr's open controller |
+| `Stop()` | `notSupported` | Turns the radio off. See [Stop and Deinitialization](#stop-and-deinitialization) |
+| `Deinitialization()` | Stops NimBLE and waits up to 1000 ms | `bt_disable()` |
+| Start after `Deinitialization()` | Follows the ESP-IDF sequence, not checked on hardware | `SetParameters()` starts the host again, not checked on hardware |
+| Central role and GATT client | Implemented | Not yet in this port: `notSupported` |
+| `GetRssi()` | Reads the RSSI of the connection | `notSupported`: the RSSI read needs the HCI handle of the connection, which the public API does not give (`conn.h` has no accessor, `conn_internal.h` holds it) |
+| `SetTxPower()` | Eight levels, `-12` to `+9` dBm | `notSupported`: the command waits for the controller, which cannot be done from a host callback, and the public API cannot tell whether the caller is one |
+| `AdvertisingStopped` on `StopAdvertising()` | Raised | Not raised. Raised only when the duration ends |
+| `ScanStopped` on `StopScan()` | Raised | Not raised. Raised only when the duration ends |
+| `Disconnected` context | The NimBLE host task, at the disconnect | The system work queue, from `recycled`. It can come after the disconnect |
+| Subscriptions | Kept by the adapter, up to 16 | Kept by the host (its CCC data). No limit in the adapter |
+| `onSubscribe` | After the subscription changed | Before the host stores the new flags. A change only |
+| `onRead` of a long read | Runs for each part | Runs at offset 0 only, so a long read gets one value |
+| Writes at an offset | Stored when they fit | Refused, except the reassembled long write (offset 0) |
+| `Notify()` | Copies the value per peer, one PDU each, never blocks | Copies the value once, one PDU each, never blocks: `outOfMemory` at the buffer limit |
+| Indication in flight | One per connection | One per connection, and it holds a buffer until its confirmation |
+| Passkey | Random passkey from the adapter | The host's passkey, reported through `onPasskeyDisplay` |
+| I/O capabilities | All five | `None` and `DisplayOnly` only |
+| `mitm` | Requested | Needs `CONFIG_BT_SMP_ENFORCE_MITM` |
+| Bonds | Kept in RAM, or in NVS with `CONFIG_BT_NIMBLE_NVS_PERSIST` | Kept with `CONFIG_BT_SETTINGS` in the application's storage (ZMS or NVS) |
+| Security of the link | Not reported | `GetSecurity()`, and `SecurityChanged` and `PairingFailed` |
+| Ready check of the host | Blocks up to 5000 ms, `timeout` | `bt_enable(NULL)` blocks until ready, no timeout |
+| Table | Built from the NimBLE tables before the start | Registered with the host before the start |
+
 ## BSP Configuration Example
 
 ```cpp
