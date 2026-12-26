@@ -393,7 +393,19 @@ public:
 	};
 
 
-	enum class Event { Connected, Disconnected, AdvertisingStopped, ScanStopped, MtuChanged, SecurityChanged, ConnectFailed, ConnectCancelled };
+	// SecurityChanged is raised when a pairing or an encryption has succeeded, and GetSecurity() then gives the level of the link. An attempt
+	// that failed raises PairingFailed, and the link stays as it was.
+	enum class Event {
+		Connected,
+		Disconnected,
+		AdvertisingStopped,
+		ScanStopped,
+		MtuChanged,
+		SecurityChanged,
+		ConnectFailed,
+		ConnectCancelled,
+		PairingFailed
+	};
 
 
 	// A node that the caller owns and links into the adapter with AddEventListener(). A listener receives every event after
@@ -433,6 +445,9 @@ public:
 		uint16 appearance = 0;
 		bool bonding = false;
 		bool secureConnections = true;
+
+		// Asks for a pairing that is protected against a man in the middle. The device must show or take a number for it, so with
+		// IoCapability::None SetParameters() returns invalidParameter.
 		bool mitm = false;
 		IoCapability ioCapability = IoCapability::None;
 	};
@@ -530,6 +545,10 @@ public:
 	using CountCallback = Callback::Function<void(ResultStatus status, uint16 count)>;
 
 
+	static constexpr uint8 fieldIncompleteUuids16 = 0x02;
+	static constexpr uint8 fieldCompleteUuids16 = 0x03;
+	static constexpr uint8 fieldIncompleteUuids128 = 0x06;
+	static constexpr uint8 fieldCompleteUuids128 = 0x07;
 	static constexpr uint8 fieldCompleteName = 0x09;
 	static constexpr uint8 fieldShortName = 0x08;
 	static constexpr uint8 fieldManufacturerData = 0xFF;
@@ -584,6 +603,40 @@ public:
 	}
 
 
+	// True when the advertising data lists the service: a 16-bit or a 128-bit UUID, in a complete or an incomplete list. Both ends send a
+	// UUID with its least significant byte first, so the bytes in the data are in the opposite order of Uuid::bytes.
+	static bool AdvertisesService(const uint8 *data, uint8 dataSize, const Uuid& service) {
+		if (!service.IsValid()) {
+			return false;
+		}
+
+		const uint8 fieldTypes[2] = {
+			service.size == 2 ? fieldIncompleteUuids16 : fieldIncompleteUuids128,
+			service.size == 2 ? fieldCompleteUuids16 : fieldCompleteUuids128
+		};
+		for (uint8 type : fieldTypes) {
+			const uint8 *field = nullptr;
+			uint8 fieldSize = 0;
+			if (!FindAdvertisingField(data, dataSize, type, field, fieldSize)) {
+				continue;
+			}
+
+			for (uint8 offset = 0; offset + service.size <= fieldSize; offset = static_cast<uint8>(offset + service.size)) {
+				uint8 matching = 0;
+				while (matching < service.size && field[offset + matching] == service.bytes[service.size - 1 - matching]) {
+					matching++;
+				}
+
+				if (matching == service.size) {
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+
 	// Appends the service to the table. Adding one that is already registered does nothing. Only the started radio refuses:
 	// the table is memory only, so a service can be added after Deinitialization() and is served by the next start.
 	virtual ResultStatus AddService(Service& service) {
@@ -607,6 +660,11 @@ public:
 
 
 	virtual ResultStatus SetParameters(Parameters val) {
+		// Without a display or a keyboard a stack pairs with no protection against a man in the middle, and says nothing.
+		if (val.mitm && val.ioCapability == IoCapability::None) {
+			return ResultStatus::invalidParameter;
+		}
+
 		parameters = val;
 		ResultStatus status = Initialization();
 		if(status == ResultStatus::ok) {
@@ -642,6 +700,12 @@ public:
 	virtual Result<uint16> GetMtu(ConnectionHandle connection) = 0;
 	virtual Result<Address> GetAddress() = 0;											// own address
 	virtual Result<Address> GetPeerAddress(ConnectionHandle connection) = 0;
+
+	// How well the link is protected at this moment: Open, Encrypted, or Authenticated after a pairing that was protected against a man in
+	// the middle. notSupported on a port that cannot tell.
+	virtual Result<Security> GetSecurity(ConnectionHandle /*connection*/) {
+		return ResultStatus::notSupported;
+	}
 
 	// Calls onResult for every advertising report until the scan stops.
 	virtual ResultStatus StartScan(const ScanConfig& config, Callback::Function<void(const ScanResult& result)> onResult) = 0;

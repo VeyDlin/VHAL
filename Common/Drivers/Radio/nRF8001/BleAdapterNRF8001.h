@@ -391,6 +391,12 @@ protected:
 			return ResultStatus::busy;
 		}
 
+		// The driver has no passkey, so its pairing has no protection against a man in the middle. A characteristic that asks for it is
+		// refused in the same way (AciSetup::ValidateSecurity).
+		if (parameters.mitm) {
+			return ResultStatus::notSupported;
+		}
+
 		AciSetup::Options options;
 		options.name = parameters.deviceName;
 		options.nameLength = NameLength(parameters.deviceName);
@@ -582,7 +588,10 @@ private:
 				if (event.bytes[AciProtocol::bondStatusCodeOffset] == AciProtocol::bondStatusSuccess) {
 					bondSaveRequested = true;
 					RaiseEvent(Event::SecurityChanged, linkHandle);
+				} else {
+					RaiseEvent(Event::PairingFailed, linkHandle);
 				}
+
 				break;
 			}
 

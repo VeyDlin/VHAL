@@ -211,7 +211,45 @@ void TestSequenceAndClear() {
 }
 
 
+// A scanner finds a service in the data that a device sends. The bytes are written out as they go over the air, least significant byte first.
+void TestAdvertisesService() {
+	const BleAdapter::Uuid battery = 0x180F;
+	const BleAdapter::Uuid serial = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
+	const std::array<uint8, 11> shortList = { 0x02, 0x01, 0x06, 0x07, 0x03, 0x0A, 0x18, 0x0F, 0x18, 0x12, 0x18 };
+	const std::array<uint8, 18> longList = {
+		0x11, 0x07, 0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0, 0x93, 0xF3, 0xA3, 0xB5, 0x01, 0x00, 0x40, 0x6E
+	};
+
+	VHAL_CHECK(BleAdapter::AdvertisesService(shortList.data(), 11, battery));
+	VHAL_CHECK(BleAdapter::AdvertisesService(shortList.data(), 11, 0x1812));
+	VHAL_CHECK(!BleAdapter::AdvertisesService(shortList.data(), 11, 0x0F18));
+	VHAL_CHECK(!BleAdapter::AdvertisesService(shortList.data(), 11, serial));
+	VHAL_CHECK(BleAdapter::AdvertisesService(longList.data(), 18, serial));
+	VHAL_CHECK(!BleAdapter::AdvertisesService(longList.data(), 18, "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"));
+	VHAL_CHECK(!BleAdapter::AdvertisesService(longList.data(), 18, BleAdapter::Uuid()));
+
+	// An incomplete list counts too, and data that is cut in the middle of the list does not.
+	std::array<uint8, 18> incomplete = longList;
+	incomplete[1] = 0x06;
+	VHAL_CHECK(BleAdapter::AdvertisesService(incomplete.data(), 18, serial));
+	VHAL_CHECK(!BleAdapter::AdvertisesService(longList.data(), 17, serial));
+
+	// A list whose length is not a whole number of UUIDs gives the whole ones only.
+	const std::array<uint8, 5> odd = { 0x04, 0x03, 0x0F, 0x18, 0x0A };
+	VHAL_CHECK(BleAdapter::AdvertisesService(odd.data(), 5, battery));
+	VHAL_CHECK(!BleAdapter::AdvertisesService(odd.data(), 5, 0x180A));
+
+	// What the library's builder writes is found again.
+	std::array<uint8, 31> storage = {};
+	AdvertisingDataBuilder builder(storage);
+	const std::array<BleAdapter::Uuid, 1> services = { serial };
+	VHAL_CHECK(builder.AddUuids128(services) == ResultStatus::ok);
+	VHAL_CHECK(BleAdapter::AdvertisesService(builder.Data().data(), static_cast<uint8>(builder.GetSize()), serial));
+}
+
+
 int main() {
+	TestAdvertisesService();
 	TestFlags();
 	TestCompleteAndShortName();
 	TestUuids16();

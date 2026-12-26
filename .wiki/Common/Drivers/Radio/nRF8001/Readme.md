@@ -144,6 +144,8 @@ void StartBle() {
 
 ## Bonding
 
+The driver has no passkey, so `mitm` is refused: `SetParameters()` returns `notSupported`, and `invalidParameter` with `ioCapability` `None`.
+
 Pass a `INrf8001BondStorage` to the constructor to keep bonds across resets. The adapter saves the bond when the chip reports a
 successful bond, at the next disconnect, and writes the stored bond back at the next start. Without a storage, pairing works for
 the current power cycle only. The bytes are opaque: the application stores what `Read` and `Write` pass through.

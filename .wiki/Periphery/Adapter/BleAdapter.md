@@ -239,7 +239,7 @@ struct Parameters {
 | `appearance` | `0` | GAP appearance code |
 | `bonding` | `false` | Keep the keys of a paired peer, so it can reconnect with encryption |
 | `secureConnections` | `true` | Use LE Secure Connections for pairing |
-| `mitm` | `false` | Request protection against a man in the middle |
+| `mitm` | `false` | Request protection against a man in the middle. The device must show or take a number for it: with `ioCapability` `None`, `SetParameters()` returns `invalidParameter` |
 | `ioCapability` | `None` | Input and output capability of this device. Only the passkey display action is handled, see [Callbacks](#callbacks) |
 
 ### AdvertisingConfig
@@ -331,8 +331,16 @@ static bool FindAdvertisingField(const uint8 *data, uint8 dataSize, uint8 type, 
 
 Walks the length, type and value structures of advertising data and returns the first field of `type`. `field` points into `data`, and `fieldSize` is the length of the value without the type byte. It returns `false` when the field is not there, at the zero-length padding, or when a structure runs past `dataSize`. The function is portable, so it works on every port.
 
+```cpp
+static bool AdvertisesService(const uint8 *data, uint8 dataSize, const Uuid& service);
+```
+
+`true` when the data lists the service, as a 16-bit or a 128-bit UUID, in a complete or an incomplete list. A UUID goes over the air with its least significant byte first, so do not compare the field's bytes with `Uuid::bytes`: use this function, for example in the scan callback: `if (BleAdapter::AdvertisesService(result.data, result.dataSize, "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"))`.
+
 | Constant | Value | Field |
 |----------|-------|-------|
+| `fieldIncompleteUuids16`, `fieldCompleteUuids16` | `0x02`, `0x03` | List of 16-bit service UUIDs |
+| `fieldIncompleteUuids128`, `fieldCompleteUuids128` | `0x06`, `0x07` | List of 128-bit service UUIDs |
 | `fieldShortName` | `0x08` | Shortened local name |
 | `fieldCompleteName` | `0x09` | Complete local name |
 | `fieldManufacturerData` | `0xFF` | Manufacturer-specific data |
@@ -348,7 +356,8 @@ Walks the length, type and value structures of advertising data and returns the 
 | `AdvertisingStopped` | NimBLE reports that advertising ended. Connection is `invalidConnection` |
 | `ScanStopped` | The scan completed. Connection is `invalidConnection` |
 | `MtuChanged` | The ATT MTU of a connection changed |
-| `SecurityChanged` | The encryption state of a connection changed |
+| `SecurityChanged` | A pairing or an encryption has succeeded. `GetSecurity()` gives the level of the link |
+| `PairingFailed` | A pairing or an encryption has failed. The link stays as it was |
 | `ConnectFailed` | A `Connect()` attempt ended without a connection: the timeout ran out, or the stack refused it. Connection is `invalidConnection` |
 | `ConnectCancelled` | A `Connect()` attempt was ended by `CancelConnect()`. Connection is `invalidConnection` |
 
@@ -384,6 +393,7 @@ Rules during dispatch: a listener removed from a callback during an event is not
 | `GetMtu(ConnectionHandle connection)` | `Result<uint16>` | ATT MTU of a connection | `noInit`, `noConnection` |
 | `GetAddress()` | `Result<Address>` | The device's own identity address | `noInit`, `error` |
 | `GetPeerAddress(ConnectionHandle connection)` | `Result<Address>` | The identity address of the peer of a connection | `noInit`, `error`, and the NimBLE mapping |
+| `GetSecurity(ConnectionHandle connection)` | `Result<Security>` | How well the link is protected now: `Open`, `Encrypted` or `Authenticated` | `noInit`, `noConnection`, and `notSupported` on a port that cannot tell |
 | `StartScan(const ScanConfig& config, onResult)` | `ResultStatus` | Start a scan. `onResult` runs for every advertising report until the scan stops | `noInit`, `invalidParameter`, `busy`, `error` |
 | `StopScan()` | `ResultStatus` | Stop the scan. `ok` when no scan is running | `noInit`, `error`, and the NimBLE mapping |
 | `SetTxPower(int8 dBm)` | `ResultStatus` | Set the default transmit power, see [Value Ranges](#value-ranges) | `noInit`, `outOfRange`, `error` |
