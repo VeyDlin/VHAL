@@ -1,6 +1,7 @@
 #pragma once
 #include <Adapter/BleAdapter.h>
 #include "Ble/BleConversions.h"
+#include "Ble/BleGattClient.h"
 #include <zephyr/kernel.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
@@ -57,6 +58,16 @@ private:
 	bt_gatt_cb gattCallbacks = {};
 	bool callbacksRegistered = false;
 
+#if defined(CONFIG_BT_CENTRAL)
+	// The attempt of the central role. centralAttempt holds the reference that bt_conn_le_create() gave, from the start of the attempt
+	// until its end. It is null while the attempt has not returned to Connect(), and centralEnded records an attempt that ended in that
+	// time. centralBusy is set from Connect() until the attempt ends.
+	bt_conn *centralAttempt = nullptr;
+	bool centralBusy = false;
+	bool centralEnded = false;
+	bool centralCancelRequested = false;
+#endif
+
 	// Serialises the events that the system work queue raises, and Stop(), so that no event runs after Stop() returns.
 	k_mutex eventGate = {};
 
@@ -71,6 +82,217 @@ public:
 
 	BleAdapterZephyr(const BleAdapterZephyr&) = delete;
 	BleAdapterZephyr& operator=(const BleAdapterZephyr&) = delete;
+
+
+#if defined(CONFIG_BT_CENTRAL)
+	// The central role. The attempt uses the connection object that bt_conn_le_create() creates. The host returns before the attempt
+	// ends, so the event may come first (see EndCentralAttempt()). The timeout is rounded up to the 10 ms units of the host.
+	ResultStatus Connect(const Address& peer, const ConnectConfig& config) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		if (config.timeoutMs == 0 || config.timeoutMs > maxConnectTimeoutMs) {
+			return ResultStatus::invalidParameter;
+		}
+
+		System::CriticalSection(true);
+		bool busy = centralBusy;
+		if (!busy) {
+			centralBusy = true;
+			centralEnded = false;
+			centralCancelRequested = false;
+		}
+
+		System::CriticalSection(false);
+		if (busy) {
+			return ResultStatus::busy;
+		}
+
+		bt_addr_le_t address = BleConversions::ToBtAddress(peer);
+		bt_conn_le_create_param createParam = {};
+		createParam.options = BT_CONN_LE_OPT_NONE;
+		createParam.interval = BT_GAP_SCAN_FAST_INTERVAL;
+		createParam.window = BT_GAP_SCAN_FAST_INTERVAL;
+
+		// A timeout of zero would select the host's default (conn.c, create_param_setup), so the rounded value is at least one unit.
+		createParam.timeout = static_cast<uint16>((config.timeoutMs + 9U) / 10U);
+
+		bt_conn *created = nullptr;
+		int rc = bt_conn_le_create(&address, &createParam, BT_LE_CONN_PARAM_DEFAULT, &created);
+		if (rc != 0) {
+			System::CriticalSection(true);
+			centralBusy = false;
+			System::CriticalSection(false);
+			return BleConversions::MapError(rc);
+		}
+
+		// The reference that bt_conn_le_create() gave is kept until the attempt ends. An attempt that has already ended is released here.
+		// A cancel that came before the reference was known is applied now.
+		bt_conn *cancelReference = nullptr;
+		System::CriticalSection(true);
+		bool ended = centralEnded;
+		if (!ended) {
+			centralAttempt = created;
+			if (centralCancelRequested) {
+				cancelReference = bt_conn_ref(created);
+			}
+		}
+
+		System::CriticalSection(false);
+		if (ended) {
+			bt_conn_unref(created);
+		} else if (cancelReference != nullptr) {
+			bt_conn_disconnect(cancelReference, BT_HCI_ERR_LOCALHOST_TERM_CONN);
+			bt_conn_unref(cancelReference);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Ends the attempt that runs. Its end is ConnectCancelled, since the host reports a cancel and a timeout the same way (see
+	// EndCentralAttempt()). ok when none runs, and when the attempt has ended by the time the cancel reaches the host.
+	ResultStatus CancelConnect() override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *reference = nullptr;
+		System::CriticalSection(true);
+		if (centralBusy) {
+			centralCancelRequested = true;
+			if (centralAttempt != nullptr) {
+				reference = bt_conn_ref(centralAttempt);
+			}
+		}
+
+		System::CriticalSection(false);
+		if (reference == nullptr) {
+			return ResultStatus::ok;
+		}
+
+		int rc = bt_conn_disconnect(reference, BT_HCI_ERR_LOCALHOST_TERM_CONN);
+		bt_conn_unref(reference);
+		if (rc == -ENOTCONN) {
+			return ResultStatus::ok;
+		}
+
+		return BleConversions::MapError(rc);
+	}
+#endif
+
+
+#if defined(CONFIG_BT_GATT_CLIENT)
+	// GATT client. Each method holds the connection object for the call and gives it back once the host has the request. The
+	// connection object stays alive until the host has completed the requests of the connection (see BleGattClient).
+	ResultStatus DiscoverServices(ConnectionHandle connection, std::span<RemoteService> services, CountCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::DiscoverServices(conn, connection, services, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus DiscoverService(ConnectionHandle connection, const Uuid& uuid, std::span<RemoteService> services, CountCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::DiscoverService(conn, connection, uuid, services, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus DiscoverCharacteristics(ConnectionHandle connection, const RemoteService& service, std::span<RemoteCharacteristic> characteristics, CountCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::DiscoverCharacteristics(conn, connection, service, characteristics, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus DiscoverDescriptors(ConnectionHandle connection, RemoteCharacteristic& characteristic, std::span<RemoteDescriptor> descriptors, CountCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::DiscoverDescriptors(conn, connection, characteristic, descriptors, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus ReadCharacteristic(ConnectionHandle connection, const RemoteCharacteristic& characteristic, std::span<uint8> buffer, CountCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::ReadCharacteristic(conn, connection, characteristic, buffer, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus WriteCharacteristic(ConnectionHandle connection, const RemoteCharacteristic& characteristic, std::span<const uint8> value, CompletionCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::WriteCharacteristic(conn, connection, characteristic, value, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus WriteCharacteristicWithoutResponse(ConnectionHandle connection, const RemoteCharacteristic& characteristic, std::span<const uint8> value) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::WriteCharacteristicWithoutResponse(conn, connection, characteristic, value);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus Subscribe(ConnectionHandle connection, RemoteCharacteristic& characteristic, bool indicate, CompletionCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::Subscribe(conn, connection, characteristic, indicate, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+
+
+	ResultStatus Unsubscribe(ConnectionHandle connection, RemoteCharacteristic& characteristic, CompletionCallback onComplete) override {
+		if (!started) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		ResultStatus status = BleGattClient::Unsubscribe(conn, connection, characteristic, onComplete);
+		ReleaseConnection(conn);
+		return status;
+	}
+#endif
 
 
 protected:
@@ -142,7 +364,15 @@ private:
 
 	// Runs in the Bluetooth receive work queue. A failed attempt has err set: it is the central role's, and it is not a connection here.
 	static void OnConnected(bt_conn *conn, uint8 err) {
-		if (err != 0 || instance == nullptr) {
+		if (instance == nullptr) {
+			return;
+		}
+
+#if defined(CONFIG_BT_CENTRAL)
+		instance->EndCentralAttempt(conn, err);
+#endif
+
+		if (err != 0) {
 			return;
 		}
 
@@ -262,4 +492,87 @@ private:
 
 		k_mutex_unlock(&eventGate);
 	}
+
+
+#if defined(CONFIG_BT_CENTRAL)
+	// Runs in the Bluetooth work queue for each connected or failed connection. It ends the attempt of the central role when the
+	// connection is the attempt's. The host gives the same error for a cancel and for a timeout (conn.c, the connected callback), so
+	// ConnectCancelled is raised when CancelConnect() asked for the end. A success is raised as Connected by HandleConnected().
+	// An attempt that ends before Connect() has the reference is recognised by its role, or, with an error, by its error code.
+	void EndCentralAttempt(bt_conn *conn, uint8 err) {
+		bt_conn *release = nullptr;
+		bool ended = false;
+		bool cancelled = false;
+		System::CriticalSection(true);
+		if (centralBusy) {
+			if (centralAttempt == conn) {
+				ended = true;
+				release = centralAttempt;
+				centralAttempt = nullptr;
+			} else if (centralAttempt == nullptr && IsCentralAttempt(conn, err)) {
+				ended = true;
+				centralEnded = true;
+			}
+		}
+
+		if (ended) {
+			centralBusy = false;
+			cancelled = centralCancelRequested;
+		}
+
+		System::CriticalSection(false);
+
+		// The reference of the attempt is released after the host's callbacks. The host holds its own reference until then.
+		if (release != nullptr) {
+			bt_conn_unref(release);
+		}
+
+		if (ended && err != 0) {
+			RaiseEvent(cancelled ? Event::ConnectCancelled : Event::ConnectFailed, invalidConnection);
+		}
+	}
+
+
+	// A success is a central attempt when the connection has the central role: the peripheral role is set on a connection the
+	// peripheral accepted (hci_core.c, the role of the connection complete event). An error is the attempt's unless it is the
+	// advertising timeout of the peripheral role (hci_core.c, enh_conn_complete_error_handle).
+	static bool IsCentralAttempt(bt_conn *conn, uint8 err) {
+		if (err != 0) {
+			return err != BT_HCI_ERR_ADV_TIMEOUT;
+		}
+
+		bt_conn_info info = {};
+		if (bt_conn_get_info(conn, &info) != 0) {
+			return false;
+		}
+
+		return info.role == BT_CONN_ROLE_CENTRAL;
+	}
+#endif
+
+
+#if defined(CONFIG_BT_GATT_CLIENT)
+	// Returns a reference to the connection object of the handle, which the caller gives back with ReleaseConnection(). Null when the
+	// handle has no connection.
+	bt_conn *AcquireConnection(ConnectionHandle connection) {
+		bt_conn *result = nullptr;
+		if (connection < maxConnections) {
+			System::CriticalSection(true);
+			if (connections[connection].conn != nullptr) {
+				result = bt_conn_ref(connections[connection].conn);
+			}
+
+			System::CriticalSection(false);
+		}
+
+		return result;
+	}
+
+
+	static void ReleaseConnection(bt_conn *conn) {
+		if (conn != nullptr) {
+			bt_conn_unref(conn);
+		}
+	}
+#endif
 };
