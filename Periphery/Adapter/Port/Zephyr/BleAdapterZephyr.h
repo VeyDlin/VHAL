@@ -125,7 +125,7 @@ private:
 	int8 txPowerDbm = 0;
 	bool txPowerSet = false;
 
-	BleGattTable<maxServices, maxCharacteristics, maxDescriptors> gattTable;
+	BleGattTable<maxServices, maxCharacteristics, maxDescriptors, maxConnections> gattTable;
 
 	// One indication in flight per connection. The host keeps the parameters until the confirmation, so each slot has its own.
 	bt_gatt_indicate_params indications[maxConnections] = {};
@@ -1839,33 +1839,97 @@ private:
 	// Raises one entry. A subscription change, MtuChanged and SecurityChanged speak of the state of a connection, so they are left out when that
 	// connection has ended: its handle may already name another one. The other events are raised in any case.
 	void Raise(const QueueEntry &entry) {
-		Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
-		bool current = false;
-
-		// The callback is copied in the critical section, so a characteristic that is detached meanwhile is not called through a null one.
-		System::CriticalSection(true);
-		if (entry.connection < maxConnections) {
-			current = connections[entry.connection].conn != nullptr && connections[entry.connection].generation == entry.generation;
+		bt_conn *conn = AcquireConnection(entry);
+		bool current = conn != nullptr;
+		if (current) {
+			bt_conn_unref(conn);
 		}
-
-		if (current && entry.IsSubscription()) {
-			onSubscribe = entry.characteristic->onSubscribe;
-		}
-
-		System::CriticalSection(false);
 
 		if (entry.IsSubscription()) {
-			if (onSubscribe != nullptr) {
-				onSubscribe(entry.connection, entry.notify, entry.indicate);
+			if (current) {
+				RaiseSubscription(*entry.characteristic, entry.connection, entry.notify, entry.indicate);
 			}
 
 			return;
 		}
 
 		bool speaksOfState = entry.event == Event::MtuChanged || entry.event == Event::SecurityChanged;
-		if (current || !speaksOfState) {
-			RaiseEvent(entry.event, entry.connection);
+		if (speaksOfState && !current) {
+			return;
 		}
+
+		// The subscriptions end with their connection, and the application hears of that first.
+		if (entry.event == Event::Disconnected) {
+			for (uint8 index = 0; index < gattTable.GetCharacteristicCount(); index++) {
+				RaiseSubscription(*gattTable.GetRecord(index).owner, entry.connection, false, false);
+			}
+		}
+
+		RaiseEvent(entry.event, entry.connection);
+
+#if defined(CONFIG_BT_PERIPHERAL)
+		if (entry.event == Event::Connected || entry.event == Event::SecurityChanged) {
+			RaiseRestoredSubscriptions(entry);
+		}
+#endif
+	}
+
+
+	// Calls onSubscribe when the flags are not the ones that the application was told last. The callback is copied in the critical section, so a
+	// characteristic that is detached meanwhile is not called through a null one.
+	void RaiseSubscription(Characteristic &characteristic, ConnectionHandle connection, bool notify, bool indicate) {
+		if (!gattTable.Tell(characteristic, connection, notify, indicate)) {
+			return;
+		}
+
+		System::CriticalSection(true);
+		Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe = characteristic.onSubscribe;
+		System::CriticalSection(false);
+		if (onSubscribe != nullptr) {
+			onSubscribe(connection, notify, indicate);
+		}
+	}
+
+
+#if defined(CONFIG_BT_PERIPHERAL)
+	// A bonded peer comes back with the subscriptions it had, and the host restores them with no write (gatt.c, update_ccc). The application is
+	// told of each one as soon as the link is as secure as the characteristic's readSecurity: Notify() skips the peer until then.
+	void RaiseRestoredSubscriptions(const QueueEntry &entry) {
+		for (uint8 index = 0; index < gattTable.GetCharacteristicCount(); index++) {
+			const auto &record = gattTable.GetRecord(index);
+			if (!record.owner->properties.notify && !record.owner->properties.indicate) {
+				continue;
+			}
+
+			// A callback of an earlier characteristic may have ended the connection.
+			bt_conn *conn = AcquireConnection(entry);
+			if (conn == nullptr) {
+				return;
+			}
+
+			bool notify = bt_gatt_is_subscribed(conn, record.valueAttribute, BT_GATT_CCC_NOTIFY);
+			bool indicate = bt_gatt_is_subscribed(conn, record.valueAttribute, BT_GATT_CCC_INDICATE);
+			bool secure = LinkMeets(conn, record.owner->readSecurity);
+			bt_conn_unref(conn);
+			if (secure && (notify || indicate)) {
+				RaiseSubscription(*record.owner, entry.connection, notify, indicate);
+			}
+		}
+	}
+#endif
+
+
+	// The reference of the connection that the entry speaks of, or nullptr when that one has ended.
+	bt_conn *AcquireConnection(const QueueEntry &entry) {
+		bt_conn *conn = nullptr;
+
+		System::CriticalSection(true);
+		if (entry.connection < maxConnections && connections[entry.connection].conn != nullptr && connections[entry.connection].generation == entry.generation) {
+			conn = bt_conn_ref(connections[entry.connection].conn);
+		}
+
+		System::CriticalSection(false);
+		return conn;
 	}
 
 

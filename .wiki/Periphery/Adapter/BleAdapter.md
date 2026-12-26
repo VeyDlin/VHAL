@@ -135,7 +135,7 @@ The second constructor makes a constant value: read-only bytes, such as a `const
 | `readSecurity`, `writeSecurity` | Access requirement, see [Security](#security) |
 | `onRead` | Runs before the value is sent to the peer. It can call `Set()` to refresh the value |
 | `onWrite` | Runs after a remote write is stored |
-| `onSubscribe` | Runs when a peer changes its subscription. `notify` and `indicate` are the flags the peer now has set |
+| `onSubscribe` | Runs when a peer changes its subscription, when a bonded peer comes back with one, and with `false` for both when the connection of a subscribed peer ends. `notify` and `indicate` are the flags the peer now has set |
 
 | Method | Return | Description |
 |--------|--------|-------------|
@@ -750,7 +750,7 @@ The host options that bound the adapter's own limits are set by the application:
 | `onEvent` and completions during `Stop()` | The thread that calls `Stop()`, or the one whose callback runs | See [Stop and Deinitialization](#stop-and-deinitialization) |
 | `onEvent`: `AdvertisingStopped`, `ScanStopped` | The system work queue | Raised by the duration handlers |
 | `Characteristic::onRead`, `onWrite`, `Descriptor::onRead`, `onWrite` | The Bluetooth receive work queue | Access events of the peer's request |
-| `Characteristic::onSubscribe` | The system work queue, after the host stored the new flags, in the adapter's ordered queue (after `Connected`, before `Disconnected`) | A write right after a subscription can be answered before `onSubscribe` runs. No change is raised for a connection that has ended |
+| `Characteristic::onSubscribe` | The system work queue after a write of the peer. For a restored subscription and for the end of a connection, the thread that raises the events, see [Event Order](#event-order-zephyr) | The host has stored the new flags, so `Notify()` works inside it. A write right after a subscription can be answered before `onSubscribe` runs |
 | `Notify()` sent and indication callbacks | The Bluetooth receive work queue | Release the reservation of the buffer |
 | `StartScan()` `onResult` | The Bluetooth receive work queue | A report, valid only during the call |
 | `onPasskeyDisplay` | The Bluetooth receive work queue | The host's pairing code (`smp.c`) |
@@ -763,7 +763,9 @@ Events and subscription changes go through one queue of a fixed size, and one th
 
 - A connection index has its own share of the queue: `10` entries and one for each characteristic of `CONFIG_VHAL_BLE_CHARACTERISTICS`. One peer cannot push out an event of another one.
 - `MtuChanged`, `SecurityChanged` and `PairingFailed` that still wait for the same connection are raised once. A subscription change that still waits takes the newest flags.
-- `MtuChanged`, `SecurityChanged` and `onSubscribe` are left out when their connection has ended before they were raised. `PairingFailed` is still raised, before the `Disconnected`.
+- `MtuChanged`, `SecurityChanged` and a change of a subscription are left out when their connection has ended before they were raised. `PairingFailed` is still raised, before the `Disconnected`.
+- A bonded peer that comes back has its subscriptions again without writing them. `onSubscribe` runs for each one after `Connected`, or after `SecurityChanged` when the characteristic's `readSecurity` asks for a protected link.
+- Before `Disconnected`, `onSubscribe` runs with `false` for both flags for each characteristic that the peer was subscribed to.
 - While a callback blocks, a peer can connect and leave again and again. When the share is full, a connection whose `Connected` and `Disconnected` both still wait is taken out whole: the application never hears of it. A connection that this device asked for with `Connect()` is never taken out.
 
 ### Durations (Zephyr)
@@ -782,7 +784,7 @@ With `CONFIG_BT_SMP`:
 | `ioCapability` `DisplayOnly` | The stack asks the adapter to show a passkey, which is reported through `onPasskeyDisplay`. The I/O capability is the one of the registered auth callbacks (`smp.c`, `get_io_capa`) |
 | `ioCapability` `KeyboardOnly`, `DisplayYesNo`, `KeyboardDisplay` | `notSupported`: the contract has no way to enter or confirm a number |
 | `bonding` | Passed to `bt_set_bondable()` after `bt_enable()` and before the first pairing. Tested on the simulated radio: after one pairing, five reconnections of a bonded central were encrypted without a new pairing, each with one `SecurityChanged`. With `bonding = false`, each reconnect pairs again. Keys are kept in RAM, so they are lost when the program restarts. Keeping them across a restart needs `CONFIG_BT_SETTINGS` (ZMS or NVS, the application's storage). That restart is not tested yet |
-| `mitm` | Accepted only with `CONFIG_BT_SMP_ENFORCE_MITM=y`. The host requests MITM protection per link from the link's required level, so without that option the adapter cannot force it (`smp.c`, the auth requirement). `mitm` with `ioCapability` `None` is refused by `SetParameters()` on every port |
+| `mitm` | Accepted only with `CONFIG_BT_SMP_ENFORCE_MITM=y`. The host requests MITM protection per link from the link's required level, so without that option the adapter cannot force it (`smp.c`, the auth requirement). The option is on by default in Zephyr, and with `DisplayOnly` it then asks for the protection in every pairing, also without `mitm`. A bond that was made without a passkey does not satisfy it, and the peer has to pair again. Set `CONFIG_BT_SMP_ENFORCE_MITM=n` when such bonds are wanted. `mitm` with `ioCapability` `None` is refused by `SetParameters()` on every port |
 | `secureConnections` | Accepted. Zephyr chooses Secure Connections at build time, so the value does not change the build |
 
 `GetSecurity()` gives the level of a link: level 1 `Open`, level 2 `Encrypted`, levels 3 and 4 `Authenticated` (`bt_security_t`, `conn.h`). `Notify()` checks the link against the characteristic's `readSecurity` before a peer is sent to, with the same mapping. A peer whose link does not reach that level is skipped and counts as not subscribed, so the call does not fail for it. The CCC of a characteristic is written under the characteristic's `readSecurity`, so an encrypted characteristic cannot be subscribed to over an open link. Reading the configuration stays open.
@@ -809,7 +811,7 @@ The ATT buffers of the host are one pool, `CONFIG_BT_ATT_TX_COUNT` buffers for a
 | `ScanStopped` on `StopScan()` | Raised | Not raised. The application asked for the stop. Raised only when the duration ends |
 | `Disconnected` context | The NimBLE host task, at the disconnect | The system work queue, from `recycled`. It can come after the disconnect. When the host reuses the connection index before it runs, the `Connected` of the new connection and its earlier events wait behind it (tested with a slow `Disconnected` callback in the simulated radio). Residual: a GATT request of the new connection can be answered, and its callback run, before that `Connected` |
 | Subscriptions | Kept by the adapter, up to 16 | Kept by the host (its CCC data). No limit in the adapter |
-| `onSubscribe` | After the subscription changed | After the host has stored the new flags, so `Notify()` works inside it. A change only |
+| `onSubscribe` | After the subscription changed | The same, and only when the flags change. After the host has stored them, so `Notify()` works inside it |
 | `onRead` of a long read | Runs for each part | Runs at offset 0 only, so a long read gets one value |
 | Writes at an offset | Stored when they fit | Refused, except the reassembled long write (offset 0) |
 | `Notify()` | Copies the value per peer, one PDU each, never blocks | Copies the value once, one PDU each, never blocks: `outOfMemory` at the buffer limit |

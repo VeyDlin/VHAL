@@ -104,7 +104,10 @@ void Peripheral::Stop() {
 
 
 Status Peripheral::Counts() const {
-	return status;
+	Status counts = status;
+	counts.commandsDone = commandsDone.load();
+	counts.disconnections = disconnections.load();
+	return counts;
 }
 
 
@@ -210,10 +213,7 @@ void Peripheral::OnFastWrite() {
 
 // Runs in the host task, when the central reads the status. The two counts that the thread shares are copied here.
 void Peripheral::OnStatusRead() {
-	Status snapshot = status;
-	snapshot.commandsDone = commandsDone.load();
-	snapshot.disconnections = disconnections.load();
-	statusValue.Set<Status>(snapshot);
+	statusValue.Set<Status>(Counts());
 }
 
 

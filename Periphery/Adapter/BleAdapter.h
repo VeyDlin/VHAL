@@ -314,6 +314,8 @@ public:
 		// Runs after the new value is stored.
 		Callback::Function<void(ConnectionHandle connection)> onWrite;
 
+		// Runs with the new flags when a peer changes its subscription, when a bonded peer comes back with one, and with false for both when the
+		// connection of a subscribed peer ends.
 		Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
 
 

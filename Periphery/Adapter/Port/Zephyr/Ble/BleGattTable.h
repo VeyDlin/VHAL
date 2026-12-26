@@ -16,7 +16,7 @@
 //
 // Each characteristic has one attribute array entry for its declaration, one for its value, one for its Client Characteristic
 // Configuration when it has notify or indicate, and one for each descriptor. The Service list is walked in the order it was built.
-template<uint8 Services, uint8 Characteristics, uint8 Descriptors>
+template<uint8 Services, uint8 Characteristics, uint8 Descriptors, uint8 Connections>
 class BleGattTable {
 public:
 	// The sums can pass 255 when every Kconfig limit is at its largest, so they are counted in 16 bits.
@@ -41,10 +41,16 @@ public:
 		// Where a change of the configuration goes, and the context that the sink gets (see SubscriptionSink).
 		SubscriptionSink sink = nullptr;
 		void *context = nullptr;
+
+		// The flags that the application was told last, for each connection.
+		uint8 told[Connections] = {};
 	};
 
 
 private:
+	static constexpr uint8 toldNotify = 0x01U;
+	static constexpr uint8 toldIndicate = 0x02U;
+
 	bt_gatt_service services[Services] = {};
 	bt_gatt_attr attributes[maxAttributes] = {};
 	CharacteristicRecord records[Characteristics] = {};
@@ -258,6 +264,31 @@ public:
 	}
 
 
+	uint8 GetCharacteristicCount() const {
+		return characteristicCount;
+	}
+
+
+	const CharacteristicRecord& GetRecord(uint8 index) const {
+		return records[index];
+	}
+
+
+	// Keeps what the application is told about a subscription. False when it knows these flags already, and for a characteristic that is not in
+	// the table. Only the thread that raises the callbacks calls it.
+	bool Tell(const BleAdapter::Characteristic& characteristic, BleAdapter::ConnectionHandle connection, bool notify, bool indicate) {
+		uint8 flags = static_cast<uint8>((notify ? toldNotify : 0U) | (indicate ? toldIndicate : 0U));
+		for (uint8 index = 0; index < characteristicCount; index++) {
+			if (records[index].owner == &characteristic && connection < Connections && records[index].told[connection] != flags) {
+				records[index].told[connection] = flags;
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
 private:
 	static BleAdapter::ConnectionHandle ConnectionIndex(const bt_conn *conn) {
 		return static_cast<BleAdapter::ConnectionHandle>(bt_conn_index(conn));
@@ -338,7 +369,7 @@ private:
 
 
 	// The CCC write callback. The host calls it before it stores the new value, so bt_gatt_is_subscribed() still reports the old state here
-	// (gatt.c, bt_gatt_attr_write_ccc). The sink gets a change when the notify or indicate flag changes. No change is recorded when a connection ends.
+	// (gatt.c, bt_gatt_attr_write_ccc). The sink gets a change when the notify or indicate flag changes.
 	static ssize_t OnConfigurationWrite(bt_conn *conn, const bt_gatt_attr *attr, uint16 value) {
 		CharacteristicRecord *record = reinterpret_cast<CharacteristicRecord *>(static_cast<uint8 *>(attr->user_data) - offsetof(CharacteristicRecord, ccc));
 		BleAdapter::Characteristic *characteristic = record->owner;
