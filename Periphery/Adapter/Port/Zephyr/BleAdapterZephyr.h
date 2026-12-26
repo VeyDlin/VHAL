@@ -40,6 +40,13 @@ public:
 	// The longest value a notification or an indication carries: the ATT attribute length limit (att.h).
 	static constexpr uint16 maxValueSize = BT_ATT_MAX_ATTRIBUTE_LEN;
 
+	// The ATT buffers of the host's pool. Only the peripheral role has ATT, so an observer-only build has none.
+#if defined(CONFIG_BT_PERIPHERAL)
+	static constexpr uint16 attTxBufferCount = CONFIG_BT_ATT_TX_COUNT;
+#else
+	static constexpr uint16 attTxBufferCount = 0;
+#endif
+
 	// The host's connection table. Without CONFIG_BT_CONN there is no connection, and one entry keeps the array non-empty.
 #if defined(CONFIG_BT_CONN)
 	static constexpr uint8 maxConnections = CONFIG_BT_MAX_CONN;
@@ -78,6 +85,13 @@ private:
 	ConnectionSlot connections[maxConnections] = {};
 	bt_conn_cb connectionCallbacks = {};
 	bt_conn_auth_cb authCallbacks = {};
+#if defined(CONFIG_BT_SMP)
+	bt_conn_auth_info_cb authInfoCallbacks = {};
+	bool authInfoRegistered = false;
+
+	// The connection whose security_changed reported a failed pairing. Its pairing_failed call follows in the same host call.
+	bt_conn *failureReported = nullptr;
+#endif
 	bt_gatt_cb gattCallbacks = {};
 	bool callbacksRegistered = false;
 
@@ -112,8 +126,12 @@ public:
 
 	BleAdapterZephyr() {
 		k_mutex_init(&eventGate);
+#if defined(CONFIG_BT_PERIPHERAL)
 		k_work_init_delayable(&advertisingTimeout, OnAdvertisingTimeout);
+#endif
+#if defined(CONFIG_BT_OBSERVER)
 		k_work_init_delayable(&scanTimeout, OnScanTimeout);
+#endif
 	}
 
 
@@ -378,7 +396,7 @@ public:
 			return BleConversions::MapError(rc);
 		}
 
-		gattTable.Unregister();
+		UnregisterGattTable();
 #if defined(CONFIG_BT_SMP)
 		bt_conn_auth_cb_register(nullptr);
 #endif
@@ -515,6 +533,28 @@ public:
 	}
 
 
+	// The security of the link, from the host's level (bt_conn_get_security). Without BT_SMP a link is always Open.
+	Result<Security> GetSecurity(ConnectionHandle connection) override {
+#if defined(CONFIG_BT_CONN)
+		if (!IsRunning()) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		if (conn == nullptr) {
+			return ResultStatus::noConnection;
+		}
+
+		Security result = SecurityOfLevel(bt_conn_get_security(conn));
+		bt_conn_unref(conn);
+		return result;
+#else
+		(void)connection;
+		return ResultStatus::notSupported;
+#endif
+	}
+
+
 	// Not supported in this version. The command waits for the controller with bt_hci_cmd_send_sync(), which cannot run in a host callback,
 	// and the public API gives no way to know whether the caller is in one. The HCI command is the one in the design; see the report.
 	ResultStatus SetTxPower(int8 /*dBm*/) override {
@@ -541,7 +581,7 @@ protected:
 			return status;
 		}
 
-		status = gattTable.Build(services);
+		status = BuildGattTable();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -549,7 +589,7 @@ protected:
 		instance = this;
 		RegisterCallbacks();
 
-		status = gattTable.Register();
+		status = RegisterGattTable();
 		if (status != ResultStatus::ok) {
 			instance = nullptr;
 			return status;
@@ -606,7 +646,7 @@ private:
 	// Turns the host off and takes the table out again. Used when a start fails after the table is registered.
 	void ReleaseRadio() {
 		bt_disable();
-		gattTable.Unregister();
+		UnregisterGattTable();
 #if defined(CONFIG_BT_SMP)
 		bt_conn_auth_cb_register(nullptr);
 #endif
@@ -664,6 +704,16 @@ private:
 	// The I/O capability is the one of the registered auth callbacks (smp.c, get_io_capa): a passkey display makes DisplayOnly, and no
 	// callbacks make NoInputNoOutput. The callbacks are replaced at each start, since the host keeps one registration.
 	ResultStatus ApplySecurity() {
+		if (!authInfoRegistered) {
+			authInfoCallbacks.pairing_failed = OnPairingFailed;
+			int infoRc = bt_conn_auth_info_cb_register(&authInfoCallbacks);
+			if (infoRc != 0) {
+				return BleConversions::MapError(infoRc);
+			}
+
+			authInfoRegistered = true;
+		}
+
 		bt_conn_auth_cb_register(nullptr);
 
 		if (parameters.ioCapability == IoCapability::DisplayOnly) {
@@ -812,19 +862,36 @@ private:
 			total = static_cast<uint16>(total + connections[slot].pendingNotifications);
 		}
 
-		return static_cast<uint16>(total + 1U) < CONFIG_BT_ATT_TX_COUNT;
+		return static_cast<uint16>(total + 1U) < attTxBufferCount;
 	}
 
 
-	// True when the link has the security that the characteristic's read security requires. Open needs no link security.
-	static bool LinkMeets(const bt_conn *conn, BleAdapter::Security security) {
-		if (security == BleAdapter::Security::Open) {
-			return true;
-		}
+	// True when the link has at least the security that the characteristic's read security requires. Security is ordered: Open, Encrypted,
+	// Authenticated.
+	static bool LinkMeets(const bt_conn *conn, Security security) {
+		return static_cast<int>(SecurityOfLevel(bt_conn_get_security(conn))) >= static_cast<int>(security);
+	}
 
-		bt_security_t level = bt_conn_get_security(conn);
-		bt_security_t required = (security == BleAdapter::Security::Encrypted) ? BT_SECURITY_L2 : BT_SECURITY_L3;
-		return static_cast<int>(level) >= static_cast<int>(required);
+
+	// The one mapping of the host's security levels: level 1 is unencrypted, level 2 encrypted, levels 3 and 4 authenticated (conn.h,
+	// bt_security_t). Without BT_SMP every link stays at level 1.
+	static Security SecurityOfLevel(bt_security_t level) {
+#if defined(CONFIG_BT_SMP)
+		switch (level) {
+			case BT_SECURITY_L2:
+				return Security::Encrypted;
+
+			case BT_SECURITY_L3:
+			case BT_SECURITY_L4:
+				return Security::Authenticated;
+
+			default:
+				return Security::Open;
+		}
+#else
+		(void)level;
+		return Security::Open;
+#endif
 	}
 
 
@@ -874,15 +941,47 @@ private:
 		}
 
 		callbacksRegistered = true;
+
+#if defined(CONFIG_BT_CONN)
 		connectionCallbacks.connected = OnConnected;
 		connectionCallbacks.disconnected = OnDisconnected;
 		connectionCallbacks.recycled = OnRecycled;
 #if defined(CONFIG_BT_SMP)
 		connectionCallbacks.security_changed = OnSecurityChanged;
 #endif
-		gattCallbacks.att_mtu_updated = OnMtuUpdated;
 		bt_conn_cb_register(&connectionCallbacks);
+#endif
+
+#if defined(CONFIG_BT_PERIPHERAL)
+		gattCallbacks.att_mtu_updated = OnMtuUpdated;
 		bt_gatt_cb_register(&gattCallbacks);
+#endif
+	}
+
+
+	// The GATT table exists only with the peripheral role: without it the host has no GATT server to register the table in.
+	ResultStatus BuildGattTable() {
+#if defined(CONFIG_BT_PERIPHERAL)
+		return gattTable.Build(services);
+#else
+		return ResultStatus::ok;
+#endif
+	}
+
+
+	ResultStatus RegisterGattTable() {
+#if defined(CONFIG_BT_PERIPHERAL)
+		return gattTable.Register();
+#else
+		return ResultStatus::ok;
+#endif
+	}
+
+
+	void UnregisterGattTable() {
+#if defined(CONFIG_BT_PERIPHERAL)
+		gattTable.Unregister();
+#endif
 	}
 
 
@@ -922,15 +1021,59 @@ private:
 
 
 #if defined(CONFIG_BT_SMP)
-	// Runs when the encryption of a link changes, or when a pairing fails (conn.h, security_changed).
+	// Runs when the encryption of a link changes, or when a pairing fails (conn.h, security_changed). An error is a failed pairing.
 	static void OnSecurityChanged(bt_conn *conn, bt_security_t level, bt_security_err err) {
 		(void)level;
-		(void)err;
 		if (instance == nullptr) {
 			return;
 		}
 
-		instance->RaiseEvent(Event::SecurityChanged, static_cast<ConnectionHandle>(bt_conn_index(conn)));
+		instance->HandleSecurityChanged(conn, err);
+	}
+
+
+	// A failed pairing with keys already distributed calls only pairing_failed; a failed one without them calls security_changed with the
+	// error and then pairing_failed too (smp.c, smp_pairing_complete). The first is the one to raise, and the second is recorded here and
+	// skipped.
+	void HandleSecurityChanged(bt_conn *conn, bt_security_err err) {
+		ConnectionHandle handle = static_cast<ConnectionHandle>(bt_conn_index(conn));
+		if (err == BT_SECURITY_ERR_SUCCESS) {
+			RaiseEvent(Event::SecurityChanged, handle);
+			return;
+		}
+
+		System::CriticalSection(true);
+		failureReported = conn;
+		System::CriticalSection(false);
+		RaiseEvent(Event::PairingFailed, handle);
+	}
+
+
+	// Runs in the host's pairing code for each failed pairing (conn.h, bt_conn_auth_info_cb).
+	static void OnPairingFailed(bt_conn *conn, bt_security_err reason) {
+		(void)reason;
+		if (instance == nullptr) {
+			return;
+		}
+
+		instance->HandlePairingFailed(conn);
+	}
+
+
+	void HandlePairingFailed(bt_conn *conn) {
+		bool reported = false;
+
+		System::CriticalSection(true);
+		if (failureReported == conn) {
+			failureReported = nullptr;
+			reported = true;
+		}
+
+		System::CriticalSection(false);
+
+		if (!reported) {
+			RaiseEvent(Event::PairingFailed, static_cast<ConnectionHandle>(bt_conn_index(conn)));
+		}
 	}
 #endif
 
