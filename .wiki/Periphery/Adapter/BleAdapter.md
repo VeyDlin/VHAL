@@ -95,7 +95,7 @@ All fields default to `false`.
 
 ### Security
 
-Access requirement of a characteristic. `readSecurity` applies when `properties.read` is set. `writeSecurity` applies when `properties.write` or `properties.writeWithoutResponse` is set.
+Access requirement of a characteristic. `readSecurity` guards everything that sends the value: a read, and the subscription to notifications and indications. A peer that subscribes over a link that is not good enough is refused. `writeSecurity` applies when `properties.write` or `properties.writeWithoutResponse` is set.
 
 | Value | Requirement |
 |-------|-------------|

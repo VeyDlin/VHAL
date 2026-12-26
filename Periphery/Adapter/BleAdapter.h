@@ -163,7 +163,8 @@ public:
 
 
 	// Access requirement of a characteristic. Encrypted needs a bonded or paired link; Authenticated also needs a
-	// pairing that was protected against a man in the middle.
+	// pairing that was protected against a man in the middle. readSecurity guards everything that sends the value: a read, and
+	// the subscription to notifications and indications. writeSecurity guards the writes of the value.
 	enum class Security { Open, Encrypted, Authenticated };
 
 

@@ -34,6 +34,33 @@
       }
     ]
   },
+  "addons": {
+    "zigbee": {
+      "sdk": "nordic",
+      "profile": "nordic-zigbee",
+      "projects": []
+    },
+    "bluetooth-security": {
+      "sdk": "zephyr",
+      "projects": ["mbedtls", "tf-psa-crypto"]
+    },
+    "radio-simulator": {
+      "sdk": "zephyr",
+      "platforms": ["linux"],
+      "projects": [
+        "babblesim_base",
+        "babblesim_ext_2G4_channel_NtNcable",
+        "babblesim_ext_2G4_channel_multiatt",
+        "babblesim_ext_2G4_libPhyComv1",
+        "babblesim_ext_2G4_modem_BLE_simple",
+        "babblesim_ext_2G4_modem_magic",
+        "babblesim_ext_2G4_phy_v1",
+        "babblesim_ext_libCryptov1",
+        "bsim",
+        "nrf_hw_models"
+      ]
+    }
+  },
   "sdk": {
     "version": "1.0.1",
     "toolchains": ["arm-zephyr-eabi"]
