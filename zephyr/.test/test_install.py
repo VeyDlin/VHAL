@@ -1,5 +1,7 @@
 """Unit tests of zephyr/install.py. They use no network: the commands are planned and run through a stub runner."""
 
+import contextlib
+import io
 import os
 import stat
 import sys
@@ -237,13 +239,23 @@ class EnvScriptTest(unittest.TestCase):
         sdk: dict[str, Any] = {"version": "1.0.1", "toolchains": ["arm-zephyr-eabi"]}
         workspace: Path = Path("D:/Personal/zephyr-workspace")
 
-        text: str = install.env_sh_text(workspace, sdk)
+        text: str = install.env_sh_text(workspace, sdk, False)
 
         self.assertNotIn("\\", text)
         self.assertIn("export ZEPHYR_BASE=\"D:/Personal/zephyr-workspace/zephyr\"", text)
         self.assertIn("export ZEPHYR_SDK_INSTALL_DIR=\"D:/Personal/zephyr-workspace/zephyr-sdk-1.0.1\"", text)
         folder: str = "Scripts" if os.name == "nt" else "bin"
         self.assertIn(f"D:/Personal/zephyr-workspace/.venv/{folder}/activate", text)
+        self.assertNotIn("BSIM", text)
+
+    def test_env_sh_exports_the_simulator_when_it_is_in_the_workspace(self) -> None:
+        sdk: dict[str, Any] = {"version": "1.0.1", "toolchains": ["arm-zephyr-eabi"]}
+        workspace: Path = Path("D:/Personal/zephyr-workspace")
+
+        text: str = install.env_sh_text(workspace, sdk, True)
+
+        self.assertIn("export BSIM_OUT_PATH=\"D:/Personal/zephyr-workspace/tools/bsim\"", text)
+        self.assertIn("export BSIM_COMPONENTS_PATH=\"D:/Personal/zephyr-workspace/tools/bsim/components/\"", text)
 
 
 class CheckoutTest(unittest.TestCase):
@@ -310,6 +322,221 @@ class RunCommandsTest(unittest.TestCase):
 
         self.assertEqual(result, 2)
         self.assertEqual(len(calls), 2)
+
+
+class AddOnTest(unittest.TestCase):
+    versions: dict[str, Any]
+
+    def setUp(self) -> None:
+        self.versions = install.load_versions(ZEPHYR_FOLDER / "versions.json")
+
+    def test_bluetooth_security_adds_its_projects(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", ["bluetooth-security"])
+
+        self.assertEqual(profile["name"], "zephyr")
+        self.assertEqual(profile["addons"], ["bluetooth-security"])
+        self.assertIn("mbedtls", profile["projects"])
+        self.assertIn("tf-psa-crypto", profile["projects"])
+        for project in self.versions["zephyr"]["projects"]:
+            self.assertIn(project, profile["projects"])
+
+    def test_add_on_needs_its_sdk(self) -> None:
+        for name in ["bluetooth-security", "radio-simulator"]:
+            with self.subTest(add_on=name):
+                with self.assertRaises(ValueError) as context:
+                    install.select_profile(self.versions, "nordic", [name])
+
+                self.assertIn(f"--with {name} needs --sdk zephyr", str(context.exception))
+
+    def test_zigbee_keeps_its_profile(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "nordic", ["zigbee"])
+
+        self.assertEqual(profile["name"], "nordic-zigbee")
+        self.assertEqual(len(profile["closed"]), 2)
+        self.assertEqual(profile["projects"], [])
+
+    def test_zigbee_still_needs_nordic(self) -> None:
+        with self.assertRaises(ValueError) as context:
+            install.select_profile(self.versions, "zephyr", ["zigbee"])
+
+        self.assertIn("--with zigbee needs --sdk nordic", str(context.exception))
+
+    def test_unknown_add_on_refused(self) -> None:
+        with self.assertRaises(ValueError) as context:
+            install.select_profile(self.versions, "zephyr", ["nothing"])
+
+        self.assertIn("unknown add-on: nothing", str(context.exception))
+
+    def test_several_add_ons_give_each_project_once(self) -> None:
+        profile: dict[str, Any] = install.select_profile(
+            self.versions,
+            "zephyr",
+            ["bluetooth-security", "radio-simulator", "bluetooth-security"],
+        )
+
+        self.assertEqual(profile["addons"], ["bluetooth-security", "radio-simulator"])
+        self.assertEqual(len(profile["projects"]), len(set(profile["projects"])))
+        self.assertIn("mbedtls", profile["projects"])
+        self.assertIn("babblesim_base", profile["projects"])
+        self.assertIn("nrf_hw_models", profile["projects"])
+
+    def test_add_on_lists_live_in_versions_json(self) -> None:
+        source: str = (ZEPHYR_FOLDER / "install.py").read_text(encoding="utf-8")
+
+        for name in ["mbedtls", "tf-psa-crypto", "babblesim_base", "nrf_hw_models"]:
+            self.assertNotIn(name, source)
+        for name, add_on in self.versions["addons"].items():
+            with self.subTest(add_on=name):
+                self.assertIn(add_on["sdk"], ["zephyr", "nordic"])
+
+
+class RecordedAddOnTest(unittest.TestCase):
+    versions: dict[str, Any]
+    sdk: dict[str, Any]
+
+    def setUp(self) -> None:
+        self.versions = install.load_versions(ZEPHYR_FOLDER / "versions.json")
+        self.sdk = self.versions["sdk"]
+
+    def make_workspace(self, folder: str) -> Path:
+        workspace: Path = Path(folder)
+        (workspace / "zephyr").mkdir()
+        (workspace / "zephyr-sdk-1.0.1").mkdir()
+        return workspace
+
+    def test_check_reports_a_project_not_recorded(self) -> None:
+        base: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        with tempfile.TemporaryDirectory() as folder:
+            workspace: Path = self.make_workspace(folder)
+            install.write_state(workspace, install.pinned_summary(base, self.sdk) | {"complete": True})
+            requested: dict[str, Any] = install.select_profile(self.versions, "zephyr", ["bluetooth-security"])
+
+            output: io.StringIO = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code: int = install.check_workspace(workspace, requested, self.sdk)
+
+        self.assertEqual(code, 1)
+        self.assertIn("mismatch: the project mbedtls is not in the recorded list", output.getvalue())
+
+    def test_check_passes_with_the_recorded_projects(self) -> None:
+        profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", ["bluetooth-security"])
+        with tempfile.TemporaryDirectory() as folder:
+            workspace: Path = self.make_workspace(folder)
+            install.write_state(workspace, install.pinned_summary(profile, self.sdk) | {"complete": True})
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                code: int = install.check_workspace(workspace, profile, self.sdk)
+
+        self.assertEqual(code, 0)
+
+    def test_check_reads_an_older_state_as_before(self) -> None:
+        base: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        with tempfile.TemporaryDirectory() as folder:
+            workspace: Path = self.make_workspace(folder)
+            install.write_state(workspace, install.pinned_summary(base, self.sdk) | {"complete": True})
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                code: int = install.check_workspace(workspace, base, self.sdk)
+
+        self.assertEqual(code, 0)
+
+    def test_recorded_add_ons_stay_active(self) -> None:
+        recorded: dict[str, Any] = install.select_profile(self.versions, "zephyr", ["bluetooth-security"])
+        state: dict[str, Any] = install.pinned_summary(recorded, self.sdk) | {"complete": True}
+        state["addons"] = ["bluetooth-security"]
+
+        profile: dict[str, Any] = install.carry_recorded_add_ons(
+            install.select_profile(self.versions, "zephyr", []),
+            self.versions,
+            state,
+        )
+
+        self.assertIn("mbedtls", profile["projects"])
+        self.assertEqual(profile["addons"], ["bluetooth-security"])
+        self.assertEqual(profile["name"], "zephyr")
+
+    def test_older_state_carries_no_add_on(self) -> None:
+        base: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
+        state: dict[str, Any] = install.pinned_summary(base, self.sdk) | {"complete": True}
+
+        profile: dict[str, Any] = install.carry_recorded_add_ons(base, self.versions, state)
+
+        self.assertEqual(profile["projects"], base["projects"])
+        self.assertEqual(profile["addons"], [])
+
+    def test_add_one_more_add_on_downloads_nothing_twice(self) -> None:
+        recorded: dict[str, Any] = install.select_profile(self.versions, "zephyr", ["bluetooth-security"])
+        state: dict[str, Any] = install.pinned_summary(recorded, self.sdk) | {"complete": True}
+        state["addons"] = ["bluetooth-security"]
+        profile: dict[str, Any] = install.carry_recorded_add_ons(
+            install.select_profile(self.versions, "zephyr", ["radio-simulator"]),
+            self.versions,
+            state,
+        )
+
+        commands: list[list[str]] = install.plan_commands(
+            profile,
+            self.sdk,
+            Path("workspace"),
+            state,
+            checkout_pinned=True,
+            west_configured=True,
+            sdk_pinned_in_place=True,
+        )
+
+        self.assertFalse(any("clone" in command for command in commands))
+        self.assertFalse(any("init" in command for command in commands))
+        self.assertFalse(any("sdk" in command for command in commands))
+        filters: list[list[str]] = [command for command in commands if "manifest.project-filter" in command]
+        self.assertEqual(len(filters), 1)
+        self.assertIn("+mbedtls", filters[0][-1].split(","))
+        self.assertIn("+babblesim_base", filters[0][-1].split(","))
+
+
+class PlatformTest(unittest.TestCase):
+    versions: dict[str, Any]
+
+    def setUp(self) -> None:
+        self.versions = install.load_versions(ZEPHYR_FOLDER / "versions.json")
+
+    def test_radio_simulator_refused_on_windows(self) -> None:
+        with self.assertRaises(ValueError) as context:
+            install.check_platform(self.versions, ["radio-simulator"], "win32")
+
+        self.assertIn("radio-simulator", str(context.exception))
+        self.assertIn("linux", str(context.exception))
+
+    def test_radio_simulator_allowed_on_linux(self) -> None:
+        install.check_platform(self.versions, ["radio-simulator"], "linux")
+
+    def test_add_on_without_platform_allowed_on_windows(self) -> None:
+        install.check_platform(self.versions, ["bluetooth-security"], "win32")
+
+
+class SimulatorBuildTest(unittest.TestCase):
+    def test_simulator_build_runs_make_everything_in_tools_bsim(self) -> None:
+        workspace: Path = Path("workspace")
+        calls: list[tuple[list[str], Path, dict[str, str]]] = []
+
+        def runner(command: list[str], cwd: Path, env: dict[str, str]) -> int:
+            calls.append((command, cwd, env))
+            return 0
+
+        code: int = install.simulator_build(workspace, runner)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        command, cwd, env = calls[0]
+        self.assertEqual(command[:2], ["make", "everything"])
+        self.assertEqual(cwd, workspace / "tools" / "bsim")
+        self.assertEqual(env["BSIM_OUT_PATH"], (workspace / "tools" / "bsim").as_posix())
+        self.assertEqual(env["BSIM_COMPONENTS_PATH"], (workspace / "tools" / "bsim").as_posix() + "/components/")
+
+    def test_simulator_build_returns_the_failing_code(self) -> None:
+        def runner(command: list[str], cwd: Path, env: dict[str, str]) -> int:
+            return 2
+
+        self.assertEqual(install.simulator_build(Path("workspace"), runner), 2)
 
 
 if __name__ == "__main__":
