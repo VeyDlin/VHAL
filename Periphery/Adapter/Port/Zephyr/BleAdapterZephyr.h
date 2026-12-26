@@ -45,9 +45,22 @@ public:
 	// The ATT buffers of the host's pool. Only the peripheral role has ATT, so an observer-only build has none.
 #if defined(CONFIG_BT_PERIPHERAL)
 	static constexpr uint16 attTxBufferCount = CONFIG_BT_ATT_TX_COUNT;
+	static_assert(CONFIG_BT_ATT_TX_COUNT >= 2, "VHAL BLE: CONFIG_BT_ATT_TX_COUNT must be at least 2. One buffer is kept for the host's own answers, so no notification would fit");
 #else
 	static constexpr uint16 attTxBufferCount = 0;
 #endif
+
+	// The largest ATT MTU of this build is CONFIG_BT_L2CAP_TX_MTU: the local Server Rx MTU is limited to it (att_internal.h,
+	// BT_LOCAL_ATT_MTU_UATT), and the ATT MTU is the minimum of the two Rx MTUs (att.c, bt_att_mtu). A notification has 3 bytes of header.
+#if defined(CONFIG_BT_PERIPHERAL)
+	static constexpr uint16 maxNotifyPayload = CONFIG_BT_L2CAP_TX_MTU - 3;
+	static_assert(CONFIG_BT_L2CAP_TX_MTU >= 4, "VHAL BLE: CONFIG_BT_L2CAP_TX_MTU must be at least 4 for a notification (3 bytes of header)");
+#else
+	static constexpr uint16 maxNotifyPayload = 0;
+#endif
+
+	// The tag of a notification holds the slot (8 bits) and its generation (16 bits) in one pointer-sized value (OnNotificationSent).
+	static_assert(sizeof(uintptr_t) * 8 >= 24, "VHAL BLE: the notification tag holds an 8-bit slot and a 16-bit generation, which needs 24 bits");
 
 	// The host's connection table. Without CONFIG_BT_CONN there is no connection, and one entry keeps the array non-empty.
 #if defined(CONFIG_BT_CONN)
@@ -55,6 +68,7 @@ public:
 #else
 	static constexpr uint8 maxConnections = 1;
 #endif
+	static_assert(maxConnections <= 256, "VHAL BLE: the notification tag holds the slot in 8 bits, so CONFIG_BT_MAX_CONN must be at most 256");
 
 
 private:
@@ -198,8 +212,13 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
-		// The copy takes maxValueSize bytes of the calling thread's stack.
-		uint8 snapshot[maxValueSize] = {};
+		// No link of this build can carry more than maxNotifyPayload bytes, so nothing is copied for such a value.
+		if (length > maxNotifyPayload) {
+			return ResultStatus::invalidParameter;
+		}
+
+		// The copy takes maxNotifyPayload bytes of the calling thread's stack.
+		uint8 snapshot[maxNotifyPayload] = {};
 		if (length > 0) {
 			std::memcpy(snapshot, characteristic.GetValue(), length);
 		}

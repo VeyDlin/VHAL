@@ -710,7 +710,7 @@ The host options that bound the adapter's own limits are set by the application:
 | Service UUIDs in the advertisement | `maxAdvertisedUuids`, `8` | `StartAdvertising()`, `outOfRange` |
 | Advertising interval | `minIntervalMs` `20` to `maxIntervalMs` `10240`, minimum not above maximum | `StartAdvertising()`, `invalidParameter` |
 | Scan interval | Not above `10240` ms, window not `0` and not above the interval | `StartScan()`, `invalidParameter` |
-| Notification or indication value | `512` bytes (`BT_ATT_MAX_ATTRIBUTE_LEN`), and not longer than the peer's MTU minus 3 | `Notify()`, `outOfRange` or `invalidParameter` |
+| Notification or indication value | Above `512` bytes (`BT_ATT_MAX_ATTRIBUTE_LEN`): `outOfRange`. Above `CONFIG_BT_L2CAP_TX_MTU` minus 3 (the largest ATT MTU of this build, minus the header): `invalidParameter`, nothing copied. For a peer whose MTU is smaller, `invalidParameter` for that peer only | `Notify()`, `outOfRange` or `invalidParameter` |
 | Notifications and indications in flight | Together with the other buffers of the ATT pool, `CONFIG_BT_ATT_TX_COUNT` minus one | `Notify()`, `outOfMemory` |
 
 ### Status Mapping (Zephyr)
