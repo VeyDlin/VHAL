@@ -757,7 +757,7 @@ With `CONFIG_BT_SMP`:
 | `ioCapability` `None` | The stack pairs without a passkey (`NoInputNoOutput`) |
 | `ioCapability` `DisplayOnly` | The stack asks the adapter to show a passkey, which is reported through `onPasskeyDisplay`. The I/O capability is the one of the registered auth callbacks (`smp.c`, `get_io_capa`) |
 | `ioCapability` `KeyboardOnly`, `DisplayYesNo`, `KeyboardDisplay` | `notSupported`: the contract has no way to enter or confirm a number |
-| `bonding` | Keys of a paired peer are kept with `bt_set_bondable()`. The storage is the application's choice (`CONFIG_BT_SETTINGS` with ZMS or NVS) |
+| `bonding` | Passed to `bt_set_bondable()` after `bt_enable()` and before the first pairing. Tested on the simulated radio: after one pairing, five reconnections of a bonded central were encrypted without a new pairing, each with one `SecurityChanged`. With `bonding = false`, each reconnect pairs again. Keys are kept in RAM, so they are lost when the program restarts. Keeping them across a restart needs `CONFIG_BT_SETTINGS` (ZMS or NVS, the application's storage). That restart is not tested yet |
 | `mitm` | Accepted only with `CONFIG_BT_SMP_ENFORCE_MITM=y`. The host requests MITM protection per link from the link's required level, so without that option the adapter cannot force it (`smp.c`, the auth requirement). `mitm` with `ioCapability` `None` is refused by `SetParameters()` on every port |
 | `secureConnections` | Accepted. Zephyr chooses Secure Connections at build time, so the value does not change the build |
 
@@ -784,7 +784,7 @@ The ATT buffers of the host are one pool, `CONFIG_BT_ATT_TX_COUNT` buffers for a
 | `SetTxPower()` | Eight levels, `-12` to `+9` dBm | The controller's levels, which it chooses by flooring the request: a request is set to the largest level it does not exceed. A request below the lowest level is `outOfRange`. Needs `CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL`, otherwise `notSupported`. Set for the advertising and every open connection, and kept for the connections that begin later |
 | `AdvertisingStopped` on `StopAdvertising()` | Raised | Not raised. The application asked for the stop. Raised only when the duration ends |
 | `ScanStopped` on `StopScan()` | Raised | Not raised. The application asked for the stop. Raised only when the duration ends |
-| `Disconnected` context | The NimBLE host task, at the disconnect | The system work queue, from `recycled`. It can come after the disconnect |
+| `Disconnected` context | The NimBLE host task, at the disconnect | The system work queue, from `recycled`. It can come after the disconnect. When the host reuses the connection index before it runs, the `Connected` of the new connection and its earlier events wait behind it (tested with a slow `Disconnected` callback in the simulated radio). Residual: a GATT request of the new connection can be answered, and its callback run, before that `Connected` |
 | Subscriptions | Kept by the adapter, up to 16 | Kept by the host (its CCC data). No limit in the adapter |
 | `onSubscribe` | After the subscription changed | Before the host stores the new flags. A change only |
 | `onRead` of a long read | Runs for each part | Runs at offset 0 only, so a long read gets one value |
