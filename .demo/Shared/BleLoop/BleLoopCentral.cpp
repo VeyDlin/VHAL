@@ -396,18 +396,7 @@ void Central::OnScanResult(const BleAdapter::ScanResult& result) {
 		|| BleAdapter::FindAdvertisingField(result.data, result.dataSize, BleAdapter::fieldShortName, field, fieldSize);
 	bool matchesName = named && fieldSize == std::strlen(peripheralName) && std::memcmp(field, peripheralName, fieldSize) == 0;
 
-	// The list of the 128-bit service UUIDs: complete (0x07) or incomplete (0x06). Each entry is 16 bytes.
-	bool serviced = false;
-	const uint8* uuids = nullptr;
-	uint8 uuidsSize = 0U;
-	if (BleAdapter::FindAdvertisingField(result.data, result.dataSize, static_cast<uint8>(0x07U), uuids, uuidsSize)
-		|| BleAdapter::FindAdvertisingField(result.data, result.dataSize, static_cast<uint8>(0x06U), uuids, uuidsSize)) {
-		for (std::size_t offset = 0U; offset + 16U <= uuidsSize; offset += 16U) {
-			if (std::memcmp(uuids + offset, serviceUuid.bytes, 16U) == 0) {
-				serviced = true;
-			}
-		}
-	}
+	bool serviced = BleAdapter::AdvertisesService(result.data, result.dataSize, serviceUuid);
 
 	if (matchesName) {
 		nameFrom = result.address;

@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <Adapter/BleAdapter.h>
 #include <Utilities/Callback/Function.h>
+#include <Protocols/Ble/AdvertisingDataBuilder.h>
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -237,22 +238,24 @@ public:
 	ResultStatus StartAdvertising(const AdvertisingConfig& config) override {
 		advertisingData.assign(config.advertisingData.begin(), config.advertisingData.end());
 		scanResponseData.assign(config.scanResponseData.begin(), config.scanResponseData.end());
-		advertisingReport = { 0x02, 0x01, 0x06 };
+
+		// The reports are built by the library's builder, so they carry the Bluetooth byte order of the fields.
+		uint8 advertisementStorage[BleAdapter::maxLegacyDataSize] = {};
+		AdvertisingDataBuilder advertisement(advertisementStorage);
+		advertisement.AddFlags(AdvertisingDataBuilder::flagGeneralDiscoverable | AdvertisingDataBuilder::flagBrEdrNotSupported);
 		if (config.serviceUuidCount > 0 && config.serviceUuids != nullptr) {
-			advertisingReport.push_back(17);
-			advertisingReport.push_back(0x07);
-			advertisingReport.insert(advertisingReport.end(), config.serviceUuids[0].bytes, config.serviceUuids[0].bytes + 16);
+			advertisement.AddUuids128(std::span<const BleAdapter::Uuid>(config.serviceUuids, config.serviceUuidCount));
 		}
 
-		scanReport.clear();
+		uint8 responseStorage[BleAdapter::maxLegacyDataSize] = {};
+		AdvertisingDataBuilder response(responseStorage);
 		const char *name = GetParameters().deviceName;
 		if (config.includeName && name != nullptr) {
-			std::size_t length = std::strlen(name);
-			scanReport.push_back(static_cast<uint8>(length + 1U));
-			scanReport.push_back(0x09);
-			scanReport.insert(scanReport.end(), name, name + length);
+			response.AddCompleteName(name);
 		}
 
+		advertisingReport.assign(advertisement.Data().begin(), advertisement.Data().end());
+		scanReport.assign(response.Data().begin(), response.Data().end());
 		advertising = true;
 		if (peer != nullptr && host != nullptr && peer->scanning.load()) {
 			peer->Report(advertisingReport, scanReport);
