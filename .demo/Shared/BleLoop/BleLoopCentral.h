@@ -36,6 +36,15 @@ struct Timeouts {
 
 
 class Central {
+public:
+	// The cases of the last round that RunRound() ran, by their result.
+	struct RoundCounts {
+		uint32 passed = 0U;
+		uint32 failed = 0U;
+		uint32 skipped = 0U;
+	};
+
+
 private:
 	// The one bit of the wake-up event. The flags that the callbacks set are the facts; the bit only wakes a waiting case, which checks
 	// its flag again.
@@ -116,6 +125,7 @@ private:
 	uint32 passCount = 0U;
 	uint32 failCount = 0U;
 	uint32 skipCount = 0U;
+	RoundCounts lastRound;
 	uint32 linksLostRound = 0U;
 	uint32 roundsRun = 0U;
 	uint32 roundsClean = 0U;
@@ -168,6 +178,10 @@ public:
 
 	// Runs the eleven cases once and prints RESULT.
 	void RunRound(const OS::IThread& self, uint32 round);
+
+
+	// The result of the round that RunRound() ran last.
+	RoundCounts LastRound() const;
 
 
 private:

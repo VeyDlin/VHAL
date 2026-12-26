@@ -85,10 +85,18 @@ void Central::RunRound(const OS::IThread& self, uint32 round) {
 		roundsClean++;
 	}
 
+	lastRound.passed = passCount;
+	lastRound.failed = failCount;
+	lastRound.skipped = skipCount;
 	console << "RESULT " << passCount << " passed, " << failCount << " failed, " << skipCount << " skipped, " << linksLostRound
 		<< " links lost" << Console::endl;
 	console << "TOTAL rounds " << roundsRun << ", rounds without FAIL " << roundsClean << ", connections made " << connectionsMade.load()
 		<< ", attempts repeated " << attemptsRepeated << ", links lost " << linksLost << Console::endl;
+}
+
+
+Central::RoundCounts Central::LastRound() const {
+	return lastRound;
 }
 
 

@@ -103,6 +103,11 @@ void Peripheral::Stop() {
 }
 
 
+Status Peripheral::Counts() const {
+	return status;
+}
+
+
 bool Peripheral::Start() {
 	adapter.onEvent = [this](BleAdapter::Event event, BleAdapter::ConnectionHandle connection) {
 		OnEvent(event, connection);

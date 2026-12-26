@@ -159,7 +159,9 @@ jobs:
       - name: Install GCC 14, Ninja and the device tree compiler
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-14 g++-14 ninja-build device-tree-compiler
+          sudo apt-get install -y gcc-14 g++-14 gcc-14-multilib g++-14-multilib ninja-build device-tree-compiler
+          # The 32-bit build of the radio simulator includes the asm headers, which the 32-bit packages do not link.
+          sudo ln -sfn /usr/include/x86_64-linux-gnu/asm /usr/include/asm
 
       # The runner's default gcc is older than the GCC 14 floor. The 14 versions go first on PATH, under the names the tools use.
       - name: Make gcc, g++ and cc the GCC 14 versions
@@ -177,12 +179,13 @@ jobs:
           python-version: '3.12'
 
       # Restore and save are separate steps, so the workspace is saved as soon as it is installed, even if a later step fails.
+      # The key names the add-ons too: a workspace saved without the simulator must not be taken for one that has it.
       - name: Restore the Zephyr workspace
         id: zephyr-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/zws
-          key: zephyr-workspace-${{ hashFiles('zephyr/versions.json') }}
+          key: zephyr-workspace-bluetooth-security-radio-simulator-${{ hashFiles('zephyr/versions.json') }}
 
       # west sdk install lists the SDK releases through the GitHub API, and the anonymous limit is shared by the runners'
       # addresses. requests reads ~/.netrc when no other credentials are given, so the job's read-only token goes there for
@@ -194,7 +197,7 @@ jobs:
           printf 'machine api.github.com\nlogin x-access-token\npassword %s\n' "$GITHUB_API_TOKEN" > "$HOME/.netrc"
           chmod 600 "$HOME/.netrc"
           status=0
-          python zephyr/install.py --workspace "$HOME/zws" --sdk zephyr || status=$?
+          python zephyr/install.py --workspace "$HOME/zws" --sdk zephyr --with bluetooth-security --with radio-simulator || status=$?
           rm -f "$HOME/.netrc"
           exit $status
 
@@ -203,7 +206,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/zws
-          key: zephyr-workspace-${{ hashFiles('zephyr/versions.json') }}
+          key: zephyr-workspace-bluetooth-security-radio-simulator-${{ hashFiles('zephyr/versions.json') }}
 
       # Each step is a new shell, so the environment script is sourced here and its results are handed to the later steps.
       - name: Activate the workspace for the later steps
@@ -211,11 +214,19 @@ jobs:
           . "$HOME/zws/vhal-env.sh"
           echo "ZEPHYR_BASE=$ZEPHYR_BASE" >> "$GITHUB_ENV"
           echo "ZEPHYR_SDK_INSTALL_DIR=$ZEPHYR_SDK_INSTALL_DIR" >> "$GITHUB_ENV"
+          echo "BSIM_OUT_PATH=$BSIM_OUT_PATH" >> "$GITHUB_ENV"
+          echo "BSIM_COMPONENTS_PATH=$BSIM_COMPONENTS_PATH" >> "$GITHUB_ENV"
           echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
 
       # The suites also allow the demo's board, so twister has to know its board folder even when it builds only native_sim.
       - name: Run the native_sim tests
         run: west twister -T zephyr/tests -p native_sim/native/64 -A .demo/NRF52840Zephyr/boards --inline-logs -v
+
+      # The BLE programs of zephyr/tests/ble run on the simulated radio, one simulation per case. The builds go to the runner's temporary folder.
+      - name: Run the simulated BLE suite
+        env:
+          BUILD_ROOT: ${{ runner.temp }}/ble-suite
+        run: bash zephyr/tests/ble/run.sh "$RUNNER_TEMP/ble-suite-output"
 
       - name: Build the nRF52840 demo
         run: west build -b nrf52840_uf2 -d build-demo .demo/NRF52840Zephyr
@@ -223,3 +234,18 @@ jobs:
       - name: Check the demo image
         run: |
           python zephyr/check_image.py --hex build-demo/zephyr/zephyr.hex --config build-demo/zephyr/.config --dts build-demo/zephyr/zephyr.dts
+
+      # The BLE loop of the demo, with each role: the central, and the peripheral that adds its own file to the same options.
+      - name: Build the nRF52840 demo with the BLE loop, central role
+        run: west build -b nrf52840_uf2 -d build-ble-central .demo/NRF52840Zephyr -- -DEXTRA_CONF_FILE=ble-loop.conf
+
+      - name: Check the BLE loop central image
+        run: |
+          python zephyr/check_image.py --hex build-ble-central/zephyr/zephyr.hex --config build-ble-central/zephyr/.config --dts build-ble-central/zephyr/zephyr.dts
+
+      - name: Build the nRF52840 demo with the BLE loop, peripheral role
+        run: west build -b nrf52840_uf2 -d build-ble-peripheral .demo/NRF52840Zephyr -- -DEXTRA_CONF_FILE="ble-loop.conf;ble-loop-peripheral.conf"
+
+      - name: Check the BLE loop peripheral image
+        run: |
+          python zephyr/check_image.py --hex build-ble-peripheral/zephyr/zephyr.hex --config build-ble-peripheral/zephyr/.config --dts build-ble-peripheral/zephyr/zephyr.dts
