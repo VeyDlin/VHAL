@@ -24,8 +24,8 @@ The build needs the pinned Zephyr workspace. Create it once with `python zephyr/
 
 | Add-on | SDK | What it is | Size | Needed when |
 |--------|-----|------------|------|-------------|
-| `bluetooth-security` | `zephyr` | The west projects `mbedtls` and `tf-psa-crypto`, the cryptography that Zephyr's Bluetooth host uses for pairing and encryption. Both are open source | About 215 MB of history, much less with a shallow copy | The application pairs or encrypts a Bluetooth LE link |
-| `radio-simulator` | `zephyr` | BabbleSim, the simulated radio, with its channel and modem models and the hardware models of `nrf_hw_models`. Open source. Linux only | About 12 MB | Radio tests on Linux, without hardware. Not needed for the firmware build |
+| `bluetooth-security` | `zephyr` | The west projects `mbedtls` and `tf-psa-crypto`, the cryptography that Zephyr's Bluetooth host uses for pairing and encryption. Both are open source | About 37 MB | The application pairs or encrypts a Bluetooth LE link |
+| `radio-simulator` | `zephyr` | BabbleSim, the simulated radio, with its channel and modem models and the hardware models of `nrf_hw_models`. Open source. Linux only: the compiler needs its 32-bit libraries (on Ubuntu the packages `gcc-multilib` and `g++-multilib`) | About 25 MB | Radio tests on Linux, without hardware. Not needed for the firmware build |
 
 After the update, the installer runs `make everything` in `tools/bsim` for `radio-simulator`, and `vhal-env.sh` then exports `BSIM_OUT_PATH` and `BSIM_COMPONENTS_PATH`. On Windows the installer refuses `radio-simulator`.
 

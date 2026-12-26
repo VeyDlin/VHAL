@@ -232,7 +232,10 @@ def plan_commands(
         # The -- keeps west config from reading the value, which starts with a dash, as an option.
         commands.append([python, "-m", "west", "config", "--", "manifest.project-filter", project_filter])
 
-    commands.append([python, "-m", "west", "update"])
+    # A shallow fetch of the pinned commit only: the history of the crypto projects alone is about 200 MB. The Nordic manifests
+    # import other manifests, and their update stays as west does it by default.
+    shallow: list[str] = ["--narrow", "-o=--depth=1"] if profile["name"] not in NORDIC_PROFILES else []
+    commands.append([python, "-m", "west", "update", *shallow])
 
     requirements: list[Path] = [workspace / "zephyr" / "scripts" / "requirements.txt"]
     if profile["name"] in NORDIC_PROFILES:
@@ -358,8 +361,9 @@ def env_sh_text(workspace: Path, sdk: dict[str, Any], simulator: bool) -> str:
 
 
 def simulator_build(workspace: Path, runner: Callable[[list[str], Path, dict[str, str]], int]) -> int:
-    # make everything in tools/bsim builds the BabbleSim components and the simulator's Phy and libraries.
-    environment: dict[str, str] = os.environ | simulator_environment(workspace)
+    # make everything in tools/bsim builds the BabbleSim components and the simulator's Phy and libraries. Without
+    # BSIM_BUILD_FAIL_ASAP it goes on after a component that does not build, and still ends with 0.
+    environment: dict[str, str] = os.environ | simulator_environment(workspace) | {"BSIM_BUILD_FAIL_ASAP": "1"}
     return runner(["make", "everything", "-j", str(os.cpu_count() or 1)], workspace / SIMULATOR_FOLDER, environment)
 
 

@@ -124,6 +124,13 @@ class PlanCommandsTest(unittest.TestCase):
         self.assertEqual(sdk_command[sdk_command.index("-t") + 1], "arm-zephyr-eabi")
         self.assertIn("-d", sdk_command)
 
+    def test_update_is_shallow_for_zephyr_only(self) -> None:
+        for sdk, expected in (("zephyr", ["--narrow", "-o=--depth=1"]), ("nordic", [])):
+            profile: dict[str, Any] = install.select_profile(self.versions, sdk, [])
+            commands: list[list[str]] = install.plan_commands(profile, self.versions["sdk"], self.workspace, None)
+            updates: list[list[str]] = [command for command in commands if "update" in command]
+            self.assertEqual(updates[0][updates[0].index("update") + 1 :], expected)
+
     def test_rerun_same_profile_skips_init(self) -> None:
         profile: dict[str, Any] = install.select_profile(self.versions, "zephyr", [])
         state: dict[str, Any] = {"profile": "zephyr", "complete": True}
@@ -531,6 +538,8 @@ class SimulatorBuildTest(unittest.TestCase):
         self.assertEqual(cwd, workspace / "tools" / "bsim")
         self.assertEqual(env["BSIM_OUT_PATH"], (workspace / "tools" / "bsim").as_posix())
         self.assertEqual(env["BSIM_COMPONENTS_PATH"], (workspace / "tools" / "bsim").as_posix() + "/components/")
+        # Without it make ends with 0 when a component did not build.
+        self.assertEqual(env["BSIM_BUILD_FAIL_ASAP"], "1")
 
     def test_simulator_build_returns_the_failing_code(self) -> None:
         def runner(command: list[str], cwd: Path, env: dict[str, str]) -> int:
