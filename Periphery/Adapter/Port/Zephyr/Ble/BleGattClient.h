@@ -57,6 +57,11 @@ private:
 		OperationKind kind = OperationKind::None;
 		bool overflow = false;
 
+		// Set while the call that begins the operation runs, until the host has taken or refused the request. A connection that ends in
+		// that time leaves the operation to the call: the host refuses the request, and the call returns the status. So the application
+		// gets either a status or a completion, never both.
+		bool starting = false;
+
 		// Set when the host has reported the end of a subscription request, and the completion waits for the host to remove the
 		// subscription (notify with null data). pendingStatus is the status of that completion.
 		bool completionWaiting = false;
@@ -89,12 +94,14 @@ private:
 	// The subscription of one remote characteristic on one connection. The host keeps the parameters in its list until the subscription
 	// is removed, and it calls notify with null data then. ending is set when the subscription is being removed: no notification is
 	// delivered from then on. retired is set when the host has removed the parameters from its list while the clear request still
-	// refers to them: such an entry is freed by the host's answer to that request, or when the connection ends.
+	// refers to them: such an entry is freed by the host's answer to that request, or when the connection ends. starting is set while
+	// Subscribe() runs, as in Operation: the call frees the entry when the host refuses the request.
 	struct RemoteSubscription {
 		bt_gatt_subscribe_params params = {};
 		RemoteCharacteristic *characteristic = nullptr;
 		ConnectionHandle connection = 0;
 		bool inUse = false;
+		bool starting = false;
 		bool ending = false;
 		bool retired = false;
 	};
@@ -370,10 +377,11 @@ public:
 		int rc = bt_gatt_subscribe(conn, &subscription->params);
 		if (rc != 0) {
 			FreeSubscription(*subscription);
-			ReleaseOperation(connection);
+		} else {
+			subscription->starting = false;
 		}
 
-		return BleConversions::MapError(rc);
+		return StartOperation(connection, rc);
 	}
 
 
@@ -444,7 +452,7 @@ public:
 		}
 
 		Operation& operation = operations[connection];
-		if (operation.kind != OperationKind::None) {
+		if (operation.kind != OperationKind::None && !operation.starting) {
 			CountCallback countCompletion = operation.countCallback;
 			CompletionCallback completion = operation.completionCallback;
 			uint16 count = operation.count;
@@ -459,7 +467,7 @@ public:
 		}
 
 		for (RemoteSubscription& subscription : subscriptions) {
-			if (subscription.inUse && subscription.connection == connection) {
+			if (subscription.inUse && !subscription.starting && subscription.connection == connection) {
 				FreeSubscription(subscription);
 			}
 		}
@@ -474,7 +482,18 @@ public:
 			return;
 		}
 
+		for (RemoteSubscription& subscription : subscriptions) {
+			if (subscription.inUse && !subscription.starting && subscription.connection == connection) {
+				subscription.ending = true;
+				subscription.characteristic = nullptr;
+			}
+		}
+
 		Operation& operation = operations[connection];
+		if (operation.starting) {
+			return;
+		}
+
 		CountCallback countCompletion = operation.countCallback;
 		CompletionCallback completion = operation.completionCallback;
 		uint16 count = operation.count;
@@ -486,13 +505,6 @@ public:
 		operation.descriptors = {};
 		operation.readBuffer = {};
 		operation.characteristic = nullptr;
-
-		for (RemoteSubscription& subscription : subscriptions) {
-			if (subscription.inUse && subscription.connection == connection) {
-				subscription.ending = true;
-				subscription.characteristic = nullptr;
-			}
-		}
 
 		if (countCompletion != nullptr) {
 			countCompletion(ResultStatus::noConnection, count);
@@ -749,6 +761,7 @@ private:
 		System::CriticalSection(true);
 		if (operations[connection].kind == OperationKind::None) {
 			operations[connection].kind = kind;
+			operations[connection].starting = true;
 			acquired = true;
 		}
 
@@ -765,10 +778,13 @@ private:
 	}
 
 
-	// The status of a call that starts an operation. A refused call frees the slot, since its callback never runs.
+	// The status of a call that starts an operation, from the host's answer to the request. A refused call frees the slot, since its callback
+	// never runs. A callback that has already run has freed the slot, and then there is no start to end.
 	static ResultStatus StartOperation(ConnectionHandle connection, int rc) {
 		if (rc != 0) {
 			ReleaseOperation(connection);
+		} else {
+			operations[connection].starting = false;
 		}
 
 		return BleConversions::MapError(rc);
@@ -895,6 +911,7 @@ private:
 			for (RemoteSubscription& subscription : subscriptions) {
 				if (!subscription.inUse) {
 					subscription.inUse = true;
+					subscription.starting = true;
 					subscription.ending = false;
 					subscription.retired = false;
 					subscription.connection = connection;
