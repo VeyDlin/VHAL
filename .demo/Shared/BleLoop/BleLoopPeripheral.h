@@ -50,6 +50,9 @@ private:
 	bool encryptable = false;
 	std::atomic<bool> stopping { false };
 
+	// The result of the last start of the advertising. The event sets it, and the thread reports a failure.
+	std::atomic<ResultStatus> advertising { ResultStatus::ok };
+
 	// Counted by the host task. commandsDone is counted by the thread, and copied in with the rest when the central reads the status.
 	Status status;
 
@@ -72,7 +75,7 @@ public:
 
 private:
 	bool Start();
-	bool Advertise();
+	void Advertise();
 	void OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandle connection);
 	void OnCommand(BleAdapter::ConnectionHandle connection);
 	void OnFastWrite();

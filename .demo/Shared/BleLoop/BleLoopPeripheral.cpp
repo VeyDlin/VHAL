@@ -80,7 +80,8 @@ void Peripheral::Serve(const OS::IThread& self) {
 				console << "  stack peripheral: " << unused.Value() << " bytes unused" << Console::endl;
 			}
 
-			if (!Advertise()) {
+			if (advertising != ResultStatus::ok) {
+				console << "peripheral: advertising did not restart, status " << static_cast<uint32>(advertising.load()) << Console::endl;
 				return;
 			}
 		}
@@ -123,17 +124,9 @@ bool Peripheral::Start() {
 		return false;
 	}
 
-	return Advertise();
-}
-
-
-bool Peripheral::Advertise() {
-	BleAdapter::AdvertisingConfig config;
-	config.serviceUuids = &serviceUuid;
-	config.serviceUuidCount = 1U;
-	ResultStatus advertising = adapter.StartAdvertising(config);
+	Advertise();
 	if (advertising != ResultStatus::ok) {
-		console << "set-up failed: advertising, status " << static_cast<uint32>(advertising) << Console::endl;
+		console << "set-up failed: advertising, status " << static_cast<uint32>(advertising.load()) << Console::endl;
 		return false;
 	}
 
@@ -141,7 +134,13 @@ bool Peripheral::Advertise() {
 }
 
 
-// Runs in the host task. It counts the connection and wakes the thread; the thread does the rest.
+void Peripheral::Advertise() {
+	advertising = adapter.StartAdvertising({ .serviceUuids = &serviceUuid, .serviceUuidCount = 1U });
+}
+
+
+// Runs in the host task. It counts the connection and wakes the thread. The advertising starts again right here, in the event, as an
+// application does it: a port that still holds the old connection at this moment would refuse it.
 void Peripheral::OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandle connection) {
 	if (event == BleAdapter::Event::Connected) {
 		link = connection;
@@ -150,6 +149,7 @@ void Peripheral::OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandle c
 	} else if (event == BleAdapter::Event::Disconnected) {
 		link = BleAdapter::invalidConnection;
 		status.disconnections++;
+		Advertise();
 		events.Signal(wakeDisconnected);
 	}
 }
