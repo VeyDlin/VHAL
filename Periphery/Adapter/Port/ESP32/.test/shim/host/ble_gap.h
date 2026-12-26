@@ -9,6 +9,7 @@
 #include "nimble/ble.h"
 #include "nimble/hci_common.h"
 #include "os/os_mbuf.h"
+#include "sdkconfig.h"
 #include <cstdint>
 #include <vector>
 
@@ -37,7 +38,17 @@ struct ble_gap_event;
 struct ble_gap_conn_params;
 
 
+struct ble_gap_sec_state {
+	unsigned encrypted : 1;
+	unsigned authenticated : 1;
+	unsigned bonded : 1;
+	unsigned key_size : 5;
+	unsigned authorize : 1;
+};
+
+
 struct ble_gap_conn_desc {
+	struct ble_gap_sec_state sec_state;
 	ble_addr_t peer_id_addr;
 	uint16_t conn_handle;
 };
@@ -240,11 +251,18 @@ inline int ble_gap_conn_rssi(uint16_t conn_handle, int8_t *out_rssi) {
 }
 
 
-// The stand-in holds no connections, so the lookup fails with ENOTCONN.
+// The one connection that a test gives the stand-in. Any other handle has none, and the lookup fails with ENOTCONN.
+inline struct ble_gap_conn_desc bleStubConnection = {};
+inline bool bleStubConnectionExists = false;
+
+
 inline int ble_gap_conn_find(uint16_t handle, struct ble_gap_conn_desc *out_desc) {
-	(void)handle;
-	(void)out_desc;
-	return BLE_HS_ENOTCONN;
+	if (!bleStubConnectionExists || bleStubConnection.conn_handle != handle) {
+		return BLE_HS_ENOTCONN;
+	}
+
+	*out_desc = bleStubConnection;
+	return 0;
 }
 
 

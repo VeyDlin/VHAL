@@ -177,6 +177,33 @@ void DeliverNotification(uint16 connection, uint16 valueHandle, const std::vecto
 }
 
 
+void DeliverDisconnect(uint16 connection) {
+	ble_gap_event event = {};
+	event.type = BLE_GAP_EVENT_DISCONNECT;
+	event.disconnect.conn.conn_handle = connection;
+	bleStubGapCallback(&event, bleStubGapArgument);
+}
+
+
+// Answers a read with one part of the value. Returns what the adapter tells NimBLE: 0 goes on, anything else ends the read.
+int DeliverPart(const std::vector<uint8_t>& bytes) {
+	os_mbuf *packet = ble_hs_mbuf_from_flat(bytes.data(), static_cast<uint16_t>(bytes.size()));
+	ble_gatt_attr attribute = {};
+	attribute.handle = bleStubProcedure.startHandle;
+	attribute.om = packet;
+	ble_gatt_error noError = Status(0);
+	int result = bleStubProcedure.attributeCallback(bleStubProcedure.connection, &noError, &attribute, bleStubProcedure.callbackArgument);
+	delete packet;
+	return result;
+}
+
+
+void DeliverEndOfRead(int status) {
+	ble_gatt_error error = Status(status);
+	bleStubProcedure.attributeCallback(bleStubProcedure.connection, &error, nullptr, bleStubProcedure.callbackArgument);
+}
+
+
 // A connect attempt that the timeout ends fires ConnectFailed, and a cancelled one fires ConnectCancelled. Neither has a connection.
 // A second attempt while one runs is busy, and a bad timeout is refused before the stack is called.
 void TestConnectStartsAttemptAndReportsConnected() {
@@ -247,6 +274,36 @@ void TestConnectFailureTimeoutAndCancelEvents() {
 
 	// With no attempt running, a cancel has nothing to do.
 	BLE_TRUE(ble.CancelConnect() == ResultStatus::ok);
+}
+
+
+// NimBLE reports a connection of the central role only after the first exchange. One that ends before that comes as a disconnect alone:
+// the attempt has failed, and no Disconnected is raised for a connection that nobody has heard of.
+void TestConnectionThatEndsBeforeItWasReported() {
+	ResetStub();
+	InstallExitOnWait();
+	BleAdapterESP ble;
+	StartRadio(ble);
+
+	std::vector<BleAdapter::Event> events;
+	std::vector<uint16> connections;
+	ble.onEvent = [&events, &connections](BleAdapter::Event event, BleAdapter::ConnectionHandle connection) {
+		events.push_back(event);
+		connections.push_back(connection);
+	};
+
+	BLE_TRUE(ble.Connect(PeerAddress(), BleAdapter::ConnectConfig()) == ResultStatus::ok);
+	bleStubConnectActive = false;
+	DeliverDisconnect(5);
+	BLE_TRUE(events == std::vector<BleAdapter::Event>({ BleAdapter::Event::ConnectFailed }));
+	BLE_TRUE(connections == std::vector<uint16>({ BleAdapter::invalidConnection }));
+
+	// The next attempt succeeds, and its end is reported once.
+	BLE_TRUE(ble.Connect(PeerAddress(), BleAdapter::ConnectConfig()) == ResultStatus::ok);
+	EndAttempt(0, 5);
+	DeliverDisconnect(5);
+	DeliverDisconnect(5);
+	BLE_TRUE(events == std::vector<BleAdapter::Event>({ BleAdapter::Event::ConnectFailed, BleAdapter::Event::Connected, BleAdapter::Event::Disconnected }));
 }
 
 
@@ -571,7 +628,9 @@ void TestDiscoverDescriptorsFindsConfiguration() {
 		done.count = count;
 	}) == ResultStatus::ok);
 	BLE_TRUE(std::strcmp(bleStubProcedure.name, "ble_gattc_disc_all_dscs") == 0);
-	BLE_TRUE(bleStubProcedure.startHandle == 5);
+
+	// NimBLE takes the handle of the value and begins the search at the next one (ble_gattc.c:2986).
+	BLE_TRUE(bleStubProcedure.startHandle == 4);
 	BLE_TRUE(bleStubProcedure.endHandle == 5);
 
 	ble_gatt_error noError = Status(0);
@@ -598,7 +657,8 @@ void TestDiscoverDescriptorsFindsConfiguration() {
 }
 
 
-// The value is copied into the buffer, and a longer value completes with bufferOverflow and a full buffer.
+// The parts of a value are put together in the buffer, and the read completes at its end. A value longer than the buffer completes with
+// bufferOverflow and a full buffer, and NimBLE is told to ask for no more.
 void TestReadCopiesValueAndReportsOverflow() {
 	ResetStub();
 	InstallExitOnWait();
@@ -609,43 +669,34 @@ void TestReadCopiesValueAndReportsOverflow() {
 	characteristic.valueHandle = 0x0021;
 	characteristic.properties.read = true;
 
-	uint8 buffer[4] = {};
+	uint8 buffer[8] = {};
 	Completion done;
 	BLE_TRUE(ble.ReadCharacteristic(9, characteristic, buffer, [&done](ResultStatus status, uint16 count) {
 		done.called = true;
 		done.status = status;
 		done.count = count;
 	}) == ResultStatus::ok);
-	BLE_TRUE(std::strcmp(bleStubProcedure.name, "ble_gattc_read") == 0);
+	BLE_TRUE(std::strcmp(bleStubProcedure.name, "ble_gattc_read_long") == 0);
 	BLE_TRUE(bleStubProcedure.startHandle == 0x0021);
 
-	ble_gatt_error noError = Status(0);
-	os_mbuf *value = ble_hs_mbuf_from_flat(std::vector<uint8_t>{ 1, 2, 3 }.data(), 3);
-	ble_gatt_attr attribute = {};
-	attribute.handle = 0x0021;
-	attribute.om = value;
-	bleStubProcedure.attributeCallback(9, &noError, &attribute, bleStubProcedure.callbackArgument);
-	delete value;
-
+	BLE_TRUE(DeliverPart({ 1, 2, 3 }) == 0);
+	BLE_TRUE(!done.called);
+	BLE_TRUE(DeliverPart({ 4, 5 }) == 0);
+	BLE_TRUE(!done.called);
+	DeliverEndOfRead(BLE_HS_EDONE);
 	BLE_TRUE(done.called);
 	BLE_TRUE(done.status == ResultStatus::ok);
-	BLE_TRUE(done.count == 3);
-	BLE_TRUE(buffer[0] == 1 && buffer[1] == 2 && buffer[2] == 3);
+	BLE_TRUE(done.count == 5);
+	BLE_TRUE(buffer[0] == 1 && buffer[2] == 3 && buffer[3] == 4 && buffer[4] == 5 && buffer[5] == 0);
 
-	BleAdapter::RemoteCharacteristic readable = characteristic;
 	uint8 small[2] = {};
 	Completion overflow;
-	BLE_TRUE(ble.ReadCharacteristic(9, readable, small, [&overflow](ResultStatus status, uint16 count) {
+	BLE_TRUE(ble.ReadCharacteristic(9, characteristic, small, [&overflow](ResultStatus status, uint16 count) {
 		overflow.called = true;
 		overflow.status = status;
 		overflow.count = count;
 	}) == ResultStatus::ok);
-
-	os_mbuf *longValue = ble_hs_mbuf_from_flat(std::vector<uint8_t>{ 4, 5, 6 }.data(), 3);
-	attribute.om = longValue;
-	bleStubProcedure.attributeCallback(9, &noError, &attribute, bleStubProcedure.callbackArgument);
-	delete longValue;
-
+	BLE_TRUE(DeliverPart({ 4, 5, 6 }) != 0);
 	BLE_TRUE(overflow.called);
 	BLE_TRUE(overflow.status == ResultStatus::bufferOverflow);
 	BLE_TRUE(overflow.count == 2);
@@ -656,6 +707,42 @@ void TestReadCopiesValueAndReportsOverflow() {
 	writeOnly.valueHandle = 0x0030;
 	writeOnly.properties.write = true;
 	BLE_TRUE(ble.ReadCharacteristic(9, writeOnly, small, [](ResultStatus /*status*/, uint16 /*count*/) { }) == ResultStatus::notSupported);
+}
+
+
+// A value that fills its last part exactly makes NimBLE ask for one more. A peer that answers with an error in place of an empty part has
+// sent the whole value. The same error for the first part is an error.
+void TestReadThatEndsWithAnErrorPastTheValue() {
+	ResetStub();
+	InstallExitOnWait();
+	BleAdapterESP ble;
+	StartRadio(ble);
+
+	BleAdapter::RemoteCharacteristic characteristic;
+	characteristic.valueHandle = 0x0021;
+	characteristic.properties.read = true;
+	uint8 buffer[8] = {};
+	const int errors[2] = { BLE_HS_ATT_ERR(BLE_ATT_ERR_INVALID_OFFSET), BLE_HS_ATT_ERR(BLE_ATT_ERR_ATTR_NOT_LONG) };
+	for (int error : errors) {
+		Completion done;
+		BLE_TRUE(ble.ReadCharacteristic(9, characteristic, buffer, [&done](ResultStatus status, uint16 count) {
+			done.called = true;
+			done.status = status;
+			done.count = count;
+		}) == ResultStatus::ok);
+		BLE_TRUE(DeliverPart({ 1, 2, 3, 4 }) == 0);
+		DeliverEndOfRead(error);
+		BLE_TRUE(done.called && done.status == ResultStatus::ok && done.count == 4);
+	}
+
+	Completion refused;
+	BLE_TRUE(ble.ReadCharacteristic(9, characteristic, buffer, [&refused](ResultStatus status, uint16 count) {
+		refused.called = true;
+		refused.status = status;
+		refused.count = count;
+	}) == ResultStatus::ok);
+	DeliverEndOfRead(BLE_HS_ATT_ERR(BLE_ATT_ERR_INVALID_OFFSET));
+	BLE_TRUE(refused.called && refused.status != ResultStatus::ok && refused.count == 0);
 }
 
 
@@ -835,6 +922,7 @@ void TestFailedSubscribeAndUnsubscribeDropNotifications() {
 int main() {
 	TestConnectStartsAttemptAndReportsConnected();
 	TestConnectFailureTimeoutAndCancelEvents();
+	TestConnectionThatEndsBeforeItWasReported();
 	TestConnectRefusesBadTimeoutAndSecondAttempt();
 	TestListenersAndOnEventReceiveEachEvent();
 	TestListenerRemovedDuringDispatchIsSkipped();
@@ -844,6 +932,7 @@ int main() {
 	TestDiscoverCharacteristicsSetsEndHandles();
 	TestDiscoverDescriptorsFindsConfiguration();
 	TestReadCopiesValueAndReportsOverflow();
+	TestReadThatEndsWithAnErrorPastTheValue();
 	TestWriteAndWriteWithoutResponse();
 	TestSubscribeDeliversNotificationsToItsCharacteristic();
 	TestFailedSubscribeAndUnsubscribeDropNotifications();
