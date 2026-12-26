@@ -135,7 +135,9 @@ public:
 		operation.discoverParams.type = static_cast<uint8>(BT_GATT_DISCOVER_PRIMARY);
 		operation.discoverParams.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
 		operation.discoverParams.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
-		return StartOperation(connection, bt_gatt_discover(conn, &operation.discoverParams));
+		return StartOperation(connection, [&]() -> int {
+			return bt_gatt_discover(conn, &operation.discoverParams);
+		});
 	}
 
 
@@ -167,7 +169,9 @@ public:
 		operation.discoverParams.type = static_cast<uint8>(BT_GATT_DISCOVER_PRIMARY);
 		operation.discoverParams.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
 		operation.discoverParams.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE;
-		return StartOperation(connection, bt_gatt_discover(conn, &operation.discoverParams));
+		return StartOperation(connection, [&]() -> int {
+			return bt_gatt_discover(conn, &operation.discoverParams);
+		});
 	}
 
 
@@ -195,7 +199,9 @@ public:
 		operation.discoverParams.type = static_cast<uint8>(BT_GATT_DISCOVER_CHARACTERISTIC);
 		operation.discoverParams.start_handle = service.startHandle;
 		operation.discoverParams.end_handle = service.endHandle;
-		return StartOperation(connection, bt_gatt_discover(conn, &operation.discoverParams));
+		return StartOperation(connection, [&]() -> int {
+			return bt_gatt_discover(conn, &operation.discoverParams);
+		});
 	}
 
 
@@ -229,7 +235,9 @@ public:
 		operation.discoverParams.type = static_cast<uint8>(BT_GATT_DISCOVER_DESCRIPTOR);
 		operation.discoverParams.start_handle = static_cast<uint16>(characteristic.valueHandle + 1U);
 		operation.discoverParams.end_handle = characteristic.endHandle;
-		return StartOperation(connection, bt_gatt_discover(conn, &operation.discoverParams));
+		return StartOperation(connection, [&]() -> int {
+			return bt_gatt_discover(conn, &operation.discoverParams);
+		});
 	}
 
 
@@ -259,7 +267,9 @@ public:
 		operation.readParams.handle_count = 1U;
 		operation.readParams.single.handle = characteristic.valueHandle;
 		operation.readParams.single.offset = 0;
-		return StartOperation(connection, bt_gatt_read(conn, &operation.readParams));
+		return StartOperation(connection, [&]() -> int {
+			return bt_gatt_read(conn, &operation.readParams);
+		});
 	}
 
 
@@ -293,7 +303,9 @@ public:
 		operation.writeParams.offset = 0;
 		operation.writeParams.data = value.data();
 		operation.writeParams.length = static_cast<uint16>(value.size());
-		return StartOperation(connection, bt_gatt_write(conn, &operation.writeParams));
+		return StartOperation(connection, [&]() -> int {
+			return bt_gatt_write(conn, &operation.writeParams);
+		});
 	}
 
 
@@ -374,14 +386,16 @@ public:
 
 		// bt_gatt_subscribe() adds the parameters to the host's list after the write is queued, so the call is made with the entry in
 		// place. A failed call adds nothing to that list (gatt.c, bt_gatt_subscribe, the early returns).
-		int rc = bt_gatt_subscribe(conn, &subscription->params);
-		if (rc != 0) {
-			FreeSubscription(*subscription);
-		} else {
-			subscription->starting = false;
-		}
+		return StartOperation(connection, [&]() -> int {
+			int rc = bt_gatt_subscribe(conn, &subscription->params);
+			if (rc != 0) {
+				FreeSubscription(*subscription);
+			} else {
+				subscription->starting = false;
+			}
 
-		return StartOperation(connection, rc);
+			return rc;
+		});
 	}
 
 
@@ -424,8 +438,12 @@ public:
 
 			int rc = bt_gatt_unsubscribe(conn, &subscription->params);
 			if (rc != 0) {
+				// The call may have waited for a buffer, and a connection that ended meanwhile has freed the entry.
 				System::CriticalSection(true);
-				subscription->retired = false;
+				if (subscription->inUse && subscription->connection == connection && subscription->characteristic == &characteristic) {
+					subscription->retired = false;
+				}
+
 				System::CriticalSection(false);
 				ReleaseOperation(connection);
 				return BleConversions::MapError(rc);
@@ -439,7 +457,9 @@ public:
 		operation.writeParams.offset = 0;
 		operation.writeParams.data = operation.configurationValue;
 		operation.writeParams.length = 2;
-		return StartOperation(connection, bt_gatt_write(conn, &operation.writeParams));
+		return StartOperation(connection, [&]() -> int {
+			return bt_gatt_write(conn, &operation.writeParams);
+		});
 	}
 
 
@@ -778,15 +798,21 @@ private:
 	}
 
 
-	// The status of a call that starts an operation, from the host's answer to the request. A refused call frees the slot, since its callback
-	// never runs. A callback that has already run has freed the slot, and then there is no start to end.
-	static ResultStatus StartOperation(ConnectionHandle connection, int rc) {
+	// Makes the host call that begins an operation, and returns its status. The scheduler is locked for it, so no other thread runs between
+	// the moment when the host takes the request and the end of the start. A completion, the end of the connection and a stop therefore find
+	// the operation either as starting, and then the host refuses it, or as started. The call may wait for a buffer of the host, which lets
+	// other threads run, but only before the host takes the request. A refused call frees the slot, since its callback never runs.
+	template<typename HostCall>
+	static ResultStatus StartOperation(ConnectionHandle connection, HostCall hostCall) {
+		k_sched_lock();
+		int rc = hostCall();
 		if (rc != 0) {
 			ReleaseOperation(connection);
 		} else {
 			operations[connection].starting = false;
 		}
 
+		k_sched_unlock();
 		return BleConversions::MapError(rc);
 	}
 
