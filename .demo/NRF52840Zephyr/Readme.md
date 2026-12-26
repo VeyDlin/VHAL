@@ -18,6 +18,23 @@ The board is an nRF52840 board with the Adafruit UF2 bootloader. The board defin
 
 The build needs the pinned Zephyr workspace. Create it once with `python zephyr/install.py --workspace <folder> --sdk zephyr`, then activate it with `source <folder>/vhal-env.sh` (on Windows, `<folder>\vhal-env.cmd`).
 
+### Add-ons
+
+`--with <add-on>` adds an add-on to the workspace. It may be given more than once. Each add-on belongs to one SDK, and the installer refuses an add-on given with another SDK. A run without an add-on that the workspace already has keeps that add-on's projects, so a later run only adds what is new.
+
+| Add-on | SDK | What it is | Size | Needed when |
+|--------|-----|------------|------|-------------|
+| `bluetooth-security` | `zephyr` | The west projects `mbedtls` and `tf-psa-crypto`, the cryptography that Zephyr's Bluetooth host uses for pairing and encryption. Both are open source | About 215 MB of history, much less with a shallow copy | The application pairs or encrypts a Bluetooth LE link |
+| `radio-simulator` | `zephyr` | BabbleSim, the simulated radio, with its channel and modem models and the hardware models of `nrf_hw_models`. Open source. Linux only | About 12 MB | Radio tests on Linux, without hardware. Not needed for the firmware build |
+
+After the update, the installer runs `make everything` in `tools/bsim` for `radio-simulator`, and `vhal-env.sh` then exports `BSIM_OUT_PATH` and `BSIM_COMPONENTS_PATH`. On Windows the installer refuses `radio-simulator`.
+
+```
+python zephyr/install.py --workspace <folder> --sdk zephyr --with bluetooth-security --with radio-simulator
+```
+
+`--check` with an add-on reports each of its projects that the workspace does not record as a mismatch.
+
 ## Build
 
 From the VHAL checkout, with the workspace active:
