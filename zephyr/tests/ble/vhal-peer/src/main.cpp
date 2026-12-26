@@ -52,7 +52,9 @@ constexpr Scenario stopScenario = { "stop", 2U, true, 500U, false, true, 2U, 0U,
 constexpr Scenario twoCentralsScenario = { "twocentrals", 10U, true, 300U, false, false, 10U, 0U, 0U, 2U, 0U, 0U };
 constexpr Scenario subscribeScenario = { "subscribe", 20U, true, 0U, false, false, 0U, 0U, 0U, 0U, 20U, 0U };
 constexpr Scenario bondStoreScenario = { "bond-store", 1U, true, 0U, false, false, 1U, 0U, 0U, 1U, 0U, 10000U };
-constexpr Scenario bondReuseScenario = { "bond-reuse", 1U, true, 0U, false, false, 1U, 0U, 0U, 1U, 0U, 0U };
+// The subscription of the first run is stored with the bond, so the write of the same value in this run changes nothing, and onSubscribe
+// does not run for it.
+constexpr Scenario bondReuseScenario = { "bond-reuse", 1U, true, 0U, false, false, 1U, 0U, 0U, 0U, 0U, 0U };
 
 
 ABle::Uuid serviceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";

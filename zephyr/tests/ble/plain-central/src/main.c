@@ -6,6 +6,7 @@
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/settings/settings.h>
+#include <errno.h>
 #include <string.h>
 #include "babblekit/testcase.h"
 
@@ -497,13 +498,20 @@ static void runRound(int round) {
 		waitFor(&stepSem, K_SECONDS(30), "subscribe before pairing");
 	}
 
-	if (subscribeError == BT_ATT_ERR_AUTHENTICATION) {
+	// The first subscription needs the encrypted link, so the peer refuses it with an ATT error.
+	if (subscribeError != 0) {
 		subscribeBeforeRefused++;
 	}
 
 	securityArmed = true;
 	err = bt_conn_set_security(link, BT_SECURITY_L2);
 	printk("CENTRAL set_security L2 start %d\n", err);
+
+	// When the peer has asked for the encryption already, the stack encrypts with the stored key, and the security change is awaited.
+	if (err == -EBUSY) {
+		err = 0;
+	}
+
 	if (err != 0) {
 		return;
 	}
