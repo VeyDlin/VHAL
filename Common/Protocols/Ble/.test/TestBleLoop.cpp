@@ -52,6 +52,7 @@ struct Faults {
 	bool loseDisconnectedEvent = false;
 	uint16 readLimit = 0U;
 	bool canEncrypt = true;
+	std::size_t duplicateNotifications = 0U;
 	bool pairOnSubscribe = false;
 	bool ignoreEncryptionRule = false;
 };
@@ -120,6 +121,7 @@ std::string RunRound(const Faults& faults) {
 	peripheralRadio.repeatNotificationAt = faults.repeatNotificationAt;
 	peripheralRadio.swapNotificationAt = faults.swapNotificationAt;
 	peripheralRadio.failNotifyCall = faults.failNotifyCall;
+	peripheralRadio.duplicateNotifications = faults.duplicateNotifications;
 	peripheralRadio.acceptLongWrite = faults.acceptLongWrite;
 	centralRadio.loseDisconnectedEvent = faults.loseDisconnectedEvent;
 	centralRadio.readLimit = faults.readLimit;
@@ -248,6 +250,22 @@ void TestNormalRoundPasses() {
 
 // Protected value, three outcomes that pass and one that must fail. The normal round is the first outcome: the subscription is refused
 // over the open link and no value arrives. The peripheral's status reports whether it can encrypt, and the case is skipped without it.
+
+// Each value arrives three times while the check runs. The check reads the values it stored when it starts. Which of two reasons it gives
+// depends on the timing of the arrivals: the first problem of the stored values, the repeat of 0 at the second arrival, or the overflow when
+// the arrays were full at the start. Both fail the case, and neither reads past the arrays.
+void TestArrivalsWhileTheCheckRunsFailNotify() {
+	Faults faults;
+	faults.duplicateNotifications = 2U;
+	std::string text = RunRound(faults);
+	bool caught = ExactlyOneFailure(text, "notify", "repeated 0 at arrival 1") || ExactlyOneFailure(text, "notify", "more than 256 values arrived");
+	if (!caught) {
+		PrintOnMismatch("arrivals past the store", text);
+	}
+
+	VHAL_CHECK(caught);
+}
+
 
 void TestProtectedRefusedWithoutValue() {
 	std::string text = RunRound(Faults{});
@@ -409,6 +427,7 @@ int main() {
 	TestLostDisconnectedEventFailsDisconnect();
 	TestTruncatedReadFailsRead();
 	TestRefusedSendIsRepeatedNotLost();
+	TestArrivalsWhileTheCheckRunsFailNotify();
 	TestProtectedRefusedWithoutValue();
 	TestProtectedPairedThenValuesInOrder();
 	TestProtectedOpenLinkFails();

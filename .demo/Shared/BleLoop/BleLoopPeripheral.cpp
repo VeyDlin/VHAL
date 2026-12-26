@@ -93,6 +93,7 @@ void Peripheral::Serve(const OS::IThread& self) {
 
 
 void Peripheral::Stop() {
+	stopping = true;
 	events.Signal(wakeStop);
 }
 
@@ -161,6 +162,11 @@ void Peripheral::OnCommand(BleAdapter::ConnectionHandle connection) {
 		return;
 	}
 
+	if (received.Value().count > maxCommandCount) {
+		status.rejectedCommands++;
+		return;
+	}
+
 	pending = received.Value();
 	pendingConnection = connection;
 	events.Signal(wakeCommand);
@@ -204,14 +210,14 @@ void Peripheral::Execute(const Command& order, BleAdapter::ConnectionHandle conn
 		adapter.Disconnect(connection);
 	} else if (order.operation == operationNotify || order.operation == operationIndicate) {
 		BleAdapter::Characteristic& target = (order.operation == operationNotify) ? notifyValue : indicateValue;
-		for (uint32 number = 0U; number < order.count; number++) {
-			if (!SendNumber(target, number)) {
+		for (uint32 number = 0U; number < order.count && Current(connection); number++) {
+			if (!SendNumber(target, number, connection)) {
 				break;
 			}
 		}
 	} else if (order.operation == operationProtectedNotify && encryptable) {
-		for (uint32 number = 0U; number < order.count; number++) {
-			if (!SendNumber(protectedValue, number)) {
+		for (uint32 number = 0U; number < order.count && Current(connection); number++) {
+			if (!SendNumber(protectedValue, number, connection)) {
 				break;
 			}
 		}
@@ -222,9 +228,9 @@ void Peripheral::Execute(const Command& order, BleAdapter::ConnectionHandle conn
 
 
 // Sends one number to the subscribed peers. A refusal with busy or outOfMemory is not a loss: the send is repeated after a short sleep.
-bool Peripheral::SendNumber(BleAdapter::Characteristic& target, uint32 number) {
+bool Peripheral::SendNumber(BleAdapter::Characteristic& target, uint32 number, BleAdapter::ConnectionHandle connection) {
 	target.Set<uint32>(number);
-	for (uint32 refusals = 0U; refusals < refusalLimit; refusals++) {
+	for (uint32 refusals = 0U; refusals < refusalLimit && Current(connection); refusals++) {
 		ResultStatus sent = adapter.Notify(target);
 		if (sent == ResultStatus::ok) {
 			return true;
@@ -240,6 +246,12 @@ bool Peripheral::SendNumber(BleAdapter::Characteristic& target, uint32 number) {
 
 	console << "peripheral: send of " << number << " given up after " << refusalLimit << " refusals" << Console::endl;
 	return false;
+}
+
+
+// True while the connection that asked for the sends is up, and no stop was asked for.
+bool Peripheral::Current(BleAdapter::ConnectionHandle connection) const {
+	return !stopping.load() && link.load() == connection;
 }
 
 

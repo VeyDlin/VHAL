@@ -329,10 +329,19 @@ bool Central::WriteCommand(uint32 operation, uint32 count, Reason& reason) {
 }
 
 
+// Clears the arrivals before a subscription starts, so that the check reads only what the subscription delivers.
+void Central::ClearArrivals() {
+	arrivalTotal = 0U;
+	arrivalOverflow = 0U;
+	strayArrivals = 0U;
+	afterUnsubscribe = false;
+}
+
+
 // Checks the arrivals of a run of numbers: each one has four bytes, comes as the kind the case subscribed to, and the numbers are in
-// order and complete.
+// order and complete. The count is read once, so a value that arrives during the check is not part of it.
 bool Central::CheckArrivals(uint32 expected, bool indication, Reason& reason) {
-	if (arrivalOverflow > 0U) {
+	if (arrivalOverflow.load() > 0U) {
 		reason.Text("more than ").Number(static_cast<uint32>(maxArrivals)).Text(" values arrived");
 		return false;
 	}
@@ -422,6 +431,7 @@ void Central::OnArrival(std::span<const uint8> value, bool indication) {
 		return;
 	}
 
+	// Only stored values are counted: an arrival past the arrays is counted apart, so the total never indexes past them.
 	uint32 total = arrivalTotal.load();
 	if (total >= maxArrivals) {
 		arrivalOverflow++;
@@ -429,9 +439,9 @@ void Central::OnArrival(std::span<const uint8> value, bool indication) {
 		arrivalSizes[total] = static_cast<uint16>(value.size());
 		arrivalIndications[total] = indication;
 		arrivalValues[total] = (value.size() == numberSize) ? ByteConverter::Get<uint32, ByteOrder::little>(value, 0U) : 0U;
+		arrivalTotal.store(total + 1U);
 	}
 
-	arrivalTotal = total + 1U;
 	events.Signal(wakeBit);
 }
 

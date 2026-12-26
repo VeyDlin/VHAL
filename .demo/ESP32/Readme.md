@@ -142,3 +142,54 @@ idf.py -p PORT -b 115200 flash monitor
 - The cases are in the order of the round: echo of one byte, 1000 round trips; transfer of 1 MB each way with every byte checked; the same with one frame lost; four connections in four threads; 100 HTTP requests; the gate in both directions; the control of the gate; three closes of a waiting call from another thread; the unused stacks.
 - Each case prints its numbers and then `PASS name` or `FAIL name: reason`. A round ends with `RESULT n passed, m failed`, and the next round starts 30 seconds after the start of this one, with its number. The control prints numbers with no verdict.
 - Measured on an ESP32 (two cores, 160 MHz, ESP-IDF 5.5.2, optimized for speed): six rounds with 11 of 11 passed, 100 HTTP requests in 0.19 s, and the same free heap (166,776 bytes) after each round. A transfer runs at 2.12 Mbit/s each way at once through both stacks, with the flash at 80 MHz. The code is fetched from the flash, so its speed counts: with 40 MHz an earlier build was a quarter slower. The image is 320 KB. The deepest stack is the HTTP server's: 2,304 of its bytes were used in a debug build and 1,696 in this one, so a thread that serves HTTP on the ESP32 needs 4 KB.
+
+
+## BLE Loop Check
+
+The option "Run the BLE loop check instead of the blink demo" (`CONFIG_VHAL_DEMO_BLE_LOOP`, menuconfig → "VHAL demo: BLE loop check") replaces the blink task with `DemoBleLoop::Run()` (`Application/DemoBleLoop/`). The platform-independent part is in `.demo/Shared/BleLoop/`, which includes only VHAL headers. It excludes the other demos, and it needs two boards: one runs the central role, the other the peripheral role.
+
+- The peripheral serves one service with nine characteristics and a second service with the protected value. It advertises as `VHAL-BleLoop`, restarts its advertising after each disconnect, and sends the numbers that the central asks for with a command written to a control characteristic.
+- The central scans for the name and the service UUID, connects, discovers, and runs the cases in the order of the round. Each case prints its numbers, then `PASS name` or `FAIL name: reason`. A case that is skipped prints `SKIP name: reason`. A round ends with `RESULT n passed, m failed, k skipped`, and the next round starts 10 seconds later.
+- The boards must be within a few metres of each other while the check runs: the central scans for the peripheral's advertisements, and a connection is kept over the air only. No wire between the boards is needed, and each board needs its own USB-UART for the console (UART0 at 115200 baud).
+
+### Build
+
+The defaults file `sdkconfig.ble-loop` selects the chip (`esp32`), the option, the NimBLE host with the central, peripheral, broadcaster, observer and GATT client roles, the BLE-only controller, and the panic text and watchpoint of `sdkconfig.network-loop`. The role is the next option: the central is the default, and the peripheral board sets `CONFIG_VHAL_DEMO_BLE_LOOP_PERIPHERAL=y` in a second defaults file, or in menuconfig under "VHAL demo: BLE loop check".
+
+```sh
+cd .demo/ESP32
+idf.py -D IDF_TARGET=esp32 -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.ble-loop" build
+idf.py -p PORT -b 115200 flash monitor
+```
+
+### The cases
+
+Each round runs these cases over one connection, in this order:
+
+1. `scan`: the advertised name and the service UUID are found, from the same address.
+2. `connect`: the central reports `Connected`, and the MTU.
+3. `discover`: the service by its UUID, the characteristics with their properties, and the user description of the notify characteristic. It reads the status of the peripheral as the baseline for the counts of case 10.
+4. `read`: a constant value from flash, a value that the peripheral refreshes in its `onRead` (the second read is the first plus one), and a value of 200 bytes, longer than one PDU.
+5. `write`: a write with a response, read back; a write of eight bytes into a four-byte value is refused, and the value is unchanged.
+6. `writeWithoutResponse`: 50 writes of 20 bytes, each with its number. The peripheral counts them in order, and the central reads the counts.
+7. `notify`: the peripheral sends 200 numbered values. A loss, a repetition and a wrong order are named with their number.
+8. `indicate`: 20 numbered values, each confirmed. A value that comes as a notification fails the case.
+9. `unsubscribe`: after the unsubscribe completes, the peripheral sends 20 values, and none arrives.
+10. `disconnect`: the central disconnects, then the peripheral disconnects on a command. Both ends are counted, and the advertising restarts from the event each time. The peripheral's counts are read after the next connect and compared with the central's.
+11. `connections`: ten connections in a row, each with a read. The last line gives the unused stack of the central thread and the free heap.
+12. `protected value`: a characteristic that notifies only and needs an encrypted link. The subscription is refused over the open link, and no value arrives; or the stack pairs by itself, and the five values arrive in order. A value over an unencrypted link fails. The case is skipped when the port cannot encrypt.
+
+### The output
+
+```
+round 1
+  peripheral at 00:00:00:00:00:00
+PASS scan
+...
+PASS connections
+  free heap 166000 bytes
+PASS protected value: subscription refused with status 1, no value arrived
+RESULT 12 passed, 0 failed, 0 skipped
+```
+
+The peripheral board prints its own events (`connected`, `disconnected`) and the unused stack of its thread at each disconnect.

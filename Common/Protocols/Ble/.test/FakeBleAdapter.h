@@ -125,6 +125,8 @@ public:
 	std::size_t repeatNotificationAt = 0;
 	// On the peripheral: the Nth notification arrives after the N+1th.
 	std::size_t swapNotificationAt = 0;
+	// On the peripheral: each notification is delivered this many more times, so that more values arrive than the central stores.
+	std::size_t duplicateNotifications = 0;
 	// On the peripheral: a write longer than the storage is stored cut to the storage and acknowledged, instead of refused.
 	bool acceptLongWrite = false;
 	// On the central: the next Disconnected event of the link is not raised. The fault is used up by that one event.
@@ -774,6 +776,10 @@ private:
 
 			DeliverTo(source, value, false);
 			if (deliveredNotifications == repeatNotificationAt) {
+				DeliverTo(source, value, false);
+			}
+
+			for (std::size_t copy = 0U; copy < duplicateNotifications; copy++) {
 				DeliverTo(source, value, false);
 			}
 

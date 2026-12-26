@@ -29,3 +29,19 @@ target_include_directories(app PRIVATE
 	Bsp
 	Application
 )
+
+# The BLE loop check replaces the thread demo when its option is set (Kconfig, ble-loop.conf). Its shared code is in .demo/Shared.
+if(CONFIG_VHAL_DEMO_BLE_LOOP)
+	target_sources(app PRIVATE
+		Application/DemoBleLoop/DemoBleLoop.cpp
+		../Shared/BleLoop/BleLoopCentral.cpp
+		../Shared/BleLoop/BleLoopCentralCases.cpp
+		../Shared/BleLoop/BleLoopPeripheral.cpp
+		../Shared/BleLoop/BleLoopSequence.cpp
+	)
+
+	target_include_directories(app PRIVATE
+		Application/DemoBleLoop
+		../Shared/BleLoop
+	)
+endif()

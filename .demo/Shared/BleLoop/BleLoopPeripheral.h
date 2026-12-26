@@ -6,6 +6,7 @@
 #include <OS/Event.h>
 #include <OS/Thread.h>
 #include <Utilities/Console/Console.h>
+#include <atomic>
 
 
 namespace BleLoop {
@@ -43,10 +44,11 @@ private:
 	OS::Event events { std::chrono::milliseconds(0), OS::Event::defaultMask };
 	Command pending;
 	BleAdapter::ConnectionHandle pendingConnection = BleAdapter::invalidConnection;
-	BleAdapter::ConnectionHandle link = BleAdapter::invalidConnection;
+	std::atomic<BleAdapter::ConnectionHandle> link { BleAdapter::invalidConnection };
 	uint32 refreshedCount = 0U;
 	uint16 commandsDone = 0U;
 	bool encryptable = false;
+	std::atomic<bool> stopping { false };
 
 	// Counted by the host task. commandsDone is counted by the thread, and copied in with the rest when the central reads the status.
 	Status status;
@@ -76,7 +78,8 @@ private:
 	void OnFastWrite();
 	void OnStatusRead();
 	void Execute(const Command& order, BleAdapter::ConnectionHandle connection);
-	bool SendNumber(BleAdapter::Characteristic& target, uint32 number);
+	bool SendNumber(BleAdapter::Characteristic& target, uint32 number, BleAdapter::ConnectionHandle connection);
+	bool Current(BleAdapter::ConnectionHandle connection) const;
 };
 
 

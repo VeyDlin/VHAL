@@ -78,7 +78,7 @@ private:
 	BleAdapter::Address serviceFrom;
 	uint32 connectEvents = 0U;
 	uint32 disconnectEvents = 0U;
-	uint32 arrivalOverflow = 0U;
+	std::atomic<uint32> arrivalOverflow { 0U };
 	uint32 strayArrivals = 0U;
 	uint32 arrivalValues[maxArrivals] = {};
 	uint16 arrivalSizes[maxArrivals] = {};
@@ -184,6 +184,7 @@ private:
 	void CaseUnsubscribe();
 	void CaseDisconnect();
 	void CaseConnections(const OS::IThread& self);
+	void ClearArrivals();
 	void CaseProtected();
 };
 

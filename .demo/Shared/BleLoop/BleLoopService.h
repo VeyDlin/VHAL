@@ -54,6 +54,10 @@ inline constexpr uint32 silentCount = 20U;
 inline constexpr uint32 connectionCount = 10U;
 
 
+// The largest count that a command may ask for. A larger count is refused and counted in the status.
+inline constexpr uint32 maxCommandCount = notifyCount;
+
+
 // The operations of the command characteristic.
 inline constexpr uint32 operationNotify = 1U;
 inline constexpr uint32 operationIndicate = 2U;
@@ -84,6 +88,7 @@ struct Status {
 	uint16 nextFastWrite = 0U;
 	uint16 commandsDone = 0U;
 	uint16 protectedPresent = 0U;
+	uint16 rejectedCommands = 0U;
 };
 
 

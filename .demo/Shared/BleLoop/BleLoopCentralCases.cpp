@@ -383,6 +383,7 @@ void Central::CaseWriteWithoutResponse() {
 
 void Central::CaseNotify() {
 	Reason reason;
+	ClearArrivals();
 	BeginOperation();
 	ResultStatus status = Complete(adapter.Subscribe(link, remote[notifyIndex], false, [this](ResultStatus done) {
 		OnCompletion(done);
@@ -393,10 +394,6 @@ void Central::CaseNotify() {
 		return;
 	}
 
-	arrivalTotal = 0U;
-	arrivalOverflow = 0U;
-	strayArrivals = 0U;
-	afterUnsubscribe = false;
 	if (!WriteCommand(operationNotify, notifyCount, reason)) {
 		Release(remote[notifyIndex]);
 		Fail("notify", reason);
@@ -404,7 +401,7 @@ void Central::CaseNotify() {
 	}
 
 	Await([this]() {
-		return arrivalTotal.load() >= notifyCount || !linkUp.load();
+		return arrivalTotal.load() >= notifyCount || arrivalOverflow.load() > 0U || !linkUp.load();
 	}, timeouts.arrivalMs);
 
 	bool checked = CheckArrivals(notifyCount, false, reason);
@@ -425,6 +422,7 @@ void Central::CaseNotify() {
 
 void Central::CaseIndicate() {
 	Reason reason;
+	ClearArrivals();
 	BeginOperation();
 	ResultStatus status = Complete(adapter.Subscribe(link, remote[indicateIndex], true, [this](ResultStatus done) {
 		OnCompletion(done);
@@ -435,10 +433,6 @@ void Central::CaseIndicate() {
 		return;
 	}
 
-	arrivalTotal = 0U;
-	arrivalOverflow = 0U;
-	strayArrivals = 0U;
-	afterUnsubscribe = false;
 	if (!WriteCommand(operationIndicate, indicateCount, reason)) {
 		Release(remote[indicateIndex]);
 		Fail("indicate", reason);
@@ -446,7 +440,7 @@ void Central::CaseIndicate() {
 	}
 
 	Await([this]() {
-		return arrivalTotal.load() >= indicateCount || !linkUp.load();
+		return arrivalTotal.load() >= indicateCount || arrivalOverflow.load() > 0U || !linkUp.load();
 	}, timeouts.arrivalMs);
 
 	bool checked = CheckArrivals(indicateCount, true, reason);
@@ -740,10 +734,7 @@ void Central::CaseProtected() {
 		return;
 	}
 
-	arrivalTotal = 0U;
-	arrivalOverflow = 0U;
-	strayArrivals = 0U;
-	afterUnsubscribe = false;
+	ClearArrivals();
 	uint32 securityBefore = securityChanges.load();
 	securityAtCompletion = 0U;
 	BeginOperation();
@@ -770,7 +761,7 @@ void Central::CaseProtected() {
 	// An accepted subscription delivers the values before the case judges them: the wait ends at the count or at the limit.
 	if (accepted) {
 		Await([this]() {
-			return arrivalTotal.load() >= protectedCount || !linkUp.load();
+			return arrivalTotal.load() >= protectedCount || arrivalOverflow.load() > 0U || !linkUp.load();
 		}, timeouts.arrivalMs);
 	}
 
