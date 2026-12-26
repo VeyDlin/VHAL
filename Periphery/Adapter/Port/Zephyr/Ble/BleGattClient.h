@@ -5,6 +5,7 @@
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
+#include <cstdint>
 #include <cstring>
 
 
@@ -14,13 +15,16 @@
 //
 // The caller passes the connection object it holds. A null connection means that the handle has no connection; the operation then
 // returns noConnection after its argument checks. The connection handle is the connection's index (bt_conn_index()), which selects the
-// operation slot of the connection.
+// operation slot and the write count of the connection.
 //
-// Every operation completes through its callback, in the Bluetooth work queue. The host calls the callbacks of the requests in flight
-// when a connection ends, from the disconnect cleanup, before the adapter's Disconnected event (conn.c, the call order in the disconnect
-// cleanup: bt_l2cap_disconnected() before notify_disconnected()). A request that the host fails with an ATT error reports
-// BT_ATT_ERR_UNLIKELY for a negative error (att.c att_reset, gatt.c att_err_from_int), so the status of a completion is taken from the
-// connection state and not from the error code alone: when the connection is no longer connected, the status is noConnection.
+// Every operation that the host accepts completes through its callback, in the Bluetooth work queue, and the callback runs before the
+// adapter's Disconnected event. A request in flight when its connection ends is answered by the host with an error (att.c, att_reset),
+// and the status is taken from the connection state: a completion of a connection that is no longer connected is noConnection.
+//
+// The host's unsubscription does not always answer: when the peer refuses the write and no other subscription of the peer is left, the
+// host frees the record of the peer before the answer and calls nothing (gatt.c, gatt_write_ccc_rsp, the lookup before the subscribe
+// callback). So Unsubscribe() removes the host's entry, and then completes through a write of the configuration that the stack always
+// answers (att.c, the request list of the connection, cleared by att_reset).
 class BleGattClient {
 public:
 	using ConnectionHandle = BleAdapter::ConnectionHandle;
@@ -37,7 +41,7 @@ public:
 	// The longest attribute value of the ATT protocol. A longer value is refused before it is sent.
 	static constexpr uint16 maxValueSize = BT_ATT_MAX_ATTRIBUTE_LEN;
 
-	// The ATT header of a write request or a write command: the opcode and the handle.
+	// The ATT header of a write command: the opcode and the handle.
 	static constexpr uint16 attWriteHeaderSize = 3;
 
 
@@ -70,7 +74,7 @@ private:
 		// The UUID of a service search. The host reads it while the search runs.
 		BleConversions::UuidStorage uuid = {};
 
-		// The value of a configuration write that clears a subscription without a registration. The host reads it while the write runs.
+		// The value of a configuration write that clears a subscription. The host reads it while the write runs.
 		uint8 configurationValue[2] = {};
 
 		bt_gatt_discover_params discoverParams = {};
@@ -82,27 +86,36 @@ private:
 
 
 	// The subscription of one remote characteristic on one connection. The host keeps the parameters in its list until the subscription
-	// is removed, and it calls notify with null data then. So an entry is freed only at that call (or when the host never listed it).
-	// ending is set when the subscription is being removed: no notification is delivered from then on.
+	// is removed, and it calls notify with null data then. ending is set when the subscription is being removed: no notification is
+	// delivered from then on. retired is set when the host has removed the parameters from its list while the clear request still
+	// refers to them: such an entry is freed by the host's answer to that request, or when the connection ends.
 	struct RemoteSubscription {
 		bt_gatt_subscribe_params params = {};
 		RemoteCharacteristic *characteristic = nullptr;
 		ConnectionHandle connection = 0;
 		bool inUse = false;
 		bool ending = false;
+		bool retired = false;
 	};
 
 
-	// Each write without response that is queued and not yet sent holds one buffer of the ATT pool. The pool is shared with the
-	// notifications of the server, which are counted in BleAdapterZephyr. A write that does not fit is refused with outOfMemory, so
-	// the call never waits for a buffer: the host would wait without a limit in an application thread (att.c,
-	// bt_att_chan_create_pdu, K_FOREVER). One buffer is kept for the host's own answers.
+	// Each write without response that is queued and not yet sent holds one buffer of the ATT pool, and the pool is shared with the
+	// notifications of the server (counted in BleAdapterZephyr). A write that does not fit is refused with outOfMemory, so the call
+	// never waits for a buffer: the host would wait without a limit in an application thread (att.c, bt_att_chan_create_pdu, K_FOREVER).
+	// One buffer is kept for the host's own answers.
+	//
+	// The host calls the sent callback of a write only while its connection is still connected (att.c, att_on_sent_cb and
+	// chan_req_notif_sent), so a write that is pending when its connection ends never reports. The count is therefore kept per
+	// connection, and it is cleared when the connection ends. Each write carries the generation of its connection, so a late callback of
+	// an earlier connection does not change the count of a later one.
 	static constexpr uint8 maxQueuedWrites = CONFIG_BT_ATT_TX_COUNT - 1;
 
 	// The arrays are defined after the class: a nested structure's default member initializers are not usable inside the class.
 	static Operation operations[maxOperations];
 	static RemoteSubscription subscriptions[maxRemoteSubscriptions];
 	static inline uint8 queuedWrites = 0;
+	static inline uint8 writesQueued[maxOperations] = {};
+	static inline uint16 writeGeneration[maxOperations] = {};
 
 
 public:
@@ -256,8 +269,8 @@ public:
 	}
 
 
-	// Writes the value with a response. The host copies nothing until the request is sent, so the value must live until the callback.
-	// A value longer than the ATT attribute limit is refused. A longer write than one PDU is sent as a prepared write by the host.
+	// Writes the value with a response. The value must live until the callback. A value longer than one PDU is sent by the host as a
+	// prepared write.
 	static ResultStatus WriteCharacteristic(bt_conn *conn, ConnectionHandle connection, const RemoteCharacteristic& characteristic, std::span<const uint8> value, CompletionCallback onComplete) {
 		if (onComplete == nullptr || characteristic.valueHandle == 0) {
 			return ResultStatus::invalidParameter;
@@ -291,8 +304,8 @@ public:
 
 
 	// Queues the write without a response. The stack copies the value into its buffer before the call returns, so the value needs to
-	// live for the call only. The call takes no operation slot and returns outOfMemory when the queued writes fill the share of the
-	// ATT pool (see maxQueuedWrites), so it does not wait for a buffer.
+	// live for the call only. The call takes no operation slot. It returns outOfMemory when the queued writes of the connections fill the
+	// share of the ATT pool (see maxQueuedWrites), so it does not wait for a buffer.
 	static ResultStatus WriteCharacteristicWithoutResponse(bt_conn *conn, ConnectionHandle connection, const RemoteCharacteristic& characteristic, std::span<const uint8> value) {
 		if (characteristic.valueHandle == 0) {
 			return ResultStatus::invalidParameter;
@@ -318,8 +331,10 @@ public:
 
 		System::CriticalSection(true);
 		bool queued = (queuedWrites < maxQueuedWrites);
+		uint16 generation = writeGeneration[connection];
 		if (queued) {
 			queuedWrites++;
+			writesQueued[connection]++;
 		}
 
 		System::CriticalSection(false);
@@ -327,9 +342,11 @@ public:
 			return ResultStatus::outOfMemory;
 		}
 
-		int rc = bt_gatt_write_without_response_cb(conn, characteristic.valueHandle, value.data(), static_cast<uint16>(value.size()), false, OnWriteSent, nullptr);
+		// The tag holds the connection and its generation, so that the sent callback finds the right count.
+		uintptr_t tag = (static_cast<uintptr_t>(generation) << 8U) | connection;
+		int rc = bt_gatt_write_without_response_cb(conn, characteristic.valueHandle, value.data(), static_cast<uint16>(value.size()), false, OnWriteSent, reinterpret_cast<void *>(tag));
 		if (rc != 0) {
-			ReleaseQueuedWrite();
+			ReleaseQueuedWrite(connection, generation);
 		}
 
 		return BleConversions::MapError(rc);
@@ -383,9 +400,10 @@ public:
 	}
 
 
-	// Clears the Client Characteristic Configuration. The subscription ends when the call completes, whatever its status: no notification
-	// is delivered from the call on, and the parameters stay in the host's list until the host removes them. When the call fails before
-	// the write, the host keeps them until the connection ends.
+	// Clears the Client Characteristic Configuration, and ends the subscription whatever the status. The entry is removed from the host's
+	// list first (bt_gatt_unsubscribe()), so no notification is delivered from the call on. The completion is the status of a write of
+	// the configuration that the stack always answers. When the host refuses to remove the entry, the call returns the error, and the entry
+	// stays listed until the connection ends (no notification is delivered meanwhile).
 	static ResultStatus Unsubscribe(bt_conn *conn, ConnectionHandle connection, RemoteCharacteristic& characteristic, CompletionCallback onComplete) {
 		if (onComplete == nullptr) {
 			return ResultStatus::invalidParameter;
@@ -408,39 +426,79 @@ public:
 		operation.completionCallback = onComplete;
 
 		RemoteSubscription *subscription = FindSubscription(connection, characteristic.valueHandle);
-		if (subscription == nullptr) {
-			// No registration: the configuration is cleared with a write, so that the completion still comes through the callback.
-			operation.configurationValue[0] = 0;
-			operation.configurationValue[1] = 0;
-			operation.writeParams.func = OnWrite;
-			operation.writeParams.handle = characteristic.clientConfigurationHandle;
-			operation.writeParams.offset = 0;
-			operation.writeParams.data = operation.configurationValue;
-			operation.writeParams.length = 2;
-			return StartOperation(connection, bt_gatt_write(conn, &operation.writeParams));
+		if (subscription != nullptr) {
+			if (subscription->ending) {
+				ReleaseOperation(connection);
+				return ResultStatus::busy;
+			}
+
+			System::CriticalSection(true);
+			subscription->ending = true;
+			subscription->retired = true;
+			System::CriticalSection(false);
+
+			int rc = bt_gatt_unsubscribe(conn, &subscription->params);
+			if (rc != 0) {
+				System::CriticalSection(true);
+				subscription->retired = false;
+				System::CriticalSection(false);
+				ReleaseOperation(connection);
+				return BleConversions::MapError(rc);
+			}
 		}
 
-		if (subscription->ending) {
-			ReleaseOperation(connection);
-			return ResultStatus::busy;
+		operation.configurationValue[0] = 0;
+		operation.configurationValue[1] = 0;
+		operation.writeParams.func = OnWrite;
+		operation.writeParams.handle = characteristic.clientConfigurationHandle;
+		operation.writeParams.offset = 0;
+		operation.writeParams.data = operation.configurationValue;
+		operation.writeParams.length = 2;
+		return StartOperation(connection, bt_gatt_write(conn, &operation.writeParams));
+	}
+
+
+	// Called by the adapter when the connection has ended, after the host has answered its requests and removed its subscriptions, and
+	// before the Disconnected event. It clears the write count of the connection, and frees what the host has not answered: an operation
+	// is completed with noConnection, and the subscription entries are freed. The host answers before this call, so nothing is left in
+	// the normal case.
+	static void ConnectionEnded(ConnectionHandle connection) {
+		if (connection >= maxOperations) {
+			return;
 		}
 
 		System::CriticalSection(true);
-		subscription->ending = true;
+		queuedWrites = static_cast<uint8>(queuedWrites - writesQueued[connection]);
+		writesQueued[connection] = 0;
+		writeGeneration[connection]++;
 		System::CriticalSection(false);
 
-		int rc = bt_gatt_unsubscribe(conn, &subscription->params);
-		if (rc != 0) {
+		Operation& operation = operations[connection];
+		if (operation.kind != OperationKind::None) {
+			CountCallback countCompletion = operation.countCallback;
+			CompletionCallback completion = operation.completionCallback;
+			uint16 count = operation.count;
 			ReleaseOperation(connection);
+			if (countCompletion != nullptr) {
+				countCompletion(ResultStatus::noConnection, count);
+			}
+
+			if (completion != nullptr) {
+				completion(ResultStatus::noConnection);
+			}
 		}
 
-		return BleConversions::MapError(rc);
+		for (RemoteSubscription& subscription : subscriptions) {
+			if (subscription.inUse && subscription.connection == connection) {
+				FreeSubscription(subscription);
+			}
+		}
 	}
 
 
 private:
 	// The host calls this for each notification and indication, and once with null data when the subscription is removed (gatt.c,
-	// gatt_sub_remove and gatt_write_ccc_rsp). A removal completes the operation that waits for it.
+	// gatt_sub_remove and gatt_write_ccc_rsp). A removal completes the subscription that waits for it, or frees a retired entry.
 	static uint8 OnNotify(bt_conn *conn, bt_gatt_subscribe_params *params, const void *data, uint16 length) {
 		RemoteSubscription *subscription = FindSubscription(params);
 		if (subscription == nullptr) {
@@ -448,6 +506,11 @@ private:
 		}
 
 		if (data == nullptr) {
+			if (subscription->retired) {
+				FreeSubscription(*subscription);
+				return BT_GATT_ITER_CONTINUE;
+			}
+
 			ConnectionHandle connection = subscription->connection;
 			Operation& operation = operations[connection];
 			bool completes = operation.completionWaiting && (operation.characteristic == subscription->characteristic);
@@ -474,55 +537,54 @@ private:
 	}
 
 
-	// The host's answer to a subscription request, and to an unsubscription. A failed subscription is removed by the host with a null
-	// notification, so its completion waits for that call. A failed unsubscription is no longer listed, so its completion comes now.
+	// The host's answer to a subscription request, and to the clear request of an unsubscription. The answer to a failed subscription is
+	// followed by the host's removal with a null notification, so its completion waits for that call. A retired entry is not listed, so
+	// the host's failure answer is its last call: the entry is freed here. A successful answer of a retired entry is followed by its
+	// removal notification, which frees it.
 	static void OnSubscribed(bt_conn *conn, uint8 error, bt_gatt_subscribe_params *params) {
 		RemoteSubscription *subscription = FindSubscription(params);
 		if (subscription == nullptr) {
 			return;
 		}
 
-		ConnectionHandle connection = subscription->connection;
-		Operation& operation = operations[connection];
-		ResultStatus status = ResolveStatus(conn, error);
-		if (operation.kind == OperationKind::Subscribe) {
-			if (status == ResultStatus::ok) {
-				CompletionCallback completion = operation.completionCallback;
-				ReleaseOperation(connection);
-				if (completion != nullptr) {
-					completion(status);
-				}
-
-				return;
+		if (subscription->retired) {
+			if (error != 0) {
+				FreeSubscription(*subscription);
 			}
 
-			System::CriticalSection(true);
-			subscription->ending = true;
-			System::CriticalSection(false);
-			operation.pendingStatus = status;
-			operation.completionWaiting = true;
 			return;
 		}
 
+		ConnectionHandle connection = subscription->connection;
+		Operation& operation = operations[connection];
+		if (operation.kind != OperationKind::Subscribe) {
+			return;
+		}
+
+		ResultStatus status = ResolveStatus(conn, error);
 		if (status == ResultStatus::ok) {
-			operation.pendingStatus = ResultStatus::ok;
-			operation.completionWaiting = true;
+			CompletionCallback completion = operation.completionCallback;
+			ReleaseOperation(connection);
+			if (completion != nullptr) {
+				completion(status);
+			}
+
 			return;
 		}
 
-		CompletionCallback completion = operation.completionCallback;
-		FreeSubscription(*subscription);
-		ReleaseOperation(connection);
-		if (completion != nullptr) {
-			completion(status);
-		}
+		System::CriticalSection(true);
+		subscription->ending = true;
+		System::CriticalSection(false);
+		operation.pendingStatus = status;
+		operation.completionWaiting = true;
 	}
 
 
+	// Called in the sent path of the stack, with the tag of the write: the connection index and its generation.
 	static void OnWriteSent(bt_conn *conn, void *userData) {
 		(void)conn;
-		(void)userData;
-		ReleaseQueuedWrite();
+		uintptr_t tag = reinterpret_cast<uintptr_t>(userData);
+		ReleaseQueuedWrite(static_cast<ConnectionHandle>(tag & 0xFFU), static_cast<uint16>(tag >> 8U));
 	}
 
 
@@ -695,7 +757,7 @@ private:
 	}
 
 
-	// The host's status of a call that it refused: the status of the call, and the slot is freed when the call did not start.
+	// The status of a call that starts an operation. A refused call frees the slot, since its callback never runs.
 	static ResultStatus StartOperation(ConnectionHandle connection, int rc) {
 		if (rc != 0) {
 			ReleaseOperation(connection);
@@ -764,9 +826,15 @@ private:
 	}
 
 
-	static void ReleaseQueuedWrite() {
+	// Gives back one queued write, when the connection still has the generation that the write was queued with.
+	static void ReleaseQueuedWrite(ConnectionHandle connection, uint16 generation) {
+		if (connection >= maxOperations) {
+			return;
+		}
+
 		System::CriticalSection(true);
-		if (queuedWrites > 0) {
+		if (writeGeneration[connection] == generation && writesQueued[connection] > 0) {
+			writesQueued[connection]--;
 			queuedWrites--;
 		}
 
@@ -802,7 +870,7 @@ private:
 	}
 
 
-	// Finds the entry with the parameters the host reports.
+	// Finds the entry with the parameters the host reports. A retired entry is found too, since the host still reports it.
 	static RemoteSubscription *FindSubscription(const bt_gatt_subscribe_params *params) {
 		for (RemoteSubscription& subscription : subscriptions) {
 			if (subscription.inUse && (&subscription.params == params)) {
@@ -814,9 +882,10 @@ private:
 	}
 
 
+	// Finds the listed subscription of the characteristic on the connection. A retired entry is not listed, so it does not count.
 	static RemoteSubscription *FindSubscription(ConnectionHandle connection, uint16 valueHandle) {
 		for (RemoteSubscription& subscription : subscriptions) {
-			if (subscription.inUse && (subscription.connection == connection) && (subscription.params.value_handle == valueHandle)) {
+			if (subscription.inUse && !subscription.retired && (subscription.connection == connection) && (subscription.params.value_handle == valueHandle)) {
 				return &subscription;
 			}
 		}
@@ -835,6 +904,7 @@ private:
 				if (!subscription.inUse) {
 					subscription.inUse = true;
 					subscription.ending = false;
+					subscription.retired = false;
 					subscription.connection = connection;
 					subscription.characteristic = &characteristic;
 					subscription.params = bt_gatt_subscribe_params();

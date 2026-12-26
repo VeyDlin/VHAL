@@ -450,6 +450,10 @@ private:
 			return;
 		}
 
+#if defined(CONFIG_BT_GATT_CLIENT)
+		BleGattClient::ConnectionEnded(index);
+#endif
+
 		bt_conn *held = nullptr;
 		System::CriticalSection(true);
 		if (connections[index].conn == conn) {
