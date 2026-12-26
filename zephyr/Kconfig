@@ -25,4 +25,51 @@ config VHAL_RTOS
 	help
 	  Selects VHAL's thread, mutex, event and mailbox wrappers on the Zephyr kernel (VHAL_RTOS_ZEPHYR).
 
+config VHAL_BLE
+	bool "VHAL BleAdapter on the Zephyr Bluetooth host"
+	select BT
+	select BT_DEVICE_NAME_DYNAMIC
+	select BT_DEVICE_APPEARANCE_DYNAMIC
+	select BT_GATT_DYNAMIC_DB if BT_CONN
+	imply BT_CTLR_CONN_RSSI
+	imply BT_CTLR_TX_PWR_DYNAMIC_CONTROL
+	help
+	  Builds BleAdapter on the Zephyr Bluetooth host (VHAL_ZEPHYR, Periphery/Adapter/Port/Zephyr/BleAdapterZephyr.h). The
+	  roles are the Zephyr options BT_PERIPHERAL, BT_OBSERVER, BT_CENTRAL and BT_GATT_CLIENT, which the application sets.
+
+if VHAL_BLE
+
+config VHAL_BLE_SERVICES
+	int "Services in the GATT table of BleAdapter"
+	default 4
+	range 1 255
+	help
+	  The number of services the adapter can register. The arrays of the adapter have this size, so RAM grows only with
+	  what the application asks for.
+
+config VHAL_BLE_CHARACTERISTICS
+	int "Characteristics in the GATT table of BleAdapter, all services together"
+	default 12
+	range 1 255
+	help
+	  The number of characteristics of all services together.
+
+config VHAL_BLE_DESCRIPTORS
+	int "Descriptors in the GATT table of BleAdapter, all characteristics together"
+	default 8
+	range 1 255
+	help
+	  The number of descriptors of all characteristics together. The Client Characteristic Configuration is not counted here:
+	  the adapter adds one for each characteristic that has notify or indicate.
+
+config VHAL_BLE_REMOTE_SUBSCRIPTIONS
+	int "Remote characteristics subscribed at once by the BleAdapter GATT client"
+	depends on BT_GATT_CLIENT
+	default 4
+	range 1 255
+	help
+	  The number of remote characteristics that the GATT client subscribes to at the same time.
+
+endif # VHAL_BLE
+
 endif # VHAL
