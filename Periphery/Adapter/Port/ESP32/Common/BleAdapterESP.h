@@ -180,15 +180,6 @@ public:
 
 
 	// The radio cannot be reconfigured once started, so the stored parameters are left as the radio uses them.
-	ResultStatus SetParameters(Parameters val) override {
-		if (started) {
-			return ResultStatus::busy;
-		}
-
-		return BleAdapter::SetParameters(val);
-	}
-
-
 	// Not supported in this version: see the note on the class.
 	ResultStatus Stop() override {
 		return ResultStatus::notSupported;

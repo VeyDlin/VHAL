@@ -103,6 +103,10 @@ public:
 	// The setup of SetParameters() carries no advertising element. The first StartAdvertising() that asks for a service UUID
 	// adds it (see StartAdvertising).
 	ResultStatus SetParameters(Parameters val) override {
+		if (started) {
+			return ResultStatus::busy;
+		}
+
 		chipAdvertisingUuid = BleAdapter::Uuid();
 		return BleAdapter::SetParameters(val);
 	}

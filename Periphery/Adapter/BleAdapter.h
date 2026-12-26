@@ -659,16 +659,25 @@ public:
 	}
 
 
+	// Starts the radio with the parameters. busy on a started radio. A call that is refused or fails changes nothing: GetParameters() keeps the
+	// parameters that the radio uses, or used last.
 	virtual ResultStatus SetParameters(Parameters val) {
+		if (started) {
+			return ResultStatus::busy;
+		}
+
 		// Without a display or a keyboard a stack pairs with no protection against a man in the middle, and says nothing.
 		if (val.mitm && val.ioCapability == IoCapability::None) {
 			return ResultStatus::invalidParameter;
 		}
 
+		Parameters previous = parameters;
 		parameters = val;
 		ResultStatus status = Initialization();
-		if(status == ResultStatus::ok) {
+		if (status == ResultStatus::ok) {
 			peripheryState = PeripheryState::initialized;
+		} else if (!started) {
+			parameters = previous;
 		}
 
 		return status;
