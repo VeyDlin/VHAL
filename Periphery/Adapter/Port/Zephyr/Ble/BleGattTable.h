@@ -19,8 +19,9 @@
 template<uint8 Services, uint8 Characteristics, uint8 Descriptors>
 class BleGattTable {
 public:
-	static constexpr uint8 maxAttributes = Services + 3 * Characteristics + Descriptors;
-	static constexpr uint8 maxUuids = Services + Characteristics + Descriptors;
+	// The sums can pass 255 when every Kconfig limit is at its largest, so they are counted in 16 bits.
+	static constexpr uint16 maxAttributes = static_cast<uint16>(Services) + 3U * Characteristics + Descriptors;
+	static constexpr uint16 maxUuids = static_cast<uint16>(Services) + Characteristics + Descriptors;
 
 
 	// The records of the characteristics. The host keeps pointers to declaration and ccc, and the CCC callback finds the record from the
@@ -53,9 +54,9 @@ public:
 		characteristicCount = 0;
 		registeredCount = 0;
 
-		uint8 attributeCount = 0;
-		uint8 uuidCount = 0;
-		uint8 descriptorCount = 0;
+		uint16 attributeCount = 0;
+		uint16 uuidCount = 0;
+		uint16 descriptorCount = 0;
 
 		for (BleAdapter::Service *service = first; service != nullptr; service = service->next) {
 			if (serviceCount >= Services) {
@@ -67,7 +68,7 @@ public:
 				return status;
 			}
 
-			const uint8 serviceAttributeStart = attributeCount;
+			const uint16 serviceAttributeStart = attributeCount;
 			bt_gatt_attr& serviceAttribute = attributes[attributeCount];
 			attributeCount++;
 			serviceAttribute.uuid = BT_UUID_GATT_PRIMARY;
@@ -286,8 +287,15 @@ private:
 
 	// A prepared write (BT_GATT_WRITE_FLAG_PREPARE) is only checked here: the host queues it, and the execute comes as one write at offset
 	// 0 with the whole value (exec_write_reassemble, att.c). A write longer than the capacity is refused, and the stored value stays as it was.
-	static ssize_t StoreWrite(bt_conn *conn, BleAdapter::AttributeValue& value, Callback::Function<void(BleAdapter::ConnectionHandle connection)>& onWrite,
-		const void *buffer, uint16 length, uint16 offset, uint8 flags) {
+	static ssize_t StoreWrite(
+		bt_conn *conn,
+		BleAdapter::AttributeValue& value,
+		Callback::Function<void(BleAdapter::ConnectionHandle connection)>& onWrite,
+		const void *buffer,
+		uint16 length,
+		uint16 offset,
+		uint8 flags)
+	{
 		if ((flags & BT_GATT_WRITE_FLAG_PREPARE) != 0) {
 			if (static_cast<uint32>(offset) + length > value.GetCapacity()) {
 				return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
