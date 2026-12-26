@@ -10,6 +10,12 @@ namespace BleLoop {
 // The grace of a connection attempt: the attempt has its own timeout, and the wait runs a little longer than it.
 namespace {
 constexpr uint32 connectGraceMs = 2000U;
+
+// The attempts of a connection that fails to be established, in a row, before the case fails.
+constexpr uint32 maxAttempts = 3U;
+
+// The time a new link must stay up before the case takes it as made.
+constexpr uint32 settleMs = 300U;
 }
 
 
@@ -52,21 +58,43 @@ void Central::Run(const OS::IThread& self) {
 void Central::RunRound(const OS::IThread& self, uint32 round) {
 	passCount = 0U;
 	failCount = 0U;
+	skipCount = 0U;
+	linksLostRound = 0U;
+	roundsRun++;
 	console << "round " << round << Console::endl;
 	EnsureDisconnected();
+	BeginCase(false);
 	CaseScan();
+	BeginCase(false);
 	CaseConnect();
+	BeginCase(true);
 	CaseDiscover();
+	BeginCase(true);
 	CaseRead();
+	BeginCase(true);
 	CaseWrite();
+	BeginCase(true);
 	CaseWriteWithoutResponse();
+	BeginCase(true);
 	CaseNotify();
+	BeginCase(true);
 	CaseIndicate();
+	BeginCase(true);
 	CaseUnsubscribe();
+	BeginCase(true);
 	CaseDisconnect();
+	BeginCase(false);
 	CaseConnections(self);
+	BeginCase(false);
 	CaseProtected();
-	console << "RESULT " << passCount << " passed, " << failCount << " failed, " << skipCount << " skipped" << Console::endl;
+	if (failCount == 0U) {
+		roundsClean++;
+	}
+
+	console << "RESULT " << passCount << " passed, " << failCount << " failed, " << skipCount << " skipped, " << linksLostRound
+		<< " links lost" << Console::endl;
+	console << "TOTAL rounds " << roundsRun << ", rounds without FAIL " << roundsClean << ", connections made " << connectionsMade.load()
+		<< ", attempts repeated " << attemptsRepeated << ", links lost " << linksLost << Console::endl;
 }
 
 
@@ -90,6 +118,13 @@ void Central::Skip(const char* name, const char* reason) {
 
 void Central::Fail(const char* name, const Reason& reason) {
 	failCount++;
+	if (!linkDropped && (linkLost || (linkNeeded && linkUpAtStart && !linkUp.load()))) {
+		linksLost++;
+		linksLostRound++;
+		console << "FAIL " << name << ": link lost after " << caseSteps << " steps" << Console::endl;
+		return;
+	}
+
 	console << "FAIL " << name << ": " << reason.Get() << Console::endl;
 }
 
@@ -103,8 +138,14 @@ void Central::BeginOperation() {
 // the callback gave; a lost connection ends the wait with noConnection, and the limit with timeout.
 ResultStatus Central::Complete(ResultStatus started, uint32 limitMs) {
 	if (started != ResultStatus::ok) {
+		if (started == ResultStatus::noConnection) {
+			linkLost = true;
+		}
+
 		return started;
 	}
+
+	caseSteps++;
 
 	Await([this]() {
 		return operationDone.load() || !linkUp.load();
@@ -115,6 +156,7 @@ ResultStatus Central::Complete(ResultStatus started, uint32 limitMs) {
 	}
 
 	if (!linkUp.load()) {
+		linkLost = true;
 		return ResultStatus::noConnection;
 	}
 
@@ -181,32 +223,93 @@ bool Central::FindPeer(Reason& reason) {
 }
 
 
-// Connects to the peer found by FindPeer(). The attempt ends with the link up, or with the reason.
+// Connects to the peer found by FindPeer(). An attempt that fails to be established is repeated, up to three attempts in a row, since that is
+// normal on a radio link. An attempt that ends with no event within its limit fails at once.
 bool Central::Attach(Reason& reason) {
+	uint32 repeated = 0U;
+	for (uint32 attempt = 1U;; attempt++) {
+		Reason attemptReason;
+		Attempt outcome = AttachOnce(attemptReason);
+		if (outcome != Attempt::refused || attempt == maxAttempts) {
+			if (repeated > 0U) {
+				console << "  connection attempt repeated " << repeated << " times" << Console::endl;
+			}
+
+			reason = attemptReason;
+			if (outcome == Attempt::refused) {
+				reason.Text("the connection attempt failed ").Number(maxAttempts).Text(" times in a row");
+			}
+
+			return outcome == Attempt::attached;
+		}
+
+		repeated++;
+		attemptsRepeated++;
+	}
+}
+
+
+// One attempt. It is refused when the stack ends it with an event other than Connected, or when the link ends right after it was made.
+// It is silent when no event comes within its limit.
+Central::Attempt Central::AttachOnce(Reason& reason) {
 	connectEnded = false;
 	BleAdapter::ConnectConfig config;
 	config.timeoutMs = timeouts.connectMs;
 	ResultStatus started = adapter.Connect(peer, config);
-	if (!Expect(started, "Connect", reason)) {
-		return false;
+	if (started != ResultStatus::ok) {
+		Expect(started, "Connect", reason);
+		return Attempt::rejected;
 	}
 
 	bool ended = Await([this]() {
 		return linkUp.load() || connectEnded.load();
 	}, timeouts.connectMs + connectGraceMs);
 
+	if (!ended) {
+		adapter.CancelConnect();
+		reason.Text("no connect event within ").Number(timeouts.connectMs + connectGraceMs).Text(" ms");
+		return Attempt::silent;
+	}
+
+	if (!linkUp.load()) {
+		reason.Text("the connection attempt ended without a connection");
+		return Attempt::refused;
+	}
+
+	OS::IThread::Sleep(std::chrono::milliseconds(settleMs));
+	if (!linkUp.load()) {
+		reason.Text("the link ended right after it was made");
+		return Attempt::refused;
+	}
+
+	return Attempt::attached;
+}
+
+
+// Starts a case. A case that needs the link notes whether the link was up when it began, so that a link that goes down in it is reported
+// as lost, and not as a failure of the case.
+void Central::BeginCase(bool needsLink) {
+	caseSteps = 0U;
+	linkLost = false;
+	linkNeeded = needsLink;
+	linkUpAtStart = linkUp.load();
+	linkDropped = false;
+}
+
+
+// The link is up, or a new connection is made to the peer.
+bool Central::Reconnect(Reason& reason) {
+	return linkUp.load() || (FindPeer(reason) && Attach(reason));
+}
+
+
+// A case that needs the handles of the link: when the link was lost, the new connection is discovered again before the case begins.
+bool Central::RequireLink(Reason& reason) {
 	if (linkUp.load()) {
 		return true;
 	}
 
-	adapter.CancelConnect();
-	if (ended) {
-		reason.Text("the connection attempt ended without a connection");
-	} else {
-		reason.Text("no connection within ").Number(timeouts.connectMs).Text(" ms");
-	}
-
-	return false;
+	return Reconnect(reason) && Discover(reason) && DiscoverSubscribable(reason);
 }
 
 
@@ -217,6 +320,7 @@ bool Central::DropLink(Reason& reason) {
 		return true;
 	}
 
+	linkDropped = true;
 	ResultStatus started = adapter.Disconnect(link);
 	if (!Expect(started, "Disconnect", reason)) {
 		linkUp = false;
@@ -373,6 +477,7 @@ void Central::OnEvent(BleAdapter::Event event, BleAdapter::ConnectionHandle conn
 	if (event == BleAdapter::Event::Connected) {
 		link = connection;
 		connectEvents++;
+		connectionsMade++;
 		linkUp = true;
 	} else if (event == BleAdapter::Event::Disconnected) {
 		disconnectEvents++;

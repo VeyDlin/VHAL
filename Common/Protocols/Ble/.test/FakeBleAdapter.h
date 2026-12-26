@@ -134,6 +134,12 @@ public:
 	bool loseDisconnectedEvent = false;
 	// On the central: a read returns at most this many bytes, as a read of one PDU does. 0 returns the whole value.
 	uint16 readLimit = 0;
+	// On the central: the next attempts to connect are refused: the stack ends each with ConnectFailed.
+	std::size_t refuseAttempts = 0;
+	// On the central: the next attempt to connect gets no event at all.
+	std::size_t silentAttempts = 0;
+	// On the peripheral: the link ends in the host task when the Nth notification is delivered, as a link lost in the middle does.
+	std::size_t dropLinkAtNotification = 0;
 	// On the central: a subscription to an encrypted characteristic pairs the link first, as a stack that pairs by itself does. The
 	// SecurityChanged event comes before the subscription completes.
 	bool pairOnSubscribe = false;
@@ -375,8 +381,18 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		host->Post([this]() {
-			if (!peer->advertising.load()) {
+		if (silentAttempts > 0U) {
+			silentAttempts--;
+			return ResultStatus::ok;
+		}
+
+		bool refused = refuseAttempts > 0U;
+		if (refused) {
+			refuseAttempts--;
+		}
+
+		host->Post([this, refused]() {
+			if (refused || !peer->advertising.load()) {
 				RaiseEvent(Event::ConnectFailed, invalidConnection);
 				return;
 			}
@@ -767,6 +783,13 @@ private:
 			}
 
 			deliveredNotifications++;
+			if (deliveredNotifications == dropLinkAtNotification) {
+				host->Post([this]() {
+					EndLink();
+				});
+				return;
+			}
+
 			if (deliveredNotifications == dropNotificationAt) {
 				continue;
 			}

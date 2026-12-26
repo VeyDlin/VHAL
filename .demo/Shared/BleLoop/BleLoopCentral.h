@@ -110,6 +110,22 @@ private:
 	uint32 passCount = 0U;
 	uint32 failCount = 0U;
 	uint32 skipCount = 0U;
+	uint32 linksLostRound = 0U;
+	uint32 roundsRun = 0U;
+	uint32 roundsClean = 0U;
+	uint32 attemptsRepeated = 0U;
+	uint32 linksLost = 0U;
+	std::atomic<uint32> connectionsMade { 0U };
+
+	// What a case needs to know about the link: the steps it has run, whether an operation found the link gone, whether the case needs the
+	// link, and whether the link was up when the case began.
+	uint32 caseSteps = 0U;
+	bool linkLost = false;
+	bool linkNeeded = false;
+	bool linkUpAtStart = false;
+
+	// Set when the case itself drops the link, so that the end of the link is not taken for a loss.
+	bool linkDropped = false;
 
 
 	// Waits until the condition holds, or until the limit has passed. Returns false at the limit. A signal of the host task wakes the wait,
@@ -158,6 +174,12 @@ private:
 	void BeginOperation();
 	ResultStatus Complete(ResultStatus started, uint32 limitMs);
 	bool Expect(ResultStatus status, const char* what, Reason& reason);
+	enum class Attempt { attached, refused, silent, rejected };
+	Attempt AttachOnce(Reason& reason);
+	void BeginCase(bool needsLink);
+	bool Reconnect(Reason& reason);
+	bool RequireLink(Reason& reason);
+	bool DiscoverSubscribable(Reason& reason);
 	void EnsureDisconnected();
 	bool FindPeer(Reason& reason);
 	bool Attach(Reason& reason);

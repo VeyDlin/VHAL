@@ -53,6 +53,9 @@ struct Faults {
 	uint16 readLimit = 0U;
 	bool canEncrypt = true;
 	std::size_t duplicateNotifications = 0U;
+	std::size_t refuseAttempts = 0U;
+	std::size_t silentAttempts = 0U;
+	std::size_t dropLinkAtNotification = 0U;
 	bool pairOnSubscribe = false;
 	bool ignoreEncryptionRule = false;
 };
@@ -99,8 +102,8 @@ BleLoop::Timeouts HostLimits() {
 }
 
 
-// Runs one round with the faults, and returns its console output.
-std::string RunRound(const Faults& faults) {
+// Runs rounds with the faults on one central, and returns the console output of all of them.
+std::string RunRounds(const Faults& faults, uint32 rounds) {
 	// The central's output is the verdict log. The peripheral prints from its own thread, so it has a capture of its own.
 	Capture capture;
 	Console console;
@@ -122,6 +125,9 @@ std::string RunRound(const Faults& faults) {
 	peripheralRadio.swapNotificationAt = faults.swapNotificationAt;
 	peripheralRadio.failNotifyCall = faults.failNotifyCall;
 	peripheralRadio.duplicateNotifications = faults.duplicateNotifications;
+	peripheralRadio.dropLinkAtNotification = faults.dropLinkAtNotification;
+	centralRadio.refuseAttempts = faults.refuseAttempts;
+	centralRadio.silentAttempts = faults.silentAttempts;
 	peripheralRadio.acceptLongWrite = faults.acceptLongWrite;
 	centralRadio.loseDisconnectedEvent = faults.loseDisconnectedEvent;
 	centralRadio.readLimit = faults.readLimit;
@@ -148,10 +154,19 @@ std::string RunRound(const Faults& faults) {
 	}
 
 	central.Start();
-	central.RunRound(roundThread, 1U);
+	for (uint32 round = 1U; round <= rounds; round++) {
+		central.RunRound(roundThread, round);
+	}
+
 	peripheral.Stop();
 	serving.join();
 	return capture.Text();
+}
+
+
+// Runs one round with the faults, and returns its console output.
+std::string RunRound(const Faults& faults) {
+	return RunRounds(faults, 1U);
 }
 
 
@@ -206,12 +221,12 @@ bool AllPassed(const std::string& text) {
 		}
 	}
 
-	return LinesWith(text, "RESULT 12 passed, 0 failed, 0 skipped").size() == 1U;
+	return LinesWith(text, "RESULT 12 passed, 0 failed, 0 skipped, 0 links lost").size() == 1U;
 }
 
 
 // True when exactly the named case failed, with a reason that contains the text, and the other cases passed.
-bool ExactlyOneFailure(const std::string& text, const std::string& failedCase, const std::string& reason) {
+bool ExactlyOneFailure(const std::string& text, const std::string& failedCase, const std::string& reason, uint32 linksLost = 0U) {
 	std::vector<std::string> failures = LinesWith(text, "FAIL ");
 	if (failures.size() != 1U) {
 		return false;
@@ -227,7 +242,7 @@ bool ExactlyOneFailure(const std::string& text, const std::string& failedCase, c
 		return false;
 	}
 
-	return LinesWith(text, "RESULT 11 passed, 1 failed, 0 skipped").size() == 1U;
+	return LinesWith(text, "RESULT 11 passed, 1 failed, 0 skipped, " + std::to_string(linksLost) + " links lost").size() == 1U;
 }
 
 
@@ -261,6 +276,66 @@ void TestArrivalsWhileTheCheckRunsFailNotify() {
 	bool caught = ExactlyOneFailure(text, "notify", "repeated 0 at arrival 1") || ExactlyOneFailure(text, "notify", "more than 256 values arrived");
 	if (!caught) {
 		PrintOnMismatch("arrivals past the store", text);
+	}
+
+	VHAL_CHECK(caught);
+}
+
+
+// The stack ends an attempt with ConnectFailed once: the case says so, and the round goes on.
+void TestAttemptFailedOnceIsRepeated() {
+	Faults faults;
+	faults.refuseAttempts = 1U;
+	std::string text = RunRound(faults);
+	bool passed = AllPassed(text) && LinesWith(text, "  connection attempt repeated 1 times").size() == 1U
+		&& LinesWith(text, "TOTAL rounds 1, rounds without FAIL 1, connections made 14, attempts repeated 1, links lost 0").size() == 1U;
+	if (!passed) {
+		PrintOnMismatch("an attempt failed once", text);
+	}
+
+	VHAL_CHECK(passed);
+}
+
+
+// Three attempts in a row that fail: only the third is a FAIL of the connect case. The next case connects and discovers again.
+void TestAttemptFailedThreeTimesFailsConnect() {
+	Faults faults;
+	faults.refuseAttempts = 3U;
+	std::string text = RunRound(faults);
+	bool caught = ExactlyOneFailure(text, "connect", "the connection attempt failed 3 times in a row")
+		&& LinesWith(text, "  connection attempt repeated 2 times").size() == 1U;
+	if (!caught) {
+		PrintOnMismatch("an attempt failed three times", text);
+	}
+
+	VHAL_CHECK(caught);
+}
+
+
+// An attempt that gets no event within its limit fails the connect case at once, with its own words.
+void TestSilentAttemptFailsConnectAtOnce() {
+	Faults faults;
+	faults.silentAttempts = 1U;
+	std::string text = RunRound(faults);
+	bool caught = ExactlyOneFailure(text, "connect", "no connect event within");
+	if (!caught) {
+		PrintOnMismatch("a silent attempt", text);
+	}
+
+	VHAL_CHECK(caught);
+}
+
+
+// The link ends in the middle of the notifications: the notify case says it was lost after two steps, and the indicate case connects and
+// discovers again, so the round has one failure and one link lost.
+void TestLinkLostInNotificationsCostsOneFail() {
+	Faults faults;
+	faults.dropLinkAtNotification = 50U;
+	std::string text = RunRound(faults);
+	bool caught = ExactlyOneFailure(text, "notify", "link lost after 2 steps", 1U)
+		&& LinesWith(text, "TOTAL rounds 1, rounds without FAIL 0, connections made 15, attempts repeated 0, links lost 1").size() == 1U;
+	if (!caught) {
+		PrintOnMismatch("a link lost in the notifications", text);
 	}
 
 	VHAL_CHECK(caught);
@@ -305,12 +380,27 @@ void TestProtectedOpenLinkFails() {
 }
 
 
+// The skipped count starts from zero in every round: two rounds that each skip the case say one skip each.
+void TestSkippedCountStartsEachRound() {
+	Faults faults;
+	faults.canEncrypt = false;
+	std::string text = RunRounds(faults, 2U);
+	bool counted = LinesWith(text, "RESULT 11 passed, 0 failed, 1 skipped, 0 links lost").size() == 2U
+		&& LinesWith(text, "TOTAL rounds 2, rounds without FAIL 2,").size() == 1U;
+	if (!counted) {
+		PrintOnMismatch("two skipping rounds", text);
+	}
+
+	VHAL_CHECK(counted);
+}
+
+
 void TestProtectedSkippedWithoutEncryption() {
 	Faults faults;
 	faults.canEncrypt = false;
 	std::string text = RunRound(faults);
 	bool skipped = LinesWith(text, "SKIP protected value: the peripheral cannot encrypt").size() == 1U
-		&& LinesWith(text, "RESULT 11 passed, 0 failed, 1 skipped").size() == 1U
+		&& LinesWith(text, "RESULT 11 passed, 0 failed, 1 skipped, 0 links lost").size() == 1U
 		&& LinesWith(text, "FAIL ").empty();
 	if (!skipped) {
 		PrintOnMismatch("the skipped protected value", text);
@@ -428,10 +518,15 @@ int main() {
 	TestTruncatedReadFailsRead();
 	TestRefusedSendIsRepeatedNotLost();
 	TestArrivalsWhileTheCheckRunsFailNotify();
+	TestAttemptFailedOnceIsRepeated();
+	TestAttemptFailedThreeTimesFailsConnect();
+	TestSilentAttemptFailsConnectAtOnce();
+	TestLinkLostInNotificationsCostsOneFail();
 	TestProtectedRefusedWithoutValue();
 	TestProtectedPairedThenValuesInOrder();
 	TestProtectedOpenLinkFails();
 	TestProtectedSkippedWithoutEncryption();
+	TestSkippedCountStartsEachRound();
 
 	return VhalCheck::Finish("TestBleLoop");
 }

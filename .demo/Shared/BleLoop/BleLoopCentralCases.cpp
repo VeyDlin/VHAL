@@ -135,8 +135,8 @@ void Central::CaseConnect() {
 
 void Central::CaseDiscover() {
 	Reason reason;
-	if (!linkUp.load()) {
-		Fail("discover", reason.Text("no connection"));
+	if (!Reconnect(reason)) {
+		Fail("discover", reason);
 		return;
 	}
 
@@ -164,39 +164,9 @@ void Central::CaseDiscover() {
 			<< ", value handle " << static_cast<uint32>(found.valueHandle) << Console::endl;
 	}
 
-	for (std::size_t index : { notifyIndex, indicateIndex }) {
-		BeginOperation();
-		ResultStatus status = Complete(adapter.DiscoverDescriptors(link, remote[index], std::span<BleAdapter::RemoteDescriptor>(descriptors),
-			[this](ResultStatus done, uint16 count) {
-				OnCount(done, count);
-			}), timeouts.operationMs);
-
-		if (!Expect(status, "descriptor discovery", reason)) {
-			Fail("discover", reason);
-			return;
-		}
-
-		if (remote[index].clientConfigurationHandle == 0U) {
-			Fail("discover", reason.Text("characteristic ").Number(static_cast<uint32>(index)).Text(" has no configuration descriptor"));
-			return;
-		}
-
-		if (index == notifyIndex) {
-			bool described = false;
-			for (uint16 found = 0U; found < operationCount && found < descriptorCount; found++) {
-				if (descriptors[found].uuid == userDescriptionUuid) {
-					described = true;
-				}
-			}
-
-			if (!described) {
-				Fail("discover", reason.Text("the notify characteristic has no user description"));
-				return;
-			}
-		}
-
-		console << "  characteristic " << static_cast<uint32>(index) << ", descriptors " << static_cast<uint32>(operationCount)
-			<< ", configuration handle " << static_cast<uint32>(remote[index].clientConfigurationHandle) << Console::endl;
+	if (!DiscoverSubscribable(reason)) {
+		Fail("discover", reason);
+		return;
 	}
 
 	// The status at this connection is the baseline of the counts that the disconnect case compares. The central starts its own count here.
@@ -213,6 +183,10 @@ void Central::CaseDiscover() {
 
 void Central::CaseRead() {
 	Reason reason;
+	if (!RequireLink(reason)) {
+		Fail("read", reason);
+		return;
+	}
 	uint16 count = 0U;
 	if (!ReadValue(constantIndex, std::span<uint8>(constantBuffer), count, reason)) {
 		Fail("read", reason);
@@ -269,6 +243,10 @@ void Central::CaseRead() {
 
 void Central::CaseWrite() {
 	Reason reason;
+	if (!RequireLink(reason)) {
+		Fail("write", reason);
+		return;
+	}
 	ByteConverter::Put<uint32, ByteOrder::little>(valueBuffer, 0U, writtenWord);
 	BeginOperation();
 	ResultStatus status = Complete(adapter.WriteCharacteristic(link, remote[valueIndex], std::span<const uint8>(valueBuffer),
@@ -327,6 +305,10 @@ void Central::CaseWrite() {
 
 void Central::CaseWriteWithoutResponse() {
 	Reason reason;
+	if (!RequireLink(reason)) {
+		Fail("writeWithoutResponse", reason);
+		return;
+	}
 	Status before;
 	if (!ReadStatus(before, reason)) {
 		Fail("writeWithoutResponse", reason);
@@ -383,6 +365,10 @@ void Central::CaseWriteWithoutResponse() {
 
 void Central::CaseNotify() {
 	Reason reason;
+	if (!RequireLink(reason)) {
+		Fail("notify", reason);
+		return;
+	}
 	ClearArrivals();
 	BeginOperation();
 	ResultStatus status = Complete(adapter.Subscribe(link, remote[notifyIndex], false, [this](ResultStatus done) {
@@ -422,6 +408,10 @@ void Central::CaseNotify() {
 
 void Central::CaseIndicate() {
 	Reason reason;
+	if (!RequireLink(reason)) {
+		Fail("indicate", reason);
+		return;
+	}
 	ClearArrivals();
 	BeginOperation();
 	ResultStatus status = Complete(adapter.Subscribe(link, remote[indicateIndex], true, [this](ResultStatus done) {
@@ -463,6 +453,10 @@ void Central::CaseIndicate() {
 // the peripheral has finished the sends, and a read goes after the sends on the link, so the arrivals are complete when the status comes back.
 void Central::CaseUnsubscribe() {
 	Reason reason;
+	if (!RequireLink(reason)) {
+		Fail("unsubscribe", reason);
+		return;
+	}
 	Status before;
 	if (!ReadStatus(before, reason)) {
 		Fail("unsubscribe", reason);
@@ -506,8 +500,8 @@ void Central::CaseUnsubscribe() {
 // peripheral, and its counts are compared with the central's own counts since the baseline.
 void Central::CaseDisconnect() {
 	Reason reason;
-	if (!linkUp.load()) {
-		Fail("disconnect", reason.Text("no connection at the start"));
+	if (!RequireLink(reason)) {
+		Fail("disconnect", reason);
 		return;
 	}
 
@@ -801,6 +795,46 @@ void Central::CaseProtected() {
 
 	Pass("protected value", Reason().Text("paired by the stack, ").Number(protectedCount).Text(" values in order"));
 	DropLink(reason);
+}
+
+
+// Discovers the descriptors of the notify and indicate characteristics, which give the Client Characteristic Configuration that a subscription
+// writes, and checks the user description of the notify characteristic.
+bool Central::DiscoverSubscribable(Reason& reason) {
+	for (std::size_t index : { notifyIndex, indicateIndex }) {
+		BeginOperation();
+		ResultStatus status = Complete(adapter.DiscoverDescriptors(link, remote[index], std::span<BleAdapter::RemoteDescriptor>(descriptors),
+			[this](ResultStatus done, uint16 count) {
+				OnCount(done, count);
+			}), timeouts.operationMs);
+
+		if (!Expect(status, "descriptor discovery", reason)) {
+			return false;
+		}
+
+		if (remote[index].clientConfigurationHandle == 0U) {
+			reason.Text("characteristic ").Number(static_cast<uint32>(index)).Text(" has no configuration descriptor");
+			return false;
+		}
+
+		if (index == notifyIndex) {
+			bool described = false;
+			for (uint16 found = 0U; found < operationCount && found < descriptorCount; found++) {
+				if (descriptors[found].uuid == userDescriptionUuid) {
+					described = true;
+				}
+			}
+
+			if (!described) {
+				reason.Text("the notify characteristic has no user description");
+				return false;
+			}
+		}
+
+		console << "  characteristic " << static_cast<uint32>(index) << ", descriptors " << static_cast<uint32>(operationCount)
+			<< ", configuration handle " << static_cast<uint32>(remote[index].clientConfigurationHandle) << Console::endl;
+	}
+	return true;
 }
 
 
