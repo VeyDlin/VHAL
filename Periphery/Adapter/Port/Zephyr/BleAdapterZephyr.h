@@ -915,8 +915,15 @@ private:
 	// Sends the value to one peer. A peer that is not subscribed, or whose link is not encrypted (or not authenticated) as the
 	// characteristic's read security requires, is skipped and returns ok: the host does not check that for a characteristic without
 	// read, and a subscription is restored at a reconnect before the link is encrypted.
-	ResultStatus SendToPeer(uint8 index, bt_conn *conn, uint16 generation, const bt_gatt_attr *attribute, BleAdapter::Security security,
-		const uint8 *data, uint16 length) {
+	ResultStatus SendToPeer(
+		uint8 index,
+		bt_conn *conn,
+		uint16 generation,
+		const bt_gatt_attr *attribute,
+		BleAdapter::Security security,
+		const uint8 *data,
+		uint16 length)
+	{
 		bool notify = bt_gatt_is_subscribed(conn, attribute, BT_GATT_CCC_NOTIFY);
 		bool indicate = !notify && bt_gatt_is_subscribed(conn, attribute, BT_GATT_CCC_INDICATE);
 		if (!notify && !indicate) {
@@ -1115,6 +1122,7 @@ private:
 
 		instance->ReleaseIndication(index);
 	}
+
 
 	void RegisterCallbacks() {
 		if (callbacksRegistered) {
