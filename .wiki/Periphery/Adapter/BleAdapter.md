@@ -95,7 +95,7 @@ All fields default to `false`.
 
 ### Security
 
-Access requirement of a characteristic. `readSecurity` applies when `properties.read` is set. `writeSecurity` applies when `properties.write` or `properties.writeWithoutResponse` is set.
+Access requirement of a characteristic. `readSecurity` guards everything that sends the value: a read, and the subscription to notifications and indications. A peer that subscribes over a link that is not good enough is refused. `writeSecurity` applies when `properties.write` or `properties.writeWithoutResponse` is set.
 
 | Value | Requirement |
 |-------|-------------|
@@ -239,7 +239,7 @@ struct Parameters {
 | `appearance` | `0` | GAP appearance code |
 | `bonding` | `false` | Keep the keys of a paired peer, so it can reconnect with encryption |
 | `secureConnections` | `true` | Use LE Secure Connections for pairing |
-| `mitm` | `false` | Request protection against a man in the middle |
+| `mitm` | `false` | Request protection against a man in the middle. The device must show or take a number for it: with `ioCapability` `None`, `SetParameters()` returns `invalidParameter` |
 | `ioCapability` | `None` | Input and output capability of this device. Only the passkey display action is handled, see [Callbacks](#callbacks) |
 
 ### AdvertisingConfig
@@ -348,7 +348,8 @@ Walks the length, type and value structures of advertising data and returns the 
 | `AdvertisingStopped` | NimBLE reports that advertising ended. Connection is `invalidConnection` |
 | `ScanStopped` | The scan completed. Connection is `invalidConnection` |
 | `MtuChanged` | The ATT MTU of a connection changed |
-| `SecurityChanged` | The encryption state of a connection changed |
+| `SecurityChanged` | A pairing or an encryption has succeeded. `GetSecurity()` gives the level of the link |
+| `PairingFailed` | A pairing or an encryption has failed. The link stays as it was |
 | `ConnectFailed` | A `Connect()` attempt ended without a connection: the timeout ran out, or the stack refused it. Connection is `invalidConnection` |
 | `ConnectCancelled` | A `Connect()` attempt was ended by `CancelConnect()`. Connection is `invalidConnection` |
 
@@ -384,6 +385,7 @@ Rules during dispatch: a listener removed from a callback during an event is not
 | `GetMtu(ConnectionHandle connection)` | `Result<uint16>` | ATT MTU of a connection | `noInit`, `noConnection` |
 | `GetAddress()` | `Result<Address>` | The device's own identity address | `noInit`, `error` |
 | `GetPeerAddress(ConnectionHandle connection)` | `Result<Address>` | The identity address of the peer of a connection | `noInit`, `error`, and the NimBLE mapping |
+| `GetSecurity(ConnectionHandle connection)` | `Result<Security>` | How well the link is protected now: `Open`, `Encrypted` or `Authenticated` | `noInit`, `noConnection`, and `notSupported` on a port that cannot tell |
 | `StartScan(const ScanConfig& config, onResult)` | `ResultStatus` | Start a scan. `onResult` runs for every advertising report until the scan stops | `noInit`, `invalidParameter`, `busy`, `error` |
 | `StopScan()` | `ResultStatus` | Stop the scan. `ok` when no scan is running | `noInit`, `error`, and the NimBLE mapping |
 | `SetTxPower(int8 dBm)` | `ResultStatus` | Set the default transmit power, see [Value Ranges](#value-ranges) | `noInit`, `outOfRange`, `error` |

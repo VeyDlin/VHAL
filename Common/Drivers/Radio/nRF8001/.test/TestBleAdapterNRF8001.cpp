@@ -418,6 +418,30 @@ void TestBondSavedAtDisconnectAndRestoredAtStart() {
 }
 
 
+// A bond that succeeded and one that failed raise different events, so an application cannot take a failed pairing for a protected link.
+void TestBondStatusRaisesItsOwnEvent() {
+	for (const auto& [status, expected] : { std::pair<uint8, BleAdapter::Event>{ 0x00, BleAdapter::Event::SecurityChanged }, { 0x81, BleAdapter::Event::PairingFailed } }) {
+		FakeNrf8001 chip;
+		Table table;
+		MemoryBondStorage storage;
+		BleAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin, &storage);
+		adapter.AddService(table.service);
+		adapter.SetParameters(BleAdapter::Parameters{});
+		chip.Connect(wireAddress);
+		Pump(adapter, 4);
+
+		std::vector<BleAdapter::Event> events;
+		adapter.onEvent = [&events](BleAdapter::Event event, BleAdapter::ConnectionHandle) {
+			events.push_back(event);
+		};
+		chip.ReportBond(status);
+		Pump(adapter, 4);
+		ADAPTER_EQ(events.size(), 1);
+		ADAPTER_EQ(!events.empty() && events[0] == expected, true);
+	}
+}
+
+
 void TestTxPowerLevels() {
 	FakeNrf8001 chip;
 	Table table;
@@ -1067,6 +1091,7 @@ int main() {
 	TestReadValuePushedAtAdvertising();
 	TestMoreReadValuesThanQueueDepth();
 	TestBondSavedAtDisconnectAndRestoredAtStart();
+	TestBondStatusRaisesItsOwnEvent();
 	TestTxPowerLevels();
 	TestUnsupportedFeaturesAreRefused();
 	TestSetupWithoutElementHasNoUuid();
