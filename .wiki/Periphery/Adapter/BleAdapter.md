@@ -653,6 +653,8 @@ BleAdapterZephyr();    // default: the adapter is not started
 
 The copy constructor and copy assignment are deleted. The destructor calls `Deinitialization()` for an initialized adapter, then clears the instance that the host callbacks use.
 
+The callback structures of the host (connection, GATT, authentication) are static and registered once for the program. The host keeps them after an adapter is destroyed, and the GATT one has no unregister call. The static instance decides whether a callback does anything, so one adapter can be destroyed and another one made. A second adapter gets `busy` from `SetParameters()` while the first is started. Each start clears the authentication callbacks of the last start before it sets its own.
+
 `SetParameters()` checks the parameters, then starts the radio:
 
 1. `beforePeripheryInitialization` runs, if set. A non-`ok` result is returned and nothing else is done.
@@ -761,7 +763,9 @@ With `CONFIG_BT_SMP`:
 
 `GetSecurity()` gives the level of a link: level 1 `Open`, level 2 `Encrypted`, levels 3 and 4 `Authenticated` (`bt_security_t`, `conn.h`). `Notify()` checks the link against the characteristic's `readSecurity` before a peer is sent to, with the same mapping. A peer whose link does not reach that level is skipped and counts as not subscribed, so the call does not fail for it. The CCC of a characteristic is written under the characteristic's `readSecurity`, so an encrypted characteristic cannot be subscribed to over an open link. Reading the configuration stays open.
 
-`SecurityChanged` is raised when a pairing or an encryption succeeds. `PairingFailed` is raised when an attempt fails, once for each failed attempt: the host calls `security_changed` with the error and then `pairing_failed` for the same failure, and the second call is skipped. A pairing that failed with keys already distributed calls only `pairing_failed`, and that one is raised.
+`SecurityChanged` is raised when a pairing or an encryption succeeds. `PairingFailed` is raised when an attempt fails, once for each failed attempt. A failed pairing without keys distributed makes the host call `security_changed` with the error and then `pairing_failed` with the same error (`smp.c`, `smp_pairing_complete`): the second call is skipped by matching its reason to the first one, which is kept per connection. A pairing with keys already distributed calls only `pairing_failed`, and that one is raised. An encryption that fails with no pairing calls `security_changed` only, and it raises `PairingFailed` too. Stop() and the end of a connection clear the record.
+
+Known residual case: an encryption that fails with no pairing leaves its record, and a later pairing in the same connection that distributed its keys and failed with the same error then loses its `PairingFailed`. The host gives no call that marks the end of an attempt.
 
 ### Notification Reservation (Zephyr)
 
@@ -776,10 +780,10 @@ The ATT buffers of the host are one pool, `CONFIG_BT_ATT_TX_COUNT` buffers for a
 | `Deinitialization()` | Stops NimBLE and waits up to 1000 ms | `bt_disable()` |
 | Start after `Deinitialization()` | Follows the ESP-IDF sequence, not checked on hardware | `SetParameters()` starts the host again, not checked on hardware |
 | Central role and GATT client | Implemented | Not yet in this port: `notSupported` |
-| `GetRssi()` | Reads the RSSI of the connection | `notSupported`: the RSSI read needs the HCI handle of the connection, which the public API does not give (`conn.h` has no accessor, `conn_internal.h` holds it) |
-| `SetTxPower()` | Eight levels, `-12` to `+9` dBm | `notSupported`: the command waits for the controller, which cannot be done from a host callback, and the public API cannot tell whether the caller is one |
-| `AdvertisingStopped` on `StopAdvertising()` | Raised | Not raised. Raised only when the duration ends |
-| `ScanStopped` on `StopScan()` | Raised | Not raised. Raised only when the duration ends |
+| `GetRssi()` | Reads the RSSI of the connection | Reads it from the controller with `BT_HCI_OP_READ_RSSI`. Needs `CONFIG_BT_CTLR_CONN_RSSI`, otherwise `notSupported`. The HCI handle comes from `bt_hci_get_conn_handle()` |
+| `SetTxPower()` | Eight levels, `-12` to `+9` dBm | The controller's levels, which it chooses by flooring the request: a request is set to the largest level it does not exceed. A request below the lowest level is `outOfRange`. Needs `CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL`, otherwise `notSupported`. Set for the advertising and every open connection, and kept for the connections that begin later |
+| `AdvertisingStopped` on `StopAdvertising()` | Raised | Not raised. The application asked for the stop. Raised only when the duration ends |
+| `ScanStopped` on `StopScan()` | Raised | Not raised. The application asked for the stop. Raised only when the duration ends |
 | `Disconnected` context | The NimBLE host task, at the disconnect | The system work queue, from `recycled`. It can come after the disconnect |
 | Subscriptions | Kept by the adapter, up to 16 | Kept by the host (its CCC data). No limit in the adapter |
 | `onSubscribe` | After the subscription changed | Before the host stores the new flags. A change only |

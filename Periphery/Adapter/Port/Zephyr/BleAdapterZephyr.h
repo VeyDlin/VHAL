@@ -7,7 +7,9 @@
 #include <span>
 #include <zephyr/kernel.h>
 #include <zephyr/net_buf.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/hci_vs.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
 
@@ -64,6 +66,11 @@ private:
 		uint16 pendingNotifications = 0;
 		bool indicationInFlight = false;
 		bool disconnectPending = false;
+
+		// A pairing that security_changed reported with an error, until its pairing_failed call or the end of the connection. The reason
+		// is the bt_security_err of that call (conn.h), as a number. Reset by a connection that begins or ends, and by Stop().
+		bool failureReported = false;
+		uint8 failureReason = 0;
 	};
 
 
@@ -83,17 +90,20 @@ private:
 
 
 	ConnectionSlot connections[maxConnections] = {};
-	bt_conn_cb connectionCallbacks = {};
-	bt_conn_auth_cb authCallbacks = {};
-#if defined(CONFIG_BT_SMP)
-	bt_conn_auth_info_cb authInfoCallbacks = {};
-	bool authInfoRegistered = false;
 
-	// The connection whose security_changed reported a failed pairing. Its pairing_failed call follows in the same host call.
-	bt_conn *failureReported = nullptr;
-#endif
-	bt_gatt_cb gattCallbacks = {};
-	bool callbacksRegistered = false;
+	// The callback structures are static: the host keeps them after an adapter is destroyed, and it has no unregister call for the GATT
+	// one (gatt.h). They are registered once for the program, and the static instance decides whether a callback does anything.
+	static inline bt_conn_cb connectionCallbacks = {};
+	static inline bt_conn_auth_cb authCallbacks = {};
+	static inline bt_conn_auth_info_cb authInfoCallbacks = {};
+	static inline bt_gatt_cb gattCallbacks = {};
+	static inline bool callbacksRegistered = false;
+	static inline bool authInfoRegistered = false;
+
+	// The TX power the application set. It is kept, so the advertising and every connection made later get it, and it is applied again at
+	// each start.
+	int8 txPowerDbm = 0;
+	bool txPowerSet = false;
 
 	BleGattTable<maxServices, maxCharacteristics, maxDescriptors> gattTable;
 
@@ -246,6 +256,20 @@ public:
 		System::CriticalSection(true);
 		advertisingRunning = true;
 		System::CriticalSection(false);
+
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+		// The advertising set takes the level of the application again, since the controller was reset when the radio stopped.
+		int8 level = 0;
+		bool set = false;
+		System::CriticalSection(true);
+		level = txPowerDbm;
+		set = txPowerSet;
+		System::CriticalSection(false);
+		int8 selected = 0;
+		if (set) {
+			WriteTxPower(BT_HCI_VS_LL_HANDLE_TYPE_ADV, 0, level, selected);
+		}
+#endif
 
 		if (config.durationMs > 0) {
 			k_work_schedule(&advertisingTimeout, K_MSEC(config.durationMs));
@@ -411,6 +435,7 @@ public:
 			connections[index].pendingNotifications = 0;
 			connections[index].indicationInFlight = false;
 			connections[index].disconnectPending = false;
+			connections[index].failureReported = false;
 			connections[index].generation++;
 		}
 
@@ -462,10 +487,55 @@ public:
 	}
 
 
-	// Not supported in this version. The read is an HCI command with the connection's HCI handle (BT_HCI_OP_READ_RSSI), and the public
-	// API gives no way to get that handle: conn.h has no accessor, and the handle is only in conn_internal.h (uint16 handle, line 218).
-	Result<int8> GetRssi(ConnectionHandle /*connection*/) override {
+	// The RSSI of a connection, read from the controller (BT_HCI_OP_READ_RSSI, as in samples/bluetooth/hci_pwr_ctrl). The HCI handle comes
+	// from bt_hci_get_conn_handle() (hci.h). The command can be sent from any thread: the command-complete event is routed in the caller's
+	// context, not in the Bluetooth work queue (hci_core.c, bt_recv_unsafe(), BT_HCI_EVT_FLAG_RECV_PRIO at lines 3481-3486, 4819-4820).
+	Result<int8> GetRssi(ConnectionHandle connection) override {
+#if defined(CONFIG_BT_CONN) && defined(CONFIG_BT_CTLR_CONN_RSSI)
+		if (!IsRunning()) {
+			return ResultStatus::noInit;
+		}
+
+		bt_conn *conn = AcquireConnection(connection);
+		if (conn == nullptr) {
+			return ResultStatus::noConnection;
+		}
+
+		uint16 handle = 0;
+		int rc = bt_hci_get_conn_handle(conn, &handle);
+		bt_conn_unref(conn);
+		if (rc != 0) {
+			return BleConversions::MapError(rc);
+		}
+
+		net_buf *buf = bt_hci_cmd_alloc(K_FOREVER);
+		if (buf == nullptr) {
+			return ResultStatus::outOfMemory;
+		}
+
+		bt_hci_cp_read_rssi *request = reinterpret_cast<bt_hci_cp_read_rssi *>(net_buf_add(buf, sizeof(bt_hci_cp_read_rssi)));
+		request->handle = sys_cpu_to_le16(handle);
+
+		net_buf *response = nullptr;
+		rc = bt_hci_cmd_send_sync(BT_HCI_OP_READ_RSSI, buf, &response);
+		if (rc != 0) {
+			return BleConversions::MapError(rc);
+		}
+
+		const bt_hci_rp_read_rssi *answer = reinterpret_cast<const bt_hci_rp_read_rssi *>(response->data);
+		uint8 status = answer->status;
+		int8 rssi = answer->rssi;
+		net_buf_unref(response);
+
+		if (status != 0) {
+			return ResultStatus::error;
+		}
+
+		return rssi;
+#else
+		(void)connection;
 		return ResultStatus::notSupported;
+#endif
 	}
 
 
@@ -555,10 +625,55 @@ public:
 	}
 
 
-	// Not supported in this version. The command waits for the controller with bt_hci_cmd_send_sync(), which cannot run in a host callback,
-	// and the public API gives no way to know whether the caller is in one. The HCI command is the one in the design; see the report.
-	ResultStatus SetTxPower(int8 /*dBm*/) override {
+	// Sets the transmit power of the advertising and of every open connection, with the controller's vendor command (as in
+	// samples/bluetooth/hci_pwr_ctrl). The controller takes the largest level that does not exceed the request (ll_tx_pwr.c,
+	// ll_tx_pwr_lvl_set, lll_radio_tx_pwr_floor). A request below its lowest level comes back above the request, so that is outOfRange. The
+	// controller then keeps its lowest level for the advertising, and the stored value is not changed. The value is kept for the
+	// connections that begin later.
+	ResultStatus SetTxPower(int8 dBm) override {
+#if defined(CONFIG_BT_CONN) && defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+		if (!IsRunning()) {
+			return ResultStatus::noInit;
+		}
+
+		int8 selected = 0;
+		ResultStatus status = WriteTxPower(BT_HCI_VS_LL_HANDLE_TYPE_ADV, 0, dBm, selected);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (selected > dBm) {
+			return ResultStatus::outOfRange;
+		}
+
+		for (uint8 index = 0; index < maxConnections; index++) {
+			bt_conn *conn = AcquireConnection(index);
+			if (conn == nullptr) {
+				continue;
+			}
+
+			uint16 handle = 0;
+			int rc = bt_hci_get_conn_handle(conn, &handle);
+			bt_conn_unref(conn);
+			if (rc != 0) {
+				return BleConversions::MapError(rc);
+			}
+
+			status = WriteTxPower(BT_HCI_VS_LL_HANDLE_TYPE_CONN, handle, dBm, selected);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		System::CriticalSection(true);
+		txPowerDbm = dBm;
+		txPowerSet = true;
+		System::CriticalSection(false);
+		return ResultStatus::ok;
+#else
+		(void)dBm;
 		return ResultStatus::notSupported;
+#endif
 	}
 
 
@@ -1032,18 +1147,34 @@ private:
 	}
 
 
-	// A failed pairing with keys already distributed calls only pairing_failed; a failed one without them calls security_changed with the
-	// error and then pairing_failed too (smp.c, smp_pairing_complete). The first is the one to raise, and the second is recorded here and
-	// skipped.
+	// A failed pairing calls security_changed with its error, and then pairing_failed with the same error, when the keys were not
+	// distributed (smp.c, smp_pairing_complete: lines 1997-2013, where security_err is passed to both). With keys distributed only
+	// pairing_failed is called. An encryption that fails with no pairing calls security_changed alone (smp.c, line 3109, and the
+	// encryption events of hci_core.c, lines 2518, 2571, 2600 and 2641). So the second call is matched by its reason, which the host takes
+	// from the same variable, and an unmatched pairing_failed is raised. Residual: a stale marker of an encryption failure, followed in the
+	// same connection by a pairing that distributed its keys and failed with the same reason, would hide that one event.
 	void HandleSecurityChanged(bt_conn *conn, bt_security_err err) {
-		ConnectionHandle handle = static_cast<ConnectionHandle>(bt_conn_index(conn));
+		uint8 index = static_cast<uint8>(bt_conn_index(conn));
+		ConnectionHandle handle = static_cast<ConnectionHandle>(index);
 		if (err == BT_SECURITY_ERR_SUCCESS) {
+			System::CriticalSection(true);
+			if (index < maxConnections) {
+				connections[index].failureReported = false;
+			}
+
+			System::CriticalSection(false);
 			RaiseEvent(Event::SecurityChanged, handle);
 			return;
 		}
 
+		// Every error is a failed attempt, also an encryption that fails with no pairing. The marker records the reason, so that a
+		// pairing_failed call with the same reason, which the host makes for the same attempt, is not raised again.
 		System::CriticalSection(true);
-		failureReported = conn;
+		if (index < maxConnections) {
+			connections[index].failureReported = true;
+			connections[index].failureReason = static_cast<uint8>(err);
+		}
+
 		System::CriticalSection(false);
 		RaiseEvent(Event::PairingFailed, handle);
 	}
@@ -1051,28 +1182,28 @@ private:
 
 	// Runs in the host's pairing code for each failed pairing (conn.h, bt_conn_auth_info_cb).
 	static void OnPairingFailed(bt_conn *conn, bt_security_err reason) {
-		(void)reason;
 		if (instance == nullptr) {
 			return;
 		}
 
-		instance->HandlePairingFailed(conn);
+		instance->HandlePairingFailed(conn, reason);
 	}
 
 
-	void HandlePairingFailed(bt_conn *conn) {
+	void HandlePairingFailed(bt_conn *conn, bt_security_err reason) {
+		uint8 index = static_cast<uint8>(bt_conn_index(conn));
 		bool reported = false;
 
 		System::CriticalSection(true);
-		if (failureReported == conn) {
-			failureReported = nullptr;
-			reported = true;
+		if (index < maxConnections) {
+			reported = connections[index].failureReported && connections[index].failureReason == static_cast<uint8>(reason);
+			connections[index].failureReported = false;
 		}
 
 		System::CriticalSection(false);
 
 		if (!reported) {
-			RaiseEvent(Event::PairingFailed, static_cast<ConnectionHandle>(bt_conn_index(conn)));
+			RaiseEvent(Event::PairingFailed, static_cast<ConnectionHandle>(index));
 		}
 	}
 #endif
@@ -1126,6 +1257,8 @@ private:
 		connections[index].pendingNotifications = 0;
 		connections[index].indicationInFlight = false;
 
+		connections[index].failureReported = false;
+
 		// A connection ends the advertising without an event, so the duration must not raise AdvertisingStopped for it.
 		advertisingRunning = false;
 		System::CriticalSection(false);
@@ -1135,6 +1268,9 @@ private:
 			RaiseEvent(Event::Disconnected, static_cast<ConnectionHandle>(index));
 		}
 
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+		ApplyConnectionTxPower(conn);
+#endif
 		RaiseEvent(Event::Connected, static_cast<ConnectionHandle>(index));
 	}
 
@@ -1154,6 +1290,7 @@ private:
 			connections[index].pendingNotifications = 0;
 			connections[index].indicationInFlight = false;
 			connections[index].disconnectPending = true;
+			connections[index].failureReported = false;
 		}
 
 		System::CriticalSection(false);
@@ -1207,6 +1344,56 @@ private:
 		System::CriticalSection(false);
 		return conn;
 	}
+
+
+#if defined(CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL)
+	// Writes the level of one handle with the vendor command (samples/bluetooth/hci_pwr_ctrl). The level the controller chose comes back in
+	// selected. The status of the answer is checked too.
+	ResultStatus WriteTxPower(uint8 handleType, uint16 handle, int8 requested, int8 &selected) {
+		net_buf *buf = bt_hci_cmd_alloc(K_FOREVER);
+		if (buf == nullptr) {
+			return ResultStatus::outOfMemory;
+		}
+
+		bt_hci_cp_vs_write_tx_power_level *request = reinterpret_cast<bt_hci_cp_vs_write_tx_power_level *>(
+			net_buf_add(buf, sizeof(bt_hci_cp_vs_write_tx_power_level)));
+		request->handle_type = handleType;
+		request->handle = sys_cpu_to_le16(handle);
+		request->tx_power_level = requested;
+
+		net_buf *response = nullptr;
+		int rc = bt_hci_cmd_send_sync(BT_HCI_OP_VS_WRITE_TX_POWER_LEVEL, buf, &response);
+		if (rc != 0) {
+			return BleConversions::MapError(rc);
+		}
+
+		const bt_hci_rp_vs_write_tx_power_level *answer = reinterpret_cast<const bt_hci_rp_vs_write_tx_power_level *>(response->data);
+		uint8 status = answer->status;
+		selected = answer->selected_tx_power;
+		net_buf_unref(response);
+		return (status == 0) ? ResultStatus::ok : ResultStatus::error;
+	}
+
+
+	// Gives a connection that begins the TX power the application set. A failure is not reported: the connection keeps the default level.
+	void ApplyConnectionTxPower(bt_conn *conn) {
+		int8 level = 0;
+		bool set = false;
+
+		System::CriticalSection(true);
+		level = txPowerDbm;
+		set = txPowerSet;
+		System::CriticalSection(false);
+
+		uint16 handle = 0;
+		if (!set || bt_hci_get_conn_handle(conn, &handle) != 0) {
+			return;
+		}
+
+		int8 selected = 0;
+		WriteTxPower(BT_HCI_VS_LL_HANDLE_TYPE_CONN, handle, level, selected);
+	}
+#endif
 
 
 	// Builds the advertising and scan response structures. A raw advertising or scan response is copied as given. The name goes into the
