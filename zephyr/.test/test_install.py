@@ -244,25 +244,25 @@ class SdkInPlaceTest(unittest.TestCase):
 class EnvScriptTest(unittest.TestCase):
     def test_env_sh_uses_posix_paths_and_the_venv_of_the_platform(self) -> None:
         sdk: dict[str, Any] = {"version": "1.0.1", "toolchains": ["arm-zephyr-eabi"]}
-        workspace: Path = Path("D:/Personal/zephyr-workspace")
+        workspace: Path = Path("D:/work/zephyr-workspace")
 
         text: str = install.env_sh_text(workspace, sdk, False)
 
         self.assertNotIn("\\", text)
-        self.assertIn("export ZEPHYR_BASE=\"D:/Personal/zephyr-workspace/zephyr\"", text)
-        self.assertIn("export ZEPHYR_SDK_INSTALL_DIR=\"D:/Personal/zephyr-workspace/zephyr-sdk-1.0.1\"", text)
+        self.assertIn("export ZEPHYR_BASE=\"D:/work/zephyr-workspace/zephyr\"", text)
+        self.assertIn("export ZEPHYR_SDK_INSTALL_DIR=\"D:/work/zephyr-workspace/zephyr-sdk-1.0.1\"", text)
         folder: str = "Scripts" if os.name == "nt" else "bin"
-        self.assertIn(f"D:/Personal/zephyr-workspace/.venv/{folder}/activate", text)
+        self.assertIn(f"D:/work/zephyr-workspace/.venv/{folder}/activate", text)
         self.assertNotIn("BSIM", text)
 
     def test_env_sh_exports_the_simulator_when_it_is_in_the_workspace(self) -> None:
         sdk: dict[str, Any] = {"version": "1.0.1", "toolchains": ["arm-zephyr-eabi"]}
-        workspace: Path = Path("D:/Personal/zephyr-workspace")
+        workspace: Path = Path("D:/work/zephyr-workspace")
 
         text: str = install.env_sh_text(workspace, sdk, True)
 
-        self.assertIn("export BSIM_OUT_PATH=\"D:/Personal/zephyr-workspace/tools/bsim\"", text)
-        self.assertIn("export BSIM_COMPONENTS_PATH=\"D:/Personal/zephyr-workspace/tools/bsim/components/\"", text)
+        self.assertIn("export BSIM_OUT_PATH=\"D:/work/zephyr-workspace/tools/bsim\"", text)
+        self.assertIn("export BSIM_COMPONENTS_PATH=\"D:/work/zephyr-workspace/tools/bsim/components/\"", text)
 
 
 class CheckoutTest(unittest.TestCase):
