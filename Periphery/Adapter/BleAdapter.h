@@ -163,7 +163,8 @@ public:
 
 
 	// Access requirement of a characteristic. Encrypted needs a bonded or paired link; Authenticated also needs a
-	// pairing that was protected against a man in the middle.
+	// pairing that was protected against a man in the middle. readSecurity guards everything that sends the value: a read, and
+	// the subscription to notifications and indications. writeSecurity guards the writes of the value.
 	enum class Security { Open, Encrypted, Authenticated };
 
 
@@ -392,7 +393,19 @@ public:
 	};
 
 
-	enum class Event { Connected, Disconnected, AdvertisingStopped, ScanStopped, MtuChanged, SecurityChanged, ConnectFailed, ConnectCancelled };
+	// SecurityChanged is raised when a pairing or an encryption has succeeded, and GetSecurity() then gives the level of the link. An attempt
+	// that failed raises PairingFailed, and the link stays as it was.
+	enum class Event {
+		Connected,
+		Disconnected,
+		AdvertisingStopped,
+		ScanStopped,
+		MtuChanged,
+		SecurityChanged,
+		ConnectFailed,
+		ConnectCancelled,
+		PairingFailed
+	};
 
 
 	// A node that the caller owns and links into the adapter with AddEventListener(). A listener receives every event after
@@ -432,6 +445,9 @@ public:
 		uint16 appearance = 0;
 		bool bonding = false;
 		bool secureConnections = true;
+
+		// Asks for a pairing that is protected against a man in the middle. The device must show or take a number for it, so with
+		// IoCapability::None SetParameters() returns invalidParameter.
 		bool mitm = false;
 		IoCapability ioCapability = IoCapability::None;
 	};
@@ -606,6 +622,11 @@ public:
 
 
 	virtual ResultStatus SetParameters(Parameters val) {
+		// Without a display or a keyboard a stack pairs with no protection against a man in the middle, and says nothing.
+		if (val.mitm && val.ioCapability == IoCapability::None) {
+			return ResultStatus::invalidParameter;
+		}
+
 		parameters = val;
 		ResultStatus status = Initialization();
 		if(status == ResultStatus::ok) {
@@ -641,6 +662,12 @@ public:
 	virtual Result<uint16> GetMtu(ConnectionHandle connection) = 0;
 	virtual Result<Address> GetAddress() = 0;											// own address
 	virtual Result<Address> GetPeerAddress(ConnectionHandle connection) = 0;
+
+	// How well the link is protected at this moment: Open, Encrypted, or Authenticated after a pairing that was protected against a man in
+	// the middle. notSupported on a port that cannot tell.
+	virtual Result<Security> GetSecurity(ConnectionHandle /*connection*/) {
+		return ResultStatus::notSupported;
+	}
 
 	// Calls onResult for every advertising report until the scan stops.
 	virtual ResultStatus StartScan(const ScanConfig& config, Callback::Function<void(const ScanResult& result)> onResult) = 0;

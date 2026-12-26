@@ -345,6 +345,25 @@ public:
 	}
 
 
+	Result<Security> GetSecurity(ConnectionHandle connection) override {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
+			return ResultStatus::noInit;
+		}
+
+		ble_gap_conn_desc desc = {};
+		int rc = ble_gap_conn_find(connection, &desc);
+		if (rc != 0) {
+			return MapError(rc);
+		}
+
+		if (!desc.sec_state.encrypted) {
+			return Security::Open;
+		}
+
+		return desc.sec_state.authenticated ? Security::Authenticated : Security::Encrypted;
+	}
+
+
 	// Scanning uses the own address type of the started radio. Only one scan runs at a time.
 	ResultStatus StartScan(const ScanConfig& config, Callback::Function<void(const ScanResult& result)> onResult) override {
 		if (peripheryState == PeripheryState::deinitialized || !started) {
@@ -1186,7 +1205,7 @@ private:
 				return 0;
 
 			case BLE_GAP_EVENT_ENC_CHANGE:
-				RaiseEvent(Event::SecurityChanged, event->enc_change.conn_handle);
+				RaiseEvent((event->enc_change.status == 0) ? Event::SecurityChanged : Event::PairingFailed, event->enc_change.conn_handle);
 				return 0;
 
 			case BLE_GAP_EVENT_PASSKEY_ACTION:
@@ -1504,6 +1523,12 @@ private:
 
 		if (characteristic.properties.indicate) {
 			flags |= BLE_GATT_CHR_F_INDICATE;
+		}
+
+		// A notification carries the value, so subscribing needs what a read needs. NimBLE puts these flags on the write of the Client
+		// Characteristic Configuration (ble_gatts.c:275-292). Without them any peer could subscribe over an open link.
+		if (characteristic.properties.notify || characteristic.properties.indicate) {
+			flags |= SecurityFlags(characteristic.readSecurity, BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC, BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN);
 		}
 
 		return flags;

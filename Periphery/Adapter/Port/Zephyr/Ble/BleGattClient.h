@@ -2,6 +2,7 @@
 #if defined(CONFIG_BT_GATT_CLIENT)
 #include <Adapter/BleAdapter.h>
 #include "BleConversions.h"
+#include "BleTransmitBudget.h"
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
@@ -15,7 +16,7 @@
 //
 // The caller passes the connection object it holds. A null connection means that the handle has no connection; the operation then
 // returns noConnection after its argument checks. The connection handle is the connection's index (bt_conn_index()), which selects the
-// operation slot and the write count of the connection.
+// operation slot.
 //
 // Every operation that the host accepts completes through its callback, in the Bluetooth work queue, and the callback runs before the
 // adapter's Disconnected event. A request in flight when its connection ends is answered by the host with an error (att.c, att_reset),
@@ -99,23 +100,9 @@ private:
 	};
 
 
-	// Each write without response that is queued and not yet sent holds one buffer of the ATT pool, and the pool is shared with the
-	// notifications of the server (counted in BleAdapterZephyr). A write that does not fit is refused with outOfMemory, so the call
-	// never waits for a buffer: the host would wait without a limit in an application thread (att.c, bt_att_chan_create_pdu, K_FOREVER).
-	// One buffer is kept for the host's own answers.
-	//
-	// The host calls the sent callback of a write only while its connection is still connected (att.c, att_on_sent_cb and
-	// chan_req_notif_sent), so a write that is pending when its connection ends never reports. The count is therefore kept per
-	// connection, and it is cleared when the connection ends. Each write carries the generation of its connection, so a late callback of
-	// an earlier connection does not change the count of a later one.
-	static constexpr uint8 maxQueuedWrites = CONFIG_BT_ATT_TX_COUNT - 1;
-
 	// The arrays are defined after the class: a nested structure's default member initializers are not usable inside the class.
 	static Operation operations[maxOperations];
 	static RemoteSubscription subscriptions[maxRemoteSubscriptions];
-	static inline uint8 queuedWrites = 0;
-	static inline uint8 writesQueued[maxOperations] = {};
-	static inline uint16 writeGeneration[maxOperations] = {};
 
 
 public:
@@ -304,8 +291,8 @@ public:
 
 
 	// Queues the write without a response. The stack copies the value into its buffer before the call returns, so the value needs to
-	// live for the call only. The call takes no operation slot. It returns outOfMemory when the queued writes of the connections fill the
-	// share of the ATT pool (see maxQueuedWrites), so it does not wait for a buffer.
+	// live for the call only. The call takes no operation slot. It returns outOfMemory when the pool of the ATT layer has only the host's
+	// own buffer left (see BleTransmitBudget), so it does not wait for a buffer.
 	static ResultStatus WriteCharacteristicWithoutResponse(bt_conn *conn, ConnectionHandle connection, const RemoteCharacteristic& characteristic, std::span<const uint8> value) {
 		if (characteristic.valueHandle == 0) {
 			return ResultStatus::invalidParameter;
@@ -329,24 +316,14 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		System::CriticalSection(true);
-		bool queued = (queuedWrites < maxQueuedWrites);
-		uint16 generation = writeGeneration[connection];
-		if (queued) {
-			queuedWrites++;
-			writesQueued[connection]++;
-		}
-
-		System::CriticalSection(false);
-		if (!queued) {
+		void *tag = nullptr;
+		if (!BleAttBudget::Take(connection, tag)) {
 			return ResultStatus::outOfMemory;
 		}
 
-		// The tag holds the connection and its generation, so that the sent callback finds the right count.
-		uintptr_t tag = (static_cast<uintptr_t>(generation) << 8U) | connection;
-		int rc = bt_gatt_write_without_response_cb(conn, characteristic.valueHandle, value.data(), static_cast<uint16>(value.size()), false, OnWriteSent, reinterpret_cast<void *>(tag));
+		int rc = bt_gatt_write_without_response_cb(conn, characteristic.valueHandle, value.data(), static_cast<uint16>(value.size()), false, OnWriteSent, tag);
 		if (rc != 0) {
-			ReleaseQueuedWrite(connection, generation);
+			BleAttBudget::Give(tag);
 		}
 
 		return BleConversions::MapError(rc);
@@ -459,19 +436,12 @@ public:
 
 
 	// Called by the adapter when the connection has ended, after the host has answered its requests and removed its subscriptions, and
-	// before the Disconnected event. It clears the write count of the connection, and frees what the host has not answered: an operation
-	// is completed with noConnection, and the subscription entries are freed. The host answers before this call, so nothing is left in
-	// the normal case.
+	// before the Disconnected event. It frees what the host has not answered: an operation is completed with noConnection, and the
+	// subscription entries are freed. The host answers before this call, so nothing is left in the normal case.
 	static void ConnectionEnded(ConnectionHandle connection) {
 		if (connection >= maxOperations) {
 			return;
 		}
-
-		System::CriticalSection(true);
-		queuedWrites = static_cast<uint8>(queuedWrites - writesQueued[connection]);
-		writesQueued[connection] = 0;
-		writeGeneration[connection]++;
-		System::CriticalSection(false);
 
 		Operation& operation = operations[connection];
 		if (operation.kind != OperationKind::None) {
@@ -492,6 +462,44 @@ public:
 			if (subscription.inUse && subscription.connection == connection) {
 				FreeSubscription(subscription);
 			}
+		}
+	}
+
+
+	// Called when the adapter stops in the host's own thread. The host then answers the requests of the connection only after the stop has
+	// returned. The operation completes with noConnection now, and nothing of the application is used any more. The structures that the host
+	// refers to stay in place: its answers free them, and ConnectionEnded() frees the rest.
+	static void Abandon(ConnectionHandle connection) {
+		if (connection >= maxOperations) {
+			return;
+		}
+
+		Operation& operation = operations[connection];
+		CountCallback countCompletion = operation.countCallback;
+		CompletionCallback completion = operation.completionCallback;
+		uint16 count = operation.count;
+		operation.countCallback = nullptr;
+		operation.completionCallback = nullptr;
+		operation.count = 0;
+		operation.services = {};
+		operation.characteristics = {};
+		operation.descriptors = {};
+		operation.readBuffer = {};
+		operation.characteristic = nullptr;
+
+		for (RemoteSubscription& subscription : subscriptions) {
+			if (subscription.inUse && subscription.connection == connection) {
+				subscription.ending = true;
+				subscription.characteristic = nullptr;
+			}
+		}
+
+		if (countCompletion != nullptr) {
+			countCompletion(ResultStatus::noConnection, count);
+		}
+
+		if (completion != nullptr) {
+			completion(ResultStatus::noConnection);
 		}
 	}
 
@@ -580,11 +588,11 @@ private:
 	}
 
 
-	// Called in the sent path of the stack, with the tag of the write: the connection index and its generation.
-	static void OnWriteSent(bt_conn *conn, void *userData) {
+	// Called in the sent path of the stack, with the tag of the buffer. The host does not call it for a write that is pending when its
+	// connection ends (att.c, att_on_sent_cb), and then the budget starts again.
+	static void OnWriteSent(bt_conn *conn, void *tag) {
 		(void)conn;
-		uintptr_t tag = reinterpret_cast<uintptr_t>(userData);
-		ReleaseQueuedWrite(static_cast<ConnectionHandle>(tag & 0xFFU), static_cast<uint16>(tag >> 8U));
+		BleAttBudget::Give(tag);
 	}
 
 
@@ -823,22 +831,6 @@ private:
 		}
 
 		return info.state == BT_CONN_STATE_CONNECTED;
-	}
-
-
-	// Gives back one queued write, when the connection still has the generation that the write was queued with.
-	static void ReleaseQueuedWrite(ConnectionHandle connection, uint16 generation) {
-		if (connection >= maxOperations) {
-			return;
-		}
-
-		System::CriticalSection(true);
-		if (writeGeneration[connection] == generation && writesQueued[connection] > 0) {
-			writesQueued[connection]--;
-			queuedWrites--;
-		}
-
-		System::CriticalSection(false);
 	}
 
 
