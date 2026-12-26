@@ -1,9 +1,10 @@
 """Installs the pinned Zephyr workspace that VHAL builds against. The workspace lives outside the VHAL tree.
 
 Usage:
-  python zephyr/install.py --workspace DIR [--sdk zephyr|nordic] [--with zigbee] [--accept-licenses] [--check] [--audit]
+  python zephyr/install.py --workspace DIR [--sdk zephyr|nordic] [--with ADD_ON]... [--accept-licenses] [--check] [--audit]
 
-A profile with closed components (licensed binaries) asks for consent before its first west command: the user types yes.
+The add-ons are listed under "addons" in versions.json, each with the SDK it belongs to. A profile with closed components
+(licensed binaries) asks for consent before its first west command: the user types yes.
 --accept-licenses skips the question. A second run on the same workspace and profile does not run west init again.
 --check reports the recorded state and the pinned versions. --audit lists each project with its licence file.
 """
@@ -23,6 +24,7 @@ VHAL_ROOT: Path = Path(__file__).resolve().parents[1]
 STATE_FILE_NAME: str = ".vhal-workspace.json"
 MINIMUM_PYTHON: tuple[int, int] = (3, 10)
 REQUIRED_TOOLS: tuple[str, ...] = ("git", "cmake", "ninja")
+SDK_FAMILIES: tuple[str, ...] = ("zephyr", "nordic")
 NORDIC_PROFILES: tuple[str, ...] = ("nordic", "nordic-zigbee")
 DEMO_BOARD: str = "nrf52840_uf2"
 DEMO_FOLDER: Path = VHAL_ROOT / ".demo" / "NRF52840Zephyr"
@@ -35,24 +37,58 @@ def load_versions(path: Path) -> dict[str, Any]:
 
 
 def select_profile(versions: dict[str, Any], sdk: str, extras: list[str]) -> dict[str, Any]:
+    add_ons: dict[str, Any] = versions["addons"]
+    name: str = sdk
+    selected: list[str] = []
     for extra in extras:
-        if extra != "zigbee":
+        if extra not in add_ons:
             raise ValueError(f"unknown add-on: {extra}")
 
-    if "zigbee" in extras and sdk != "nordic":
-        raise ValueError("--with zigbee needs --sdk nordic")
+        add_on: dict[str, Any] = add_ons[extra]
+        if add_on["sdk"] != sdk:
+            raise ValueError(f"--with {extra} needs --sdk {add_on['sdk']}")
 
-    name: str
-    if sdk == "zephyr":
-        name = "zephyr"
-    elif sdk == "nordic":
-        name = "nordic-zigbee" if "zigbee" in extras else "nordic"
-    else:
+        if extra not in selected:
+            selected.append(extra)
+        if "profile" in add_on:
+            name = add_on["profile"]
+
+    if sdk not in SDK_FAMILIES:
         raise ValueError(f"unknown SDK: {sdk}")
 
     profile: dict[str, Any] = dict(versions[name])
+    projects: list[str] = list(profile["projects"])
+    for extra in selected:
+        for project in add_ons[extra]["projects"]:
+            if project not in projects:
+                projects.append(project)
+
     profile["name"] = name
+    profile["family"] = sdk
+    profile["addons"] = selected
+    profile["projects"] = projects
     return profile
+
+
+def carry_recorded_add_ons(profile: dict[str, Any], versions: dict[str, Any], state: dict[str, Any] | None) -> dict[str, Any]:
+    # An add-on the workspace already has keeps its projects active, so a run that does not name it does not drop them.
+    # Only the projects are carried: the profile is still the one that was asked for.
+    if state is None:
+        return profile
+
+    add_ons: dict[str, Any] = versions["addons"]
+    selected: list[str] = list(profile["addons"])
+    projects: list[str] = list(profile["projects"])
+    for name in state.get("addons", []):
+        if name in selected or name not in add_ons or add_ons[name]["sdk"] != profile["family"]:
+            continue
+
+        selected.append(name)
+        for project in add_ons[name]["projects"]:
+            if project not in projects:
+                projects.append(project)
+
+    return profile | {"addons": selected, "projects": projects}
 
 
 def ask_consent(closed: list[dict[str, str]], accept: bool, read_line: Callable[[str], str]) -> bool:
@@ -244,6 +280,10 @@ def check_workspace(workspace: Path, profile: dict[str, Any], sdk: dict[str, Any
             problems.append(f"{key} is {state.get(key)}, pinned {pinned[key]}")
     if state.get("sdk", {}).get("version") != sdk["version"]:
         problems.append(f"sdk version is {state.get('sdk', {}).get('version')}, pinned {sdk['version']}")
+    recorded_projects: list[str] = state.get("projects", [])
+    for project in pinned["projects"]:
+        if project not in recorded_projects:
+            problems.append(f"the project {project} is not in the recorded list")
     if not (workspace / "zephyr").is_dir():
         problems.append("the zephyr folder is missing")
     if not sdk_folder(workspace, sdk).is_dir():
@@ -354,7 +394,7 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
     if repo.exists() and not pinned:
         print(f"{repo} is not a checkout at {profile['revision']}; removing it and cloning again")
         remove_tree(repo, workspace)
-    partial: dict[str, Any] = pinned_summary(profile, sdk) | {"complete": False}
+    partial: dict[str, Any] = pinned_summary(profile, sdk) | {"complete": False, "addons": profile["addons"]}
 
     def run_one(command: list[str]) -> int:
         print("+ " + " ".join(command), flush=True)
@@ -369,7 +409,11 @@ def install(arguments: argparse.Namespace, profile: dict[str, Any], sdk: dict[st
         return code
 
     accepted: list[str] = [component["project"] for component in closed]
-    final: dict[str, Any] = pinned_summary(profile, sdk) | {"complete": True, "accepted_closed": accepted}
+    final: dict[str, Any] = pinned_summary(profile, sdk) | {
+        "complete": True,
+        "accepted_closed": accepted,
+        "addons": profile["addons"],
+    }
     write_state(workspace, final)
     write_env_files(workspace, sdk)
 
@@ -383,7 +427,7 @@ def main(argv: list[str]) -> int:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description="Installs the pinned Zephyr workspace for VHAL.")
     parser.add_argument("--workspace", type=Path, required=True, help="the workspace folder, outside the VHAL tree")
     parser.add_argument("--sdk", choices=["zephyr", "nordic"], default="zephyr", help="the upstream or the Nordic tree")
-    parser.add_argument("--with", dest="extras", action="append", choices=["zigbee"], help="an add-on; zigbee needs --sdk nordic")
+    parser.add_argument("--with", dest="extras", action="append", help="an add-on from versions.json; several may be given")
     parser.add_argument("--accept-licenses", action="store_true", help="skip the licence question (for CI)")
     parser.add_argument("--check", action="store_true", help="report the recorded state and the pinned versions")
     parser.add_argument("--audit", action="store_true", help="list each project of the manifest with its licence file")
@@ -399,6 +443,7 @@ def main(argv: list[str]) -> int:
 
     try:
         profile: dict[str, Any] = select_profile(versions, arguments.sdk, arguments.extras or [])
+        profile = carry_recorded_add_ons(profile, versions, read_state(workspace))
     except ValueError as error:
         print(f"refused: {error}")
         return 1
