@@ -31,7 +31,7 @@ On the ESP32 port, `Stop()` is not supported, so the table cannot be changed for
 |------|--------|-------------|
 | `AddressType` | `Public`, `Random` | Kind of a device address |
 | `Security` | `Open`, `Encrypted`, `Authenticated` | Access requirement of a characteristic, see [Security](#security) |
-| `Event` | `Connected`, `Disconnected`, `AdvertisingStopped`, `ScanStopped`, `MtuChanged`, `SecurityChanged`, `ConnectFailed`, `ConnectCancelled` | Link and radio events, see [Events](#events) |
+| `Event` | `Connected`, `Disconnected`, `AdvertisingStopped`, `ScanStopped`, `MtuChanged`, `SecurityChanged`, `ConnectFailed`, `ConnectCancelled`, `PairingFailed` | Link and radio events, see [Events](#events) |
 | `IoCapability` | `None`, `DisplayOnly`, `KeyboardOnly`, `DisplayYesNo`, `KeyboardDisplay` | Input and output capability used for pairing, see [Parameters](#parameters) |
 
 ## Types

@@ -64,6 +64,14 @@ The module passes `VHAL_CONFIG_DIR`, `Periphery` and `Common` as include paths, 
 
 With `VHAL_SYSTEM_CONSOLE` defined, `InitPlatform()` sets the console's write handler to `printk("%.*s", ...)`, so every `Console` write reaches the console that Zephyr configures. The read handler returns -1: input is not read on this port.
 
+## Adapters
+
+| Adapter | Option | What it needs |
+|---------|--------|---------------|
+| `ABle` (`BleAdapterZephyr`) | `CONFIG_VHAL_BLE` | The roles as Zephyr's options (`CONFIG_BT_PERIPHERAL`, `CONFIG_BT_CENTRAL`, ...), see [BleAdapter, Zephyr Port](../../BleAdapter.md#zephyr-port) |
+
+The other adapters are not in the port yet. An application uses Zephyr's own drivers for its pins, buses and timers.
+
 ## Not on Zephyr
 
 - **`System::TickHandler()`.** The port does not define it, so a call to it fails to link. The tick is the kernel's uptime.
