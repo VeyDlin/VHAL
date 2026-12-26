@@ -24,7 +24,7 @@ public:
 	static ResultStatus StoreUuid(const BleAdapter::Uuid& uuid, UuidStorage& storage) {
 		if (uuid.size == 2) {
 			storage.shortUuid.uuid.type = BT_UUID_TYPE_16;
-			storage.shortUuid.val = static_cast<uint16>((uuid.bytes[0] << 8) | uuid.bytes[1]);
+			storage.shortUuid.val = ByteConverter::Get<uint16, ByteOrder::big>(uuid.bytes, 0);
 			return ResultStatus::ok;
 		}
 
@@ -126,7 +126,7 @@ public:
 	}
 
 
-	// Maps a negative errno from the host, or 0. The table is the one of the design (zephyr-ble.md, decision 16).
+	// Maps a negative errno from the host, or 0. The host's errno values are those of Zephyr's error.h (errno codes returned by the bt_* calls).
 	static ResultStatus MapError(int error) {
 		if (error == 0) {
 			return ResultStatus::ok;
