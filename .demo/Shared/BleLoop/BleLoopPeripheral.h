@@ -73,6 +73,10 @@ public:
 	void Stop();
 
 
+	// The counts since the start. The host task changes them while a link is up, so read them when no link is up.
+	Status Counts() const;
+
+
 private:
 	bool Start();
 	void Advertise();
