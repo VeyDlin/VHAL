@@ -91,6 +91,11 @@ struct Tally {
 	bool stopInConnected = false;
 	bool stoppedInCallback = false;
 	uint32 slowDisconnectMs = 0U;
+
+	// True while the adapter advertises for the next link. A link that ends restarts the advertising in its Disconnected callback while
+	// links are left, as an application does. The port raises Disconnected only after the connection object is freed, so the start succeeds.
+	bool advertising = false;
+	uint32 linksLeft = 0U;
 };
 
 Tally tally;
@@ -138,6 +143,16 @@ void ExpectCount(const char *name, uint32 actual, uint32 expected) {
 }
 
 
+// The advertising of the scenario: connectable, with the service UUID, until a central connects.
+ABle::AdvertisingConfig ServingConfig() {
+	ABle::AdvertisingConfig config;
+	config.durationMs = 0U;
+	config.serviceUuids = &serviceUuid;
+	config.serviceUuidCount = 1U;
+	return config;
+}
+
+
 // Runs in the host task. Each event must come in its place: a link ends with Disconnected, and nothing but the restart follows a Stop().
 void OnEvent(ABle::Event event, ABle::ConnectionHandle connection) {
 	printk("EVENT %s %u\n", EventName(event), static_cast<unsigned int>(connection));
@@ -155,6 +170,7 @@ void OnEvent(ABle::Event event, ABle::ConnectionHandle connection) {
 			tally.linked = true;
 			tally.link = connection;
 			tally.connections++;
+			tally.advertising = false;
 			if (tally.stopInConnected && !tally.stoppedInCallback) {
 				tally.stoppedInCallback = true;
 				tally.stopping = true;
@@ -206,6 +222,16 @@ void OnEvent(ABle::Event event, ABle::ConnectionHandle connection) {
 			tally.disconnections++;
 			if (tally.stopping) {
 				tally.disconnectsDuringStop++;
+			}
+
+			if (tally.linksLeft > 0U) {
+				tally.linksLeft--;
+				if (!tally.stopping && tally.linksLeft > 0U) {
+					ResultStatus restarted = activeBle->StartAdvertising(ServingConfig());
+					ExpectCount("StartAdvertising in the Disconnected callback", static_cast<uint32>(restarted),
+						static_cast<uint32>(ResultStatus::ok));
+					tally.advertising = true;
+				}
 			}
 
 			k_sem_give(&disconnectedSem);
@@ -302,9 +328,12 @@ void ServeRounds(ABle& ble, const Scenario& scenario) {
 
 		tally.stopped = false;
 		k_sem_reset(&disconnectedSem);
-		ResultStatus advertising = ble.StartAdvertising({ .durationMs = 0, .serviceUuids = &serviceUuid, .serviceUuidCount = 1 });
-		ExpectCount("StartAdvertising", static_cast<uint32>(advertising), static_cast<uint32>(ResultStatus::ok));
-		printk("ROUND %u StartAdvertising %d\n", static_cast<unsigned int>(round), static_cast<int>(advertising));
+		if (!tally.advertising) {
+			ResultStatus advertising = ble.StartAdvertising(ServingConfig());
+			ExpectCount("StartAdvertising", static_cast<uint32>(advertising), static_cast<uint32>(ResultStatus::ok));
+			tally.advertising = true;
+			printk("ROUND %u StartAdvertising %d\n", static_cast<unsigned int>(round), static_cast<int>(advertising));
+		}
 
 		if (k_sem_take(&connectedSem, K_SECONDS(60)) != 0) {
 			TEST_FAIL("peer: no connection in round %u", static_cast<unsigned int>(round));
@@ -361,6 +390,7 @@ void RunScenario(const Scenario& scenario) {
 	tally = Tally();
 	tally.slowDisconnectMs = scenario.slowDisconnectMs;
 	tally.stopInConnected = scenario.stopInConnected;
+	tally.linksLeft = scenario.links;
 
 	RunFirstAdapter();
 
