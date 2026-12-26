@@ -77,6 +77,7 @@ private:
 
 	ConnectionSlot connections[maxConnections] = {};
 	bt_conn_cb connectionCallbacks = {};
+	bt_conn_auth_cb authCallbacks = {};
 	bt_gatt_cb gattCallbacks = {};
 	bool callbacksRegistered = false;
 
@@ -378,6 +379,9 @@ public:
 		}
 
 		gattTable.Unregister();
+#if defined(CONFIG_BT_SMP)
+		bt_conn_auth_cb_register(nullptr);
+#endif
 
 		// The gate keeps out a recycled event or a duration handler that is still running in the system work queue. The Disconnected events
 		// of the connections that bt_disable() ended are raised here, under the gate, before the adapter forgets the callbacks.
@@ -532,6 +536,11 @@ protected:
 
 		// The table is built and registered before the host starts, since the host refuses a service after the start and before the
 		// settings are loaded (gatt.c, bt_gatt_service_register). Build() touches only memory.
+		status = CheckSecurityParameters();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		status = gattTable.Build(services);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -575,6 +584,14 @@ protected:
 			return BleConversions::MapError(rc);
 		}
 
+#if defined(CONFIG_BT_SMP)
+		status = ApplySecurity();
+		if (status != ResultStatus::ok) {
+			ReleaseRadio();
+			return status;
+		}
+#endif
+
 		started = true;
 		return AfterInitialization();
 	}
@@ -590,8 +607,78 @@ private:
 	void ReleaseRadio() {
 		bt_disable();
 		gattTable.Unregister();
+#if defined(CONFIG_BT_SMP)
+		bt_conn_auth_cb_register(nullptr);
+#endif
 		instance = nullptr;
 	}
+
+
+	// Checks the security parameters against what this build can do. Without BT_SMP there is no pairing, so bonding, MITM protection and a
+	// characteristic or descriptor with security are refused. With BT_SMP only the I/O capabilities None and DisplayOnly are served: the
+	// contract has no way to enter or confirm a number. The host requests MITM protection per link, from the link's required security
+	// level, unless CONFIG_BT_SMP_ENFORCE_MITM makes it always (smp.c, the auth requirement). So mitm needs that option.
+	// secureConnections is accepted and does not change the build: Zephyr chooses Secure Connections at build time.
+	ResultStatus CheckSecurityParameters() {
+#if defined(CONFIG_BT_SMP)
+		if (parameters.ioCapability != IoCapability::None && parameters.ioCapability != IoCapability::DisplayOnly) {
+			return ResultStatus::notSupported;
+		}
+
+		if (parameters.mitm && !IS_ENABLED(CONFIG_BT_SMP_ENFORCE_MITM)) {
+			return ResultStatus::notSupported;
+		}
+
+		return ResultStatus::ok;
+#else
+		if (parameters.bonding || parameters.mitm || UsesSecurity()) {
+			return ResultStatus::notSupported;
+		}
+
+		return ResultStatus::ok;
+#endif
+	}
+
+
+	// True when a characteristic or a descriptor of the list asks for a security level.
+	bool UsesSecurity() const {
+		for (Service *service = services; service != nullptr; service = service->next) {
+			for (Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
+				if (characteristic->readSecurity != Security::Open || characteristic->writeSecurity != Security::Open) {
+					return true;
+				}
+
+				for (Descriptor *descriptor = characteristic->descriptors; descriptor != nullptr; descriptor = descriptor->next) {
+					if (descriptor->readSecurity != Security::Open || descriptor->writeSecurity != Security::Open) {
+						return true;
+					}
+				}
+			}
+		}
+
+		return false;
+	}
+
+
+#if defined(CONFIG_BT_SMP)
+	// The I/O capability is the one of the registered auth callbacks (smp.c, get_io_capa): a passkey display makes DisplayOnly, and no
+	// callbacks make NoInputNoOutput. The callbacks are replaced at each start, since the host keeps one registration.
+	ResultStatus ApplySecurity() {
+		bt_conn_auth_cb_register(nullptr);
+
+		if (parameters.ioCapability == IoCapability::DisplayOnly) {
+			authCallbacks.passkey_display = OnPasskeyDisplay;
+			authCallbacks.cancel = OnPairingCancelled;
+			int rc = bt_conn_auth_cb_register(&authCallbacks);
+			if (rc != 0) {
+				return BleConversions::MapError(rc);
+			}
+		}
+
+		bt_set_bondable(parameters.bonding);
+		return ResultStatus::ok;
+	}
+#endif
 
 
 	// Sends the value to one peer. A peer that is not subscribed, or whose link is not encrypted (or not authenticated) as the
@@ -790,6 +877,9 @@ private:
 		connectionCallbacks.connected = OnConnected;
 		connectionCallbacks.disconnected = OnDisconnected;
 		connectionCallbacks.recycled = OnRecycled;
+#if defined(CONFIG_BT_SMP)
+		connectionCallbacks.security_changed = OnSecurityChanged;
+#endif
 		gattCallbacks.att_mtu_updated = OnMtuUpdated;
 		bt_conn_cb_register(&connectionCallbacks);
 		bt_gatt_cb_register(&gattCallbacks);
@@ -828,6 +918,37 @@ private:
 		}
 
 		instance->RaiseMarkedDisconnects();
+	}
+
+
+#if defined(CONFIG_BT_SMP)
+	// Runs when the encryption of a link changes, or when a pairing fails (conn.h, security_changed).
+	static void OnSecurityChanged(bt_conn *conn, bt_security_t level, bt_security_err err) {
+		(void)level;
+		(void)err;
+		if (instance == nullptr) {
+			return;
+		}
+
+		instance->RaiseEvent(Event::SecurityChanged, static_cast<ConnectionHandle>(bt_conn_index(conn)));
+	}
+#endif
+
+
+	// The pairing asks for a passkey that this device shows. It runs in the host's pairing code, which the host calls from its receive
+	// work queue (smp.c, the passkey display of the auth callbacks).
+	static void OnPasskeyDisplay(bt_conn *conn, unsigned int passkey) {
+		if (instance == nullptr || instance->onPasskeyDisplay == nullptr) {
+			return;
+		}
+
+		instance->onPasskeyDisplay(static_cast<ConnectionHandle>(bt_conn_index(conn)), static_cast<uint32>(passkey));
+	}
+
+
+	// The host requires a cancel callback with an interactive one (conn.c, bt_conn_auth_cb_register). Nothing is pending to cancel here.
+	static void OnPairingCancelled(bt_conn *conn) {
+		(void)conn;
 	}
 
 
