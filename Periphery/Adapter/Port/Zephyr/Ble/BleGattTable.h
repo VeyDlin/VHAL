@@ -140,7 +140,9 @@ public:
 					cccAttribute.write = bt_gatt_attr_write_ccc;
 					cccAttribute.user_data = &record.ccc;
 					cccAttribute.handle = 0;
-					cccAttribute.perm = BT_GATT_PERM_READ | BT_GATT_PERM_WRITE;
+					// The peer writes its subscription under the characteristic's read security, so an encrypted characteristic cannot be
+					// subscribed to over an open link. Reading the configuration stays open.
+					cccAttribute.perm = BT_GATT_PERM_READ | BleConversions::WritePermission(characteristic->readSecurity);
 				}
 
 				for (BleAdapter::Descriptor *descriptor = characteristic->descriptors; descriptor != nullptr; descriptor = descriptor->next) {
